@@ -1,0 +1,69 @@
+---
+/**
+ * The changed files beside their diffs, as GitHub sets it today: a card with the count and the
+ * +/− in its head, then each file (status letter, name over its directory, its +/−), linking to
+ * its diff. Wide, it stays in view (sticky) while the diffs scroll. Pull request Files changed and
+ * compare (through Diff's `tree`) use it.
+ *
+ * @example <FileTree files={[{ path: "src/a.ts", status: "modified", additions: 3, deletions: 1 }]} />
+ */
+import Icon from "./Icon.astro";
+import { plural } from "../lib/format";
+export interface TreeFile { path: string; status: string; additions: number; deletions: number; threads?: number }
+interface Props {
+  files: TreeFile[];
+  /** Anchor prefix of each file's diff: `#${idPrefix}${i}`. Default "f". */
+  idPrefix?: string;
+  /** The count when the list is a page of more. Default files.length. */
+  total?: number;
+  /** After the count, e.g. " · page 1 of 3". */
+  note?: string;
+}
+const { files, idPrefix = "f", total = files.length, note = "" } = Astro.props;
+const adds = files.reduce((s, f) => s + f.additions, 0);
+const dels = files.reduce((s, f) => s + f.deletions, 0);
+const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "deleted" ? "D" : s === "renamed" ? "R" : "M");
+---
+<nav class="ftree" aria-label="Changed files">
+  <div class="ftree-head">
+    <p class="ftree-title">{plural(total, "file")} changed{note}</p>
+    <p class="ftree-sum"><span class="adds">+{adds}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels}<span class="sr-only"> lines removed</span></span><slot /></p>
+    <slot name="more" />
+  </div>
+  <ol class="ftree-list">
+    {files.map((f, i) => {
+      const cut = f.path.lastIndexOf("/");
+      const st = letter(f.status);
+      return (
+        <li>
+          <a href={`#${idPrefix}${i}`}>
+            <span class:list={["ft-st", `ft-${st}`]} title={f.status}>{st}<span class="sr-only"> ({f.status})</span></span>
+            <span class="ft-path"><span class="ft-name">{f.path.slice(cut + 1)}</span>{cut > 0 && <span class="ft-dir">{f.path.slice(0, cut)}</span>}</span>
+            <span class="ft-meta">{!!f.threads && <span class="ft-nt"><Icon name="comment" size={12} />{f.threads}<span class="sr-only"> {f.threads === 1 ? "thread" : "threads"}</span></span>}<span class="adds">+{f.additions}</span><span class="dels">−{f.deletions}</span></span>
+          </a>
+        </li>
+      );
+    })}
+  </ol>
+</nav>
+<style>
+  @media (min-width: 64rem) { .ftree { position: sticky; top: var(--space-4); max-height: calc(100dvh - 2 * var(--space-4)); overflow: auto; } }
+  .ftree { border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ftree-head { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
+  .ftree-head :global(p) { margin: 0; }
+  .ftree-title { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  .ftree-sum, .ftree-head :global(.ftree-sum) { font-size: var(--text-meta); color: var(--fg-muted); }
+  .ftree-sum .adds, .ftree-sum .dels, .ft-meta .adds, .ft-meta .dels { font-weight: var(--fw-medium); font-family: var(--font-mono); }
+  .ftree-list { list-style: none; margin: 0; padding: var(--space-1) 0; }
+  .ftree-list a { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: var(--space-2); align-items: start; padding: var(--space-2) var(--space-4); color: var(--fg-default); text-decoration: none; }
+  .ftree-list a:hover { background: var(--bg-subtle); }
+  .ft-st { display: inline-flex; align-items: center; justify-content: center; width: 1.125rem; height: 1.125rem; margin-top: 1px; border-radius: 4px; font-family: var(--font-mono); font-size: 11px; font-weight: var(--fw-semibold); background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .ft-A { background: var(--bg-success-subtle); color: var(--fg-success); }
+  .ft-D { background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .ft-R { background: var(--bg-accent-subtle); color: var(--fg-accent); }
+  .ft-path { display: flex; flex-direction: column; min-width: 0; }
+  .ft-name { font-size: var(--text-sm); font-weight: var(--fw-medium); overflow-wrap: anywhere; line-height: 1.35; }
+  .ft-dir { font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; line-height: 1.35; }
+  .ft-meta { display: inline-flex; gap: var(--space-1); align-items: center; font-size: var(--text-meta); padding-top: 1px; }
+  .ft-nt { display: inline-flex; align-items: center; gap: 2px; color: var(--fg-muted); margin-right: var(--space-1); }
+</style>

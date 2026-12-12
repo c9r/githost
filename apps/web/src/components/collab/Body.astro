@@ -29,7 +29,7 @@ const repo = Astro.params.repo;
   <div class="body-text">
     {parts.map((p) =>
       p.k === "text" ? <p>{inline(p.text).map((t) => t.k === "code" ? <code>{t.text}</code> : t.k === "ref" && repo ? <a href={issuePath(repo, t.n)}>{t.text}</a> : t.k === "mention" ? <a href={profilePath(t.login)}>{t.text}</a> : t.text)}</p>
-      : p.k === "code" ? <pre class="code-block" tabindex="0"><code>{p.text}</code></pre>
+      : p.k === "code" ? <pre class="code-block" tabindex="0"><code class={/^[\w-]{1,40}$/.test(p.lang) ? `language-${p.lang}` : undefined}>{p.text}</code></pre>
       : (
         <figure class="suggestion">
           <figcaption class="small">Suggested change{path && <> to <span class="mono">{path}</span></>}</figcaption>

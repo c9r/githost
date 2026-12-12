@@ -1,0 +1,123 @@
+---
+/**
+ * Mermaid diagrams in rendered markdown (READMEs, .md files, comments), as GitHub draws them.
+ *
+ * The server sends a ```mermaid block as it sends any fenced code: sanitized `<pre><code
+ * class="language-mermaid">`, nothing more let through. This island runs on every page but costs a
+ * query: only when the page has such a block does it import mermaid (self-hosted from npm, its own
+ * chunk), and it renders each with securityLevel "strict" (no HTML labels, no click handlers), themed
+ * from the page's tokens: paper nodes on a sunk (inset) panel, ink text, muted lines, clay only for notes. It redraws when
+ * the system switches light and dark. Without JavaScript, or if a diagram fails to parse, the code
+ * stays as it is.
+ *
+ * @example <Mermaid /> (once, in Layout)
+ */
+---
+<script>
+  const SELECTOR = ".markdown pre > code.language-mermaid, .body-text pre > code.language-mermaid";
+
+  // A token's color as #rrggbb: tokens are light-dark() and oklch, which mermaid's color math can't
+  // read, so the browser resolves them by painting one pixel.
+  const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  function hex(token: string, fallback: string): string {
+    const el = document.createElement("span");
+    el.style.color = `var(${token})`;
+    el.style.display = "none";
+    document.body.append(el);
+    const css = getComputedStyle(el).color;
+    el.remove();
+    if (!probe) return fallback;
+    probe.clearRect(0, 0, 1, 1);
+    probe.fillStyle = fallback;
+    probe.fillStyle = css;
+    probe.fillRect(0, 0, 1, 1);
+    const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+    return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  function theme() {
+    const canvas = hex("--bg-canvas", "#fefdfb");
+    const subtle = hex("--bg-inset", "#f0ede8");
+    const ink = hex("--fg-default", "#2a2622");
+    const muted = hex("--fg-muted", "#66605a");
+    const border = hex("--border-emphasis", "#a39b90");
+    const accent = hex("--fg-accent", "#a3401d");
+    const accentSubtle = hex("--bg-accent-subtle", "#fbeee6");
+    const font = getComputedStyle(document.body).fontFamily;
+    return {
+      fontFamily: font,
+      themeVariables: {
+        fontFamily: font,
+        fontSize: "14px",
+        background: canvas,
+        mainBkg: canvas,
+        primaryColor: canvas,
+        primaryTextColor: ink,
+        primaryBorderColor: border,
+        secondaryColor: accentSubtle,
+        secondaryTextColor: ink,
+        secondaryBorderColor: accent,
+        tertiaryColor: canvas,
+        tertiaryTextColor: ink,
+        tertiaryBorderColor: border,
+        lineColor: muted,
+        textColor: ink,
+        nodeTextColor: ink,
+        edgeLabelBackground: subtle,
+        clusterBkg: subtle,
+        clusterBorder: border,
+        noteBkgColor: accentSubtle,
+        noteTextColor: ink,
+        noteBorderColor: accent,
+        actorBkg: canvas,
+        actorBorder: border,
+        actorTextColor: ink,
+        signalColor: muted,
+        signalTextColor: ink,
+        labelBoxBkgColor: canvas,
+        labelBoxBorderColor: border,
+        labelTextColor: ink,
+      },
+    };
+  }
+
+  async function start() {
+    const codes = [...document.querySelectorAll<HTMLElement>(SELECTOR)];
+    if (codes.length === 0) return;
+    const { default: mermaid } = await import("mermaid");
+    const items = codes.map((code) => {
+      const pre = code.parentElement as HTMLElement;
+      const fig = document.createElement("div");
+      fig.className = "mermaid-figure";
+      fig.hidden = true;
+      pre.after(fig);
+      return { pre, fig, src: code.textContent ?? "" };
+    });
+    let round = 0;
+    const draw = async () => {
+      round++;
+      const t = theme();
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", htmlLabels: false, look: "classic", theme: "base", fontFamily: t.fontFamily, themeVariables: t.themeVariables });
+      for (const [i, it] of items.entries()) {
+        try {
+          const { svg } = await mermaid.render(`mermaid-${round}-${i}`, it.src);
+          it.fig.innerHTML = svg;
+          it.fig.hidden = false;
+          it.pre.hidden = true;
+        } catch {
+          // Not a diagram mermaid can draw: the code stays, as written.
+          it.fig.hidden = true;
+          it.pre.hidden = false;
+          document.getElementById(`dmermaid-${round}-${i}`)?.remove();
+        }
+      }
+    };
+    await draw();
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => void draw());
+  }
+  void start();
+</script>
+<style is:global>
+  .mermaid-figure { margin: 0 0 var(--space-4); padding: var(--space-4); overflow-x: auto; text-align: center; background: var(--bg-inset); border-radius: var(--radius-md); }
+  .mermaid-figure svg { max-width: 100%; height: auto; }
+</style>
