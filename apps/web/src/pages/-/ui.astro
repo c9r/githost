@@ -438,7 +438,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       </Specimen>
       {merges.map((m, i) => (
         <Specimen title={`MergeBox: ${m.title}`} note={m.note} scope={`m${i}`}>
-          <div class="ui-merge"><MergeBox repo={repo} pull={m.pull} reviews={m.reviews} can={m.can} protectedBase canComment overlaps={m.overlaps ?? []} /></div>
+          <div class="ui-merge"><MergeBox repo={repo} pull={m.pull} reviews={m.reviews} can={m.can} canComment overlaps={m.overlaps ?? []} /></div>
         </Specimen>
       ))}
       <Specimen title="PeopleSheet" note="a repository's people: Admin / Write / Read with counts, the exact role at the side, where it comes from under the name" wide scope="pp">

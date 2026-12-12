@@ -243,6 +243,15 @@ git(A, "checkout", "-q", "fix/diacritics");
 const reported = await api("POST", "/api/repos/atlas/pulls", { title: "Prefetch tiles one zoom level ahead", head: "perf/prefetch", base: "stable", body: "Panning stalls at the edge of the cache; prefetching one level hides it." }, builder.token);
 await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "gate", head_sha: reported.head.sha, status: "completed", conclusion: "success", output: { title: "All green", summary: "builder-7 ran the gate locally" } }, builder.token);
 await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "license-scan", head_sha: reported.head.sha, status: "completed", conclusion: "success", output: { title: "Every package declares a license", summary: "" } }, builder.token);
+// And one into stable that is ready: its gate run by githost (scripts/seed-ci.mjs runs the job on
+// its head), its license scan reported (any source counts), approved.
+git(A, "checkout", "-q", "-B", "perf/labels", "stable");
+commit(A, builder, "Draw street labels above the tile layer", { "src/labels.ts": "export const LABEL_LAYER = 2;\n" }, ago(88));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/perf/labels");
+git(A, "checkout", "-q", "fix/diacritics");
+const satisfied = await api("POST", "/api/repos/atlas/pulls", { title: "Draw street labels above the tiles", head: "perf/labels", base: "stable", body: "Labels drawn under the tiles vanish at zoom 15; drawing them last keeps them readable." }, builder.token);
+await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "license-scan", head_sha: satisfied.head.sha, status: "completed", conclusion: "success", output: { title: "Every package declares a license", summary: "" } }, builder.token);
+await api("POST", `/api/repos/atlas/pulls/${satisfied.number}/reviews`, { event: "APPROVE", body: "" }, human.token);
 // A revoked agent, with history that stays attributed.
 await clock(90);
 const intern = await mk("intern-bot");
@@ -362,5 +371,5 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
     await new Promise((ok) => setTimeout(ok, 250));
   }
 }
-writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number, reported: reported.number }, merged: { oid: merged.sha, method: merged.merge_method } }, null, 2));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number, reported: reported.number, satisfied: satisfied.number }, merged: { oid: merged.sha, method: merged.merge_method } }, null, 2));
 console.log("SEEDED", human.name, human.token);
