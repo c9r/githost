@@ -54,7 +54,7 @@ export const CEILINGS = {
   // The feed (events/index-reads.ts): authenticate + one DB_INDEX batch; `wait=` long-polls by
   // at most 3 such probes (reads.md decision 3), whatever the wait: 1 + 3.
   "GET /api/events": 4,
-  "GET /api/me": 1,
+  "GET /api/me": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   "GET /api/me/orgs": 2,
   "GET /api/orgs/{org}/teams/{t}/repos": 3,
   "GET /api/repos": 2,
@@ -87,7 +87,7 @@ export const CEILINGS = {
   "GET /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}": 5,
   "GET /api/v3/repos/{o}/{r}/notifications": 4,
   "GET /api/v3/repos/{o}/{r}/teams": 6,
-  "GET /api/v3/user": 1,
+  "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).
   "GET /api/v3/user/plan": 2,
   // Account notices (events/notifications.ts): authenticate 1 + the Inbox DO 1.
