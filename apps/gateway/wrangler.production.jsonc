@@ -16,7 +16,6 @@
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" },
       { "name": "ENGINE", "class_name": "Engine" },
-      { "name": "SEARCH", "class_name": "Search" },
       { "name": "RUNNER", "class_name": "Runner" },
       { "name": "ACCOUNT", "class_name": "Account" }
     ]
@@ -32,7 +31,7 @@
     "Inbox": { "type": "durable-object", "storage": "sqlite" },
     "Tenant": { "type": "durable-object", "storage": "sqlite" },
     "Engine": { "type": "durable-object", "storage": "sqlite" },
-    "Search": { "type": "durable-object", "storage": "sqlite" },
+    "Search": { "type": "durable-object", "state": "deleted" },
     "Runner": { "type": "durable-object", "storage": "sqlite" },
     "Account": { "type": "durable-object", "storage": "sqlite" }
   },

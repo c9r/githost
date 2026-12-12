@@ -40,11 +40,12 @@ import EventRow from "../../components/collab/EventRow.astro";
 import IssueLabel from "../../components/collab/IssueLabel.astro";
 import IssueState from "../../components/collab/IssueState.astro";
 import MergeBox from "../../components/collab/MergeBox.astro";
+import PeopleSheet from "../../components/collab/PeopleSheet.astro";
 import ReviewForm from "../../components/collab/ReviewForm.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { Commit, DiffFile, GitEvent, LogEntry, RepoDetail } from "../../lib/api";
 import { commitPath, repoPath } from "../../lib/format";
-import { builder, events, merges, pull, rhea, sam, reader, reactions, writer } from "../../lib/ui-samples";
+import { builder, events, merges, peopleGroups, pull, reactions, reader, rhea, sam, writer } from "../../lib/ui-samples";
 
 const now = Date.now();
 // A highlighted diff, as compare renders files[] with hl=1: tokens are data, rendered as text.
@@ -422,6 +423,9 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <div class="ui-merge"><MergeBox repo={repo} pull={m.pull} reviews={m.reviews} can={m.can} protectedBase canComment overlaps={m.overlaps ?? []} /></div>
         </Specimen>
       ))}
+      <Specimen title="PeopleSheet" note="a repository's people: Admin / Write / Read with counts, the exact role at the side, where it comes from under the name" wide scope="pp">
+        <PeopleSheet owner="acme" groups={peopleGroups} counted />
+      </Specimen>
       <Specimen title="ReviewForm" note="Weigh in: three equal answers, the act names the one chosen; the author gets Ask only" wide scope="rf">
         <ReviewForm pull={pull()} can={writer} me="rhea" />
         <ReviewForm pull={pull()} can={reader} me="builder-7" id="review-author" />

@@ -16,6 +16,10 @@ export const REQUIRED_STOPS = [
   // v0.2.0 deletes the Index Durable Object class: an instance must have run v0.1.0, which moves
   // what the Index held, before it goes past it (platform's tenant step 4, expand then contract).
   { stop: "v0.1.0", contract: "v0.2.0" },
+  // v0.3.0 drops the Registry's copy of direct grants and private repositories' search facts in
+  // the accounts database: v0.2.0 moves every reader of them to tenants, and its fill reads the
+  // facts (platform's tenant contracts, 4b and facts).
+  { stop: "v0.2.0", contract: "v0.3.0" },
 ];
 
 /** "v0.1.0" or "v0.1.0:v0.2.0" (tests) to { stop, contract }. */
