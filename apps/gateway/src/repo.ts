@@ -10,7 +10,7 @@ import * as PlansCi from "./plans/plans-ci";
 import * as dec from "./repo/decisions";
 import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/can";
 import type { Kind } from "./registry";
-import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
+import type { IndexedReview, RepoSummaryRow } from "./events/feed";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
@@ -309,7 +309,7 @@ export class Repo extends DurableObject<Env> {
       this.setMeta("name", handle);
       this.setMeta("key", storageKey(m.id));
       const full_name = `${m.owner}/${m.name}`;
-      setRepoIdentity(this.sql, { full_name, id: m.id, visibility: m.visibility });
+      setRepoIdentity(this.sql, { full_name, id: m.id, visibility: m.visibility, tenant: m.tenant });
       // Owners who are accounts (not organizations) administer their repositories.
       const owner = m.ownerType === "Organization" ? [] : [{ login: m.owner, role: "admin", refs: null }];
       this.emit({ ...by, repo: handle }, "repository", {

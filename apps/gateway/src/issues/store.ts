@@ -594,7 +594,6 @@ export function addComment(db: Db, a: Actor, n: number, body: string, now: numbe
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   touch(db.sql, n, now);
-  if (issue.pull) db.emit(a, "review.commented", { review: n, comment: id, body, path: null, line: null }, now);
   record(db, a, issue, "issue_comment", "created", { comment: id, body }, now, { timeline: false, text: body, reason: "comment" });
   crossReference(db, a, issue, body, now);
   return id;

@@ -34,6 +34,8 @@ export interface RepoRef {
   id: number;
   full_name: string;
   visibility: "private" | "public";
+  /** Its tenant's id (program reads.md "Tenants"): the owner's root account. Absent from DOs made before tenants; consumers then ask the directory. */
+  tenant?: number;
 }
 
 /** The envelope every queue carries (MODEL.md §5). */
@@ -89,6 +91,8 @@ export interface RepoFacts {
 export interface OrgRef {
   id: number;
   login: string;
+  /** The account's tenant: its own id, or a Bot's owner's. Absent from DOs made before tenants. */
+  tenant?: number;
 }
 
 /**
@@ -148,16 +152,19 @@ export function setRepoIdentity(sql: SqlStorage, r: Partial<RepoRef> & { full_na
   setMeta(sql, "full_name", r.full_name);
   if (r.id !== undefined) setMeta(sql, "repo_id", String(r.id));
   if (r.visibility) setMeta(sql, "visibility", r.visibility);
+  if (r.tenant) setMeta(sql, "tenant_id", String(r.tenant));
 }
 
 export function repoIdentity(sql: SqlStorage): RepoRef | null {
   const named = getMeta(sql, "full_name") ?? getMeta(sql, "name");
   if (!named) return null;
   const full_name = named.includes("/") ? named : `acceptance/${named}`;
+  const tenant = Number(getMeta(sql, "tenant_id") ?? 0);
   return {
     id: Number(getMeta(sql, "repo_id") ?? 0),
     full_name,
     visibility: (getMeta(sql, "visibility") as RepoRef["visibility"]) ?? "private",
+    ...(tenant ? { tenant } : {}),
   };
 }
 
@@ -168,11 +175,14 @@ export const handleOf = (fullName: string): string => (fullName.toLowerCase().st
 export function setOrgIdentity(sql: SqlStorage, o: OrgRef): void {
   setMeta(sql, "org_id", String(o.id));
   setMeta(sql, "org_login", o.login);
+  if (o.tenant) setMeta(sql, "org_tenant", String(o.tenant));
 }
 
 export function orgIdentity(sql: SqlStorage): OrgRef | null {
   const login = getMeta(sql, "org_login");
-  return login ? { id: Number(getMeta(sql, "org_id") ?? 0), login } : null;
+  if (!login) return null;
+  const tenant = Number(getMeta(sql, "org_tenant") ?? 0);
+  return { id: Number(getMeta(sql, "org_id") ?? 0), login, ...(tenant ? { tenant } : {}) };
 }
 
 /** Where this DO's events come from: a repository, or an organization. */
