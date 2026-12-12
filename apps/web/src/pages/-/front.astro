@@ -456,16 +456,23 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     line-height: 1.05;
   }
   .access p + p { margin-top: 1.25rem; }
-  /* The page's one real record: the push's line, as a terminal shows it; it scrolls on a phone. */
+  /* The page's one real record: the push's line, wrapped as a terminal wraps it, with a hanging
+     indent after the first line so the whole line reads at every width. */
   .front-term {
     margin: 0.75rem 0;
     padding: 0.75rem 1rem;
-    overflow-x: auto;
     background: var(--bg-inset);
     border: 1px solid var(--b-line);
     line-height: 1.5;
   }
-  .front-term code { font-size: 0.875rem; white-space: pre; }
+  .front-term code {
+    display: block;
+    padding-left: 2ch;
+    text-indent: -2ch;
+    font-size: 0.875rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .access .cont { margin-top: 0; }
   /* Reported words, as the product shows them: muted, upright, quoted. */
   .reported { color: var(--fg-muted); }
