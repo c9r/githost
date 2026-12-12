@@ -56,7 +56,7 @@ export const CEILINGS = {
   "[owner]/[repo]/tree.astro": 6,
   "activity.astro": 3,
   "agents/[name].astro": 5,
-  "agents/index.astro": 4,
+  "agents/index.astro": 5, // +1 your organizations, for the Yours · <org> switcher (4b)
   "index.astro": 6,
   "new.astro": 4,
   "notifications/index.astro": 5, // 4, +1 the account notices (GET /api/v3/user/notices) only on hosts with plans
