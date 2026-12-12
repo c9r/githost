@@ -1,0 +1,170 @@
+---
+// Repository settings, one branch rule: its required checks, and who may answer each. "githost
+// runs it" (GitHub's app_id 15368) counts only githost's own run of the workflow job of that name.
+// "anyone with write can report it" (app_id null) also counts a check run or status someone posts.
+// Adding a check a workflow job makes starts it as "githost runs it", so a new rule is safe without
+// anyone knowing the field exists. Reads: the repository, the rule (GET …/protection), and the
+// default branch's latest check runs for the job names. Three calls, whatever the rule holds.
+// Saving PUTs the rule back as read, with only its required checks changed (lib/protection.ts).
+import { repoParam, repoSettingsPath } from "../../../../../lib/format";
+import Button from "../../../../../components/Button.astro";
+import Flash from "../../../../../components/Flash.astro";
+import Icon from "../../../../../components/Icon.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import SettingsLayout from "../../../../../layouts/SettingsLayout.astro";
+import { ApiError } from "../../../../../lib/api";
+import { viewerCan } from "../../../../../lib/can";
+import { flash, load } from "../../../../../lib/page";
+import { NEW_RULE, SOURCES, defaultSource, jobNames, readRule, requiredRows, rulePath, writeRule, type RequiredRow, type Source } from "../../../../../lib/protection";
+
+const name = repoParam(Astro.params);
+const { api } = Astro.locals;
+let pattern: string;
+try {
+  pattern = decodeURIComponent(Astro.params.pattern ?? "").replace(/^refs\/heads\//, "");
+} catch {
+  return Astro.rewrite("/404");
+}
+if (!pattern) return Astro.redirect(repoSettingsPath(name, "branches"), 302);
+const repo = await load(Astro, () => api.repo(name));
+if (repo instanceof Response) return repo;
+if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+const here = rulePath(name, pattern);
+const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
+
+const [found, jobs] = await Promise.all([readRule(api, name, pattern), jobNames(api, name, repo.defaultBranch)]);
+// The rule that applies may be a broader pattern's: this page edits the rule of this pattern, so
+// another pattern's rule is shown as where it starts from, and saving writes one for this pattern.
+const own = !!found && found.pattern?.replace(/^refs\/heads\//, "") === pattern;
+const rule = found ?? NEW_RULE;
+const rows = requiredRows(found);
+
+let formError: string | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "save");
+  const strict = form.get("strict") === "on";
+  // Every row as the form has it now, in order.
+  const posted: RequiredRow[] = form.getAll("check").map(String).filter(Boolean).map((context) => ({ context, source: (form.get(`source:${context}`) === "runner" ? "runner" : "any") as Source }));
+  try {
+    if (action.startsWith("remove:")) {
+      const gone = action.slice(7);
+      await writeRule(api, name, pattern, rule, posted.filter((r) => r.context !== gone), strict);
+      return Astro.redirect(withQ({ done: `${gone} is no longer required.` }), 303);
+    }
+    if (action === "add") {
+      const context = String(form.get("context") ?? "").trim();
+      if (!context) formError = "Name the check: a workflow job's name, or the context an agent reports.";
+      else if (posted.some((r) => r.context === context)) formError = `${context} is already required.`;
+      else {
+        const source = defaultSource(context, jobs);
+        await writeRule(api, name, pattern, rule, [...posted, { context, source }], strict);
+        return Astro.redirect(
+          withQ({ done: source === "runner" ? `${context} is required, and githost runs it: a workflow job makes it. Only githost's run counts.` : `${context} is required. Anyone with write can report it.` }),
+          303,
+        );
+      }
+    } else if (action === "save") {
+      await writeRule(api, name, pattern, rule, posted, strict);
+      return Astro.redirect(withQ({ done: own ? "Saved." : `${pattern} is protected.` }), 303);
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    formError = `That didn't work: ${e.message}.`;
+  }
+}
+
+const note = flash(Astro.url);
+const strict = !!found?.required_status_checks?.strict;
+const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
+---
+<SettingsLayout title={`Branch rule ${pattern}`} repo={{ name, detail: repo }} current="branches">
+  <PageHeader title={pattern} description={own ? "What a change must meet to land on the branches this rule protects." : found ? `No rule of its own yet: ${found.pattern?.replace(/^refs\/heads\//, "")}'s applies. Saving gives ${pattern} its own.` : "Not protected yet. Saving protects it: a pull request with one approval of its head, and the checks below."}>
+    <Button slot="actions" href={repoSettingsPath(name, "branches")}>All rules</Button>
+  </PageHeader>
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+
+    <section class="set-sec" aria-labelledby="req-h">
+      <div class="set-head">
+        <h2 id="req-h">Required checks</h2>
+        <p class="set-count">{rows.length === 0 ? "None" : rows.length === 1 ? "1 check" : `${rows.length} checks`}</p>
+      </div>
+      <form method="post" action={here} class="set-sheet">
+        {rows.length === 0 ? (
+          <p class="set-empty"><Icon name="shield-lock" /> No required checks. A pull request can land whatever its checks say.</p>
+        ) : (
+          <ul class="set-rows rq-rows" aria-labelledby="req-h">
+            {rows.map((r) => (
+              <li class="set-row rq-row">
+                <input type="hidden" name="check" value={r.context} />
+                <label class="rq-name mono" for={`src-${r.context}`}>{r.context}</label>
+                <select id={`src-${r.context}`} name={`source:${r.context}`} class="rq-src">
+                  {SOURCES.map((s) => <option value={s.key} selected={s.key === r.source}>{s.label}</option>)}
+                </select>
+                <Button size="sm" type="submit" name="action" value={`remove:${r.context}`} aria-label={`Stop requiring ${r.context}`}>Remove</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div class="set-body rq-foot">
+          <p class="hint rq-help">githost runs it: only githost's own run of this workflow job counts. A check run or status someone posts with this name doesn't.</p>
+          <label class="rq-strict"><input type="checkbox" name="strict" checked={strict} /> The branch must be up to date before it lands, so checks run on what will land</label>
+        </div>
+        <div class="set-foot">
+          <Button type="submit" variant="primary" name="action" value="save">{own ? "Save" : "Protect " + pattern}</Button>
+        </div>
+      </form>
+      <!-- Its own form, so Enter in the field adds (and never presses a row's Remove); it carries the rule's checks as saved. -->
+      <form method="post" action={here} class="set-sheet rq-addform">
+        {rows.map((r) => <><input type="hidden" name="check" value={r.context} /><input type="hidden" name={`source:${r.context}`} value={r.source} /></>)}
+        {strict && <input type="hidden" name="strict" value="on" />}
+        <div class="set-body rq-addrow">
+          <div class="field rq-add">
+            <label for="rq-context">Add a required check</label>
+            <input id="rq-context" name="context" type="text" class="mono" autocomplete="off" spellcheck="false" list="rq-jobs" aria-describedby="rq-context-hint" />
+            <span class="hint" id="rq-context-hint">{unused.length ? <>Workflow jobs here: {unused.map((j, i) => <>{i > 0 && ", "}<span class="mono">{j}</span></>)}. A job's check starts as “githost runs it”.</> : "A workflow job's name starts as “githost runs it”; any other name, as reported."}</span>
+            <datalist id="rq-jobs">{unused.map((j) => <option value={j} />)}</datalist>
+          </div>
+          <Button type="submit" name="action" value="add">Add</Button>
+        </div>
+      </form>
+    </section>
+  </div>
+</SettingsLayout>
+<style>
+  .rq-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(12rem, 18rem) auto;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+  }
+  .rq-name {
+    font-weight: var(--fw-medium);
+    overflow-wrap: anywhere;
+  }
+  .rq-foot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .rq-help { margin: 0; }
+  .rq-strict {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+    font-size: var(--text-sm);
+  }
+  .rq-addrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-3);
+  }
+  .rq-add { flex: 1 1 14rem; }
+  @media (max-width: 40rem) {
+    .rq-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .rq-src { grid-column: 1 / -1; grid-row: 2; }
+  }
+</style>

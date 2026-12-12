@@ -5,6 +5,11 @@
  * (workflow jobs and agents' own) and commit status, linked to its job page or details. The page
  * loads them with `api.ci.checkRuns` and `api.ci.status` (two calls).
  *
+ * Each says where it came from: a workflow job's check run was run by githost (its own runner,
+ * from the workflow at that commit); a check run or status posted through the API was reported
+ * by whoever posted it ("reported by builder-7 for ines"). Never "verified": the workflow is the
+ * repository's own. With `required`, the base's required checks get a Required label.
+ *
  * A workflow run from a fork that waits for approval (its "Approval required" check, action
  * required) gets an "Approve and run" button for writers (`canApprove`), which posts to the run's
  * page (actions/runs/[id].astro, action=approve).
@@ -12,10 +17,12 @@
  * @example <ChecksSummary repo={name} checks={checks.check_runs} statuses={status.statuses} canApprove={writer} />
  */
 import type { CheckRun, CommitStatus } from "../lib/api";
+import type { RequiredCheck } from "../lib/collab";
 import { ciState, ciWord, jobPath, runPath, took as tookOf } from "../lib/format";
 import Button from "./Button.astro";
 import Box from "./Box.astro";
 import Icon from "./Icon.astro";
+import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
 import Who from "./Who.astro";
 
@@ -29,18 +36,25 @@ interface Props {
   canApprove?: boolean;
   /** As one requirement in the merge box (a disc, "Checks", the roll-up, the runs), not a box of its own. */
   row?: boolean;
+  /** The base's required checks (…/pulls/:n/page): those get a Required label. */
+  required?: RequiredCheck[];
+  /** Whom each agent acts for (lib/collab.ts ownersOf): "reported by builder-7 for ines". */
+  owners?: Map<string, string>;
 }
-const { repo, checks, statuses, level = 2, canApprove = false, row = false } = Astro.props;
+const { repo, checks, statuses, level = 2, canApprove = false, row = false, required = [], owners = new Map() } = Astro.props;
+const requiredNames = new Set(required.map((x) => x.context));
 // The latest check run of each name (a re-run or a second run of a workflow replaces the first).
 const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c])).values()];
 const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : tookOf(c.started_at, c.completed_at, c.status === "completed", c.conclusion));
-type Row = { state: string; name: string; href: string | null; by: { login: string; type: string }; detail: string; took: string; approve?: number };
+/** run: a workflow job githost's runner ran; else reported through the API by `by`. */
+type Row = { state: string; name: string; href: string | null; by: { login: string; type: string }; run: boolean; detail: string; took: string; approve?: number };
 const rows: Row[] = [
   ...latest.map((c) => ({
     state: ciState(c.status, c.conclusion),
     name: c.name,
     href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url,
     by: c.creator,
+    run: !!c.workflow_run_id,
     detail: c.output.title ?? "",
     took: took(c),
     // A fork's run waiting for approval: the run to approve.
@@ -51,6 +65,7 @@ const rows: Row[] = [
     name: s.context,
     href: s.target_url,
     by: s.creator,
+    run: false,
     detail: s.description ?? "",
     took: "",
   })),
@@ -63,6 +78,11 @@ const ok = rows.filter((r) => r.state === "success").length;
 const other = rows.length - bad - waiting - ok;
 const overall = bad ? "failure" : waiting ? "in_progress" : ok ? "success" : "neutral";
 const parts = [bad && `${bad} failing`, waiting && `${waiting} in progress`, ok && `${ok} successful`, other && `${other} skipped or neutral`].filter(Boolean);
+const ran = rows.filter((r) => r.run).length;
+const reported = rows.length - ran;
+// Where they came from, after the states: "· 2 run by githost, 1 reported".
+const sources = [ran && `${ran} run by githost`, reported && `${reported} reported`].filter(Boolean).join(", ");
+const roll = `${parts.join(", ")}${sources ? ` · ${sources}` : ""}`;
 const order = (s: string) => (BAD.has(s) ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
 rows.sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name));
 const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
@@ -72,15 +92,15 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
     <span class="disc" aria-hidden="true"><Icon name={overall === "failure" ? "x" : overall === "in_progress" ? "dot-fill" : overall === "success" ? "check" : "dot-fill"} /></span>
     <div class="checks-req-main">
       <h3 class="checks-req-t">Checks</h3>
-      <p class="checks-req-d">{parts.join(", ")}</p>
+      <p class="checks-req-d">{roll}</p>
     <ul class="checks-req-list">
       {rows.map((r) => {
         const href = safe(r.href);
         return (
           <li class="check-row">
             <StateLabel kind="run" state={r.state} label={ciWord(r.state)} size="sm" />
-            <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{r.detail && <span class="muted small"> · {r.detail}</span>}</span>
-            <span class="check-side small muted"><Who name={r.by.login} kind={r.by.type} size={16} />{r.took && <span class="nowrap">{r.took}</span>}</span>
+            <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.detail && <span class="muted small"> · {r.detail}</span>}</span>
+            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type} size={16} forWhom={owners.get(r.by.login) ?? null} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
             {canApprove && r.approve && (
               <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
             )}
@@ -94,15 +114,15 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
 {rows.length > 0 && !row && (
 
   <Box title="Checks" level={level} flush class="checks" id="checks">
-    <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === "in_progress" ? "running" : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{parts.join(", ")}</span></p>
+    <p class="checks-roll"><StateLabel kind="run" state={overall} label={overall === "failure" ? "failing" : overall === "in_progress" ? "running" : overall === "success" ? "passing" : "neutral"} size="sm" /> <span>{roll}</span></p>
     <ul class="box-rows">
       {rows.map((r) => {
         const href = safe(r.href);
         return (
           <li class="box-row check-row">
             <StateLabel kind="run" state={r.state} label={ciWord(r.state)} size="sm" />
-            <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{r.detail && <span class="muted small"> · {r.detail}</span>}</span>
-            <span class="check-side small muted"><Who name={r.by.login} kind={r.by.type} size={16} />{r.took && <span class="nowrap">{r.took}</span>}</span>
+            <span class="check-name">{href ? <a href={href}>{r.name}</a> : r.name}{requiredNames.has(r.name) && <> <Label size="sm">Required</Label></>}{r.detail && <span class="muted small"> · {r.detail}</span>}</span>
+            <span class="check-side small muted">{r.run ? <span class="nowrap">run by githost</span> : <span class="check-by">reported by <Who name={r.by.login} kind={r.by.type} size={16} forWhom={owners.get(r.by.login) ?? null} /></span>}{r.took && <span class="nowrap">· {r.took}</span>}</span>
             {canApprove && r.approve && (
               <form method="post" action={runPath(repo, r.approve)}><input type="hidden" name="action" value="approve" /><Button type="submit" size="sm" icon="check">Approve and run</Button></form>
             )}
@@ -128,5 +148,6 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   :global(.checks .box-row) { padding: var(--space-2) var(--card-pad); }
   .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
   .check-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; font-weight: var(--fw-medium); }
-  .check-side { display: flex; align-items: center; gap: var(--space-2); }
+  .check-side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+  .check-by { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 </style>
