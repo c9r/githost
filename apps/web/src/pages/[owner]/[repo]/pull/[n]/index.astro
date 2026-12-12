@@ -134,7 +134,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
     <Sidebar place="top" repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull />
 
     <div class="cols">
-      <div class="stack-lg conv-col">
+      <div class="conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={pull.user} forWhom={owners.get(pull.user.login)} at={pull.created_at} verb="opened this" body={pull.body} reactions={issue.reactions} target={`issue:${pull.number}`} canReact={can.can_comment.ok} isAuthor />
@@ -169,7 +169,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         </div>
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
-          <div class="stack-lg">
+          <div class="stack">
             <ReviewForm pull={pull} can={can} me={me?.name} decision={held} />
             <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />
           </div>

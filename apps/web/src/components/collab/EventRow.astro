@@ -77,13 +77,14 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   </li>
 )}
 <style>
-  /* An event is a line in the conversation's margin: its icon on the rail, a quiet sentence. */
-  .ev { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: center; padding: var(--space-1) 0; font-size: var(--text-sm); color: var(--fg-muted); position: relative; }
+  /* An event is a row in the conversation: its icon on the rail, a quiet sentence. */
+  .ev { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--gap-rows); align-items: center; font-size: var(--text-sm); color: var(--fg-muted); position: relative; }
   .ev-icon { display: inline-flex; align-items: center; justify-content: center; justify-self: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); box-shadow: 0 0 0 4px var(--bg-page); position: relative; z-index: 1; }
-  .ev-text { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  /* An event is a row without a border: a row's padding, so its line sits where a bare verdict's does. */
+  .ev-text { margin: 0; padding: var(--pad-row); min-width: 0; overflow-wrap: anywhere; }
   .ev-text :global(.who > a) { font-weight: var(--fw-medium); color: var(--fg-default); display: inline-block; line-height: 24px; }
   .ev-text :global(strong) { font-weight: var(--fw-medium); color: var(--fg-default); }
   @media (max-width: 47.99rem) {
-    .ev { grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-2); }
+    .ev { grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-inline); }
   }
 </style>
