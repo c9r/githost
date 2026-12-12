@@ -226,7 +226,7 @@ try {
     ["/agents", ["builder", "critic"]],
     ["/agents/builder", [" opened</span>"]],
     ["/activity", ["builder"]],
-    ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "2 branches", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
+    ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "Switch branches or tags", "data-bpick", "id=\"clone-url\"", "Download this tree", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
     ["/acceptance/atlas/branches", ["main", "merge by pull request only", "default", "Last commit", "Against main", "Pull request", "direct push"]],

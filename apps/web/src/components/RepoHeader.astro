@@ -13,12 +13,10 @@
  * @example <Layout title="…" repo={{ name, tab: "code", code: "log" }}>
  */
 import type { RepoDetail } from "../lib/api";
-import { cloneUrl, orgPath, repoPath } from "../lib/format";
+import { orgPath, repoPath } from "../lib/format";
 import { FEATURES, repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
-import CloneUrl from "./CloneUrl.astro";
 import Icon from "./Icon.astro";
 import Label from "./Label.astro";
-import Menu from "./Menu.astro";
 import UnderlineNav from "./UnderlineNav.astro";
 export interface Props {
   /** The repository's full name (`name` today, `owner/name` with namespaces). */
@@ -49,7 +47,6 @@ const short = slash > 0 ? name.slice(slash + 1) : name;
 const visibility = ext?.visibility ?? "private";
 const role = detail?.role ?? null;
 const tabs = repoTabs({ name, role, permissions: detail?.permissions, openPulls });
-const url = detail ? cloneUrl(detail.url, Astro.url.origin) : null;
 const Title = primary ? "h1" : "p";
 // Plans: one line, and only once the owner is over what its plan includes (100%): the header is
 // on every page of the repository, so it speaks only when something is about to stop. At 80% the
@@ -77,18 +74,6 @@ const overLine = (() => {
         <Label>{visibility === "public" ? "Public" : "Private"}</Label>
         {role && <Label title="Your role in this repository"><span class="sr-only">Your role: </span><span aria-hidden="true">you: </span>{role}</Label>}
       </span>
-      {url && (
-        <div class="repo-actions">
-          <Menu label="Code" align="end" class="clone-menu" summaryClass="btn btn-sm has-caret">
-            <Icon slot="summary" name="code" /><span slot="summary">Code</span><Icon slot="summary" name="triangle-down" class="caret" />
-            <div class="clone-panel">
-              <p class="menu-title"><Icon name="code" /> Clone</p>
-              <CloneUrl id="clone-url" url={url} label="HTTPS" />
-              <p class="hint">Git asks for credentials: your name, and your token as the password.</p>
-            </div>
-          </Menu>
-        </div>
-      )}
     </div>
     {overLine && (
       <p class="repo-plan-over"><Icon name="alert" /> <span>{overLine} <a href={detail!.plan_page ?? "/settings/plan"}>Plan and usage</a></span></p>
