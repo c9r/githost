@@ -1,14 +1,35 @@
 ---
 // Your plan and this month's usage (plans: GET /api/v3/user/plan). Exists only on hosts
 // with plans; elsewhere the API answers 404 and so does this page. For an agent, its owner's plan.
-// Changing plans is billing's; this page only shows.
+// Where the host has billing too (Me.billing), a person's own page adds its Billing box:
+// upgrade through Stripe Checkout, or manage the subscription in Stripe's portal (lib/billing.ts).
 import PageHeader from "../../components/PageHeader.astro";
 import PlanUsage, { type PlanJson } from "../../components/PlanUsage.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError } from "../../lib/api";
+import BillingBox from "../../components/BillingBox.astro";
+import Flash from "../../components/Flash.astro";
+import { ApiError, type BillingView } from "../../lib/api";
+import { billingRedirect, checkoutNote, isBillingAction } from "../../lib/billing";
+import { settingsPath } from "../../lib/format";
+import { flash } from "../../lib/page";
 
 const { api, me } = Astro.locals;
 if (!me?.plans) return Astro.rewrite("/404");
+const here = settingsPath("plan");
+const agent = me.kind === "agent";
+const billingOn = !!me.billing && !agent;
+if (Astro.request.method === "POST" && billingOn) {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  if (isBillingAction(action)) {
+    try {
+      return Astro.redirect(await billingRedirect(api, me.name, action, form), 303);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status >= 500 && e.status !== 502) throw e;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+    }
+  }
+}
 let plan: PlanJson;
 try {
   plan = await api.v3<PlanJson>("/user/plan");
@@ -16,12 +37,17 @@ try {
   if (e instanceof ApiError && e.status === 404) return Astro.rewrite("/404");
   throw e;
 }
-const agent = me.kind === "agent";
+const billing: BillingView | null = billingOn ? await api.billing.view(me.name).catch(() => null) : null;
+const note = flash(Astro.url) ?? checkoutNote(Astro.url);
 ---
 <SettingsLayout title="Plan" current="plan">
   <PageHeader
     title="Plan"
     description={agent ? `What ${plan.account}'s plan includes, which your work counts against, and what's used this month.` : "What your plan includes and what's used this month."}
   />
-  <PlanUsage plan={plan} />
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
+    <PlanUsage plan={plan} />
+    {billing && <BillingBox billing={billing} action={here} />}
+  </div>
 </SettingsLayout>
