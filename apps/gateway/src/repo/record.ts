@@ -24,17 +24,20 @@ const FOR_YOU_SHOWN = 20;
 
 export type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
 export type Commit = { sha: string; subject: string; date: string; author: Who; merge?: true };
+export type Plan = { path: string; heading: string };
 export type Project = {
   name: string;
   path: string;
   status_line: string | null;
+  /** The first `plan:` file in the project folder, or null. */
+  plan: Plan | null;
   last: Commit | null;
   authors: Who[];
   branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit; status_line: string | null } | null;
 };
 export type ForYou = { path: string; branch: string; project: string | null; line: number; text: string; logins: string[]; phrase: string | null; last: Commit };
 /** The places as `.githost/config` gives them (null: no key, or a config that doesn't parse). */
-export type Places = { status: string | null; projects: string[] };
+export type Places = { status: string | null; plan: string | null; projects: string[] };
 export type RecordSummary = {
   places: Places;
   /** Why the config couldn't be read (its line), or null. */
@@ -45,6 +48,8 @@ export type RecordSummary = {
   /** True until the first summary is computed (it is on its way): everything else is empty. */
   pending: boolean;
   status: { path: string; markdown: string; truncated: boolean; last: Commit | null } | null;
+  /** The first `plan:` file at the root, or null. */
+  plan: Plan | null;
   /** Null without a `projects:` key. */
   projects: Project[] | null;
   notes: { path: string; project: string | null; heading: string; last: Commit }[];
@@ -67,6 +72,7 @@ type Raw = {
   built_from: string | null;
   ref: string | null;
   status: { path: string; markdown: string; truncated: boolean; last: RawCommit | null } | null;
+  plan?: Plan | null;
   projects: null | (Omit<Project, "last" | "authors" | "branch"> & { last: RawCommit | null; authors: RawAuthor[]; branch: (Omit<NonNullable<Project["branch"]>, "last"> & { last: RawCommit }) | null })[];
   notes: { path: string; project: string | null; heading: string; last: RawCommit }[];
   branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: RawCommit }[];
@@ -136,11 +142,12 @@ function shape(raw: Raw, who: (a: RawAuthor) => Who): Omit<RecordSummary, "compu
   const commit = (c: RawCommit): Commit => ({ sha: c.sha, subject: c.subject, date: new Date(c.at).toISOString(), author: who(c.author), ...(c.merge ? { merge: true as const } : {}) });
   const maybe = (c: RawCommit | null) => (c ? commit(c) : null);
   return {
-    places: { status: listOf(parsed, "status")?.[0] ?? null, projects: listOf(parsed, "projects") ?? [] },
+    places: { status: listOf(parsed, "status")?.[0] ?? null, plan: listOf(parsed, "plan")?.[0] ?? null, projects: listOf(parsed, "projects") ?? [] },
     config_error: parsed.error ?? null,
     ref: raw.ref,
     built_from: raw.built_from,
     status: raw.status && { ...raw.status, last: maybe(raw.status.last) },
+    plan: raw.plan ?? null,
     projects: raw.projects && raw.projects.map((p) => ({ ...p, last: maybe(p.last), authors: p.authors.map(who), branch: p.branch && { ...p.branch, last: commit(p.branch.last) } })),
     notes: raw.notes.map((n) => ({ ...n, last: commit(n.last) })),
     branches: raw.branches.map((b) => ({ ...b, last: commit(b.last) })),
@@ -250,6 +257,6 @@ export function readRecord(sql: SqlStorage, viewer: { login: string | null; owne
           .map((r) => JSON.parse(r.body) as ForYou)
       : [];
   if (!row)
-    return { places: { status: null, projects: [] }, config_error: null, ref: null, built_from: null, computed_at: null, pending: true, status: null, projects: null, notes: [], branches: [], branches_total: 0, branches_truncated: false, activity: [], for_you: lines };
+    return { places: { status: null, plan: null, projects: [] }, config_error: null, ref: null, built_from: null, computed_at: null, pending: true, status: null, plan: null, projects: null, notes: [], branches: [], branches_total: 0, branches_truncated: false, activity: [], for_you: lines };
   return { ...(JSON.parse(row.body) as Omit<RecordSummary, "computed_at" | "pending" | "for_you">), computed_at: row.computed_at, pending: false, for_you: lines };
 }
