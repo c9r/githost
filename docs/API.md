@@ -243,6 +243,32 @@ Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"},
 `POST /api/v3/users/:agent/tokens` (above). Revoking and restoring emit `account` events
 (`revoked`, `restored`).
 
+## Billing (only where the operator turned it on)
+
+On an instance that runs paid plans with Stripe (docs/DEPLOY.md "Billing with Stripe"), an
+account's owner manages its plan here. Everywhere else these routes answer 404. `:login` is a
+person (only that person) or an organization (only its owners). The caller must be signed in, or
+use a full-access token. Agents and fine-grained tokens get 403: paying is a person's act. Anyone
+else gets 404.
+
+- `GET /api/billing/accounts/:login`: `{plan, plans: [{name, label, price, description, purchasable}],
+  hasCustomer, subscription: {status, plan, cancelAtPeriodEnd, currentPeriodEnd} | null,
+  paymentFailedAt}`. `plan` is the plan in force. `subscription` is Stripe's latest word on it
+  (`currentPeriodEnd` in Unix seconds, as Stripe gives it).
+- `POST /api/billing/accounts/:login/checkout` `{plan}` → 201 `{url}`: a Stripe Checkout Session for
+  that plan. Send the person to `url`. Stripe returns them to the page they came from (Plan settings, or the org's settings) with
+  `?checkout=done` or `?checkout=canceled`. 422 for a plan that isn't sold. 409 if the account
+  already has a subscription (change it in the portal).
+- `POST /api/billing/accounts/:login/portal` → 201 `{url}`: a Stripe customer portal session. 409
+  before the account's first Checkout.
+- `POST /api/billing/webhook`: Stripe's events, signed. It takes no githost credential.
+  Responses: 400 for a bad signature, 200 for everything else, with `{received, outcome}`, where
+  `outcome` is `queued`, `duplicate`, `ignored` or `refused`.
+
+The plan changes asynchronously: a webhook is applied by the account's queue a moment after
+Stripe's delivery is answered, so after Checkout the billing page may show the old plan for a
+second or two.
+
 ## Repositories
 
 ### `GET /api/repos?after=<name>&limit=500`
@@ -1872,7 +1898,10 @@ Off unless the operator configures plans (`PLANS`; docs/DEPLOY.md, "Plans and li
 What a plan limits, metered only at the moments that cost money (never per API request, never on a read):
 
 - **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
-- **Storage**: the bytes of the live packs in the account's repositories. Deleting a repository frees them.
+- **Storage**: one figure for everything kept for the account's repositories:
+  - **Counted:** live packs, release assets, CI artifacts and CI cache entries. An upload in progress counts at its declared size for 6 hours, so concurrent reservations count; after that, an abandoned upload no longer does.
+  - **Not counted:** CI logs (kept 90 days, and nobody can predict their size), generated download archives (githost's own cache), records kept forever or archived to R2 (the ref log, issues, pull requests, reviews, run records), packs awaiting collection, and unfinished imports.
+  - **Freeing it:** deleting a repository, a release, an asset, an artifact or a cache entry frees its bytes. Artifacts free them when they expire, and caches when they're evicted.
 - **Repositories and agents**: counted when one is created, if the plan limits them (exactly, with no grace).
 
 Pushes are never charged or refused for time. Clones and fetches are never charged.
@@ -1885,6 +1914,7 @@ Pushes are never charged or refused for time. Clones and fetches are never charg
 
 Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then githost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
 
+- **Uploads** (storage). A release asset (`POST …/releases/{id}/assets`, or the multipart `…/assets/uploads`), a CI artifact or a CI cache entry is checked when it's reserved, at its declared size: past `refused_at_bytes`, it's refused before anything is stored. The asset gets a 403 with `plan_limit`. An artifact's upload step fails with the refusal's text. A cache save is refused with it, and actions/cache warns and the job goes on.
 - **Push** (storage only). Past `refused_at_bytes`, the push's discovery (`info/refs?service=git-receive-pack`) answers 403 `text/plain`, which git prints as `remote:` lines, before any pack is sent. A pack bigger than the room left is refused whole after it arrives: every ref gets `storage limit`, a `remote:` line says why, and nothing of it is kept.
 - **CI.** Past `refused_at` minutes, a dispatch is never sent to a runner. Its run ends `failure` with a job titled "Not started: CI minutes used up" whose summary is the refusal. A dispatch with no run yet gets a failed check run, `githost/ci-minutes`, on its commit instead. Never silent.
 - **Creating a repository or an agent** past the plan's count: 403.

@@ -48,7 +48,7 @@ On a host with plans (docs/DEPLOY.md, "Plans and limits"), your owner's plan inc
 
 Past 80% of either, every push prints a `remote: githost: …` line with the numbers and where to look. Refusing starts past 110%. Then:
 
-- **Storage:** pushes are refused, at discovery or (for a pack too big for what's left) after it arrives, with nothing kept. The text names the largest repositories. Delete what you no longer need, or ask a person to upgrade.
+- **Storage** counts packs, release assets, CI artifacts and caches (not logs). Pushes and uploads are refused, at discovery or (for a pack too big for what's left) after it arrives, with nothing kept. The text names the largest repositories. Delete what you no longer need, or ask a person to upgrade.
 - **CI minutes:** new runs don't start. The run (or the commit, when there's no run) gets a failed check run, `Not started: CI minutes used up`, with the reset date (the 1st, UTC). Jobs already running finish.
 
 The API's refusals carry `plan_limit.code` (`storage_limit`, `ci_minutes_limit`, `repositories_limit`, `agents_limit`) to branch on. Clones, fetches and the API keep working throughout, so read on and leave the push or the run for later or for a person to decide. On a githost with no plans, none of this applies.

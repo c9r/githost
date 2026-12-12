@@ -1,4 +1,4 @@
-// CI's compute minutes, kept in the Repo DO until the owner's Account DO has them.
+// CI minutes, kept in the Repo DO until the owner's Account DO has them.
 //
 // When a run ends, its charges are written in the same transaction (record), and sent to the
 // owner's Account DO after the operation that ended it, or by the next alarm (flush): one call
@@ -11,6 +11,8 @@
 
 import { accountStub, type Env } from "../env";
 import { plansOn } from "./plans-config";
+import type { StorageUse } from "./plans-ops";
+import { gitLine } from "./plans-refusal";
 import type { ComputeCharge, Warning } from "./plans";
 
 const PAGE = 50;
@@ -56,4 +58,17 @@ async function flush(sql: SqlStorage, env: Env, owner: string | null): Promise<{
   return { more: sql.exec("SELECT 1 FROM plans_ci_charges LIMIT 1").toArray().length > 0, warnings };
 }
 
-export { recordRun, flush };
+/**
+ * Plans (M6): may this repository store an upload of `bytes` (a CI artifact or cache entry)?
+ * null when it may, or plans are off; else the refusal's text, in the same words as git's and the
+ * API's. One call to the owner's Account DO, from the Repo DO, only with plans.
+ */
+async function uploadRefusal(sql: SqlStorage, env: Env, bytes: number, use: StorageUse): Promise<string | null> {
+  if (!plansOn(env) || !Number.isSafeInteger(bytes) || bytes <= 0) return null;
+  const owner = sql.exec<{ owner: string }>("SELECT owner FROM access_meta LIMIT 1").toArray()[0]?.owner;
+  if (!owner) return null;
+  const r = await accountStub(env, owner).storageRoom(bytes, use);
+  return r ? gitLine(r, env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "") : null;
+}
+
+export { recordRun, flush, uploadRefusal };

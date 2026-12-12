@@ -15,6 +15,8 @@ export interface Me {
   admin: boolean;
   /** Present on a host with plans: the Plan settings page exists. */
   plans?: boolean;
+  /** Present where Stripe billing is configured too: plans can be bought (docs/API.md "Billing"). */
+  billing?: boolean;
 }
 export interface Session { session: string; expiresAt: number; me: Me }
 /** Sign-in (gateway src/signin/api.ts). */
@@ -485,6 +487,15 @@ export interface SearchIssue {
 }
 export interface SearchPage<T> { total_count: number; incomplete_results: boolean; items: T[] }
 
+/** GET /api/billing/accounts/:login. */
+export interface BillingView {
+  plan: string;
+  plans: { name: string; label: string; price: string | null; description: string | null; purchasable: boolean }[];
+  hasCustomer: boolean;
+  subscription: { status: string; plan: string | null; cancelAtPeriodEnd: boolean; currentPeriodEnd: number | null } | null;
+  paymentFailedAt: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -651,6 +662,12 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     /** Who's signed in. `pageView`: charge this to the account's page-view limit (once per page
      * view the person browses to, GET or HEAD; never for a form post, so what they typed is kept). */
     me: (pageView = false) => call<Me>("GET", "/me", undefined, undefined, "application/json", pageView ? { "x-githost-page-view": "1" } : {}),
+    /** An account's billing (docs/API.md "Billing"): its owner's view, and Stripe sessions to send them to. */
+    billing: {
+      view: (login: string) => call<BillingView>("GET", `/billing/accounts/${seg(login)}`),
+      checkout: (login: string, plan: string) => call<{ url: string }>("POST", `/billing/accounts/${seg(login)}/checkout`, undefined, { plan }),
+      portal: (login: string) => call<{ url: string }>("POST", `/billing/accounts/${seg(login)}/portal`, undefined, {}),
+    },
     /** The organizations the signed-in account belongs to (lib/orgs.ts reads it). */
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
