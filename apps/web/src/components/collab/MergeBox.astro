@@ -169,7 +169,7 @@ const hd = q ?? { tone, headline, sub };
           <span class="disc" aria-hidden="true"><Icon name={group ? (groupBad ? "x" : entry.state === "AWAITING_CHECKS" ? "clock" : "check") : "clock"} /></span>
           <div class="mb-row">
             <span class="mb-row-t">Merge group</span>
-            <span class="mb-row-d">
+            <span class="mb-row-d ink-links">
               {group ? (
                 <><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /> on <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
               ) : <>Built with the pull requests ahead of it when its turn comes.</>}
@@ -181,7 +181,7 @@ const hd = q ?? { tone, headline, sub };
     </ul>
     {qa ? (
       entry || waiting ? (
-        <div class="mb-form mb-queue">
+        <div class="mb-form mb-queue ink-links">
           {qa.dequeue.ok ? (
             <form method="post">
               <input type="hidden" name="action" value="dequeue" />

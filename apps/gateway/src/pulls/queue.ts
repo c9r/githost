@@ -276,7 +276,7 @@ export type GroupCheck = { name: string; state: "success" | "failure" | "pending
 /** An entry as the queue's list shows it (Repo.mergeQueue): its pull request and its group's checks. */
 export type ListedEntry = Entry & {
   position: number;
-  pr: { title: string; author: string; authorKind: string } | null;
+  pr: { title: string; author: string; authorKind: string; owner: string | null } | null;
   checks: { state: "success" | "failure" | "pending"; contexts: GroupCheck[] } | null;
 };
 

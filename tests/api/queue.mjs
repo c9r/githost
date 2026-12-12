@@ -164,7 +164,7 @@ export async function mergeQueue(t) {
     eq([(await pull(a.number)).merged, await tip()], [true, gc2.head_sha], "#a then #c landed");
   });
 
-  await check("merge queue: REBASE onto an unchanged base fast-forwards: the group is the pull request's own head", async () => {
+  await check("merge queue: REBASE onto an unchanged base still builds a group of its own: the head's green checks don't count, the group's do", async () => {
     await ok("PUT", api("/branches/main/protection"), {
       body: {
         required_status_checks: { strict: true, contexts: ["ci"] },
@@ -178,13 +178,18 @@ export async function mergeQueue(t) {
     const base = await tip();
     await ci(p.head.sha, "success");
     await call("PUT", v3(`/pulls/${p.number}/queue`), { auth: bearer(bob), body: {} });
-    // Its checks already passed at that sha (the pull's own), so it lands at once, without another run.
+    // The group: the head's commit replayed (a new committer), on main as it is.
+    const g = await groupOf(p.number);
+    expect(g.head_sha !== p.head.sha, `the group is a commit of its own, not the head (${g.head_sha})`);
+    eq(g.base_sha, base, "built on main");
+    await new Promise((r) => setTimeout(r, 500));
+    eq([(await pull(p.number)).merged, await tip()], [false, base], "the head's green check doesn't land it");
+    await ci(g.head_sha, "success");
     const m = await wait(() => pull(p.number), (x) => x.merged, "rebased #p merged");
-    eq([m.merge_commit_sha, m.merged_by?.login, await tip()], [p.head.sha, bob.name, p.head.sha], "fast-forwarded to the head, by its enqueuer");
-    // The group was the head itself: its ref was created at the head, from main's old tip's queue.
+    eq([m.merge_commit_sha, m.merged_by?.login, await tip()], [g.head_sha, bob.name, g.head_sha], "main fast-forwarded to the group it checked, by its enqueuer");
     const log = await ok("GET", api("/log"));
     const made = log.find((e) => e.ref === `refs/heads/gh-readonly-queue/main/pr-${p.number}-${p.head.sha}` && e.old === "0".repeat(40));
-    eq([made?.new, made?.agent], [p.head.sha, bob.name], "the group's ref, at the head, by the enqueuer");
+    eq([made?.new, made?.agent], [g.head_sha, bob.name], "the group's ref, by the enqueuer");
     eq(log.find((e) => e.ref === "refs/heads/main")?.old, base, "main moved from its tip");
   });
 

@@ -1097,3 +1097,19 @@ dl.facts dd {
   width: 14px;
   height: 14px;
 }
+
+/* Ink links for a sentence at any size (design's land-3 brings the same rule in
+   styles/components/meta-line.css; keep that one when it lands): ink at regular weight with a
+   hairline underline in the border's color, clay with its underline on hover and focus. */
+.ink-links a:not(:is(.markdown, .body-text, .who) a) {
+  color: var(--fg-default);
+  font-weight: var(--fw-normal);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-default);
+  text-underline-offset: 0.15em;
+}
+.ink-links a:not(:is(.markdown, .body-text, .who) a):is(:hover, :focus-visible) {
+  color: var(--fg-accent);
+  text-decoration-color: currentColor;
+}

@@ -1168,7 +1168,9 @@ enqueuer, the author, or anyone who may merge can do this. It returns the entry 
 **How it runs.** Entries build in order, one at a time per branch, and at most
 `max_entries_to_build` are built.
 - **Groups.** Each entry's group merges it onto the group ahead of it (or onto the branch's tip),
-  with the queue's merge method. The group goes on
+  with the queue's merge method. A group is always a commit of its own, never the pull request's
+  head: `MERGE` makes a merge commit even onto an unchanged branch, and `REBASE` replays the
+  commits with the enqueuer as committer. So only checks run on the group count, as on GitHub. The group goes on
   `refs/heads/gh-readonly-queue/<branch>/pr-<n>-<head sha>` and is announced as `merge_group`
   `checks_requested`:
   `{"merge_group": {"head_sha", "head_ref", "base_sha", "base_ref", "head_commit"}}`.

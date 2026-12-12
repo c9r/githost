@@ -12,7 +12,7 @@ import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
 import type { IconName } from "../../../../components/icons";
 import Layout from "../../../../layouts/Layout.astro";
-import { kindOf, ms, type QueueEntry } from "../../../../lib/collab";
+import { kindOf, ms, ownersOf, type QueueEntry } from "../../../../lib/collab";
 import { commitPath, pullPath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 
@@ -50,11 +50,11 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
           <ListRow kind="pull" class="mq-row" state="open" position={e.position} href={pullPath(name, e.pull_number)} title={e.title ?? `Pull request #${e.pull_number}`} whyTone={w.tone} whyIcon={w.icon}>
             <Fragment slot="meta">
               <span>#{e.pull_number}</span>
-              {e.user && <><span aria-hidden="true">·</span><Who name={e.user.login} kind={kindOf(e.user)} size={16} /></>}
+              {e.user && <><span aria-hidden="true">·</span><Who name={e.user.login} kind={kindOf(e.user)} size={16} forWhom={ownersOf(undefined, [e.user]).get(e.user.login)} /></>}
               {(!e.user || e.enqueuer.login !== e.user.login) && <><span aria-hidden="true">·</span><span>queued by <Who name={e.enqueuer.login} kind={kindOf(e.enqueuer)} size={16} /></span></>}
               <span aria-hidden="true">·</span><span><Time at={ms(e.enqueued_at)} /></span>
             </Fragment>
-            <Fragment slot="why">{w.text}{g && <> · <a href={commitPath(name, g.head_sha)} class="mono">{g.head_sha.slice(0, 7)}</a></>}</Fragment>
+            <Fragment slot="why"><span class="ink-links">{w.text}{g && <> · <a href={commitPath(name, g.head_sha)} class="mono">{g.head_sha.slice(0, 7)}</a></>}</span></Fragment>
           </ListRow>
         );
       })}
