@@ -422,8 +422,9 @@ export class Registry extends DurableObject<Env> {
       }
       return { login: null, admit: SignInOps.admit(this.sql, ext, claimable), claimable };
     });
-    // Only a claim changes a mirrored row (accounts.site_admin).
-    return r.login !== null && r.claimed ? this.written(r) : { value: r, bookmark: null };
+    // A sign-in stamps its identity's lastUsedAt (and email), and a claim accounts.site_admin and the
+    // settings: mirrored rows, so the person's next read (their sign-in settings, from D1) has them.
+    return r.login !== null ? this.written(r) : { value: r, bookmark: null };
   }
 
   /**
@@ -449,20 +450,24 @@ export class Registry extends DurableObject<Env> {
     return "error" in r ? { value: r, bookmark: null } : this.written(r);
   }
 
-  signinLink(login: string, ext: SignIn.External): "ok" | "already" | "other" | "full" {
-    return this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email));
+  /** Link another identity; its bookmark, so the person's next read of their identities (from D1) has it. */
+  async signinLink(login: string, ext: SignIn.External): Promise<Written<"ok" | "already" | "other" | "full">> {
+    return this.written(this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email)));
   }
 
   /**
    * A person's identity as a backup recorded it (scripts/backup.mjs restoreAccounts), with its
-   * times: "missing" when no person has that login here. Nothing is mirrored (identities aren't).
+   * times: "missing" when no person has that login here. Its bookmark (identities are mirrored).
    */
-  signinRestoreIdentity(login: string, id: SignIn.IdentityDef & Partial<SignIn.IdentityVal>): "ok" | "already" | "other" | "full" | "missing" {
-    return this.ctx.storage.transactionSync(() => {
+  async signinRestoreIdentity(
+    login: string,
+    id: SignIn.IdentityDef & Partial<SignIn.IdentityVal>,
+  ): Promise<Written<"ok" | "already" | "other" | "full" | "missing">> {
+    return this.written(this.ctx.storage.transactionSync(() => {
       const person = this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ? AND type = 'User'", login.toLowerCase()).toArray().length > 0;
       if (!person) return "missing";
       return SignInOps.link(this.sql, login, id, id.email, { createdAt: id.createdAt, lastUsedAt: id.lastUsedAt });
-    });
+    }));
   }
 
   /** Unlink one identity (never the last); its bookmark, so the person's next read has it. */
