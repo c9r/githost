@@ -192,7 +192,15 @@ function withViewer(c: CollabCtx, { live: l, pull: cur, requested: rq }: Settled
     login: c.actor.name,
     decide: c.decide,
     issue: { author: cur.issue.author, state: cur.issue.state, locked: !!cur.issue.locked, pull: true, merged: p.state === "merged" },
-    pull: { reviewState: p.state, target: p.target, headRef: p.headRef, blockers: l.blockers ?? [] },
+    pull: {
+      reviewState: p.state,
+      target: p.target,
+      headRef: p.headRef,
+      blockers: l.blockers ?? [],
+      queue: cur.queueRequired
+        ? { draft: !!p.draft, conflict: l.mergeable === false, entry: cur.queue ?? null, autoMergeBy: p.autoMerge ? (JSON.parse(p.autoMerge) as { by: string }).by : null }
+        : undefined,
+    },
   });
   return { ...pullJson(c, cur, l, rq), viewer: v };
 }
