@@ -1,8 +1,11 @@
-// Required stops on the way up, and the version `pnpm selfhost` deployed (docs/SELFHOST.md, "Upgrades").
+// Required stops, and the version `pnpm selfhost` deployed (docs/SELFHOST.md, "Upgrades").
 //
 // A required stop is a release every instance must run before it goes past it: one whose deploy
-// migrates what a later release stops being able to read (docs/UPGRADING.md, expand then contract).
-// Add the stop's tag here in the release that contracts; nothing else needs to change.
+// migrates what a later release, its contract, stops being able to read (docs/UPGRADING.md, expand
+// then contract). The contract also can't be undone by deploying older code: it deletes or changes
+// what that code needs (a Durable Object class, say), and Cloudflare can't roll back across a class
+// deletion. So both ways are refused: up past the stop without running it, and down from the
+// contract or later to anything before it. Add the entry in the release that contracts.
 //
 // What an instance runs is recorded in its own R2 bucket, at RECORD_KEY, after every successful
 // run: { version, commit, at }. `version` is the release tag when HEAD was exactly on one, else the
@@ -12,8 +15,11 @@ import { execFileSync } from "node:child_process";
 export const REQUIRED_STOPS = [
   // v0.2.0 deletes the Index Durable Object class: an instance must have run v0.1.0, which moves
   // what the Index held, before it goes past it (platform's tenant step 4, expand then contract).
-  "v0.1.0",
+  { stop: "v0.1.0", contract: "v0.2.0" },
 ];
+
+/** "v0.1.0" or "v0.1.0:v0.2.0" (tests) to { stop, contract }. */
+export const parseStop = (x) => (typeof x === "string" ? { stop: x.split(":")[0], contract: x.split(":")[1] } : x);
 
 export const RECORD_KEY = "selfhost/deployed.json";
 
@@ -44,12 +50,30 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
   const notes = [];
   if (!exists) return { ok: true, notes };
   const isAncestor = (a, b) => git("merge-base", "--is-ancestor", a, b) !== null;
-  for (const stop of stops) {
-    const s = git("rev-parse", "--verify", "--quiet", `${stop}^{commit}`);
+  const rev = (r) => git("rev-parse", "--verify", "--quiet", `${r}^{commit}`);
+  const d = deployed && rev(deployed.commit);
+  if (deployed && !d)
+    return {
+      ok: false,
+      message: `this instance runs ${deployed.version}, a commit this checkout doesn't have, so it can't tell whether going to ${target.version} crosses a required stop. Run \`git fetch --tags origin\` and rerun.`,
+    };
+  for (const entry of stops) {
+    const { stop, contract } = parseStop(entry);
+    const s = rev(stop);
     if (!s) {
       notes.push(`required stop ${stop} isn't in this checkout (\`git fetch --tags\`); not checked`);
       continue;
     }
+    // Down: from the contract (or, before it's tagged here, anything past the stop) to before it.
+    const c = contract && rev(contract);
+    const past = (x) => (c ? isAncestor(c, x) : isAncestor(s, x) && s !== x);
+    if (d && past(d) && !past(target.commit))
+      return {
+        ok: false,
+        message:
+          `this instance runs ${deployed.version}, and ${target.version} is before ${contract ?? `the release after ${stop}`}, which removed what older releases need (a Durable Object class). Deploying older code can't undo that, and Cloudflare can't roll back across it.\n` +
+          `  To go back, restore from a point in time before the upgrade (docs/SELFHOST.md, "If an upgrade goes wrong"; docs/BACKUP.md). To stay, check out ${deployed.version} or later.`,
+      };
     // Only a target past the stop can skip it.
     if (!(isAncestor(s, target.commit) && s !== target.commit)) continue;
     if (!deployed)
@@ -59,12 +83,6 @@ export function checkStops({ deployed, target, exists, stops = REQUIRED_STOPS, g
           `this instance has no record of the version it runs (it was last deployed before \`pnpm selfhost\` recorded versions), and ${target.version} is past the required stop ${stop}.\n` +
           `  Check out ${stop}, run \`pnpm selfhost\` with the same settings, then come back to ${target.version} and run it again.\n` +
           `  If the instance already runs ${stop} or later, say so once: \`pnpm selfhost --deployed ${stop}\`.`,
-      };
-    const d = git("rev-parse", "--verify", "--quiet", `${deployed.commit}^{commit}`);
-    if (!d)
-      return {
-        ok: false,
-        message: `this instance runs ${deployed.version}, a commit this checkout doesn't have, so it can't tell whether it has passed the required stop ${stop}. Run \`git fetch --tags origin\` and rerun.`,
       };
     if (!isAncestor(s, d))
       return {
