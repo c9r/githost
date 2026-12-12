@@ -11,8 +11,9 @@ import Icon from "../../../components/Icon.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
+import Unset from "../../../components/record/Unset.astro";
 import type { Readme } from "../../../lib/api";
-import { blobPath, branchesPath, commitPath, comparePath, repoParam, treePath } from "../../../lib/format";
+import { repoPath, blobPath, branchesPath, commitPath, comparePath, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { loadRecord, type Record, type Who as RecordWho } from "../../../lib/record";
 
@@ -20,11 +21,14 @@ const name = repoParam(Astro.params);
 const { api, me } = Astro.locals;
 const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name, me?.name ?? null)]));
 if (data instanceof Response) return data;
-const [repo, record] = data as [Awaited<ReturnType<typeof api.repo>>, Record];
+const [repo, found] = data as [Awaited<ReturnType<typeof api.repo>>, Record | null];
+// Only a repository with .githost/config has a record; any other keeps its code home.
+if (!found || !found.places) return Astro.redirect(repoPath(name), 302);
+const record = found;
+const places = found.places;
 const ref = record.ref;
 // The status as the engine renders it (the web app renders no Markdown of its own).
 const statusHtml: Readme | null = record.status ? await api.readme(name, { ref, path: record.status.path }).catch(() => null) : null;
-const fromReadme = record.status && /README\.md$/i.test(record.status.path);
 const at = (c: { date: string }) => Date.parse(c.date);
 const whoName = (w: RecordWho) => w.login ?? w.name ?? w.email;
 const projectOfBranch = (b: string) => (b.startsWith("project/") ? b.slice("project/".length) : null);
@@ -41,34 +45,33 @@ const notes = record.notes.slice(0, 6);
 const moreProjects = Math.max(0, record.projects.length - 8);
 const moreBranches = record.branches_total - record.branches.length;
 ---
-<Layout title={`Record · ${repo.name}`} repo={{ name, tab: "record", detail: repo, primary: true }}>
+<Layout title={`Record · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
   {record.pending ? (
     <Blankslate icon="book" title="Putting the record together" level={2}>Back in a moment.</Blankslate>
   ) : (
   <div class="cols">
     <div class="stack-lg main">
-      <section class="stack" aria-labelledby="stands-h">
+      {places.status ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Where it stands</h2>
           {record.computed_at && <span class="small muted">Updated <Time at={record.computed_at} /></span>}
         </div>
         {!record.status ? (
-          <Blankslate icon="file" title="No status yet" level={3}>A STATUS.md at the root appears here, with who last changed it.</Blankslate>
+          <Blankslate icon="file" title="No status yet" level={3}>{places.status} appears here once it's written, with who last changed it.</Blankslate>
         ) : (
           <Box title={record.status.path} id="status" flush>
             <Fragment slot="actions"><a class="small" href={blobPath(name, ref, record.status.path)}>View file</a></Fragment>
             {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} /> · changed <Time at={at(record.status.last)} /></p>}
-            {fromReadme && <p class="small muted pad">From README.md. Add STATUS.md and it takes this place.</p>}
-            {statusHtml ? <article class="markdown status-body" set:html={statusHtml.html} /> : <pre class="status-body">{record.status.markdown}</pre>}
+                        {statusHtml ? <article class="markdown status-body" set:html={statusHtml.html} /> : <pre class="status-body">{record.status.markdown}</pre>}
           </Box>
         )}
-      </section>
+      </section>) : <Unset key="status" example="STATUS.md" what="Where it stands: the file that says where the work is" />}
 
-      <section class="stack" aria-labelledby="projects-h">
+      {places.projects.length > 0 ? (<section class="stack" aria-labelledby="projects-h">
         <div class="section-head"><h2 id="projects-h">Projects</h2><a class="small" href={branchesPath(name)}>Branches</a></div>
         <p class="muted small lede">Work in progress, one branch per project.</p>
         {record.projects.length === 0 ? (
-          <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A branch named <code>project/&lt;name&gt;</code> appears here as a project, with who's working in it.</Blankslate>
+          <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder in {places.projects.join(", ")} appears here as a project, with its <code>project/&lt;name&gt;</code> branch and who's working in it.</Blankslate>
         ) : (
           <ul class="box box-rows projects" aria-labelledby="projects-h">
             {record.projects.slice(0, 8).map((p) => (
@@ -93,7 +96,7 @@ const moreBranches = record.branches_total - record.branches.length;
             {moreProjects > 0 && <li class="box-row small muted">and {moreProjects} more {moreProjects === 1 ? "project" : "projects"}</li>}
           </ul>
         )}
-      </section>
+      </section>) : <Unset key="projects" example="projects/" what="Projects: a folder of folders, one per project" />}
 
       <section class="stack" aria-labelledby="notes-h">
         <h2 id="notes-h">Recent notes</h2>
