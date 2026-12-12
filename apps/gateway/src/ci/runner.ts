@@ -70,7 +70,7 @@ const FINAL_STATUSES = new Set([400, 404, 405, 413, 415, 422]);
 
 /**
  * Send a dispatch: null when the runner took it, else why not (unreachable, a passing refusal),
- * or a `Refusal` that is final, not retried: the owner's plan refuses it (compute minutes used
+ * or a `Refusal` that is final, not retried: the owner's plan refuses it (CI minutes used
  * up; src/plans), or the runner answered one of FINAL_STATUSES. The plan check is one call to
  * the owner's Account DO, only with PLANS set.
  */
