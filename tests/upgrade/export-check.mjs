@@ -20,7 +20,9 @@ const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "write", rot: "read" }
  * goes from an object to null. The seed's run always completes before a seed is cached
  * (run.mjs), so this compare never meets one; if it does, the difference should show.
  */
-const DIFFERS = [/\.id$/, /\.node_id$/, /^repos\.upa\.(hooks|hook)\b/, /\.(pushed_at|updated_at)$/];
+// Ids name the repository by its id (node ids too, api/graphql/ids.ts, as GraphQL's always did), so
+// a repository restored as a new one answers new ids: they differ, the rest must not.
+const DIFFERS = [/\.id$/, /\.node_id$/, /\.check_suite_node_id$/, /^repos\.upa\.(hooks|hook)\b/, /\.(pushed_at|updated_at)$/];
 
 /** `manifest` with upa pointing at `name`, and only upa. */
 function aimed(manifest, name, principals = manifest.principals) {
