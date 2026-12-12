@@ -1,0 +1,36 @@
+---
+/**
+ * The sheet a pull request or issue list sits on: a head row with the state tabs (Open / Closed /
+ * All) on the left and the filters on the right, as GitHub's lists put them, then the rows
+ * (ListRow). The caption is the list's heading for screen readers; the tabs say it to the eye.
+ *
+ * @example <ListSheet caption="Open pull requests, most recently updated first"><SubNav slot="tabs" …/>{rows}</ListSheet>
+ */
+interface Props { caption: string; id?: string; empty?: boolean }
+const { caption, id = "list-h", empty = false } = Astro.props;
+---
+<section class="lsheet" aria-labelledby={id}>
+  <h2 id={id} class="sr-only">{caption}</h2>
+  <div class="lsheet-head">
+    <div class="lsheet-tabs"><slot name="tabs" /></div>
+    {Astro.slots.has("filters") && <div class="lsheet-filters"><slot name="filters" /></div>}
+  </div>
+  {empty ? <div class="lsheet-empty"><slot name="empty" /></div> : <ul class="lsheet-rows"><slot /></ul>}
+</section>
+<style>
+  .lsheet { border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .lsheet-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--card-pad); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .lsheet-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .lsheet-rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: calc(2rem + var(--card-pad)) minmax(0, 1fr) minmax(0, max-content) max-content; }
+  @media (max-width: 47.99rem) { .lsheet-rows { grid-template-columns: 1fr; } }
+  .lsheet-empty :global(.blankslate) { border: 0; box-shadow: none; background: transparent; }
+  /* The state tabs in the head: quiet words with counts; the current one in ink and semibold with an
+     underline in clay, not a filled block. */
+  .lsheet-tabs :global(.subnav ul) { gap: var(--space-1); border: 0; background: transparent; }
+  .lsheet-tabs :global(.subnav li + li) { border-left: 0; }
+  .lsheet-tabs :global(.subnav a) { border: 0; background: transparent; color: var(--fg-muted); font-weight: var(--fw-medium); padding: var(--space-2) var(--space-2); min-height: 2rem; box-shadow: inset 0 -2px 0 transparent; }
+  .lsheet-tabs :global(.subnav a:hover) { color: var(--fg-default); background: transparent; }
+  .lsheet-tabs :global(.subnav a[aria-current="page"]) { background: transparent; color: var(--fg-default); font-weight: var(--fw-medium); box-shadow: inset 0 -2px 0 var(--fg-accent); }
+  .lsheet-tabs :global(.subnav a[aria-current="page"] .counter) { background: var(--bg-neutral); color: var(--fg-default); }
+  .lsheet-tabs :global(.subnav a .octicon) { color: inherit; }
+</style>

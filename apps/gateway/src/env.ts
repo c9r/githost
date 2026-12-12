@@ -28,6 +28,8 @@ export interface Env {
   HOOK_DELIVERIES?: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
+  /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
+  WEBHOOK_PRIVATE_TARGETS?: string;
   /** Bearer token for /acceptance/* (administrator). */
   ACCEPTANCE_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
