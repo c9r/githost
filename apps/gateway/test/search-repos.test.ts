@@ -27,19 +27,32 @@ const search = (text: string, readable: string[] | null = null, sort: string | n
 const ftsCount = async () => (await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM repos_fts").first<{ n: number }>())!.n;
 
 describe("repository search (S2)", () => {
-  it("a created repository has its row in D1 at once; facts apply by v, pushed_at by the hour, unknown ids not at all", async () => {
+  it("only public repositories have facts: by visibility event seq; facts apply by v, pushed_at by the hour, unknown ids not at all", async () => {
     for (const n of ["srs-a", "srs-b"]) expect((await post("/acceptance/repos", { name: n, writers: [], readers: [] })).status).toBe(201);
     const a = await idOf("srs-a");
-    expect(await e.DB_ACCOUNTS.prepare("SELECT name, description FROM repo_facts WHERE id = ?").bind(a).first()).toEqual({ name: "srs-a", description: null });
+    const b = await idOf("srs-b");
+    const row = (id: number) => e.DB_ACCOUNTS.prepare("SELECT name, description FROM repo_facts WHERE id = ?").bind(id).first();
+    // Created private (the acceptance interface's): no facts in the directory; its tenant has them.
+    expect(await row(a)).toBeNull();
+    // Turned public: a row at once, filled by the next state message. A late, older event never undoes a newer one.
+    await reg().indexFacts([], [{ id: a, seq: 3, public: true }, { id: b, seq: 3, public: true }]);
+    expect(await row(a)).toEqual({ name: "srs-a", description: null });
+    await reg().indexFacts([], [{ id: a, seq: 2, public: false }]);
+    expect(await row(a)).toEqual({ name: "srs-a", description: null });
+    await reg().indexFacts([], [{ id: a, seq: 4, public: false }]);
+    expect(await row(a)).toBeNull();
+    await reg().indexFacts([], [{ id: a, seq: 5, public: true }]);
+    // A tenant's backfill forgets private repositories' facts, never one a newer event made public.
+    expect((await reg().forgetFacts([a])).value).toBe(0);
     const t = 1_800_000_000_000;
-    await reg().indexGrants([], [{ id: a, v: 5, description: "A parser for maps", default_branch: "main", pushed_at: t }]);
+    await reg().indexFacts([{ id: a, v: 5, description: "A parser for maps", default_branch: "main", pushed_at: t }]);
     // Older v: the description stays; a push less than an hour on: pushed_at stays.
-    await reg().indexGrants([], [{ id: a, v: 4, description: "stale", default_branch: "old", pushed_at: t + PUSHED_AT_STEP_MS - 1 }]);
+    await reg().indexFacts([{ id: a, v: 4, description: "stale", default_branch: "old", pushed_at: t + PUSHED_AT_STEP_MS - 1 }]);
     expect(await facts(a)).toMatchObject({ description: "A parser for maps", default_branch: "main", pushed_at: t, state_v: 5 });
-    await reg().indexGrants([], [{ id: a, v: 6, description: "A parser for atlases", default_branch: "main", pushed_at: t + PUSHED_AT_STEP_MS }]);
+    await reg().indexFacts([{ id: a, v: 6, description: "A parser for atlases", default_branch: "main", pushed_at: t + PUSHED_AT_STEP_MS }]);
     expect(await facts(a)).toMatchObject({ description: "A parser for atlases", pushed_at: t + PUSHED_AT_STEP_MS, state_v: 6 });
     // A deleted repository's late message names an id no row has.
-    await reg().indexGrants([], [{ id: 987654, v: 9, description: "ghost", default_branch: "main", pushed_at: t }]);
+    await reg().indexFacts([{ id: 987654, v: 9, description: "ghost", default_branch: "main", pushed_at: t }]);
     expect(await facts(987654)).toBeNull();
     await drain();
     expect(await e.DB_ACCOUNTS.prepare("SELECT description, default_branch, pushed_at FROM repo_facts WHERE id = ?").bind(a).first()).toEqual({
