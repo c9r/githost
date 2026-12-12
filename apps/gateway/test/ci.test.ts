@@ -382,9 +382,20 @@ describe("fork pull requests and failure notifications", () => {
 describe("approval for runs from forks", () => {
   const PR = { number: 7, baseRef: "main", baseSha: SHA, headRef: "feature", action: "opened", fork: true, author: "mallory" };
   type Reg = { runId: number; attempt: number; jobIds: Record<string, number>; cancelled: boolean; approval?: string; secrets: Record<string, string> };
-  async function forkRun(stub: ReturnType<typeof fresh>, pr: Record<string, unknown>, grants: [string, string][] = []) {
+  async function forkRun(stub: ReturnType<typeof fresh>, pr: Record<string, unknown>, grants: [string, string][] = [], authorChain?: unknown[]) {
     const dispatchId = await runInDurableObject(stub, (_: Repo, state) => {
       state.storage.sql.exec(ACCESS_SCHEMA);
+      if (authorChain) {
+        // The pull's row as openPull leaves it, as far as this needs: its author's chain (the rest filled in blank).
+        const cols = state.storage.sql
+          .exec<{ name: string; type: string; notnull: number; dflt_value: unknown; pk: number }>("PRAGMA table_info(reviews)")
+          .toArray()
+          .filter((c) => c.notnull && c.dflt_value === null && !c.pk);
+        state.storage.sql.exec(
+          `INSERT INTO reviews (id, author_chain${cols.map((c) => `, ${c.name}`).join("")}) VALUES (?, ?${cols.map(() => ", ?").join("")})`,
+          pr.number, JSON.stringify(authorChain), ...cols.map((c) => (/INT/i.test(c.type) ? 0 : "")),
+        );
+      }
       state.storage.sql.exec("INSERT INTO access_meta (id, owner, owner_type, name, created_at) VALUES (1, 'acceptance', 'Organization', 'x', 0)");
       for (const [login, role] of grants) setCollaborator(state.storage.sql, { login, type: "User", role: role as never, refs: null });
       return new CiStore(state.storage, env, "acceptance/x").newDispatch({ repo: "acceptance/x", sha: SHA, ref: "refs/pull/7/head", actor: "mallory", event: "pull_request", pr } as never).dispatchId;
@@ -410,6 +421,16 @@ describe("approval for runs from forks", () => {
     expect(held((await forkRun(fresh(), { ...PR, association: "NONE" }, [["mallory", "write"]])).reg)).toBe(false);
     // A pull request from the same repository never waits.
     expect(held((await forkRun(fresh(), { ...PR, fork: undefined })).reg)).toBe(false);
+  });
+
+  it("an agent author is capped by its chain (V2): a narrowed agent's fork pull request is held", async () => {
+    const chain = [{ id: 5, login: "mal-person", type: "User" }];
+    // The agent writes, its person only reads: held, as can() would refuse it a write.
+    expect(held((await forkRun(fresh(), PR, [["mallory", "write"], ["mal-person", "read"]], chain)).reg)).toBe(true);
+    // Its person has no role here at all: held.
+    expect(held((await forkRun(fresh(), PR, [["mallory", "admin"]], chain)).reg)).toBe(true);
+    // Both write: it runs.
+    expect(held((await forkRun(fresh(), PR, [["mallory", "write"], ["mal-person", "write"]], chain)).reg)).toBe(false);
   });
 
   it("a held run starts nothing until a writer approves it; then it runs in the same attempt, approval on record", async () => {

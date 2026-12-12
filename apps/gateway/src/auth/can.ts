@@ -158,7 +158,7 @@ function inheritedRole(s: Subject, r: RepoPolicy): Role | null {
 }
 
 /** The subject's role on the repository from its own sources: the highest of each (MODEL.md §2), or null. */
-function ownRole(s: Subject, r: RepoPolicy): Role | null {
+export function ownRole(s: Subject, r: RepoPolicy): Role | null {
   if (s.job) return s.job.repoKey === `r${r.id}` ? "write" : null;
   const direct = s.type === "Anonymous" ? null : (r.collaborators[lc(s.login)]?.role ?? null);
   return maxRole(inheritedRole(s, r), direct);

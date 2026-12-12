@@ -501,8 +501,11 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const kind = parts[0] === "users" || v.kind === "human" ? "human" : v.kind === "agent" || v.kind === undefined ? "agent" : fail(400, "kind must be agent or human");
     if (kind === "human" ? !validLogin(name) : !validAcceptanceLogin(name)) fail(400, invalidLogin("invalid name", name));
     const owner = kind === "agent" ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG) : null;
-    if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !(await accountsForWrite(env, [owner])).some((x) => x.type !== "Bot"))
-      fail(422, "owner must be a user or organization");
+    const ownerAccount = owner && owner.toLowerCase() !== ACCEPTANCE_ORG ? (await accountsForWrite(env, [owner])).find((x) => x.type !== "Bot") : undefined;
+    if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !ownerAccount) fail(422, "owner must be a user or organization");
+    // V2: a person's agent does at most what its person can, however it was made (an
+    // administrator's, a restore's): its person is its creator and chain. An org's stays a root.
+    const person = kind === "agent" && ownerAccount?.type === "User" ? { id: ownerAccount.id, login: ownerAccount.login } : null;
     const fullName = optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
     // An agent of a person or org goes in its owner's list too, as one its owner made would
     // (api/agents.ts createAgent): its place reserved first, so a full list leaves no stray agent.
@@ -519,12 +522,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       siteAdmin: kind === "human" && v.admin === true,
       name: fullName,
       bio: optStr(v.bio, "bio", 160) ?? "",
+      ...(person ? { creator: person, chain: [{ ...person, type: "User" as const }] } : {}),
     });
     if (id === null) {
       await list?.dropAgent(name);
       fail(409, "name taken");
     }
-    await list?.agentMade(name, id!, fullName);
+    await list?.agentMade(name, id!, fullName, person?.login ?? null);
     // `"token": false`: no credential at all (a restore; people sign in through their provider).
     const t = v.token === false ? null : await accountStub(env, name).createToken({ name: "initial", full: true });
     return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null }, 201);
