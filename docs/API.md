@@ -1865,7 +1865,7 @@ The caller's account notices: a plan's warnings, and billing's news. These are t
 ### `GET /api/v3/admin/accounts/{login}/plan`, `PUT` `{"plan", "reason"?}`
 
 Site administrators only (anyone else: 404).
-- `GET` is the account's plan and usage (as above) plus `engine_minutes`: the git engine time this month's pushes kept running, min(minutes since that repository's last push, `ENGINE_IDLE_MS`) per push, at least 1. That's the operator's figure, never a limit and never shown to the account.
+- `GET` is the account's plan and usage (as above) plus `engine_minutes`: the git engine time this month's pushes kept running, min(minutes since that repository's last push, `ENGINE_IDLE_MS`) per push, at least 1. That's the operator's figure, never a limit and never shown to the account. It counts pushes only, so it isn't the whole engine bill. Engines also run for fetches the engine serves (shallow, filtered), merges, repacks, and prewarming when a signed-in person opens a repository, and none of that is in it.
 - `PUT` sets an account's plan to a configured one (422 otherwise). Setting the plan it already has changes nothing. Billing (Stripe) sets plans the same way, from inside the account's DO. Usage this month is kept across a change, so a raised limit applies at once.
 
 ## Development only: the demo seed's clock
