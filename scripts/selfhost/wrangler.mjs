@@ -81,7 +81,7 @@ function loadState(stateFile) {
 
 /**
  * A recording stand-in for wrangler's account commands. `log` collects
- * `{ args, effect }`, where effect is "read", "create", "write" (an object put) or "deploy".
+ * `{ args, effect }`, where effect is "read", "create", "write" (an object put), "delete" or "deploy".
  */
 export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
   const state = loadState(stateFile);
@@ -167,6 +167,20 @@ export function recordingWrangler({ stateFile, registryHost, accountId } = {}) {
       b.objects[key] = readFileSync(a[a.indexOf("--file") + 1], "utf8");
       save();
       return ok(`Creating object "${key}" in bucket "${bucket}".\nUpload complete.\n`);
+    }
+    if (c0 === "d1" && c1 === "delete") {
+      rec("delete");
+      if (!state.d1.some((d) => d.name === c2)) return notFound(`/accounts/${state.account.id}/d1/database/${c2}`, 7404);
+      state.d1 = state.d1.filter((d) => d.name !== c2);
+      save();
+      return ok(`Deleting ${c2}...\nDeleted '${c2}' successfully.\n`);
+    }
+    if (c0 === "queues" && c1 === "delete") {
+      rec("delete");
+      if (!state.queues.includes(c2)) return notFound(`/accounts/${state.account.id}/queues?name=${c2}`, 11000);
+      state.queues = state.queues.filter((q) => q !== c2);
+      save();
+      return ok(`Deleting queue ${c2}.\nDeleted queue ${c2}.\n`);
     }
     if (c0 === "queues" && c1 === "info") {
       rec("read");
