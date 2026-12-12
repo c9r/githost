@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
 import { migrateD1 } from "../d1migrate";
+import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "../mirror";
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
@@ -136,21 +137,21 @@ export function legacyRole(r: string | null): "reader" | "writer" | "admin" | nu
 }
 
 /** A handle's owner, lowercased: `owner/name`, or the acceptance org for a bare name. */
-const OWNER_OF = (col: string) => `CASE WHEN instr(${col}, '/') > 0 THEN lower(substr(${col}, 1, instr(${col}, '/') - 1)) ELSE 'acceptance' END`;
+export const OWNER_OF = (col: string) => `CASE WHEN instr(${col}, '/') > 0 THEN lower(substr(${col}, 1, instr(${col}, '/') - 1)) ELSE 'acceptance' END`;
 const ownerOf = (handle: string) => (handle.includes("/") ? handle.slice(0, handle.indexOf("/")).toLowerCase() : "acceptance");
 /**
  * A Bot account `bo` whose owner is a User (aliased `bu`): the User administers the Bot's
  * repositories, as can() does. An organization owning a Bot (the acceptance agents' "acceptance")
  * gives nobody extra reach.
  */
-const BOT_USER = `accounts bo JOIN accounts bu ON bu.login = bo.bot_owner AND bu.type = 'User'`;
+export const BOT_USER = `accounts bo JOIN accounts bu ON bu.login = bo.bot_owner AND bu.type = 'User'`;
 /**
  * A row's repository id: its `rid`, or until the backfill is done, its handle's current id
  * (access, team_grants and review_index rows only ever belong to the handle's current repository).
  */
-const ridOf = (t: string, done: boolean) => (done ? `${t}.rid` : `COALESCE(${t}.rid, (SELECT x.id FROM repos x WHERE x.repo = ${t}.repo))`);
+export const ridOf = (t: string, done: boolean) => (done ? `${t}.rid` : `COALESCE(${t}.rid, (SELECT x.id FROM repos x WHERE x.repo = ${t}.repo))`);
 /** A feed row's: as ridOf, but a row from before the handle's last deletion has none (hidden). */
-const feedRid = (t: string, done: boolean) =>
+export const feedRid = (t: string, done: boolean) =>
   done ? `${t}.rid` : `COALESCE(${t}.rid, (SELECT x.id FROM repos x WHERE x.repo = ${t}.repo AND ${t}.repo_seq > x.gone_seq))`;
 /** The backfill: tables, how each row's id is found, and how big a row is (bounded per alarm). */
 const BACKFILL: { table: string; rid: string; bytes: string }[] = [
@@ -162,7 +163,7 @@ const BACKFILL: { table: string; rid: string; bytes: string }[] = [
 export const BACKFILL_ROWS = 2000;
 export const BACKFILL_BYTES = 1 << 20;
 /** Legacy role → rank (0: none). */
-const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
+export const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
 /** An org's base role ("none" is none). */
 const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
 
@@ -173,7 +174,7 @@ const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRo
  * `login` and `lc` are SQL expressions (the login as given, and lowercased); `n` placeholders
  * each, in the order of `rankArgs`.
  */
-function rankSql(login: string, lc: string, done: boolean, r = "r"): string {
+export function rankSql(login: string, lc: string, done: boolean, r = "r"): string {
   const direct = `(SELECT ${RANK("a.role")} FROM access a WHERE ${ridOf("a", done)} = ${r}.id AND a.login = ${login})`;
   const owner = `(CASE WHEN ${r}.owner = ${lc} THEN 3 ELSE 0 END)`;
   const bot = `(SELECT 3 FROM ${BOT_USER} WHERE bo.login = ${r}.owner AND bo.bot_owner = ${lc})`;
@@ -183,7 +184,7 @@ function rankSql(login: string, lc: string, done: boolean, r = "r"): string {
      WHERE ${ridOf("g", done)} = ${r}.id AND g.role IS NOT NULL AND tm.login = ${lc} AND tm.present = 1)`;
   return `MAX(COALESCE(${direct}, 0), ${owner}, COALESCE(${bot}, 0), COALESCE(${org}, 0), COALESCE(${team}, 0))`;
 }
-const rankArgs = (name: string) => [name, ...Array(4).fill(name.toLowerCase())];
+export const rankArgs = (name: string) => [name, ...Array(4).fill(name.toLowerCase())];
 
 const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
 
@@ -301,14 +302,36 @@ function indexBaseline(sql: SqlStorage): void {
   `);
 }
 
+/** What the Index mirrors to DB_INDEX (migrations/d1-index): every row of these tables, as they are. */
+export const INDEX_MIRROR: readonly MirrorTable[] = [
+  { name: "feed", key: ["seq"], cols: ["seq", "repo", "repo_seq", "type", "agent", "kind", "at", "data", "agent_id", "rid"] },
+  {
+    name: "repos",
+    key: ["repo"],
+    cols: ["repo", "created_at", "visibility", "head", "refs", "updated_at", "last_push", "open_reviews", "state_v", "owner", "seen_seq", "gone_seq", "id", "gone_id"],
+  },
+  { name: "access", key: ["repo", "login"], cols: ["repo", "login", "role", "refs", "seq", "rid"] },
+  { name: "review_index", key: ["repo", "kind", "number"], cols: ["repo", "kind", "number", "state", "updated_at", "data", "v", "rid"] },
+  { name: "accounts", key: ["login"], cols: ["login", "id", "type", "site_admin", "seq", "bot_owner"] },
+  { name: "org_members", key: ["org", "login"], cols: ["org", "login", "role", "seq"] },
+  { name: "org_base", key: ["org"], cols: ["org", "base", "seq"] },
+  { name: "teams", key: ["org", "tid"], cols: ["org", "tid", "slug", "deleted", "seq"] },
+  { name: "team_members", key: ["org", "tid", "login"], cols: ["org", "tid", "login", "present", "seq"] },
+  { name: "team_grants", key: ["repo", "tid"], cols: ["repo", "tid", "org", "role", "seq", "rid"] },
+];
+
 /** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
-export const INDEX_MIGRATIONS: readonly Migration[] = [baseline("index", (s) => indexBaseline(s.sql))];
+export const INDEX_MIGRATIONS: readonly Migration[] = [
+  baseline("index", (s) => indexBaseline(s.sql)),
+  // The outbox of the mirror to DB_INDEX, and every row from before it (src/mirror.ts).
+  ...mirrorMigrations(INDEX_MIRROR),
+];
 
 export class Index extends DurableObject<Env> {
   private sql: SqlStorage;
   /** The rid backfill is done: reads take `rid` as it is. */
   private done = false;
-  private waiters = new Set<() => void>();
+  private mirror!: Mirror;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -317,6 +340,7 @@ export class Index extends DurableObject<Env> {
 
     // DB_INDEX, the read copy this DO writes (src/d1migrate.ts): current before any call.
     void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_INDEX, "index").catch((e) => console.error("DB_INDEX migration", e)));
+    this.mirror = new Mirror(ctx, () => this.env.DB_INDEX, INDEX_MIRROR, () => migrateD1(this.sql, this.env.DB_INDEX, "index"));
     this.done = this.meta("rid_backfill") === "done";
     if (!this.done) {
       if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
@@ -325,11 +349,15 @@ export class Index extends DurableObject<Env> {
   }
 
   /**
-   * Apply this DO's pending D1 migrations now and return the versions (admin, after a deploy:
-   * Workers read DB_INDEX before a quiet DO would wake and migrate it). Throws if D1 refuses.
+   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync, or /internal/mirror/sync
+   * on loopback for serve). Reads never wake this DO, so until something does, DB_INDEX lacks
+   * the tables and rows it holds. Applies the D1 migrations and drains one flush's worth of the
+   * outbox (bounded); the caller repeats until `pending` is 0.
    */
-  async migrate(): Promise<Record<string, number>> {
-    return { "d1:index": await migrateD1(this.sql, this.env.DB_INDEX, "index") };
+  async sync(): Promise<MirrorStatus> {
+    await migrateD1(this.sql, this.env.DB_INDEX, "index");
+    await this.mirror.flush();
+    return this.mirror.status();
   }
 
   // ---- the rid backfill: bounded, one alarm at a time ----
@@ -386,14 +414,42 @@ export class Index extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    if (this.backfill().left) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    // The mirror first: it re-arms itself while it has work; the backfill's re-arm comes after.
+    await this.mirror.alarm();
+    if (this.backfill().left) {
+      const at = await this.ctx.storage.getAlarm();
+      if (at === null || at > Date.now() + 1000) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    }
     await warnIfLarge(this.ctx.storage, "the Index DO");
+  }
+
+  /**
+   * Every row (or one repository's, by handle) back to DB_INDEX, by the alarm: D1 rebuilds from
+   * here. Local SQL only. `prune`: also delete what D1 has and this DO doesn't (after a recovery
+   * to an earlier moment); returns at once, and mirrorStatus() says when it's done.
+   */
+  async remirror(arg?: string | { repo?: string; prune?: boolean }): Promise<{ queued: number }> {
+    const o = typeof arg === "string" ? { repo: arg } : (arg ?? {});
+    if (o.prune) return this.mirror.prune();
+    if (o.repo === undefined) return { queued: await this.mirror.remirror() };
+    let n = 0;
+    for (const table of ["repos", "access", "review_index", "team_grants", "feed"])
+      n += await this.mirror.remirror({ table, where: "repo = ?", args: [o.repo] });
+    return { queued: n };
+  }
+
+  /** The mirror's progress: keys waiting for D1, and whether a prune is under way or when it finished. */
+  mirrorStatus(): MirrorStatus {
+    return this.mirror.status();
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
 
-  /** Apply one batch of queue messages. Idempotent; order across repositories doesn't matter. */
-  ingest(bodies: QueueBody[]): { added: number } {
+  /**
+   * Apply one batch of queue messages, then mirror what changed to DB_INDEX (one batch(); the
+   * alarm takes the rest, or a failure). Idempotent; order across repositories doesn't matter.
+   */
+  async ingest(bodies: QueueBody[]): Promise<{ added: number; bookmark: string | null }> {
     let added = 0;
     this.ctx.storage.transactionSync(() => {
       for (const b of bodies) {
@@ -402,12 +458,7 @@ export class Index extends DurableObject<Env> {
         else added += this.applyEvent(b as RepoEvent);
       }
     });
-    if (added) {
-      const w = [...this.waiters];
-      this.waiters.clear();
-      for (const f of w) f();
-    }
-    return { added };
+    return { added, bookmark: await this.mirror.flush() };
   }
 
   /** Membership, teams and base roles from an organization's Account DO (list queries use them). */
@@ -640,53 +691,8 @@ export class Index extends DurableObject<Env> {
       );
   }
 
-  // ---- reads ----
-
-  /**
-   * Repositories `p` reads, as SQL over `col` (admins: all). `withPublic` adds every public
-   * repository, as GitHub's public events and search do: the feed and the reviews index. The
-   * repository list stays "repositories you have access to" (GitHub's /user/repos). Visibility is
-   * the repository's current one, so making it private hides its indexed history again. A
-   * fine-grained token's list narrows it further (`only`).
-   */
-  private scope(p: Reader, col: string, withPublic = false): { sql: string; args: string[] } {
-    const reach = this.reach(p, col, withPublic);
-    const only = this.only(p, col);
-    return only ? { sql: `(${reach.sql} AND ${only.sql})`, args: [...reach.args, ...only.args] } : reach;
-  }
-
-  /** A token's repository list as a condition on the repository id `col`, or null for none. */
-  private only(p: Reader, col: string): { sql: string; args: string[] } | null {
-    if (!p.repos) return null;
-    return { sql: `${col} IN (SELECT id FROM repos WHERE lower(repo) IN (SELECT value FROM json_each(?)))`, args: [JSON.stringify(p.repos)] };
-  }
-
-  private reach(p: Reader, col: string, withPublic: boolean): { sql: string; args: string[] } {
-    if (p.admin) return { sql: "1", args: [] };
-    const lc = p.name.toLowerCase();
-    // Set-based, one subquery per source (each indexed), as can() takes them; `col` is a
-    // repository id.
-    const reach = `(${col} IN (SELECT ${ridOf("a", this.done)} FROM access a WHERE a.login = ? AND a.role IS NOT NULL)
-      OR ${col} IN (SELECT id FROM repos WHERE owner = ?)
-      OR ${col} IN (SELECT r.id FROM ${BOT_USER} JOIN repos r ON r.owner = bo.login WHERE bo.type = 'Bot' AND bo.bot_owner = ?)
-      OR ${col} IN (SELECT r.id FROM org_members m JOIN repos r ON r.owner = m.org WHERE m.login = ? AND m.role IS NOT NULL
-                     AND (m.role = 'admin' OR EXISTS (SELECT 1 FROM org_base b WHERE b.org = m.org AND b.base IS NOT NULL)))
-      OR ${col} IN (SELECT ${ridOf("g", this.done)} FROM team_members tm JOIN team_grants g ON g.org = tm.org AND g.tid = tm.tid
-                     WHERE tm.login = ? AND tm.present = 1 AND g.role IS NOT NULL))`;
-    return {
-      sql: withPublic ? `(${reach} OR ${col} IN (SELECT id FROM repos WHERE visibility = 'public'))` : reach,
-      args: [p.name, lc, lc, lc, lc],
-    };
-  }
-
-  /** `p`'s role on the repository whose id is `col` (a public repository's outsider: reader). */
-  private roleSql(p: Reader, col: string): { sql: string; args: string[] } {
-    if (p.admin) return { sql: "'admin'", args: [] };
-    return {
-      sql: `(SELECT CASE ${rankSql("?", "?", this.done, "rr")} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' ELSE 'reader' END FROM repos rr WHERE rr.id = ${col})`,
-      args: rankArgs(p.name),
-    };
-  }
+  // ---- reads: readersOf only (the notify consumer, which needs this DO's fresh grants). Every
+  // request reads DB_INDEX (src/events/index-reads.ts). ----
 
   /**
    * Readers of `repo` among `logins` (the notify consumer drops the rest): whoever can() lets
@@ -751,242 +757,4 @@ export class Index extends DurableObject<Env> {
       .map((r) => r.login);
   }
 
-  /** `GET /api/repos`: one page of visible repositories with their summaries, by name. */
-  repoPage(p: Reader, after: string, limit: number): RepoListItem[] {
-    const sc = this.scope(p, "r.id");
-    const role = this.roleSql(p, "r.id");
-    return this.sql
-      .exec<{ repo: string; id: number | null; role: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
-        `SELECT r.repo, r.id, ${role.sql} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
-         FROM repos r WHERE r.repo > ? AND r.created_at IS NOT NULL AND ${sc.sql} ORDER BY r.repo LIMIT ?`,
-        ...role.args,
-        after,
-        ...sc.args,
-        limit,
-      )
-      .toArray()
-      .map((r) => ({
-        name: r.repo,
-        id: r.id,
-        role: r.role,
-        createdAt: r.created_at ?? 0,
-        defaultBranch: r.head,
-        refs: r.refs ?? 0,
-        openReviews: r.open_reviews ?? 0,
-        updatedAt: r.updated_at,
-        lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
-      }));
-  }
-
-  /**
-   * `/api/v3/users/:u/repos`, `/orgs/:o/repos` (plat-api): one page of `owner`'s repositories
-   * that `p` reads, by name: public ones and those `p` reaches (scope(): direct, owner, org, teams), or with `all` (the caller found
-   * `p` reads them all: the owner, an org member with a base role) every one. `owner` is the
-   * login as created (`acceptance` lists the one-segment handles). `role` is `p`'s effective role
-   * by the same union (null without one); `p.name` "" is an anonymous reader.
-   */
-  ownerRepoPage(p: Reader, owner: string, all: boolean, after: string, limit: number): (Omit<RepoListItem, "role"> & { visibility: string; role: string | null })[] {
-    const acceptance = owner.toLowerCase() === "acceptance";
-    // `owner/…` handles sort together: from `owner/` up to `owner0` ('0' follows '/').
-    const own = acceptance ? "instr(r.repo, '/') = 0" : "r.repo > ? AND r.repo < ?";
-    const ownArgs = acceptance ? [] : [`${owner}/`, `${owner}0`];
-    // Public ones, and every one `p` reaches by can()'s union (direct, owner, org, teams).
-    const reach = all || p.admin || !p.name ? null : this.reach(p, "r.id", false);
-    const only = this.only(p, "r.id");
-    const sc = (all || p.admin ? "1" : reach ? `(r.visibility = 'public' OR ${reach.sql})` : "r.visibility = 'public'") + (only ? ` AND ${only.sql}` : "");
-    const scArgs = [...(reach ? reach.args : []), ...(only ? only.args : [])];
-    // The effective role by can()'s union (null: none, e.g. a public repository's outsider).
-    const role = p.admin ? "'admin'" : !p.name ? "NULL" : `(CASE ${rankSql("?", "?", this.done)} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' WHEN 1 THEN 'reader' END)`;
-    const roleArgs = p.admin || !p.name ? [] : rankArgs(p.name);
-    return this.sql
-      .exec<{ repo: string; id: number | null; role: string | null; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number }>(
-        `SELECT r.repo, r.id, ${role} AS role, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
-         FROM repos r WHERE ${own} AND r.repo > ? AND r.created_at IS NOT NULL AND ${sc} ORDER BY r.repo LIMIT ?`,
-        ...roleArgs,
-        ...ownArgs,
-        after,
-        ...scArgs,
-        Math.min(limit, 1101),
-      )
-      .toArray()
-      .map((r) => ({
-        name: r.repo,
-        id: r.id,
-        role: r.role,
-        visibility: r.visibility,
-        createdAt: r.created_at ?? 0,
-        defaultBranch: r.head,
-        refs: r.refs ?? 0,
-        openReviews: r.open_reviews ?? 0,
-        updatedAt: r.updated_at,
-        lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
-      }));
-  }
-
-  /**
-   * `/api/v3/orgs/:o/teams/:t/repos` (plat-api): the index's facts for named repositories (≤ 101
-   * handles, in any case), for a page whose names and access the caller already settled.
-   */
-  reposByName(names: string[]): { name: string; id: number | null; visibility: string; createdAt: number; defaultBranch: string | null; updatedAt: number | null; lastPushAt: number | null }[] {
-    if (!names.length) return [];
-    return this.sql
-      .exec<{ repo: string; id: number | null; visibility: string; created_at: number | null; head: string | null; updated_at: number | null; last_push: string | null }>(
-        `SELECT r.repo, r.id, r.visibility, r.created_at, r.head, r.updated_at, r.last_push
-         FROM repos r WHERE lower(r.repo) IN (SELECT value FROM json_each(?)) AND r.created_at IS NOT NULL`,
-        JSON.stringify(names.slice(0, 101).map((n) => n.toLowerCase())),
-      )
-      .toArray()
-      .map((r) => ({
-        name: r.repo,
-        id: r.id,
-        visibility: r.visibility,
-        createdAt: r.created_at ?? 0,
-        defaultBranch: r.head,
-        updatedAt: r.updated_at,
-        lastPushAt: r.last_push ? ((JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])?.at ?? null) : null,
-      }));
-  }
-
-  /**
-   * `GET /api/reviews`: one page of reviews and pull requests in visible repositories. `order`
-   * "recent" is newest update first, "waiting" oldest first. The cursor is opaque.
-   */
-  reviewPage(p: Reader, q: { states: string[] | null; repo: string | null; kind?: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
-    const key = ridOf("review_index", this.done);
-    const sc = this.scope(p, key, true);
-    const where = [sc.sql];
-    const args: (string | number)[] = [...sc.args];
-    if (q.states) {
-      where.push("state IN (SELECT value FROM json_each(?))");
-      args.push(JSON.stringify(q.states));
-    }
-    if (q.repo) {
-      const id = this.idOf(q.repo);
-      where.push(id === null ? "repo = ?" : `${key} = ?`);
-      args.push(id ?? q.repo);
-    }
-    if (q.kind) {
-      where.push("kind = ?");
-      args.push(q.kind);
-    }
-    const op = q.order === "waiting" ? ">" : "<";
-    if (q.after) {
-      const m = /^(\d+):(\d+):([a-z_]+):(.*)$/.exec(q.after);
-      if (m) {
-        where.push(`(updated_at, number, kind, repo) ${op} (?, ?, ?, ?)`);
-        args.push(Number(m[1]), Number(m[2]), m[3], m[4]);
-      }
-    }
-    const dir = q.order === "waiting" ? "ASC" : "DESC";
-    const role = this.roleSql(p, key);
-    const rows = this.sql
-      .exec<{ repo: string; kind: string; number: number; updated_at: number; data: string; role: string }>(
-        `SELECT repo, kind, number, updated_at, data, ${role.sql} AS role FROM review_index WHERE ${where.join(" AND ")}
-         ORDER BY updated_at ${dir}, number ${dir}, kind ${dir}, repo ${dir} LIMIT ?`,
-        ...role.args,
-        ...args,
-        q.limit + 1,
-      )
-      .toArray();
-    const more = rows.length > q.limit;
-    const page = rows.slice(0, q.limit);
-    const last = page[page.length - 1];
-    return {
-      reviews: page.map((r) => {
-        const data = JSON.parse(r.data) as Record<string, unknown>;
-        return r.kind === "review"
-          ? { ...data, source: `refs/reviews/${r.number}`, repo: r.repo, role: r.role }
-          : { ...data, kind: r.kind, repo: r.repo, role: r.role };
-      }),
-      cursor: more && last ? `${last.updated_at}:${last.number}:${last.kind}:${last.repo}` : null,
-    };
-  }
-
-  private eventQuery(p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } {
-    const key = feedRid("feed", this.done);
-    const sc = this.scope(p, key, true);
-    const where = ["seq > ?", sc.sql];
-    const args: (string | number)[] = [q.after, ...sc.args];
-    if (q.repo) {
-      // The handle's current repository only: an old one's under the same name isn't it.
-      const id = this.idOf(q.repo);
-      where.push(id === null ? "repo = ?" : `${key} = ?`);
-      args.push(id ?? q.repo);
-    }
-    if (q.agent) {
-      where.push("agent = ?");
-      args.push(q.agent);
-    }
-    if (q.types?.length) {
-      where.push("type IN (SELECT value FROM json_each(?))");
-      args.push(JSON.stringify(q.types));
-    }
-    args.push(q.last ?? q.limit);
-    const rows = this.sql
-      .exec<EventRow>(`SELECT seq, repo, type, agent, agent_id, kind, at, data FROM feed WHERE ${where.join(" AND ")} ORDER BY seq ${q.last ? "DESC" : ""} LIMIT ?`, ...args)
-      .toArray();
-    if (q.last) rows.reverse();
-    // With `last`, or no match, the cursor is the head: everything up to it has been
-    // considered, so filtered readers never rescan.
-    const cursor = !q.last && rows.length ? rows[rows.length - 1].seq : Math.max(q.after, this.latestSeq());
-    return { events: rows.map(outEvent), cursor: String(cursor) };
-  }
-
-  /** The repository a handle names now (null: unknown, or known only from id-less events). */
-  private idOf(repo: string): number | null {
-    return this.sql.exec<{ id: number | null }>("SELECT id FROM repos WHERE repo = ?", repo).toArray()[0]?.id ?? null;
-  }
-
-  private latestSeq(): number {
-    return this.sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM feed").one().s ?? 0;
-  }
-
-  /**
-   * Per agent (at most a page of them, ≤ 100): the live repositories it holds a direct grant on,
-   * and when it last updated a ref anywhere (ms, or null). Each is an indexed lookup; the caller
-   * makes this one call per page.
-   */
-  async agentStats(agents: { login: string; id: number }[]): Promise<Record<string, { repos: number; pushedAt: number | null }>> {
-    const out: Record<string, { repos: number; pushedAt: number | null }> = {};
-    for (const a of agents.slice(0, 100)) {
-      const repos = this.sql
-        .exec<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM access a WHERE a.login = ? AND a.role IS NOT NULL AND ${ridOf("a", this.done)} IN (SELECT id FROM repos WHERE id IS NOT NULL)`,
-          a.login,
-        )
-        .one().n;
-      const at = this.sql
-        .exec<{ t: number | null }>(
-          `SELECT MAX(t) AS t FROM (
-             SELECT MAX(at) AS t FROM feed WHERE agent_id = ? AND type = 'ref.updated'
-             UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)`,
-          a.id,
-          a.login,
-        )
-        .one().t;
-      out[a.login] = { repos, pushedAt: at ?? null };
-    }
-    return out;
-  }
-
-  /** The event feed, filtered to repositories `p` reads. Long-polls here, inside the DO. */
-  async events(p: Reader, q: EventQuery): Promise<{ events: OutEvent[]; cursor: string }> {
-    const deadline = Date.now() + Math.min(q.wait ?? 0, 30) * 1000;
-    for (;;) {
-      const res = this.eventQuery(p, q);
-      if (q.last) return res;
-      const remaining = deadline - Date.now();
-      if (res.events.length || remaining <= 0) return res;
-      q = { ...q, after: Number(res.cursor) };
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          clearTimeout(t);
-          this.waiters.delete(done);
-          resolve();
-        };
-        const t = setTimeout(done, remaining);
-        this.waiters.add(done);
-      });
-    }
-  }
 }

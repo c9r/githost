@@ -10,7 +10,7 @@ import { setTeamGrant } from "../accounts/grants";
 import { ACCEPTANCE_ORG, parseRepo, slugify, validLogin, validRepoName, validTeamSlug } from "../accounts/names";
 import { setMembership } from "../accounts/orgs";
 import type { Role } from "../auth/actions";
-import { accountStub, indexStub, repoStub } from "../env";
+import { accountStub, repoStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
@@ -18,6 +18,7 @@ import { repoShape, simpleUser } from "./shapes";
 import { descriptionOf } from "./v3-repos";
 import { ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
+import * as IndexReads from "../events/index-reads";
 
 /** The caller as the events name them. */
 const by = (c: V3Ctx): EventActor => actorOf(c.actor.name, c.actor.kind, c.subject.id);
@@ -236,7 +237,7 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
     return rn ? [{ rn, role: r.role }] : [];
   });
   const more = rows.length > skip + pg.perPage;
-  const facts = new Map((await indexStub(c.env).reposByName(page.map((x) => x.rn.handle))).map((f) => [f.name.toLowerCase(), f]));
+  const facts = new Map((await IndexReads.reposByName(c.env, page.map((x) => x.rn.handle))).map((f) => [f.name.toLowerCase(), f]));
   const items = page.map(({ rn, role }) => {
     const f = facts.get(rn.handle.toLowerCase());
     // The name as created (the grant keeps it as typed).
