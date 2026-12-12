@@ -104,12 +104,51 @@ export function prOf(sql: SqlStorage, ref: string): number | null {
 
 const authorOf = (p: Pusher) => (p.kind === "agent" && p.owner ? p.owner : p.name);
 
+/** Distinct refs checked for a shared line of work per question (one indexed read each); past it, a ref counts as separate work. */
+const LINE_REFS = 50;
+
+/** The base refs of `ref`'s open pull requests in this repository (refs/pull/<n>/head's own, or the branch's). One indexed read. */
+function basesOf(sql: SqlStorage, ref: string): string[] {
+  const n = pullOfRef(ref);
+  const rows =
+    n !== null
+      ? sql.exec<{ target: string }>("SELECT r.target FROM reviews r JOIN issues i ON i.number = r.id WHERE r.id = ? AND i.state = 'open'", n).toArray()
+      : sql
+          .exec<{ target: string }>(
+            "SELECT r.target FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' LIMIT 10",
+            ref,
+          )
+          .toArray();
+  return rows.map((r) => r.target);
+}
+
+/**
+ * Whether two refs are one line of work rather than two: one is the base of the other's open
+ * pull request. A branch cut from its base carries the base's changes (paths are measured against
+ * the default branch), so their shared paths are the work building on itself, not a collision.
+ * Cached per question; at most LINE_REFS other refs are looked up.
+ */
+function lineOf(sql: SqlStorage, ref: string): (other: string) => boolean {
+  const mine = new Set(basesOf(sql, ref));
+  const seen = new Map<string, boolean>();
+  return (other) => {
+    if (mine.has(other)) return true;
+    let v = seen.get(other);
+    if (v === undefined) {
+      v = seen.size < LINE_REFS && basesOf(sql, other).includes(ref);
+      seen.set(other, v);
+    }
+    return v;
+  };
+}
+
 /**
  * At push, inside the ref update's transaction: the other refs that change any of `paths`. At
  * most LOOKUP_ROWS indexed reads, newest push first; null for none.
  */
 export function lookup(sql: SqlStorage, ref: string, paths: readonly string[]): PushOverlap | null {
   if (!paths.length) return null;
+  const sameLine = lineOf(sql, ref);
   const rows = sql
     .exec<Hit>(
       `SELECT path, ref, agent, agent_kind, author, pr, last_push_at FROM branch_paths
@@ -118,7 +157,8 @@ export function lookup(sql: SqlStorage, ref: string, paths: readonly string[]): 
       ref,
       LOOKUP_ROWS,
     )
-    .toArray();
+    .toArray()
+    .filter((r) => !sameLine(r.ref));
   if (!rows.length) return null;
   rows.sort((a, b) => b.last_push_at - a.last_push_at || a.path.localeCompare(b.path));
   // One line per path, newest other push first.
@@ -209,6 +249,10 @@ export function overlaps(sql: SqlStorage, q: { ref?: string; path?: string }, li
     : q.path
       ? sql.exec<Hit>("SELECT path, ref, agent, agent_kind, author, pr, last_push_at FROM branch_paths WHERE path = ? LIMIT ?", q.path, n).toArray()
       : [];
+  if (q.ref) {
+    const sameLine = lineOf(sql, q.ref);
+    rows.splice(0, rows.length, ...rows.filter((r) => !sameLine(r.ref)));
+  }
   const prs = new Map<string, number | null>();
   for (const r of rows) if (r.pr === null && !prs.has(r.ref)) prs.set(r.ref, prOf(sql, r.ref));
   return rows
@@ -306,6 +350,7 @@ const branchName = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
 /** collab.overlap for each other ref (≤ EVENT_REFS) that now shares a path it didn't when the last one went. */
 function announce(sql: SqlStorage, emit: Emit, repo: string, ref: string, p: Pusher, paths: string[], now: number): void {
+  const sameLine = lineOf(sql, ref);
   const others = [
     ...new Set(
       sql
@@ -313,7 +358,9 @@ function announce(sql: SqlStorage, emit: Emit, repo: string, ref: string, p: Pus
         .toArray()
         .map((r) => r.ref),
     ),
-  ].slice(0, EVENT_REFS);
+  ]
+    .filter((o) => !sameLine(o))
+    .slice(0, EVENT_REFS);
   for (const other of others) {
     const shared = sql
       .exec<{ path: string; agent: string; agent_kind: string; author: string }>(

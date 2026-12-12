@@ -191,6 +191,27 @@ export async function overlap(t) {
     eq(mine.length, 0, `ana's inbox has nothing from ${R}: ${JSON.stringify(mine.map((x) => x.subject.title))}`);
   });
 
+  await check("overlap: a branch and the base of its open pull request are one line of work, not an overlap (push, API both ways, the pull request page)", async () => {
+    // pia's st/base changes src/st.ts; quin cuts st/feat from it (so st/feat carries st/base's change).
+    await branch("st/base", pia, ["src/st.ts"]);
+    await poll(() => ok("GET", `${V}/overlaps?path=src/st.ts`, as(pia)), (l) => l.some((h) => h.branch === "st/base"), "st/base indexed");
+    await git(work, "checkout", "-q", "-B", "st/feat", "st/base");
+    writeFileSync(join(work, "src/st.ts"), `st/feat ${Math.random()}\n`);
+    await git(work, "commit", "-qam", "st/feat: build on st/base");
+    eq((await sh("git", ["push", remote(R, quin), "st/feat"], work)).code, 0, "push st/feat");
+    const into = await ok("POST", `${V}/pulls`, { ...as(quin), body: { title: "Build on st/base", head: "st/feat", base: "st/base" } });
+    await poll(() => ok("GET", `${V}/overlaps?path=src/st.ts`, as(quin)), (l) => l.some((h) => h.branch === "st/feat"), "st/feat indexed");
+    writeFileSync(join(work, "src/st.ts"), `st/feat again ${Math.random()}\n`);
+    await git(work, "commit", "-qam", "st/feat: again");
+    const again = await sh("git", ["push", remote(R, quin), "st/feat"], work);
+    eq(again.code, 0, `push st/feat again: ${again.stderr}`);
+    expect(!/on st\/base/.test(again.stderr), `st/feat's push names its own base: ${again.stderr}`);
+    eq((await ok("GET", `${V}/overlaps?ref=st/feat`, as(quin))).map((h) => h.branch), [], "st/feat's overlaps leave out its base");
+    eq((await ok("GET", `${V}/overlaps?ref=st/base`, as(pia))).map((h) => h.branch), [], "st/base's overlaps leave out the pull request into it");
+    const page = await ok("GET", `${V}/pulls/${into.number}/page`, as(quin));
+    eq(page.overlaps.body.map((o) => o.branch), [], "the pull request page leaves out its base");
+  });
+
   await check("overlap: merging the pull request removes its rows; deleting a branch removes its rows", async () => {
     await ok("PUT", `${V}/pulls/${pr.number}/merge`, { ...as(pia), body: { merge_method: "merge" } });
     const after = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
