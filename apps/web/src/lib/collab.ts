@@ -35,8 +35,46 @@ export type Reactions = { total_count: number } & Record<ReactionContent, number
 
 /** Abilities as the API reports them (`viewer` on an issue or pull request). */
 export type Ability = "can_comment" | "can_edit" | "can_close" | "can_label" | "can_review" | "can_merge" | "can_apply_suggestion";
-export interface Viewer extends Partial<Record<Ability, boolean>> {
-  reasons?: Partial<Record<Ability, { reason: string; hint?: string }>>;
+/** On a merge queue base only: "Merge when ready" and "Remove from queue". */
+export type QueueAbility = "can_enqueue" | "can_dequeue";
+export interface Viewer extends Partial<Record<Ability | QueueAbility, boolean>> {
+  reasons?: Partial<Record<Ability | QueueAbility, { reason: string; hint?: string }>>;
+}
+
+/** A pull request's place in its base's merge queue (docs/API.md "Merge queue"). */
+export type QueueState = "QUEUED" | "AWAITING_CHECKS" | "MERGEABLE" | "LOCKED" | "UNMERGEABLE";
+export interface QueueEntry {
+  pull_number: number;
+  position: number;
+  state: QueueState;
+  enqueued_at: string;
+  enqueuer: User;
+  base_ref: string;
+  head_sha: string;
+  merge_group: { head_sha: string; head_ref: string; base_sha: string } | null;
+  /** In GET …/merge-queue's list. */
+  title?: string | null;
+  user?: User | null;
+  /** The merge group head's required checks (null before it's built). */
+  checks?: { state: "success" | "failure" | "pending"; contexts: GroupCheck[] } | null;
+}
+export interface GroupCheck { name: string; state: "success" | "failure" | "pending" | "missing"; check_run_id: number | null; workflow: boolean; url: string | null }
+export interface MergeQueue {
+  branch: string;
+  url: string;
+  configuration: { merge_method: "MERGE" | "SQUASH" | "REBASE"; required_checks: string[]; check_response_timeout_minutes: number };
+  entries: QueueEntry[];
+}
+
+/**
+ * "Merge when ready" and "Remove from queue" for the viewer, with the reason when not; null when
+ * the base has no merge queue (or the API didn't say).
+ */
+export function queueAbilities(pull: Pull): { enqueue: Can; dequeue: Can } | null {
+  const v = pull.viewer;
+  if (!pull.merge_queue_required || !v || v.can_enqueue === undefined) return null;
+  const of = (k: QueueAbility): Can => (v[k] ? { ok: true, why: "" } : { ok: false, why: sentence(v.reasons?.[k]?.hint ?? v.reasons?.[k]?.reason ?? "You can't do this here.") });
+  return { enqueue: of("can_enqueue"), dequeue: of("can_dequeue") };
 }
 
 export interface Issue {
@@ -72,6 +110,8 @@ export interface IssueEvent {
   actor: User | null;
   event: string;
   created_at: string;
+  /** removed_from_merge_queue: GitHub's removal reason (CI_FAILURE, MANUAL, …). */
+  reason?: string | null;
   commit_id: string | null;
   label?: { name: string; color?: string };
   assignee?: User;
@@ -128,6 +168,12 @@ export interface Pull {
   /** Per merge method, once the engine has checked (collab-engine). */
   mergeability?: Partial<Record<"merge" | "squash" | "rebase", { state: string; conflicts: string[] | null }>>;
   viewer?: Viewer;
+  /** The base has a merge queue: merging is "Merge when ready" (docs/API.md "Merge queue"). */
+  merge_queue_required?: boolean;
+  /** Its entry in that queue, or null. */
+  merge_queue_entry?: QueueEntry | null;
+  /** GitHub's auto_merge: who turned it on, or null. On a queue base it means "joins when ready". */
+  auto_merge?: { enabled_by: User; merge_method: string } | null;
   /** Provenance (docs/API.md "Provenance"; GET pull, not the list): the sessions of pushes to the
    * head branch since it opened, and the agents that pushed it, with whom each acts for. */
   provenance?: PullProvenance;
@@ -288,6 +334,12 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       call<ReviewComment>("POST", `${repo(r)}/pulls/${n(p)}/comments/${n(id)}/replies`, undefined, { body }),
     mergePull: (r: string, p: number | string, b: { merge_method: "merge" | "squash" | "rebase"; commit_title?: string; commit_message?: string; sha?: string }) =>
       call<{ sha: string; merged: boolean; message: string; merge_method?: string }>("PUT", `${repo(r)}/pulls/${n(p)}/merge`, undefined, b),
+    /** "Merge when ready" on a queue base: auto-merge, which joins the queue once it's ready. */
+    mergeWhenReady: (r: string, p: number | string) => call<Pull>("PUT", `${repo(r)}/pulls/${n(p)}/auto-merge`, undefined, {}),
+    /** Out of the queue (an entry) or off auto-merge (still waiting to join). */
+    dequeue: (r: string, p: number | string, queued: boolean) => call<unknown>("DELETE", `${repo(r)}/pulls/${n(p)}/${queued ? "queue" : "auto-merge"}`),
+    /** A branch's merge queue, its entries in order (one subrequest). */
+    mergeQueue: (r: string, branch: string) => call<MergeQueue>("GET", `${repo(r)}/merge-queue`, { branch }),
     /** Apply the suggestion blocks of these review comments as one commit on the head (collab-engine). */
     applySuggestions: (r: string, p: number | string, ids: (number | string)[], commit_message?: string) =>
       call<{ sha: string; applied: number[]; revision: number }>("POST", `${repo(r)}/pulls/${n(p)}/suggestions`, undefined, { comments: ids.map(Number), ...(commit_message ? { commit_message } : {}) }),
