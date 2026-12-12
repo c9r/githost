@@ -356,6 +356,14 @@ describe("repository search from tenants (GET /search/repositories)", () => {
     // repo: names a public repository gus holds no role on: the directory's facts, merged.
     const named = await until(() => search("optics repo:fs-hal/optics repo:fs-gus/lenses", G), (r) => r.json.total_count === 2, "repo: merge");
     expect(full(named.json)).toEqual(["fs-gus/lenses", "fs-hal/optics"]);
+    // The merge keeps the order asked for: hal's optics (the directory's) was created after gus's
+    // lenses (his home's), and neither was pushed. One direction is never best match's order.
+    const order = async (dir: string) => {
+      const r = await get(`/api/v3/search/repositories?q=${encodeURIComponent("optics repo:fs-hal/optics repo:fs-gus/lenses")}&sort=updated&order=${dir}`, G);
+      return (r.json as unknown as S).items.map((i) => i.full_name);
+    };
+    expect(await order("desc")).toEqual(["fs-hal/optics", "fs-gus/lenses"]);
+    expect(await order("asc")).toEqual(["fs-gus/lenses", "fs-hal/optics"]);
     expect((await search("optics repo:fs-hal/mirrors", G)).status).toBe(422);
     // Removing the collaborator hides fy's repository from gus's search at once.
     const rm = await SELF.fetch("http://h/api/v3/repos/fs-fy/telescope/collaborators/fs-gus", { method: "DELETE", headers: F });
