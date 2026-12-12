@@ -58,13 +58,13 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
   <PageHeader title="Agents and people">
     <Fragment slot="description">Who works in your repositories: people and agents, by what they can do.</Fragment>
   </PageHeader>
-  {orgs.length > 0 && (
-    <SubNav label="Whose repositories" items={[
-      { label: "Yours", href: "/agents", current: org === null },
-      ...orgs.map((o) => ({ label: o, href: `/agents?org=${encodeURIComponent(o)}`, current: org === o })),
-    ]} />
-  )}
   <div class="ag">
+    {orgs.length > 0 && (
+      <SubNav label="Whose repositories" items={[
+        { label: "Yours", href: "/agents", current: org === null },
+        ...orgs.map((o) => ({ label: o, href: `/agents?org=${encodeURIComponent(o)}`, current: org === o })),
+      ]} />
+    )}
     {groups.map((g) => (
       <section aria-labelledby={`${g.id}-h`} class="ag-sec">
         <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}</span></h2>
