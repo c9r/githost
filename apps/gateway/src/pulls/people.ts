@@ -47,6 +47,6 @@ export async function commitPeople(env: Env, origin: string, emails: string[]): 
     const l = named.get(email.trim().toLowerCase());
     const a = l && accounts.get(l.login);
     if (!a || a.type === "Organization" || (l.id !== null && l.id !== a.id)) return null;
-    return simpleUser(origin, { id: a.id, login: a.login, type: a.type, owner: a.owner });
+    return simpleUser(origin, { id: a.id, login: a.login, type: a.type, owner: a.owner, ownerType: a.ownerType });
   };
 }

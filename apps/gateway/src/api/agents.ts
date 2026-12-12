@@ -87,7 +87,7 @@ async function patchUser(c: V3Ctx): Promise<Response> {
   }
   const out = (await accountStub(c.env, a.login).setProfile(p)) ?? ghFail(404, "Not Found");
   return ghJson(
-    fullUser(c.origin, { id: out.id, login: out.login, type: out.type === "Bot" ? "Bot" : "User", siteAdmin: out.siteAdmin, owner: out.owner, name: out.name || null, bio: out.bio || null, createdAt: out.createdAt }),
+    fullUser(c.origin, { id: out.id, login: out.login, type: out.type === "Bot" ? "Bot" : "User", siteAdmin: out.siteAdmin, owner: out.owner, ownerType: out.ownerType, name: out.name || null, bio: out.bio || null, createdAt: out.createdAt }),
   );
 }
 

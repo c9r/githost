@@ -51,7 +51,7 @@ async function person(c: V3Ctx, name: string, forWrite = false): Promise<Account
   return a && a.type !== "Organization" ? a : ghFail(404, "Not Found");
 }
 
-const userOf = (c: V3Ctx, a: AccountRef) => simpleUser(c.origin, { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", owner: a.owner });
+const userOf = (c: V3Ctx, a: AccountRef) => simpleUser(c.origin, { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", owner: a.owner, ownerType: a.ownerType });
 
 // ---- the org ----
 

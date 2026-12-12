@@ -90,6 +90,8 @@ export interface IssueRow {
   author_kind: string | null;
   author_id: number | null;
   author_owner: string | null;
+  /** That owner's type (collab/3); null on older rows. */
+  author_owner_type?: "User" | "Bot" | "Organization" | null;
   state: "open" | "closed";
   state_reason: string | null;
   merged: number;
@@ -128,7 +130,7 @@ const MERGED = "(coalesce(r.state, '') = 'merged')";
 const UPDATED = "max(i.updated_at, coalesce(r.updated_at, 0))";
 const COMMENTS = "(SELECT count(*) FROM comments c WHERE c.review = i.number AND c.path IS NULL)";
 /** An issue row's columns (FROM issues i LEFT JOIN reviews r). */
-const ROW_COLS = `i.number, i.pull, i.title, i.body, i.author, i.author_kind, coalesce(i.author_id, r.author_id) AS author_id, coalesce(i.author_owner, r.author_owner) AS author_owner, ${STATE} AS state, i.state_reason, ${MERGED} AS merged, coalesce(r.draft, 0) AS draft,
+const ROW_COLS = `i.number, i.pull, i.title, i.body, i.author, i.author_kind, coalesce(i.author_id, r.author_id) AS author_id, coalesce(i.author_owner, r.author_owner) AS author_owner, (CASE WHEN i.author_owner IS NOT NULL THEN i.author_owner_type ELSE r.author_owner_type END) AS author_owner_type, ${STATE} AS state, i.state_reason, ${MERGED} AS merged, coalesce(r.draft, 0) AS draft,
   ${COMMENTS} AS comments, i.created_at, ${UPDATED} AS updated_at, i.closed_at, (CASE WHEN ${MERGED} THEN i.closed_at END) AS merged_at`;
 const COLS: Record<string, string> = {
   created_at: "i.created_at",
