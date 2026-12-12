@@ -132,6 +132,8 @@ const RANK_SQL = (r = "r") => `MAX(
     WHERE g.rid = ${r}.id AND g.role IS NOT NULL AND tm.login = ? AND tm.present = 1), 0),
   COALESCE((SELECT 3 FROM site_admins s WHERE s.login = ? AND s.admin = 1), 0))`;
 const rankArgs = (lc: string) => [lc, lc, lc, lc, lc, lc];
+/** A repository row (alias `r`) that holds its name: no live row with a larger id has the same name (a recreation whose older namesake's rename or deletion hasn't arrived yet). */
+const LIVE_NAME = (r: string, table = "repos", id = "id") => `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
 const ROLE_CASE = (rk: string) => `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
 const REPO_COLS = "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v";
 type SummaryRow = { repo: string; id: number | null; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number };
@@ -536,11 +538,11 @@ export class Tenant extends DurableObject<Env> {
       .exec<SummaryRow & { role: string }>(
         `SELECT * FROM (
            SELECT r.repo, r.id, ${p.admin ? "'admin'" : ROLE_CASE("rk")} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
-             FROM (SELECT r.*, ${RANK_SQL()} AS rk FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL) r
+             FROM (SELECT r.*, ${RANK_SQL()} AS rk FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")}) r
              WHERE (${p.admin ? 1 : 0} OR rk > 0)${o1.sql}
            UNION ALL
            SELECT v.repo, v.rid, w.role, v.created_at, v.head, v.refs, v.updated_at, v.last_push, v.open_reviews
-             FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL${o2.sql}
+             FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql}
          ) WHERE repo > ? ORDER BY repo LIMIT ?`,
         ...rankArgs(lc), ...o1.args, lc, ...o2.args, after, Math.min(limit, 1101),
       )
@@ -561,7 +563,7 @@ export class Tenant extends DurableObject<Env> {
       .exec<SummaryRow & { role: string | null; visibility: string }>(
         `SELECT r.repo, r.id, ${p.admin ? "'admin'" : anon ? "NULL" : "CASE WHEN rk >= 3 THEN 'admin' WHEN rk = 2 THEN 'writer' WHEN rk = 1 THEN 'reader' END"} AS role,
                 r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
-           FROM (SELECT r.*, ${anon ? "0" : RANK_SQL()} AS rk FROM repos r WHERE r.owner = ? AND r.deleted = 0 AND r.created_at IS NOT NULL AND r.repo > ?) r
+           FROM (SELECT r.*, ${anon ? "0" : RANK_SQL()} AS rk FROM repos r WHERE r.owner = ? AND r.deleted = 0 AND r.created_at IS NOT NULL AND r.repo > ? AND ${LIVE_NAME("r")}) r
           WHERE (${all || p.admin ? 1 : 0} OR r.visibility = 'public' OR rk > 0)${o.sql} ORDER BY r.repo LIMIT ?`,
         ...(anon ? [] : rankArgs(lc)), owner.toLowerCase(), after, ...o.args, Math.min(limit, 1101),
       )
@@ -574,7 +576,7 @@ export class Tenant extends DurableObject<Env> {
     if (!names.length) return [];
     return this.sql
       .exec<{ repo: string; id: number; visibility: string; created_at: number | null; head: string | null; updated_at: number | null; last_push: string | null }>(
-        "SELECT repo, id, visibility, created_at, head, updated_at, last_push FROM repos WHERE lower(repo) IN (SELECT value FROM json_each(?)) AND deleted = 0 AND created_at IS NOT NULL",
+        `SELECT repo, id, visibility, created_at, head, updated_at, last_push FROM repos r WHERE lower(repo) IN (SELECT value FROM json_each(?)) AND deleted = 0 AND created_at IS NOT NULL AND ${LIVE_NAME("r")}`,
         JSON.stringify(names.slice(0, 101).map((n) => n.toLowerCase())),
       )
       .toArray()
@@ -886,18 +888,12 @@ export class Tenant extends DurableObject<Env> {
 
   /**
    * The repository's row, made if new. A repository deleted is `stale`: late events for it change
-   * nothing (ids are never reused, so a recreated one is another row). A name has one live
-   * repository, the newest (the larger id): an older one still holding the name is gone even if its
-   * deletion hasn't arrived yet, and an older one's late events are stale.
+   * nothing (ids are never reused, so a recreated one is another row). Two live rows may share a
+   * name for a while (a rename and a recreation arrive in any order): reads by name take the newest
+   * (LIVE_NAME), and the older one's own rename or deletion settles it.
    */
   private current(rid: number, repo: string): { stale: boolean } {
     this.sql.exec("INSERT OR IGNORE INTO repos (id, repo, owner) VALUES (?, ?, ?)", rid, repo, ownerOf(repo));
-    const newer = this.sql.exec("SELECT 1 FROM repos WHERE lower(repo) = lower(?) AND id > ? LIMIT 1", repo, rid).toArray().length > 0;
-    if (newer) return { stale: true };
-    for (const o of this.sql.exec<{ id: number }>("SELECT id FROM repos WHERE lower(repo) = lower(?) AND id < ? AND deleted = 0", repo, rid).toArray()) {
-      this.applyDeleted(o.id);
-      this.job("repo", o.id);
-    }
     return { stale: this.sql.exec<{ deleted: number }>("SELECT deleted FROM repos WHERE id = ?", rid).one().deleted === 1 };
   }
 

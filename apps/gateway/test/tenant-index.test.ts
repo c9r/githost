@@ -89,6 +89,40 @@ describe("tenant index: rows keyed by repository id", () => {
   });
 });
 
+describe("tenant index: renames and recreations, in any order", () => {
+  const ev = (t: number, rid: number, full: string, seq: number, type: string, action: string | null, payload: Record<string, unknown>) =>
+    ({ seq, id: `${rid}:${seq}`, repo: { id: rid, full_name: full, visibility: "private", tenant: t }, type, action, actor: { id: 0, login: "o", type: "User" }, at: at(), payload }) as unknown as QueueBody;
+  const made = (t: number, rid: number, full: string, login: string) => ev(t, rid, full, 1, "repository", "created", { collaborators: [{ login, role: "admin", refs: null }] });
+  const state = (t: number, rid: number, full: string, v: number) =>
+    ({ type: "githost.state", v, repo: { id: rid, full_name: full, visibility: "private", tenant: t }, summary: { head: "main", refs: 1, updatedAt: 1, lastPush: null, openReviews: 0 }, reviews: [] }) as unknown as QueueBody;
+
+  it("a live repository renamed onto a deleted one's name keeps working (only a live newer row holds a name)", async () => {
+    const T = tenant(9005);
+    await T.ingest([made(9005, 5, "a/foo", "xan"), state(9005, 5, "a/foo", 1), made(9005, 9, "a/bar", "yul"), state(9005, 9, "a/bar", 1)]);
+    await T.ingest([ev(9005, 9, "a/bar", 2, "repository", "deleted", {})]);
+    // X (5) renamed to a/bar, after Y (9, a/bar) was deleted: X's events under the new name count.
+    await T.ingest([ev(9005, 5, "a/bar", 2, "repository", "renamed", { changes: { repository: { name: { from: "foo" } } } }), ev(9005, 5, "a/bar", 3, "issues", "opened", { mark: "x" }), state(9005, 5, "a/bar", 2)]);
+    expect(await T.names("xan")).toEqual(["a/bar"]);
+    expect((await T.events(who("xan"), "a/bar")).events.map((x) => (x as unknown as { mark?: string }).mark).filter(Boolean)).toEqual(["x"]);
+    expect(await T.readers("a/bar", ["xan", "yul"])).toEqual(["xan"]);
+  });
+
+  it("a recreation that arrives before the old repository's rename hides it by name, and deletes nothing", async () => {
+    const T = tenant(9006);
+    await T.ingest([made(9006, 5, "a/foo", "xan"), state(9006, 5, "a/foo", 1)]);
+    // Z (12) is created as a/foo; X's rename to a/bar hasn't arrived yet.
+    await T.ingest([made(9006, 12, "a/foo", "zed"), state(9006, 12, "a/foo", 1)]);
+    expect(await T.names("zed")).toEqual(["a/foo"]);
+    expect(await T.names("xan")).toEqual([]);
+    expect(await T.readers("a/foo", ["xan", "zed"])).toEqual(["zed"]);
+    // The rename arrives: X is alive under its new name, with its grants; Z keeps a/foo.
+    await T.ingest([ev(9006, 5, "a/bar", 2, "repository", "renamed", { changes: { repository: { name: { from: "foo" } } } }), state(9006, 5, "a/bar", 2)]);
+    expect(await T.names("xan")).toEqual(["a/bar"]);
+    expect(await T.names("zed")).toEqual(["a/foo"]);
+    expect(await T.readers("a/bar", ["xan"])).toEqual(["xan"]);
+  });
+});
+
 describe("tenant index: public repositories in cross-repository views", () => {
   const T = tenant(9003);
   const ev = (seq: number, type: string, action: string | null, payload: Record<string, unknown>) =>
