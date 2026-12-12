@@ -5,6 +5,7 @@
 // Names: on the surface it is only ever a pull request. `reviews` and `refs/reviews/<n>` are
 // internal; each act's event is the pull_request family's, from record(). (The old `review.*`
 // emits are gone; repo_events rows from before keep them, and every reader leaves them out.)
+import { forgetPull, watchMerge } from "../overlap/store";
 import { type PullProvenance, pullProvenance } from "../provenance/store";
 import type { Kind } from "../registry";
 import type { Association } from "../auth/can";
@@ -835,6 +836,10 @@ export function mergePull(
     now,
     n,
   );
+  // Merged: a watched path it changed reaches every agent with open work, when it lands on the
+  // default branch; then it is no longer active work, and its overlap rows go (overlap/store.ts).
+  if (m.merged !== m.old && m.intoDefault) watchMerge(db.sql, a, n, r.target, m.old, m.merged, now);
+  forgetPull(db.sql, n);
   withdrawReview(db, a, n, null, now);
   // GitHub's timeline shows `merged` and then `closed`; the event stream gets the one pull_request.closed{merged:true}.
   timeline(db, a, n, "merged", { merge_commit_sha: m.merged, merge_method: m.method }, now);

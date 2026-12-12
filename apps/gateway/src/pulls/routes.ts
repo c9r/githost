@@ -20,6 +20,7 @@ import { commitPeople, type Person } from "./people";
 import { viewer } from "./viewer";
 import type { Owners } from "./owners";
 import { mergePullNow } from "./merge";
+import type { pullOverlaps } from "../overlap/store";
 import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
@@ -572,7 +573,7 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "pull request");
       const first = { page: 1, perPage: 100 };
-      const view = (await c.stub.pullView(n, { reviews: first, reviewComments: first })) ?? fail(404, "pull request not found");
+      const view = (await c.stub.pullView(n, { reviews: first, reviewComments: first, overlaps: true })) ?? fail(404, "pull request not found");
       const settled = await forkCheck(c, n, await live(c, view));
       // Each list's Link as its own GET would give it.
       const at = (path: string) => new URL(`${c.apiBase}/pulls/${n}${path}`);
@@ -582,6 +583,9 @@ export const pullRoutes: Route[] = [
         pull: await part(reply(withViewer(c, settled))),
         reviews: await part(page(at("/reviews"), rv.items.map((v) => reviewJson(c, n, v)), rv.total, first)),
         review_comments: await part(page(at("/comments"), rc.items.map((m) => reviewCommentJson(c, m)), rc.total, first)),
+        // Ours (V3): other branches and pull requests changing this one's files, from the same call
+        // (overlap/store.ts pullOverlaps; ≤ 50 rows read). The page's "Also changing these files".
+        overlaps: { status: 200, body: (view.overlaps ?? []).map((o) => overlapGroupJson(c, o)), link: null },
       });
     },
   },
@@ -1002,3 +1006,17 @@ export const pullRoutes: Route[] = [
     }),
   ),
 ];
+
+/** One other branch or pull request changing some of this pull request's files (overlap/store.ts pullOverlaps), for the page. */
+function overlapGroupJson(c: CollabCtx, o: ReturnType<typeof pullOverlaps>[number]) {
+  const branch = o.ref.startsWith("refs/heads/") ? o.ref.slice("refs/heads/".length) : null;
+  return {
+    ref: o.ref,
+    branch,
+    pull_request: o.pr === null ? null : { number: o.pr, url: `${c.apiBase}/pulls/${o.pr}`, html_url: `${c.htmlBase}/pull/${o.pr}` },
+    agent: { login: o.agent, type: o.agent_kind === "agent" ? "Bot" : "User" },
+    on_behalf_of: o.agent_kind === "agent" && o.author !== o.agent ? { login: o.author } : null,
+    pushed_at: new Date(o.last_push_at).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    paths: o.paths,
+  };
+}
