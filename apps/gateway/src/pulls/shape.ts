@@ -85,7 +85,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     state: i.state,
     locked: i.locked === 1,
     title: i.title,
-    user: user(c, p.author, p.authorKind),
+    user: authorUser(c, p.author, p.authorKind, { id: p.authorId, owner: p.authorOwner }),
     body: i.body || null,
     labels: i.labels.map((l) => labelJson(c, l)),
     milestone: i.milestoneRow ? milestoneJson(c, i.milestoneRow) : null,
