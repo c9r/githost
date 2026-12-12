@@ -38,7 +38,7 @@ interface Person {
   role_name: string;
   permissions: Record<string, boolean>;
   sources: { kind: string; team?: string; role_name: string }[];
-  agent_owner?: string | null;
+  agent_owner?: { login: string; type: string | null } | null;
   ref_patterns: string[] | null;
 }
 const brief = (ps: Person[]) => ps.map((p) => [p.login, p.role_name, p.sources.map((s) => `${s.team ? `${s.kind}:${s.team}` : s.kind}=${s.role_name}`).join(",")]);
@@ -81,7 +81,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
     ]);
     const byLogin = Object.fromEntries(all.json.map((p) => [p.login, p]));
     expect(byLogin["pp-bob"].permissions).toEqual({ admin: false, maintain: true, push: true, triage: true, pull: true });
-    expect([byLogin["pp-bot"].type, byLogin["pp-bot"].agent_owner]).toEqual(["Bot", "pp-ann"]);
+    expect([byLogin["pp-bot"].type, byLogin["pp-bot"].agent_owner]).toEqual(["Bot", { login: "pp-ann", type: "User" }]);
     expect(byLogin["pp-cy"].ref_patterns).toEqual(["refs/heads/feature/*"]);
     expect(byLogin["pp-ann"].agent_owner).toBeUndefined();
 

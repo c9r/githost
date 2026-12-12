@@ -229,7 +229,7 @@ const many = !within || /(^|\s)repo:/.test(q);
           return (
             <ListRow kind={pr ? "pull" : "issue"} state={i.state === "open" ? "open" : "closed"} reason={i.state_reason} merged={!!i.pull_request?.merged_at} draft={!!i.draft} href={href} title={i.title}>
               <Fragment slot="labels">{i.labels.map((l) => <Label size="sm">{l.name}</Label>)}</Fragment>
-              <Fragment slot="meta">{showRepo(i.repository) && <><a href={repoPath(repoOf(i.repository))}>{i.repository.full_name}</a> </>}#{i.number} · {pr ? "pull request" : "issue"}{i.user && <> · <Who name={i.user.login} kind={i.user.type} size={16} forWhom={i.user.agent_owner} /></>} · updated <Time at={Date.parse(i.updated_at)} /></Fragment>
+              <Fragment slot="meta">{showRepo(i.repository) && <><a href={repoPath(repoOf(i.repository))}>{i.repository.full_name}</a> </>}#{i.number} · {pr ? "pull request" : "issue"}{i.user && <> · <Who name={i.user.login} kind={i.user.type} size={16} forWhom={i.user.agent_owner?.login} /></>} · updated <Time at={Date.parse(i.updated_at)} /></Fragment>
               {i.comments > 0 && <span slot="side" class="sr-comments"><Icon name="comment" size={16} />{i.comments}<span class="sr-only"> {i.comments === 1 ? "comment" : "comments"}</span></span>}
             </ListRow>
           );

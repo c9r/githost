@@ -33,7 +33,7 @@ const name = str(u.name);
 const bio = str(u.bio);
 const isBot = u.type === "Bot";
 const kind = isBot ? "Agent" : u.site_admin ? "Administrator" : "Person";
-const owner = typeof u.agent_owner === "string" ? u.agent_owner : str((u.agent_owner as { login?: unknown } | null)?.login);
+const owner = str((u.agent_owner as { login?: unknown } | null)?.login);
 const since = str(u.created_at) ? Date.parse(u.created_at as string) : null;
 const note = flash(Astro.url);
 ---

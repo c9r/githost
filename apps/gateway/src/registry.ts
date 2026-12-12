@@ -64,6 +64,8 @@ export type AccountRef = {
   login: string;
   type: "User" | "Bot" | "Organization";
   owner: string | null;
+  /** That owner's type (from its row: null when the owner has been renamed or deleted). */
+  ownerType?: "User" | "Bot" | "Organization" | null;
 };
 export type Kind = "agent" | "human" | "admin";
 
@@ -264,11 +266,11 @@ export class Registry extends DurableObject<Env> {
     type: "User" | "Bot" | "Organization";
     owner?: string | null;
     siteAdmin?: boolean;
-  }): Promise<Written<{ id: number; ownerId: number | null; tenant: number } | null>> {
+  }): Promise<Written<{ id: number; ownerId: number | null; ownerType: AccountRef["type"] | null; tenant: number } | null>> {
     const made = this.createAccount(a);
     if (made === null) return { value: null, bookmark: null };
-    const ownerId = a.owner ? (this.accounts([a.owner])[0]?.id ?? null) : null;
-    return this.written({ id: made.id, ownerId, tenant: made.tenant });
+    const o = a.owner ? (this.accounts([a.owner])[0] ?? null) : null;
+    return this.written({ id: made.id, ownerId: o?.id ?? null, ownerType: o?.type ?? null, tenant: made.tenant });
   }
 
   /**
@@ -284,7 +286,7 @@ export class Registry extends DurableObject<Env> {
   private accounts(logins: string[]): AccountRef[] {
     return this.sql
       .exec<AccountRef>(
-        "SELECT id, login, type, owner FROM accounts WHERE login_lc IN (SELECT lower(value) FROM json_each(?))",
+        "SELECT a.id, a.login, a.type, a.owner, o.type AS ownerType FROM accounts a LEFT JOIN accounts o ON o.login_lc = lower(a.owner) WHERE a.login_lc IN (SELECT lower(value) FROM json_each(?))",
         JSON.stringify(logins.slice(0, 1000)),
       )
       .toArray();

@@ -85,7 +85,7 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
     state: i.state,
     locked: i.locked === 1,
     title: i.title,
-    user: authorUser(c, p.author, p.authorKind, { id: p.authorId, owner: p.authorOwner }),
+    user: authorUser(c, p.author, p.authorKind, { id: p.authorId, owner: p.authorOwner, ownerType: p.authorOwnerType }),
     body: i.body || null,
     labels: i.labels.map((l) => labelJson(c, l)),
     milestone: i.milestoneRow ? milestoneJson(c, i.milestoneRow) : null,
@@ -149,7 +149,7 @@ export function queueEntryJson(c: C, e: Entry & { position: number; pr?: ListedE
   return {
     // In the branch's list (GET /merge-queue): the pull request's title and author, and the
     // group head's required checks (state, and which fail or haven't reported).
-    ...(e.pr !== undefined ? { title: e.pr?.title ?? null, user: e.pr ? authorUser(c, e.pr.author, e.pr.authorKind as Parameters<typeof authorUser>[2], { id: e.pr.authorId, owner: e.pr.owner }) : null } : {}),
+    ...(e.pr !== undefined ? { title: e.pr?.title ?? null, user: e.pr ? authorUser(c, e.pr.author, e.pr.authorKind as Parameters<typeof authorUser>[2], { id: e.pr.authorId, owner: e.pr.owner, ownerType: e.pr.ownerType }) : null } : {}),
     ...(e.checks !== undefined ? { checks: e.checks } : {}),
     pull_number: e.pull,
     position: e.position,
@@ -169,7 +169,7 @@ export function reviewJson(c: C, n: number, v: VerdictRow) {
   return {
     id: v.id,
     node_id: btoa(`PRR_${v.id}`),
-    user: authorUser(c, v.by, v.byKind, { id: v.byId, owner: v.byOwner }),
+    user: authorUser(c, v.by, v.byKind, { id: v.byId, owner: v.byOwner, ownerType: v.byOwnerType }),
     body: v.body,
     state: v.state,
     html_url: `${c.htmlBase}/pull/${n}#pullrequestreview-${v.id}`,
@@ -195,7 +195,7 @@ export function reviewCommentJson(c: C, m: CommentData) {
     path: m.path,
     commit_id: m.commitId,
     original_commit_id: m.originalCommitId,
-    user: authorUser(c, m.author, m.authorKind, { id: m.authorId, owner: m.authorOwner }),
+    user: authorUser(c, m.author, m.authorKind, { id: m.authorId, owner: m.authorOwner, ownerType: m.authorOwnerType }),
     body: m.body,
     created_at: iso(m.at),
     updated_at: iso(m.updatedAt ?? m.at),
