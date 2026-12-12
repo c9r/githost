@@ -10,6 +10,9 @@ import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
 import { warnIfLarge } from "../storagewatch";
+import { tenantStub } from "../env";
+import { tenantsOfLogins } from "../registry-client";
+import type { AbsorbRows } from "../tenant";
 
 /**
  * The cross-repository index (MODEL.md §5, `index` consumer): a singleton DO
@@ -213,6 +216,34 @@ const BACKFILL: { table: string; rid: string; bytes: string }[] = [
   { table: "feed", rid: "(SELECT x.id FROM repos x WHERE x.repo = feed.repo AND feed.repo_seq > x.gone_seq)", bytes: "length(repo) + length(data)" },
 ];
 export const BACKFILL_ROWS = 2000;
+
+/**
+ * The backfill into Tenant DOs (program reads.md "Tenants", step 2): every table's rows, in rowid
+ * order, each to its tenant's DO, found by its owner's login in the directory. Rows without a
+ * repository id (from before ids, or a deleted repository's) aren't any tenant's, nor feed rows
+ * past the window. Account rows go by the account's own login (a Bot's tenant is its owner's).
+ */
+const TENANT_BACKFILL: { table: keyof AbsorbRows; cols: string; where: string; owner: string }[] = [
+  { table: "accounts", cols: "login, id, type, bot_owner, seq", where: "1", owner: "login" },
+  { table: "org_members", cols: "org, login, role, seq", where: "1", owner: "org" },
+  { table: "org_base", cols: "org, base, seq", where: "1", owner: "org" },
+  { table: "teams", cols: "org, tid, slug, deleted, seq", where: "1", owner: "org" },
+  { table: "team_members", cols: "org, tid, login, present, seq", where: "1", owner: "org" },
+  {
+    table: "repos",
+    cols: "id, repo, created_at, visibility, head, refs, updated_at, last_push, open_reviews, state_v, seen_seq",
+    where: "id IS NOT NULL AND created_at IS NOT NULL",
+    owner: "owner",
+  },
+  { table: "access", cols: "rid, repo, login, role, refs, seq", where: "rid IS NOT NULL", owner: OWNER_OF("repo") },
+  { table: "team_grants", cols: "rid, repo, tid, role, seq", where: "rid IS NOT NULL", owner: OWNER_OF("repo") },
+  { table: "review_index", cols: "rid, repo, kind, number, state, updated_at, data, v", where: "rid IS NOT NULL", owner: OWNER_OF("repo") },
+  { table: "feed", cols: "rid, repo, repo_seq, type, agent, agent_id, kind, at, data", where: "rid IS NOT NULL AND at >= ?", owner: OWNER_OF("repo") },
+];
+/** Rows one backfill page reads, its bytes, and the tenants it writes (one DO call each). */
+export const TENANT_BACKFILL_ROWS = 200;
+export const TENANT_BACKFILL_BYTES = 512 * 1024;
+export const TENANT_BACKFILL_TENANTS = 8;
 export const BACKFILL_BYTES = 1 << 20;
 /** Legacy role → rank (0: none). */
 export const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
@@ -410,6 +441,11 @@ export class Index extends DurableObject<Env> {
       this.setMetaRow("retention_started", "1");
       void ctx.storage.setAlarm(Date.now());
     }
+    // The backfill into Tenant DOs: started once, driven by the alarm until it's done.
+    if (this.meta("tenant_bf") === null) {
+      this.setMetaRow("tenant_bf", JSON.stringify({ i: 0, after: 0 }));
+      void ctx.storage.setAlarm(Date.now());
+    }
     this.done = this.meta("rid_backfill") === "done";
     if (!this.done) {
       if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
@@ -482,6 +518,81 @@ export class Index extends DurableObject<Env> {
     return { left: !this.done };
   }
 
+  /**
+   * One page of the backfill into Tenant DOs: at most TENANT_BACKFILL_ROWS rows (and
+   * TENANT_BACKFILL_BYTES) of the current table past its cursor, one directory query for their
+   * owners' tenants, and one absorb() per tenant, at most TENANT_BACKFILL_TENANTS (the page ends
+   * before the row that would need one more). The cursor moves only once every call succeeded, so
+   * a failure repeats the page (absorb is idempotent). Bounded: 1 + TENANT_BACKFILL_TENANTS
+   * subrequests of this DO's own per page.
+   */
+  async tenantBackfill(): Promise<{ left: boolean }> {
+    const raw = this.meta("tenant_bf");
+    if (raw === null || raw === "done") return { left: false };
+    const cur = JSON.parse(raw) as { i: number; after: number };
+    const spec = TENANT_BACKFILL[cur.i];
+    if (!spec) {
+      this.setMetaRow("tenant_bf", "done");
+      return { left: false };
+    }
+    const args: unknown[] = [cur.after];
+    if (spec.table === "feed") args.push(Date.now() - FEED_KEEP_MS);
+    const rows = this.sql
+      .exec<Record<string, SqlStorageValue>>(
+        `SELECT rowid AS _k, ${spec.owner} AS _o, length(CAST(json_array(${spec.cols}) AS TEXT)) AS _n, ${spec.cols} FROM ${spec.table}
+         WHERE rowid > ? AND ${spec.where} ORDER BY rowid LIMIT ?`,
+        ...args,
+        TENANT_BACKFILL_ROWS,
+      )
+      .toArray();
+    if (!rows.length) return this.nextTable(cur.i);
+    const tenants = await tenantsOfLogins(this.env.DB_ACCOUNTS, rows.map((r) => String(r._o)));
+    // The directory isn't in DB_ACCOUNTS yet (the Registry migrates it after a deploy): come back.
+    if (tenants === null) return { left: true };
+    const groups = new Map<number, Record<string, unknown>[]>();
+    let last = cur.after;
+    let bytes = 0;
+    let full = rows.length === TENANT_BACKFILL_ROWS;
+    for (const r of rows) {
+      const k = Number(r._k);
+      const t = tenants.get(String(r._o).toLowerCase());
+      if (t !== undefined && !groups.has(t) && groups.size >= TENANT_BACKFILL_TENANTS) {
+        full = true;
+        break;
+      }
+      bytes += Number(r._n);
+      if (bytes > TENANT_BACKFILL_BYTES && last > cur.after) {
+        full = true;
+        break;
+      }
+      last = k;
+      if (t === undefined) continue; // an owner the directory no longer has: no tenant to give it to
+      // The tenant's row: the table's own columns, without the cursor's, the owner's or the org's.
+      const row: Record<string, SqlStorageValue> = {};
+      for (const [c, v] of Object.entries(r)) if (!c.startsWith("_") && c !== "org") row[c] = v;
+      let list = groups.get(t);
+      if (!list) groups.set(t, (list = []));
+      list.push(row);
+    }
+    await Promise.all([...groups].map(([t, list]) => tenantStub(this.env, t).absorb(t, { [spec.table]: list } as unknown as AbsorbRows)));
+    if (!full) return this.nextTable(cur.i);
+    this.setMetaRow("tenant_bf", JSON.stringify({ i: cur.i, after: last }));
+    return { left: true };
+  }
+
+  /** The tenant backfill's next table, or done after the last. */
+  private nextTable(i: number): { left: boolean } {
+    const left = i + 1 < TENANT_BACKFILL.length;
+    this.setMetaRow("tenant_bf", left ? JSON.stringify({ i: i + 1, after: 0 }) : "done");
+    return { left };
+  }
+
+  /** The backfill into Tenant DOs from the start (after a Tenant DO was lost, say): the alarm drives it. */
+  async restartTenantBackfill(): Promise<void> {
+    this.setMetaRow("tenant_bf", JSON.stringify({ i: 0, after: 0 }));
+    await this.ctx.storage.setAlarm(Date.now());
+  }
+
   async alarm(): Promise<void> {
     // The mirror first: it re-arms itself while it has work; the backfill's re-arm comes after.
     await this.mirror.alarm();
@@ -491,7 +602,14 @@ export class Index extends DurableObject<Env> {
       pruneByTime(this.sql, { table: "review_index", time: "updated_at", where: "state IN ('closed', 'merged')", cutoff: n - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now: n }),
     );
     this.mirror.d1SizeCheck("DB_INDEX");
-    if (this.backfill().left) {
+    let tenantsLeft = false;
+    try {
+      tenantsLeft = (await this.tenantBackfill()).left;
+    } catch (e) {
+      console.error("tenant backfill: retrying", e);
+      tenantsLeft = true;
+    }
+    if (this.backfill().left || tenantsLeft) {
       const at = await this.ctx.storage.getAlarm();
       if (at === null || at > Date.now() + 1000) await this.ctx.storage.setAlarm(Date.now() + 1000);
     }

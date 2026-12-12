@@ -243,7 +243,7 @@ describe("queues", () => {
     expect(r.retryMessages).toEqual([]);
   });
 
-  it("the index fetches truncated payloads back, at most 8 per batch", async () => {
+  it("the index fetches truncated payloads back, at most REFETCH per batch", async () => {
     await call("POST", "/api/repos", { name: "trunc", writers: [] });
     const big = "y".repeat(130_000);
     const stub = repoStub(env, "acceptance/trunc");
@@ -264,13 +264,13 @@ describe("queues", () => {
     expect(list.filter((x) => x.type.startsWith("Review")).map((x) => x.type)).toEqual([]);
     const whole = list.find((x) => (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"));
     expect((whole?.payload.comment?.body ?? whole?.payload.body)?.length).toBe(130_000);
-    // Twelve truncated events in one batch: 8 fetched back, 4 retried later.
+    // Twelve truncated events in one batch: REFETCH (4) fetched back, the rest retried later.
     const ms = Array.from({ length: 12 }, (_, i) =>
       fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "review.commented", action: null, repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
     );
-    const { indexConsumer } = await import("../src/events/queue");
+    const { indexConsumer, REFETCH } = await import("../src/events/queue");
     await indexConsumer(fakeBatch("githost-index", ms), env as unknown as Env);
-    expect(ms.filter((m) => m.retried).length).toBe(4);
+    expect(ms.filter((m) => m.retried).length).toBe(12 - REFETCH);
   }, UNTIL_MS + 10_000);
 });
 
