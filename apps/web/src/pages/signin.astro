@@ -4,6 +4,7 @@
 import Layout from "../layouts/Layout.astro";
 import { ApiError, type SignInInfo } from "../lib/api";
 import { errorText, safeNext } from "../lib/signin";
+import { COPY } from "../lib/brand-copy";
 import { sessionCookieName } from "../middleware";
 
 const next = safeNext(Astro.url.searchParams.get("next"));
@@ -54,6 +55,7 @@ if (!providers.length) tokenOpen = true;
 <Layout title={joining ? "Create your account" : "Sign in"}>
   <div class="signin">
     <h1>{joining ? "Create your account" : `Sign in to ${instance}`}</h1>
+    {!joining && <p class="muted">{COPY.tagline}</p>}
     {joining && <p class="muted">Continue with {providers.length === 1 ? providers[0].name : "a provider"}: your account on {instance} is made the first time you sign in.</p>}
     {error && <div class="notice bad" role="alert" id="signin-error" tabindex="-1" data-focus-on-load><strong>Couldn't sign in.</strong> {error}</div>}
     {providers.length > 0 && (

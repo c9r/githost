@@ -601,6 +601,12 @@ h2 .counter {
 }
 .blankslate-action {
   margin-top: var(--space-2);
+  max-width: 100%;
+}
+.blankslate.narrow {
+  width: 100%;
+  max-width: 40rem;
+  margin-inline: auto;
 }
 .blankslate.bare,
 .empty.bare {

@@ -40,26 +40,14 @@
 .brand-name {
   letter-spacing: -0.01em;
 }
-/* Brand trial: the identity's lockup, 22px high in the 56px header; the dark drawing in dark. */
-.brand-lockup, .brand-mark { display: block; height: 22px; line-height: 0; }
-.brand-lockup svg, .brand-mark svg { height: 22px; width: auto; display: block; }
-/* Settle (brand's motion): on load, the clay stone arrives upright and a little high, leans in,
-   overshoots by 3° and comes to rest against the ink stone. 600 ms, ease-out, no bounce. Only here,
-   where the page arrives; reduced motion gets the still mark. */
-@media (prefers-reduced-motion: no-preference) {
-  .app-header .brand-lockup svg > g:first-of-type > path:last-child,
-  .app-header .brand-mark svg > path:last-child {
-    transform-box: fill-box;
-    transform-origin: 30% 100%;
-    animation: stone-settle 600ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
-  }
-}
-@keyframes stone-settle {
-  0% { transform: translateY(-14%) rotate(32deg); opacity: 0; }
-  35% { opacity: 1; }
-  75% { transform: translateY(0) rotate(-3deg); }
-  100% { transform: none; }
-}
+/* The identity's lockup: the mark 24px high in the 56px header, the word drawn to it (F2b); the dark
+   drawing in dark. No settle here: the brand's motion waits for an arrival to tie it to.
+   The drawings carry room above and below the stones (the word's ascender and the g's descender), so
+   the boxes are sized from the stones: they fill 0.550 of lockup.svg's height and 0.627 of mark-small's. */
+.brand-lockup, .brand-mark { display: block; line-height: 0; }
+.brand-lockup, .brand-lockup svg { height: calc(24px / 0.550); }
+.brand-mark, .brand-mark svg { height: calc(24px / 0.627); }
+.brand-lockup svg, .brand-mark svg { width: auto; display: block; }
 .brand .on-dark, .brand-mark { display: none; }
 @media (prefers-color-scheme: dark) {
   .brand-lockup.on-light { display: none; }
