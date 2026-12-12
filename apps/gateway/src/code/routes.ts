@@ -268,7 +268,7 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
   if (a === "readme" && !b) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
-    const out = await codeJson<Record<string, unknown>>(env, key, "readme", s.packs, { commit: oid, path: q.get("path") ?? "", links: readmeLinks(repo, ref) });
+    const out = await codeJson<Record<string, unknown>>(env, key, "readme", s.packs, { commit: oid, path: q.get("path") ?? "", file: true, links: readmeLinks(repo, ref) });
     return json({ ref, commit: oid, ...out });
   }
   if (a === "blame" && !b) {

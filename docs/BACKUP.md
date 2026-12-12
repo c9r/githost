@@ -1,0 +1,98 @@
+# Backing up and recovering githost
+
+This page is for whoever runs an instance. It covers how to get a repository's data out whole, how to put it back (on the same instance or another one), how to back up every repository, and what to do on a bad day. How githost keeps data through upgrades is in `docs/UPGRADING.md`.
+
+## Where the data lives
+
+- **Each repository's Durable Object** (SQLite) holds its refs and ref log, issues, pull requests, reviews and comments, releases, CI history, webhooks and events.
+- **R2** holds the bytes: git packs, release assets, CI logs and artifacts, and code-search segments.
+- **Account Durable Objects** hold people, agents, organizations, teams and tokens, and the Registry holds names.
+- **D1 databases** are mirrors of Durable Object state, kept for fast reads across repositories. They can be rebuilt from the Durable Objects, so a backup doesn't need them.
+
+## Export one repository
+
+```sh
+GITHOST_URL=https://git.example.com GITHOST_TOKEN=<token> pnpm backup export acme/web ./acme-web
+```
+
+The token must belong to a repository admin or the instance administrator. However large the repository is, no single request grows with it: the client drives the export one bounded request at a time.
+
+### How an export stays consistent while writes arrive
+
+An export is one moment in the repository's history, even though it's read out over many requests while people and agents keep pushing and commenting:
+
+1. **The snapshot.** The first request has the repository's Durable Object copy every exported table into snapshot tables of its own, in one SQLite transaction. Nothing else runs in the object while it does. The copy is local work inside the object, so it makes no subrequests, and its cost is CPU proportional to the repository's rows, not its git data. The same transaction lists the git packs the repository holds at that moment.
+2. **Paging out.** The client then reads the snapshot a page at a time (at most 4 MiB a page) and downloads each pack and object in its own request. Writes that arrive meanwhile change the live tables, not the snapshot, so every page belongs to the same moment. They'll be in the next export.
+3. **The bytes.** Packs are immutable, so the packs the snapshot lists hold exactly the objects its refs had. The client downloads them first, because a repack after the snapshot deletes old packs 15 minutes later. Release assets and CI logs are listed when the client reaches them. An asset added after the snapshot may come along with no row pointing at it, which is harmless. If an object is deleted before the client downloads it, the export fails and says so, and the next run takes a fresh snapshot.
+4. **Clean-up.** The snapshot is dropped when the export finishes, or after a day if the client never comes back.
+
+`pnpm backup verify ./acme-web` checks every file against the checksums the export recorded.
+
+### What's in an export
+
+```
+acme-web/
+  manifest.json        what was exported: format, repository, time, migrations, R2 layout, tables, packs
+  contents.json        each table's row count and sha256, each object's path, size and sha256
+  tables/<table>.jsonl the first line is {"columns": […]}, then one JSON array per row, in column order
+  objects/packs/…      the git packs, byte for byte
+  objects/assets/…     release assets
+  objects/ci/…         CI logs (still inside their window), summaries, artifacts, and archived check output and steps
+```
+
+Every table of the repository is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, webhooks and their deliveries, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:
+- rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
+- a fork network's ledger, because a restore is a repository of its own;
+- **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
+- **Search indexes**, which are derived: the issue and comment indexes are rebuilt from the restored rows during the restore's commit, and the commit and code indexes (code-search segments in R2 included) are rebuilt from git by the search queue the first time the repository is searched.
+
+Webhook secrets are removed from the export. A blob value in a row is written as `{"$base64": "…"}`.
+
+Treat an export like the repository itself. It holds private code, issues and logs.
+
+## Restore into a repository
+
+```sh
+GITHOST_URL=https://git.example.com GITHOST_TOKEN=<token> pnpm backup restore ./acme-web acme/web-restored
+```
+
+The target must be new or empty. The command creates it if it doesn't exist, checks the export's files, uploads the packs and objects, sends the rows in pages, and then commits. The commit replaces the repository's tables in one transaction. An export from an older githost is brought up to date during the commit, by the same migrations an upgrade runs. An export from a newer githost is refused with "upgrade this instance first".
+
+The restored repository has everything the export had, with these differences:
+
+- **Who may use it is the target's.** The restorer is its owner, as for any new repository. The export's collaborators and team grants aren't carried over, because on another instance they would name other accounts. Grant them again. Visibility and protected branches do come from the export.
+- **Authorship is kept as text.** Every issue, comment, review, ref update and event keeps the login that wrote it, as it was recorded. On the same instance those logins are still the same accounts. On another instance they are attributions only: the restore makes no live link to an account there. A login that exists there (because its accounts were restored first, or happen to share the name) shows as that account; one that doesn't shows as a name without an account. Numeric account ids in the restored rows are the old instance's and aren't used to look anyone up.
+- **Webhooks are switched off**, so a trial restore never calls production endpoints. Switch them on in the repository's settings.
+- **CI secrets** must be entered again.
+- **Fork links aren't kept.** A restored fork is a repository of its own, with all its git data.
+- **Merge queues are kept, and their groups are rebuilt.** The queue's entries and order come with the export. A restore runs none of the queue's in-flight steps, though, so every group (its `gh-readonly-queue/…` ref) is destroyed (`invalidated`) and built again on the restored branch, and CI runs its checks again.
+- Search and the cross-repository lists catch up on their own, from the restored repository's state: issue and comment text is searchable at once, code and commits once the search queue has walked the restored git data.
+
+## Back up every repository
+
+```sh
+GITHOST_URL=https://git.example.com GITHOST_TOKEN=<instance admin token> pnpm backup backup ./backups
+```
+
+This exports each repository in turn into `./backups/<owner>/<name>/`, one bounded request at a time. A repository's previous backup is replaced only once its new export is complete. `backups/backup.json` lists what was backed up and what failed, and the command exits non-zero if anything failed. Run it from a machine you trust, on a schedule (cron, a CI job), and keep older copies the way you keep any backup: a daily snapshot of the directory works.
+
+What it doesn't cover yet: **accounts.** People, agents, organizations, teams and tokens live in Account Durable Objects, not in repositories. Losing them means restoring with point-in-time recovery (below). After restoring repositories on a new instance, recreate the accounts.
+
+## On a bad day
+
+In order, from the least to the most drastic:
+
+1. **A bad upgrade.** Roll back the Workers: `npx wrangler rollback` for the gateway and the web Worker. This is safe back to the release you upgraded from, because every release's migrations leave data the previous release can still serve (`docs/UPGRADING.md`). Older code ignores migrations it doesn't know and serves the state anyway. It isn't safe two releases back, and Cloudflare refuses a rollback across a change to the Durable Object classes themselves. A release's notes say when it has one.
+2. **One repository damaged or deleted by mistake.** Restore its latest export into a new repository, or into the same name once you've deleted the damaged one.
+3. **Damage across the instance, within the last 30 days.** Use Cloudflare's point-in-time recovery:
+   - **SQLite Durable Objects** (repositories, accounts, the Registry) can each be restored to any point in the last 30 days. The object asks for a bookmark (`ctx.storage.getBookmarkForTime(time)`), calls `ctx.storage.onNextSessionRestoreBookmark(bookmark)`, and restarts (`ctx.abort()`). The call returns a bookmark for the moment just before the recovery, so a recovery can itself be undone. githost doesn't yet have an administrator command that does this for a given repository or account, so for now it takes a small Worker change. Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
+   - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, *D1 Time Travel*.
+4. **Older than 30 days, or the account is gone.** Set up a new instance (`docs/SELFHOST.md`), recreate accounts, and restore each repository from the backups.
+
+## What only a real deploy can prove
+
+Locally, githost proves that an export is consistent and whole, and that a restore brings back everything it holds, on the same instance and on a second one (`tests/upgrade/`, and the export tests). It also proves that state written by an older githost is served by the current one and back again. These steps can't be run locally, and stay unproven until an instance runs on Cloudflare:
+
+- Durable Object point-in-time recovery (Cloudflare doesn't support it in local development) and D1 Time Travel.
+- `wrangler rollback` of a real deployment onto migrated state.
+- Export and restore timings against R2 and the Workers limits in production, for a large repository.

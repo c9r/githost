@@ -13,17 +13,18 @@ import { conditionalTag, ifNoneMatchHas } from "../api/etag";
 import { roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
 import type { Env } from "../env";
-import { artifactOp, expireArtifacts, nextExpiry } from "./artifacts";
+import { artifactOp, expireArtifacts, MAX_RETENTION_DAYS, nextExpiry } from "./artifacts";
 import { annotationsForSha, appendAnnotations, listAnnotations, MAX_FOR_SHA, migrateAnnotations, runnerAnnotations, type Annotation } from "./annotations";
 import { CACHE_SCHEMA, cacheOp } from "./cache";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
-import { emit } from "./events";
+import { ciEventsPrunedThrough, emit } from "./events";
+import { readCheckArchive, retentionDays, setRetentionDays } from "./retention";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
-import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, repository as repoObject, checkSuite, job, run, status as statusShape, workflow } from "./shape";
+import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, closeSteps, repository as repoObject, checkSuite, job, run, status as statusShape, steps, workflow } from "./shape";
 
 /** A run whose runner sends nothing for this long is failed by the watchdog (alarm). */
 export const STALL_MS = 10 * 60_000;
@@ -50,6 +51,15 @@ export const DISPATCH_RETRY_BATCH = 4;
 export const retryDelay = (tries: number) => Math.min(15_000 * 2 ** Math.max(0, tries - 1), 5 * 60_000);
 /** A dispatch no runner has taken for this long fails its run (with a job saying why). */
 export const DISPATCH_HORIZON_MS = 6 * 3600_000;
+/** Dispatches of one repository in flight at once, unless CI_MAX_INFLIGHT_DISPATCHES says otherwise (0: no limit). */
+export const MAX_INFLIGHT_DISPATCHES = 20;
+/** A dispatch the runner took but registered no run for (no workflow matched) stops counting after this. */
+const INFLIGHT_NO_RUN_MS = 10 * 60_000;
+export function maxInFlight(env: Pick<Env, "CI_MAX_INFLIGHT_DISPATCHES">): number {
+  const n = Number(env.CI_MAX_INFLIGHT_DISPATCHES ?? MAX_INFLIGHT_DISPATCHES);
+  return Number.isInteger(n) && n >= 0 ? n : MAX_INFLIGHT_DISPATCHES;
+}
+const waiting = (n: number) => `waiting: this repository already has ${n} dispatches in progress, the most it runs at once`;
 /** A new dispatch is the API's to send first; the alarm only looks after this long. */
 const FIRST_TRY_MS = 60_000;
 
@@ -76,12 +86,23 @@ export interface Dispatch {
     number: number; baseRef: string; baseSha: string; headRef: string; action?: string; fork?: boolean;
     /** For a fork: the pull request's author (approval is decided on them, live: holdsFork), and the head repository. */
     author?: string; headRepo?: string;
+    /** The pull request's title when the event was sent: the run's display_title, as on GitHub. */
+    title?: string;
   };
   inputs?: Record<string, unknown>;
   workflow?: string;
   rerun?: { runId: number; jobs?: string[] };
   /** The repository's configuration variables when the dispatch was made (the `vars` context). */
   vars?: Record<string, string>;
+  /** A push's head commit subject, from the runner's registration: the run's display_title. */
+  headTitle?: string;
+  /** A `merge_group` dispatch (sha and ref are the group's head): the branch it merges into. */
+  mergeGroup?: { baseRef: string; baseSha: string };
+  /**
+   * Not stored or sent: set on a new dispatch when the repository already has its most in flight
+   * (inFlight). Its maker doesn't send it; it waits, pending, for the alarm, with this reason.
+   */
+  held?: string;
 }
 
 export interface Who {
@@ -163,6 +184,15 @@ const ready = new WeakSet<SqlStorage>();
 export function forgetSchema(sql: SqlStorage): void {
   ready.delete(sql);
 }
+/** The Repo DO made CI's tables through its migrations (repo/schema.ts): nothing to do here. */
+export function markSchemaReady(sql: SqlStorage): void {
+  ready.add(sql);
+}
+/**
+ * CI's tables as they stood when versions began: step 1 of the Repo DO's migrations
+ * (repo/schema.ts), and the lazy make for unit tests that use a bare storage. Frozen: a new CI
+ * table or column is a new step in repo/schema.ts.
+ */
 export function ensureSchema(sql: SqlStorage): void {
   if (ready.has(sql)) return;
   sql.exec(SCHEMA);
@@ -351,7 +381,7 @@ export class CiStore {
       attempt: r.attempt,
       jobs: jobs.map((j) => {
         const src = j.log_job ? this.checkRow(j.log_job) : j;
-        return { id: j.id, name: j.name, log_job: j.log_job ?? j.id, stored: src?.log_stored === 1 };
+        return { id: j.id, name: j.name, log_job: j.log_job ?? j.id, stored: src?.log_stored === 1, expired: !!src?.expired_at };
       }),
     };
   }
@@ -361,7 +391,7 @@ export class CiStore {
     const j = this.checkRow(id);
     if (!j || j.kind !== "job") return err(404, "job not found");
     const src = j.log_job ? this.checkRow(j.log_job) : j;
-    return { job: j.log_job ?? j.id, status: j.status, parts: src?.log_parts ?? 0, stored: src?.log_stored === 1 };
+    return { job: j.log_job ?? j.id, status: j.status, parts: src?.log_parts ?? 0, stored: src?.log_stored === 1, expired: !!src?.expired_at, days: retentionDays(this.sql) };
   }
 
   private workflowRow(idOrFile: string): WorkflowRow | null {
@@ -400,12 +430,26 @@ export class CiStore {
       "INSERT INTO ci_dispatches (id, body, at, state, tries, next_at, run_id) VALUES (?, ?, ?, 'pending', 0, ?, ?)",
       full.dispatchId, JSON.stringify(full), now, now + FIRST_TRY_MS, runId,
     );
-    return full;
+    const max = maxInFlight(this.env);
+    return max && this.inFlight(now) >= max ? { ...full, held: waiting(max) } : full;
+  }
+
+  /**
+   * Dispatches in flight: the runner took them and they have a run not yet completed, or took
+   * them lately and no run has registered yet. One indexed count, inside the call being made.
+   */
+  inFlight(now = Date.now()): number {
+    return this.sql.exec<{ n: number }>(
+      `SELECT count(*) AS n FROM ci_dispatches d WHERE d.state = 'sent' AND (
+         EXISTS (SELECT 1 FROM ci_runs r WHERE r.dispatch_id = d.id AND r.status != 'completed')
+         OR (COALESCE(d.sent_at, d.at) > ? AND NOT EXISTS (SELECT 1 FROM ci_runs r WHERE r.dispatch_id = d.id)))`,
+      now - INFLIGHT_NO_RUN_MS,
+    ).one().n;
   }
 
   /** The runner took dispatch `id` (202). Its run's silence counts from now. */
   dispatchSent(id: string, now = Date.now()) {
-    this.sql.exec("UPDATE ci_dispatches SET state = 'sent', next_at = NULL, error = NULL WHERE id = ? AND state = 'pending'", id);
+    this.sql.exec("UPDATE ci_dispatches SET state = 'sent', sent_at = ?, next_at = NULL, error = NULL WHERE id = ? AND state = 'pending'", now, id);
     this.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE dispatch_id = ? AND status != 'completed'", now, id);
     return {};
   }
@@ -438,9 +482,10 @@ export class CiStore {
     const suite = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
     this.sql.exec(
       `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor,
-       status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen)
-       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?)`,
+       status, conclusion, suite_id, created_at, updated_at, run_started_at, last_seen, title)
+       VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, ?, ?, ?, ?, ?, ?)`,
       wf, n + 1, d.dispatchId, JSON.stringify(d), d.event, d.sha, d.ref, d.actor, d.actor, suite, now, now, now, now,
+      (d.event === "pull_request" ? d.pr?.title : d.event === "push" || d.event === "merge_group" ? d.headTitle : null) ?? null,
     );
     const id = this.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
     this.sql.exec("UPDATE ci_suites SET run_id = ? WHERE id = ?", id, suite);
@@ -453,18 +498,43 @@ export class CiStore {
    * New ones are pending and due now: the alarm sends them (≤ DISPATCH_RETRY_BATCH per alarm)
    * and retries them with backoff while no runner is up, like every other dispatch.
    */
-  async triggerDispatches(items: { eventId: string; dispatch: Omit<Dispatch, "dispatchId"> }[], now = Date.now()): Promise<Dispatch[]> {
+  async triggerDispatches(
+    items: ({ eventId: string; dispatch: Omit<Dispatch, "dispatchId"> } | { eventId: string; cancelGroup: string })[],
+    now = Date.now(),
+  ): Promise<(Dispatch | null)[]> {
     const out = this.tx(() =>
-      items.map(({ eventId, dispatch }) => {
-        const had = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE event_id = ?", eventId).toArray()[0];
+      items.map((it) => {
+        if ("cancelGroup" in it) {
+          this.cancelMergeGroup(it.cancelGroup);
+          return null;
+        }
+        const had = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE event_id = ?", it.eventId).toArray()[0];
         if (had) return JSON.parse(had.body) as Dispatch;
-        const d = this.newDispatch(dispatch);
-        this.sql.exec("UPDATE ci_dispatches SET event_id = ?, next_at = ? WHERE id = ?", eventId, now, d.dispatchId);
+        const d = this.newDispatch(it.dispatch);
+        this.sql.exec("UPDATE ci_dispatches SET event_id = ?, next_at = ? WHERE id = ?", it.eventId, now, d.dispatchId);
         return d;
       }),
     );
     await this.armWatchdog();
     return out;
+  }
+
+  /**
+   * A merge group is gone (`merge_group` `destroyed`): as on GitHub, its runs still going are
+   * cancelled. A dispatch no runner has taken ends here; one taken but not yet registered is
+   * marked, so the runs it registers start cancelled; registered runs are cancelled as through
+   * the API (the runner learns from its next callback). Idempotent, so a redelivery is harmless.
+   */
+  private cancelMergeGroup(ref: string): void {
+    const runs = this.sql
+      .exec<{ id: number }>("SELECT id FROM ci_runs WHERE event = 'merge_group' AND ref = ? AND status != 'completed'", ref)
+      .toArray();
+    for (const r of runs) this.cancel(r.id);
+    this.sql.exec(
+      `UPDATE ci_dispatches SET state = 'cancelled', next_at = NULL WHERE state IN ('pending', 'sent')
+       AND json_extract(body, '$.event') = 'merge_group' AND json_extract(body, '$.ref') = ?`,
+      ref,
+    );
   }
 
   /** The run (or attempt) a dispatch already registered for this workflow, as register answers. */
@@ -500,6 +570,8 @@ export class CiStore {
     jobs: { key: string; name: string; needs?: string[]; permissions?: Record<string, string> | null }[];
     /** The run's `concurrency:` group, evaluated by the runner. */
     concurrency?: { group: string; cancelInProgress: boolean } | null;
+    /** The head commit's subject (a push run's display_title). */
+    title?: string | null;
   }) {
     const now = Date.now();
     const keys = new Set(a.jobs.map((j) => j.key));
@@ -555,7 +627,7 @@ export class CiStore {
         } else {
           const d = this.sql.exec<{ body: string }>("SELECT body FROM ci_dispatches WHERE id = ?", a.dispatchId).toArray()[0]?.body;
           const dispatch: Dispatch = d ? JSON.parse(d) : { dispatchId: a.dispatchId, repo: this.repo, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor };
-          id = this.insertRun(wf, { ...dispatch, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor }, now);
+          id = this.insertRun(wf, { ...dispatch, event: a.event, sha: a.sha, ref: a.ref, actor: a.actor, ...(a.title ? { headTitle: a.title } : {}) }, now);
         }
         r = this.runRow(id)!;
       }
@@ -568,10 +640,10 @@ export class CiStore {
         if (c) {
           this.sql.exec(
             `INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_sha, head_branch, name, status, conclusion, steps,
-             started_at, completed_at, created_at, updated_at, creator, log_job, log_parts, log_stored)
-             VALUES ('job', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'github-actions', ?, ?, ?)`,
+             started_at, completed_at, created_at, updated_at, creator, log_job, log_parts, log_stored, archived_at)
+             VALUES ('job', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'github-actions', ?, ?, ?, ?)`,
             r.id, r.attempt, j.key, JSON.stringify(j.needs ?? []), r.suite_id, r.sha, r.ref, j.name, c.status, c.conclusion, c.steps,
-            c.started_at, c.completed_at, now, now, c.log_job ?? c.id, c.log_parts, c.log_stored,
+            c.started_at, c.completed_at, now, now, c.log_job ?? c.id, c.log_parts, c.log_stored, c.archived_at ?? null,
           );
         } else {
           this.sql.exec(
@@ -587,6 +659,12 @@ export class CiStore {
       this.sql.exec("INSERT OR REPLACE INTO ci_registrations (dispatch_id, workflow_path, run_id, attempt) VALUES (?, ?, ?, ?)", a.dispatchId, a.workflowPath, r.id, r.attempt);
       emit(this.sql, { type: "workflow_run", action: "requested", actor: this.actorOf(r), payload: this.runPayload(r) }, now);
       this.settle(r.id, now);
+      // Its dispatch was cancelled while a runner had it (a merge group destroyed meanwhile):
+      // the run ends here, its jobs cancelled before they start, and the runner runs nothing.
+      if (this.sql.exec("SELECT 1 FROM ci_dispatches WHERE id = ? AND state = 'cancelled'", a.dispatchId).toArray().length) {
+        this.cancelQueued(r.id, null, null, now);
+        return { runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: true };
+      }
       const held = a.concurrency ? acquireForRun(this, r.id, a.concurrency, now) : null;
       return {
         runId: r.id, runNumber: r.run_number, attempt: r.attempt, jobIds, cancelled: false,
@@ -960,6 +1038,9 @@ export class CiStore {
         now, DISPATCH_RETRY_BATCH,
       )
       .toArray();
+    // Room under the repository's limit on dispatches in flight; past it, due ones wait (not a try).
+    const max = maxInFlight(this.env);
+    let room = max ? max - this.inFlight(now) : Number.POSITIVE_INFINITY;
     for (const d of due) {
       if (now - d.at > DISPATCH_HORIZON_MS) {
         this.tx(() => {
@@ -975,9 +1056,15 @@ export class CiStore {
         });
         continue;
       }
+      if (room <= 0) {
+        this.sql.exec("UPDATE ci_dispatches SET next_at = ?, error = ? WHERE id = ? AND state = 'pending'", now + retryDelay(1), waiting(max), d.id);
+        continue;
+      }
       const error = await send(JSON.parse(d.body) as Dispatch);
-      if (error === null) this.dispatchSent(d.id, Date.now());
-      else this.sql.exec("UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? WHERE id = ? AND state = 'pending'", Date.now() + retryDelay(d.tries + 1), error.slice(0, 500), d.id);
+      if (error === null) {
+        this.dispatchSent(d.id, Date.now());
+        room--;
+      } else this.sql.exec("UPDATE ci_dispatches SET tries = tries + 1, next_at = ?, error = ? WHERE id = ? AND state = 'pending'", Date.now() + retryDelay(d.tries + 1), error.slice(0, 500), d.id);
     }
     return due.length;
   }
@@ -1273,6 +1360,8 @@ export class CiStore {
         p.output !== undefined ? p.output : c.output,
         now, id,
       );
+      // New output past 90 days replaces the archived one; the archive pass moves it again.
+      if (p.output !== undefined && c.archived_at) this.sql.exec("UPDATE ci_checks SET archived_at = NULL WHERE id = ?", id);
       appendAnnotations(this.sql, id, annotations);
       this.sql.exec("UPDATE ci_suites SET updated_at = ? WHERE id = ?", now, c.suite_id);
       const out = checkRun(this.b, this.checkRow(id)!);
@@ -1331,8 +1420,13 @@ export class CiStore {
     return s ? checkSuite(this.b, s) : err(404, "check suite not found");
   }
 
-  /** Events since `after` (ours, until platform's outbox carries them). */
+  /**
+   * Events since `after` (ours, until platform's outbox carries them), kept 90 days
+   * (ci/events.ts). A cursor older than that gets 410: what it missed is gone.
+   */
   events(after: number, limit: number) {
+    if (after > 0 && after < ciEventsPrunedThrough(this.sql))
+      return err(410, "CI events past 90 days have expired, including some after this cursor. Read the current state (GET actions/runs), then start again without after.");
     return this.sql
       .exec<{ seq: number; type: string; action: string | null; actor: string; at: number; payload: string }>(
         "SELECT * FROM ci_events WHERE seq > ? ORDER BY seq LIMIT ?",
@@ -1374,8 +1468,8 @@ export class CiStore {
         const live = this.jobsOf(id, r.attempt).filter((j) => j.status !== "completed");
         for (const j of live) {
           this.sql.exec(
-            "UPDATE ci_checks SET status = 'completed', conclusion = ?, completed_at = ?, updated_at = ?, output = ? WHERE id = ?",
-            conclusion, now, now,
+            "UPDATE ci_checks SET status = 'completed', conclusion = ?, completed_at = ?, updated_at = ?, steps = ?, output = ? WHERE id = ?",
+            conclusion, now, now, closeSteps(j.steps, conclusion, new Date(now).toISOString()),
             JSON.stringify({ title: "Runner stopped reporting", summary: `No word from the runner for ${STALL_MS / 60_000} minutes; githost ended this job.` }),
             j.id,
           );
@@ -1480,7 +1574,7 @@ export function jobLive(sql: SqlStorage, run: number, job: number, att: number):
 // ---- conditional reads (docs/API.md, "Conditional requests"; ci/api.ts condPage) ----
 
 /** Ops that only read CI's tables. Every other op bumps CI's change counter (over-bumping only costs a cache miss). */
-const READ_OPS = new Set([
+const READ_OPS = new Set(["logRetention", 
   "logAllowed", "listRuns", "getRun", "runJobs", "getJob", "logInfo", "commitStates", "listWorkflows", "getWorkflow",
   "listSecrets", "getSecret", "publicKey", "runLogs", "listStatuses", "combinedStatus", "getCheck", "checksForRef",
   "checksForSuite", "suitesForRef", "getSuite", "events", "requiredChecks", "resolve",
@@ -1503,6 +1597,36 @@ function ciVersion(s: CiStore, ref: unknown): string {
   return typeof ref === "string" ? `${n}:${s.resolve(ref)?.sha ?? "-"}` : n;
 }
 
+/** How long a dispatch's token still works after its last run completed: the runner's last log and artifact uploads. */
+export const SCOPE_GRACE_MS = 15 * 60_000;
+
+/**
+ * Why a runner's request for dispatch `args.$dispatch` is refused, or null. The dispatch must be
+ * known here and live (a run not yet completed, or one completed within SCOPE_GRACE_MS), and the
+ * request must name something of its own: `$job`, `$run`, `$artifact`, or `$register` (a run of
+ * this dispatch; a re-run only of the run the dispatch was made for). Indexed lookups only.
+ */
+export function dispatchScope(sql: SqlStorage, args: Record<string, unknown>, now = Date.now()): string | null {
+  const d = String(args.$dispatch);
+  const row = sql.exec<{ run_id: number | null }>("SELECT run_id FROM ci_dispatches WHERE id = ?", d).toArray()[0];
+  if (!row) return "this token's dispatch isn't known here";
+  const runs = sql.exec<{ n: number; live: number | null; last: number | null }>(
+    "SELECT COUNT(*) AS n, SUM(status != 'completed') AS live, MAX(updated_at) AS last FROM ci_runs WHERE dispatch_id = ?", d,
+  ).one();
+  if (runs.n > 0 && !runs.live && (runs.last ?? 0) < now - SCOPE_GRACE_MS) return "this token's dispatch has ended";
+  const dispatchOf = (q: string, id: unknown) => (Number.isSafeInteger(Number(id)) ? sql.exec<{ d: string }>(q, Number(id)).toArray()[0]?.d : undefined);
+  if (args.$register === true) {
+    const rerun = args.runId === undefined || args.runId === null ? null : Number(args.runId);
+    return rerun === null || rerun === row.run_id ? null : "that run isn't this token's dispatch's";
+  }
+  if (args.$job !== undefined)
+    return dispatchOf("SELECT r.dispatch_id AS d FROM ci_checks c JOIN ci_runs r ON r.id = c.run_id WHERE c.id = ?", args.$job) === d ? null : "that job isn't this token's dispatch's";
+  if (args.$run !== undefined) return dispatchOf("SELECT dispatch_id AS d FROM ci_runs WHERE id = ?", args.$run) === d ? null : "that run isn't this token's dispatch's";
+  if (args.$artifact !== undefined)
+    return dispatchOf("SELECT r.dispatch_id AS d FROM ci_artifacts a JOIN ci_runs r ON r.id = a.run_id WHERE a.id = ?", args.$artifact) === d ? null : "that artifact isn't this token's dispatch's";
+  return "a runner's request names its job, run or artifact";
+}
+
 /**
  * Every CI op through the Repo DO. A write bumps the counter before and after it, so no read can
  * pair a new body with an old version. A read sent with `$cond` (the caller's login, the URL, its
@@ -1511,6 +1635,11 @@ function ciVersion(s: CiStore, ref: unknown): string {
  * crosses the call. One call either way.
  */
 export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
+  // A runner's request (its dispatch token, ci/dispatchtoken.ts): only its own dispatch's things.
+  if (args.$dispatch !== undefined) {
+    const why = dispatchScope(storage.sql, args);
+    if (why) return err(403, why);
+  }
   const write = !READ_OPS.has(op);
   if (write) bumpCiVersion(storage.sql);
   const out = await ciOpRaw(storage, env, op, args);
@@ -1521,6 +1650,22 @@ export async function ciOp(storage: DurableObjectStorage, env: Env, op: string, 
   const tag = await conditionalTag(cond.who, cond.url, version);
   if (ifNoneMatchHas(cond.inm, tag)) return { $version: version, $notModified: true, total_count: (out as { total_count?: number }).total_count ?? 0 };
   return { $version: version, $body: out };
+}
+
+/**
+ * A job or check run as one GET answers it: past 90 days its steps and output.text come back from
+ * the archive in R2 (ci/retention.ts), one read. Lists leave them out (each says `archived_at`).
+ */
+async function withArchive<T>(s: CiStore, id: number, out: T): Promise<T> {
+  if (isErr(out)) return out;
+  const row = s.checkRow(id);
+  if (!row?.archived_at) return out;
+  const a = await readCheckArchive(s.env.PACKS, s.key, row);
+  if (!a) return out;
+  const o = out as Record<string, unknown>;
+  if ("steps" in o && a.steps) o.steps = steps(JSON.stringify(a.steps));
+  if ("output" in o && o.output && a.text !== null) (o.output as Record<string, unknown>).text = a.text;
+  return out;
 }
 
 async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args: Record<string, unknown>): Promise<unknown> {
@@ -1552,7 +1697,7 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
     case "runJobs":
       return s.runJobs(n("id"), args.all === true, args.attempt === null || args.attempt === undefined ? null : n("attempt"), ...lim());
     case "getJob":
-      return s.getJob(n("id"));
+      return withArchive(s, n("id"), s.getJob(n("id")));
     case "logInfo":
       return s.logInfo(n("id"));
     case "commitStates":
@@ -1626,7 +1771,7 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
       return annotationsForSha(s.sql, s.b.html, r.sha, typeof args.path === "string" ? args.path : null, Math.min(n("limit"), MAX_FOR_SHA), n("offset"));
     }
     case "getCheck":
-      return s.getCheck(n("id"));
+      return withArchive(s, n("id"), s.getCheck(n("id")));
     case "checksForRef":
       return s.checksForRef(String(args.ref), args.filter as never, ...lim());
     case "checksForSuite":
@@ -1637,6 +1782,16 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
       return s.getSuite(n("id"));
     case "events":
       return s.events(n("after"), n("limit"));
+    // GitHub's artifact-and-log-retention (ci/retention.ts): days, and the most allowed.
+    case "logRetention":
+      return { days: retentionDays(s.sql), maximum_allowed_days: MAX_RETENTION_DAYS };
+    case "setLogRetention": {
+      const days = args.days;
+      if (!Number.isInteger(days) || (days as number) < 1 || (days as number) > MAX_RETENTION_DAYS)
+        return err(422, `days must be a whole number of days from 1 to ${MAX_RETENTION_DAYS}`);
+      setRetentionDays(s.sql, days as number);
+      return { days, maximum_allowed_days: MAX_RETENTION_DAYS };
+    }
     case "requiredChecks":
       return requiredChecksState(s.sql, String(args.sha), args.contexts as string[]);
     case "resolve":

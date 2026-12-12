@@ -1,0 +1,62 @@
+---
+// A new person's first sign-in: choose a username. The provider's answer waits in a signed,
+// short-lived cookie the gateway set (src/signin/flow.ts); the form posts to /signin/join there.
+import Layout from "../../layouts/Layout.astro";
+import { shownAs } from "../../lib/signin";
+import type { SignInInfo } from "../../lib/api";
+
+const q = Astro.url.searchParams;
+const login = (q.get("login") ?? "").slice(0, 39);
+const claim = q.get("claim") === "1";
+const info: SignInInfo = await Astro.locals.api.signInInfo().catch(() => ({ providers: [], claim: false }));
+const via = info.providers.find((p) => p.id === q.get("provider"))?.name ?? "your provider";
+const as = shownAs(q.get("as"));
+const ERRORS: Record<string, string> = {
+  taken: "That username is taken. Choose another.",
+  busy: "Too many sign-ups from here. Wait a minute, then send this form again.",
+  invalid: "Usernames are 1 to 39 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and some words are reserved.",
+};
+const error = ERRORS[q.get("error") ?? ""] ?? null;
+---
+<Layout title="Choose your username">
+  <div class="signin">
+    <h1>{claim ? "Set up your administrator account" : "Welcome to githost"}</h1>
+    <p class="muted">
+      You signed in with {via}{as ? <> as <strong>{as}</strong></> : null}. Choose the username people and
+      agents will see on your work here. It's permanent, so pick one you'll keep.
+    </p>
+    {error && <div class="notice bad" role="alert" id="username-error" tabindex="-1" data-focus-on-load><strong>Not yet.</strong> {error}</div>}
+    <form method="post" action="/signin/join" class="stack panel panel-pad">
+      <div class="field">
+        <label for="login">Username</label>
+        <input
+          id="login"
+          name="login"
+          type="text"
+          required
+          maxlength="39"
+          pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,38}"
+          value={login}
+          autocomplete="username"
+          spellcheck="false"
+          autocapitalize="none"
+          autofocus
+          aria-describedby={`login-hint${error ? " username-error" : ""}`}
+          aria-invalid={error ? "true" : undefined}
+        />
+        <span class="hint" id="login-hint">Letters, digits, dots, hyphens and underscores; up to 39.</span>
+      </div>
+      <button class="btn primary" type="submit">{claim ? "Create account and claim this instance" : "Create account"}</button>
+    </form>
+    <p class="muted small">Not you? <a href="/signin">Start over</a>.</p>
+  </div>
+</Layout>
+<style>
+  .signin {
+    max-width: 26rem;
+    margin: 3rem auto 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+</style>

@@ -63,34 +63,41 @@ async function api(method, path, { auth = `Bearer ${TOKEN}`, body } = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-/** A browser-ish client for the UI: keeps the session cookie, posts forms with an Origin. */
+/** A browser-ish client for the UI: keeps the session and bookmark cookies, posts forms with an Origin. */
 function browser() {
   let cookie = "";
+  let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   const store = (res) => {
     const c = res.headers.get("set-cookie");
     const m = c && /githost_session=([^;]*)/.exec(c);
     if (m) cookie = m[1] ? `githost_session=${m[1]}` : "";
+    const bm = c && /githost_bookmark=([^;]*)/.exec(c);
+    if (bm) bookmark = bm[1] ? `githost_bookmark=${bm[1]}` : "";
   };
+  const jar = () => [cookie, bookmark].filter(Boolean).join("; ");
   return {
     get cookie() {
       return cookie;
     },
+    get bookmark() {
+      return bookmark;
+    },
     async get(path) {
-      const res = await fetch(BASE + path, { headers: cookie ? { cookie } : {}, redirect: "manual" });
+      const res = await fetch(BASE + path, { headers: jar() ? { cookie: jar() } : {}, redirect: "manual" });
       budget.record("GET", path, res);
       store(res);
-      return { status: res.status, location: res.headers.get("location"), html: await res.text() };
+      return { status: res.status, location: res.headers.get("location"), setCookie: res.headers.get("set-cookie"), html: await res.text() };
     },
     async post(path, fields) {
       const res = await fetch(BASE + path, {
         method: "POST",
         body: new URLSearchParams(fields),
-        headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) },
+        headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", ...(jar() ? { cookie: jar() } : {}) },
         redirect: "manual",
       });
       budget.record("POST", path, res);
       store(res);
-      return { status: res.status, location: res.headers.get("location"), html: await res.text() };
+      return { status: res.status, location: res.headers.get("location"), setCookie: res.headers.get("set-cookie"), html: await res.text() };
     },
   };
 }
@@ -111,7 +118,7 @@ async function audit(path, html) {
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   // CI's runner is played by the tests (the Actions pages) through a stand-in at RUNNER_URL.
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
@@ -177,7 +184,7 @@ try {
   const r2 = reviews.find((r) => r.title !== "Describe the parser");
   expect(r1 && r2, `two reviews seeded, got ${JSON.stringify(reviews.map((r) => r.title))}`);
   const commits = await api("GET", "/api/repos/atlas/commits");
-  await until(() => api("GET", "/api/reviews?state=open&repo=atlas"), (p) => p.reviews.length === 2, "review index");
+  await until(() => api("GET", "/api/pulls?state=open&repo=atlas"), (p) => p.pulls.length === 2, "pull request index");
   await until(() => api("GET", "/api/repos"), (rs) => rs.some((r) => r.name === "atlas" && r.defaultBranch === "refs/heads/main" && r.openReviews === 2), "repo index");
   // Releases (builder writes): a release with notes and an asset, a pre-release, a draft, and a
   // tag with a slash in it. The release pages are checked below, and every html_url is followed.
@@ -222,7 +229,7 @@ try {
     ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "2 branches", "id=\"about-clone\"", "id=\"clone-url\"", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
     ["/orgs", ["Your organizations"]],
-    ["/acceptance/atlas/branches", ["main", "merge by review only", "default", "Last commit", "Against main", "Pull request", "direct push"]],
+    ["/acceptance/atlas/branches", ["main", "merge by pull request only", "default", "Last commit", "Against main", "Pull request", "direct push"]],
     ["/acceptance/atlas/log", ["builder"]],
     ["/acceptance/atlas/settings", ["General", "Default branch", "Repository settings"]],
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
@@ -471,11 +478,24 @@ try {
       if ((await api("GET", "/api/v3/search/index/atlas")).indexed === head) break;
       expect(Date.now() - t < 60_000, "atlas never indexed");
     }
-    for (const path of ["/search", "/search?q=toolkit&type=code", "/search?q=%2F%5B%2F&type=code"]) {
+    // The fork (an earlier check) holds the same README.md: wait for its index too. Named by repo:,
+    // a fork is searched (each result labelled by its repository; landmark-unique); fork:only keeps
+    // just the forks. Without repo:, code search answers with the hint to add one.
+    for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
+      if ((await api("GET", "/api/v3/search/index/critic/atlas-fork")).indexed) break;
+      expect(Date.now() - t < 60_000, "critic/atlas-fork never indexed");
+    }
+    const both = "/search?q=toolkit+repo%3Aatlas+repo%3Acritic%2Fatlas-fork&type=code";
+    const forks = "/search?q=toolkit+repo%3Aatlas+repo%3Acritic%2Fatlas-fork+fork%3Aonly&type=code";
+    const unscoped = "/search?q=toolkit&type=code";
+    for (const path of ["/search", both, forks, unscoped, "/search?q=%2F%5B%2F+repo%3Aatlas&type=code"]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes("Search"), `${path}: heading`);
-      if (path.includes("toolkit")) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      if (path === both) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      if (path === both) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labelled by repository`);
+      if (path === forks) expect(!r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: only the fork`);
+      if (path === unscoped) expect(/<p class="scope-hint[^"]*"[^>]*>[^<]*repo:owner\/name/.test(r.html) && !r.html.includes("t search that."), `${path}: the scope hint as plain text`);
       // The regex parser's message keeps its lines, so its caret points at the query.
       if (path.includes("%5B")) expect(/<pre class="query-error[^>]*>[^<]*\n[^<]*\^/.test(r.html), `${path}: query error in a <pre>`);
       const v = await audit(path, r.html);
@@ -486,7 +506,7 @@ try {
   await check("search: Repositories, Commits and Issues tabs show results, axe-clean", async () => {
     await api("POST", "/api/repos/atlas/issues", { body: { title: "Searchable zq-web-issue", body: "for the Issues tab" } });
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
-      if ((await api("GET", "/api/v3/search/issues?q=zq-web-issue")).total_count >= 1) break;
+      if ((await api("GET", "/api/v3/search/issues?q=zq-web-issue+repo:atlas")).total_count >= 1) break;
       expect(Date.now() - t < 60_000, "atlas issue never indexed");
     }
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
@@ -495,7 +515,7 @@ try {
     }
     // Every html_url search returns lands on a real page.
     const urls = [
-      ...(await api("GET", "/api/v3/search/issues?q=zq-web-issue")).items.map((i) => i.html_url),
+      ...(await api("GET", "/api/v3/search/issues?q=zq-web-issue+repo:atlas")).items.map((i) => i.html_url),
       ...(await api("GET", "/api/v3/search/commits?q=Initial+repo:atlas")).items.slice(0, 1).flatMap((c) => [c.html_url, c.repository.html_url]),
       ...(await api("GET", "/api/v3/search/code?q=toolkit+repo:atlas")).items.slice(0, 1).map((h) => h.html_url),
     ];
@@ -507,10 +527,11 @@ try {
     }
     for (const [path, texts] of [
       ["/search?q=atlas&type=repositories", ["acceptance/atlas", 'aria-current="page"', "Repositories"]],
-      ["/search?q=Initial&type=commits", ["Initial commit", "acceptance/atlas"]],
-      ["/search?q=nothing-matches-this&type=commits", ["No commits matched"]],
+      ["/search?q=Initial+repo%3Aatlas&type=commits", ["Initial commit", "acceptance/atlas"]],
+      ["/search?q=Initial&type=commits", ["Commit search needs a repository", "repo:owner/name"]],
+      ["/search?q=nothing-matches-this+repo%3Aatlas&type=commits", ["No commits matched"]],
       ["/search?q=merge%3Amaybe&type=commits", ["t search that.", "merge:"]],
-      ["/search?q=zq-web-issue&type=issues", ["Searchable zq-web-issue", "acceptance/atlas", 'aria-current="page"']],
+      ["/search?q=zq-web-issue+repo%3Aatlas&type=issues", ["Searchable zq-web-issue", "acceptance/atlas", 'aria-current="page"']],
       ["/search?q=is%3Asometimes&type=issues", ["t search that."]],
     ]) {
       const r = await b.get(path);
@@ -756,7 +777,7 @@ try {
     const d = await api("GET", `/api/repos/atlas/reviews/${r1.id}`);
     expect(d.comments.some((c) => c.author === "ada" && c.body === "Mention RFC 4180 too."), "comment missing");
     const feed = await api("GET", "/api/agents/ada/activity", { auth: `Bearer ${builder.token}` }).catch(() => null);
-    const ev = await until(() => api("GET", "/api/events?types=review.commented", { auth: `Bearer ${builder.token}` }), (ev) => ev.events.some((e) => e.agent === "ada"), "feed");
+    const ev = await until(() => api("GET", "/api/events?types=issue_comment,pull_request_review_comment", { auth: `Bearer ${builder.token}` }), (ev) => ev.events.some((e) => e.agent === "ada"), "feed");
     expect(ev.events.some((e) => e.agent === "ada"), `builder's feed lacks the comment ${JSON.stringify(feed)}`);
   });
 
@@ -910,6 +931,79 @@ try {
     expect(r.status === 301 && r.location?.endsWith("/acceptance/atlas/pulls?state=closed"), `got ${r.status} ${r.location}`);
     const res = await fetch(`${BASE}/acceptance/atlas/reviews/${r2.id}`, { method: "POST", body: new URLSearchParams({ action: "comment", body: "x" }), headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", cookie: b.cookie }, redirect: "manual" });
     expect(res.status === 308 && res.headers.get("location")?.endsWith(`/acceptance/atlas/pull/${r2.id}`), `POST got ${res.status}`);
+  });
+
+  await check("a person goes from a branch their agent pushed to an open pull request: the prompt, compare's form, the new PR; readers get no form", async () => {
+    // ada's own agent pushes a branch for her; the prompt offers it to ada (on_behalf_of), never to the reader.
+    const scout = await api("POST", "/api/principals", { body: { name: "ada-scout", kind: "agent", owner: "ada" } });
+    const { url: purl } = await api("POST", "/acceptance/repos", { body: { name: "propose", writers: ["ada-scout"], readers: ["critic"] } });
+    const premote = purl.replace("://", `://ada-scout:${encodeURIComponent(scout.token)}@`);
+    const pw = join(tmp, "propose");
+    await git(tmp, "init", "-q", "-b", "main", pw);
+    writeFileSync(join(pw, "README.md"), "# propose\n");
+    await git(pw, "add", ".");
+    await git(pw, "commit", "-qm", "Initial commit");
+    await git(pw, "push", "-q", premote, "main");
+    await git(pw, "checkout", "-qb", "ada-scout/quoted-newlines");
+    writeFileSync(join(pw, "README.md"), "# propose\n\nQuoted fields may hold newlines.\n");
+    await git(pw, "commit", "-qam", "Parse quoted fields with newlines\n\nRFC 4180 allows them; we split on every newline.");
+    await git(pw, "push", "-q", premote, "HEAD");
+    await git(pw, "push", "-q", premote, "HEAD:refs/tags/v0.1");
+    const head = "ada-scout/quoted-newlines";
+    const cmpPath = `/acceptance/propose/compare?base=main&head=${encodeURIComponent(head)}`;
+    for (const path of ["/acceptance/propose", "/acceptance/propose/pulls"]) {
+      const r = await b.get(path);
+      const prompt = r.html.split('id="recent-pushes-h"')[1]?.split("</section>")[0] ?? "";
+      expect(prompt.includes(head) && prompt.includes("Compare &amp; pull request") && prompt.includes(`href="${cmpPath.replaceAll("&", "&amp;")}"`) && prompt.includes("for you"), `${path}: no prompt for ${head}`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+    const list = await b.get("/acceptance/propose/pulls");
+    expect(list.html.includes(">New pull request<") || /New pull request\s*</.test(list.html), "the pulls list has no New pull request");
+    // Compare: the form, its title and description from the one commit, and what it proposes.
+    let c = await b.get(cmpPath);
+    const form = c.html.split('id="propose-h"')[1]?.split("</section>")[0] ?? "";
+    expect(form.includes('value="Parse quoted fields with newlines"') && form.includes("RFC 4180 allows them") && form.includes("Create pull request") && form.includes("Create draft pull request") && form.includes("1 commit · 1 file"), `compare's form: ${form.slice(0, 400)}`);
+    let v = await audit(cmpPath, c.html);
+    expect(v.length === 0, v.join("\n    "));
+    // Empty title: refused in words, the description kept.
+    let r = await b.post(cmpPath, { base: "main", head, title: " ", body: "kept text" });
+    expect(r.status === 200 && r.html.includes("Give the pull request a title.") && r.html.includes("kept text"), `blank title: ${r.status}`);
+    // Opened as a draft through POST /pulls; the redirect lands on it.
+    r = await b.post(cmpPath, { base: "main", head, title: "Parse quoted fields with newlines", body: "Fixes quoted newlines.", draft: "1" });
+    expect(r.status === 303 && /\/acceptance\/propose\/pull\/\d+\?done=/.test(r.location ?? ""), `create: ${r.status} ${r.location}`);
+    const n = Number(/pull\/(\d+)/.exec(r.location)[1]);
+    const pr = await api("GET", `/api/v3/repos/acceptance/propose/pulls/${n}`);
+    expect(pr.draft === true && pr.head.ref === head && pr.base.ref === "main" && pr.user.login === "ada" && pr.body === "Fixes quoted newlines.", `the pull: ${JSON.stringify({ d: pr.draft, h: pr.head.ref, u: pr.user.login })}`);
+    const shown = await b.get(r.location);
+    expect(shown.status === 200 && shown.html.includes(`Opened draft pull request #${n}.`) && shown.html.includes("Parse quoted fields with newlines"), "the new pull request's page");
+    // Now proposed: no prompt, compare points to it, and a second post shows the API's reason.
+    expect(!(await b.get("/acceptance/propose")).html.includes('id="recent-pushes-h"'), "the prompt still offers a proposed branch");
+    c = await b.get(cmpPath);
+    expect(c.html.includes("is already open for") && c.html.includes(`href="/acceptance/propose/pull/${n}"`) && !c.html.includes('id="propose-h"'), "compare doesn't point to the open pull request");
+    r = await b.post(cmpPath, { base: "main", head, title: "Again" });
+    expect(r.status === 200 && r.html.includes("Not opened.") && /already|exists|open/i.test(r.html.split("Not opened.")[1]?.slice(0, 400) ?? ""), `a second pull for the head: ${r.status} ${r.html.split("Not opened.")[1]?.slice(0, 200)}`);
+    // Nothing to propose, and not between branches: one line, no form.
+    c = await b.get("/acceptance/propose/compare?base=main&head=main");
+    expect(c.html.includes("Nothing to propose") && !c.html.includes('id="propose-h"'), "identical branches offer a form");
+    c = await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("refs/tags/v0.1")}`);
+    expect(c.html.includes("Pull requests are between branches") && !c.html.includes('id="propose-h"'), "a tag offers a form");
+    // A reader: no prompt, no New pull request, and compare says why.
+    const rb = browser();
+    expect((await rb.post("/signin", { name: "critic", token: critic.token })).status === 303, "critic can't sign in");
+    await git(pw, "checkout", "-qb", "ada-scout/second", "main");
+    writeFileSync(join(pw, "NOTES.md"), "notes\n");
+    await git(pw, "add", ".");
+    await git(pw, "commit", "-qm", "Add notes");
+    await git(pw, "push", "-q", premote, "HEAD");
+    const rp = await rb.get("/acceptance/propose/pulls");
+    expect(!rp.html.includes('id="recent-pushes-h"') && !rp.html.includes("New pull request<"), "a reader is offered a pull request");
+    const rc = await rb.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("ada-scout/second")}`);
+    // The same URL as a writer (one more call: the open pull request): the budget's "grows with data" pass re-requests it as ada.
+    expect((await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("ada-scout/second")}`)).html.includes('id="propose-h"'), "a writer gets no form for ada-scout/second");
+    expect(rc.html.includes("Opening a pull request takes write access") && !rc.html.includes('id="propose-h"'), "a reader gets the form");
+    v = await audit("/acceptance/propose/compare", rc.html);
+    expect(v.length === 0, v.join("\n    "));
   });
 
   let issueN;
@@ -1164,6 +1258,9 @@ try {
     expect(v.length === 0, v.join("\n    "));
     const r = await b.post("/agents/critic", { action: "revoke" });
     expect(outcome(r).get("done")?.includes("revoked"), `revoke failed: ${r.location}`);
+    // The revoke wrote the registry: its answer hands the browser the write's bookmark, briefly,
+    // and the redirect's render (sent it back by the browser) reads from at least that write.
+    expect(/githost_bookmark=[^;]*accounts%3D[^;]+; HttpOnly; SameSite=Lax; Path=\/; Max-Age=60/.test(r.setCookie ?? ""), `no bookmark cookie on the write: ${r.setCookie}`);
     expect((await lsRemote(critic.token)).code !== 0, "revoked token still works for git");
     const list = await b.get("/agents");
     expect(/critic[\s\S]{0,400}revoked/.test(list.html), "agents page doesn't show revoked");
@@ -1244,6 +1341,31 @@ try {
     const gone = await fetch(`${BASE}/api/repos/ada%2Fscratch`, { headers: { authorization: `Bearer ${TOKEN}` } });
     expect(gone.status === 404, `still there: ${gone.status}`);
     expect((await b.get("/ada/scratch")).status === 404, "its page still opens");
+  });
+
+  // Sign-in settings (tests/signin covers the flows): the pages at their worst case (an admin, a
+  // full-ish invite list), axe-clean, within their subrequest ceilings.
+  await check("settings: sign-in methods and the instance's sign-in settings, axe-clean", async () => {
+    for (let i = 0; i < 30; i++) await api("POST", "/api/admin/signin/invites", { body: { email: `person${i}@example.com` } });
+    for (const path of ["/settings/sign-in", "/settings/instance/sign-in"]) {
+      const r = await b.get(path);
+      expect(r.status === 200, `${path}: ${r.status}`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
+    const saved = await b.post("/settings/instance/sign-in", { action: "policy", join: "domains", domains: "example.com" });
+    expect(saved.status === 303 && saved.location.includes("done="), `policy: ${saved.status} ${saved.location}`);
+    expect((await api("GET", "/api/admin/signin")).join === "domains", "policy not saved");
+    await api("PUT", "/api/admin/signin", { body: { join: "invite", domains: [] } });
+    // The signed-out steps of a provider sign-in, as a stranger sees them (no providers here, so
+    // the claim page offers none; its worst case is the same calls).
+    const anon = browser();
+    for (const [path, status] of [["/signin/claim", 200], ["/signin/username?provider=github&login=ada", 200], ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403]]) {
+      const r = await anon.get(path);
+      expect(r.status === status || (path === "/signin/claim" && r.status === 410), `${path}: ${r.status}`);
+      const v = await audit(path, r.html);
+      expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+    }
   });
 
   await check("settings: create a token, see it once, use it, revoke it; profile and tokens axe-clean", async () => {

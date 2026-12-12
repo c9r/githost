@@ -19,7 +19,7 @@ import { routes as releasesRoutes } from "../releases/routes";
 import { routes as forksRoutes } from "../forks/routes";
 import { codeRoutes as codeReadRoutes } from "../code/v3";
 import { provenanceRoutes } from "../provenance/routes";
-import type { Decision, RepoPolicy, Subject } from "../auth/can";
+import { type Decision, type FineGrainedOptIn, fineGrainedWrite, type RepoPolicy, type Subject } from "../auth/can";
 import { credential } from "../auth/credentials";
 import { routes as collabRoutes } from "../issues/v3";
 import { routes as ciRoutes } from "../ci/api";
@@ -86,6 +86,11 @@ export interface Route {
    */
   pattern: string;
   action: Requirement;
+  /**
+   * "user"/"any" writes: fine-grained tokens are refused (fineGrainedWrite) unless the route opts
+   * in here. The one opt-in is "create-repository" (GitHub's rule); a new route is refused by default.
+   */
+  fineGrained?: FineGrainedOptIn;
   handler(ctx: V3Ctx): Promise<Response>;
 }
 
@@ -434,6 +439,9 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
       if (a.badCredentials) return ghError(401, "Bad credentials");
       if (!a.principal) return route.action === "any" ? await route.handler(publicCtx(base)) : ghError(401, "Requires authentication");
       if (a.viaCookie && write && crossSite(req, url)) return ghError(403, "cross-site request refused");
+      // Account- and org-level writes: decided here once, for every route (no subrequests).
+      const refused = write && a.subject.token ? fineGrainedWrite(a.subject.token, route.fineGrained) : null;
+      if (refused) return ghError(403, refused);
       return await route.handler({ ...publicCtx(base), subject: a.subject, principal: a.principal, auth: a, actor: a.actor });
     }
 

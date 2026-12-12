@@ -26,6 +26,7 @@ import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
 import { protection } from "./protection.mjs";
+import { mergeQueue } from "./queue.mjs";
 import { auditCheck, budgetChecks, installRecorder } from "./budget.mjs";
 import { unthrottle } from "./unthrottle.mjs";
 
@@ -198,7 +199,9 @@ const remote = (repo, a) => `http://${a.name}:${encodeURIComponent(a.token)}@127
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1", GITHOST_AUDIT: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  // The fake runner leaves most dispatches without a completed run, so one repository passes 20 in
+  // flight; CI's limit on that is apps/gateway/test/ci-inflight.test.ts's to check, not this run's.
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1", GITHOST_AUDIT: "1", WEBHOOK_PRIVATE_TARGETS: "allow", CI_MAX_INFLIGHT_DISPATCHES: "0" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   serverPid = child.pid;
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
@@ -217,6 +220,7 @@ async function main() {
   // CI: a fake runner at RUNNER_URL (serve passes it to the gateway); ci.mjs plays its side.
   const runner = await startFakeRunner();
   process.env.RUNNER_URL = runner.url;
+  process.env.INTERNAL_SECRET = runner.secret;
   const server = process.argv.includes("--serve") ? await serve() : null;
   const R = `api${Date.now().toString(36)}`;
   // Every principal the parts make is lifted past the rate limits (tests/api/unthrottle.mjs): the
@@ -255,14 +259,34 @@ async function main() {
       expect(l.status === 404, `GET /api/dev/r2: ${l.status} ${l.text}`);
     });
   let rid;
-  await check("push to refs/for/main opens a review, no refs/for ref", async () => {
-    await git(work, "push", "-q", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main");
+  await check("push to refs/for/main opens a pull request, says so, and creates no ref clients see", async () => {
+    const pushed = await sh("git", ["push", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main"], work);
+    eq(pushed.code, 0, `push: ${pushed.stderr}`);
     const reviews = await ok("GET", `/api/repos/${R}/reviews`, { auth: bearer(rita) });
     eq(reviews.length, 1, "reviews");
     rid = reviews[0].id;
     eq([reviews[0].title, reviews[0].state, reviews[0].head, reviews[0].author], ["Add a", "open", c1, alice.name], "review");
     const refs = await ok("GET", `/api/repos/${R}/refs`, { auth: basic(alice) });
-    eq(refs.map((r) => r.name), [`refs/reviews/${rid}`], "refs");
+    eq(refs.map((r) => r.name), [], "refs");
+    expect(new RegExp(`remote: Opened pull request #${rid} \\(refs/for/main\\): \\S+/pull/${rid}\\s`).test(pushed.stderr), `push output: ${pushed.stderr}`);
+    const ls = await git(work, "ls-remote", remote(R, alice));
+    expect(ls.includes(`refs/pull/${rid}/head`) && !ls.includes("refs/reviews/"), `ls-remote: ${ls}`);
+    // The ref log as the API shows it: the pull request's head under its client name.
+    const [l] = await ok("GET", `/api/repos/${R}/log?limit=1`, { auth: bearer(rita) });
+    eq([l.ref, l.reason, l.pull_request], [`refs/pull/${rid}/head`, "pull_request", rid], "log row");
+    const again = await sh("git", ["push", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main"], work);
+    expect(again.code === 0 && new RegExp(`remote: Updated pull request #${rid} `).test(again.stderr), `re-push: ${again.stderr}`);
+  });
+  await check("/api/pulls names the pull request index; /api/reviews and /api/repos/:repo/reviews are deprecated aliases", async () => {
+    const page = await until(() => ok("GET", `/api/pulls?state=open&repo=${R}`, { auth: bearer(rita) }), (p) => p.pulls?.length === 1);
+    eq([page.pulls[0].id, page.pulls[0].source, "reviews" in page], [rid, `refs/pull/${rid}/head`, false], "pulls page");
+    expect(!(await call("GET", `/api/pulls?repo=${R}`, { auth: bearer(rita) })).headers.has("deprecation"), "/api/pulls is not deprecated");
+    for (const path of [`/api/reviews?state=open&repo=${R}`, `/api/repos/${R}/reviews`, `/api/repos/${R}/reviews/${rid}`, `/api/repos/${R}/reviews/999999`]) {
+      const r = await call("GET", path, { auth: bearer(rita) });
+      expect(/^@\d+$/.test(r.headers.get("deprecation") ?? "") && /rel="deprecation"/.test(r.headers.get("link") ?? ""), `${path}: ${r.status} ${r.headers.get("deprecation")}`);
+    }
+    const old = await ok("GET", `/api/reviews?state=open&repo=${R}`, { auth: bearer(rita) });
+    eq([old.reviews[0].id, old.reviews[0].source], [rid, `refs/reviews/${rid}`], "alias unchanged");
   });
   await check("a push carries at most 20 refs/for refs: 20 open 20 reviews in a fixed number of subrequests; 21 are refused whole", async () => {
     const F = `${R}-rf`;
@@ -405,17 +429,24 @@ async function main() {
     eq([open.length, open[0].revision], [1, 2], "updated review");
   });
   await check("events: cursor pagination and long-poll", async () => {
-    const want = ["ref.updated", "review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"];
+    const want = ["ref.updated", "pull_request", "pull_request_review", "pull_request_review_comment"];
     const all = await until(() => ok("GET", `/api/repos/${R}/events?limit=1000`, { auth: bearer(rita) }), (a) => want.every((t) => a.events.some((e) => e.type === t)));
     const types = new Set(all.events.map((e) => e.type));
-    for (const t of ["ref.updated", "review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"]) expect(types.has(t), `missing ${t}`);
+    for (const t of want) expect(types.has(t), `missing ${t}`);
+    // One act, one event: the deprecated review.* alias only when named, and no ref.updated for a
+    // pull request's internal head ref.
+    expect(![...types].some((t) => t.startsWith("review.")), `review.* unasked: ${[...types]}`);
+    expect(!all.events.some((e) => e.type === "ref.updated" && /^refs\/reviews\//.test(e.ref)), "ref.updated on refs/reviews");
+    const alias = ["review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"];
+    const named = await ok("GET", `/api/repos/${R}/events?limit=1000&types=${alias.join(",")}`, { auth: bearer(rita) });
+    for (const t of alias) expect(named.events.some((e) => e.type === t), `alias ${t} missing`);
     const page = await ok("GET", `/api/repos/${R}/events?limit=2`, { auth: bearer(rita) });
     const next = await ok("GET", `/api/repos/${R}/events?limit=2&after=${page.cursor}`, { auth: bearer(rita) });
     eq(next.events[0].id, all.events[2].id, "page 2");
     const t0 = Date.now();
     const waiting = ok("GET", `/api/events?after=${all.cursor}&wait=10`, { auth: bearer(rita) });
     await new Promise((r) => setTimeout(r, 500));
-    await ok("POST", `/api/repos/${R}/reviews/${all.events.find((e) => e.review).review}/comments`, { auth: bearer(alice), body: { body: "ping" } });
+    await ok("POST", `/api/repos/${R}/issues/${all.events.find((e) => e.type === "pull_request").number}/comments`, { auth: bearer(alice), body: { body: "ping" } });
     const w = await waiting;
     expect(w.events.length >= 1 && w.events[0].body === "ping" && Date.now() - t0 < 9000, `long-poll ${JSON.stringify(w)}`);
     const act = await ok("GET", `/api/agents/${rita.name}/activity`, { auth: bearer(alice) });
@@ -760,6 +791,11 @@ async function main() {
       failures++;
       console.log(`FAIL protection setup: ${e.message}`);
     });
+    // The merge queue end to end, on a repository of its own (tests/api/queue.mjs).
+    await mergeQueue(t).catch((e) => {
+      failures++;
+      console.log(`FAIL merge queue setup: ${e.message}`);
+    });
     await collabAudit(t);
   } // part "collab"
   // /api/graphql: gh's operations end to end and their subrequest audit (tests/api/graphql.mjs).
@@ -874,10 +910,10 @@ async function main() {
     expect(st.segments >= 1 && st.documents >= 2, `index status ${JSON.stringify(st)}`);
     expect(st.stats.subrequests <= 16, `consumer made ${st.stats.subrequests} subrequests`);
   });
-  await check("search: /search/code finds it, GitHub-shaped, with text matches, in 5 subrequests with repo: (4 across repositories)", async () => {
+  await check("search: /search/code finds it, GitHub-shaped, with text matches, in 3 subrequests with repo: (verify, the Repo DO, the engine)", async () => {
     const r = await sq(`zebra_unicorn repo:${S} path:lib.rs`, alice, "", { accept: "application/vnd.github.text-match+json" });
     expect(r.status === 200, `status ${r.status} ${r.text}`);
-    eq(Number(r.headers.get("x-githost-subrequests")), 5, "subrequests with repo: (authorizeAll 3, Search DO, engine)");
+    eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests with repo: (verify, Repo DO, engine)");
     eq(r.json.total_count, 1, "total_count");
     const it = r.json.items[0];
     eq([it.name, it.path, it.repository.full_name], ["lib.rs", "lib.rs", `acceptance/${S}`], "item");
@@ -887,26 +923,23 @@ async function main() {
     const plain = await sq(`zebra_unicorn repo:${S}`, alice);
     expect(plain.json.items.every((i) => !("text_matches" in i)), "no text_matches without the media type");
   });
-  await check("search: readers find it across repositories; page/per_page with Link headers", async () => {
-    const r = await sq("zebra_unicorn", sara, "&per_page=1");
-    eq(Number(r.headers.get("x-githost-subrequests")), 4, "subrequests across repositories");
+  await check("search: readers find it with repo:; page/per_page with Link headers; no repo: is 422 naming it", async () => {
+    const r = await sq(`zebra_unicorn repo:${S}`, sara, "&per_page=1");
     expect(r.status === 200 && r.json.total_count === 2 && r.json.items.length === 1 && !r.json.incomplete_results, `got ${r.status} ${r.text}`);
-    // rita reads 60+ repositories by now: only the first 50 by name are searched, and it says so.
-    const many = await sq("zebra_unicorn", rita);
-    expect(many.status === 200 && many.json.incomplete_results === true, `rita: ${many.text}`);
+    // Code is searched per repository: a query without repo: is GitHub's Validation Failed, with the hint.
+    const none = await sq("zebra_unicorn", rita);
+    expect(none.status === 422 && none.json.errors?.[0]?.code === "missing" && /repo:/.test(none.json.errors[0].message), `no repo: ${none.text}`);
     expect(/rel="next"/.test(r.headers.get("link") ?? "") && /rel="last"/.test(r.headers.get("link") ?? ""), `link ${r.headers.get("link")}`);
-    const p2 = await sq("zebra_unicorn", sara, "&per_page=1&page=2");
+    const p2 = await sq(`zebra_unicorn repo:${S}`, sara, "&per_page=1&page=2");
     expect(p2.json.items.length === 1 && p2.json.items[0].path !== r.json.items[0].path, "page 2 is the other file");
     expect(/rel="prev"/.test(p2.headers.get("link") ?? ""), "prev link");
   });
   await check("search: outsiders and the unauthenticated get nothing", async () => {
     const named = await sq(`zebra_unicorn repo:${S}`, olga);
     eq(named.status, 422, "outsider naming the repository");
-    const all = await sq("zebra_unicorn", olga);
-    expect(all.status === 200 && all.json.total_count === 0, `outsider search: ${all.text}`);
     const st = await call("GET", `/api/v3/search/index/${S}`, { auth: bearer(olga) });
     eq(st.status, 404, "outsider index status");
-    const anon = await call("GET", "/api/v3/search/code?q=zebra_unicorn", { auth: null });
+    const anon = await call("GET", `/api/v3/search/code?q=zebra_unicorn+repo:${S}`, { auth: null });
     eq(anon.status, 401, "anonymous");
     eq((await sq("repo:" + S, alice)).status, 422, "qualifiers alone");
     // An unreadable query is refused even when nothing searchable is indexed.
@@ -946,6 +979,8 @@ async function main() {
     await eventually(async () => (await msearch("commits", `${word} repo:${M}`, alice)).json?.total_count === 3, "3 commits indexed");
   });
   await check("search: /search/repositories, GitHub-shaped, with in:, pushed: and sort, in 3 subrequests", async () => {
+    // The push's index run writes the row; a commit search may have walked commits before it.
+    await eventually(async () => (await msearch("repositories", `${M} in:name`, rita)).json?.items?.some((i) => i.name === M), "repository row indexed");
     const r = await msearch("repositories", `${M} in:name`, rita);
     expect(r.status === 200, `status ${r.status} ${r.text}`);
     eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
@@ -962,8 +997,8 @@ async function main() {
     await ok("POST", "/api/repos", { body: { name: E, writers: [alice.name], readers: [rita.name] } });
     await eventually(async () => (await msearch("repositories", `${E} in:name`, rita)).json?.items?.some((i) => i.name === E && i.pushed_at === null), "empty repository indexed");
   });
-  await check("search: /search/commits with author-email:, merge:, hash:, sort and Link paging, in 3 subrequests", async () => {
-    const r = await msearch("commits", `${word} author-email:ann@example.org`, rita, "&sort=author-date&order=asc&per_page=1");
+  await check("search: /search/commits with author-email:, merge:, hash:, sort and Link paging, in 3 subrequests (verify, Repo DO, engine)", async () => {
+    const r = await msearch("commits", `${word} author-email:ann@example.org repo:${M}`, rita, "&sort=author-date&order=asc&per_page=1");
     expect(r.status === 200, `status ${r.status} ${r.text}`);
     eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
     eq(r.json.total_count, 2, "Ann's commits");
@@ -971,15 +1006,15 @@ async function main() {
     expect(/rel="next"/.test(r.headers.get("link") ?? ""), `link ${r.headers.get("link")}`);
     const it = (await msearch("commits", `hash:${fixSha.slice(0, 10)} repo:${M}`, rita)).json.items;
     eq(it.map((i) => [i.sha, i.commit.author.email, i.repository.full_name, i.parents.length]), [[fixSha, "bo@example.org", `acceptance/${M}`, 1]], "hash:");
-    eq((await msearch("commits", `${word} merge:true`, rita)).json.total_count, 0, "no merges");
-    eq((await msearch("commits", `${word} author-date:<2026-01-02`, rita)).json.total_count, 1, "author-date:");
-    eq((await msearch("commits", `${word} merge:false`, rita)).json.total_count, 3, "non-merges");
+    eq((await msearch("commits", `${word} merge:true repo:${M}`, rita)).json.total_count, 0, "no merges");
+    eq((await msearch("commits", `${word} author-date:<2026-01-02 repo:${M}`, rita)).json.total_count, 1, "author-date:");
+    eq((await msearch("commits", `${word} merge:false repo:${M}`, rita)).json.total_count, 3, "non-merges");
   });
   await check("search: outsiders find neither the repository nor its commits; reindex is for administrators", async () => {
     eq((await msearch("repositories", M, olga)).json.total_count, 0, "outsider repositories");
-    eq((await msearch("commits", word, olga)).json.total_count, 0, "outsider commits");
+    eq((await msearch("commits", word, olga)).status, 422, "outsider commits without repo:");
     eq((await msearch("commits", `${word} repo:${M}`, olga)).status, 422, "outsider naming it");
-    eq((await call("GET", `/api/v3/search/commits?q=${word}`, { auth: null })).status, 401, "anonymous");
+    eq((await call("GET", `/api/v3/search/commits?q=${word}+repo:${M}`, { auth: null })).status, 401, "anonymous");
     eq((await call("POST", "/api/v3/search/reindex", { auth: bearer(alice) })).status, 403, "reindex by a writer");
     const ri = await call("POST", `/api/v3/search/reindex?after=${encodeURIComponent(M.slice(0, -1))}`, {});
     expect(ri.status === 202 && ri.json.queued.includes(M), `reindex: ${ri.status} ${ri.text}`);
@@ -1010,12 +1045,12 @@ async function main() {
   await ok("PUT", ia(`/pulls/${pr.number}/merge`), { auth: bearer(alice), body: { merge_method: "merge" } });
   const isearch = (q, who, extra = "") => msearch("issues", q, who, extra);
   const nums = (r) => r.json.items.map((i) => i.number).sort((a, b) => a - b);
-  await check("search: issues and pull requests become searchable through the queue after create and update", async () => {
+  await check("search: issues and pull requests are searchable as they're written and updated (the Repo DO's own index)", async () => {
     await eventually(async () => {
       const r = await isearch(`${iw} is:pr is:merged repo:${I}`, alice);
       return r.json?.total_count === 1;
     }, "merged pull request indexed");
-    await eventually(async () => (await isearch(`zc${R} in:comments`, alice)).json?.total_count === 1, "comment indexed");
+    await eventually(async () => (await isearch(`zc${R} in:comments repo:${I}`, alice)).json?.total_count === 1, "comment indexed");
     const r = await isearch(`${iw} repo:${I}`, alice);
     eq(nums(r), [i1.number, i2.number, pr.number].sort((a, b) => a - b), "all three");
     const it = r.json.items.find((i) => i.number === pr.number);
@@ -1024,32 +1059,32 @@ async function main() {
     eq([iss.user.login, iss.labels.map((l) => l.name), iss.comments, "pull_request" in iss], [rita.name, ["bug"], 1, false], "issue item");
     // An update reaches the index too.
     await ok("PATCH", ia(`/issues/${i2.number}`), { auth: bearer(alice), body: { state: "closed" } });
-    await eventually(async () => (await isearch(`${iw} is:issue is:closed`, alice)).json?.total_count === 1, "closed issue reindexed");
+    await eventually(async () => (await isearch(`${iw} is:issue is:closed repo:${I}`, alice)).json?.total_count === 1, "closed issue reindexed");
   });
-  await check("search: /search/issues qualifiers, sort and Link paging, in 3 subrequests for one kind (5 for both)", async () => {
-    const one = await isearch(`${iw} is:issue`, alice);
-    eq(Number(one.headers.get("x-githost-subrequests")), 3, "subrequests, is:issue");
+  await check("search: /search/issues qualifiers, sort and Link paging, in 2 subrequests (verify, Repo DO)", async () => {
+    const one = await isearch(`${iw} is:issue repo:${I}`, alice);
+    eq(Number(one.headers.get("x-githost-subrequests")), 2, "subrequests, is:issue");
     eq(nums(one), [i1.number, i2.number], "is:issue");
-    const both = await isearch(iw, alice, "&per_page=1&sort=comments&order=desc");
-    eq(Number(both.headers.get("x-githost-subrequests")), 5, "subrequests, issues and pull requests");
+    const both = await isearch(`${iw} repo:${I}`, alice, "&per_page=1&sort=comments&order=desc");
+    eq(Number(both.headers.get("x-githost-subrequests")), 2, "subrequests, issues and pull requests");
     eq([both.json.total_count, both.json.items[0].number], [3, i1.number], "sort=comments");
     expect(/rel="next"/.test(both.headers.get("link") ?? ""), `link ${both.headers.get("link")}`);
-    eq(nums(await isearch(`${iw} label:bug`, alice)), [i1.number], "label:");
-    eq(nums(await isearch(`${iw} assignee:${alice.name}`, alice)), [i2.number], "assignee:");
-    eq(nums(await isearch(`${iw} mentions:${alice.name}`, alice)), [i1.number], "mentions:");
-    eq(nums(await isearch(`${iw} author:${rita.name}`, alice)), [i1.number], "author:");
+    eq(nums(await isearch(`${iw} label:bug repo:${I}`, alice)), [i1.number], "label:");
+    eq(nums(await isearch(`${iw} assignee:${alice.name} repo:${I}`, alice)), [i2.number], "assignee:");
+    eq(nums(await isearch(`${iw} mentions:${alice.name} repo:${I}`, alice)), [i1.number], "mentions:");
+    eq(nums(await isearch(`${iw} author:${rita.name} repo:${I}`, alice)), [i1.number], "author:");
     eq(nums(await isearch(`involves:${alice.name} repo:${I}`, alice)), [i1.number, i2.number, pr.number].sort((a, b) => a - b), "involves:");
-    eq(nums(await isearch(`${iw} no:label`, alice)), [pr.number], "no:label");
-    eq((await isearch(`zc${R} in:title`, alice)).json.total_count, 0, "in:title");
-    eq((await isearch(`${iw} is:sometimes`, alice)).status, 422, "bad is:");
+    eq(nums(await isearch(`${iw} no:label repo:${I}`, alice)), [pr.number], "no:label");
+    eq((await isearch(`zc${R} in:title repo:${I}`, alice)).json.total_count, 0, "in:title");
+    eq((await isearch(`${iw} is:sometimes repo:${I}`, alice)).status, 422, "bad is:");
   });
   await check("search: outsiders find no issues or pull requests; anonymous is refused", async () => {
-    eq((await isearch(iw, olga)).json.total_count, 0, "outsider");
+    eq((await isearch(iw, olga)).status, 422, "no scope");
     eq((await isearch(`${iw} repo:${I}`, olga)).status, 422, "outsider naming it");
-    eq((await call("GET", `/api/v3/search/issues?q=${iw}`, { auth: null })).status, 401, "anonymous");
-    eq((await isearch(iw, rita)).json.total_count, 3, "reader");
+    eq((await call("GET", `/api/v3/search/issues?q=${iw}+repo:${I}`, { auth: null })).status, 401, "anonymous");
+    eq((await isearch(`${iw} repo:${I}`, rita)).json.total_count, 3, "reader");
   });
-  await check("search: a burst of 30 issue events drains through the search queue (batches of 2)", async () => {
+  await check("search: a burst of 30 new issues is searchable at once (no queue in the way)", async () => {
     const bw = `zb${R}`;
     const t0 = Date.now();
     await Promise.all(Array.from({ length: 30 }, (_, k) => ok("POST", ia("/issues"), { auth: bearer(alice), body: { title: `Burst ${k} ${bw}` } })));
@@ -1077,19 +1112,18 @@ async function main() {
     const rep = code.json.items[0].repository;
     eq([rep.full_name, rep.name, rep.owner.login], [full, "lib", una.name], "repository shape");
     expect(rep.html_url.endsWith(`/${full}`) && !rep.html_url.includes("/r/") && rep.url.endsWith(`/api/v3/repos/${full}`), `urls ${rep.html_url} ${rep.url}`);
-    eq((await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} user:${una.name}`)}`, { auth: bearer(una) })).json.total_count, 1, "user:");
-    eq((await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} org:acceptance`)}`, { auth: bearer(una) })).json.total_count, 0, "org:acceptance excludes it");
+    eq((await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} user:${una.name}`)}`, { auth: bearer(una) })).status, 422, "user: alone is no scope for code");
     const rs = await call("GET", `/api/v3/search/repositories?q=${encodeURIComponent(`lib user:${una.name}`)}`, { auth: bearer(una) });
     eq(rs.json.items?.map((i) => i.full_name), [full], `repositories: ${rs.text}`);
     await eventually(async () => (await call("GET", `/api/v3/search/commits?q=${encodeURIComponent(`${uword} repo:${full}`)}`, { auth: bearer(una) })).json?.total_count === 1, "user repo commits");
     eq((await call("GET", `/api/v3/search/code?q=${encodeURIComponent(`${uword} repo:${full}`)}`, { auth: bearer(olga) })).status, 422, "outsider naming it");
-    eq((await call("GET", `/api/v3/search/code?q=${uword}`, { auth: bearer(olga) })).json.total_count, 0, "outsider");
+    eq((await call("GET", `/api/v3/search/code?q=${uword}`, { auth: bearer(olga) })).status, 422, "outsider, no scope");
   });
   await check("search: deleting a repository drops its index; one recreated under the name starts empty", async () => {
     eq((await call("DELETE", `/api/repos/${encodeURIComponent(full)}`, { auth: bearer(una) })).status, 204, "owner deletes");
     await ok("POST", "/api/repos", { auth: bearer(una), body: { owner: una.name, name: "lib" } });
     const q = (kind, text) => call("GET", `/api/v3/search/${kind}?q=${encodeURIComponent(text)}`, { auth: bearer(una) });
-    // The old repository's commits stay findable until search drops them: then none are left.
+    // The deleted repository's Repo DO was wiped with its index: the recreated one starts empty.
     await eventually(async () => (await q("commits", `${uword} repo:${full}`)).json?.total_count === 0, "deleted repository's commits dropped");
     eq((await q("code", `${uword} repo:${full}`)).json.total_count, 0, "no code from the deleted repository");
     await eventually(async () => (await q("repositories", `lib user:${una.name}`)).json?.items?.[0]?.pushed_at === null, "recreated repository listed, never pushed");
@@ -1123,14 +1157,16 @@ async function main() {
     const A = `aud-${R}`;
     await ok("POST", "/api/repos", { body: { name: A, writers: [alice.name], readers: [rita.name] } });
     const five = [R, S, M, I, A].map((n) => `repo:acceptance/${n}`).join(" "); // MAX_REPO_QUALIFIERS
-    // Measured at these worst cases. repo:x5 = caller's Account + 5 Repo DOs + the owner's
-    // Account (authorizeAll), the Search DO, and the engine for code: fixed by MAX_REPO_QUALIFIERS.
+    // Measured at these worst cases. Code, commits and issues are per repository: the caller's
+    // verify + one Repo DO call per repo: (which checks access itself) + for code and commits one
+    // engine call, so repo:x5 is 7 at most, fixed by MAX_REPO_QUALIFIERS. Without repo: they're a
+    // 422 after no call. Repositories: authorizeAll (caller + 5 Repo DOs + owner) + Search DO.
     const CEILINGS = {
-      "GET /search/code": 4, "GET /search/code repo:x5": 9, "GET /search/code (text-match, page 2)": 4,
+      "GET /search/code": 0, "GET /search/code repo:x5": 7, "GET /search/code (text-match, page 2)": 3,
       "GET /search/repositories": 3, "GET /search/repositories repo:x5": 8,
-      "GET /search/commits": 3, "GET /search/commits repo:x5": 8,
-      "GET /search/issues": 5, "GET /search/issues repo:x5": 8, "GET /search/issues is:issue": 3,
-      "GET /search/index/:repo": 4, "GET /search/index/:owner/:name": 4,
+      "GET /search/commits": 0, "GET /search/commits repo:x5": 7,
+      "GET /search/issues": 0, "GET /search/issues repo:x5": 6, "GET /search/issues is:issue": 2,
+      "GET /search/index/:repo": 2, "GET /search/index/:owner/:name": 2,
       "POST /search/reindex": 2,
       "GET /search (web, code)": 1, "GET /search (web, issues)": 1,
       "GET /search (web, code) [web]": 3, "GET /search (web, issues) [web]": 3,
@@ -1143,15 +1179,14 @@ async function main() {
     };
     const get = (route, path, who, headers = {}) => call("GET", path, { auth: who ? bearer(who) : `Bearer ${TOKEN}`, headers }).then((r) => (cost(route, r), r));
     const q = (s) => encodeURIComponent(s);
-    // rita reads 60+ repositories by now: past MAX_REPOS (code) and the readable page caps.
     await get("GET /search/code", `/api/v3/search/code?q=zebra_unicorn&per_page=100`, rita);
     await get("GET /search/code repo:x5", `/api/v3/search/code?q=${q(`zebra_unicorn ${five}`)}&per_page=100`, rita);
-    await get("GET /search/code (text-match, page 2)", `/api/v3/search/code?q=zebra_unicorn&per_page=1&page=2`, rita, { accept: "application/vnd.github.text-match+json" });
+    await get("GET /search/code (text-match, page 2)", `/api/v3/search/code?q=${q(`zebra_unicorn repo:${S}`)}&per_page=1&page=2`, rita, { accept: "application/vnd.github.text-match+json" });
     for (const kind of ["repositories", "commits", "issues"]) {
       await get(`GET /search/${kind}`, `/api/v3/search/${kind}?q=${R}&per_page=100&sort=updated`, rita);
       await get(`GET /search/${kind} repo:x5`, `/api/v3/search/${kind}?q=${q(`${R} ${five}`)}&per_page=100`, rita);
     }
-    await get("GET /search/issues is:issue", `/api/v3/search/issues?q=${q(`${iw} is:issue`)}&per_page=100`, rita);
+    await get("GET /search/issues is:issue", `/api/v3/search/issues?q=${q(`${iw} is:issue repo:${I}`)}&per_page=100`, rita);
     await get("GET /search/index/:repo", `/api/v3/search/index/${S}`, rita);
     await get("GET /search/index/:owner/:name", `/api/v3/search/index/acceptance/${S}`, rita);
     // Reindex enqueues one page (REINDEX_PAGE repositories, one sendBatch); the admin reads them all.
@@ -1434,6 +1469,7 @@ async function codeReads({ alice, rita, olga }) {
     put("README.md", "# Title\n\nSee [a](a.txt), [the dir](d), [top](#title) and [x](javascript:alert(1)).\n\n![logo](img.png)\n\n<script>alert(1)</script><img src=x onerror=alert(1)>\n\n- [x] done\n");
     put("img.png", Buffer.from("89504e470d0a1a0a", "hex"));
     put("d/README.txt", "plain <b>text</b>\n");
+    put("d/guide.md", "# Guide\n\nBack [up](../a.txt).\n\n```mermaid\ngraph TD; A-->B\n```\n");
     await commit("docs: readme");
     await git(w, "push", "-q", remote(R, alice), "docs");
     await git(w, "checkout", "-q", "main");
@@ -1452,6 +1488,16 @@ async function codeReads({ alice, rita, olga }) {
     const t = await call("GET", `${A}/readme?ref=docs&path=d`, as);
     eq([t.json.name, t.json.markup, t.json.html], ["README.txt", "text", "<pre>plain &lt;b&gt;text&lt;/b&gt;\n</pre>"], "text README");
     eq((await call("GET", `${A}/readme?ref=main`, as)).status, 404, "no README on main");
+    // Any Markdown file renders, links from its own directory; other files are a 422.
+    const g = await call("GET", `${A}/readme?ref=docs&path=d%2Fguide.md`, as);
+    expect(sub(g) <= 5, `subrequests ${sub(g)}`);
+    eq([g.status, g.json.name, g.json.path, g.json.markup], [200, "guide.md", "d/guide.md", "markdown"], "readme of a Markdown file");
+    expect(/href="\/acceptance\/[^"]+\/blob\?ref=[^"]*&amp;path=a\.txt"/.test(g.json.html), `link from the file's directory: ${g.json.html}`);
+    expect(g.json.html.includes('<code class="language-mermaid">'), `mermaid block kept for the island: ${g.json.html}`);
+    const f = await call("GET", `${A}/readme?ref=docs&path=d%2FREADME.txt`, as);
+    eq(f.status, 422, "readme of a non-Markdown file");
+    const md = await call("GET", `${A}/readme?ref=main&path=README.md`, as);
+    eq(md.status, 404, "readme of a file that isn't there");
     const img = await call("GET", `${A}/raw?ref=docs&path=img.png`, as);
     eq([img.headers.get("content-type"), img.headers.get("x-content-type-options"), img.headers.get("cross-origin-resource-policy")], ["image/png", "nosniff", "same-origin"], "raw image headers");
     const v = await call("GET", `${V}/readme?ref=docs`, as);

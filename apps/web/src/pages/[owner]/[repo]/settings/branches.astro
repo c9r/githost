@@ -30,7 +30,7 @@ if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
                 <span class="set-icon" aria-hidden="true"><Icon name="shield-lock" /></span>
                 <div class="set-row-main">
                   <p class="set-row-h"><span class="bp-ref" title={p}>{p.replace(/^refs\/heads\//, "")}</span>{p === `refs/heads/${repo.defaultBranch}` && <span class="bp-default"> default</span>}</p>
-                  <p class="set-row-d">{p.startsWith("refs/heads/") && <><span class="mono">{p}</span> · </>}merge by review only; direct pushes are refused</p>
+                  <p class="set-row-d">{p.startsWith("refs/heads/") && <><span class="mono">{p}</span> · </>}merge by pull request only; direct pushes are refused</p>
                 </div>
               </div>
             </li>

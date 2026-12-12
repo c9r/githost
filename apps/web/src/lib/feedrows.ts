@@ -3,6 +3,7 @@
 // comment's excerpt as words. Pure: the React feed (islands/ActivityFeed.tsx) renders it on the
 // server and in the browser alike.
 import type { GitEvent } from "./api";
+import { shown as feedShows } from "./feed";
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 /** Provenance the feed rows carry on pushes (apps/gateway/src/events/index-do.ts `feedRow`). */
@@ -14,8 +15,8 @@ export type FeedRow =
   | { one: GitEvent; at?: string }
   | { run: RefUpdate[] };
 
-/** A pull request's own ref (refs/reviews/<n>): bookkeeping of opening or revising it, not an act. */
-const reviewRef = (ref: string) => /^refs\/reviews\/(\d+)$/.exec(ref)?.[1] ?? null;
+/** A pull request's own ref (refs/pull/<n>/head, or its internal refs/reviews/<n>): bookkeeping of opening or revising it, not an act. */
+const reviewRef = (ref: string) => /^refs\/(?:reviews\/(\d+)|pull\/(\d+)\/head)$/.exec(ref)?.slice(1).find(Boolean) ?? null;
 
 /**
  * Rows, newest first. A pull request's ref moving as it's opened or revised folds into that act
@@ -25,16 +26,17 @@ const reviewRef = (ref: string) => /^refs\/reviews\/(\d+)$/.exec(ref)?.[1] ?? nu
 export function feedRows(events: GitEvent[]): FeedRow[] {
   const acts = new Map<string, GitEvent>();
   for (const e of events) {
-    if (e.type === "review.opened" || e.type === "review.updated") acts.set(`${e.repo}#${e.review}`, e);
+    if (e.type === "pull_request" && (e.action === "opened" || e.action === "synchronize")) acts.set(`${e.repo}#${e.number}`, e);
   }
-  const merges = new Set(events.filter((e) => e.type === "review.merged").map((e) => `${e.repo}@${(e as { mergedOid: string }).mergedOid}`));
+  const merges = new Set(events.flatMap((e) => (e.type === "pull_request" && e.merged && e.merge_commit_sha ? [`${e.repo}@${e.merge_commit_sha}`] : [])));
   const headOf = new Map<GitEvent, string>();
   const shown: GitEvent[] = [];
   for (const e of events) {
+    if (!feedShows(e)) continue;
     if (e.type === "ref.updated") {
       const n = reviewRef(e.ref);
       const act = n ? acts.get(`${e.repo}#${n}`) : undefined;
-      if (act && e.reason === "review") {
+      if (act && (e.reason === "review" || e.reason === "pull_request")) {
         if (!headOf.has(act)) headOf.set(act, e.new);
         continue;
       }

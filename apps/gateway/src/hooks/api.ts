@@ -1,6 +1,7 @@
 // `/api/v3/repos/:owner/:repo/hooks[...]`: GitHub's repository webhook REST API, gated as
 // `hooks:admin`. Hooks and their delivery log live in the Repo DO (src/hooks/store.ts).
 
+import { hookTargetRefusal } from "./target";
 import { ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, perPage } from "../events/paging";
 import type { DeliveryMessage, DeliveryRow, HookConfig, HookRow } from "./store";
@@ -57,11 +58,11 @@ function deliveryOut(c: V3Ctx, d: DeliveryRow, full: boolean) {
     try {
       payload = JSON.parse(d.request.payload);
     } catch {
-      // stored cut short: shown as text
+      // stored cut short (past 64 KB): shown as text, ending in a marker that says so
     }
     out.url = `${base(c)}/${d.hook_id}/deliveries/${d.id}`;
     out.request = { headers: d.request.headers, payload };
-    out.response = d.response;
+    out.response = { headers: d.response.headers, payload: d.response.payload };
   }
   return out;
 }
@@ -78,7 +79,7 @@ async function body(req: Request): Promise<Record<string, unknown>> {
 
 const unprocessable = (msg: string): never => ghFail(422, `Validation Failed: ${msg}`);
 
-function parseConfig(v: unknown, prev: HookConfig | null): HookConfig {
+function parseConfig(c: V3Ctx, v: unknown, prev: HookConfig | null): HookConfig {
   if (v === undefined && prev) return prev;
   if (!v || typeof v !== "object") return unprocessable("config is required");
   const o = v as Record<string, unknown>;
@@ -90,7 +91,8 @@ function parseConfig(v: unknown, prev: HookConfig | null): HookConfig {
   } catch {
     return unprocessable("config.url is not a URL");
   }
-  if (u.protocol !== "http:" && u.protocol !== "https:") unprocessable("config.url must be http or https");
+  const refused = hookTargetRefusal(u, c.env);
+  if (refused) unprocessable(`config.url ${refused}`);
   const ct = o.content_type ?? prev?.content_type ?? "form";
   if (ct !== "json" && ct !== "form") unprocessable("config.content_type must be json or form");
   const insecure = String(o.insecure_ssl ?? prev?.insecure_ssl ?? "0");
@@ -147,7 +149,7 @@ const table: Route[] = [
     handler: async (c) => {
       const v = await body(c.req);
       if (v.name !== undefined && v.name !== "web") unprocessable("name must be web");
-      const config = parseConfig(v.config, null);
+      const config = parseConfig(c, v.config, null);
       const events = v.events === undefined ? ["push"] : parseEvents(v.events);
       const active = v.active === undefined ? true : v.active === true;
       const h = (await c.repo.createHook(c.full!.full, { name: "web", active, events, config })) as HookRow | { error: string };
@@ -176,7 +178,7 @@ const table: Route[] = [
         const rm = new Set(parseEvents(v.remove_events));
         events = events.filter((e) => !rm.has(e));
       }
-      const u = { events, active: v.active === undefined ? h.active : v.active === true, config: parseConfig(v.config, h.config) };
+      const u = { events, active: v.active === undefined ? h.active : v.active === true, config: parseConfig(c, v.config, h.config) };
       return ghJson(hookOut(c, (await c.repo.updateHook(h.id, u)) as HookRow));
     },
   },
@@ -201,7 +203,7 @@ const table: Route[] = [
     action: "metadata:read",
     handler: async (c) => {
       const h = await hook(c);
-      const config = parseConfig(await body(c.req), h.config);
+      const config = parseConfig(c, await body(c.req), h.config);
       return ghJson(configOut(((await c.repo.updateHook(h.id, { config })) as HookRow).config));
     },
   },
@@ -248,6 +250,8 @@ const table: Route[] = [
     handler: async (c) => {
       const d = (await c.repo.hookDelivery(hookId(c), Number(c.params.delivery_id) || 0)) as DeliveryRow | null;
       if (!d) ghFail(404, "Not Found");
+      if (d!.redeliverable === false)
+        ghFail(422, "This delivery's payload was longer than githost stores (64 KB), and its event is past the 7 days events are kept, so it can't be sent again.");
       await enqueue(c, { repo: c.full!.full, hook: d!.hook_id, seq: d!.event_seq, event: d!.event, action: d!.action, guid: d!.guid, redeliver: d!.id });
       return ghJson({}, 202);
     },

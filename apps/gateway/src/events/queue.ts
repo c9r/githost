@@ -9,11 +9,12 @@
 //                 └──▶ hooks  ──▶ hook-deliveries ──▶ one fetch per message
 
 import type { Env } from "../env";
-import { indexStub, registry, repoStub } from "../env";
+import { indexStub, repoStub } from "../env";
 import { legacyRole } from "./index-do";
 import { INDEX_DELAY_S } from "../search/seam";
-import { SEARCH_EVENT_TYPES } from "../issues/search";
-import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent } from "./emit";
+import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import type { RepoFactsChange } from "../registry";
+import { registryWrite } from "../registry-client";
 
 /** Queue names (wrangler.jsonc). */
 export const Q = {
@@ -48,13 +49,15 @@ export function collabWants(b: QueueBody): boolean {
     return (l?.outgoing_pulls?.length ?? 0) + (l?.incoming_forks?.length ?? 0) > 0;
   }
   if (b.type === "collab.auto_merge") return true;
+  // The merge queue's steps (pulls/queue.ts): one entry each.
+  if (b.type === "collab.queue") return true;
   return b.type === "collab.cross_reference_out" && b.repo.visibility === "public";
 }
 
 /** Downstream queues and what each one gets (the envelope, unchanged). */
 export const ROUTES: Route[] = [
   { binding: "INDEX_QUEUE", wants: () => true },
-  { binding: "CI_QUEUE", wants: (b) => b.type === "push" || b.type === "pull_request" },
+  { binding: "CI_QUEUE", wants: (b) => b.type === "push" || b.type === "pull_request" || b.type === "merge_group" },
   // Collab (pulls/consumer.ts), from the envelope's data alone: pushes whose Repo DO named the
   // branch's outgoing fork pull requests; pushes that move the default branch (their commit
   // messages close and reference issues); a public repository's references to other ones.
@@ -62,17 +65,17 @@ export const ROUTES: Route[] = [
   { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && !!b.notify?.participants.length },
   // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
   { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
-  // Search (owned by the search stream) indexes the default branch: pushes that move it (merges
-  // included); a created repository (findable by name before its first push), a deleted one
-  // (its rows dropped); and events that
-  // change an issue or pull request's search document (src/issues/search.ts). Delayed
+  // Search indexes the default branch's code and commits: pushes that move it (merges included)
+  // and a created repository; a deleted one drops its repository-search row (the Search DO's
+  // until S2, projects/platform/notebooks/search.md). Issue and pull request text needs no queue
+  // (the Repo DO's triggers index it as it's written), and the rest of a deleted repository's
+  // index goes with its Repo DO. Delayed
   // INDEX_DELAY_S (search/seam.ts), so a burst coalesces into one run per repository.
   {
     binding: "SEARCH_INDEX",
     delaySeconds: INDEX_DELAY_S,
     wants: (b) => {
       if (!isRepoEvent(b)) return false;
-      if (SEARCH_EVENT_TYPES.includes(b.type)) return true;
       if (b.type === "repository") return (b as RepoEvent).action === "created" || (b as RepoEvent).action === "deleted";
       if (b.type !== "push") return false;
       const p = (b as RepoEvent).payload as { ref?: string; deleted?: boolean; default_branch?: string | null };
@@ -136,9 +139,24 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
     ready.push(b);
   }
   if (ready.length) await indexStub(env).ingest(ready);
-  // The Registry's copy of direct grants (the agents directory reads it): one call, if any.
+  // The Registry's copy of direct grants (the agents directory reads it) and repository search's
+  // facts (state messages that carry them, the newest per repository): one call, if any.
   const grants = ready.flatMap(grantChanges);
-  if (grants.length) await registry(env).indexGrants(grants);
+  const facts = factChanges(ready);
+  if (grants.length || facts.length) await registryWrite(env, (r) => r.indexGrants(grants, facts));
+}
+
+/** Repository search's facts from a batch's state messages: the newest `v` per repository id (S2). */
+export function factChanges(bodies: readonly QueueBody[]): RepoFactsChange[] {
+  const by = new Map<number, RepoFactsChange>();
+  for (const b of bodies) {
+    if (b.type !== "githost.state") continue;
+    const m = b as StateMessage;
+    if (!m.registry || !m.repo.id) continue;
+    const old = by.get(m.repo.id);
+    if (!old || old.v < m.v) by.set(m.repo.id, { id: m.repo.id, v: m.v, ...m.registry });
+  }
+  return [...by.values()];
 }
 
 /** Direct grants a `repository` created or `member` event sets, by repository handle and old role names. */

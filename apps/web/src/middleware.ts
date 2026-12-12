@@ -1,18 +1,31 @@
 import { defineMiddleware } from "astro:middleware";
 import { BUDGET, Budget } from "../../gateway/src/budget";
 import { ApiError, api } from "./lib/api";
+import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 
 export const SESSION_COOKIE = "githost_session";
-const PUBLIC = new Set(["/signin"]);
+/** Over https, the session cookie's name (gateway src/auth/credentials.ts): Secure, Path=/, no Domain. */
+export const HOST_SESSION_COOKIE = "__Host-githost_session";
+export const sessionCookieName = (https: boolean) => (https ? HOST_SESSION_COOKIE : SESSION_COOKIE);
+/** Forget the session cookie, under either name. */
+export function deleteSessionCookie(cookies: { delete(name: string, o: { path: string; secure?: boolean }): void }, https: boolean): void {
+  cookies.delete(SESSION_COOKIE, { path: "/" });
+  if (https) cookies.delete(HOST_SESSION_COOKIE, { path: "/", secure: true });
+}
+// The sign-in pages, including a new person choosing a username and the first-admin claim.
+const PUBLIC = new Set(["/signin", "/signin/username", "/signin/refused", "/signin/claim"]);
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
-  const session = ctx.cookies.get(SESSION_COOKIE)?.value ?? null;
+  const session = ctx.cookies.get(HOST_SESSION_COOKIE)?.value ?? ctx.cookies.get(SESSION_COOKIE)?.value ?? null;
   ctx.locals.session = session;
   // Charter: a small, fixed number of subrequests per invocation. Every page's API calls count
   // here, and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
   budget.label = `UI ${ctx.url.pathname}`;
-  ctx.locals.api = api(session, budget);
+  // Read-your-writes across a redirect: the browser's bookmark goes on every API call, and a
+  // render that wrote hands the new one back (lib/bookmark.ts).
+  const bookmarks = new Bookmarks(ctx.cookies.get(BOOKMARK_COOKIE)?.value ?? null);
+  ctx.locals.api = api(session, budget, bookmarks);
   ctx.locals.me = null;
   const path = ctx.url.pathname;
   const isPublic = PUBLIC.has(path) || path.startsWith("/_astro/") || path === "/favicon.svg";
@@ -34,7 +47,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         return res;
       }
       if (!(e instanceof ApiError && e.status === 401)) throw e;
-      ctx.cookies.delete(SESSION_COOKIE, { path: "/" });
+      deleteSessionCookie(ctx.cookies, ctx.url.protocol === "https:");
     }
     if (unread.status === "fulfilled" && typeof unread.value?.unread === "number") ctx.locals.unread = unread.value.unread;
   }
@@ -45,6 +58,8 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     return res;
   }
   const res = await next();
+  const set = bookmarks.cookie(ctx.url.protocol === "https:");
+  if (set) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");

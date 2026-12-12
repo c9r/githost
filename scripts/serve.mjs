@@ -7,7 +7,7 @@
 // seeding only: enables PUT /api/dev/clock, apps/gateway/src/devclock.ts; off otherwise),
 // GITHOST_PREBUILT=<dir> (build nothing; see below).
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +34,12 @@ const removeState = () => {
   }
 };
 mkdirSync(state, { recursive: true });
-const secret = randomBytes(32).toString("hex");
+// The gateway's INTERNAL_SECRET: fresh each start, or the caller's (tests that play the runner's
+// side call /internal/ci with it).
+const secret = process.env.INTERNAL_SECRET?.length >= 32 ? process.env.INTERNAL_SECRET : randomBytes(32).toString("hex");
+// The runner's own door: derived as the gateway derives it (apps/gateway/src/ci/dispatchtoken.ts).
+// The runner never gets INTERNAL_SECRET; its calls carry each dispatch's token.
+const runnerSecret = createHmac("sha256", secret).update("githost/ci/runner-inbound/v1").digest("base64url");
 // Signs CI jobs' GITHUB_TOKENs (apps/gateway/src/auth/jobtoken.ts): fresh each start, like the secret.
 const jobTokenKeys = JSON.stringify([{ kid: randomBytes(4).toString("hex"), key: randomBytes(32).toString("base64") }]);
 const log = (s) => process.stderr.write(`[serve] ${s}\n`);
@@ -159,12 +164,12 @@ const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
  * Start a native service on `addr`; resolves once it says it is listening. A critical one
  * exiting stops serve; any other is only logged.
  */
-function startNative(name, bin, addr, data, { critical }) {
+function startNative(name, bin, addr, data, { critical, env }) {
   const c = spawn(
     bin,
     // The gateway's /internal door, directly: the engine's bodies come in whole already.
     ["--listen", addr, "--data", join(state, data), "--gateway", `http://127.0.0.1:${gatewayPort}`],
-    { env: { ...process.env, GITHOST_INTERNAL_SECRET: secret }, stdio: ["ignore", "pipe", "pipe"], detached: true },
+    { env: { ...process.env, INTERNAL_SECRET: undefined, GITHOST_INTERNAL_SECRET: undefined, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   children.push(c);
   forward(c.stderr, `[${name}]`);
@@ -226,7 +231,7 @@ const nativeBinary = (name) =>
 try {
   await all([
     nativeBinary("githost-engine").then(async (bin) => {
-      await startNative("engine", bin, engineAddr, "engine", { critical: true });
+      await startNative("engine", bin, engineAddr, "engine", { critical: true, env: { GITHOST_INTERNAL_SECRET: secret } });
       log(`engine on ${engineAddr} (${since()})`);
     }),
     workers.then(() => {
@@ -270,10 +275,19 @@ const wrangler = spawn(
     "--var", `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
     // Webhook retry delays (seconds, comma-separated); tests shorten them.
     ...(process.env.HOOK_BACKOFF ? ["--var", `HOOK_BACKOFF:${process.env.HOOK_BACKOFF}`] : []),
+    // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
+    ...(process.env.WEBHOOK_PRIVATE_TARGETS ? ["--var", `WEBHOOK_PRIVATE_TARGETS:${process.env.WEBHOOK_PRIVATE_TARGETS}`] : []),
+    ...(process.env.CI_MAX_INFLIGHT_DISPATCHES ? ["--var", `CI_MAX_INFLIGHT_DISPATCHES:${process.env.CI_MAX_INFLIGHT_DISPATCHES}`] : []),
     // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
     ...(process.env.GITHOST_REPACK_MAX_BYTES ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`] : []),
     // Rate limits, tests only (tests/api/limits.mjs): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
     ...(process.env.GITHOST_RATE_LIMITS ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`] : []),
+    // Sign-in providers (docs/SIGNIN.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
+    // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.
+    "--var", `AUTH_SECRET:${process.env.AUTH_SECRET || randomBytes(32).toString("base64")}`,
+    ...Object.entries(process.env)
+      .filter(([k, v]) => v && (/^AUTH_(GITHUB|GOOGLE|OIDC)_[A-Z_]+$/.test(k) || k === "ADMIN_CLAIM"))
+      .flatMap(([k, v]) => ["--var", `${k}:${v}`]),
   ],
   {
     cwd: join(root, "apps/gateway"),
@@ -318,6 +332,29 @@ await until(async () => {
   const html = await res.text();
   return res.status < 500 && /<html/i.test(html);
 });
+// The D1 read copies, current before the first request (state from an earlier run or an older
+// githost): reads never wake their writer DOs, so wake them here, one bounded drain per call,
+// until nothing is pending (POST /internal/mirror/sync, src/internal.ts; the deploy step does the same).
+// Within 60 s, or it fails loudly: "ready" over an empty or partial mirror would serve wrong reads.
+{
+  const deadline = Date.now() + 60_000;
+  let last = "no answer";
+  for (;;) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${gatewayPort}/internal/mirror/sync`, { method: "POST", headers: { "x-githost-secret": secret } });
+      const body = res.ok ? await res.json() : null;
+      if (body?.pending === 0) break;
+      last = body ? `${body.pending} rows pending` : `HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`;
+    } catch (e) {
+      last = e.message;
+    }
+    if (Date.now() > deadline) {
+      console.error(`error: the D1 read copies didn't sync in 60 s (POST /internal/mirror/sync: ${last})`);
+      await shutdown(1);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
 // Requests the front has been holding go through now; then the front's own path is checked.
 gatewayUp();
 await until(async () => (await fetch(`http://127.0.0.1:${port}/healthz`)).ok);
@@ -326,7 +363,9 @@ console.log(`githost ready on http://127.0.0.1:${port}`);
 // The runner, after "ready": its build may still be running (cargo builds it beside the engine).
 if (ownRunner)
   nativeBinary("githost-runner")
-    .then((bin) => startNative("runner", bin, runnerAddr, "runner", { critical: false }))
+    // GITHOST_RUNNER_ALLOW_UNISOLATED passes through from serve's own environment: never set here.
+    // Without it, a runner with no working sandbox runs no jobs and each run says why.
+    .then((bin) => startNative("runner", bin, runnerAddr, "runner", { critical: false, env: { GITHOST_RUNNER_SECRET: runnerSecret } }))
     .then(
       () => log(`runner up on ${runnerUrl} (${since()})`),
       (e) => log(`runner not started: ${e.message}; serving on without it`),
