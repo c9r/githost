@@ -84,7 +84,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
 {pull.merged ? (
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
-    <p><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref">{pull.base.ref}</span>{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>}.</p>
+    <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref">{pull.base.ref}</span>{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>}.</p>
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -191,6 +191,8 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   .mb-act { flex-shrink: 0; }
   .mb-title { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0; }
   .merged .mb-title { color: var(--fg-done); }
+  /* Who merged it, as what: 24px targets, so the commit's link can wrap under the name. */
+  .mb-merged :global(.who > a), .mb-merged :global(a.oid) { display: inline-block; line-height: 24px; }
   .closed .mb-title { color: var(--fg-danger); }
   .mb-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   /* Each check's icon sits on its text's first line, its middle on the cap-height middle
