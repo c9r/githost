@@ -1,5 +1,5 @@
 // D1 migrations, applied by the database's writer DO (the owner's backend-d1 practice; program
-// reads.md): the Registry owns DB_ACCOUNTS, the Index owns DB_INDEX. The DO records each file it
+// reads.md): the Registry owns DB_ACCOUNTS (DB_INDEX went with the Index DO in v0.2.0). The DO records each file it
 // applied in its own SQLite (src/migrate.ts's `_migrations`, aspect "d1:<db>"), so a started DO
 // knows without asking D1, and only a DO behind the bundled files makes D1 calls.
 //
@@ -12,8 +12,6 @@ import { appliedMigrations, recordMigration } from "./migrate";
 import accounts0001 from "../migrations/d1-accounts/0001-registry.sql";
 import accounts0002 from "../migrations/d1-accounts/0002-repos-fts.sql";
 import accounts0003 from "../migrations/d1-accounts/0003-tenants.sql";
-import index0001 from "../migrations/d1-index/0001-index.sql";
-import index0002 from "../migrations/d1-index/0002-window.sql";
 
 export interface D1Migration {
   version: number;
@@ -27,10 +25,6 @@ export const D1_MIGRATIONS = {
     { version: 1, name: "registry", sql: accounts0001 },
     { version: 2, name: "repos-fts", sql: accounts0002 },
     { version: 3, name: "tenants", sql: accounts0003 },
-  ],
-  index: [
-    { version: 1, name: "index", sql: index0001 },
-    { version: 2, name: "window", sql: index0002 },
   ],
 } as const satisfies Record<string, readonly D1Migration[]>;
 

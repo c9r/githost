@@ -1,7 +1,6 @@
 import type { Registry } from "./registry";
 import type { Repo } from "./repo";
 import type { Account } from "./accounts/account";
-import type { Index } from "./events/index-do";
 import type { Inbox } from "./events/inbox";
 import type { Tenant } from "./tenant";
 import type { QueueBody } from "./events/emit";
@@ -11,15 +10,12 @@ export interface Env {
   REPO: DurableObjectNamespace<Repo>;
   ACCOUNT: DurableObjectNamespace<Account>;
   PACKS: R2Bucket;
-  /** The cross-repository index (src/events/index-do.ts), fed by the `index` queue. */
-  INDEX: DurableObjectNamespace<Index>;
   /** One per tenant, a root project (src/tenant.ts): its index and its people's views, by `t<accountId>`. */
   TENANT: DurableObjectNamespace<Tenant>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
   INBOX: DurableObjectNamespace<Inbox>;
-  /** Global read copies (program reads.md; src/mirror.ts): the Registry's, and the index's. */
+  /** The global read copy (program reads.md; src/mirror.ts): the Registry's directory. */
   DB_ACCOUNTS: D1Database;
-  DB_INDEX: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
   EVENTS?: Queue<QueueBody>;
   INDEX_QUEUE?: Queue<QueueBody>;
@@ -120,10 +116,6 @@ export function registry(env: Env) {
 /** A repository's Durable Object, by `owner/name` (any case). */
 export function repoStub(env: Env, fullName: string) {
   return env.REPO.get(env.REPO.idFromName(fullName.toLowerCase()));
-}
-
-export function indexStub(env: Env) {
-  return env.INDEX.get(env.INDEX.idFromName("index"));
 }
 
 /** A tenant's Durable Object, by the tenant's id (its root account's; the directory's tenants). */
