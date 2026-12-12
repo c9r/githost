@@ -28,7 +28,18 @@ function asOriginal(snap, name) {
   return JSON.parse(JSON.stringify(snap.repos.upa).replace(new RegExp(`\\b${name}\\b`, "g"), "upa"));
 }
 
+/** Lists of accounts come in account-id order, and another instance has its own ids: order by login. */
+function byLogin(snap) {
+  const out = JSON.parse(JSON.stringify(snap));
+  // Matched by login, not by the instance's ids (which DIFFERS ignores anyway).
+  for (const k of ["collaborators", "assignees"])
+    if (Array.isArray(out[k])) out[k] = out[k].map(({ id, node_id, ...rest }) => rest).sort((a, b) => String(a.login).localeCompare(String(b.login)));
+  return out;
+}
+
 function differences(want, got) {
+  want = byLogin(want);
+  got = byLogin(got);
   return compare({ repos: { upa: want } }, { repos: { upa: got } }).filter((d) => !DIFFERS.some((re) => re.test(d.split(":")[0])));
 }
 
