@@ -9,6 +9,7 @@ import tenant0002 from "../migrations/tenant/0002-views.sql";
 import tenant0003 from "../migrations/tenant/0003-view-names.sql";
 import tenant0004 from "../migrations/tenant/0004-principals.sql";
 import tenant0005 from "../migrations/tenant/0005-facts.sql";
+import tenant0006 from "../migrations/tenant/0006-exact-roles.sql";
 import { tenantStub } from "./env";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
@@ -53,6 +54,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 3, name: "view-names", sql: tenant0003 },
   { aspect: "tenant", version: 4, name: "principals", sql: tenant0004 },
   { aspect: "tenant", version: 5, name: "facts", sql: tenant0005 },
+  // Each grant's exact role, for the collaborators list (people()).
+  { aspect: "tenant", version: 6, name: "exact-roles", sql: tenant0006 },
 ];
 
 /**
@@ -97,6 +100,17 @@ export type FanItem =
   | { k: "review"; rid: number; repo: string; kind: string; number: number; state: string; updated_at: number; data: string; v: number };
 
 /** Legacy role → rank (0: none). */
+/** GitHub's five roles, least first, for a collaborator's exact role (people()). */
+const EXACT = ["read", "triage", "write", "maintain", "admin"] as const;
+export type ExactRole = (typeof EXACT)[number];
+/** A grant's exact role as an event names it (GitHub's permission names too), or null. */
+const exactRole = (r: unknown): ExactRole | null => {
+  const v = typeof r === "string" ? ({ pull: "read", push: "write" } as Record<string, string>)[r] ?? r : null;
+  return (EXACT as readonly string[]).includes(v ?? "") ? (v as ExactRole) : null;
+};
+/** The exact role of a three-level one (a grant recorded before v6, a base role). */
+const fromLegacy = (r: string | null): ExactRole | null => (r === "admin" ? "admin" : r === "writer" ? "write" : r === "reader" ? "read" : null);
+const maxExact = (a: ExactRole | null, b: ExactRole | null) => (!a ? b : !b ? a : EXACT.indexOf(a) >= EXACT.indexOf(b) ? a : b);
 const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
 const roleOf = (rank: number) => (rank >= 3 ? "admin" : rank === 2 ? "writer" : rank === 1 ? "reader" : null);
 /**
@@ -148,6 +162,18 @@ const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "a
 const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
 /** An org's base role ("none" is none). */
 const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
+
+/** Where a role on a repository comes from (`sources` in GET /repos/:o/:r/collaborators; ours). */
+export type PeopleSource = { kind: "direct" | "team" | "org" | "owner" | "admin"; team?: string };
+export interface PeopleRow {
+  /** Lowercased. */
+  login: string;
+  /** The highest of its sources' roles. */
+  role: ExactRole;
+  sources: PeopleSource[];
+  /** A direct grant's ref patterns (`outside`), null for every ref. */
+  refs: string[] | null;
+}
 
 export class Tenant extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -905,6 +931,82 @@ export class Tenant extends DurableObject<Env> {
     return Object.keys(teams).length ? (Object.assign(out, { teams }) as Readers) : out;
   }
 
+  /**
+   * `GET /repos/:o/:r/collaborators`: who holds a role on repository `rid` here, by lowercased
+   * login past `after`, at most `n`, each with the highest role its sources give and the sources.
+   * `others`: every source but direct grants (the Repo DO has those, exactly; the caller merges
+   * them, up to `through`). `outside`: direct grants alone, to people who aren't members of the
+   * owning org (a person's repository: every direct grant).
+   * Each source's next page past the cursor is its own index-ordered query (DO SQLite refuses a
+   * compound SELECT of this many terms), merged up to the first source that filled its page; then
+   * each login on the page is probed by key. About (sources + 5) × n rows looked at, whatever the
+   * org's size. `through`: the last login this answer is complete to (null: to the end). null: no
+   * such repository here (yet).
+   */
+  people(rid: number, mode: "others" | "outside", after: string, n: number): { rows: PeopleRow[]; through: string | null } | null {
+    const repo = this.sql.exec<{ owner: string }>("SELECT owner FROM repos WHERE id = ? AND deleted = 0", rid).toArray()[0];
+    if (!repo) return null;
+    const own = this.sql.exec<{ type: string | null; bot_owner: string | null }>("SELECT type, bot_owner FROM accounts WHERE login = ?", repo.owner).toArray()[0];
+    const orgOwned = own?.type === "Organization";
+    const baseRole = orgOwned ? fromLegacy(this.sql.exec<{ base: string | null }>("SELECT base FROM org_base").toArray()[0]?.base ?? null) : null;
+    // The owner, and a Bot owner's person, administer it (RANK_SQL's second and third terms).
+    const owners = orgOwned ? [] : [repo.owner, ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : [])];
+    const admins = this.self() === ACCEPTANCE_TENANT;
+    const L = n + 1;
+    const sources: [string, unknown[]][] = [];
+    if (mode === "outside") {
+      const notMember = orgOwned ? " AND lower(login) NOT IN (SELECT login FROM org_members WHERE role IS NOT NULL)" : "";
+      sources.push([`SELECT lower(login) AS login FROM access WHERE rid = ? AND role IS NOT NULL AND lower(login) > ?${notMember} ORDER BY 1 LIMIT ?`, [rid]]);
+    } else {
+      // Members reach it through the base role; with none, only the org's owners do.
+      if (orgOwned) sources.push([`SELECT login FROM org_members WHERE ${baseRole ? "role IS NOT NULL" : "role = 'admin'"} AND login > ? ORDER BY 1 LIMIT ?`, []]);
+      sources.push(["SELECT DISTINCT tm.login FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0 AND tm.login > ? ORDER BY 1 LIMIT ?", [rid]]);
+      if (admins) sources.push(["SELECT login FROM site_admins WHERE admin = 1 AND login > ? ORDER BY 1 LIMIT ?", []]);
+    }
+    // The owner isn't an outside collaborator (a repository's creation records it as a grant too).
+    const all = new Set(mode === "others" ? owners.filter((l) => l > after) : []);
+    // Past the last login of a source that filled its page, that source may have more: stop there.
+    let bound: string | null = null;
+    for (const [q, args] of sources) {
+      const rows = this.sql.exec<{ login: string }>(q, ...args, after, L).toArray();
+      for (const r of rows) all.add(r.login);
+      if (rows.length === L && (bound === null || rows[L - 1].login < bound)) bound = rows[L - 1].login;
+    }
+    const logins = [...all].filter((l) => bound === null || l <= bound).sort();
+    const page = logins.slice(0, n);
+    const rows: PeopleRow[] = [];
+    for (const login of page) {
+      let role: ExactRole | null = null;
+      const src: PeopleSource[] = [];
+      const add = (s: PeopleSource, r: ExactRole | null) => {
+        src.push(s);
+        role = maxExact(role, r);
+      };
+      if (mode === "outside") {
+        if (owners.includes(login)) continue;
+        const d = this.sql.exec<{ role: string; exact: string | null; refs: string | null }>("SELECT role, exact, refs FROM access WHERE lower(login) = ? AND rid = ? AND role IS NOT NULL", login, rid).toArray()[0];
+        if (d) add({ kind: "direct" }, exactRole(d.exact) ?? fromLegacy(d.role));
+        if (role) rows.push({ login, role, sources: src, refs: d?.refs ? (JSON.parse(d.refs) as string[]) : null });
+        continue;
+      }
+      if (owners.includes(login)) add({ kind: "owner" }, "admin");
+      if (orgOwned) {
+        const m = this.sql.exec<{ role: string | null }>("SELECT role FROM org_members WHERE login = ?", login).toArray()[0]?.role;
+        if (m === "admin") add({ kind: "org" }, "admin");
+        else if (m && baseRole) add({ kind: "org" }, baseRole);
+      }
+      for (const t of this.sql.exec<{ slug: string | null; role: string; exact: string | null }>(
+        "SELECT t.slug, g.role, g.exact FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND tm.login = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0 ORDER BY t.slug",
+        rid, login,
+      ))
+        add({ kind: "team", ...(t.slug ? { team: t.slug } : {}) }, exactRole(t.exact) ?? fromLegacy(t.role));
+      if (admins && this.sql.exec("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", login).toArray().length) add({ kind: "admin" }, "admin");
+      if (role) rows.push({ login, role, sources: src, refs: null });
+    }
+    // Complete through the page's last login when more remain, else to the end.
+    return { rows, through: logins.length > n ? page[page.length - 1] : bound };
+  }
+
   private rank(rid: number, lc: string): number {
     return this.sql.exec<{ rk: number }>(`SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ?`, ...rankArgs(lc), rid).toArray()[0]?.rk ?? 0;
   }
@@ -970,17 +1072,17 @@ export class Tenant extends DurableObject<Env> {
 
   private setTeamGrant(rid: number, tid: number, role: string | null, seq: number): void {
     this.sql.exec(
-      `INSERT INTO team_grants (rid, tid, role, seq) VALUES (?, ?, ?, ?)
-       ON CONFLICT (rid, tid) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > team_grants.seq`,
-      rid, tid, legacyRole(role), seq,
+      `INSERT INTO team_grants (rid, tid, role, exact, seq) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (rid, tid) DO UPDATE SET role = excluded.role, exact = excluded.exact, seq = excluded.seq WHERE excluded.seq > team_grants.seq`,
+      rid, tid, legacyRole(role), exactRole(role), seq,
     );
   }
 
   private setAccess(rid: number, login: string, rawRole: string | null, refs: string | null, seq: number): void {
     this.sql.exec(
-      `INSERT INTO access (rid, login, role, refs, seq) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (rid, login) DO UPDATE SET role = excluded.role, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,
-      rid, login, legacyRole(rawRole), refs, seq,
+      `INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (rid, login) DO UPDATE SET role = excluded.role, exact = excluded.exact, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,
+      rid, login, legacyRole(rawRole), exactRole(rawRole), refs, seq,
     );
   }
 
