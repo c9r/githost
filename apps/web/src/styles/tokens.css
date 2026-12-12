@@ -112,16 +112,6 @@
   --mark-a: light-dark(#1d1a17, #ece8e1);
   --mark-b: light-dark(#c2492f, #d0573c);
   --mark-human: light-dark(#4a5180, #aeb3dc); /* Brand trial (stones): no clay outside the mark; unused since the stone avatars. */
-  /* Stone avatars: F3's six tones (program project/brand 6627df6; the owner: "I like the chalky tones"),
-     slate, indigo, umber, graphite, steel, taupe, light / dark: dark stones with a paper initial on paper,
-     chalky stones with an ink initial on ink. No green, red, amber or plum. */
-  --stone-1: light-dark(#4d5a66, #aab6c1);
-  --stone-2: light-dark(#4a5180, #aeb3dc);
-  --stone-3: light-dark(#6e5443, #cdb19c);
-  --stone-4: light-dark(#3b3835, #cbc5bd);
-  --stone-5: light-dark(#3f6582, #a3c0d6);
-  --stone-6: light-dark(#665c52, #c4b8aa);
-  --stone-initial: light-dark(#f6f3ec, #1d1a17);
   --mark-org: light-dark(#5b4a8a, #6c5aa3);
 
   /* ---- Focus */
