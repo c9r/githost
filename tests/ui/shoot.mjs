@@ -61,6 +61,8 @@ export async function normalize(page, { now, mask = [] }) {
     document.documentElement.dataset.uiNormalized = String(now);
   }, { now, mask });
   await page.evaluate(() => document.fonts.ready);
+  // Content still being drawn on the client (a Markdown diagram) says so with aria-busy: wait, bounded.
+  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 15000 }).catch(() => {});
   await settle(page);
 }
 
