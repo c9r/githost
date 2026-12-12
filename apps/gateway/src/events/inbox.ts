@@ -5,6 +5,7 @@ import type { NotifySpec, RepoRef } from "./emit";
 import { pruneByTime, retain, retainBy } from "../retention";
 import inbox0002 from "../../migrations/inbox/0002-threads-age.sql";
 import inbox0003 from "../../migrations/inbox/0003-involve.sql";
+import inbox0004 from "../../migrations/inbox/0004-involved-author.sql";
 import { handleOf } from "./emit";
 import { type Involved, keepInvolved, searchInvolved } from "../search/involve";
 import type { MetaQuery } from "../search/metaquery";
@@ -97,6 +98,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 2, name: "threads-age", sql: inbox0002 },
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
   { aspect: "inbox", version: 3, name: "involve", sql: inbox0003 },
+  { aspect: "inbox", version: 4, name: "involved-author", sql: inbox0004 },
 ];
 
 /** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/RETENTION.md). */

@@ -60,7 +60,7 @@ export function issueJson(c: C, i: IssueData) {
     state_reason: i.stateReason,
     title: i.title,
     body: i.body || null,
-    user: user(c, i.author, i.authorKind),
+    user: authorUser(c, i.author, i.authorKind, { id: i.authorId, owner: i.authorOwner }),
     labels: i.labels.map((l) => labelJson(c, l)),
     assignee: assignees[0] ?? null,
     assignees,
