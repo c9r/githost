@@ -175,7 +175,8 @@ fn changed_keys(new: Option<&Map<String, Value>>, old: Option<&Map<String, Value
 
 /// A file's front matter (between a first line `---` and the next `---`) and the rest. Read
 /// leniently, since issue files are written by hand: top-level `key: value` strings, `[a, b]` and
-/// `- item` lists; anything else (nested maps, block scalars) is skipped, never an error.
+/// `- item` lists; anything else (nested or inline maps, block scalars) is skipped, never an error.
+/// So every value is a string or a list of strings, and a board's column or rank is always text.
 pub(super) fn front_matter(text: &str) -> (Map<String, Value>, &str) {
     let mut out = Map::new();
     let Some(rest) = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n")) else { return (out, text) };
@@ -229,7 +230,7 @@ mod tests {
 
     #[test]
     fn reads_front_matter_leniently() {
-        let t = "---\ntitle: \"Fix: the board\"\nstate: doing\nrank: a0V\nassignees: [ana, 'bo']\nlabels:\n  - ui\n  - a11y\nmeta:\n  nested: skipped\nnotes: |\n  block\nempty:\n---\n# Heading\n\nBody.\n";
+        let t = "---\ntitle: \"Fix: the board\"\nstate: doing\nrank: a0V\nassignees: [ana, 'bo']\nlabels:\n  - ui\n  - a11y\nmeta:\n  nested: skipped\nowner: {name: ana}\nnotes: |\n  block\nempty:\n---\n# Heading\n\nBody.\n";
         let (f, body) = front_matter(t);
         assert_eq!(Value::Object(f), json!({"title": "Fix: the board", "state": "doing", "rank": "a0V", "assignees": ["ana", "bo"], "labels": ["ui", "a11y"]}));
         assert_eq!(body, "# Heading\n\nBody.\n");
