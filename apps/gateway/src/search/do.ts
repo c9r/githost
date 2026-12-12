@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
-import type { IssueDoc } from "../issues/search";
-import { ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
+import { type IssueDoc, ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
 import { addCommits, type EngineCommit, META_SCHEMA, type RepoRow, type Search as MetaSearch, searchCommits, searchRepos, upsertRepo } from "./meta";
 
 /** One index segment, as the engine reports it. `key` is the full R2 key, `search/<repo>/<name>.seg`. */
@@ -151,6 +150,16 @@ export class Search extends DurableObject {
 
   upsertRepo(row: RepoRow): void {
     upsertRepo(this.sql, row);
+  }
+
+  /**
+   * The search consumer's one call here per index run while search moves into the Repo DO: the
+   * repository's row for repository search, and its old code manifest (to adopt as the base of
+   * its first index in the Repo DO). Goes with the class (projects/platform/notebooks/search.md).
+   */
+  upsertRepoAndManifest(row: RepoRow): Manifest | null {
+    upsertRepo(this.sql, row);
+    return this.manifest(row.repo);
   }
 
   /**

@@ -7,7 +7,6 @@ import type { Repo } from "../src/repo";
 import type { Account } from "../src/accounts/account";
 import { OUTBOX_KEEP_MS, PRUNE_PAGE, pruneOutbox, prunedThrough } from "../src/events/emit";
 import { CI_EVENTS_KEEP_MS, pruneCiEvents } from "../src/ci/events";
-import { searchDocs } from "../src/issues/search";
 
 const DAY = 86_400_000;
 
@@ -80,20 +79,6 @@ describe("outbox prune", () => {
     });
     expect(await runDurableObjectAlarm(stub)).toBe(true);
     expect(await runInDurableObject(stub, (_: Account, state) => rows(state.storage.sql).length)).toBe(1);
-  });
-
-  it("sends a search cursor behind the prune back for a full pass", async () => {
-    await runInDurableObject(repoStub(env, "ret/search"), (_: Repo, state) => {
-      const sql = state.storage.sql;
-      const now = Date.now();
-      put(sql, 5, now - OUTBOX_KEEP_MS - DAY, 1);
-      put(sql, 1, now, 1);
-      pruneOutbox(sql, now);
-      const through = prunedThrough(sql);
-      expect(through).toBeGreaterThan(0);
-      expect(searchDocs(sql, through - 1, null)).toMatchObject({ next: 0, restart: true, more: true });
-      expect(searchDocs(sql, through, null)).toMatchObject({ next: null, restart: false });
-    });
   });
 });
 

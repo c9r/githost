@@ -30,8 +30,12 @@ export interface Env {
   HOOK_BACKOFF?: string;
   /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
   WEBHOOK_PRIVATE_TARGETS?: string;
-  /** Bearer token for /acceptance/* (administrator). */
+  /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/CI.md. */
+  CI_MAX_INFLIGHT_DISPATCHES?: string;
+  /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */
   ACCEPTANCE_TOKEN?: string;
+  /** `pnpm selfhost`'s token for /-/setup/* only, new on every run (src/setup/migrate.ts). */
+  SETUP_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
   INTERNAL_SECRET?: string;
   /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */
