@@ -28,6 +28,8 @@ type Mutation {
   mergePullRequest(input: MergePullRequestInput!): MergePullRequestPayload
   enablePullRequestAutoMerge(input: EnablePullRequestAutoMergeInput!): EnablePullRequestAutoMergePayload
   disablePullRequestAutoMerge(input: DisablePullRequestAutoMergeInput!): DisablePullRequestAutoMergePayload
+  enqueuePullRequest(input: EnqueuePullRequestInput!): EnqueuePullRequestPayload
+  dequeuePullRequest(input: DequeuePullRequestInput!): DequeuePullRequestPayload
 }
 
 interface Node { id: ID! }
@@ -100,6 +102,7 @@ type Ref implements Node {
 }
 
 type Repository implements Node {
+  mergeQueue(branch: String): MergeQueue
   id: ID!
   databaseId: Int
   name: String!
@@ -385,6 +388,8 @@ type PullRequest implements Node {
   mergeStateStatus: MergeStateStatus!
   isInMergeQueue: Boolean!
   isMergeQueueEnabled: Boolean!
+  mergeQueue: MergeQueue
+  mergeQueueEntry: MergeQueueEntry
   additions: Int!
   deletions: Int!
   changedFiles: Int!
@@ -486,6 +491,46 @@ input EnablePullRequestAutoMergeInput {
 type EnablePullRequestAutoMergePayload { clientMutationId: String, pullRequest: PullRequest }
 input DisablePullRequestAutoMergeInput { pullRequestId: ID!, clientMutationId: String }
 type DisablePullRequestAutoMergePayload { clientMutationId: String, pullRequest: PullRequest }
+input EnqueuePullRequestInput { pullRequestId: ID!, expectedHeadOid: GitObjectID, jump: Boolean, clientMutationId: String }
+type EnqueuePullRequestPayload { clientMutationId: String, mergeQueueEntry: MergeQueueEntry }
+input DequeuePullRequestInput { id: ID!, clientMutationId: String }
+type DequeuePullRequestPayload { clientMutationId: String, mergeQueueEntry: MergeQueueEntry }
+
+enum MergeQueueEntryState { AWAITING_CHECKS LOCKED MERGEABLE QUEUED UNMERGEABLE }
+enum MergeQueueMergingStrategy { ALLGREEN HEADGREEN }
+type MergeQueueConfiguration {
+  checkResponseTimeout: Int
+  maximumEntriesToBuild: Int
+  maximumEntriesToMerge: Int
+  mergeMethod: PullRequestMergeMethod
+  mergingStrategy: MergeQueueMergingStrategy
+  minimumEntriesToMerge: Int
+  minimumEntriesToMergeWaitTime: Int
+}
+type MergeQueue implements Node {
+  id: ID!
+  configuration: MergeQueueConfiguration
+  entries(first: Int, after: String, last: Int, before: String): MergeQueueEntryConnection!
+  nextEntryEstimatedTimeToMerge: Int
+  repository: Repository
+  resourcePath: URI!
+  url: URI!
+}
+type MergeQueueEntry implements Node {
+  id: ID!
+  baseCommit: Commit
+  enqueuedAt: DateTime!
+  enqueuer: Actor!
+  estimatedTimeToMerge: Int
+  headCommit: Commit
+  jump: Boolean!
+  mergeQueue: MergeQueue
+  position: Int!
+  pullRequest: PullRequest
+  solo: Boolean!
+  state: MergeQueueEntryState!
+}
+type MergeQueueEntryConnection { nodes: [MergeQueueEntry], totalCount: Int!, pageInfo: PageInfo! }
 `;
 
 export const schema = buildSchema(SDL);

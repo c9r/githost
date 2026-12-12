@@ -23,13 +23,16 @@ export async function collab(t) {
     (await ok("GET", `/api/v3/repos/acceptance/${R}/events?per_page=100`, { auth: bearer(who) })).filter((e) => e.type === "PullRequestEvent").map((e) => e.payload);
 
   let n1;
-  await check("collab: a refs/for push is a pull request; refs/pull/<n>/head is advertised", async () => {
+  await check("collab: a refs/for push is a pull request; refs/pull/<n>/head is advertised, refs/reviews/<n> isn't", async () => {
     await git(work, "push", "-q", "-o", "title=Seed", remote(R, alice), "HEAD:refs/for/main");
     const [rv] = await ok("GET", api("/reviews"), { auth: bearer(rita) });
     n1 = rv.id;
     eq(rv.waitingOn, { kind: "reviewers", logins: [] }, "waitingOn");
     const ls = await git(work, "ls-remote", remote(R, rita));
-    expect(ls.includes(`${c1}\trefs/pull/${n1}/head`) && ls.includes(`${c1}\trefs/reviews/${n1}`), `ls-remote: ${ls}`);
+    expect(ls.includes(`${c1}\trefs/pull/${n1}/head`) && !ls.includes("refs/reviews/"), `ls-remote: ${ls}`);
+    // What `gh pr checkout` and people do: fetch the head by its client name.
+    await git(work, "fetch", "-q", remote(R, rita), `pull/${n1}/head`);
+    eq(await git(work, "rev-parse", "FETCH_HEAD"), c1, "git fetch origin pull/<n>/head");
     const p1 = await ok("GET", api(`/pulls/${n1}`), { auth: bearer(rita) });
     eq([p1.head.ref, p1.head.sha], [`pull/${n1}/head`, c1], "refs/for head.ref is fetchable");
     await ok("POST", api(`/reviews/${n1}/verdicts`), { auth: bearer(walt), body: { verdict: "reject", body: "no" } });
@@ -178,7 +181,8 @@ export async function collab(t) {
     const list = await ok("GET", api("/pulls?state=open"), { auth: bearer(rita) });
     eq(list.map((p) => p.number), [pr.number], "list open");
     eq((await ok("GET", api("/pulls?state=all&head=feature"), { auth: bearer(rita) })).length, 1, "head filter");
-    // The legacy view sees it too, as a review.
+    eq(got.source, `refs/pull/${pr.number}/head`, "source: the ref git fetches");
+    // The legacy view (deprecated in 0.1.0) sees it too, as a review.
     eq((await ok("GET", api(`/reviews/${pr.number}`), { auth: bearer(rita) })).source, `refs/reviews/${pr.number}`, "as review");
     const files = await ok("GET", api(`/pulls/${pr.number}/files`), { auth: bearer(rita) });
     expect(files.some((f) => f.filename === "b.txt" && f.status && f.additions === 1), `files ${JSON.stringify(files)}`);

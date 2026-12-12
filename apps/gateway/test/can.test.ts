@@ -76,7 +76,7 @@ describe("can", () => {
     const rita = bot("rita", "acme");
     expect(can(rita, scoped, "contents:read")).toEqual({ ok: true, role: "read" });
     expect(can(rita, scoped, "issues:write").ok).toBe(true); // readers open issues
-    expect(can(rita, scoped, "contents:write")).toMatchObject({ ok: false, status: 403, reason: "pushing to this repository needs the write role (you have read)", hint: "open a review or ask an admin for write access", readOnly: true });
+    expect(can(rita, scoped, "contents:write")).toMatchObject({ ok: false, status: 403, reason: "pushing to this repository needs the write role (you have read)", hint: "open a pull request or ask an admin for write access", readOnly: true });
     expect(can(rita, scoped, "issues:triage")).toMatchObject({ ok: false, status: 403 });
     const m = orgRepo({ collaborators: { mia: { role: "maintain", refs: null } } });
     expect(can(user("mia"), m, "settings:write").ok).toBe(true);
@@ -121,7 +121,7 @@ describe("can", () => {
     const root = user("root", { siteAdmin: true });
     const d = can(root, orgRepo(), "contents:write", "refs/heads/main");
     expect(d).toMatchObject({ ok: false, status: 403 });
-    expect(d.ok === false && d.reason).toMatch(/^protected: merge a review instead/);
+    expect(d.ok === false && d.reason).toMatch(/^protected: merge a pull request instead/);
     expect(can(root, orgRepo(), "contents:write", "refs/heads/dev").ok).toBe(true);
     expect(can(root, orgRepo(), "pulls:merge", "refs/heads/main").ok).toBe(true);
   });
@@ -165,7 +165,7 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
 
   it("a protected pattern without a summary keeps the migrated rule", () => {
     const r = orgRepo({ protected: ["refs/heads/main"], collaborators: { walt: { role: "write", refs: null } } });
-    expect(w(writer, r)).toMatchObject({ ok: false, reason: expect.stringMatching(/^protected: merge a review instead/) });
+    expect(w(writer, r)).toMatchObject({ ok: false, reason: expect.stringMatching(/^protected: merge a pull request instead/) });
     expect(w(writer, r, "refs/heads/main", { delete: true })).toMatchObject({ ok: false, reason: "protected: deleting it is not allowed" });
   });
   it("pr: false lets writers push directly; pr: true refuses them", () => {

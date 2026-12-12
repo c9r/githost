@@ -65,6 +65,7 @@ The restored repository has everything the export had, with these differences:
 - **Webhooks are switched off**, so a trial restore never calls production endpoints. Switch them on in the repository's settings.
 - **CI secrets** must be entered again.
 - **Fork links aren't kept.** A restored fork is a repository of its own, with all its git data.
+- **Merge queues are kept, and their groups are rebuilt.** The queue's entries and order come with the export. A restore runs none of the queue's in-flight steps, though, so every group (its `gh-readonly-queue/…` ref) is destroyed (`invalidated`) and built again on the restored branch, and CI runs its checks again.
 - Search and the cross-repository lists catch up on their own, from the restored repository's state: issue and comment text is searchable at once, code and commits once the search queue has walked the restored git data.
 
 ## Back up every repository

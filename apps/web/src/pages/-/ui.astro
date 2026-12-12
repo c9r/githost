@@ -70,7 +70,7 @@ const detail: RepoDetail = { name: repo, url: "http://example.invalid/atlas.git"
 const log: LogEntry[] = [
   { seq: 4, agent: "rhea", kind: "human", ref: "refs/heads/main", old: oid("1a2b"), new: oid("3c4d"), at: now - 2 * H, reason: "merge" },
   { seq: 3, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", ref: "refs/heads/agents/migration/billing-regions", old: ZERO, new: oid("5e6f"), at: now - 7 * H, reason: "push" },
-  { seq: 2, agent: "builder-7", kind: "agent", ref: "refs/reviews/4", old: ZERO, new: oid("7a8b"), at: now - 30 * H, reason: "review" },
+  { seq: 2, agent: "builder-7", kind: "agent", ref: "refs/pull/4/head", old: ZERO, new: oid("7a8b"), at: now - 30 * H, reason: "pull_request", pull_request: 4 },
   { seq: 1, agent: "planner", kind: "agent", ref: "refs/heads/agents/planner/old-idea", old: oid("9c0d"), new: ZERO, at: now - 90 * H, reason: "push" },
 ];
 const commits: Commit[] = [
@@ -348,7 +348,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
             <tr><th scope="row"><Who name="rhea" kind="human" /></th><td><Label size="sm">admin</Label></td><td class="num">17</td></tr>
           </tbody>
         </DataTable>
-        <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, review and merge" />
+        <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, pull request and merge" />
         <CommitTable repo={repo} commits={commits} caption="CommitTable: same pusher and author, a claimed author, and a commit within a push" />
       </Specimen>
       <Specimen title="Facts and inline values" note="dl.facts; Time (absolute in its title), Oid, Ref (middle-shortened), the kind, a diff stat">

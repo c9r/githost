@@ -26,6 +26,7 @@ import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
 import { protection } from "./protection.mjs";
+import { mergeQueue } from "./queue.mjs";
 import { auditCheck, budgetChecks, installRecorder } from "./budget.mjs";
 import { unthrottle } from "./unthrottle.mjs";
 
@@ -258,14 +259,34 @@ async function main() {
       expect(l.status === 404, `GET /api/dev/r2: ${l.status} ${l.text}`);
     });
   let rid;
-  await check("push to refs/for/main opens a review, no refs/for ref", async () => {
-    await git(work, "push", "-q", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main");
+  await check("push to refs/for/main opens a pull request, says so, and creates no ref clients see", async () => {
+    const pushed = await sh("git", ["push", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main"], work);
+    eq(pushed.code, 0, `push: ${pushed.stderr}`);
     const reviews = await ok("GET", `/api/repos/${R}/reviews`, { auth: bearer(rita) });
     eq(reviews.length, 1, "reviews");
     rid = reviews[0].id;
     eq([reviews[0].title, reviews[0].state, reviews[0].head, reviews[0].author], ["Add a", "open", c1, alice.name], "review");
     const refs = await ok("GET", `/api/repos/${R}/refs`, { auth: basic(alice) });
-    eq(refs.map((r) => r.name), [`refs/reviews/${rid}`], "refs");
+    eq(refs.map((r) => r.name), [], "refs");
+    expect(new RegExp(`remote: Opened pull request #${rid} \\(refs/for/main\\): \\S+/pull/${rid}\\s`).test(pushed.stderr), `push output: ${pushed.stderr}`);
+    const ls = await git(work, "ls-remote", remote(R, alice));
+    expect(ls.includes(`refs/pull/${rid}/head`) && !ls.includes("refs/reviews/"), `ls-remote: ${ls}`);
+    // The ref log as the API shows it: the pull request's head under its client name.
+    const [l] = await ok("GET", `/api/repos/${R}/log?limit=1`, { auth: bearer(rita) });
+    eq([l.ref, l.reason, l.pull_request], [`refs/pull/${rid}/head`, "pull_request", rid], "log row");
+    const again = await sh("git", ["push", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main"], work);
+    expect(again.code === 0 && new RegExp(`remote: Updated pull request #${rid} `).test(again.stderr), `re-push: ${again.stderr}`);
+  });
+  await check("/api/pulls names the pull request index; /api/reviews and /api/repos/:repo/reviews are deprecated aliases", async () => {
+    const page = await until(() => ok("GET", `/api/pulls?state=open&repo=${R}`, { auth: bearer(rita) }), (p) => p.pulls?.length === 1);
+    eq([page.pulls[0].id, page.pulls[0].source, "reviews" in page], [rid, `refs/pull/${rid}/head`, false], "pulls page");
+    expect(!(await call("GET", `/api/pulls?repo=${R}`, { auth: bearer(rita) })).headers.has("deprecation"), "/api/pulls is not deprecated");
+    for (const path of [`/api/reviews?state=open&repo=${R}`, `/api/repos/${R}/reviews`, `/api/repos/${R}/reviews/${rid}`, `/api/repos/${R}/reviews/999999`]) {
+      const r = await call("GET", path, { auth: bearer(rita) });
+      expect(/^@\d+$/.test(r.headers.get("deprecation") ?? "") && /rel="deprecation"/.test(r.headers.get("link") ?? ""), `${path}: ${r.status} ${r.headers.get("deprecation")}`);
+    }
+    const old = await ok("GET", `/api/reviews?state=open&repo=${R}`, { auth: bearer(rita) });
+    eq([old.reviews[0].id, old.reviews[0].source], [rid, `refs/reviews/${rid}`], "alias unchanged");
   });
   await check("a push carries at most 20 refs/for refs: 20 open 20 reviews in a fixed number of subrequests; 21 are refused whole", async () => {
     const F = `${R}-rf`;
@@ -408,17 +429,24 @@ async function main() {
     eq([open.length, open[0].revision], [1, 2], "updated review");
   });
   await check("events: cursor pagination and long-poll", async () => {
-    const want = ["ref.updated", "review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"];
+    const want = ["ref.updated", "pull_request", "pull_request_review", "pull_request_review_comment"];
     const all = await until(() => ok("GET", `/api/repos/${R}/events?limit=1000`, { auth: bearer(rita) }), (a) => want.every((t) => a.events.some((e) => e.type === t)));
     const types = new Set(all.events.map((e) => e.type));
-    for (const t of ["ref.updated", "review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"]) expect(types.has(t), `missing ${t}`);
+    for (const t of want) expect(types.has(t), `missing ${t}`);
+    // One act, one event: the deprecated review.* alias only when named, and no ref.updated for a
+    // pull request's internal head ref.
+    expect(![...types].some((t) => t.startsWith("review.")), `review.* unasked: ${[...types]}`);
+    expect(!all.events.some((e) => e.type === "ref.updated" && /^refs\/reviews\//.test(e.ref)), "ref.updated on refs/reviews");
+    const alias = ["review.opened", "review.updated", "review.commented", "review.verdict", "review.merged"];
+    const named = await ok("GET", `/api/repos/${R}/events?limit=1000&types=${alias.join(",")}`, { auth: bearer(rita) });
+    for (const t of alias) expect(named.events.some((e) => e.type === t), `alias ${t} missing`);
     const page = await ok("GET", `/api/repos/${R}/events?limit=2`, { auth: bearer(rita) });
     const next = await ok("GET", `/api/repos/${R}/events?limit=2&after=${page.cursor}`, { auth: bearer(rita) });
     eq(next.events[0].id, all.events[2].id, "page 2");
     const t0 = Date.now();
     const waiting = ok("GET", `/api/events?after=${all.cursor}&wait=10`, { auth: bearer(rita) });
     await new Promise((r) => setTimeout(r, 500));
-    await ok("POST", `/api/repos/${R}/reviews/${all.events.find((e) => e.review).review}/comments`, { auth: bearer(alice), body: { body: "ping" } });
+    await ok("POST", `/api/repos/${R}/issues/${all.events.find((e) => e.type === "pull_request").number}/comments`, { auth: bearer(alice), body: { body: "ping" } });
     const w = await waiting;
     expect(w.events.length >= 1 && w.events[0].body === "ping" && Date.now() - t0 < 9000, `long-poll ${JSON.stringify(w)}`);
     const act = await ok("GET", `/api/agents/${rita.name}/activity`, { auth: bearer(alice) });
@@ -762,6 +790,11 @@ async function main() {
     await protection(t, collabRepo).catch((e) => {
       failures++;
       console.log(`FAIL protection setup: ${e.message}`);
+    });
+    // The merge queue end to end, on a repository of its own (tests/api/queue.mjs).
+    await mergeQueue(t).catch((e) => {
+      failures++;
+      console.log(`FAIL merge queue setup: ${e.message}`);
     });
     await collabAudit(t);
   } // part "collab"

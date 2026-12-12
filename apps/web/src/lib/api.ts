@@ -71,7 +71,9 @@ export interface LogEntry {
   old: string;
   new: string;
   at: number;
-  reason: "push" | "merge" | "review";
+  /** `pull_request`: a pull request's head moved (`ref` is refs/pull/<n>/head, `pull_request` its number). */
+  reason: "push" | "merge" | "pull_request" | "review" | "release" | "fork" | "suggestion" | "bypass";
+  pull_request?: number;
   /** Whom the agent acted for (provenance), or null. */
   on_behalf_of?: { login: string; id: number | null } | null;
 }
@@ -276,7 +278,7 @@ export interface ReviewDetail extends Review {
   comments: Comment[];
   verdicts: Verdict[];
 }
-/** A review in the cross-repository index (`GET /api/reviews`). */
+/** A pull request in the cross-repository index (`GET /api/pulls`). */
 export interface IndexedReview extends Review {
   repo: string;
   role?: Role;
@@ -296,7 +298,7 @@ export interface NotificationThread {
   /** Who caused the latest update (githost's addition; null on threads from before it). */
   actor?: { login: string; type: string } | null;
 }
-export interface ReviewPage { reviews: IndexedReview[]; cursor: string | null }
+export interface ReviewPage { pulls: IndexedReview[]; cursor: string | null }
 export interface Principal {
   name: string;
   kind: Kind;
@@ -307,18 +309,29 @@ export interface Principal {
 }
 
 interface EventBase { id: string | number; cursor: string; at: number; repo: string; agent: string; kind: Kind }
+/** What the feed's pull request rows carry (collab's record(): GitHub's family, flattened). */
+interface ConversationBase { action: string; number: number; title: string; pull: boolean }
 export type GitEvent = EventBase &
   (
     | { type: "ref.updated"; ref: string; old: string; new: string; reason: LogEntry["reason"] }
-    | { type: "review.opened"; review: Review["id"]; title: string; target: string; head: string }
-    | { type: "review.updated"; review: Review["id"]; head: string; revision: number }
-    | { type: "review.commented"; review: Review["id"]; comment: Comment["id"]; body: string; path: string | null; line: number | null }
-    | { type: "review.verdict"; review: Review["id"]; verdict: Verdict["verdict"]; body: string | null }
-    | { type: "review.merged"; review: Review["id"]; mergedOid: string; method: "fast-forward" | "merge"; target: string }
+    | (ConversationBase & {
+        type: "pull_request";
+        revision?: number;
+        merged?: boolean;
+        merge_commit_sha?: string;
+        merge_method?: string;
+        pull_request?: { base?: { ref: string } } | null;
+      })
+    | (ConversationBase & { type: "pull_request_review"; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; body: string | null })
+    | (ConversationBase & { type: "pull_request_review_comment"; path: string | null; line: number | null; body: string | null })
+    | (ConversationBase & { type: "issue_comment"; body: string | null })
   );
 export interface EventPage { events: GitEvent[]; cursor: string }
-/** The feed also carries issue and pull request events (issues, pull_request, …); the UI asks for the types it renders. */
-export const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
+/**
+ * The types Activity asks for: ref updates and the pull request family (the old `review.*`
+ * names are a deprecated alias the feed serves only on request).
+ */
+export const SHOWN_TYPES = "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
 
 /** `GET /api/v3/search/code` with text matches: GitHub's /search/code shape (docs/API.md). */
 export interface CodeSearch {
@@ -673,9 +686,9 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
 
     reviews: (r: string, q: { state?: string; limit?: number; before?: string } = {}) =>
       call<Review[]>("GET", `${repo(r)}/reviews`, q),
-    /** Reviews across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
+    /** Pull requests across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
     reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
-      call<ReviewPage>("GET", "/reviews", q),
+      call<ReviewPage>("GET", "/pulls", q),
     compare: (r: string, q: { base: string; head: string; page?: number; hl?: 1 }) => call<Compare>("GET", `${repo(r)}/compare`, q),
     /** History of a file or directory; `next` is the cursor for the following page. */
     history: async (r: string, q: { ref?: string; path: string; limit?: number; cursor?: string }): Promise<HistoryPage> => {

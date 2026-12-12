@@ -12,7 +12,7 @@ import { unresolvedThreads } from "./threads";
 import { codeOwnerReview } from "./owners";
 
 export type Blocker = {
-  /** The setting that blocks: draft, conflict, lock_branch, required_pull_request_reviews, require_code_owner_reviews, required_conversation_resolution, required_status_checks, strict, require_merger_approval. */
+  /** The setting that blocks: draft, conflict, lock_branch, required_pull_request_reviews, require_code_owner_reviews, required_conversation_resolution, required_status_checks, strict, require_merger_approval, merge_queue. */
   rule: string;
   /** Short: what the viewer's `reasons` show. */
   reason: string;
@@ -218,6 +218,12 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
         ? { rule: "require_merger_approval", reason: "author", hint: "on a protected branch an approver merges, never the author", scope: "you" }
         : { rule: "require_merger_approval", reason: "approval required", hint: "approve the current head yourself, then merge", scope: "you" },
     );
+
+  // A merge queue on the base: it merges, not this caller (pulls/queue.ts). Scope `you`, so
+  // mergeable_state stays what the rest says (gh reads CLEAN and enqueues); admins skip it
+  // unless admins are enforced, as GitHub's --admin does.
+  if (rule?.mergeQueue)
+    add({ rule: "merge_queue", reason: "merge queue required", hint: `${branch(r.target)} merges through its merge queue: add the pull request to it (gh pr merge --auto, or PUT /pulls/${n}/queue)`, scope: "you" });
 
   // Bypass: listed actors skip the review requirements; admins skip everything unless enforced.
   const adminSkips = who.admin && rule !== null && !rule.enforceAdmins;

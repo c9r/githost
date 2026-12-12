@@ -259,8 +259,11 @@ describe("queues", () => {
     expect(f.json.events[0].body).toBe(`${big.slice(0, 279)}…`);
     const v3 = await call("GET", "/api/v3/repos/acceptance/trunc/events?per_page=100");
     expect(v3.status).toBe(200);
-    const whole = (v3.json as { payload: { body?: string } }[]).find((x) => x.payload.body?.startsWith("yyy"));
-    expect(whole?.payload.body?.length).toBe(130_000);
+    // The review.* alias is left out (CHANGELOG 0.1.0); its issue_comment twin carries the body.
+    const list = v3.json as { type: string; payload: { body?: string; comment?: { body?: string } } }[];
+    expect(list.filter((x) => x.type.startsWith("Review")).map((x) => x.type)).toEqual([]);
+    const whole = list.find((x) => (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"));
+    expect((whole?.payload.comment?.body ?? whole?.payload.body)?.length).toBe(130_000);
     // Twelve truncated events in one batch: 8 fetched back, 4 retried later.
     const ms = Array.from({ length: 12 }, (_, i) =>
       fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "review.commented", action: null, repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
