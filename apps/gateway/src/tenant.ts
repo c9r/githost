@@ -65,7 +65,7 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
  */
 export const FEED_SLOT = 2 ** 40;
 export const feedBase = (t: number) => (1 + (t % 4095)) * FEED_SLOT;
-/** The deprecated `review.*` feed types: a Tenant neither stores nor serves them. */
+/** The old `review.*` event types (removed, CHANGELOG v0.3.0): older Repo DO rows may still carry them, and a Tenant never stores them, so the feed never serves them. */
 const isReviewAlias = (type: string) => type.startsWith("review.");
 
 // feedBase(t) - 1 is the head of an empty feed, so a cursor from before the first event.
@@ -617,7 +617,7 @@ export class Tenant extends DurableObject<Env> {
     return { where: `(${fed} OR ${local} > 0)${o.sql}`, role, args: [lc, ...rankArgs(lc), ...o.args], roleArgs };
   }
 
-  /** `GET /api/reviews`: one page of reviews and pull requests `p` reads. "recent" newest update first, "waiting" oldest first. */
+  /** `GET /api/pulls`: one page of the pull requests `p` reads. "recent" newest update first, "waiting" oldest first. */
   reviewPage(p: Reader, q: { states: string[] | null; repo: string | null; kind?: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
     const v = this.visible(p, q.repo);
     const where = [v.where];
@@ -1200,7 +1200,7 @@ export class Tenant extends DurableObject<Env> {
       }
     }
     const row = feedRow(ev);
-    // The deprecated review.* aliases aren't kept: each act's pull_request twin is (docs/API.md, Events).
+    // Old review.* rows aren't kept: each act's pull_request twin is (docs/API.md, Events).
     if (!row || isReviewAlias(row.type)) return 0;
     const data = JSON.stringify(slimData(row.data));
     const n = this.sql.exec(
