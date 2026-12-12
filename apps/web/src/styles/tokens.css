@@ -108,6 +108,9 @@
 
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
   --mark-agent: light-dark(#5a5048, #6a5f55);
+  /* The Lean's two stones (the front page's hero and sign-off): ink, and clay, the only clay. */
+  --mark-a: light-dark(#1d1a17, #ece8e1);
+  --mark-b: light-dark(#c2492f, #d0573c);
   --mark-human: light-dark(#4a5180, #aeb3dc); /* Brand trial (stones): no clay outside the mark; unused since the stone avatars. */
   /* Stone avatars: F3's six tones (program project/brand 6627df6; the owner: "I like the chalky tones"),
      slate, indigo, umber, graphite, steel, taupe, light / dark: dark stones with a paper initial on paper,

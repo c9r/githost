@@ -19,6 +19,9 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "../../styles/global.css";
 import type { PublicPlan, SignInInfo } from "../../lib/api";
 import { FIELD_NARROW, FIELD_SIGNOFF, FIELD_WIDE, LEAN } from "../../lib/front-stones";
+// The shared lockup (as AppHeader inlines its small one), so the brand has one source; each theme its own drawing.
+import lockupPaper from "../../assets/brand/lockup.svg?raw";
+import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
 // The hero, verbatim from routes.md round 3. The owner is choosing between R3-1 (recommended) and
 // R3-3; switching is this one line. Nothing else on the page changes with it.
@@ -94,10 +97,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     <a class="skip" href="#main">Skip to content</a>
     <header class="front-nav">
       <a class="front-brand" href="/" aria-label={own ? `${name}, on githost` : "githost"}>
-        <picture>
-          <source srcset="/brand/lockup-ink.svg" media="(prefers-color-scheme: dark)" />
-          <img src="/brand/lockup-paper.svg" alt="" width="92" height="28" />
-        </picture>
+        <span class="front-lockup on-light" set:html={lockupPaper} /><span class="front-lockup on-dark" set:html={lockupInk} />
         {own && <span class="front-instance">{name}</span>}
       </a>
       <nav aria-label="Site">
@@ -199,11 +199,6 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
 <style>
   /* The brand's color roles (identity/symbol/final/README.md, "Color roles"), day and night. */
   .front {
-    --b-ground: light-dark(#f4f1ea, #151311);
-    --b-ink: light-dark(#1d1a17, #ece8e1);
-    --b-secondary: light-dark(#4a443d, #c9c2b8);
-    --b-mark-a: light-dark(#1d1a17, #ece8e1);
-    --b-mark-b: light-dark(#c2492f, #d0573c);
     --b-line: light-dark(rgb(29 26 23 / 0.22), rgb(236 232 225 / 0.22));
     /* The stone field's tones (hero.mjs): black, pale, mid and dark sand by day; warm greys by night. */
     --st-k: light-dark(#1d1a17, #2a2622);
@@ -215,8 +210,8 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    background: var(--b-ground);
-    color: var(--b-ink);
+    background: var(--bg-page);
+    color: var(--fg-default);
   }
 
   .front-nav {
@@ -230,13 +225,19 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     display: inline-flex;
     align-items: center;
     gap: var(--space-3);
-    color: var(--b-ink);
+    color: var(--fg-default);
     text-decoration: none;
   }
-  .front-brand img {
+  /* The inlined lockup (set:html, so its svg isn't scoped): 28px tall, each theme its own. */
+  .front-lockup :global(svg) {
     display: block;
     height: 1.75rem;
     width: auto;
+  }
+  .front-lockup.on-dark { display: none; }
+  @media (prefers-color-scheme: dark) {
+    .front-lockup.on-light { display: none; }
+    .front-lockup.on-dark { display: block; }
   }
   .front-instance {
     padding-left: var(--space-3);
@@ -255,7 +256,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     display: inline-flex;
     align-items: center;
     min-height: 1.5rem;
-    color: var(--b-ink);
+    color: var(--fg-default);
     font-size: 0.9375rem;
     font-weight: var(--fw-medium);
     text-decoration: none;
@@ -298,7 +299,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     max-width: 34rem;
     font-size: 1.25rem;
     line-height: 1.55;
-    color: var(--b-secondary);
+    color: var(--fg-muted);
   }
   .hero-cta {
     display: flex;
@@ -313,18 +314,18 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     align-items: center;
     min-height: 3rem;
     padding: 0 1.5rem;
-    background: var(--b-ink);
-    color: var(--b-ground);
+    background: var(--bg-primary);
+    color: var(--fg-on-primary);
     font-size: 1rem;
     font-weight: 600;
     text-decoration: none;
     border-radius: 0;
   }
   .btn-brand:hover {
-    background: color-mix(in oklab, var(--b-ink) 86%, var(--b-ground));
+    background: var(--bg-primary-hover);
   }
   .link-brand {
-    color: var(--b-ink);
+    color: var(--fg-default);
     font-weight: 600;
     text-decoration: underline;
     text-decoration-thickness: 2px;
@@ -333,7 +334,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
   .hero-note {
     margin: var(--space-3) 0 0;
     font-size: var(--text-sm);
-    color: var(--b-secondary);
+    color: var(--fg-muted);
   }
 
   .ground {
@@ -354,9 +355,9 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
   .st-d { fill: var(--st-d); }
   .st-acc,
   .lean-b,
-  .still-b { fill: var(--b-mark-b); }
+  .still-b { fill: var(--mark-b); }
   .lean-a,
-  .still-a { fill: var(--b-mark-a); }
+  .still-a { fill: var(--mark-a); }
 
   /* Settle (brand README, "Motion"): the clay stone arrives upright and slightly high, leans in,
      overshoots by 3 degrees and comes to rest against the ink stone. 600 ms, ease-out, no bounce.
@@ -413,13 +414,13 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     border-bottom: 1px solid var(--b-line);
     font-size: 1.0625rem;
     line-height: 1.6;
-    color: var(--b-secondary);
+    color: var(--fg-muted);
   }
   .front code {
     font-family: var(--font-mono);
     font-variant-ligatures: none;
     font-size: 0.92em;
-    color: var(--b-ink);
+    color: var(--fg-default);
   }
   .access {
     display: grid;
@@ -508,7 +509,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     margin: 0;
     font-size: var(--text-sm);
     line-height: 1.5;
-    color: var(--b-secondary);
+    color: var(--fg-muted);
   }
   /* The limits, and Self-hosted's sentence in their place, under the same rule. */
   .plan-ruled {
@@ -526,7 +527,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     border-top: 1px solid var(--b-line);
   }
   .plan-ruled dt {
-    color: var(--b-secondary);
+    color: var(--fg-muted);
   }
   .plan-ruled dd {
     margin: 0;
@@ -547,7 +548,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
   .plan-note {
     margin: var(--space-4) 0 0;
     font-size: var(--text-sm);
-    color: var(--b-secondary);
+    color: var(--fg-muted);
   }
   @media (max-width: 63.24rem) {
     .access {
@@ -580,7 +581,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
   .front-foot {
     padding: var(--space-5) var(--b-pad) var(--space-6);
     font-size: var(--text-sm);
-    color: var(--b-secondary);
+    color: var(--fg-muted);
   }
   .front-foot p {
     margin: 0;
