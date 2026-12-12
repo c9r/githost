@@ -545,8 +545,8 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** A page of recent events, newest first, payloads whole (GET /repos/:o/:r/events; events/emit.ts recentEvents). */
-  recentEvents(offset: number, limit: number): ReturnType<typeof recentEvents> {
-    return recentEvents(this.sql, offset, limit, Date.now());
+  recentEvents(offset: number, limit: number, skip: string[] = []): ReturnType<typeof recentEvents> {
+    return recentEvents(this.sql, offset, limit, Date.now(), skip);
   }
 
   /** One event, payload untruncated: consumers re-fetch payloads the queue message left out. */
