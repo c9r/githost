@@ -60,7 +60,32 @@ export interface QueueEntry {
   /** The merge group head's required checks (null before it's built). */
   checks?: { state: "success" | "failure" | "pending"; contexts: GroupCheck[] } | null;
 }
-export interface GroupCheck { name: string; state: "success" | "failure" | "pending" | "missing"; check_run_id: number | null; workflow: boolean; url: string | null }
+export interface GroupCheck {
+  name: string;
+  /** reported: the rule wants githost's runner and only a report of it exists, which doesn't count. */
+  state: "success" | "failure" | "pending" | "missing" | "reported";
+  check_run_id: number | null;
+  workflow: boolean;
+  url: string | null;
+  /** The source the rule wants: 15368, githost's runner, or null, any (absent from an older gateway). */
+  app_id?: number | null;
+  reported_by?: string | null;
+}
+
+/** GitHub Actions' app id: a required check that asks for it counts only githost's own run of the job. */
+export const RUNNER_APP_ID = 15368;
+
+/** Where a required check's answer came from (the gateway's ci/store.ts CheckSource). */
+export interface CheckSource { type: "check_run" | "status"; id: number; app_id: number | null; login: string; run_id: number | null; url: string | null }
+/** One of the base's required checks at the head (…/pulls/:n/page and /view's required_checks). */
+export interface RequiredCheck {
+  context: string;
+  /** 15368: githost must run it; null: anyone with write may report it. */
+  app_id: number | null;
+  state: "success" | "pending" | "failure" | "missing" | "reported";
+  satisfied_by: CheckSource | null;
+  reported_by: CheckSource | null;
+}
 export interface MergeQueue {
   branch: string;
   url: string;
@@ -333,7 +358,9 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       const b = await call<Record<string, Part>>("GET", `${repo(r)}/pulls/${n(p)}/page`);
       // Ours (V3): other work changing this pull request's files; absent from an older gateway.
       const overlaps = b.overlaps?.status === 200 ? (b.overlaps.body as PullOverlap[]) : [];
-      return { pull: one<Pull>(b.pull), reviews: many<PullReview>(b.reviews), reviewComments: many<ReviewComment>(b.review_comments), overlaps };
+      // The base's required checks with their sources; absent without checks:read or from an older gateway.
+      const requiredChecks = b.required_checks?.status === 200 ? (b.required_checks.body as RequiredCheck[]) : [];
+      return { pull: one<Pull>(b.pull), reviews: many<PullReview>(b.reviews), reviewComments: many<ReviewComment>(b.review_comments), overlaps, requiredChecks };
     },
     updatePull: (r: string, p: number | string, b: { title?: string; body?: string; state?: "open" | "closed" }) =>
       call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),
