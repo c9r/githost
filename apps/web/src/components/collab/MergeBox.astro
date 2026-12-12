@@ -131,6 +131,23 @@ const hd = q ?? { tone, headline, sub };
       {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
     </div>
     <ul class="mb-checks">
+      {entry && (
+        <>
+        <li class="mb-subh"><span class="mb-subh-t">On its merge group</span>{group && <span class="ink-links"><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /></span>}</li>
+        <li class:list={[group ? (groupBad ? "bad" : entry.state === "AWAITING_CHECKS" || entry.state === "QUEUED" ? "wait" : "ok") : "wait"]} data-queue={entry.state}>
+          <span class="disc" aria-hidden="true"><Icon name={group ? (groupBad ? "x" : entry.state === "AWAITING_CHECKS" ? "clock" : "check") : "clock"} /></span>
+          <div class="mb-row">
+            <span class="mb-row-t">{group ? (groupBad ? "Required checks failing" : groupRuns.size > 0 && [...groupRuns.values()].every((x) => x.ok) ? "Required checks passed" : "Required checks running") : "Not built yet"}</span>
+            <span class="mb-row-d ink-links">
+              {group ? (
+                <>Built on <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
+              ) : <>Built with the pull requests ahead of it when its turn comes.</>}
+            </span>
+          </div>
+        </li>
+        </>
+      )}
+      {entry && <li class="mb-subh"><span class="mb-subh-t">On this head</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
       {(!queueBase || approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
         <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : reviewsOk ? "check" : "clock"} /></span>
         <div class="mb-row">
@@ -164,19 +181,6 @@ const hd = q ?? { tone, headline, sub };
       ) : clean ? (
         <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref">{pull.base.ref}</span>.</span></div></li>
       ) : null}
-      {entry && (
-        <li class:list={[group ? (groupBad ? "bad" : entry.state === "AWAITING_CHECKS" || entry.state === "QUEUED" ? "wait" : "ok") : "wait"]} data-queue={entry.state}>
-          <span class="disc" aria-hidden="true"><Icon name={group ? (groupBad ? "x" : entry.state === "AWAITING_CHECKS" ? "clock" : "check") : "clock"} /></span>
-          <div class="mb-row">
-            <span class="mb-row-t">Merge group</span>
-            <span class="mb-row-d ink-links">
-              {group ? (
-                <><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /> on <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
-              ) : <>Built with the pull requests ahead of it when its turn comes.</>}
-            </span>
-          </div>
-        </li>
-      )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
     {qa ? (
@@ -247,6 +251,11 @@ const hd = q ?? { tone, headline, sub };
   .mb-open > .mb-checks > li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-3); align-items: start; padding: var(--space-2) var(--card-pad); }
   .mb-open > .mb-checks > li.mb-checkrow { display: block; margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
   .mb-row { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  /* Which commit the rows below are about: the merge group (it decides landing), then this head. */
+  .mb-open > .mb-checks > li.mb-subh { display: flex; gap: var(--space-2); align-items: baseline; padding-bottom: 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .mb-open > .mb-checks > li.mb-subh + li { padding-top: var(--space-1); }
+  .mb-open > .mb-checks > li.mb-subh:not(:first-child) { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  .mb-subh-t { font-weight: var(--fw-medium); color: var(--fg-default); }
   .mb-row-t { font-weight: var(--fw-medium); color: var(--fg-default); font-size: var(--text-sm); }
   .mb-row-d { color: var(--fg-muted); font-size: var(--text-meta); overflow-wrap: anywhere; }
   .mb-head { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }

@@ -9,7 +9,8 @@
 import type { Pull } from "../../lib/collab";
 import { checksFailing, kindOf, ms, names, ownersOf } from "../../lib/collab";
 import Session from "../Session.astro";
-import { commitPath, plural, pullCommitsPath, pullFilesPath, pullPath } from "../../lib/format";
+import { commitPath, plural, pullCommitsPath, pullFilesPath, pullPath, queuePath } from "../../lib/format";
+import { ordinal } from "../../lib/collab-forms";
 import Button from "../Button.astro";
 import Flash from "../Flash.astro";
 import Oid from "../Oid.astro";
@@ -57,6 +58,9 @@ const mine = named || wanted;
 const others = (w && w.kind !== "nobody" ? w.logins : []).filter((l) => l !== me);
 const mineKind = !named || !w || w.kind === "nobody" ? null : w.kind === "author" && checksFailing(pull) ? "checks" : w.kind;
 const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
+// In its base's merge queue, where it stands is the news: it's already on its way, whatever the
+// reviews say (feedback still matters: the review form stays below the merge box).
+const queued = open ? (pull.merge_queue_entry ?? null) : null;
 ---
 <header class="pull-header stack">
   <div class="item-head-row">
@@ -70,7 +74,11 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
       )}
       {session && <Session url={session.url} />}
     </p>
-    {waitLine && w && w.kind !== "nobody" && (
+    {queued ? (
+      <NextBand tone="merger" mine={false} icon="git-merge">
+        <span>In the merge queue · {ordinal(queued.position)} in line for <a class="ink-meta" href={queuePath(repo, pull.base.ref)}>{pull.base.ref}</a></span>
+      </NextBand>
+    ) : waitLine && w && w.kind !== "nobody" && (
       <NextBand tone={w.kind} mine={mine} icon={w.kind === "author" ? (checksFailing(pull) ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
         {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>It's yours to merge.</strong> : mineKind === "reviewers" ? <><strong>Your view is wanted.</strong>{others.length > 0 && ` ${names(others)} ${others.length === 1 ? "is" : "are"} asked too.`}</> : mineKind === "checks" ? <><strong>It's yours:</strong> required checks are failing.</> : <><strong>It's yours:</strong> there are new review comments.</>}</span> : <span>{waitLine}.</span>}
         {mine && <a slot="action" class="btn btn-sm" href={w.kind === "merger" ? "#merge" : "#review"}>{w.kind === "merger" ? "Go to merge" : "Weigh in"}</a>}
@@ -86,6 +94,8 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
   ]} />
 </header>
 <style>
+  .ink-meta { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .ink-meta:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
   .pull-header :global(.underline-nav) { border-bottom: 1px solid var(--border-default); }
   /* The merge commit's id is a meta link: ink, regular, a hairline underline; clay on hover (as
      design-system's .ink-links, which this span also carries). */

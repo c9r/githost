@@ -172,6 +172,8 @@ export type Check = {
   mergeable: string;
   conflicts: string[] | null;
   size: { files: number; additions: number; deletions: number } | null;
+  /** The pull request's commits at that check (≤250, the log's limit): a merged one keeps showing it. */
+  commits?: number;
   /** Per merge method (pulls/routes.ts live()): {merge, squash, rebase}: {state, conflicts}. */
   methods?: Record<string, { state: string; conflicts: string[]; conflictCommit?: string | null }> | null;
   /** Code owners for (head, tip) (pulls/owners.ts), when the engine was asked. */
