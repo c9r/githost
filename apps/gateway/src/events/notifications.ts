@@ -1,5 +1,6 @@
 // `/api/v3/notifications`: GitHub's notifications API over the caller's Inbox DO (one call per
-// request), plus our `GET /notifications/count` → `{unread}` for the UI shell.
+// request), plus our `GET /notifications/count` → `{unread}` for the UI shell (account notices
+// included), and `GET /user/notices`, the account notices GitHub's list leaves out.
 
 import { conditional, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, perPage } from "./paging";
@@ -10,11 +11,16 @@ import { inboxStub } from "./notify";
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
 function threadOut(c: V3Ctx, t: Thread) {
-  const [owner, name] = t.repo.full_name.includes("/") ? t.repo.full_name.split("/", 2) : ["acceptance", t.repo.full_name];
   const url = `${c.origin}/api/v3/notifications/threads/${t.id}`;
+  let repository = null;
+  if (t.repo) {
+    const [owner, name] = t.repo.full_name.includes("/") ? t.repo.full_name.split("/", 2) : ["acceptance", t.repo.full_name];
+    repository = repositoryObject(t.repo.id, owner, name, t.repo.visibility, c.origin);
+  }
   return {
     id: String(t.id),
-    repository: repositoryObject(t.repo.id, owner, name, t.repo.visibility, c.origin),
+    /** null only on githost's account notices (GET /user/notices), never in GitHub's list. */
+    repository,
     subject: {
       title: t.subject.title,
       url: t.subject.url.startsWith("/") ? `${c.origin}${t.subject.url}` : t.subject.url,
@@ -38,6 +44,24 @@ function time(v: string | null, field: string): number | null {
   if (v === null) return null;
   const t = Date.parse(v);
   return Number.isNaN(t) ? ghFail(422, `${field} must be an ISO 8601 time`) : t;
+}
+
+/** githost's own: the caller's account notices (a plan's warnings, billing), newest first, unread unless `all`. */
+async function notices(c: V3Ctx): Promise<Response> {
+  const q = c.url.searchParams;
+  const n = perPage(c.url, 50);
+  const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
+  const { threads } = (await inboxStub(c.env, c.subject.login).listPage({
+    all: bool(q.get("all")),
+    participating: false,
+    since: null,
+    before: null,
+    repo: null,
+    perPage: n,
+    page,
+    notices: true,
+  })) as { threads: Thread[] };
+  return ghJson(threads.map((t) => threadOut(c, t)), 200, threads.length === n ? linkNext(c.url, "page", String(page + 1)) : {});
 }
 
 async function list(c: V3Ctx, repo: string | null): Promise<Response> {
@@ -88,6 +112,7 @@ const threadId = (c: V3Ctx) => {
 export const routes: Route[] = [
   { method: "GET", pattern: "/notifications", action: "user", handler: (c) => list(c, null) },
   { method: "PUT", pattern: "/notifications", action: "user", handler: (c) => markAll(c, null) },
+  { method: "GET", pattern: "/user/notices", action: "user", handler: notices },
   {
     method: "GET",
     pattern: "/notifications/count",

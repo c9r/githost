@@ -188,11 +188,13 @@ export interface SettingsLink {
   href: string;
   enabled: boolean;
 }
-export function userSettingsNav(): SettingsLink[] {
+/** `plans`: the host has plans (Me.plans), so "Plan" is listed. */
+export function userSettingsNav(plans = false): SettingsLink[] {
   const all: SettingsLink[] = [
     { key: "profile", label: "Profile", icon: "person", href: settingsPath("profile"), enabled: true },
     { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: true },
     { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: FEATURES.userAgents },
+    { key: "plan", label: "Plan", icon: "pulse", href: settingsPath("plan"), enabled: plans },
   ];
   return all.filter((l) => l.enabled);
 }

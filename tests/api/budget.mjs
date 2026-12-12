@@ -88,6 +88,11 @@ export const CEILINGS = {
   "GET /api/v3/repos/{o}/{r}/notifications": 4,
   "GET /api/v3/repos/{o}/{r}/teams": 6,
   "GET /api/v3/user": 1,
+  // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).
+  "GET /api/v3/user/plan": 2,
+  // Account notices (events/notifications.ts): authenticate 1 + the Inbox DO 1.
+  "GET /api/v3/user/notices": 2,
+  "GET /api/v3/orgs/{org}/plan": 2,
   "GET /api/v3/user/agents": 3,
   "GET /api/v3/user/orgs": 3,
   "GET /api/v3/user/repos": 3,
@@ -396,7 +401,20 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
 }
 
 /** Hold every platform route seen in the run to its ceiling. */
-export async function auditCheck({ check, expect }) {
+/**
+ * Routes that make one more call when PLANS is set (plans, src/plans): the
+ * owner's Account DO, asked for its repository limit at creation (only when a plan has one), and
+ * at a push's discovery and start. tests/api/plans.mjs audits with these; every other run has no PLANS.
+ */
+export const PLANS_EXTRA = {
+  "POST /api/v3/user/repos": 1,
+  "POST /api/v3/orgs/{org}/repos": 1,
+  "POST /api/repos": 1,
+  "GET {git}/info/refs": 1,
+  "POST {git}/git-receive-pack": 1,
+};
+
+export async function auditCheck({ check, expect, plans = false }) {
   const table = [...costs.entries()].sort(([a], [b]) => a.localeCompare(b));
   if (process.env.BUDGET_TABLE) for (const [k, c] of table) console.log(`budget ${c.max}\t${k}\t${c.path} → ${c.status}`);
   await check(`budget: ${table.length} platform routes held to their ceilings; the counter header on every response`, async () => {
@@ -405,7 +423,9 @@ export async function auditCheck({ check, expect }) {
     // the ceiling + 1 (its late rate-limit charge).
     const ceiling = (k) => {
       const c = CEILINGS[k.replace(/ \((304|conditional 200)\)$/, "").replace(/^HEAD /, "GET ")];
-      return c === undefined ? undefined : / \(conditional 200\)$/.test(k) ? c + 1 : c;
+      const base = k.replace(/ \((304|conditional 200)\)$/, "").replace(/^HEAD /, "GET ");
+      const extra = plans ? (PLANS_EXTRA[base] ?? 0) : 0;
+      return c === undefined ? undefined : (/ \(conditional 200\)$/.test(k) ? c + 1 : c) + extra;
     };
     const over = table.filter(([k, c]) => ceiling(k) === undefined || c.max > ceiling(k));
     expect(!over.length, over.map(([k, c]) => `${k}: ${c.max} (${c.path}), ceiling ${ceiling(k) ?? "none: audit the route"}`).join("; "));

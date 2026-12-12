@@ -1,0 +1,73 @@
+// An account's plan and this month's usage (plans, src/plans; docs/API.md "Plan and usage").
+// githost's additions: GitHub has no such endpoint. Every route answers 404 when PLANS is unset,
+// as if it didn't exist.
+//   GET /api/v3/user/plan                         the caller's (an agent: its owner's)
+//   GET /api/v3/orgs/:org/plan                    an org's, for its members and agents
+//   GET /api/v3/admin/accounts/:login/plan        any account's, with the operator's engine minutes (site administrators)
+//   PUT /api/v3/admin/accounts/:login/plan        {plan, reason?}: set a plan (site administrators)
+// Each is one Account DO call after authentication.
+
+import { accountStub } from "../env";
+import type { UsageView } from "../plans/plans";
+import { plansOn } from "../plans/plans-config";
+import { ghBody, ghFail, ghJson, type Route, type V3Ctx } from "./v3";
+
+const iso = (t: number) => new Date(t).toISOString();
+
+/** The JSON shape: snake_case, `included` and `refused_at` null where the plan has no limit. */
+export function planShape(u: UsageView) {
+  return {
+    account: u.account,
+    plan: { name: u.plan.name, label: u.plan.label, description: u.plan.description, price: u.plan.price },
+    period: { name: u.period, start: iso(u.periodStart), end: iso(u.periodEnd) },
+    ci_minutes: { used: u.ciMinutes.used, included: u.ciMinutes.included, refused_at: u.ciMinutes.refusedAt },
+    storage: { used_bytes: u.storage.bytes, included_bytes: u.storage.included, refused_at_bytes: u.storage.refusedAt },
+    repositories: { included: u.repositories.included },
+    agents: { count: u.agents.count, included: u.agents.included },
+    warnings: u.warnings.map((w) => ({ code: w.code, level: w.level, message: w.message })),
+    ...(u.engineMinutes !== undefined ? { engine_minutes: u.engineMinutes } : {}),
+  };
+}
+
+const off = (c: V3Ctx) => {
+  if (!plansOn(c.env)) ghFail(404, "Not Found");
+};
+
+async function myPlan(c: V3Ctx): Promise<Response> {
+  off(c);
+  const me = c.auth?.account ?? ghFail(404, "Not Found");
+  const u = await accountStub(c.env, me.login).planUsage(me.login);
+  return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
+}
+
+async function orgPlan(c: V3Ctx): Promise<Response> {
+  off(c);
+  const viewer = c.subject.siteAdmin ? "admin" : c.subject.login;
+  const u = viewer ? await accountStub(c.env, c.params.org).planUsage(viewer) : null;
+  return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
+}
+
+async function adminPlan(c: V3Ctx): Promise<Response> {
+  off(c);
+  if (!c.subject.siteAdmin) ghFail(404, "Not Found");
+  const u = await accountStub(c.env, c.params.login).planUsage("admin");
+  return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
+}
+
+async function setPlan(c: V3Ctx): Promise<Response> {
+  off(c);
+  if (!c.subject.siteAdmin) ghFail(404, "Not Found");
+  const b = await ghBody(c.req);
+  if (typeof b.plan !== "string") ghFail(422, "plan must be the name of a configured plan");
+  const reason = typeof b.reason === "string" ? b.reason.slice(0, 500) : undefined;
+  const r = await accountStub(c.env, c.params.login).setPlan({ plan: b.plan as string, source: "admin", reason, at: Date.now() });
+  if (!r.ok) ghFail(422, `no plan ${JSON.stringify(b.plan)} is configured, or ${c.params.login} has no plan`);
+  return ghJson({ account: c.params.login, plan: r.ok ? r.plan : null });
+}
+
+export const routes: Route[] = [
+  { method: "GET", pattern: "/user/plan", action: "user", handler: myPlan },
+  { method: "GET", pattern: "/orgs/:org/plan", action: "user", handler: orgPlan },
+  { method: "GET", pattern: "/admin/accounts/:login/plan", action: "user", handler: adminPlan },
+  { method: "PUT", pattern: "/admin/accounts/:login/plan", action: "user", handler: setPlan },
+];

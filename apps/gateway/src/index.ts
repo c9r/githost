@@ -91,6 +91,7 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
     const r = await createRepo(env, ACCEPTANCE_ORG, name, { grants });
     if (r === "exists") return json({ error: "repo exists" }, 409);
     if (r === "no owner") return json({ error: "no acceptance org" }, 500);
+    if (typeof r === "object" && "refused" in r) return json({ error: r.refused.message }, 403);
     return json({ url: `${publicOrigin(env, url)}/${name}.git` }, 201);
   }
   const m = ACCEPTANCE_LOG.exec(path);
@@ -134,8 +135,8 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
   }
 
   const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
-  if (rest === "info/refs") return infoRefs(env, ref, service, wantsV2(req));
-  if (write) return receivePack(env, ref, req, auth);
+  if (rest === "info/refs") return infoRefs(env, ref, service, wantsV2(req), publicOrigin(env, url));
+  if (write) return receivePack(env, ref, req, auth, publicOrigin(env, url));
   return uploadPack(env, ref, req);
 }
 
