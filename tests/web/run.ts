@@ -3577,7 +3577,7 @@ try {
       mkdirSync(join(rw, "projects", "maps"), { recursive: true });
       writeFileSync(
         join(rw, ".githost", "config"),
-        "status: STATUS.md\nprojects: [projects/]\nplan: PLAN.md\n",
+        "status: STATUS.md\nplan: PLAN.md\n",
       );
       writeFileSync(
         join(rw, "STATUS.md"),
@@ -3638,6 +3638,19 @@ try {
       );
       const v = await audit("/acceptance/rec/record", r.html);
       expect(v.length === 0, v.join("\n    "));
+      const p = await b.get("/acceptance/rec/record/projects/maps");
+      expect(
+        p.status === 200 &&
+          p.html.includes("Prefetch along routes is in review."),
+        `the project's page, with its branch's status: ${p.status}`,
+      );
+      const pv = await audit("/acceptance/rec/record/projects/maps", p.html);
+      expect(pv.length === 0, pv.join("\n    "));
+      const missing = await b.get("/acceptance/rec/record/projects/nowhere");
+      expect(
+        missing.status === 404,
+        `a path that isn't a project: ${missing.status}`,
+      );
       const plain = await b.get("/acceptance/wide/record");
       expect(
         plain.status === 302 && plain.location === "/acceptance/wide",
