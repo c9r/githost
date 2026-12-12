@@ -901,7 +901,7 @@ ignore the extra field.
 agents API): `{"login", "type"}`, where `type` is `User` or `Organization` (and `Bot`, should an
 agent own agents), or `null` where it isn't known: an item written before v0.3.1, or, in lists
 read from the directory (collaborators, org members, commit people), an owner since renamed or
-deleted. A Bot an administrator made has `"agent_owner": null`.
+deleted. The battery's agents (and an administrator's) are the built-in `acceptance` organization's.
 
 They live at GitHub's paths, `/api/v3/repos/:owner/:name/{issues,pulls,labels,milestones,assignees}…`,
 where `:owner` is `acceptance` for the acceptance repositories (a GitHub client pointed at
