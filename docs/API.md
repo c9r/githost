@@ -994,14 +994,15 @@ type Record = {
   built_from: string | null;   // the commit the views were computed at
   status: { path: string; markdown: string /* ≤ 64 KiB */; truncated: boolean; last: Commit | null } | null;
   plan: { path: string; heading: string } | null;            // the root's plan file and its first heading
-  projects: {                  // ≤ 12, most recently changed first; null without `projects:`
+  projects: {                  // ≤ 12, most recently active first (its last, below); null without `projects:`
     name: string; path: string;                     // "platform", "projects/platform"
     status_line: string | null;                     // ≤ 200 chars: the first line of its status file that isn't empty, a heading or a byline (*…*, (…))
     plan: { path: string; heading: string } | null; // its plan file, if it has one
-    last: Commit | null;
-    authors: Who[];                                 // distinct authors of its last 20 commits, ≤ 5
+    last: Commit | null;                            // its newest non-merge commit touching <path>, on the default branch or project/<name>
+    authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
     branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // project/<name>, against the default branch
-              last: Commit; status_line: string | null } | null;                          // its status line from the branch
+              last: Commit;                         // the branch's newest non-merge commit of its own (else its tip)
+              status_line: string | null } | null;  // its status line from the branch
   }[] | null;
   notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
   branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit }[];  // ≤ 100: the default first, then the newest
@@ -1009,21 +1010,21 @@ type Record = {
   branches_truncated: boolean;
   activity: (Commit & { branch: string })[];   // ≤ 30, newest first, across branches (gh-readonly-queue/* left out)
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
-             logins: string[]; phrase: string | null; last: Commit }[];   // ≤ 20, for the viewer
+             last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
 };
 ```
 
-`ahead` and `behind` stop counting at 1000 (`capped`). An activity row's `branch` is the default
+`ahead` and `behind` count non-merge commits (merging the default branch into a branch is not
+the branch's work), walking at most 1000 each way (`capped`). An activity row's `branch` is the default
 branch for its recent history, else the first branch whose walk reached the commit.
 
-**For you.** Each compute scans the lines added to `*.md` files on every branch since the tips
-the last summary saw. A branch new to the summary is scanned from where it leaves the default
-branch. A line is kept when it names a login (`@login`), or says "owner's call", "needs the
-owner", "waiting on the owner", "for the owner to decide" or "reserved for the owner" (in any
-case). Lines in fenced code and quoted lines (`> `) are never asks. A line counts only while the
-branch's tip still has it: once a commit removes it, it leaves the list (removed on the default
-branch, from every branch's list), so a settled ask goes away. The newest 200 are kept. A reader
-sees the lines naming them, and the repository's administrators also see the owner's phrases.
+**For you.** The owner's list is written, not guessed: the lines under a heading "For the owner"
+(any level, any case), up to the next heading of the same or a higher level, in the status and
+plan files at the root and in each project. A project's files are read from `project/<name>`
+when that branch exists, since that's where its status is fresh. List markers are dropped, and
+blank lines and fenced code are skipped. An answered ask leaves when its line does. `last` is the
+file's last change where the summary knows it (the root's status document, the project's last),
+else null.
 
 ## Overlaps: who else is changing these files (ours; GitHub has none)
 
