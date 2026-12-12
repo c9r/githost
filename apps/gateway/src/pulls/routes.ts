@@ -573,7 +573,8 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "pull request");
       const first = { page: 1, perPage: 100 };
-      const view = (await c.stub.pullView(n, { reviews: first, reviewComments: first, overlaps: true })) ?? fail(404, "pull request not found");
+      const required = c.can("checks:read");
+      const view = (await c.stub.pullView(n, { reviews: first, reviewComments: first, overlaps: true, required })) ?? fail(404, "pull request not found");
       const settled = await forkCheck(c, n, await live(c, view));
       // Each list's Link as its own GET would give it.
       const at = (path: string) => new URL(`${c.apiBase}/pulls/${n}${path}`);
@@ -586,6 +587,9 @@ export const pullRoutes: Route[] = [
         // Ours (V3): other branches and pull requests changing this one's files, from the same call
         // (overlap/store.ts pullOverlaps; ≤ 50 rows read). The page's "Also changing these files".
         overlaps: { status: 200, body: (view.overlaps ?? []).map((o) => overlapGroupJson(c, o)), link: null },
+        // The base's required checks at the head, as the view's required_checks (same call; the
+        // merge box says which source each wants and what satisfied it). Absent without checks:read.
+        ...(required ? { required_checks: { status: 200, body: view.required ?? [], link: null } } : {}),
       });
     },
   },
