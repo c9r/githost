@@ -3,6 +3,7 @@
 // a failure between the two leaves the copy stale, and the next change of that membership mends it.
 import { accountStub, type Env } from "../env";
 import type { EventActor } from "../events/emit";
+import { hideRemoved } from "../events/tenant-reads";
 
 export type OrgRole = "member" | "owner";
 
@@ -10,7 +11,7 @@ export type OrgRole = "member" | "owner";
 export async function setMembership(env: Env, org: string, login: string, role: OrgRole | null, by?: EventActor, restore = false): Promise<boolean> {
   const o = accountStub(env, org);
   const was = role ? (await o.setMember(login, role, by, restore), true) : await o.removeMember(login, by);
-  await accountStub(env, login).recordMembership(org, role);
+  await Promise.all([accountStub(env, login).recordMembership(org, role), was && !role ? hideRemoved(env, login, org, 0) : null]);
   return was;
 }
 
