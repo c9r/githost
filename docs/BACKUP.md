@@ -44,6 +44,7 @@ Every table of the repository is exported, including issues, pull requests, revi
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;
 - **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
+- **Search indexes**, which are derived: the issue and comment indexes are rebuilt from the restored rows during the restore's commit, and the commit and code indexes (code-search segments in R2 included) are rebuilt from git by the search queue the first time the repository is searched.
 
 Webhook secrets are removed from the export. A blob value in a row is written as `{"$base64": "…"}`.
 
@@ -64,7 +65,7 @@ The restored repository has everything the export had, with these differences:
 - **Webhooks are switched off**, so a trial restore never calls production endpoints. Switch them on in the repository's settings.
 - **CI secrets** must be entered again.
 - **Fork links aren't kept.** A restored fork is a repository of its own, with all its git data.
-- Search and the cross-repository lists catch up on their own, from the restored repository's state.
+- Search and the cross-repository lists catch up on their own, from the restored repository's state: issue and comment text is searchable at once, code and commits once the search queue has walked the restored git data.
 
 ## Back up every repository
 
