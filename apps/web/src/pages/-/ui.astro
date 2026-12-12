@@ -11,6 +11,8 @@ import Button from "../../components/Button.astro";
 import CommitTable from "../../components/CommitTable.astro";
 import CloneUrl from "../../components/CloneUrl.astro";
 import Confirm from "../../components/Confirm.astro";
+import InvitationForm from "../../components/InvitationForm.astro";
+import InvitedRow from "../../components/InvitedRow.astro";
 import Counter from "../../components/Counter.astro";
 import DataTable from "../../components/DataTable.astro";
 import Diff from "../../components/Diff.astro";
@@ -367,6 +369,22 @@ const iconNames = Object.keys(ICONS) as IconName[];
           Nothing is deleted unless the name matches.
           <div class="field" slot="fields"><label for="ui-verify">To confirm, type <strong class="mono">acme/atlas</strong></label><input id="ui-verify" name="verify" type="text" class="mono" autocomplete="off" spellcheck="false" /></div>
         </Confirm>
+      </Specimen>
+      <Specimen title="InvitationForm" note="an invitation answered in place, in AuthSheet's sheet: an agent's, answered by its person; an org's, the viewer's own" scope="inv">
+        <div class="auth-sheet">
+          <InvitationForm action="#feedback" id={7} invitee="builder-7" self={false} inviter="rhea" what="write to" target="rhea/atlas">Sent <Time at={now - 2 * H} />; it expires <Time at={now + 5 * 24 * H} format="long" />. Until it's accepted, builder-7 has no access.</InvitationForm>
+        </div>
+        <div class="auth-sheet">
+          <InvitationForm action="#feedback" invitee="ines" self={true} what="join" target="routing" after=" as a member">Members get the organization's base role on its repositories, and whatever its teams grant. Until it's accepted, you have no access. Invitations last 7 days.</InvitationForm>
+        </div>
+      </Specimen>
+      <Specimen title="InvitedRow" note="pending invitations in Access and org People: an agent's, a person's with Cancel… confirmed at its row" scope="invited">
+        <div class="set-sheet">
+          <ul class="set-rows">
+            <InvitedRow login="builder-7" kind="Bot" role="Write" inviter="rhea" created={now - 2 * H} expires={now + 5 * 24 * H} cancelHref="#feedback" action="#feedback" id={7} />
+            <InvitedRow login="reviewer-sam" kind="User" role="Read" inviter="rhea" created={now - 26 * H} expires={now + 6 * 24 * H} cancelHref="#feedback" action="#feedback" id={8} confirming />
+          </ul>
+        </div>
       </Specimen>
     </section>
 

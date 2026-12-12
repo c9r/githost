@@ -1,0 +1,76 @@
+---
+/**
+ * A pending invitation as a settings row (H6), for those who manage access (repository Access,
+ * org People): the invitee, the role offered, who invited and when it expires, and Cancel… that
+ * opens Confirm at the row. `confirming` shows the Confirm in place of the button.
+ *
+ * @example <InvitedRow login="builder-7" kind="Bot" role="Write" inviter="rhea" created={t} expires={t2} cancelHref="?confirm=cancel-invite&id=7#cancel-invite" action={here} id={7} />
+ */
+import Button from "./Button.astro";
+import Confirm from "./Confirm.astro";
+import Icon from "./Icon.astro";
+import IdentityMark from "./IdentityMark.astro";
+import Label from "./Label.astro";
+import Time from "./Time.astro";
+import { profilePath } from "../lib/format";
+
+interface Props {
+  /** The invitee's login; null when the API doesn't say (an org invitation by email). */
+  login: string | null;
+  /** "Bot" or "User" when known: shows their mark; else a mail icon. */
+  kind?: string | null;
+  /** The role offered, as words ("Write", "Member"); `owner` shows a label instead. */
+  role?: string;
+  owner?: boolean;
+  inviter?: string | null;
+  created: number;
+  expires?: number | null;
+  /** Where Cancel… goes (the page with ?confirm=). */
+  cancelHref: string;
+  /** Show the Confirm at this row. */
+  confirming?: boolean;
+  /** Where the Confirm posts, and the invitation's id. */
+  action: string;
+  id: number;
+  /** An org invitation: the Confirm says they never join, rather than never get access. */
+  join?: boolean;
+}
+const { login, kind, role, owner = false, inviter, created, expires, cancelHref, confirming = false, action, id, join = false } = Astro.props;
+const who = login ?? "someone";
+---
+<li>
+  <div class="set-row">
+    <div class="set-who">
+      {kind && login ? <IdentityMark name={login} kind={kind} size={32} /> : <span class="set-icon" aria-hidden="true"><Icon name="mail" /></span>}
+      <div class="set-row-main">
+        <p class="set-row-h">
+          {login && kind ? <a href={profilePath(login)} class="set-name">{login}</a> : <span class="set-name">{who}</span>}
+          {kind && <> <span class="set-kind">{kind === "Bot" ? "agent" : "person"}</span></>}
+          {owner && <> <Label size="sm">owner</Label></>}
+        </p>
+        <p class="set-row-d">
+          {role && <><span class="ac-perm">{role}</span>{" · "}</>}
+          {role ? "invited" : "Invited"}{inviter && <> by {inviter}</>} <Time at={created} />{expires && <>, expires <Time at={expires} format="long" /></>}
+        </p>
+      </div>
+    </div>
+    {!confirming && (
+      <div class="set-row-side">
+        <Button size="sm" href={cancelHref} aria-label={`Cancel ${login ? `${login}'s` : "this"} invitation`}>Cancel…</Button>
+      </div>
+    )}
+  </div>
+  {confirming && (
+    <Confirm id="cancel-invite" title={`Cancel ${login ? `${login}'s` : "this"} invitation?`} action={action} value="cancel-invite" confirm="Yes, cancel it" cancel={action}>
+      It stops working at once; {login ? `${login} never ${join ? "joins" : "gets access"}` : `they never ${join ? "join" : "get access"}`} through it. You can invite them again.
+      <input slot="fields" type="hidden" name="id" value={id} />
+      <input slot="fields" type="hidden" name="login" value={login ?? ""} />
+    </Confirm>
+  )}
+</li>
+<style>
+  .ac-perm {
+    color: var(--fg-default);
+    font-weight: var(--fw-medium);
+  }
+</style>
