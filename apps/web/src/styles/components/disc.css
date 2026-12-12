@@ -14,3 +14,6 @@
 .disc.tone-attention { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); }
 .disc.tone-done { --tone: var(--fg-done); --tint: var(--bg-done-subtle); }
 .disc.tone-accent { --tone: var(--fg-accent); --tint: var(--bg-accent-subtle); }
+/* solid: the role's ink as the fill, the on-emphasis ink on it (the Next band's own move: the
+   viewer's, in clay). */
+.disc.solid.tone-accent { --tone: var(--fg-on-emphasis); --tint: var(--fg-accent); }
