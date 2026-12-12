@@ -124,25 +124,27 @@ export async function run(t) {
       body: { name: "cv", permissions: { contents: "write", pull_requests: "write", issues: "write", metadata: "read" }, repositories: [`${org}/conv`], expires_at: null },
     });
     const bot = { name: botLogin, token: minted.token };
+    // agent_owner is {login, type}: tm1 is a person.
+    const O = { login: tm1.name, type: "User" };
     const c = await ok("POST", `${V}/issues/${pr.number}/comments`, { ...as(bot), body: { body: "from the bot" } });
-    eq([c.user.login, c.user.type, c.user.agent_owner], [botLogin, "Bot", tm1.name], "comment as posted");
+    eq([c.user.login, c.user.type, c.user.agent_owner], [botLogin, "Bot", O], "comment as posted");
     const lc = await ok("POST", `${V}/pulls/${pr.number}/comments`, { ...as(bot), body: { body: "a line", path: "a.txt", line: 2, side: "RIGHT", commit_id: pr.head.sha } });
-    eq(lc.user.agent_owner, tm1.name, "review comment as posted");
+    eq(lc.user.agent_owner, O, "review comment as posted");
     const rv = await ok("POST", `${V}/pulls/${pr.number}/reviews`, { ...as(bot), body: { event: "COMMENT", body: "looked" } });
-    eq(rv.user.agent_owner, tm1.name, "review as posted");
+    eq(rv.user.agent_owner, O, "review as posted");
     // Read back: lists carry it too; a person's comment has no agent_owner.
     const list = await ok("GET", `${V}/issues/${pr.number}/comments`, as(own));
     const mine = list.find((x) => x.id === c.id), theirs = list.find((x) => x.user.login === tm2.name);
-    eq([mine.user.agent_owner, "agent_owner" in theirs.user], [tm1.name, false], "issue comments list");
-    eq((await ok("GET", `${V}/pulls/${pr.number}/comments`, as(own))).find((x) => x.id === lc.id).user.agent_owner, tm1.name, "review comments list");
-    eq((await ok("GET", `${V}/pulls/${pr.number}/reviews`, as(own))).find((x) => x.id === rv.id).user.agent_owner, tm1.name, "reviews list");
+    eq([mine.user.agent_owner, "agent_owner" in theirs.user], [O, false], "issue comments list");
+    eq((await ok("GET", `${V}/pulls/${pr.number}/comments`, as(own))).find((x) => x.id === lc.id).user.agent_owner, O, "review comments list");
+    eq((await ok("GET", `${V}/pulls/${pr.number}/reviews`, as(own))).find((x) => x.id === rv.id).user.agent_owner, O, "reviews list");
     // An issue the bot opens names its owner too: as posted, read back, and in search results.
     const is = await ok("POST", `${V}/issues`, { ...as(bot), body: { title: `bot opened ${R}` } });
-    eq([is.user.login, is.user.type, is.user.agent_owner], [botLogin, "Bot", tm1.name], "issue as posted");
-    eq((await ok("GET", `${V}/issues/${is.number}`, as(own))).user.agent_owner, tm1.name, "issue read back");
+    eq([is.user.login, is.user.type, is.user.agent_owner], [botLogin, "Bot", O], "issue as posted");
+    eq((await ok("GET", `${V}/issues/${is.number}`, as(own))).user.agent_owner, O, "issue read back");
     const found = await ok("GET", `/api/v3/search/issues?q=${encodeURIComponent(`repo:${org}/conv opened ${R}`)}`, as(own));
     const hit = found.items.find((x) => x.number === is.number);
-    eq([hit?.user.type, hit?.user.agent_owner], ["Bot", tm1.name], "search item");
+    eq([hit?.user.type, hit?.user.agent_owner], ["Bot", O], "search item");
     eq("agent_owner" in (await ok("GET", `${V}/pulls/${pr.number}`, as(own))).user, false, "a person's pull request: none");
     // A pull request the bot opens by pushing to refs/for: the push path's actor carries the owner too.
     const work = join(tmp, "cv");
@@ -154,6 +156,6 @@ export async function run(t) {
     await git(work, "push", "-q", `http://${botLogin}:${encodeURIComponent(bot.token)}@127.0.0.1:${u.port}${u.pathname}`, "HEAD:refs/for/main%topic=bot-change");
     const pulls = await ok("GET", `${V}/pulls?state=open&per_page=100`, as(own));
     const bp = pulls.find((x) => x.user.login === botLogin);
-    eq([bp?.user.type, bp?.user.agent_owner], ["Bot", tm1.name], "pull request opened through refs/for");
+    eq([bp?.user.type, bp?.user.agent_owner], ["Bot", O], "pull request opened through refs/for");
   });
 }

@@ -7,7 +7,7 @@ const H = 3600_000;
 const iso = (agoMs: number) => new Date(Date.now() - agoMs).toISOString();
 const sha = (c: string) => c.repeat(40).slice(0, 40);
 
-export const agent = (login: string, owner: string | null = null): User => ({ login, type: "Bot", agent_owner: owner });
+export const agent = (login: string, owner: string | null = null): User => ({ login, type: "Bot", agent_owner: owner ? { login: owner, type: "User" } : null });
 export const person = (login: string): User => ({ login, type: "User" });
 export const builder = agent("builder-7", "ines");
 export const planner = agent("planner", "ines");

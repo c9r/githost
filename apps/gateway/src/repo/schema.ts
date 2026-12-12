@@ -21,6 +21,7 @@ import ci0004 from "../../migrations/ci/0004-archive.sql";
 import search0001 from "../../migrations/search/0001-repo.sql";
 import search0002 from "../../migrations/search/0002-involve.sql";
 import collab0002 from "../../migrations/collab/0002-issue-author.sql";
+import collab0003 from "../../migrations/collab/0003-owner-type.sql";
 import ci0005 from "../../migrations/ci/0005-in-flight.sql";
 import queue0001 from "../../migrations/queue/0001-merge-queue.sql";
 import plans0001 from "../../migrations/plans/repo/0001-ci-charges.sql";
@@ -181,4 +182,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "search", version: 2, name: "involve", sql: search0002 },
   { aspect: "overlap", version: 1, name: "branch-paths", sql: overlap0001 },
   { aspect: "collab", version: 2, name: "issue-author", sql: collab0002 },
+  { aspect: "collab", version: 3, name: "owner-type", sql: collab0003 },
 ];

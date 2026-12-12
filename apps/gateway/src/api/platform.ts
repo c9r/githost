@@ -22,6 +22,7 @@ async function getUser(c: V3Ctx): Promise<Response> {
       type: s.type === "Bot" ? "Bot" : "User",
       siteAdmin: s.siteAdmin,
       owner: s.owner,
+      ownerType: s.ownerType ?? null,
       name: a?.name || null,
       bio: a?.bio || null,
       createdAt: a?.createdAt ?? null,

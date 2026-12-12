@@ -36,7 +36,7 @@ export interface Authenticated {
   /** The session token, when the credential is one (to end it). */
   session: string | null;
   /** Attribution: the name and kind events and the ref log record. */
-  actor: { name: string; kind: Kind; id?: number; owner?: string | null; ownerId?: number | null };
+  actor: { name: string; kind: Kind; id?: number; owner?: string | null; ownerId?: number | null; ownerType?: "User" | "Bot" | "Organization" | null };
   /** The old principal shape, for the cross-repository index. */
   principal: Principal | null;
 }
@@ -188,12 +188,12 @@ function finish(p: Pending, v: Verified | null): Authenticated {
   const a = v.account;
   const kind = kindOf(a.type);
   return {
-    subject: { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, orgs: {}, token: v.token },
+    subject: { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, ownerType: a.ownerType ?? null, orgs: {}, token: v.token },
     account: a,
     badCredentials: false,
     viaCookie,
     session: v.kind === "s" && p.claimed ? p.claimed.token : null,
-    actor: { name: a.login, kind, id: a.id, owner: a.owner, ownerId: a.ownerId ?? null },
+    actor: { name: a.login, kind, id: a.id, owner: a.owner, ownerId: a.ownerId ?? null, ownerType: a.ownerType ?? null },
     principal: { name: a.login, kind, admin: a.siteAdmin },
   };
 }
@@ -340,7 +340,7 @@ export async function authorizeAs(env: Env, who: { login: string; id: number | n
     login === "admin"
       ? SITE_ADMIN
       : a && a.id === who.id && a.revokedAt == null && a.type !== "Organization"
-        ? { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, orgs: owner?.membership ? { [owner.login]: owner.membership } : {}, token: null }
+        ? { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId ?? null, ownerType: a.ownerType ?? null, orgs: owner?.membership ? { [owner.login]: owner.membership } : {}, token: null }
         : ANONYMOUS;
   const policy: RepoPolicy | null = part
     ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
