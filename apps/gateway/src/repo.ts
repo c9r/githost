@@ -309,7 +309,7 @@ export class Repo extends DurableObject<Env> {
       this.setMeta("name", handle);
       this.setMeta("key", storageKey(m.id));
       const full_name = `${m.owner}/${m.name}`;
-      setRepoIdentity(this.sql, { full_name, id: m.id, visibility: m.visibility });
+      setRepoIdentity(this.sql, { full_name, id: m.id, visibility: m.visibility, tenant: m.tenant });
       // Owners who are accounts (not organizations) administer their repositories.
       const owner = m.ownerType === "Organization" ? [] : [{ login: m.owner, role: "admin", refs: null }];
       this.emit({ ...by, repo: handle }, "repository", {
