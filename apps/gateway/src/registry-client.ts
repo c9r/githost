@@ -5,7 +5,7 @@
 import { query, type Query, wrote } from "./d1";
 import { registry } from "./env";
 import type { AccountItem, AccountRef, Principal, PrincipalItem, Role, Written } from "./registry";
-import type { RepoListItem } from "./events/index-do";
+import type { RepoListItem } from "./events/feed";
 
 /** At most this many logins per lookup (callers page above it). */
 export const MAX_LOGINS = 1000;
