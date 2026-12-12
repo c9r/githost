@@ -216,6 +216,21 @@ export function quietRefs(updates: { ref: string }[], head: string | null): Set<
   }
   return quiet;
 }
+
+/** What access() may also answer, saving the request a second call (git: receive-pack's live packs, info/refs' advertisement). */
+export interface AccessAlso {
+  packs?: boolean;
+  advertisement?: { service: string; capabilities: string[] };
+}
+
+export interface AccessAnswer {
+  part: RepoPolicyPart | null;
+  owner: OwnerView | null;
+  cached: boolean;
+  packs?: PackRow[];
+  advertisement?: ReadableStream<Uint8Array>;
+}
+
 /** How long a Repo DO trusts the owner's view of a subject (API.md: membership changes take effect within it). */
 export const OWNER_FACTS_MS = 60_000;
 /** Subjects whose owner view one Repo DO keeps (memory only; the oldest goes first). */
@@ -363,11 +378,19 @@ export class Repo extends DurableObject<Env> {
    * `fresh` skips the cache: authorize() re-asks so once on a refusal, so a member added seconds
    * ago isn't refused. Revocation is the caller's own Account DO's (verify), never cached here.
    */
-  async access(login: string | null, fresh = false): Promise<{ part: RepoPolicyPart | null; owner: OwnerView | null; cached: boolean }> {
+  async access(login: string | null, fresh = false, also: AccessAlso = {}): Promise<AccessAnswer> {
     const part = this.policy(login);
-    if (!part || !login) return { part, owner: null, cached: false };
+    // What the request does next, in the same call (git's info/refs and receive-pack): the
+    // caller drops it if it refuses. Never built for an anonymous caller of a private repository,
+    // whom nothing here could serve.
+    const extra: Pick<AccessAnswer, "packs" | "advertisement"> = {};
+    if (part && (login || part.visibility === "public")) {
+      if (also.packs) extra.packs = this.packList();
+      if (also.advertisement) extra.advertisement = this.advertisement(also.advertisement);
+    }
+    if (!part || !login) return { part, owner: null, cached: false, ...extra };
     const { view, cached } = await this.ownerFacts(part.owner, login, fresh);
-    return { part, owner: view, cached };
+    return { part, owner: view, cached, ...extra };
   }
 
   /** The owner's view of `login`, cached per subject for OWNER_FACTS_MS (access(), and search's subjectHere). */
