@@ -17,7 +17,6 @@ export function provisionalId(login: string): number {
   return (h & 0x3fffffff) || 1;
 }
 
-
 export const nodeId = (prefix: string, id: number) => btoa(`${prefix}_${id}`).replace(/=+$/, "");
 
 export interface AccountLike {

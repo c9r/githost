@@ -27,6 +27,7 @@ export const GRAPHQL_CEILINGS = {
   PullRequestList: 4,
   PullRequestByNumber: 10, // pr view: + the pull's view 7 (comments, head checks in it)
   PullRequestProjectItems: 10,
+  NodeType: 10, // node(id) { __typename } on a REST node_id: authorize 3 + the object's one read (a pull's view 7 at most)
   PullRequestStatusChecks: 10, // + the pull's view 7 (head checks, required contexts in it)
   PullRequest_fields: 1,
   PullRequest_fields2: 1,
@@ -284,6 +285,33 @@ export async function graphqlChecks(t) {
     eq((await ok("GET", v3(`/issues/${pr.number}`), { auth: bearer(alice) })).node_id, pr.node_id, "the issue view of a pull request has its node_id");
     // Auto-merge by the REST id waits on the required check (build), then merges.
     const run = await ok("POST", v3("/check-runs"), { auth: bearer(alice), body: { name: "build", head_sha: sha, status: "in_progress" } });
+    // One of each conversation and CI type on it, by REST: each REST node_id is the id GraphQL gives the same object.
+    const label = await ok("POST", v3("/labels"), { auth: bearer(alice), body: { name: "ids", color: "ededed" } });
+    const ms = await ok("POST", v3("/milestones"), { auth: bearer(alice), body: { title: "ids" } });
+    await ok("PATCH", v3(`/issues/${pr.number}`), { auth: bearer(alice), body: { labels: ["ids"], milestone: ms.number } });
+    const comment = await ok("POST", v3(`/issues/${pr.number}/comments`), { auth: bearer(alice), body: { body: "ids" } });
+    const review = await ok("POST", v3(`/pulls/${pr.number}/reviews`), { auth: bearer(bob), body: { event: "COMMENT", body: "ids" } });
+    const status = await ok("POST", v3(`/statuses/${sha}`), { auth: bearer(alice), body: { state: "pending", context: "ids" } });
+    const suite = await ok("GET", v3(`/check-suites/${run.check_suite.id}`), { auth: bearer(alice) });
+    const g = data(
+      await gql(alice, Q.prRef("id,milestone{id},labels(first:10){nodes{id,name}},comments(first:10){nodes{id}},reviews(first:10){nodes{id}},commits(last:1){nodes{commit{statusCheckRollup{contexts(first:20){nodes{__typename,...on CheckRun{id,name,checkSuite{id}},...on StatusContext{id,context}}}}}}}"), { ...V, pr_number: pr.number }),
+      "pr ids",
+    ).repository.pullRequest;
+    const ctx = g.commits.nodes[0].commit.statusCheckRollup.contexts.nodes;
+    const cr = ctx.find((x) => x.__typename === "CheckRun" && x.name === "build");
+    const sc = ctx.find((x) => x.__typename === "StatusContext" && x.context === "ids");
+    eq(
+      [g.id, g.labels.nodes.find((l) => l.name === "ids")?.id, g.milestone?.id, g.comments.nodes.map((x) => x.id).includes(comment.node_id), g.reviews.nodes.map((x) => x.id).includes(review.node_id), cr?.id, cr?.checkSuite?.id, sc?.id],
+      [pr.node_id, label.node_id, ms.node_id, true, true, run.node_id, suite.node_id, status.node_id],
+      "REST node_id = GraphQL id: PullRequest, Label, Milestone, IssueComment, PullRequestReview, CheckRun, CheckSuite, StatusContext",
+    );
+    // node(id:) answers for the types it resolves, with their type.
+    const issue = await ok("POST", v3("/issues"), { auth: bearer(alice), body: { title: "ids" } });
+    const repo = await ok("GET", v3(""), { auth: bearer(alice) });
+    for (const [id, type] of [[pr.node_id, "PullRequest"], [issue.node_id, "Issue"], [repo.node_id, "Repository"]]) {
+      const r = data(await gql(alice, `query NodeType($id: ID!) { node(id: $id) { __typename } }`, { id }), `node(${type})`);
+      eq(r.node?.__typename, type, `node(${type}'s REST node_id)`);
+    }
     data(await gql(alice, Q.auto, { input: { pullRequestId: pr.node_id, mergeMethod: "SQUASH" } }), "auto-merge by REST node_id");
     eq((await ok("GET", v3(`/pulls/${pr.number}`), { auth: bearer(alice) })).auto_merge?.merge_method, "squash", "auto-merge on");
     await ok("PATCH", v3(`/check-runs/${run.id}`), { auth: bearer(alice), body: { status: "completed", conclusion: "success" } });
