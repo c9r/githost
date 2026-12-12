@@ -1,7 +1,7 @@
 ---
 /**
- * A repository read as a record (Record tab): where it stands (STATUS.md, else README.md), its
- * projects (folders under projects/, joined with their project/<name> branches), recent notes,
+ * A repository read as a record (Record tab): where it stands (`status:` in .githost/config), its
+ * projects (folders in `projects:`, joined with their project/<name> branches), recent notes,
  * and, beside them, what asks for the viewer and who's been writing where. Who is always the
  * commit's author, never whoever pushed it. Copy: program project/brand messaging/home-copy.md.
  */
@@ -15,23 +15,22 @@ import Unset from "../../../components/record/Unset.astro";
 import type { Readme } from "../../../lib/api";
 import { repoPath, blobPath, branchesPath, commitPath, comparePath, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
-import { loadRecord, type Record, type Who as RecordWho } from "../../../lib/record";
+import { loadRecord, shortRef, whoName, type Record } from "../../../lib/record";
 
 const name = repoParam(Astro.params);
-const { api, me } = Astro.locals;
-const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name, me?.name ?? null)]));
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name)]));
 if (data instanceof Response) return data;
 const [repo, found] = data as [Awaited<ReturnType<typeof api.repo>>, Record | null];
 // Only a repository with .githost/config has a record; any other keeps its code home.
-if (!found || !found.places) return Astro.redirect(repoPath(name), 302);
+if (!found) return Astro.redirect(repoPath(name), 302);
 const record = found;
 const places = found.places;
-const ref = record.ref;
+const ref = shortRef(record.ref ?? repo.defaultBranch ?? "main");
 // The status as the engine renders it (the web app renders no Markdown of its own).
 const statusHtml: Readme | null = record.status ? await api.readme(name, { ref, path: record.status.path }).catch((e) => (console.warn("record status readme:", e instanceof Error ? e.message : e), null)) : null;
 const at = (c: { date: string }) => Date.parse(c.date);
-const whoName = (w: RecordWho) => w.login ?? w.name ?? w.email;
-const projectOfBranch = (b: string) => (b.startsWith("project/") ? b.slice("project/".length) : null);
+const projectOfBranch = (b: string) => (shortRef(b).startsWith("project/") ? shortRef(b).slice("project/".length) : null);
 const ahead = (n: number, capped: boolean) => (capped ? "1000+" : String(n));
 // Who's doing what: each author's newest commit, and where it was.
 const seen = new Set<string>();
@@ -42,13 +41,16 @@ const doing = record.activity.filter((a) => {
   return true;
 }).slice(0, 8);
 const notes = record.notes.slice(0, 6);
-const moreProjects = Math.max(0, record.projects.length - 8);
+const projects = record.projects ?? [];
+const moreProjects = Math.max(0, projects.length - 8);
 const moreBranches = record.branches_total - record.branches.length;
 ---
 <Layout title={`Record · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
   {record.pending ? (
     <Blankslate icon="book" title="Putting the record together" level={2}>Back in a moment.</Blankslate>
   ) : (
+  <>
+  {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record shows no places: {record.config_error}</p>}
   <div class="cols">
     <div class="stack-lg main">
       {places.status ? (<section class="stack" aria-labelledby="stands-h">
@@ -70,29 +72,29 @@ const moreBranches = record.branches_total - record.branches.length;
       {places.projects.length > 0 ? (<section class="stack" aria-labelledby="projects-h">
         <div class="section-head"><h2 id="projects-h">Projects</h2><a class="small" href={branchesPath(name)}>Branches</a></div>
         <p class="muted small lede">Work in progress, one branch per project.</p>
-        {record.projects.length === 0 ? (
+        {projects.length === 0 ? (
           <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder in {places.projects.join(", ")} appears here as a project, with its <code>project/&lt;name&gt;</code> branch and who's working in it.</Blankslate>
         ) : (
           <ul class="box box-rows projects" aria-labelledby="projects-h">
-            {record.projects.slice(0, 8).map((p) => (
+            {projects.slice(0, 8).map((p) => { const last = p.last ?? p.branch?.last ?? null; const line = p.branch?.status_line ?? p.status_line; return (
               <li class="box-row project">
                 <div class="p-head">
                   <a class="p-name" href={treePath(name, ref, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
                   <span class="people">{p.authors.map((a) => <Who name={whoName(a)} kind={a.kind === "unknown" ? null : a.kind} forWhom={a.owner} link={false} />)}</span>
                 </div>
-                {p.status_line && <p class="p-status">{p.status_line}</p>}
+                {line && <p class="p-status">{line}</p>}
                 <p class="small muted p-last">
                   {p.branch ? (
                     <>
-                      <a href={comparePath(name, ref, p.branch.name)}>{p.branch.name.slice("project/".length)}</a>, {p.branch.ahead > 0 || p.branch.capped ? `${ahead(p.branch.ahead, p.branch.capped)} ahead of ${ref}` : `even with ${ref}`}
+                      <a href={comparePath(name, ref, p.branch.name)}>{shortRef(p.branch.name).slice("project/".length)}</a>, {p.branch.ahead > 0 || p.branch.capped ? `${ahead(p.branch.ahead, p.branch.capped)} ahead of ${ref}` : `even with ${ref}`}
                       {" · "}
                     </>
                   ) : null}
-                  {p.last.subject && <a class="subject" href={commitPath(name, p.last.sha)}>{p.last.subject}</a>}
-                  {p.last.subject && " · "}<Time at={at(p.last)} />
+                  {last?.subject && <a class="subject" href={commitPath(name, last.sha)}>{last.subject}</a>}
+                  {last && <>{last.subject && " · "}<Time at={at(last)} /></>}
                 </p>
               </li>
-            ))}
+            );})}
             {moreProjects > 0 && <li class="box-row small muted">and {moreProjects} more {moreProjects === 1 ? "project" : "projects"}</li>}
           </ul>
         )}
@@ -126,7 +128,7 @@ const moreBranches = record.branches_total - record.branches.length;
           <ul class="rec-list">
             {record.for_you.map((f) => (
               <li>
-                <a href={`${blobPath(name, f.branch, f.path)}#L${f.line}`}>{f.text}</a>
+                <a href={`${blobPath(name, shortRef(f.branch), f.path)}#L${f.line}`}>{f.text}</a>
                 <div class="small muted"><span class="mono">{f.path}</span>{f.project && <> · {f.project}</>} · <Time at={at(f.last)} /></div>
               </li>
             ))}
@@ -140,7 +142,7 @@ const moreBranches = record.branches_total - record.branches.length;
             {doing.map((a) => (
               <li>
                 <Who name={whoName(a.author)} kind={a.author.kind === "unknown" ? null : a.author.kind} forWhom={a.author.owner} link={false} />
-                <span class="muted small"> in {projectOfBranch(a.branch) ?? a.branch}</span>
+                <span class="muted small"> in {projectOfBranch(a.branch) ?? shortRef(a.branch)}</span>
                 {a.subject && <div class="small"><a class="subject" href={commitPath(name, a.sha)}>{a.subject}</a></div>}
                 <div class="small muted"><Time at={at(a)} /></div>
               </li>
@@ -151,6 +153,7 @@ const moreBranches = record.branches_total - record.branches.length;
       </section>
     </aside>
   </div>
+  </>
   )}
 </Layout>
 <style>
