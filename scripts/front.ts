@@ -23,6 +23,7 @@
 import http from "node:http";
 import net from "node:net";
 import { appendFileSync, createReadStream, createWriteStream, rmSync } from "node:fs";
+import type { WriteStream } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -30,57 +31,75 @@ const SPOOL_AT = 8 << 20;
 export const LOCAL_MAX_BODY = 4 * 1024 ** 3;
 const READY_WAIT = 10 * 60_000;
 // Hop-by-hop headers (RFC 9110 7.6.1) and those the front settles itself.
+/** An error from reading a request body, with the status to answer it with. */
+type ReceiveError = Error & { status?: number };
+/** A request body, read in full: in memory (`buf`) or in a spool file (`file`); `done` removes the file. */
+interface Body {
+  size: number;
+  buf?: Buffer;
+  file?: string | null;
+  done: () => void;
+}
+interface FrontOptions {
+  port: number;
+  upstream: () => number;
+  ready?: Promise<unknown>;
+  spoolDir: string;
+  log?: (line: string) => void;
+  maxBody?: number;
+}
+
 const HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade", "expect", "content-length"]);
 
 /**
  * Listen on 127.0.0.1:`port` and forward to 127.0.0.1:`upstream()` (a function: the gateway's
  * port is known only once wrangler is started). Resolves with the server once listening.
  */
-export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir, log, maxBody = LOCAL_MAX_BODY }) {
+export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir, log, maxBody = LOCAL_MAX_BODY }: FrontOptions): Promise<http.Server> {
   // Until the gateway is up, requests wait for it (up to READY_WAIT) instead of failing: a
   // client may start as soon as $PORT accepts connections, before serve prints "ready".
   let up = false;
   ready.then(() => (up = true));
   const whenReady = () =>
-    up ? Promise.resolve(true) : Promise.race([ready.then(() => true), new Promise((r) => setTimeout(() => r(false), READY_WAIT).unref())]);
+    up ? Promise.resolve(true) : Promise.race([ready.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), READY_WAIT).unref())]);
   const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
   const server = http.createServer({ requestTimeout: 0 }, (req, res) => {
-    const fail = (status, text) => {
+    const fail = (status: number, text: string) => {
       if (res.headersSent) return res.destroy();
       res.writeHead(status, { "content-type": "text/plain", connection: "close" });
       res.end(text);
     };
-    const path = ghLocalPath(req.url);
+    const path = ghLocalPath(req.url!);
     if (path === null) {
       refused(`${req.method} ${req.url}`);
       return fail(403, "this front proxies only github.localhost and api.github.localhost\n");
     }
-    const headers = {};
+    const headers: http.OutgoingHttpHeaders = {};
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v;
     const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
     if (Number(req.headers["content-length"] ?? 0) > maxBody) return fail(413, `request body exceeds ${maxBody} bytes\n`);
     receive(req, spoolDir, maxBody, async (err, body) => {
       if (err) return fail(err.status ?? 400, err.message + "\n");
-      if (!(await whenReady())) return (body.done(), fail(503, "gateway not up yet\n"));
-      if (hasBody) headers["content-length"] = String(body.size);
+      if (!(await whenReady())) return (body!.done(), fail(503, "gateway not up yet\n"));
+      if (hasBody) headers["content-length"] = String(body!.size);
       const up = http.request({ host: "127.0.0.1", port: upstream(), method: req.method, path, headers, agent }, (r) => {
-        const out = {};
+        const out: http.OutgoingHttpHeaders = {};
         for (const [k, v] of Object.entries(r.headers)) if (!HOP.has(k) || k === "content-length") out[k] = v;
-        res.writeHead(r.statusCode, r.statusMessage, out);
+        res.writeHead(r.statusCode!, r.statusMessage, out);
         r.pipe(res);
         r.on("error", () => res.destroy());
       });
-      up.on("error", (e) => (body.done(), fail(502, `gateway unavailable: ${e.message}\n`)));
-      up.on("close", body.done);
+      up.on("error", (e) => (body!.done(), fail(502, `gateway unavailable: ${e.message}\n`)));
+      up.on("close", body!.done);
       res.on("close", () => (res.writableFinished ? null : up.destroy()));
       if (!hasBody) return up.end();
-      if (body.file) createReadStream(body.file, { highWaterMark: 1 << 20 }).on("error", () => up.destroy()).pipe(up);
-      else up.end(body.buf);
+      if (body!.file) createReadStream(body!.file, { highWaterMark: 1 << 20 }).on("error", () => up.destroy()).pipe(up);
+      else up.end(body!.buf);
     });
   });
   // WebSocket and other upgrades: a plain tunnel.
   server.on("upgrade", async (req, socket, head) => {
-    const path = ghLocalPath(req.url);
+    const path = ghLocalPath(req.url!);
     if (path === null) {
       refused(`${req.method} ${req.url} (upgrade)`);
       return socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
@@ -109,7 +128,7 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
   // workerd-style servers do.
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
-  return new Promise((resolve, reject) => {
+  return new Promise<http.Server>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
       log?.(`front on 127.0.0.1:${port}`);
@@ -135,15 +154,15 @@ export function startFront({ port, upstream, ready = Promise.resolve(), spoolDir
 const GH_LOCAL = "github.localhost";
 // GITHOST_FRONT_REFUSED_LOG=<file>: every refused proxy request (another host, CONNECT) is appended
 // there as a line, so a test (tests/gh) can fail on any attempt to reach beyond the host.
-function refused(what) {
+function refused(what: string) {
   const file = process.env.GITHOST_FRONT_REFUSED_LOG;
   if (file) try { appendFileSync(file, `${what}\n`); } catch {}
 }
 
 /** The origin-form path for `url`: itself unless absolute-form; null to refuse. */
-export function ghLocalPath(url) {
+export function ghLocalPath(url: string): string | null {
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return url;
-  let u;
+  let u: URL;
   try {
     u = new URL(url);
   } catch {
@@ -158,23 +177,23 @@ export function ghLocalPath(url) {
 }
 
 /** Read a request body in full: in memory up to SPOOL_AT, then into a file. */
-function receive(req, spoolDir, maxBody, cb) {
-  let parts = [];
+function receive(req: http.IncomingMessage, spoolDir: string, maxBody: number, cb: (err: ReceiveError | null, body?: Body) => void) {
+  let parts: Buffer[] = [];
   let size = 0;
-  let file = null;
-  let sink = null;
+  let file: string | null = null;
+  let sink: WriteStream | null = null;
   let failed = false;
   const done = () => {
     if (file) rmSync(file, { force: true });
   };
-  const fail = (e) => {
+  const fail = (e: ReceiveError) => {
     if (failed) return;
     failed = true;
     sink?.destroy();
     done();
     cb(e);
   };
-  req.on("data", (d) => {
+  req.on("data", (d: Buffer) => {
     if (failed) return;
     size += d.length;
     if (size > maxBody) {

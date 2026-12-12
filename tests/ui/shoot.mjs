@@ -68,7 +68,7 @@ export async function normalize(page, { now, mask = [], hide = [] }) {
     for (const el of document.querySelectorAll("input, textarea")) { const v = fix(el.value); if (v !== el.value) el.value = v; }
     const style = document.createElement("style");
     // Aliased text: the same layout and glyphs, but no anti-aliasing noise, and PNGs about 5x smaller
-    // (notebook gate.md). Shots are for machines; review pages with scripts/ui-shots.mjs.
+    // (notebook gate.md). Shots are for machines; review pages with scripts/ui-shots.ts.
     style.textContent = `*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; -webkit-font-smoothing: none !important; }
       html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }
       ${mask.length ? `${mask.join(", ")} { visibility: hidden !important; }` : ""}

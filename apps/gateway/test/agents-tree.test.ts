@@ -218,7 +218,7 @@ describe("a person's agent from before V2", () => {
   });
 });
 
-describe("a restore fails closed (accounts format 2, scripts/backup.mjs)", () => {
+describe("a restore fails closed (accounts format 2, scripts/backup.ts)", () => {
   const restored = (name: string, owner: string, restore: unknown) => ok("POST", "/api/principals", { name, kind: "agent", owner, token: false, restore });
   const canRead = async (agent: string, repo: string) => (await call("GET", `/api/v3/repos/${repo}`, undefined, await tokenFor(agent))).status;
 

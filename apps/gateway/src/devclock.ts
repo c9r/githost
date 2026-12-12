@@ -1,8 +1,8 @@
-// A settable clock for local demo seeding only (scripts/seed-demo.mjs), so seeded events carry
+// A settable clock for local demo seeding only (scripts/seed-demo.ts), so seeded events carry
 // times spread over days instead of all reading "just now".
 //
-// Off unless the gateway runs with DEV_CLOCK=1, which only scripts/serve.mjs sets, and only when
-// GITHOST_DEV_CLOCK=1 is in its environment (scripts/ui-shots.mjs does that). Production config
+// Off unless the gateway runs with DEV_CLOCK=1, which only scripts/serve.ts sets, and only when
+// GITHOST_DEV_CLOCK=1 is in its environment (scripts/ui-shots.ts does that). Production config
 // never sets it, and acceptance:serve leaves it off. When off, PUT /api/dev/clock is a 404 and
 // Date.now is untouched.
 //

@@ -1,6 +1,6 @@
 // Reaching the runner (crates/runner): `POST /dispatch`, `POST /cancel`, one subrequest each.
 //
-// Locally the runner is a native process at RUNNER_URL (scripts/serve.mjs passes it in).
+// Locally the runner is a native process at RUNNER_URL (scripts/serve.ts passes it in).
 // In production it is the RUNNER Container binding: one container per dispatch (the `Runner`
 // Durable Object, named by the dispatch id), so a run's jobs share one machine and nothing is
 // shared between dispatches. Its only way out is http://gateway.internal, routed to RunnerEgress:

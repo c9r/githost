@@ -49,7 +49,7 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 
 Each D1 database has exactly one Durable Object that writes it, and that object owns its schema. Its migrations are numbered `.sql` files in `apps/gateway/migrations/d1-<database>/` (`src/d1migrate.ts`), recorded in that object's `_migrations` (aspect `d1:<database>`). The writer applies them on first use, the same way it applies its own. The rules above apply unchanged, and one more applies too:
 
-- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes, and reads never wake it. So after a deploy, `pnpm selfhost` calls the D1 sync (`POST /-/setup/migrate`, with its run's SETUP_TOKEN; an administrator can call the same at `POST /api/admin/mirror/sync`) until nothing is pending, before it reports success (`scripts/serve.mjs` does the same before "ready"). Even so, don't make a read path depend on a column in the same release that adds it.
+- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes, and reads never wake it. So after a deploy, `pnpm selfhost` calls the D1 sync (`POST /-/setup/migrate`, with its run's SETUP_TOKEN; an administrator can call the same at `POST /api/admin/mirror/sync`) until nothing is pending, before it reports success (`scripts/serve.ts` does the same before "ready"). Even so, don't make a read path depend on a column in the same release that adds it.
 - **A re-seed opens a window.** The first deploy of a mirror, or a migration that re-queues rows (the `mirror` aspect's seed), leaves D1 empty or partial until sync reports `pending: 0`. Reads in that window see the partial copy; none falls back to the DO.
 - **A mirrored table changes in three places, in one landing.** A column added to a table the writer mirrors to D1 (`src/mirror.ts`; `REGISTRY_MIRROR`) needs its DO migration entry, its `d1-<database>` file and its `MirrorTable` `cols`. The mirror's triggers come from the key columns in code and are recreated on every start.
 
@@ -73,7 +73,7 @@ Source: Cloudflare, *Durable Object class exports* (developers.cloudflare.com/du
 
 ## Required stops
 
-Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.mjs` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one (docs/SELFHOST.md, "Upgrades").
+Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.ts` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one (docs/SELFHOST.md, "Upgrades").
 
 | Stop | What it moves | The contract after it |
 |---|---|---|

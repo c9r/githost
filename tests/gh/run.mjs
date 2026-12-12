@@ -6,7 +6,7 @@
 //
 // Transport: GH_HOST=github.localhost, with HTTP_PROXY/HTTPS_PROXY at the serve port. gh sends REST
 // to http://api.github.localhost/…, GraphQL to http://api.github.localhost/graphql, and git to
-// http://github.localhost/<owner>/<repo>.git. scripts/front.mjs maps these to /api/v3,
+// http://github.localhost/<owner>/<repo>.git. scripts/front.ts maps these to /api/v3,
 // /api/graphql and the git paths. The gh binary is unmodified, with a clean HOME and config.
 //
 // The query catalog (tests/gh/catalog.json): every GraphQL operation gh sends is read from its
@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { servePort } from "../port.mjs";
+import { servePort } from "../port.ts";
 import { ghPath, VERSION } from "./fetch-gh.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -71,7 +71,7 @@ process.on("exit", () => {
 for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.once(sig, () => process.exit(code));
 
 // Every request the front refused (another host, CONNECT): gh or git trying to reach beyond the
-// host, through the proxy it was given (scripts/front.mjs, GITHOST_FRONT_REFUSED_LOG). Any is a failure.
+// host, through the proxy it was given (scripts/front.ts, GITHOST_FRONT_REFUSED_LOG). Any is a failure.
 const REFUSED = join(tmp, "front-refused.log");
 const refusedSoFar = () => (existsSync(REFUSED) ? readFileSync(REFUSED, "utf8").split("\n").filter(Boolean) : []);
 

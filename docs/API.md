@@ -466,7 +466,7 @@ the merger one of the approvers, admins included. Replacing the list drops the r
 patterns it leaves out, and keeps the rest.
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
-A whole repository, out and back in bounded pieces. `pnpm backup` drives these (`scripts/backup.mjs`), and `docs/BACKUP.md` describes the format and what a restore keeps.
+A whole repository, out and back in bounded pieces. `pnpm backup` drives these (`scripts/backup.ts`), and `docs/BACKUP.md` describes the format and what a restore keeps.
 - `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
@@ -1968,7 +1968,7 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 
 A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.mjs, tests/api/ci.mjs). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
 
-**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.mjs` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.mjs sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.mjs), so every other account runs on the defaults.
+**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.ts` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.mjs sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.mjs), so every other account runs on the defaults.
 
 ## gh (the GitHub CLI)
 
@@ -2022,7 +2022,7 @@ gh repo clone acceptance/demo
 ```
 
 Go and git proxy `*.localhost` names (only `localhost` itself and loopback addresses bypass a
-proxy). The front, `scripts/front.mjs`, accepts absolute-form requests for exactly these two
+proxy). The front, `scripts/front.ts`, accepts absolute-form requests for exactly these two
 host names and rewrites them onto the production paths:
 
 | gh sends | the gateway gets |
@@ -2219,10 +2219,10 @@ Site administrators only (anyone else: 404).
 
 ### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
 
-Exists only when the host is served with `GITHOST_DEV_CLOCK=1` (`scripts/serve.mjs` passes
-`DEV_CLOCK=1` to the gateway; `scripts/ui-shots.mjs` sets it; `acceptance:serve` and production
+Exists only when the host is served with `GITHOST_DEV_CLOCK=1` (`scripts/serve.ts` passes
+`DEV_CLOCK=1` to the gateway; `scripts/ui-shots.ts` sets it; `acceptance:serve` and production
 leave it off, and then it is a 404). Administrator token. From then on the host's clock reads
-`at`, advancing in real time; `null` restores the real clock. `scripts/seed-demo.mjs` uses it so
+`at`, advancing in real time; `null` restores the real clock. `scripts/seed-demo.ts` uses it so
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
 concurrent use. See `apps/gateway/src/devclock.ts`. Under the same switch, `GET /api/dev/r2?prefix=`

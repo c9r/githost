@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// `node scripts/ui-shots.mjs --shoot [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
-// `node scripts/ui-shots.mjs --check [...]`
+// `node scripts/ui-shots.ts --shoot [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.ts --check [...]`
 //
 // Screenshot every page and state of the web UI, in light and dark, at 1440 and 390 wide,
 // full page, into <program>/ui-review/<githost-sha>/ with a README index, then refresh the
 // README's images in docs/screenshots/ (WebP) and their captions.
 //
-// It serves githost (scripts/serve.mjs on a free port), seeds it (scripts/seed-demo.mjs),
+// It serves githost (scripts/serve.ts on a free port), seeds it (scripts/seed-demo.ts),
 // signs the seeded human admin in through POST /api/session, and drives Chrome through
 // playwright-core: the platform browser at $PROGRAM_BROWSER (CDP) when set, else the installed Google Chrome, or any Chromium with --executable.
 // With --base and --seed it uses a host that is already running and seeded.
@@ -19,24 +19,66 @@
 // 1x as well), light and dark, 1440 and 390. Alone, it shoots nothing else: for checking text on
 // its baseline, a mark beside a name, a row's rhythm, up close.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { startFakeRunner } from "../tests/api/fake-runner.mjs";
-import { capture, captures, fullShot as fullPng } from "../tests/ui/shoot.mjs";
-import { seedCi } from "./seed-ci.mjs";
-import { findCommits, shots } from "./ui-pages.mjs";
+import type { Browser, Page } from "playwright-core";
+import { seedCi } from "./seed-ci.ts";
+import { findCommits, shots } from "./ui-pages.ts";
+import type { Seed, Shot } from "./ui-pages.ts";
+import type { Runner } from "./seed-ci.ts";
+
+// tests/api/fake-runner.mjs and tests/ui/shoot.mjs are still JavaScript (being converted:
+// scripts/sources.ts), so they are imported by names tsc does not resolve and given the shape of
+// what is used here. Plain static imports once they are .ts.
+interface FakeRunner extends Runner { url: string; secret: string; close(): void }
+interface Shoot {
+  capture(page: Page, opts?: { clip?: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
+  captures: { n: number };
+  fullShot(page: Page): Promise<Buffer>;
+}
+const fakeRunnerModule = "../tests/api/fake-runner.mjs";
+const shootModule = "../tests/ui/shoot.mjs";
+const { startFakeRunner }: { startFakeRunner(): Promise<FakeRunner> } = await import(fakeRunnerModule);
+const { capture, captures, fullShot: fullPng }: Shoot = await import(shootModule);
+
+// What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
+interface PageElement { style: { position: string }; scrollIntoView(o: { block: string }): void }
+interface PageImage { src: string; width: number; height: number; decode(): Promise<void> }
+interface PageContext2D {
+  fillStyle: string;
+  font: string;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  fillText(text: string, x: number, y: number): void;
+  drawImage(img: PageImage, x: number, y: number): void;
+}
+interface PageCanvas { width: number; height: number; getContext(kind: "2d"): PageContext2D | null; toDataURL(type: string, quality?: number): string }
+declare const document: {
+  fonts: { ready: Promise<unknown> };
+  documentElement: { scrollWidth: number };
+  querySelectorAll(selector: string): Iterable<PageElement>;
+  createElement(tag: "canvas"): PageCanvas;
+};
+declare const Image: { new (): PageImage };
+declare const requestAnimationFrame: (cb: () => void) => number;
+declare const getComputedStyle: (el: PageElement) => { position: string };
+
+/** The seed file demo seeding writes (scripts/seed-demo.ts); `commits` and `ci` are added here. */
+interface DemoSeed extends Seed { token: string }
 // A focused text field's caret blinks, so no two screencast frames agree and capture() gives up
 // (the sign-in pages autofocus the name). tests/ui's normalize() hides it the same way.
-const still = (page) => page.addStyleTag({ content: "*, *::before, *::after { caret-color: transparent !important; }" });
+const still = (page: Page) => page.addStyleTag({ content: "*, *::before, *::after { caret-color: transparent !important; }" });
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
-const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
-const flag = (k) => args.includes(k);
+const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+const flag = (k: string) => args.includes(k);
 const CHECK = flag("--check");
 const SHOOT = flag("--shoot");
 const EXECUTABLE = opt("--executable");
@@ -45,7 +87,8 @@ const ONLY = opt("--only")?.split(",");
 const STATES_ONLY = flag("--states");
 const ROWS_ONLY = flag("--rows");
 // `--rows counts,labels`: those ROW_TARGETS alone.
-const ROW_IDS = opt("--rows") && !opt("--rows").startsWith("--") ? opt("--rows").split(",") : null;
+const rowsArg = opt("--rows");
+const ROW_IDS = rowsArg && !rowsArg.startsWith("--") ? rowsArg.split(",") : null;
 const SCALES = (opt("--scales") ?? "2").split(",").map(Number);
 // Dense text rows (rowShots below): a page (by shot id, so seeded paths resolve) and the rows on it.
 const ROW_TARGETS = [
@@ -62,7 +105,7 @@ const ROW_TARGETS = [
   { id: "history", title: "The Code tab's latest-commit bar (History)", shot: "repo", rows: ".box-header.latest" },
 ];
 const ROWS_PER_TARGET = 6;
-const THEMES = ["light", "dark"];
+const THEMES: ("light" | "dark")[] = ["light", "dark"];
 const WIDTHS = [1440, 390];
 // Interaction-state targets (see stateShots below).
 const STATE_TARGETS = [
@@ -90,7 +133,7 @@ const STATES = ["rest", "hover", "focus", "active"];
 
 if (!CHECK && !SHOOT) {
   console.log("Pass --shoot to shoot or --check to check. The shot list (review ids come from the seed):\n");
-  for (const s of shots({ human: "<human>", reviews: new Proxy({}, { get: (_, k) => `<${String(k)}>` }), commits: new Proxy({}, { get: (_, k) => `<${String(k)}>` }), merged: { oid: "<merged>", method: "merge" } }))
+  for (const s of shots({ human: "<human>", reviews: new Proxy<Record<string, string>>({}, { get: (_, k) => `<${String(k)}>` }), commits: new Proxy<Record<string, string>>({}, { get: (_, k) => `<${String(k)}>` }), merged: { oid: "<merged>", method: "merge" } }))
     console.log(`${s.id.padEnd(22)} ${s.path}${s.auth === false ? "   (signed out)" : ""}`);
   console.log(`\n${THEMES.length} themes x ${WIDTHS.length} widths, full page.`);
   process.exit(0);
@@ -102,10 +145,12 @@ const out = resolve(opt("--out") ?? join(process.env.PROGRAM_DIR ?? join(root, "
 const TOKEN = process.env.ACCEPTANCE_TOKEN || `shots-${process.pid}`;
 let BASE = opt("--base");
 let seedFile = opt("--seed");
-let server, browser, runner;
+let server: ChildProcessByStdio<null, Readable, Readable> | undefined;
+let browser: Browser | undefined;
+let runner: FakeRunner | undefined;
 // The seed's temp dir: its path is printed when made, and it is removed on every exit path
 // (success, failure, SIGINT, SIGTERM, SIGHUP), so a crashed run leaves nothing behind.
-let work = null;
+let work: string | null = null;
 const removeWork = () => {
   if (!work) return;
   const w = work;
@@ -113,7 +158,7 @@ const removeWork = () => {
   try {
     rmSync(w, { recursive: true, force: true, maxRetries: 3 });
   } catch (e) {
-    console.error(`could not remove ${w}: ${e.message}`);
+    console.error(`could not remove ${w}: ${(e as Error).message}`);
   }
 };
 process.on("exit", () => {
@@ -121,20 +166,20 @@ process.on("exit", () => {
   removeWork();
 });
 // On a signal the browser is closed first (at most 5 s), so no Chrome outlives the run.
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
-  process.once(sig, () => Promise.race([browser?.close(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {}).finally(() => process.exit(code)));
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const)
+  process.once(sig, () => Promise.race([browser?.close(), new Promise<void>((r) => setTimeout(r, 5000))]).catch(() => {}).finally(() => process.exit(code)));
 
 try {
   if (!BASE) {
     const port = process.env.PORT ? Number(process.env.PORT) : await freePort();
     BASE = `http://127.0.0.1:${port}`;
-    // CI's runner side is played by the seed (scripts/seed-ci.mjs) through a stand-in runner.
+    // CI's runner side is played by the seed (scripts/seed-ci.ts) through a stand-in runner.
     runner = await startFakeRunner();
-    server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"] });
+    server = spawn(process.execPath, [join(root, "scripts/serve.ts")], { cwd: root, env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret }, stdio: ["ignore", "pipe", "pipe"] });
     server.stderr.pipe(process.stderr);
-    await new Promise((ok, bad) => {
-      createInterface({ input: server.stdout }).on("line", (l) => l.includes("ready") && ok());
-      server.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
+    await new Promise<void>((ok, bad) => {
+      createInterface({ input: server!.stdout }).on("line", (l) => l.includes("ready") && ok());
+      server!.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
     });
     // Just after "ready" the first requests can be cancelled while the web worker connects: warm up first.
     for (let i = 0; i < 30; i++) {
@@ -147,17 +192,17 @@ try {
   if (!seedFile) {
     work = mkdtempSync(join(tmpdir(), "githost-shots-"));
     console.error(`temp dir ${work}`);
-    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.mjs"), work], { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.ts"), work], { env: { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN }, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr.replace(/^.*xcrun_db.*\n/gm, "")}`);
     seedFile = join(work, "seed.json");
     if (runner) {
-      const demo = JSON.parse(readFileSync(seedFile, "utf8"));
+      const demo: DemoSeed = JSON.parse(readFileSync(seedFile, "utf8"));
       demo.ci = await seedCi({ base: BASE, admin: TOKEN, human: { name: demo.human, token: demo.token }, runner });
       writeFileSync(seedFile, JSON.stringify(demo, null, 2));
     }
     console.error("seeded");
   }
-  const seed = JSON.parse(readFileSync(seedFile, "utf8"));
+  const seed: DemoSeed = JSON.parse(readFileSync(seedFile, "utf8"));
   const session = await post("/api/session", { name: seed.human, token: seed.token });
   const cookie = `githost_session=${session.session}`;
   seed.commits = await findCommits(BASE, seed, cookie);
@@ -181,14 +226,14 @@ try {
     // Every image is a screencast frame (tests/ui/shoot.mjs capture()), never a screenshot: a
     // screenshot holds a display-sleep assertion that keeps the owner's display awake. Pages taller
     // than the viewport are strips, one frame per window-height, stitched.
-    const fullShot = async (page, path) => {
+    const fullShot = async (page: Page, path: string) => {
       // No caret: a page that focuses an input on load (sign-in, search) blinks it, and then no two
       // frames agree. The focus ring still shows.
       await page.addStyleTag({ content: "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } * { caret-color: transparent !important; }" });
       writeFileSync(path, await fullPng(page));
     };
     for (const theme of THEMES) for (const width of WIDTHS) {
-      const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce" });
+      const ctx = await browser!.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, colorScheme: theme, reducedMotion: "reduce" });
       for (const s of list) {
         await ctx.clearCookies();
         if (s.auth !== false) await ctx.addCookies([{ name: "githost_session", value: session.session, url: BASE }]);
@@ -196,7 +241,7 @@ try {
         const res = await page.goto(BASE + s.path, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
         // Let layout and paint settle: two animation frames.
-        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
         if (res?.status() !== (s.status ?? 200)) { bad++; console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`); }
         // No page scrolls sideways at any width (390 especially): wide content scrolls in its own frame.
         const sw = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -246,13 +291,13 @@ try {
  * states/<id>.png (states across, light above dark), and states/README.md.
  */
 
-async function stateShots(dir, sessionId, sha) {
+async function stateShots(dir: string, sessionId: string, sha: string): Promise<number> {
   const sdir = join(dir, "states");
   mkdirSync(sdir, { recursive: true });
   let bad = 0;
-  const done = [];
+  const done: string[] = [];
   for (const theme of THEMES) for (const width of [...new Set(STATE_TARGETS.map((t) => t.width ?? 1440))]) {
-    const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
+    const ctx = await browser!.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: "reduce" });
     await ctx.addCookies([{ name: "githost_session", value: sessionId, url: BASE }]);
     for (const t of STATE_TARGETS.filter((t) => (t.width ?? 1440) === width)) for (const state of STATES) {
       const page = await ctx.newPage();
@@ -269,17 +314,17 @@ async function stateShots(dir, sessionId, sha) {
         if (state === "hover") await target.hover();
         if (state === "focus") { await page.keyboard.press("Shift"); await el.focus(); }
         if (state === "active") { await el.hover(); await page.mouse.down(); }
-        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+        await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
         const box = await page.locator(t.frame).first().boundingBox();
         const pad = t.pad ?? 8;
-        const x = Math.max(0, box.x - pad);
-        const clip = { x, y: Math.max(0, box.y - pad), width: Math.min(width - x, box.width + 2 * pad), height: box.height + 2 * pad };
+        const x = Math.max(0, box!.x - pad);
+        const clip = { x, y: Math.max(0, box!.y - pad), width: Math.min(width - x, box!.width + 2 * pad), height: box!.height + 2 * pad };
         await still(page);
         writeFileSync(join(sdir, `${t.id}.${state}.${theme}.png`), await capture(page, { clip }));
         done.push(`${t.id}.${state}.${theme}`);
       } catch (e) {
         bad++;
-        console.error(`FAIL state ${t.id} ${state} ${theme}: ${e.message.split("\n")[0]}`);
+        console.error(`FAIL state ${t.id} ${state} ${theme}: ${(e as Error).message.split("\n")[0]}`);
       } finally {
         await page.close();
       }
@@ -287,14 +332,14 @@ async function stateShots(dir, sessionId, sha) {
     await ctx.close();
   }
   // A sheet per target: states across, light above dark, each labelled.
-  const page = await browser.newPage();
+  const page = await browser!.newPage();
   for (const t of STATE_TARGETS) {
     const cells = THEMES.map((theme) => STATES.map((state) => {
       const f = join(sdir, `${t.id}.${state}.${theme}.png`);
       return done.includes(`${t.id}.${state}.${theme}`) ? { label: `${state} · ${theme}`, b64: readFileSync(f).toString("base64") } : null;
     }));
-    const url = await page.evaluate(async (cells) => {
-      const rows = [];
+    const url = await page.evaluate(async (cells: ({ label: string; b64: string } | null)[][]) => {
+      const rows: ({ img: PageImage; label: string } | null)[][] = [];
       for (const row of cells) rows.push(await Promise.all(row.map(async (c) => {
         if (!c) return null;
         const img = new Image();
@@ -303,12 +348,12 @@ async function stateShots(dir, sessionId, sha) {
         return { img, label: c.label };
       })));
       const gap = 16, lh = 28;
-      const w = Math.max(1, ...rows.flat().filter(Boolean).map((c) => c.img.width));
-      const h = Math.max(1, ...rows.flat().filter(Boolean).map((c) => c.img.height));
+      const w = Math.max(1, ...rows.flat().filter(Boolean).map((c) => c!.img.width));
+      const h = Math.max(1, ...rows.flat().filter(Boolean).map((c) => c!.img.height));
       const c = document.createElement("canvas");
       c.width = gap + (w + gap) * rows[0].length;
       c.height = gap + (h + lh + gap) * rows.length;
-      const g = c.getContext("2d");
+      const g = c.getContext("2d")!;
       g.fillStyle = "#888"; g.fillRect(0, 0, c.width, c.height);
       g.font = "20px sans-serif";
       rows.forEach((row, i) => row.forEach((cell, j) => {
@@ -322,7 +367,7 @@ async function stateShots(dir, sessionId, sha) {
   }
   await page.close();
   const rows = STATE_TARGETS.map((t) => `| ${t.title} | \`${t.path}\` | ${t.ref ? `compare [${t.ref}](${t.ref}.png)` : ""} | [sheet](${t.id}.png) · ${THEMES.flatMap((th) => STATES.map((st) => `[${st} ${th}](${t.id}.${st}.${th}.png)`)).join(" · ")} |`);
-  writeFileSync(join(sdir, "README.md"), `# Interaction states at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs\` (\`--states\` for these alone): 1440 wide (390 where the target says so) at 2x, light and dark; each target at rest, hovered, keyboard-focused and active (mouse held down), cropped to its frame. The sheets put the states across, light above dark. Check each against [CHECKLIST.md](../../CHECKLIST.md) "States".\n\n| Target | Page | Reference | Crops |\n|---|---|---|---|\n${rows.join("\n")}\n`);
+  writeFileSync(join(sdir, "README.md"), `# Interaction states at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\` (\`--states\` for these alone): 1440 wide (390 where the target says so) at 2x, light and dark; each target at rest, hovered, keyboard-focused and active (mouse held down), cropped to its frame. The sheets put the states across, light above dark. Check each against [CHECKLIST.md](../../CHECKLIST.md) "States".\n\n| Target | Page | Reference | Crops |\n|---|---|---|---|\n${rows.join("\n")}\n`);
   console.error(`${done.length} state crops in ${sdir}${bad ? `, ${bad} failed` : ""}`);
   return bad;
 }
@@ -332,13 +377,13 @@ async function stateShots(dir, sessionId, sha) {
  * the first ROWS_PER_TARGET rows, each scrolled to the middle and cut out of a screencast frame
  * (capture with a clip). Writes rows/<id>.<n>.<theme>.<width>@<scale>x.png and rows/README.md.
  */
-async function rowShots(dir, sessionId, sha, all) {
+async function rowShots(dir: string, sessionId: string, sha: string, all: Shot[]): Promise<number> {
   const rdir = join(dir, "rows");
   mkdirSync(rdir, { recursive: true });
   let bad = 0;
-  const done = [];
+  const done: string[] = [];
   for (const scale of SCALES) for (const theme of THEMES) for (const width of WIDTHS) {
-    const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: scale, colorScheme: theme, reducedMotion: "reduce" });
+    const ctx = await browser!.newContext({ viewport: { width, height: width < 600 ? 844 : 900 }, deviceScaleFactor: scale, colorScheme: theme, reducedMotion: "reduce" });
     await ctx.addCookies([{ name: "githost_session", value: sessionId, url: BASE }]);
     for (const t of ROW_TARGETS.filter((t) => !ROW_IDS || ROW_IDS.includes(t.id))) {
       const path = all.find((s) => s.id === t.shot)?.path;
@@ -356,17 +401,17 @@ async function rowShots(dir, sessionId, sha, all) {
         for (let i = 0; i < n; i++) {
           const row = rows.nth(i);
           await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
-          await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+          await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
           const box = await row.boundingBox();
           const pad = 6;
           const name = `${t.id}.${i + 1}.${theme}.${width}@${scale}x.png`;
           await still(page);
-          writeFileSync(join(rdir, name), await capture(page, { clip: { x: box.x - pad, y: box.y - pad, width: box.width + 2 * pad, height: box.height + 2 * pad } }));
+          writeFileSync(join(rdir, name), await capture(page, { clip: { x: box!.x - pad, y: box!.y - pad, width: box!.width + 2 * pad, height: box!.height + 2 * pad } }));
           done.push(name);
         }
       } catch (e) {
         bad++;
-        console.error(`FAIL rows ${t.id} ${theme} ${width} @${scale}x: ${e.message.split("\n")[0]}`);
+        console.error(`FAIL rows ${t.id} ${theme} ${width} @${scale}x: ${(e as Error).message.split("\n")[0]}`);
       } finally {
         await page.close();
       }
@@ -374,24 +419,24 @@ async function rowShots(dir, sessionId, sha, all) {
     await ctx.close();
   }
   const rows = ROW_TARGETS.filter((t) => !ROW_IDS || ROW_IDS.includes(t.id)).map((t) => `| ${t.title} | \`${t.rows}\` | ${done.filter((f) => f.startsWith(`${t.id}.`)).map((f) => `[${f.slice(t.id.length + 1, -4)}](${f})`).join(" · ")} |`);
-  writeFileSync(join(rdir, "README.md"), `# Dense rows at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs --rows\`: the first ${ROWS_PER_TARGET} rows of each page, light and dark, 1440 and 390, at ${SCALES.map((s) => `${s}x`).join(" and ")}, each cut out of one screencast frame. Check text on its baseline, marks beside names, and each row's rhythm.\n\n| Rows | Selector | Crops (row.theme.width@scale) |\n|---|---|---|\n${rows.join("\n")}\n`);
+  writeFileSync(join(rdir, "README.md"), `# Dense rows at githost ${sha.slice(0, 12)}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts --rows\`: the first ${ROWS_PER_TARGET} rows of each page, light and dark, 1440 and 390, at ${SCALES.map((s) => `${s}x`).join(" and ")}, each cut out of one screencast frame. Check text on its baseline, marks beside names, and each row's rhythm.\n\n| Rows | Selector | Crops (row.theme.width@scale) |\n|---|---|---|\n${rows.join("\n")}\n`);
   console.error(`${done.length} row crops in ${rdir}${bad ? `, ${bad} failed` : ""}`);
   return bad;
 }
 
 /** The README's five images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
-async function readmeImages(dir, sha) {
-  const page = await browser.newPage();
-  const webp = async (from, to, maxHeight) => {
+async function readmeImages(dir: string, sha: string) {
+  const page = await browser!.newPage();
+  const webp = async (from: string, to: string, maxHeight?: number) => {
     const b64 = readFileSync(join(dir, from)).toString("base64");
-    const url = await page.evaluate(async ({ b64, maxHeight }) => {
+    const url = await page.evaluate(async ({ b64, maxHeight }: { b64: string; maxHeight?: number }) => {
       const img = new Image();
       img.src = `data:image/png;base64,${b64}`;
       await img.decode();
       const c = document.createElement("canvas");
       c.width = img.width;
       c.height = Math.min(img.height, maxHeight ?? img.height);
-      c.getContext("2d").drawImage(img, 0, 0);
+      c.getContext("2d")!.drawImage(img, 0, 0);
       return c.toDataURL("image/webp", 0.85);
     }, { b64, maxHeight });
     writeFileSync(join(root, "docs/screenshots", to), Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
@@ -412,25 +457,25 @@ async function readmeImages(dir, sha) {
   console.error("README images and captions refreshed");
 }
 
-function writeReadme(dir, list, sha, dirty) {
+function writeReadme(dir: string, list: Shot[], sha: string, dirty: boolean) {
   const rows = list.map((s) => `| ${s.title} | \`${s.path.replace(/\|/g, "%7C")}\` | ${THEMES.flatMap((t) => WIDTHS.map((w) => `[${t} ${w}](${s.id}.${t}.${w}.png)`)).join(" · ")} |`);
-  writeFileSync(join(dir, "README.md"), `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.mjs\`: seeded with \`scripts/seed-demo.mjs\`, signed in as the seeded human administrator, full page, light and dark, 1440 and 390 wide. Critique: [CRITIQUE.md](CRITIQUE.md); checklist: [../CHECKLIST.md](../CHECKLIST.md).\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`);
+  writeFileSync(join(dir, "README.md"), `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\`: seeded with \`scripts/seed-demo.ts\`, signed in as the seeded human administrator, full page, light and dark, 1440 and 390 wide. Critique: [CRITIQUE.md](CRITIQUE.md); checklist: [../CHECKLIST.md](../CHECKLIST.md).\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`);
 }
 
-async function post(path, body) {
+async function post(path: string, body: unknown): Promise<{ session: string }> {
   const r = await fetch(BASE + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`POST ${path} -> ${r.status} ${await r.text()}`);
-  return r.json();
+  return r.json() as Promise<{ session: string }>;
 }
 
 /** The search queue indexes atlas's main a little after the seed pushes; shoot search once it has. */
-async function waitForIndex(cookie) {
+async function waitForIndex(cookie: string) {
   const until = Date.now() + 90_000;
   let last = "";
   while (Date.now() < until) {
-    const r = await fetch(`${BASE}/api/v3/search/code?q=${encodeURIComponent("repo:atlas forward")}`, { headers: { cookie, accept: "application/json" } }).catch((e) => ({ ok: false, status: String(e) }));
+    const r = await fetch(`${BASE}/api/v3/search/code?q=${encodeURIComponent("repo:atlas forward")}`, { headers: { cookie, accept: "application/json" } }).catch((e) => ({ ok: false as const, status: String(e) }));
     if (r.ok) {
-      const b = await r.json();
+      const b = (await r.json()) as { total_count: number; incomplete_results: boolean };
       if (b.total_count > 0 && !b.incomplete_results) return console.error("search index ready");
       last = `total_count ${b.total_count}, incomplete ${b.incomplete_results}`;
     } else last = `status ${r.status}`;
@@ -441,5 +486,5 @@ async function waitForIndex(cookie) {
 
 
 function freePort() {
-  return new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+  return new Promise<number>((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address() as AddressInfo; s.close(() => ok(port)); }); });
 }
