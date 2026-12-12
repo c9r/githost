@@ -94,6 +94,12 @@ pre.cmd {
   display: inline-block;
   max-width: 100%;
 }
+/* In an empty state the command is the whole point: it wraps rather than scrolls, so a phone shows
+   all of it and nothing needs a keyboard to scroll (axe: scrollable-region-focusable). */
+.blankslate pre.cmd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .file {
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
