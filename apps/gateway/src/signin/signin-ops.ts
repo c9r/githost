@@ -14,7 +14,8 @@ const MAX_NAME = 60;
 /** An instance name as an administrator may set it: trimmed, 1 to 60 characters, no control characters; null if not. */
 function normalizeName(n: string): string | null {
   const s = n.trim().replace(/\s+/g, " ");
-  return s.length >= 1 && s.length <= MAX_NAME && !/[\x00-\x1f\x7f]/.test(s) ? s : null;
+  // No control, zero-width or direction-changing characters (they'd make the name read as something else).
+  return s.length >= 1 && s.length <= MAX_NAME && !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/.test(s) ? s : null;
 }
 
 function setName(sql: SqlStorage, name: string): SignIn.Settings {
@@ -34,10 +35,13 @@ function settings(sql: SqlStorage): SignIn.Settings {
   };
 }
 
-function setPolicy(sql: SqlStorage, p: SignIn.Policy): SignIn.Settings {
+/** A policy change: `verifiedEmail` left out keeps what's stored. */
+type PolicyChange = Omit<SignIn.Policy, "verifiedEmail"> & { verifiedEmail?: boolean };
+
+function setPolicy(sql: SqlStorage, p: PolicyChange): SignIn.Settings {
   SignInSql.upsertSetting(sql, "join", p.join);
   SignInSql.upsertSetting(sql, "domains", p.domains);
-  SignInSql.upsertSetting(sql, "verifiedEmail", p.verifiedEmail);
+  if (p.verifiedEmail !== undefined) SignInSql.upsertSetting(sql, "verifiedEmail", p.verifiedEmail);
   return settings(sql);
 }
 
@@ -123,4 +127,5 @@ function invite(sql: SqlStorage, def: SignIn.InviteDef): "ok" | "exists" | "full
 }
 
 export type { UnlinkRef };
+export type { PolicyChange };
 export { DEFAULT_JOIN, MAX_DOMAINS, normalizeName, setName, settings, setPolicy, normalizeDomain, normalizeEmail, lookup, admit, link, unlink, claim, invite };
