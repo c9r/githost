@@ -48,7 +48,7 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
 </nav>
 <style>
   @media (min-width: 64rem) { .ftree { position: sticky; top: var(--space-4); max-height: calc(100dvh - 2 * var(--space-4)); overflow: auto; } }
-  .ftree { border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ftree { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ftree-head { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }
   .ftree-head :global(p) { margin: 0; }
   .ftree-title { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
@@ -57,7 +57,7 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
   .ftree-list { list-style: none; margin: 0; padding: var(--space-1) 0; }
   .ftree-list a { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: var(--space-2); align-items: start; padding: var(--space-2) var(--space-4); color: var(--fg-default); text-decoration: none; }
   .ftree-list a:hover { background: var(--bg-subtle); }
-  .ft-st { display: inline-flex; align-items: center; justify-content: center; width: 1.125rem; height: 1.125rem; margin-top: 1px; border-radius: 4px; font-family: var(--font-mono); font-size: 11px; font-weight: var(--fw-semibold); background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .ft-st { display: inline-flex; align-items: center; justify-content: center; width: 1.125rem; height: 1.125rem; margin-top: 1px; border-radius: var(--radius-control); font-family: var(--font-mono); font-size: 11px; font-weight: var(--fw-semibold); background: var(--bg-attention-subtle); color: var(--fg-attention); }
   .ft-A { background: var(--bg-success-subtle); color: var(--fg-success); }
   .ft-D { background: var(--bg-danger-subtle); color: var(--fg-danger); }
   .ft-R { background: var(--bg-accent-subtle); color: var(--fg-accent); }

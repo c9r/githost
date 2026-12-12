@@ -28,7 +28,7 @@
   font-size: var(--text-md);
   font-weight: var(--fw-semibold);
   color: var(--fg-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   flex-shrink: 0;
 }
 .brand:hover {
@@ -145,7 +145,7 @@
   height: var(--control-md);
   padding: 0 var(--space-2);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--fg-muted);
   cursor: pointer;
@@ -206,7 +206,7 @@ summary::-webkit-details-marker {
   color: var(--fg-default);
   background: var(--bg-canvas);
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
 }
 .app-header .search input::placeholder {
   color: var(--fg-muted);
@@ -294,7 +294,7 @@ summary::-webkit-details-marker {
   right: 4px;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--bg-accent-emphasis);
   box-shadow: 0 0 0 2px var(--notif-ring);
   pointer-events: none;
@@ -343,7 +343,7 @@ summary::-webkit-details-marker {
   background: var(--bg-overlay);
   color: var(--fg-default);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-container);
   box-shadow: var(--shadow-overlay);
   font-size: var(--text-sm);
   font-weight: var(--fw-normal);
@@ -368,7 +368,7 @@ summary::-webkit-details-marker {
   min-height: var(--control-md);
   padding: var(--space-1) var(--space-2);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: none;
   color: var(--fg-default);
   font: inherit;
@@ -428,7 +428,7 @@ summary::-webkit-details-marker {
   padding: var(--space-2);
   background: var(--bg-subtle);
   border: 1px solid var(--border-muted);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -451,7 +451,7 @@ summary::-webkit-details-marker {
   padding: var(--space-4) var(--space-2);
   background: var(--bg-overlay);
   border-right: 1px solid var(--border-default);
-  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  border-radius: 0 var(--radius-container) var(--radius-container) 0;
   box-shadow: var(--shadow-overlay);
   overflow-y: auto;
 }
@@ -481,7 +481,7 @@ summary::-webkit-details-marker {
   gap: var(--space-2);
   min-height: 2.75rem;
   padding: 0 var(--space-3);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   color: var(--fg-default);
   font-weight: var(--fw-medium);
 }
@@ -677,7 +677,7 @@ main:focus {
 }
 .subnav.code-nav a {
   min-height: var(--control-sm, 1.75rem);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   color: var(--fg-muted);
   font-weight: var(--fw-regular, 400);
 }
