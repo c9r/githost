@@ -8,6 +8,7 @@ import { warnIfLarge } from "./storagewatch";
 import registry0002 from "../migrations/registry/0002-repo-facts.sql";
 import registry0004 from "../migrations/registry/0004-tenants.sql";
 import registry0005 from "../migrations/registry/0005-contract.sql";
+import registry0006 from "../migrations/registry/0006-signin-mirror.sql";
 import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
@@ -24,6 +25,10 @@ export const REGISTRY_MIRROR: readonly MirrorTable[] = [
   { name: "tenants", key: ["id"], cols: ["id", "kind", "hint", "replicas"] },
   { name: "account_tenants", key: ["id"], cols: ["id", "tenant"] },
   { name: "repo_tenants", key: ["id"], cols: ["id", "tenant"] },
+  // Sign-in settings and identities (migrations/registry/0006-signin-mirror.sql): GET /api/instance
+  // and /api/me/identities read them from D1. Invites stay in the DO.
+  { name: "SignInSetting", key: ["key"], cols: ["key", "value"] },
+  { name: "SignInIdentity", key: ["provider", "issuer", "subject"], cols: ["provider", "issuer", "subject", "login", "loginLc", "email", "createdAt", "lastUsedAt"] },
 ];
 
 /** A repository turned public or private (its `publicized`/`privatized` event, by its seq). */
@@ -129,6 +134,7 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   { aspect: "registry", version: 4, name: "tenants", sql: registry0004 },
   // v0.3.0 contracts: direct grants and private repositories' search facts leave the directory.
   { aspect: "registry", version: 5, name: "contract", sql: registry0005 },
+  { aspect: "registry", version: 6, name: "signin-mirror", sql: registry0006 },
 ];
 
 /**
@@ -459,14 +465,17 @@ export class Registry extends DurableObject<Env> {
     });
   }
 
-  signinUnlink(login: string, ref: SignInOps.UnlinkRef, enabled: SignIn.IssuerRef[]): "ok" | "last" | "missing" {
-    return this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref, enabled));
+  /** Unlink one identity (never the last); its bookmark, so the person's next read has it. */
+  async signinUnlink(login: string, ref: SignInOps.UnlinkRef, enabled: SignIn.IssuerRef[]): Promise<Written<"ok" | "last" | "missing">> {
+    return this.written(this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref, enabled)));
   }
 
+  /** A person's identities from this object: only until D1's copy is marked mirrored (registry-client.ts signinIdentities). */
   signinIdentities(login: string): SignIn.IdentityVal[] {
     return SignInSql.selectIdentitiesOf(this.sql, login);
   }
 
+  /** The settings from this object: only until D1's copy is marked mirrored (registry-client.ts signinSettings). */
   signinSettings(): SignIn.Settings {
     return SignInOps.settings(this.sql);
   }
@@ -476,12 +485,13 @@ export class Registry extends DurableObject<Env> {
     return { ...SignInOps.settings(this.sql), invites: SignInSql.selectInvites(this.sql) };
   }
 
-  setInstanceName(name: string): SignIn.Settings {
-    return SignInOps.setName(this.sql, name);
+  /** Settings writes return their bookmark, so the administrator's next read (from D1) has them. */
+  async setInstanceName(name: string): Promise<Written<SignIn.Settings>> {
+    return this.written(SignInOps.setName(this.sql, name));
   }
 
-  setSigninPolicy(p: SignInOps.PolicyChange): SignIn.Settings {
-    return this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p));
+  async setSigninPolicy(p: SignInOps.PolicyChange): Promise<Written<SignIn.Settings>> {
+    return this.written(this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p)));
   }
 
   signinInvite(def: SignIn.InviteDef & Partial<SignIn.InviteVal>): "ok" | "exists" | "full" {

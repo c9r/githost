@@ -24,14 +24,19 @@ function setName(sql: SqlStorage, name: string): SignIn.Settings {
 }
 
 function settings(sql: SqlStorage): SignIn.Settings {
-  const join = SignInSql.selectSetting(sql, "join");
-  const domains = SignInSql.selectSetting(sql, "domains");
+  return settingsFrom((k) => SignInSql.selectSetting(sql, k));
+}
+
+/** The settings from their stored values (JSON-decoded, by key): the Registry's, or D1's copy. */
+function settingsFrom(get: (key: string) => unknown): SignIn.Settings {
+  const join = get("join");
+  const domains = get("domains");
   return {
     join: join === "open" || join === "domains" || join === "invite" ? join : DEFAULT_JOIN,
     domains: Array.isArray(domains) ? (domains as string[]) : [],
-    verifiedEmail: SignInSql.selectSetting(sql, "verifiedEmail") === true,
-    claimed: (SignInSql.selectSetting(sql, "claimed") as SignIn.Claim | undefined) ?? null,
-    name: (SignInSql.selectSetting(sql, "name") as string | undefined) ?? DEFAULT_NAME,
+    verifiedEmail: get("verifiedEmail") === true,
+    claimed: (get("claimed") as SignIn.Claim | undefined) ?? null,
+    name: (get("name") as string | undefined) ?? DEFAULT_NAME,
   };
 }
 
@@ -137,4 +142,4 @@ function invite(sql: SqlStorage, def: SignIn.InviteDef & Partial<SignIn.InviteVa
 
 export type { UnlinkRef };
 export type { PolicyChange };
-export { DEFAULT_JOIN, MAX_DOMAINS, normalizeName, setName, settings, setPolicy, normalizeDomain, normalizeEmail, lookup, admit, link, unlink, claim, invite };
+export { DEFAULT_JOIN, MAX_DOMAINS, normalizeName, setName, settings, settingsFrom, setPolicy, normalizeDomain, normalizeEmail, lookup, admit, link, unlink, claim, invite };
