@@ -93,3 +93,38 @@ describe("GET /search/repositories at scale (one Tenant call)", () => {
     for (const x of [best1, best10, recent10, all10, outsider]) expect(x.ms).toBeLessThan(5_000);
   }, 120_000);
 });
+
+// 4c-people: GET /repos/:o/:r/collaborators' tenant half (owner, org, teams) over the same org: a
+// page of 100 of the 1,001 who reach one repository (every member by the base role, a team of 50
+// of them, the org's owner), first and deep, and every page to the end, without repeats.
+describe("GET /repos/:o/:r/collaborators at scale (one Tenant call)", () => {
+  it("a page of 100 stays bounded by the page, not the org", async () => {
+    const P = 990_003;
+    await seed(P);
+    const stub = tenantStub(e, P);
+    const first = await time(() => stub.people(1, "others", "", 100));
+    const deep = await time(() => stub.people(1, "others", "m0800", 100));
+    const outside = await time(() => stub.people(38, "outside", "", 100));
+    const seen: string[] = [];
+    let worst = 0;
+    let after = "";
+    for (let i = 0; i < 20; i++) {
+      const pg = await time(() => stub.people(1, "others", after, 100));
+      worst = Math.max(worst, pg.ms);
+      seen.push(...pg.r!.rows.map((x) => x.login));
+      if (pg.r!.through === null) break;
+      after = pg.r!.through;
+    }
+    console.log(`people-scale: page 1 ${first.ms} ms, deep ${deep.ms} ms, outside ${outside.ms} ms, ${seen.length} people in ${Math.ceil(seen.length / 100)} pages, worst ${worst} ms`);
+    expect(first.r!.rows.length).toBe(100);
+    // m0001 is on team t01, which writes repository 1; the org's base role reads.
+    expect(first.r!.rows.find((x) => x.login === "m0001")).toEqual({ login: "m0001", role: "write", sources: [{ kind: "org" }, { kind: "team", team: "t01" }], refs: null });
+    expect(first.r!.rows[0]).toEqual({ login: "boss", role: "admin", sources: [{ kind: "org" }], refs: null });
+    expect(seen.length).toBe(1_001);
+    expect(new Set(seen).size).toBe(1_001);
+    // Outside collaborators: direct grants to non-members (x… on repository 38).
+    expect(outside.r!.rows.length).toBeGreaterThan(0);
+    expect(outside.r!.rows.every((x) => x.login.startsWith("x") && x.sources[0].kind === "direct")).toBe(true);
+    for (const ms of [first.ms, deep.ms, outside.ms, worst]) expect(ms).toBeLessThan(2_000);
+  }, 120_000);
+});

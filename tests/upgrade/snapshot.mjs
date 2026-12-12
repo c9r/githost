@@ -97,7 +97,7 @@ export async function snapshot({ base, admin, manifest: m, work }) {
     r.refs = await body(`${R}/refs`);
     r.commits = await body(`${R}/commits?ref=main&limit=100`);
     r.branches = await body(`${R}/branches?per_page=100`);
-    r.collaborators = await body(`${V}/collaborators?per_page=100`);
+    r.collaborators = await body(`${V}/collaborators?affiliation=direct&per_page=100`); // direct grants, as v0.1 listed them (4c-people: all adds every source)
     if (!repo.full.startsWith("acceptance/")) r.teams = await body(`${V}/teams`); // acceptance repositories have no teams (404)
     r.tags = await body(`${V}/tags?per_page=100`);
     r.tagRefs = await body(`${V}/git/refs/tags`);
