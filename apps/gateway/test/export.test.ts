@@ -113,10 +113,13 @@ describe("repository export and restore (DO side)", () => {
         .toArray()
         .map((t) => t.name)
         .sort();
+      // An FTS5 table's shadow tables (<name>_data, _idx, …) belong to it, as export.ts's userTables says.
+      const virtual = sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'").toArray().map((t) => t.name);
+      const own = all.filter((n) => !virtual.some((v) => n.startsWith(`${v}_`) && /^(data|idx|docsize|config|content)$/.test(n.slice(v.length + 1))));
       const exported = new Set(m.tables.map((t) => t.name));
-      const unaccounted = all.filter((t) => !exported.has(t) && !(t in NOT_EXPORTED));
+      const unaccounted = own.filter((t) => !exported.has(t) && !(t in NOT_EXPORTED));
       expect(unaccounted, "tables neither exported nor in NOT_EXPORTED (src/repo/export.ts)").toEqual([]);
-      const stale = Object.keys(NOT_EXPORTED).filter((t) => !all.includes(t));
+      const stale = Object.keys(NOT_EXPORTED).filter((t) => !own.includes(t));
       expect(stale, "NOT_EXPORTED names tables a Repo DO doesn't have").toEqual([]);
       for (const [t, why] of Object.entries(NOT_EXPORTED)) expect(why.length, `NOT_EXPORTED.${t} needs a reason`).toBeGreaterThan(10);
       // Paging bounds the moment by rowid: an exported table without rowids can't be exported.
