@@ -11,7 +11,9 @@
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
 // agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
 import type { AccountInfo, OwnedAgent } from "../accounts/account";
-import { MAX_AGENTS } from "../accounts/account";
+import { MAX_AGENTS, MAX_CHAIN } from "../accounts/account";
+import { exceeds, parseGrant, repoIds } from "../accounts/grant";
+import type { AgentGrant, ChainLink } from "../auth/can";
 import { createAccount } from "../accounts/create";
 import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
 import { accountStub, type Env } from "../env";
@@ -22,6 +24,7 @@ import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { registryWrite } from "../registry-client";
+import { query } from "../d1";
 import { tenantStub } from "../env";
 
 const MAX_NAME = 255;
@@ -31,13 +34,30 @@ type Owner = { login: string; type: "User" | "Organization"; id?: number };
 
 type Stats = { repos: number; pushedAt: number | null };
 
-function agentShape(origin: string, owner: Owner, a: OwnedAgent, st?: Stats) {
+/** What a created agent shows beyond the list's row (V2): its chain and grant, at creation. */
+type Tree = { chain: ChainLink[]; grant: AgentGrant | null; names: Map<number, string> };
+
+/** An agent's grant as the API shows it: repositories by owner/name (null: everything its roles allow). */
+export function grantJson(g: AgentGrant | null, names: Map<number, string>) {
+  if (!g) return null;
+  return {
+    permissions: g.permissions,
+    repositories: g.repositories === "all" ? "all" : g.repositories.map((id) => names.get(id) ?? `#${id}`),
+    refs: g.refs ?? null,
+    expires_at: iso(g.expiresAt),
+  };
+}
+
+function agentShape(origin: string, owner: Owner, a: OwnedAgent, st?: Stats, tree?: Tree) {
   return {
     login: a.login,
     id: a.id,
     type: "Bot",
     name: a.name || null,
     agent_owner: { login: owner.login, type: owner.type },
+    // V2: who made it, a person or an agent (null: a root, or made before V2 by an org's owner).
+    creator: a.creator ?? null,
+    ...(tree ? { chain: tree.chain.map((l) => ({ login: l.login, id: l.id, type: l.type })), grant: grantJson(tree.grant, tree.names) } : {}),
     created_at: iso(a.createdAt),
     revoked: a.revoked,
     html_url: `${origin}/${encodeURIComponent(a.login)}`,
@@ -112,7 +132,25 @@ async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
   return { login: view!.login, type: "Organization", id: view!.id };
 }
 
+/**
+ * An agent's own list (V2): the agents it made, from the directory by creator, a page by login.
+ * One D1 query; no stats (its owner's list has them).
+ */
+async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
+  const pg = paging(c.url);
+  const after = (c.url.searchParams.get("after") ?? "").toLowerCase();
+  const rows = await query<{ login: string; id: number; created_at: number; revoked: number }[]>(c.env, "accounts", {
+    sql: "SELECT login, id, created_at, revoked FROM accounts WHERE creator_id = ? AND type = 'Bot' AND login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
+    params: [me.id, after, pg.perPage + 1, after ? 0 : Math.min((pg.page - 1) * pg.perPage, MAX_AGENTS)],
+  });
+  const owner: Owner = { login: me.owner ?? "", type: me.ownerType === "Organization" ? "Organization" : "User" };
+  const page = rows.slice(0, pg.perPage).map((r) => agentShape(c.origin, owner, { login: r.login, id: r.id, name: "", createdAt: r.created_at, revoked: !!r.revoked, creator: me.login }));
+  return pageResponse(c, pg, page, rows.length > pg.perPage);
+}
+
 async function listAgents(c: V3Ctx): Promise<Response> {
+  const caller = c.auth?.account ?? null;
+  if (c.params.org === undefined && caller?.type === "Bot") return listMade(c, caller);
   const owner = await ownerOf(c, false);
   const pg = paging(c.url);
   const after = c.url.searchParams.get("after") ?? "";
@@ -141,10 +179,47 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   return res;
 }
 
+/**
+ * The new agent's place in the tree (V2): its owner (the namespace and billing root), creator,
+ * chain (creator first, ending at a person) and grant, checked within the creator's. An agent
+ * creating one gives it its own owner and must give a grant; a person or an org's owner may.
+ */
+async function treeOf(c: V3Ctx, v: Record<string, unknown>): Promise<{ owner: Owner; creator: { id: number; login: string } | null; chain: ChainLink[]; grant: AgentGrant | null; names: Map<number, string> }> {
+  const caller = c.auth?.account ?? null;
+  const asAgent = c.params.org === undefined && caller?.type === "Bot";
+  let owner: Owner;
+  if (asAgent) {
+    if (!caller!.owner) ghFail(403, "this agent has no owner to make agents for");
+    owner = { login: caller!.owner!, type: caller!.ownerType === "Organization" ? "Organization" : "User", ...(caller!.ownerId ? { id: caller!.ownerId } : {}) };
+  } else {
+    if (c.params.org !== undefined && caller?.type === "Bot") ghFail(403, "agents make agents through POST /api/v3/user/agents");
+    owner = await ownerOf(c, true);
+  }
+  // The creator: the caller (a person, an org's owner, an agent); the administrator token makes roots.
+  const creator = caller ? { id: caller.id, login: caller.login } : null;
+  const chain: ChainLink[] = caller ? [{ id: caller.id, login: caller.login, type: caller.type === "Bot" ? "Bot" : "User" }, ...(asAgent ? caller.chain : [])] : [];
+  if (chain.length > MAX_CHAIN) ghFail(422, `an agent's chain is at most ${MAX_CHAIN} deep (this one would be ${chain.length})`);
+  if (v.grant === undefined || v.grant === null) {
+    if (asAgent) ghFail(422, "an agent making an agent gives it a grant: {permissions, repositories, refs?, expires_at?} within its own");
+    return { owner, creator, chain, grant: null, names: new Map() };
+  }
+  const input = parseGrant(v.grant);
+  if (typeof input === "string") return ghFail(422, input);
+  const ids = input.repositories === "all" ? new Map<string, number>() : await repoIds(c.env, input.repositories);
+  const missing = input.repositories === "all" ? undefined : input.repositories.find((n) => !ids.has(n));
+  if (missing) ghFail(422, `grant.repositories: no repository ${missing}`);
+  const grant: AgentGrant = { permissions: input.permissions, repositories: input.repositories === "all" ? "all" : input.repositories.map((n) => ids.get(n)!), refs: input.refs, expiresAt: input.expiresAt };
+  const names = new Map([...ids].map(([n, id]) => [id, n] as [number, string]));
+  const excess = asAgent ? exceeds(grant, caller!.grant, (id) => names.get(id) ?? `repository ${id}`) : null;
+  if (excess) ghFail(422, `the grant exceeds this agent's own: ${excess}`);
+  return { owner, creator, chain, grant, names };
+}
+
 async function createAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
-  const owner = await ownerOf(c, true);
   const v = await jsonBody(c);
+  const tree = await treeOf(c, v);
+  const owner = tree.owner;
   const login = typeof v.login === "string" ? v.login.trim() : "";
   if (!validLogin(login)) ghFail(422, invalidLogin("invalid login", login));
   const name = v.name === undefined || v.name === null ? "" : typeof v.name === "string" ? v.name.trim().slice(0, MAX_NAME) : ghFail(422, "name must be a string");
@@ -158,13 +233,13 @@ async function createAgent(c: V3Ctx): Promise<Response> {
     const g = ghRefusal(r, c.origin);
     ghFail(403, g.message, g.extra);
   }
-  const id = await createAccount(c.env, { login, type: "Bot", owner: owner.login, name });
+  const id = await createAccount(c.env, { login, type: "Bot", owner: owner.login, name, creator: tree.creator, grant: tree.grant, chain: tree.chain });
   if (id === null) {
     await list.dropAgent(login);
     ghFail(422, "login taken");
   }
-  await list.agentMade(login, id!, name);
-  return ghJson(agentShape(c.origin, owner, { login, id: id!, name, createdAt: Date.now(), revoked: false }), 201);
+  await list.agentMade(login, id!, name, tree.creator?.login ?? null);
+  return ghJson(agentShape(c.origin, owner, { login, id: id!, name, createdAt: Date.now(), revoked: false, creator: tree.creator?.login ?? null }, undefined, tree), 201);
 }
 
 async function revokeAgent(c: V3Ctx): Promise<Response> {

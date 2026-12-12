@@ -20,6 +20,8 @@ export type ProvRow = {
   origin: string | null;
   at: number;
   seq: number | null;
+  /** V2: the agent's chain as stored (JSON [{id, login, type}]), or null. */
+  chain?: string | null;
 };
 
 /** What a push carries for provenance (git.ts): its `-o session=`, and its trailer sessions. */
@@ -77,8 +79,22 @@ export function migrateProvenance(sql: SqlStorage): void {
   }
 }
 
+/** A stored chain column back to links; [] when absent or unreadable. */
+export function parseChain(s: string | null | undefined): { id: number; login: string; type: string }[] {
+  if (!s) return [];
+  try {
+    const v = JSON.parse(s);
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+/** An agent's chain as the API shows it: [{login, id, type}], creator first. */
+export const chainJson = (c: { id: number; login: string; type: string }[] | null | undefined) => (c ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
+
 /** A Bot's owner, from the actor (authorize's account): login and id, or nulls. */
-const ownerOf = (a: Actor) => ({ owner: a.owner ?? null, owner_id: a.owner ? (a.ownerId ?? null) : null });
+const ownerOf = (a: Actor) => ({ owner: a.owner ?? null, owner_id: a.owner ? (a.ownerId ?? null) : null, chain: a.chain?.length ? JSON.stringify(a.chain) : null });
 
 /**
  * Attribute commits to the push or merge that brought them in: the first one keeps them
@@ -93,8 +109,8 @@ export function recordCommits(sql: SqlStorage, oids: string[], a: Actor, seq: nu
     const had = sql.exec<{ agent_id: number | null; session: string | null }>("SELECT agent_id, session FROM commit_pushes WHERE oid = ?", oid).toArray()[0];
     if (!had) {
       sql.exec(
-        "INSERT INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        oid, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, session, session ? via : null,
+        "INSERT INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via, chain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        oid, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, session, session ? via : null, o.chain,
       );
     } else if (session && had.session === null && had.agent_id !== null && had.agent_id === (a.id ?? null)) {
       sql.exec("UPDATE commit_pushes SET session = ?, session_via = ? WHERE oid = ? AND session IS NULL", session, via, oid);
@@ -111,16 +127,16 @@ export function recordRewrites(sql: SqlStorage, pairs: [string, string][], a: Ac
   for (const [old, neu] of pairs) {
     const src = sql.exec<{ session: string | null }>("SELECT session FROM commit_pushes WHERE oid = ?", old).toArray()[0];
     sql.exec(
-      "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      neu, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, src?.session ?? null, src?.session ? "rebase" : null, old,
+      "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via, origin, chain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      neu, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, src?.session ?? null, src?.session ? "rebase" : null, old, o.chain,
     );
   }
 }
 
-/** The columns ref_log rows gain: who (by id), for whom, and the push's session option. */
-export function refLogProvenance(a: Actor): [number | null, string | null, number | null, string | null] {
+/** The columns ref_log rows gain: who (by id), for whom, the push's session option, and the agent's chain (V2). */
+export function refLogProvenance(a: Actor): [number | null, string | null, number | null, string | null, string | null] {
   const o = ownerOf(a);
-  return [a.id ?? null, o.owner, o.owner_id, a.session ?? null];
+  return [a.id ?? null, o.owner, o.owner_id, a.session ?? null, o.chain];
 }
 
 /** A squash commit made by a merge: its trailer sessions show `via: "squash"`. */
@@ -134,6 +150,8 @@ export function pushEventProvenance(a: Actor, p: PushProvenance | null) {
   return {
     pushed_by: { login: a.name, id: a.id ?? null, type: a.kind === "agent" ? "Bot" : "User", kind: a.kind },
     on_behalf_of: o.owner ? { login: o.owner, id: o.owner_id } : null,
+    // V2: from its creator up to a person ([] for a person or a root agent).
+    chain: chainJson(a.chain),
     session: a.session ?? null,
     sessions: p?.trailers ?? [],
     sessions_truncated: !!p?.truncated,
@@ -145,8 +163,8 @@ export function provenanceRows(sql: SqlStorage, oids: string[]): Record<string, 
   const out: Record<string, ProvRow> = {};
   for (const oid of oids.slice(0, MAX_JOIN)) {
     const r =
-      sql.exec<ProvRow>("SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq FROM commit_pushes WHERE oid = ?", oid).toArray()[0] ??
-      sql.exec<ProvRow>("SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1", oid).toArray()[0];
+      sql.exec<ProvRow>("SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq, chain FROM commit_pushes WHERE oid = ?", oid).toArray()[0] ??
+      sql.exec<ProvRow>("SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq, chain FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1", oid).toArray()[0];
     if (r) out[oid] = r;
   }
   return out;

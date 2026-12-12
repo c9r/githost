@@ -1,0 +1,95 @@
+// An agent's grant (V2, program agents-tree.md "The rule": grants only narrow). The fine-grained
+// token's shape, `{permissions, repositories, refs?, expires_at?}`, with repositories kept by id
+// (a rename never changes what a grant covers) and shown as owner/name. Checked once, at creation:
+// a new agent's grant must lie within its creator's (a person's is everything its roles allow).
+import { TOKEN_PERMISSIONS } from "../auth/actions";
+import type { AgentGrant } from "../auth/can";
+import { query } from "../d1";
+import { normalizePattern } from "../patterns";
+
+/** At most this many repositories in a grant (a token's limit). */
+export const MAX_GRANT_REPOS = 100;
+/** At most this many ref patterns. */
+export const MAX_GRANT_REFS = 20;
+
+/** A grant as the API takes it, before its repositories are resolved; or the refusal's words. */
+export type GrantInput = { permissions: Record<string, "read" | "write">; repositories: string[] | "all"; refs: string[] | null; expiresAt: number | null };
+
+export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return 'grant must be an object: {"permissions", "repositories", "refs"?, "expires_at"?}';
+  const g = v as Record<string, unknown>;
+  const p = g.permissions;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return 'grant.permissions must be an object, e.g. {"contents": "write"}';
+  const permissions: Record<string, "read" | "write"> = {};
+  for (const [k, lvl] of Object.entries(p as Record<string, unknown>)) {
+    if (!(TOKEN_PERMISSIONS as readonly string[]).includes(k)) return `unknown permission ${k}; one of ${TOKEN_PERMISSIONS.join(", ")}`;
+    if (lvl !== "read" && lvl !== "write") return `permission ${k} must be read or write`;
+    permissions[k] = lvl;
+  }
+  const r = g.repositories;
+  let repositories: string[] | "all";
+  if (r === undefined || r === "all") repositories = "all";
+  else if (Array.isArray(r) && r.length <= MAX_GRANT_REPOS && r.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x))) repositories = [...new Set((r as string[]).map((x) => x.toLowerCase()))];
+  else return `grant.repositories must be "all" or a list of at most ${MAX_GRANT_REPOS} "owner/name"`;
+  let refs: string[] | null = null;
+  if (g.refs !== undefined && g.refs !== null) {
+    if (!Array.isArray(g.refs) || !g.refs.length || g.refs.length > MAX_GRANT_REFS || !g.refs.every((x) => typeof x === "string" && x.length > 0 && x.length <= 200))
+      return `grant.refs must be a list of 1 to ${MAX_GRANT_REFS} ref patterns`;
+    refs = [...new Set((g.refs as string[]).map((x) => normalizePattern(x)))];
+  }
+  let expiresAt: number | null = null;
+  if (g.expires_at !== undefined && g.expires_at !== null) {
+    expiresAt = Date.parse(String(g.expires_at));
+    if (!Number.isFinite(expiresAt) || expiresAt <= now) return "grant.expires_at must be an ISO 8601 time in the future";
+  }
+  return { permissions, repositories, refs, expiresAt };
+}
+
+/** Repository ids by owner/name (lower case), from the directory: one D1 query. */
+export async function repoIds(env: object, names: string[]): Promise<Map<string, number>> {
+  if (!names.length) return new Map();
+  const rows = await query<{ id: number; full_name_lc: string }[]>(env, "accounts", {
+    sql: "SELECT id, full_name_lc FROM repos WHERE full_name_lc IN (SELECT lower(value) FROM json_each(?))",
+    params: [JSON.stringify(names.slice(0, MAX_GRANT_REPOS))],
+  });
+  return new Map(rows.map((r) => [r.full_name_lc, r.id]));
+}
+
+/** owner/name by repository id, from the directory: one D1 query (what a grant shows). */
+export async function repoNames(env: object, ids: number[]): Promise<Map<number, string>> {
+  if (!ids.length) return new Map();
+  const rows = await query<{ id: number; owner: string; name: string }[]>(env, "accounts", {
+    sql: "SELECT id, owner, name FROM repos WHERE id IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(ids.slice(0, MAX_GRANT_REPOS))],
+  });
+  return new Map(rows.map((r) => [r.id, `${r.owner}/${r.name}`]));
+}
+
+const LEVEL = { read: 1, write: 2 } as const;
+
+/**
+ * Whether `child` lies within `parent` (null: a person's, everything): the words naming what
+ * exceeds it, or null. Permissions by level, repositories as a set (by id), refs as a set of
+ * patterns (the child must keep every one the parent has, or narrower ones it lists itself, which
+ * this checks as a subset), and expiry no later.
+ */
+export function exceeds(child: AgentGrant, parent: AgentGrant | null, names: (id: number) => string = (id) => `repository ${id}`): string | null {
+  if (!parent) return null;
+  for (const [k, lvl] of Object.entries(child.permissions)) {
+    const have = parent.permissions[k];
+    if (!have || LEVEL[lvl] > LEVEL[have]) return `permission ${k}: ${lvl} exceeds the creator's grant (${have ? `${k}: ${have}` : `no ${k}`})`;
+  }
+  if (parent.repositories !== "all") {
+    if (child.repositories === "all") return 'repositories "all" exceeds the creator\'s grant (a list)';
+    const extra = child.repositories.find((id) => !(parent.repositories as number[]).includes(id));
+    if (extra !== undefined) return `${names(extra)} is outside the creator's grant`;
+  }
+  if (parent.refs?.length) {
+    if (!child.refs?.length) return `refs: the creator's grant is limited to ${parent.refs.join(", ")}`;
+    const extra = child.refs.find((p) => !parent.refs!.includes(p));
+    if (extra) return `ref pattern ${extra} is outside the creator's grant (${parent.refs.join(", ")})`;
+  }
+  if (parent.expiresAt !== null && (child.expiresAt === null || child.expiresAt > parent.expiresAt))
+    return `expires_at must be no later than the creator's grant (${new Date(parent.expiresAt).toISOString()})`;
+  return null;
+}

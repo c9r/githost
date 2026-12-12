@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
-import type { TokenLimits } from "../auth/can";
+import type { AgentGrant, ChainLink, TokenLimits } from "../auth/can";
 import { type Env } from "../env";
 import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
 import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, type RateState, type Resource } from "./ratelimit";
@@ -12,9 +12,11 @@ import account0002 from "../../migrations/account/0002-tokens-ended.sql";
 import account0003 from "../../migrations/account/0003-repo-invitations.sql";
 import account0004 from "../../migrations/account/0004-org-invitations.sql";
 import account0005 from "../../migrations/account/0005-owner-type.sql";
+import account0006 from "../../migrations/account/0006-agent-tree.sql";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
 import { pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
+import { narrowNotice, narrowPage } from "./narrow";
 import { warnIfLarge } from "../storagewatch";
 import { type ComputeCharge, type Notice, type PlanChange, type PlanChangeResult, planPage, type PushAdmission, type Refusal, type UsageView, type Warning } from "../plans/plans";
 import { NOTICE_RECIPIENTS, notifyAccount } from "../events/notify";
@@ -50,6 +52,10 @@ export interface AccountInfo {
   ownerId: number | null;
   /** That owner's type (`agent_owner.type`); null until known (backfilled by the alarm with the id). */
   ownerType: AccountType | null;
+  /** V2: an agent's creator (the authority edge), its grant and chain; null, null, [] for a root. */
+  creator: { id: number; login: string } | null;
+  grant: AgentGrant | null;
+  chain: ChainLink[];
   siteAdmin: boolean;
   createdAt: number;
   /** Organizations: the role every member gets on the org's repositories. */
@@ -123,6 +129,17 @@ export interface OwnedAgent {
   name: string;
   createdAt: number;
   revoked: boolean;
+  /** V2: who made it (a person, or another of this owner's agents); null on rows from before. */
+  creator?: string | null;
+}
+
+/** V2: where an agent's chain caps a role it held (the narrowing walk; never silent). */
+export interface Narrowed {
+  repo: string;
+  was: Role;
+  now: Role | null;
+  by: string;
+  at: number;
 }
 
 /**
@@ -177,7 +194,12 @@ export interface OwnerView {
   botOwner: string | null;
   /** teams: ids (can() matches grants by id); slugs: the same teams' slugs (CODEOWNERS' `@org/slug`). */
   membership: { role: "member" | "owner"; teams: string[]; slugs?: string[] } | null;
+  /** Asked with a chain (V2): each ancestor's membership here, by login lowercased. */
+  chain?: Record<string, OwnerView["membership"]>;
 }
+
+/** The most chain links ownerView answers for (an agent's chain is at most 8). */
+export const MAX_CHAIN = 8;
 
 type Row = Record<string, SqlStorageValue>;
 
@@ -313,6 +335,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 3, name: "repo-invitations", sql: account0003 },
   { aspect: "account", version: 4, name: "org-invitations", sql: account0004 },
   { aspect: "account", version: 5, name: "owner-type", sql: account0005 },
+  { aspect: "account", version: 6, name: "agent-tree", sql: account0006 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -353,7 +376,8 @@ export class Account extends DurableObject<Env> {
     applyAspectMigrations(ctx.storage, ACCOUNT_MIGRATIONS);
     this.outbox = new Outbox({ sql: this.sql, queue: env.EVENTS, storage: ctx.storage, state: () => null });
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
-    if (this.needsOwner()) ctx.blockConcurrencyWhile(async () => {
+    // V2: a person's agent from before gets its creator and chain, then walks what that narrowed.
+    if (this.needsOwner() || this.treeWork()) ctx.blockConcurrencyWhile(async () => {
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
     });
   }
@@ -370,6 +394,9 @@ export class Account extends DurableObject<Env> {
       ownerId: (r.owner_id as number | null | undefined) ?? null,
       // '' is "looked, and the owner wasn't there" (backfillOwner): not known, so null.
       ownerType: r.owner && r.owner_type ? (r.owner_type as AccountType) : null,
+      creator: r.creator_id != null ? { id: r.creator_id as number, login: (r.creator_login as string) ?? "" } : null,
+      grant: r.grant_json ? (JSON.parse(r.grant_json as string) as AgentGrant) : null,
+      chain: r.chain ? (JSON.parse(r.chain as string) as ChainLink[]) : [],
       siteAdmin: !!r.site_admin,
       createdAt: r.created_at as number,
       baseRole: (r.base_role as Role | null) ?? null,
@@ -384,12 +411,16 @@ export class Account extends DurableObject<Env> {
    * list of site admins, for notification recipients) comes from its own outbox; the envelope's
    * `organization` is the account itself, users and bots too.
    */
-  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; ownerType?: AccountType | null; siteAdmin?: boolean; baseRole?: Role | null; tenant?: number }): Promise<boolean> {
+  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; ownerType?: AccountType | null; siteAdmin?: boolean; baseRole?: Role | null; tenant?: number; creator?: { id: number; login: string } | null; grant?: AgentGrant | null; chain?: ChainLink[] }): Promise<boolean> {
     if (this.info()) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
-        "INSERT INTO account (id, login, type, name, bio, owner, owner_id, owner_type, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        a.id, a.login, a.type, a.name ?? "", a.bio ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.owner ? (a.ownerType ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
+        "INSERT INTO account (id, login, type, name, bio, owner, owner_id, owner_type, creator_id, creator_login, grant_json, chain, narrow_state, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        a.id, a.login, a.type, a.name ?? "", a.bio ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.owner ? (a.ownerType ?? null) : null,
+        a.creator?.id ?? null, a.creator?.login ?? null, a.grant ? JSON.stringify(a.grant) : null, a.chain?.length ? JSON.stringify(a.chain) : null,
+        // Made under V2: nothing to walk (its grant was checked at creation); only older agents narrow.
+        a.type === "Bot" ? "done" : null,
+        a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
       setOrgIdentity(this.sql, { id: a.id, login: a.login, tenant: a.tenant ?? tenantOf({ id: a.id, type: a.type, ownerId: a.owner ? (a.ownerId ?? null) : null }) });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
@@ -398,8 +429,15 @@ export class Account extends DurableObject<Env> {
     return true;
   }
 
-  profile(): AccountInfo | null {
-    return this.info();
+  /** The account, and for an agent where its chain narrowed what it held (V2; at most 100, newest first). */
+  profile(): (AccountInfo & { narrowed?: Narrowed[] }) | null {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return a;
+    const narrowed = this.sql
+      .exec<{ repo: string; was: Role; now: Role | null; by_login: string; at: number }>("SELECT repo, was, now, by_login, at FROM narrowed ORDER BY at DESC, repo LIMIT 100")
+      .toArray()
+      .map((r) => ({ repo: r.repo, was: r.was, now: r.now, by: r.by_login, at: r.at }));
+    return { ...a, narrowed };
   }
 
   // ---- repository invitations held (threat review H6; migrations/account/0003) ----
@@ -943,8 +981,8 @@ export class Account extends DurableObject<Env> {
   }
 
   /** Fill in a reserved agent's id and name once it is made. */
-  agentMade(login: string, id: number, name: string): void {
-    this.sql.exec("UPDATE agents SET id = ?, name = ? WHERE login_lc = ?", id, name, login.toLowerCase());
+  agentMade(login: string, id: number, name: string, creator: string | null = null): void {
+    this.sql.exec("UPDATE agents SET id = ?, name = ?, creator_login = ? WHERE login_lc = ?", id, name, creator, login.toLowerCase());
   }
 
   dropAgent(login: string): void {
@@ -966,35 +1004,41 @@ export class Account extends DurableObject<Env> {
    */
   agents(after: string, limit: number, offset = 0): OwnedAgent[] {
     return this.sql
-      .exec<{ login: string; id: number; name: string; created_at: number; revoked: number }>(
-        "SELECT login, id, name, created_at, revoked FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
+      .exec<{ login: string; id: number; name: string; created_at: number; revoked: number; creator_login: string | null }>(
+        "SELECT login, id, name, created_at, revoked, creator_login FROM agents WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
         after.toLowerCase(),
         Math.max(1, Math.min(limit, 101)),
         Math.max(0, Math.min(offset, MAX_AGENTS)),
       )
       .toArray()
-      .map((r) => ({ login: r.login, id: r.id, name: r.name, createdAt: r.created_at, revoked: !!r.revoked }));
+      .map((r) => ({ login: r.login, id: r.id, name: r.name, createdAt: r.created_at, revoked: !!r.revoked, creator: r.creator_login ?? null }));
   }
 
   // ---- organizations ----
 
   /** For authorize(): this account as a repository owner, seen by `login` (null: anonymous). */
-  ownerView(login: string | null): OwnerView | null {
+  /**
+   * The caller's standing here, and with `chain` (V2: an agent's ancestors, ≤ MAX_CHAIN) each
+   * ancestor's membership, in the same call: what authorize() caps an agent's role by.
+   */
+  ownerView(login: string | null, chain: string[] = []): OwnerView | null {
     const a = this.info();
     if (!a) return null;
-    let membership: OwnerView["membership"] = null;
-    if (a.type === "Organization" && login) {
-      const lc = login.toLowerCase();
-      const m = this.sql.exec<{ role: "member" | "owner" }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0];
-      if (m) {
-        // By team id (can() matches grants by id, not slug).
-        const rows = this.sql
-          .exec<{ tid: number; slug: string }>("SELECT t.tid, t.slug FROM team_members m JOIN teams t ON t.slug = m.slug WHERE m.login_lc = ? ORDER BY t.tid", lc)
-          .toArray();
-        membership = { role: m.role, teams: rows.map((t) => String(t.tid)), slugs: rows.map((t) => t.slug) };
-      }
-    }
-    return { type: a.type, login: a.login, id: a.id, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership };
+    const view: OwnerView = { type: a.type, login: a.login, id: a.id, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership: login ? this.membershipOf(a, login) : null };
+    if (chain.length) view.chain = Object.fromEntries(chain.slice(0, MAX_CHAIN).map((l) => [l.toLowerCase(), this.membershipOf(a, l)]));
+    return view;
+  }
+
+  private membershipOf(a: AccountInfo, login: string): OwnerView["membership"] {
+    if (a.type !== "Organization") return null;
+    const lc = login.toLowerCase();
+    const m = this.sql.exec<{ role: "member" | "owner" }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0];
+    if (!m) return null;
+    // By team id (can() matches grants by id, not slug).
+    const rows = this.sql
+      .exec<{ tid: number; slug: string }>("SELECT t.tid, t.slug FROM team_members m JOIN teams t ON t.slug = m.slug WHERE m.login_lc = ? ORDER BY t.tid", lc)
+      .toArray();
+    return { role: m.role, teams: rows.map((t) => String(t.tid)), slugs: rows.map((t) => t.slug) };
   }
 
   private org(): AccountInfo {
@@ -1026,6 +1070,7 @@ export class Account extends DurableObject<Env> {
    */
   async alarm(): Promise<void> {
     await this.backfillOwner();
+    await this.backfillTree();
     await this.outbox.flush();
     const now = Date.now();
     await this.outbox.prune(now);
@@ -1042,6 +1087,67 @@ export class Account extends DurableObject<Env> {
   private needsOwner(): string | null {
     const r = this.sql.exec<{ owner: string | null; owner_id: number | null; owner_type: string | null }>("SELECT owner, owner_id, owner_type FROM account WHERE type = 'Bot' LIMIT 1").toArray()[0];
     return r?.owner && (r.owner_id === null || r.owner_type === null) ? r.owner : null;
+  }
+
+  /**
+   * V2 (agents-tree.md): a person's agent from before V2 is a root with no chain; it gets its
+   * owner as creator and chain (no call: the owner's id is here), then 'walking'. An org's agent
+   * from before stays a root. 'walking' or this: the alarm has V2 work.
+   */
+  private treeWork(): "fill" | "walk" | null {
+    const r = this.sql
+      .exec<{ owner: string | null; owner_id: number | null; owner_type: string | null; chain: string | null; narrow_state: string | null }>(
+        "SELECT owner, owner_id, owner_type, chain, narrow_state FROM account WHERE type = 'Bot' LIMIT 1",
+      )
+      .toArray()[0];
+    if (!r) return null;
+    if (r.narrow_state === "walking") return "walk";
+    return r.narrow_state === null && r.chain === null && r.owner && r.owner_id !== null && r.owner_type === "User" ? "fill" : null;
+  }
+
+  /** The fill, then a page of the narrowing walk per alarm (≤ NARROW_PAGE Repo calls), then one notice to the person. */
+  private async backfillTree(): Promise<void> {
+    let work = this.treeWork();
+    if (!work) return;
+    if (work === "fill") {
+      const a = this.info()!;
+      const chain: ChainLink[] = [{ id: a.ownerId!, login: a.owner!, type: "User" }];
+      this.sql.exec(
+        "UPDATE account SET creator_id = ?, creator_login = ?, chain = ?, narrow_state = 'walking', narrow_after = '' WHERE chain IS NULL",
+        a.ownerId, a.owner, JSON.stringify(chain),
+      );
+      work = "walk";
+    }
+    const a = this.info()!;
+    const after = this.sql.exec<{ narrow_after: string | null }>("SELECT narrow_after FROM account").one().narrow_after ?? "";
+    let page: Awaited<ReturnType<typeof narrowPage>>;
+    try {
+      page = await narrowPage(this.env, { id: a.id, login: a.login, owner: a.owner, ownerId: a.ownerId ?? null, ownerType: a.ownerType ?? null, chain: a.chain ?? [] }, after);
+    } catch (e) {
+      // A Repo DO that can't answer now: the next alarm tries this page again.
+      console.error(`narrow ${a.login}: ${(e as Error).message}`);
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      return;
+    }
+    const now = Date.now();
+    for (const r of page.rows)
+      this.sql.exec("INSERT OR REPLACE INTO narrowed (repo, was, now, by_login, at) VALUES (?, ?, ?, ?, ?)", r.repo, r.was, r.now, r.by, now);
+    if (page.next !== null) {
+      this.sql.exec("UPDATE account SET narrow_after = ?", page.next);
+      await this.ctx.storage.setAlarm(now + 1000);
+      return;
+    }
+    this.sql.exec("UPDATE account SET narrow_state = 'done', narrow_after = NULL");
+    const total = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM narrowed").one().n;
+    if (!total) return;
+    const rows = this.sql.exec<{ repo: string; was: Role; now: Role | null }>("SELECT repo, was, now FROM narrowed ORDER BY repo LIMIT 3").toArray();
+    const person = a.chain![a.chain!.length - 1].login;
+    try {
+      await notifyAccount(this.env, [person], { title: narrowNotice(a.login, person, rows, total), url: `/agents/${a.login}` }, `agents:${a.login.toLowerCase()}:narrowed`);
+    } catch (e) {
+      // A courtesy: the agent's page and the Access page say the same.
+      console.error(`narrow ${a.login}: notice: ${(e as Error).message}`);
+    }
   }
 
   private async backfillOwner(): Promise<void> {

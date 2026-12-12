@@ -147,7 +147,7 @@ export function legacyVerdictCounts(by: { login: string; kind: string; owner: st
 
 /** The actor of a store write as canDecide's Decider. `role` is what the route already checked. */
 export function actorDecider(a: Actor, role: Decider["role"] = "write"): Decider {
-  return { id: a.id || -1, login: a.name, type: a.kind === "agent" ? "Bot" : "User", owner: a.owner ?? null, ownerId: a.owner ? (a.ownerId ?? null) : null, role };
+  return { id: a.id || -1, login: a.name, type: a.kind === "agent" ? "Bot" : "User", owner: a.owner ?? null, ownerId: a.owner ? (a.ownerId ?? null) : null, ...(a.chain?.length ? { chainIds: a.chain.map((l) => l.id) } : {}), role };
 }
 
 /**
@@ -247,7 +247,7 @@ export function reopenMerge(db: Db, a: Actor, decision: number, now: number, rea
 
 // ---- records ----
 
-export type Actor = { repo: string; name: string; kind: Kind; id?: number; owner?: string | null; ownerId?: number | null };
+export type Actor = { repo: string; name: string; kind: Kind; id?: number; owner?: string | null; ownerId?: number | null; chain?: { id: number; login: string; type: "User" | "Bot" }[] };
 
 function hops(sql: SqlStorage, id: number): Hop[] {
   return sql

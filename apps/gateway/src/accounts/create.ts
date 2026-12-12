@@ -6,6 +6,7 @@ import { accountStub, type Env, repoStub } from "../env";
 import type { Actor } from "../repo";
 import type { Collaborator } from "../repo/access";
 import type { AccountType } from "./account";
+import type { AgentGrant, ChainLink } from "../auth/can";
 import { anyLimits } from "../plans/plans-config";
 import type { Refusal } from "../plans/plans";
 import { ACCEPTANCE_ORG, type RepoName, repoName, type RepoRef, repoRef } from "./names";
@@ -13,9 +14,13 @@ import { registryWrite } from "../registry-client";
 
 export async function createAccount(
   env: Env,
-  a: { login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null },
+  a: {
+    login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; siteAdmin?: boolean; baseRole?: Role | null;
+    /** V2: an agent's creator, grant and chain (creator first); none for a root. */
+    creator?: { id: number; login: string } | null; grant?: AgentGrant | null; chain?: ChainLink[];
+  },
 ): Promise<number | null> {
-  const made = await registryWrite(env, (r) => r.createAccountWithOwner({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin }));
+  const made = await registryWrite(env, (r) => r.createAccountWithOwner({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin, creatorId: a.creator?.id ?? null }));
   if (made === null) return null;
   await accountStub(env, a.login).create({ ...a, id: made.id, ownerId: made.ownerId, ownerType: made.ownerType, tenant: made.tenant });
   return made.id;
