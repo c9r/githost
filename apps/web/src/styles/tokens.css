@@ -212,7 +212,7 @@
 
   /* ---- Spacing levels: every padding, margin and gap is one of these (the owner's decision,
      2026-12-12; program projects/design/system/SPACING.md). The scale above is what they're made
-     of; components use the levels. tests/ui/spacing.mjs lists what doesn't. */
+     of; components use the levels. tests/ui/spacing.ts lists what doesn't. */
   --space-pair: var(--space-1); /* an icon or mark and its own word: one thing */
   --space-inline: var(--space-2); /* between things in a line; a label over its field */
   --pad-inline: var(--card-pad); /* the one inset: text in rows and sheet heads lines up */
