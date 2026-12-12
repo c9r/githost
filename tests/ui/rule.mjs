@@ -140,7 +140,8 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
         if (f.length === 1) items.push({ rect: f[0].rect, baseline: f[0].baseline, text: f[0].text, el: row });
         continue;
       }
-      if (n.nodeType !== 1 || n.matches(SKIP) || n.matches(BOXES) || n.matches(CONTROL) || n.querySelector(CONTROL) || !shown(n)) continue;
+      // A superscript or subscript (a footnote's number) is off the baseline by design.
+      if (n.nodeType !== 1 || n.matches(SKIP) || n.matches(BOXES) || n.matches(CONTROL) || n.matches("sup, sub") || n.querySelector(CONTROL) || !shown(n)) continue;
       const own = texts(n, () => true);
       if (!own.length) continue;
       const fs = own.flatMap(fragments);

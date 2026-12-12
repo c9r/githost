@@ -198,13 +198,13 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <h2 id="state-h">State</h2>
       <Specimen title="StateLabel by kind" note="a state: icon, word and color; md fills, sm tints (tables and lists)" wide>
         <ul class="ui-matrix">
-          {stateMatrix.map(([k, ss]) => <li><code class="state-kind">kind="{k}"</code><span class="row">{ss.map((s) => <StateLabel kind={k} state={s} />)}</span><span class="row">{ss.map((s) => <StateLabel kind={k} state={s} size="sm" />)}</span></li>)}
+          {stateMatrix.map(([k, ss]) => <li><code class="state-kind">kind="{k}"</code><span class="row baseline">{ss.map((s) => <StateLabel kind={k} state={s} />)}</span><span class="row baseline">{ss.map((s) => <StateLabel kind={k} state={s} size="sm" />)}</span></li>)}
           <li><code class="state-kind">merge</code><span class="row">{["clean", "fast-forward", "conflict", "unknown"].map((s) => <StateLabel state={s} />)}</span></li>
         </ul>
       </Specimen>
       <Specimen title="IssueState" note="a pull request's or issue's state, from its fields: open, draft, merged, closed, not planned">
-        <div class="row"><IssueState state="open" pull={{ merged: false }} /><IssueState state="open" pull={{ merged: false, draft: true }} /><IssueState state="closed" pull={{ merged: true }} /><IssueState state="closed" pull={{ merged: false }} /></div>
-        <div class="row"><IssueState state="open" /><IssueState state="closed" reason="completed" /><IssueState state="closed" reason="not_planned" /><IssueState state="open" size="sm" /></div>
+        <div class="row baseline"><IssueState state="open" pull={{ merged: false }} /><IssueState state="open" pull={{ merged: false, draft: true }} /><IssueState state="closed" pull={{ merged: true }} /><IssueState state="closed" pull={{ merged: false }} /></div>
+        <div class="row baseline"><IssueState state="open" /><IssueState state="closed" reason="completed" /><IssueState state="closed" reason="not_planned" /><IssueState state="open" size="sm" /></div>
       </Specimen>
       <Specimen title="Label" note="a fact, neutral unless it carries a role; size sm">
         <div class="row">{(["default", "accent", "success", "danger", "done", "attention"] as const).map((v) => <Label variant={v}>{v}</Label>)}</div>
