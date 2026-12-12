@@ -42,9 +42,10 @@ import {
   setVisibility,
   collaboratorId,
 } from "./repo/access";
-import type { Role } from "./auth/actions";
+import type { Action, Role } from "./auth/actions";
+import { JOB_ACTOR } from "./auth/jobtoken";
 import { parseRepo, storageKey } from "./accounts/names";
-import { kindOf } from "./auth/authorize";
+import { type Asker, decide, kindOf, subjectHere } from "./auth/authorize";
 import { type Owners, ownersToRequest } from "./pulls/owners";
 import { ledgerName } from "./forks/store";
 import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED, type ForkLinks } from "./pulls/forks";
@@ -57,7 +58,10 @@ import type { PreparedDelivery } from "./hooks/deliver";
 
 /** Who changes access when no caller is named (the acceptance administrator, migrations). */
 const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
-import { searchDocs } from "./issues/search";
+import * as rs from "./search/repo";
+import type { EngineCommit } from "./search/meta";
+import { handleOf } from "./search/names";
+import type { SearchEnv } from "./search/seam";
 import { retain, retainBy } from "./retention";
 import { normalizePattern } from "./patterns";
 import { warnIfLarge } from "./storagewatch";
@@ -597,6 +601,8 @@ export class Repo extends DurableObject<Env> {
     await retain(this.ctx.storage, "ci_artifacts", now, (t) => pruneArtifactRows(this.sql, t));
     await retain(this.ctx.storage, "ci_caches", now, (t) => pruneCacheRows(this.sql, t));
     await retain(this.ctx.storage, "ci_archive", now, (t) => archiveChecks(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
+    // Not retention, but the same bounded pages: the search index's backfill after the upgrade.
+    await retain(this.ctx.storage, "search_fts", now, (t) => (this.ctx.storage.transactionSync(() => rs.ftsBackfill(this.sql)) ? null : t));
   }
 
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
@@ -752,9 +758,79 @@ export class Repo extends DurableObject<Env> {
     }
   }
 
-  /** A page of issue and pull request search documents (src/issues/search.ts), read-only. */
-  searchIssues(afterSeq: number, afterNumber: number | null) {
-    return searchDocs(this.sql, afterSeq, afterNumber);
+  // ---- search (src/search/repo.ts, docs/SEARCH.md) ----
+
+  /**
+   * This repository's part of a search (GET /search/code, /commits, /issues with `repo:`): access
+   * is checked here, for the caller the Worker verified (`a`), so a `repo:` costs one call. A
+   * refusal says only what the caller may know (404 for a repository it can't see). While an
+   * index is still being built the answer says `incomplete`, and asks for the build: the issue
+   * index's backfill from the alarm, the commit walk and code index through the search queue
+   * (at most once per SEARCH_ASK_MS).
+   */
+  async search(a: Asker, req: rs.RepoSearchReq): Promise<rs.RepoSearchRes> {
+    const part = this.policy(a.job ? JOB_ACTOR : a.subject.type === "Anonymous" ? null : a.subject.login, a.job ? { run: a.job.run, job: a.job.job, att: a.job.att } : undefined, a.meter);
+    const { subject, policy } = await subjectHere(this.env, part, a);
+    const rate = part?.rate;
+    const may = (act: Action) => decide(subject, policy, act).ok;
+    const deny = (): rs.RepoSearchRes => ({ ok: false, anonymous: subject.type === "Anonymous", rate });
+    const full = repoIdentity(this.sql)?.full_name ?? this.meta("full_name") ?? "";
+    const now = Date.now();
+    if (req.kind === "issues") {
+      const kinds = { issues: req.issues && may("issues:read"), pulls: req.pulls && may("pulls:read") };
+      if (!may("issues:read") && !may("pulls:read")) return deny();
+      const ready = rs.ftsReady(this.sql);
+      if (!ready) await retainBy(this.ctx.storage, "search_fts", now);
+      const r = rs.searchIssues(this.sql, req.q, kinds, req.page);
+      return { ok: true, repo: full, incomplete: !ready, total: r.total, issues: r.rows, rate };
+    }
+    if (!may("contents:read")) return deny();
+    const head = this.headRef();
+    const tip = head ? (this.ref(head)?.oid ?? null) : null;
+    const st = { key: this.meta("key"), packs: this.packList().map((p) => p.key) };
+    const fork = this.meta("parent") !== null || this.meta("fork") !== null;
+    if (req.kind === "commits") {
+      const walk = rs.commitWalk(this.sql);
+      const behind = tip !== null && (walk.indexedTip !== tip || walk.walkTip !== null);
+      if (behind) await this.askSearch("commits", full, now);
+      const r = rs.searchCommits(this.sql, req.q, req.page);
+      return { ok: true, repo: full, incomplete: behind, total: r.total, commits: r.rows, ...st, rate };
+    }
+    const m = rs.manifest(this.sql);
+    const behind = tip !== null && m?.indexed !== tip;
+    if (behind && req.kind === "code") await this.askSearch("code", full, now);
+    return { ok: true, repo: full, incomplete: behind, manifest: m, empty: tip === null, fork, ...st, rate };
+  }
+
+  /** Ask the search queue to build an index, at most once per SEARCH_ASK_MS (a push asks too). */
+  private async askSearch(what: "code" | "commits", full: string, now: number): Promise<void> {
+    const k = `search_asked_${what}`;
+    if (Number(this.meta(k) ?? 0) > now - rs.SEARCH_ASK_MS) return;
+    const q = (this.env as SearchEnv).SEARCH_INDEX;
+    if (!q) return;
+    this.setMeta(k, String(now));
+    const repo = handleOf(full);
+    await q.send(what === "code" ? { repo, at: now } : { repo, kind: "commits" }).catch((e: Error) => console.error(`search: ask ${what} ${full}: ${e.message}`));
+  }
+
+  /** The commit walk's state (the search consumer's, src/search/consumer.ts). */
+  commitWalk(): rs.CommitWalk {
+    return rs.commitWalk(this.sql);
+  }
+
+  /** One step of the commit walk (rs.addCommitPage), compare-and-swap. */
+  addCommitPage(walkTip: string, frontier: string[], commits: EngineCommit[]): { ok: boolean; added: number; walk: rs.CommitWalk } {
+    return this.ctx.storage.transactionSync(() => rs.addCommitPage(this.sql, walkTip, frontier, commits));
+  }
+
+  /** The code index's manifest. */
+  codeManifest(): rs.Manifest | null {
+    return rs.manifest(this.sql);
+  }
+
+  /** Replace the code index's manifest if it is still at `expected` (rs.swapManifest). */
+  swapCodeManifest(expected: string | null, next: { indexed: string; segments: rs.Segment[]; stats: Record<string, number> | null }, drop: string[], fresh: string[]) {
+    return this.ctx.storage.transactionSync(() => rs.swapManifest(this.sql, Date.now(), expected, next, drop, fresh));
   }
 
   // ---- refs and packs ----

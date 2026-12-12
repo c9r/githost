@@ -1,23 +1,25 @@
-// GET /api/v3/search/repositories and /api/v3/search/commits (GitHub's shapes), and the
-// administrators' POST /api/v3/search/reindex. Subrequests, fixed: Registry 1 (who is calling)
-// + Registry 1 (readable repositories; administrators skip it) or up to MAX_REPO_QUALIFIERS
-// access checks for `repo:` + Search DO 1.
+// GET /api/v3/search/repositories, /commits and /issues (GitHub's shapes), and the
+// administrators' POST /api/v3/search/reindex. Commits and issues are per repository, for the
+// repositories `repo:` names (src/search/scoped.ts): Account DO 1 (verify) + ≤5 Repo DO (access
+// and the query, one call each) + for commits engine 1 (display data from git) = ≤7.
+// Repositories: Account DO 1 + Index 1 (readable repositories) + Search DO 1, until it moves to
+// DB_ACCOUNTS.
+import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
-import { invalid, intParam, links, MAX_REPO_QUALIFIERS } from "./api";
-import type { Action } from "../auth/actions";
+import { invalid, intParam, links } from "./api";
 import { user } from "../issues/http";
-import type { IssueRow } from "./issues";
-import type { CommitRow, Search as MetaSearch, RepoRow } from "./meta";
-import { COMMIT_FIELDS, ISSUE_FIELDS, parseMeta, REPO_FIELDS } from "./metaquery";
-import { apiUrl, htmlUrl, repoObject } from "./names";
+import type { EngineCommit, Search as MetaSearch, RepoRow } from "./meta";
+import { COMMIT_FIELDS, ISSUE_FIELDS, type MetaQuery, parseMeta, REPO_FIELDS } from "./metaquery";
+import { apiUrl, handleOf, htmlUrl, repoObject } from "./names";
+import type { IssueRow, Page, RepoSearchReq } from "./repo";
+import { askRepos, CANNOT, MAX_REPO_QUALIFIERS, mergePage, missingScope, withMe } from "./scoped";
 import { type SearchEnv, canReposEach, caller, readableNames, searchStub } from "./seam";
 
 /** Readable repositories one request filters to; past that, `incomplete_results`. */
 export const MAX_READABLE = 500;
-/** Repositories one reindex call enqueues: two messages each (code, issues) in one sendBatch of ≤100. */
+/** Repositories one reindex call enqueues: one message each (code, then commits) in one sendBatch of ≤100. */
 export const REINDEX_PAGE = 50;
 const MAX_RESULTS = 1000;
-const CANNOT = "The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.";
 
 const iso = (ms: number | null) => (ms === null || ms === undefined ? null : new Date(ms).toISOString());
 
@@ -28,7 +30,7 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
     if (req.method !== "POST") return json({ message: "Method Not Allowed" }, 405);
     if (!p.admin) return json({ message: "Must be an administrator" }, 403);
     const { names } = await readableNames(env, req, REINDEX_PAGE, "metadata:read", url.searchParams.get("after") ?? "");
-    if (names.length && env.SEARCH_INDEX) await env.SEARCH_INDEX.sendBatch(names.flatMap((repo) => [{ body: { repo } }, { body: { repo, kind: "issues" as const, full: true } }]));
+    if (names.length && env.SEARCH_INDEX) await env.SEARCH_INDEX.sendBatch(names.map((repo) => ({ body: { repo } })));
     return json({ queued: names, next: names.length === REINDEX_PAGE ? names.at(-1) : null }, 202);
   }
   if (req.method !== "GET" && req.method !== "HEAD") return json({ message: "Method Not Allowed" }, 405);
@@ -48,97 +50,139 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
   const parsed = parseMeta(q, fields, inCols);
   if (kind !== "commits" && parsed.merge !== null) parsed.invalid.push("merge:");
   if (parsed.invalid.length) return invalid("Validation Failed", parsed.invalid.map((t) => ({ resource: "Search", field: "q", code: "invalid", message: `can't read ${t}` })));
-  if (kind === "commits" && !parsed.match && !Object.keys(parsed.eq).length && !Object.keys(parsed.ranges).length && parsed.merge === null && !parsed.repos)
-    return invalid("Validation Failed", [{ resource: "Search", field: "q", code: "missing", message: "a search term or qualifier is required" }]);
 
-  // Repository results need metadata:read; commits need contents:read (MODEL.md §2). Every
-  // result's repository is one can() allowed: named ones through authorize(), the rest through
-  // the readable set.
-  // Issues need issues:read and pull requests pulls:read, each per repository; is:issue or
-  // is:pr narrows it to one.
-  const wantIssues = !parsed.is.includes("pr");
-  const wantPulls = !parsed.is.includes("issue");
-  const actions: Action[] =
-    kind === "repositories" ? ["metadata:read"]
-    : kind === "commits" ? ["contents:read"]
-    : [...(wantIssues ? ["issues:read" as const] : []), ...(wantPulls ? ["pulls:read" as const] : [])];
-  const sets = new Map<Action, string[]>();
-  let more = false;
-  if (parsed.repos) {
-    const names = [...new Set(parsed.repos)];
-    if (names.length > MAX_REPO_QUALIFIERS) return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
-    const a = await canReposEach(env, req, names, actions.length ? actions : ["issues:read"]);
-    if (a.anonymous) return json({ message: "Requires authentication" }, 401);
-    if (!a.ok) return invalid("Validation Failed", [{ message: CANNOT, resource: "Search", field: "q", code: "invalid" }]);
-    for (const [act, ok] of a.allowed) sets.set(act, ok);
-  } else {
-    const rs = await Promise.all(actions.map((act) => readableNames(env, req, MAX_READABLE, act)));
-    if (!rs.length || rs.some((r) => r.anonymous)) {
-      if (!rs.length) return json({ total_count: 0, incomplete_results: false, items: [] });
-      return json({ message: "Requires authentication" }, 401);
-    }
-    rs.forEach((r, i) => sets.set(actions[i], r.names));
-    more = rs.some((r) => r.names.length === MAX_READABLE);
-  }
-  const readable = kind === "issues" ? (sets.get("issues:read") ?? []) : sets.get(actions[0])!;
-  const s: MetaSearch = {
-    readable,
-    ...(kind === "issues" ? { readablePulls: sets.get("pulls:read") ?? [] } : {}),
-    q: { ...parsed, repos: null }, sort, order, offset: (page - 1) * per, limit: per,
-  };
-  const search = searchStub(env);
   const origin = publicOrigin(env, url);
-  let total: number;
+  const offset = (page - 1) * per;
+  if (kind === "repositories") return repositories(req, env, url, parsed, { sort, order, offset, per, page });
+
+  // Commits and issues: per repository, for the repositories repo: names (src/search/scoped.ts).
+  if (!parsed.repos) return missingScope(kind);
+  const one = new Set(parsed.repos).size === 1;
+  // One repository pages itself; several each return their first offset + per, merged here.
+  const p: Page = one ? { offset, limit: per, sort, order } : { offset: 0, limit: offset + per, sort, order };
+  const mq: MetaQuery = { ...parsed, repos: null };
+  const asked = await askRepos(env, req, parsed.repos, (auth): RepoSearchReq | null => {
+    const mine = withMe(mq, auth);
+    if (!mine) return null;
+    return kind === "issues"
+      ? { kind: "issues", q: mine, page: p, issues: !parsed.is.includes("pr"), pulls: !parsed.is.includes("issue") }
+      : { kind: "commits", q: mine, page: p };
+  });
+  if (asked instanceof Response) return asked;
+  const rs = asked.results;
+  const total = rs.reduce((n, r) => n + (r.total ?? 0), 0);
+  const incomplete = rs.some((r) => r.incomplete);
+  const dir = order === "asc" ? 1 : -1;
   let items: unknown[];
-  if (kind === "repositories") {
-    const r = (await search.searchRepos(s)) as { total: number; rows: (RepoRow & { score: number })[] };
-    total = r.total;
-    items = r.rows.map((x) => ({
-      ...repoObject(origin, x.repo),
-      description: x.description,
-      default_branch: x.default_branch,
-      created_at: iso(x.created_at),
-      updated_at: iso(x.pushed_at ?? x.created_at),
-      pushed_at: iso(x.pushed_at),
-      score: x.score,
-    }));
-  } else if (kind === "issues") {
-    const r = (await search.searchIssues(s)) as { total: number; rows: (IssueRow & { score: number })[] };
-    total = r.total;
-    items = r.rows.map((x) => issueItem(origin, x, repoObject(origin, x.repo)));
+  if (kind === "issues") {
+    const col = sort === "created" ? "created_at" : sort === "updated" ? "updated_at" : sort === "comments" ? "comments" : null;
+    const lists = rs.map((r) => (r.issues ?? []).map((x) => ({ ...x, repo: handleOf(r.repo) })));
+    const rows = one ? lists[0] : mergePage(lists, (a, b) => (col ? dir * (a[col] - b[col]) : b.score - a.score || b.updated_at - a.updated_at), offset, per);
+    items = rows.map((x) => issueItem(origin, x, repoObject(origin, x.repo)));
   } else {
-    const r = (await search.searchCommits(s)) as { total: number; rows: (CommitRow & { score: number })[] };
-    total = r.total;
-    items = r.rows.map((x) => {
+    const col = sort === "author-date" ? "author_date" : sort === "committer-date" ? "committer_date" : null;
+    const lists = rs.map((r) => (r.commits ?? []).map((x) => ({ ...x, repo: handleOf(r.repo), key: r.key ?? "", packs: r.packs ?? [] })));
+    const rows = one ? lists[0] : mergePage(lists, (a, b) => (col ? dir * (a[col] - b[col]) : b.score - a.score || b.committer_date - a.committer_date), offset, per);
+    const shown = await commitDetails(env, rows);
+    if (shown instanceof Response) return shown;
+    items = rows.flatMap((x) => {
+      const c = shown.get(`${x.key}:${x.oid}`);
+      if (!c) return [];
       const api = apiUrl(origin, x.repo);
       const html = `${htmlUrl(origin, x.repo)}/commit`;
-      return {
-        url: `${api}/commits/${x.sha}`,
-        sha: x.sha,
-        html_url: `${html}/${x.sha}`,
+      return [{
+        url: `${api}/commits/${x.oid}`,
+        sha: x.oid,
+        html_url: `${html}/${x.oid}`,
         commit: {
-          url: `${api}/git/commits/${x.sha}`,
-          author: { name: x.author_name, email: x.author_email, date: iso(x.author_date) },
-          committer: { name: x.committer_name, email: x.committer_email, date: iso(x.committer_date) },
-          message: x.message,
+          url: `${api}/git/commits/${x.oid}`,
+          author: { name: c.author.name, email: c.author.email, date: iso(c.author.at) },
+          committer: { name: c.committer.name, email: c.committer.email, date: iso(c.committer.at) },
+          message: c.message,
           comment_count: 0,
         },
         author: null,
         committer: null,
-        parents: x.parents.map((sha) => ({ sha, url: `${api}/commits/${sha}`, html_url: `${html}/${sha}` })),
+        parents: c.parents.map((sha) => ({ sha, url: `${api}/commits/${sha}`, html_url: `${html}/${sha}` })),
         repository: repoObject(origin, x.repo),
         score: x.score,
-      };
+      }];
     });
   }
-  const res = json({ total_count: total, incomplete_results: more, items });
+  return page_(req, url, origin, page, per, total, incomplete, items);
+}
+
+/** The response, with GitHub's Link header; HEAD without the body. */
+function page_(req: Request, url: URL, origin: string, page: number, per: number, total: number, incomplete: boolean, items: unknown[]): Response {
+  const res = json({ total_count: total, incomplete_results: incomplete, items });
   const link = links(new URL(url.pathname + url.search, origin), page, per, Math.min(total, MAX_RESULTS));
   if (link) res.headers.set("link", link);
   return req.method === "HEAD" ? new Response(null, res) : res;
 }
 
+/**
+ * Commit search's display data, read from git: one engine call for the page's commits across
+ * every repository (`POST …/search/commits`), keyed `<storage key>:<oid>`.
+ */
+async function commitDetails(env: SearchEnv, rows: { oid: string; key: string; packs: string[] }[]): Promise<Map<string, EngineCommit> | Response> {
+  const out = new Map<string, EngineCommit>();
+  if (!rows.length) return out;
+  const byKey = new Map<string, { repo: string; packs: string[]; oids: string[] }>();
+  for (const r of rows) {
+    const g = byKey.get(r.key) ?? { repo: r.key, packs: r.packs, oids: [] };
+    g.oids.push(r.oid);
+    byKey.set(r.key, g);
+  }
+  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(rows[0].key)}/search/commits`, {
+    method: "POST",
+    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+    body: JSON.stringify({ repos: [...byKey.values()] }),
+  });
+  if (!res.ok) return json({ message: `search engine unavailable (${res.status})` }, 503);
+  const v = (await res.json()) as { repos: Record<string, (EngineCommit | null)[]> };
+  for (const g of byKey.values()) (v.repos[g.repo] ?? []).forEach((c, i) => c && out.set(`${g.repo}:${g.oids[i]}`, c));
+  return out;
+}
+
+/**
+ * GET /search/repositories: still over the Search DO's repository rows, filtered to the readable
+ * set (moves to DB_ACCOUNTS repos_fts in the next step, projects/platform/notebooks/search.md).
+ */
+async function repositories(
+  req: Request, env: SearchEnv, url: URL, parsed: MetaQuery, o: { sort: string | null; order: "asc" | "desc"; offset: number; per: number; page: number },
+): Promise<Response> {
+  let readable: string[];
+  let more = false;
+  if (parsed.repos) {
+    const names = [...new Set(parsed.repos)];
+    if (names.length > MAX_REPO_QUALIFIERS) return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
+    const a = await canReposEach(env, req, names, ["metadata:read"]);
+    if (a.anonymous) return json({ message: "Requires authentication" }, 401);
+    if (!a.ok) return invalid("Validation Failed", [{ message: CANNOT, resource: "Search", field: "q", code: "invalid" }]);
+    readable = names;
+  } else {
+    const r = await readableNames(env, req, MAX_READABLE, "metadata:read");
+    if (r.anonymous) return json({ message: "Requires authentication" }, 401);
+    readable = r.names;
+    more = r.names.length === MAX_READABLE;
+  }
+  const s: MetaSearch = { readable, q: { ...parsed, repos: null }, sort: o.sort, order: o.order, offset: o.offset, limit: o.per };
+  const origin = publicOrigin(env, url);
+  const r = (await searchStub(env).searchRepos(s)) as { total: number; rows: (RepoRow & { score: number })[] };
+  const items = r.rows.map((x) => ({
+    ...repoObject(origin, x.repo),
+    description: x.description,
+    default_branch: x.default_branch,
+    created_at: iso(x.created_at),
+    updated_at: iso(x.pushed_at ?? x.created_at),
+    pushed_at: iso(x.pushed_at),
+    score: x.score,
+  }));
+  return page_(req, url, origin, o.page, o.per, r.total, more, items);
+}
+
 /** A GitHub issue search item (the issue object, with `pull_request` for pull requests, and `score`). */
-function issueItem(origin: string, x: IssueRow & { score: number }, repository: Record<string, unknown>) {
+function issueItem(origin: string, x: IssueRow & { repo: string }, repository: Record<string, unknown>) {
   const api = apiUrl(origin, x.repo);
   const html = htmlUrl(origin, x.repo);
   const url = `${api}/issues/${x.number}`;

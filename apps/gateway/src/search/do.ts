@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
-import type { IssueDoc } from "../issues/search";
-import { ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
+import { type IssueDoc, ISSUE_SCHEMA, searchIssues, upsertIssues } from "./issues";
 import { addCommits, type EngineCommit, META_SCHEMA, type RepoRow, type Search as MetaSearch, searchCommits, searchRepos, upsertRepo } from "./meta";
 
 /** One index segment, as the engine reports it. `key` is the full R2 key, `search/<repo>/<name>.seg`. */

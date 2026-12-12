@@ -14,8 +14,14 @@ describe("code search query", () => {
       text: "needle path:src",
       repos: ["alpha", "beta"],
       owners: ["acceptance"],
+      fork: null,
     });
     expect(parseQuery("needle").repos).toBeNull();
+  });
+  it("takes fork:true and fork:only out too (fork:false is the default)", () => {
+    expect(parseQuery("needle fork:only repo:a").fork).toBe("only");
+    expect(parseQuery("needle fork:TRUE").fork).toBe("true");
+    expect(parseQuery("needle fork:false")).toMatchObject({ text: "needle", fork: null });
   });
   it("keeps a repo: under another owner as its handle, and marks malformed names impossible", () => {
     expect(parseQuery("x repo:someone/alpha repo:acceptance/beta repo:a/b/c").repos).toEqual(["someone/alpha", "beta", "\0a/b/c"]);
@@ -56,13 +62,14 @@ describe("search queue messages", () => {
     expect(target(null)).toBeNull();
     expect(target({ nope: 1 })).toBeNull();
   });
-  it("turns issue and pull request events into an issue walk, and a created repository into an index", () => {
+  it("drops issue and pull request events and earlier releases' issue and delete kinds; a created repository is an index", () => {
     const ev = (type: string, action: string | null = null) => ({ type, action, at: "2026-12-10T09:00:00.000Z", repo: { full_name: "acceptance/atlas" }, payload: { number: 3 } });
-    for (const t of ["issues", "issue_comment", "pull_request", "label"]) expect(work(ev(t, "opened"))).toEqual({ repo: "atlas", kind: "issues" });
-    expect(work({ ...ev("issues"), repo: { full_name: "octo/atlas" } })).toEqual({ repo: "octo/atlas", kind: "issues" });
+    for (const t of ["issues", "issue_comment", "pull_request", "label"]) expect(work(ev(t, "opened"))).toBeNull();
     expect(work(ev("repository", "created"))).toEqual({ repo: "atlas", at: Date.parse("2026-12-10T09:00:00.000Z") });
     expect(work({ repo: "atlas", kind: "commits" })).toEqual({ repo: "atlas", kind: "commits" });
-    expect(work(ev("repository", "deleted"))).toEqual({ repo: "atlas", kind: "deleted" });
+    expect(work(ev("repository", "deleted"))).toBeNull();
+    expect(work({ repo: "atlas", kind: "issues", full: true })).toBeNull();
+    expect(work({ repo: "atlas", kind: "deleted" })).toBeNull();
   });
 });
 
