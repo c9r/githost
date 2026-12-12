@@ -1034,7 +1034,7 @@ type Project = {
   status_path: string | null;                     // its status file, the first `status:` name it has
   status_line: string | null;                     // ≤ 200 chars: the first line of it that isn't empty, a heading or a byline (*…*, (…))
   plan: { path: string; heading: string } | null; // its plan file, if it has one
-  last: Commit | null;                            // its newest non-merge commit, on the default branch or its branch
+  last: Commit | null;                            // its newest non-merge commit, on any branch
   authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
   branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // from `branch:`, against the default branch
             last: Commit;                         // the branch's newest non-merge commit of its own (else its tip)
@@ -1053,15 +1053,17 @@ type Record = {
   projects: Project[];         // its sub-projects (the nearest below), ≤ 100, most recently active first
   projects_total: number;      // all its sub-projects
   projects_truncated: boolean; // detection stopped at 500 projects
-  // The root's page only (null or empty on a project's):
-  status: { path: string; markdown: string /* ≤ 64 KiB */; truncated: boolean; last: Commit | null } | null;
-  plan: { path: string; heading: string } | null;            // the root's plan file and its first heading
+  // The page's own documents: the root's, or the project's (its status from its branch when it has one):
+  status: { path: string; branch: string; markdown: string | null /* ≤ 64 KiB at the root, 16 KiB in a project; null past 2 MiB for all projects */;
+            truncated: boolean; last: Commit | null } | null;
+  plan: { path: string; heading: string } | null;            // its plan file and its first heading
+  // The root's page only (empty on a project's):
   branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit }[];  // ≤ 100: the default first, then the newest
   branches_total: number;
   branches_truncated: boolean;
   // Both pages, for the page's project and everything below it:
   notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
-  activity: (Commit & { branch: string })[];   // ≤ 30, newest first. The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on the default branch
+  activity: (Commit & { branch: string })[];   // ≤ 30, newest first. The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
 };
@@ -1071,7 +1073,12 @@ type Record = {
 the branch's work), walking at most 1000 each way (`capped`). On the root's page, an activity
 row's `branch` is the default branch for its recent history, else the first branch whose walk
 reached the commit. A project's page lists the commits counted toward it and its sub-projects
-(each project keeps its newest 20), each once.
+(each project keeps its newest 20), each once, labeled with their branch. A commit counts on the
+default branch's recent history (3000 commits), or on another branch when it isn't on the default
+branch (2000 such commits in all, newest branches first): work on `project/x` shows on x's page
+before it merges. Every walk is bounded in trees and in entries read, so a repository with a
+million files costs no more than a smaller one; detection that stops early sets
+`projects_truncated`.
 
 **For you.** The owner's list is written, not guessed: the lines under a heading "For the owner"
 (any level, any case), up to the next heading of the same or a higher level, in the status and
