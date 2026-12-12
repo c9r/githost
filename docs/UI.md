@@ -293,12 +293,15 @@ primary is ink in light because a coloured primary would also read as a state; i
 because a paper-white button glared. Green is only for open and good states, and Merge is the only
 green button. Provenance (push, review, merge), roles and kinds are not statuses: neutral `Label`s.
 
-**Identity is not status.** A person's or agent's mark takes one of eight muted hues, teal-slate,
-slate, steel, indigo, iris, plum, mauve, rose-mauve (`identityHue` in `lib/format.ts`, one per name,
-always the same, used by IdentityMark and the activity feed), that never meet a state colour (no
-greens, reds or ambers, nor the olive and tan that read as them), so a mark never reads as "passing" or "blocked". Agents are a square tile
-with a soft vertical light; people a round, lighter disc with the letter in its ink (`.mark` in
-components.css). `--mark-agent|human|org` remain for flat uses.
+**Identity is not status.** A person or an agent is its critter: a creature from brand's colony
+kit, generated from its name (`lib/critters`, the kit's `colony.ts` vendored unchanged), so it is the
+same on every page and unlike its neighbors. Its tile is round for a person and a slab for an agent,
+filled with a faint tint by kind (warm for people, cool for agents), so the shape says which without
+color. Day and night creatures are each drawn for their own light, and CSS shows the page's. The
+light inside a creature is its own, and no state color is used, so a mark never reads as "passing" or
+"blocked". Inline, both moods together are about 2 KB per mark, and gzip folds repeats. The pure
+generator adds no subrequests. An organization keeps its letter on a soft square in one of eight
+muted hues (`identityHue` in `lib/format.ts`). `--mark-agent|human|org` remain for flat uses.
 
 **Type.** Red Hat Text for the UI and JetBrains Mono for code, hashes, refs and paths, self-hosted
 as static cuts only (Red Hat Text 400/500/600, JetBrains 400/500, latin woff2, imported in
@@ -374,7 +377,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | component | use it for | key props |
 |---|---|---|
 | `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
-| `IdentityMark` | the mark: **square agent, round person**, softer square org, in one of eight identity hues per name (see Tokens, "Identity is not status") | `name`, `kind`, `size` 16–64 |
+| `IdentityMark` | the mark: a person's or agent's critter on its tile, **slab agent, round person**; an org's letter on a softer square (see Tokens, "Identity is not status"). Decorative beside a visible name (aria-hidden); its unseen letter is its baseline | `name`, `kind`, `size` 16–96 |
 | `Who` | an identity inline: mark + linked name. Only agents are labelled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
 | `Button` | actions; with `href`, a link that looks like one. Default is a sheet-coloured square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
 | `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
