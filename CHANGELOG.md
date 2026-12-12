@@ -21,6 +21,7 @@ Everything on `main` so far. There's no tag yet, so deploy `main`.
 - **CI:** runners refuse jobs without a working sandbox (bubblewrap on Linux). A runner you run yourself needs bubblewrap, or `GITHOST_RUNNER_ALLOW_UNISOLATED=1` where every workflow is trusted (docs/CI.md).
 - **`pnpm backup`** exports and restores a repository whole: docs/BACKUP.md.
 - **Secrets:** `pnpm selfhost` generates `INTERNAL_SECRET`, `AUTH_SECRET`, `JOB_TOKEN_KEYS` and `ADMIN_CLAIM` when they're missing. It replaces `SETUP_TOKEN` on every run, and that token opens only `/-/setup/*`.
+- **Migrations — API:** every org and person has a Tenant, a Durable Object of its own (`Tenant`, migration tag `v8`) holding its feed, repository list, pull request index, members and teams; `githost-accounts` gains the `tenants`, `account_tenants` and `repo_tenants` tables. Each Tenant fills from the Index by itself after the upgrade. Feed cursors stored before it get `410` with a cursor to resume from; `/api/events` and `/api/pulls` without `repo=` cover what the caller holds a role on, and there is no instance-wide feed. The `review.*` feed events are gone (below). Rolling back one release is safe: the old index is still written.
 - **API:** "pull request" is the one name for a proposed change. Some `review` endpoints and events are deprecated: see "One name for a proposed change" below. No migrations, secrets or config.
 
 ### One name for a proposed change: pull request (API and agents)
@@ -62,8 +63,8 @@ They keep working, unchanged, through 0.1.x. Move off them now.
 
 - The deprecated endpoints answer with `Deprecation: @1796947200` and a `Link` with
   `rel="deprecation"` (RFC 9745), so clients can find their own uses.
-- The `review.*` events are still recorded, but the feed sends them only to a reader who names
-  them in `types=`. Webhooks and `/api/v3` events never carried them, so nothing changes there.
+- The `review.*` events are gone from the feed (with the Tenants, above), even when `types=`
+  names them. Webhooks and `/api/v3` events never carried them, so nothing changes there.
 - Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
   they were and are shown with the new names.
 
