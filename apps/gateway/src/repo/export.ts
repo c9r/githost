@@ -41,6 +41,10 @@ export const NOT_EXPORTED: Record<string, string> = {
   rate: "rate-limit windows: momentary",
   rate_writes: "rate-limit windows: momentary",
   pack_garbage: "packs awaiting deletion",
+  // The tree mirror (src/treemirror.ts): a view of the default branch, rebuilt by the alarm.
+  tree_rows: "the tree mirror: rebuilt from git by the alarm",
+  tree_bytes: "the tree mirror: rebuilt from git by the alarm",
+  tree_state: "the tree mirror: rebuilt from git by the alarm",
   sweeps: "deletions in progress",
   pack_releases: "deletions in progress",
   pack_holders: "a fork network's pack ledger: a restore is a repository of its own",
