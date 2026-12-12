@@ -71,6 +71,51 @@ describe("org facts, cached in the Repo DO", () => {
     expect((await info()).status).toBe(200);
   });
 
+  it("/api writes: a role given within the minute isn't refused by the handler's later check", async () => {
+    const owner = await user("of-wowner");
+    const ops = await user("of-ops");
+    await call("POST", "/api/orgs", { login: "of-worg" }, owner.auth);
+    await call("POST", "/api/repos", { owner: "of-worg", name: "cfg", visibility: "private" }, owner.auth);
+    await call("PATCH", "/api/orgs/of-worg", { baseRole: "read" }, owner.auth);
+    await call("PUT", "/api/orgs/of-worg/members/of-ops", { role: "member" }, owner.auth);
+    // Cached as a member (read): the repository answers from it.
+    expect((await call("GET", "/api/repos/of-worg%2Fcfg", undefined, ops.auth)).status).toBe(200);
+    expect((await call("PUT", "/api/repos/of-worg%2Fcfg/protected", { patterns: ["main"] }, ops.auth)).status).toBe(403);
+    // Made an owner (admin on every repository): the very next write works.
+    expect((await call("PUT", "/api/orgs/of-worg/members/of-ops", { role: "owner" }, owner.auth)).status).toBe(200);
+    const w = await call("PUT", "/api/repos/of-worg%2Fcfg/protected", { patterns: ["main"] }, ops.auth);
+    expect(w.status, JSON.stringify(w.json)).toBe(200);
+  });
+
+  it("concurrent misses share one call to the owner", async () => {
+    await call("POST", "/api/repos", { name: "of-hot" });
+    await runInDurableObject(repoStub(env, "acceptance/of-hot"), async (r: Repo) => {
+      const inner = r as unknown as { env: typeof env; facts: Map<string, { at: number }> };
+      let calls = 0;
+      const real = inner.env.ACCOUNT;
+      inner.env = {
+        ...inner.env,
+        ACCOUNT: {
+          idFromName: (n: string) => real.idFromName(n),
+          get: (id: DurableObjectId) => {
+            const stub = real.get(id);
+            return { ownerView: (login: string | null) => (calls++, stub.ownerView(login)) };
+          },
+        },
+      } as typeof env;
+      const views = await Promise.all(Array.from({ length: 10 }, () => r.ownerFacts("acceptance", "someone")));
+      expect(calls).toBe(1);
+      expect(views.every((v) => v.cached === false)).toBe(true);
+      expect((await r.ownerFacts("acceptance", "someone")).cached).toBe(true);
+      expect(calls).toBe(1);
+      // Expired: a second burst, again one call.
+      for (const f of inner.facts.values()) f.at -= OWNER_FACTS_MS + 1;
+      await Promise.all(Array.from({ length: 10 }, () => r.ownerFacts("acceptance", "someone")));
+      expect(calls).toBe(2);
+      inner.env = { ...inner.env, ACCOUNT: real } as typeof env;
+    });
+  });
+
   it("keeps a bounded number of subjects", async () => {
     const { OWNER_FACTS_MAX } = await import("../src/repo");
     expect(OWNER_FACTS_MAX).toBe(1000);

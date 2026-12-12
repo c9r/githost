@@ -256,8 +256,11 @@ export class Repo extends DurableObject<Env> {
   }
 
   private sql: SqlStorage;
-  /** The owner's view per subject, `owner\nlogin` → when asked (ownerFacts). */
-  private facts = new Map<string, { view: OwnerView | null; at: number }>();
+  /**
+   * The owner's view per subject, `owner\nlogin` → the answer (or the call in flight, which
+   * concurrent misses share) and when it was asked (ownerFacts).
+   */
+  private facts = new Map<string, { view: Promise<OwnerView | null>; at: number; settled: boolean }>();
   private rel: ReleaseStore;
   private outbox!: Outbox;
 
@@ -372,12 +375,23 @@ export class Repo extends DurableObject<Env> {
     const key = `${owner.toLowerCase()}\n${login.toLowerCase()}`;
     const hit = this.facts.get(key);
     const now = Date.now();
-    if (!fresh && hit && now - hit.at < OWNER_FACTS_MS) return { view: hit.view, cached: true };
-    const view = await accountStub(this.env, owner).ownerView(login);
+    // A call in flight is as fresh as it gets: join it, whether or not `fresh` was asked. A hot
+    // repository's burst after expiry then sends the owner one call, not one per request.
+    if (hit && !hit.settled) return { view: await hit.view, cached: false };
+    if (!fresh && hit && now - hit.at < OWNER_FACTS_MS) return { view: await hit.view, cached: true };
+    const entry = { view: accountStub(this.env, owner).ownerView(login), at: now, settled: false };
     this.facts.delete(key);
     if (this.facts.size >= OWNER_FACTS_MAX) this.facts.delete(this.facts.keys().next().value!);
-    this.facts.set(key, { view, at: now });
-    return { view, cached: false };
+    this.facts.set(key, entry);
+    try {
+      const view = await entry.view;
+      entry.settled = true;
+      return { view, cached: false };
+    } catch (e) {
+      // A failed call isn't an answer: the next request asks again.
+      if (this.facts.get(key) === entry) this.facts.delete(key);
+      throw e;
+    }
   }
 
   accessInfo(): AccessInfo | null {
