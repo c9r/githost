@@ -1,0 +1,39 @@
+---
+/**
+ * The latest commit, on top of a tree or a file: its subject in ink, and under it who pushed it,
+ * for whom, when, and the session behind it (CommitWho); its id and the history at the right.
+ *
+ * @example <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref })} />
+ */
+import type { Commit } from "../lib/api";
+import { commitPath, subject } from "../lib/format";
+import CommitWho from "./CommitWho.astro";
+import Icon from "./Icon.astro";
+import Oid from "./Oid.astro";
+interface Props { repo: string; commit: Commit; history?: string; class?: string }
+const { repo, commit: c, history, class: cls } = Astro.props;
+const msg = subject(c.message);
+---
+<div class:list={["lc", cls]}>
+  <div class="lc-main">
+    <a class="lc-subj" href={commitPath(repo, c.oid)} title={msg}>{msg || "(no message)"}</a>
+    <CommitWho commit={c} />
+  </div>
+  <div class="lc-side">
+    <Oid oid={c.oid} href={commitPath(repo, c.oid)} />
+    {history && <a class="lc-hist" href={history}><Icon name="history" />History</a>}
+  </div>
+</div>
+<style>
+  .lc :global(a.oid) { color: var(--fg-muted); text-decoration: none; font-size: var(--text-meta); }
+  .lc :global(a.oid:hover) { color: var(--fg-default); text-decoration: underline; }
+  .lc { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) var(--card-pad); background: var(--bg-subtle); border-bottom: 1px solid var(--border-default); }
+  .lc-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .lc-subj { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 24px; line-height: 24px; }
+  .lc-subj:hover { color: var(--fg-accent); text-decoration: underline; }
+  .lc-side { display: flex; align-items: center; gap: var(--space-3); flex: none; font-size: var(--text-sm); }
+  .lc-hist { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 24px; color: var(--fg-default); text-decoration: none; }
+  .lc-hist:hover { color: var(--fg-accent); }
+  .lc-hist :global(svg) { color: var(--fg-muted); }
+  @media (max-width: 40rem) { .lc { flex-direction: column; align-items: stretch; gap: var(--space-2); } .lc-side { justify-content: space-between; } }
+</style>

@@ -970,7 +970,7 @@ try {
     // Compare: the form, its title and description from the one commit, and what it proposes.
     let c = await b.get(cmpPath);
     const form = c.html.split('id="propose-h"')[1]?.split("</section>")[0] ?? "";
-    expect(form.includes('value="Parse quoted fields with newlines"') && form.includes("RFC 4180 allows them") && form.includes("Create pull request") && form.includes("Create draft pull request") && form.includes("1 commit · 1 file"), `compare's form: ${form.slice(0, 400)}`);
+    expect(form.includes('value="Parse quoted fields with newlines"') && form.includes("RFC 4180 allows them") && form.includes("Create pull request") && form.includes("Create draft") && form.includes("1 commit · 1 file"), `compare's form: ${form.slice(0, 400)}`);
     let v = await audit(cmpPath, c.html);
     expect(v.length === 0, v.join("\n    "));
     // Empty title: refused in words, the description kept.
@@ -987,12 +987,12 @@ try {
     // Now proposed: no prompt, compare points to it, and a second post shows the API's reason.
     expect(!(await b.get("/acceptance/propose")).html.includes('id="recent-pushes-h"'), "the prompt still offers a proposed branch");
     c = await b.get(cmpPath);
-    expect(c.html.includes("is already open for") && c.html.includes(`href="/acceptance/propose/pull/${n}"`) && !c.html.includes('id="propose-h"'), "compare doesn't point to the open pull request");
+    expect(c.html.includes("Already open for") && c.html.includes(`href="/acceptance/propose/pull/${n}"`) && !c.html.includes('id="propose-h"'), "compare doesn't point to the open pull request");
     r = await b.post(cmpPath, { base: "main", head, title: "Again" });
     expect(r.status === 200 && r.html.includes("Not opened.") && /already|exists|open/i.test(r.html.split("Not opened.")[1]?.slice(0, 400) ?? ""), `a second pull for the head: ${r.status} ${r.html.split("Not opened.")[1]?.slice(0, 200)}`);
     // Nothing to propose, and not between branches: one line, no form.
     c = await b.get("/acceptance/propose/compare?base=main&head=main");
-    expect(c.html.includes("Nothing to propose") && !c.html.includes('id="propose-h"'), "identical branches offer a form");
+    expect(c.html.includes("main and main are identical.") && !c.html.includes('id="propose-h"'), "identical branches offer a form");
     c = await b.get(`/acceptance/propose/compare?base=main&head=${encodeURIComponent("refs/tags/v0.1")}`);
     expect(c.html.includes("Pull requests are between branches") && !c.html.includes('id="propose-h"'), "a tag offers a form");
     // A reader: no prompt, no New pull request, and compare says why.
@@ -1181,7 +1181,7 @@ try {
     expect(mention.includes(prHref) && mention.includes("Say what this is") && mention.includes(`#${pr.number}`), "no 'mentioned this in pull request' linking to it");
     const closing = r.html.split("closed this as completed in")[1]?.split("</li>")[0] ?? "";
     expect(closing.includes(prHref) && closing.includes(`/acceptance/fixes/commit/${merged.sha}`), "no 'closed this as completed in #n, merged as <commit>' with both links");
-    expect(/Closed|closed/.test(r.html.split('class="title-row"')[1]?.slice(0, 2000) ?? ""), "the issue doesn't show as closed");
+    expect(/Closed|closed/.test(r.html.split('class="item-head-row"')[1]?.slice(0, 2000) ?? ""), "the issue doesn't show as closed");
     const v = await audit(path, r.html);
     expect(v.length === 0, v.join("\n    "));
   });
@@ -1520,7 +1520,7 @@ try {
   await check("settings: your agents (create, revoke: sticky, minting refused; restore) and an editable profile; axe-clean", async () => {
     const page = "/settings/agents";
     const r = await b.get(page);
-    expect(r.status === 200 && r.html.includes("Your agents"), `${page}: ${r.status}`);
+    expect(r.status === 200 && r.html.includes("Agents you started"), `${page}: ${r.status}`);
     let v = await audit(page, r.html);
     expect(v.length === 0, v.join("\n    "));
     const made = await b.post(page, { action: "create", login: "ada-helper", name: "Helper" });
