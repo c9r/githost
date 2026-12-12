@@ -31,7 +31,9 @@ pub fn slug(text: &str) -> String {
 /// Markdown source → sanitized HTML. `resolve` maps a relative URL (as written, without the
 /// `#fragment`) to the URL to emit, or None to leave it as written.
 pub fn render(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>) -> String {
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES;
+    // Front matter (a leading `---` YAML block) is the writer's metadata, not prose: it's parsed as
+    // a metadata block, which push_html doesn't write. The web page shows it as Facts, from the blob.
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     let events: Vec<Event> = Parser::new_ext(src, opts).collect();
     // Heading ids: collect each heading's text and give it a unique slug.
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -274,5 +276,15 @@ mod tests {
         assert_eq!(join("", "../../x"), "x");
         assert_eq!(join("", "a%20b.md?raw=1"), "a b.md");
         assert_eq!(slug(" Getting `started` — now! "), "getting-started--now");
+    }
+
+    #[test]
+    fn front_matter_is_not_prose() {
+        let out = render("---\nstatus: draft\nowner: planner\n---\n\n# Plan\n\nText.\n", &res);
+        assert!(!out.contains("status"), "{out}");
+        assert!(!out.contains("<hr"), "{out}");
+        assert!(out.contains("<h1") && out.contains("Text."), "{out}");
+        // A rule later in the document is still a rule.
+        assert!(render("Intro\n\n---\n\nMore\n", &res).contains("<hr"));
     }
 }
