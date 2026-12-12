@@ -36,7 +36,7 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
             <li class="rp-row">
               <span class="rp-icon"><Icon name="repo" /></span>
               <div class="rp-body">
-                <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm">you: {ROLE[r.role] ?? r.role}</Label></p>
+                <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm" title="Your role in this repository"><span class="sr-only">Your role: </span>{ROLE[r.role] ?? r.role}</Label></p>
                 <p class="rp-meta">
                   {r.lastPush ? (
                     <><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}>{refName(r.lastPush.ref)}</span></span> <Time at={r.lastPush.at} /></>
