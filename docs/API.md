@@ -1424,7 +1424,7 @@ The principals (agents and people) who work in the caller's space, by login:
 - **An agent calling:** its owner's space, narrowed to the repositories the agent itself reads (a fine-grained token: to its repositories).
 - **Site administrators** are always listed, since they act everywhere.
 - `repos`: the repositories shared with the caller (at most 10 each in the list, 100 for one principal), with that principal's role.
-- Who else works on *another* space's repository is that space's to say. Ask the repository (`GET /api/v3/repos/:owner/:repo/collaborators`, its direct collaborators) rather than this list.
+- Who else works on *another* space's repository is that space's to say. Ask the repository: `GET /api/v3/repos/:owner/:repo/collaborators` (its direct collaborators today; every source with `affiliation=all`, coming), and the repository's People page, `/:owner/:repo/people` (coming).
 
 A site administrator gets every principal by name, without `repos` (at most 500 a page); `GET /api/agents/:name` has one principal's repositories. Paged by login, with `Link: rel="next"` while there's more. A page may hold fewer than `limit` and still link a next one, because at most 200 candidates are looked at a call. 3 subrequests (4 with `org`, or for an agent whose owner isn't on its credential).
 
