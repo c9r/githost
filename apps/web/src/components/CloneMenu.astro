@@ -1,0 +1,28 @@
+---
+/**
+ * Clone ▾: how to get this code, in one place at the right end of the code page's file toolbar
+ * (beside the branch picker). The HTTPS URL with its copy button, the one-line credentials hint,
+ * and this ref's tar.gz and zip downloads. A Menu: a native <details>, so it works without
+ * JavaScript, and Escape closes it.
+ *
+ * @example <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
+ */
+import CloneUrl from "./CloneUrl.astro";
+import Menu from "./Menu.astro";
+interface Props {
+  url: string;
+  tarGz: string;
+  zip: string;
+  open?: boolean;
+  class?: string;
+}
+const { url, tarGz, zip, open = false, class: cls } = Astro.props;
+---
+<Menu label="Clone" caret align="end" summaryClass="btn btn-sm" class:list={["clone-menu", cls]} open={open}>
+  <div class="clone-panel">
+    <p class="menu-title">Clone</p>
+    <CloneUrl id="clone-url" url={url} label="HTTPS" />
+    <p class="hint">Git asks for credentials: your name, and your token as the password.</p>
+    <p class="clone-dl" role="group" aria-label="Download this tree">Download <a href={tarGz}>tar.gz</a> · <a href={zip}>zip</a></p>
+  </div>
+</Menu>

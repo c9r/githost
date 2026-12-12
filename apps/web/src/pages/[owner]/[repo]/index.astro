@@ -6,8 +6,9 @@ import LatestCommit from "../../../components/LatestCommit.astro";
  * access in the side column. Branches moved to /branches, the full ref log is /log.
  */
 import Badge from "../../../components/Badge.astro";
+import BranchPicker from "../../../components/BranchPicker.astro";
 import Box from "../../../components/Box.astro";
-import CloneUrl from "../../../components/CloneUrl.astro";
+import CloneMenu from "../../../components/CloneMenu.astro";
 import Icon from "../../../components/Icon.astro";
 import Oid from "../../../components/Oid.astro";
 import Ref from "../../../components/Ref.astro";
@@ -26,7 +27,7 @@ import {
   commitPath,
   commitsPath,
   describeUpdate,
-  plural,
+
   pullPath,
   refName,
   repoLogPath,
@@ -77,7 +78,6 @@ const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const url = cloneUrl(repo.url, Astro.url.origin);
 const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
 const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
-const pickable = [...branches, ...tags];
 const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
 // "Compare & pull request" for the viewer's own recent pushes (writers: GitHub offers it to whoever can open one here).
@@ -96,17 +96,8 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
         <>
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
           <div class="row filesbar">
-            <form method="get" class="row refpick" action={Astro.url.pathname}>
-              <label for="ref-pick" class="sr-only">Branch or tag</label>
-              <Icon name="git-branch" />
-              <select id="ref-pick" name="ref">
-                {pickable.map((r) => <option value={r.name} selected={r.name === current}>{refName(r.name)}{r.name.startsWith("refs/tags/") ? " (tag)" : ""}</option>)}
-              </select>
-              <button type="submit" class="btn btn-sm">Switch</button>
-            </form>
-            <a class="small icon-text" href={branchesPath(name)}><Icon name="git-branch" />{plural(branches.length, "branch", "branches")}</a>
-            {tags.length > 0 && <span class="small muted icon-text"><Icon name="tag" />{plural(tags.length, "tag")}</span>}
-            <span class="row small grow-end" role="group" aria-label="Download this tree"><Icon name="download" /> <a href={archivePath(name, ref, "tar.gz")}>tar.gz</a> <a href={archivePath(name, ref, "zip")}>zip</a></span>
+            <BranchPicker current={current} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => refName(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)} />
+            <CloneMenu url={url} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
           </div>
           <section class="box" aria-labelledby="files-h">
             <h2 id="files-h" class="sr-only">Files at {refName(ref)}</h2>
@@ -137,7 +128,6 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
     <aside class="stack-lg" aria-label="About this repository">
       <section class="panel panel-pad stack" aria-labelledby="about-h">
         <h2 id="about-h">About</h2>
-        <CloneUrl id="about-clone" url={url} label="Clone" class="about-clone" />
         <dl class="facts">
           <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
           <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}>{refName(p)}</span>) : "nothing"}</dd>
@@ -186,16 +176,6 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   .grants,
   .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
   .facts .ref + .ref { margin-left: 0.3rem; }
-  /* An icon and its words as one link: the underline starts at the words, not a space. */
-  .icon-text { display: inline-flex; align-items: center; gap: 0.25rem; }
-  :global(.about-clone .clone-label) { color: var(--fg-muted); }
-  /* The clone URL reads from its start, as written, across the sheet's whole width (the copy button
-     sits up by its label); a longer URL scrolls, and focus selects it whole (CloneUrl). */
-  :global(.clone-url.about-clone) { position: relative; }
-  :global(.about-clone .clone-label) { display: block; line-height: var(--control-sm); margin-bottom: var(--space-1); }
-  :global(.about-clone .input-group) { display: block; }
-  :global(.about-clone .input-group input) { width: 100%; min-width: 0; border-radius: var(--radius-md); padding-inline: var(--space-2); }
-  :global(.about-clone .input-group button) { position: absolute; top: 0; right: 0; border-radius: var(--radius-md); }
   /* Who has access: a long name gives way (ellipsis, the full name in its title), never the role. */
   .grant { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .grant > :global(.who) { flex: 0 1 auto; min-width: 0; }
@@ -204,16 +184,9 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   /* Every sheet's head has the same air under it (the lists' own margin: 0 had cancelled the stack's). */
   aside .panel > :is(h2, .section-head) { margin-bottom: 0; }
   aside .panel > :is(h2, .section-head) + :is(ul, p, .clone-url) { margin-top: var(--space-4); }
-  /* About: the clone field sits as far from "Default" as the facts sit from each other. */
-  :global(.about-clone) + .facts { margin-top: var(--space-3); }
-  /* The files bar's counts and downloads are meta links: ink, regular, a hairline underline; clay
-     stays for prose and hover. */
-  .filesbar a { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
-  .filesbar a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   .filesbar { flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
-  .refpick { gap: var(--space-2); align-items: center; }
-  .refpick select { max-width: 14rem; }
-  .grow-end { margin-left: auto; }
+  /* The branch picker, and Clone at the row's right end (the sub-nav above has Branches and Tags). */
+  .filesbar > :global(.clone-menu) { margin-left: auto; }
   .latest { flex-wrap: nowrap; }
   .latest .who { flex-shrink: 0; }
   .latest .subject { flex: 1 1 auto; min-width: 0; }
