@@ -57,6 +57,12 @@ export const CEILINGS = {
   "GET /api/events": 5,
   "GET /api/me": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   "GET /api/me/orgs": 2,
+  // Sign-in settings and identities from D1's copy, never the Registry (src/registry-client.ts):
+  // the instance's facts are one query (+1 ANON_LIMITER from outside; the Registry instead of D1
+  // only until the copy is marked mirrored); identities, verify + one D1 batch.
+  "GET /api/instance": 2,
+  "GET /api/signin": 2,
+  "GET /api/me/identities": 2,
   "GET /api/orgs/{org}/teams/{t}/repos": 3,
   "GET /api/repos": 2,
   "GET /api/repos/{r}": 6, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
@@ -221,7 +227,7 @@ export function routeOf(method, path) {
       .replace(/\/(members|grants)\/[^/]+/, "/$1/{u}")
       .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}");
     const platform =
-      /^\/(session|me|principals|users|agents|orgs|events)(\/|$)/.test(s) ||
+      /^\/(session|me|principals|users|agents|orgs|events|instance|signin)(\/|$)/.test(s) ||
       /^\/admin\/(orgs\/\{org\}\/members|repos\/\{r\}\/grants)\/\{u\}$/.test(s) ||
       /^\/repos(\/\{r\}(\/(grants|teams|protected|log|events)(\/|$)|$))?$/.test(s);
     return platform ? `${method} /api${s}` : null;
@@ -391,7 +397,7 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
 
   await check("budget: /api lists at their largest pages; the acceptance endpoints with 100 grants", async () => {
     const admin = { auth: `Bearer ${TOKEN}` };
-    for (const [path, who] of [["/api/me", bearer(people[0])], ["/api/me/orgs", bearer(people[0])], ["/api/agents?limit=500", admin], [`/api/agents/${agents[99].name}`, admin], [`/api/agents/${agents[99].name}/activity?limit=100`, admin], ["/api/events?limit=100", bearer(people[0])], ["/api/repos?limit=500", bearer(people[0])], [`${V}/user/tokens?per_page=100`, bearer(owner)]]) {
+    for (const [path, who] of [["/api/instance", {}], ["/api/signin", {}], ["/api/me/identities", bearer(people[0])], ["/api/me", bearer(people[0])], ["/api/me/orgs", bearer(people[0])], ["/api/agents?limit=500", admin], [`/api/agents/${agents[99].name}`, admin], [`/api/agents/${agents[99].name}/activity?limit=100`, admin], ["/api/events?limit=100", bearer(people[0])], ["/api/repos?limit=500", bearer(people[0])], [`${V}/user/tokens?per_page=100`, bearer(owner)]]) {
       const r = await call("GET", path, who);
       expect(r.status === 200, `GET ${path} → ${r.status} ${r.text.slice(0, 200)}`);
     }

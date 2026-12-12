@@ -614,7 +614,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const v = await body(req);
     const time = (x: unknown, what: string) => (x === undefined || x === null ? undefined : Number.isSafeInteger(x) && (x as number) >= 0 ? (x as number) : fail(400, `${what} must be milliseconds since 1970`));
     const email = v.email === undefined || v.email === null ? null : (normalizeEmail(str(v.email, "email", 254)) ?? fail(400, "not an email address"));
-    const r = await registry(env).signinRestoreIdentity(parts[2], {
+    const r = await registryWrite(env, (g) => g.signinRestoreIdentity(parts[2], {
       provider: str(v.provider, "provider", 40),
       issuer: str(v.issuer, "issuer", 500),
       subject: str(v.subject, "subject", 255),
@@ -622,7 +622,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       email,
       createdAt: time(v.createdAt, "createdAt"),
       lastUsedAt: time(v.lastUsedAt, "lastUsedAt"),
-    });
+    }));
     if (r === "missing") fail(404, "no person has that login here");
     if (r === "other") fail(409, "that identity signs in as another account here");
     if (r === "full") fail(409, "that person has as many linked identities as they may");
