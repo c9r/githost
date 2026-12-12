@@ -62,6 +62,7 @@ const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includ
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = page.cursor !== null;
+const motion = blocked.length + onAuthor.length;
 // An empty "Ready for review" doesn't hold the second place above groups that have rows: it
 // becomes one muted line after them. With nothing open at all it stays, with how to open one.
 const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor.length === 0);
@@ -119,7 +120,6 @@ const summary = [...byAgent].map(([agent, g]) => {
 const back = "/";
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name).length;
-const motion = blocked.length + onAuthor.length;
 // The lede says the page in one sentence: what happened, what wants you.
 const lede = [
   summary.length ? `${plural(summary.length, "agent")} worked ${seen ? "since you last looked" : "lately"}${pushes ? `, ${plural(pushes, "push", "pushes")}` : ""}` : seen ? "Nothing new since you last looked" : "No activity yet",
@@ -172,11 +172,11 @@ const lede = [
 
       {motion > 0 && (
         <section aria-labelledby="motion-h" class="ov-sec">
-          <div class="sec-head"><h2 id="motion-h">In motion <span class="count-quiet">{motion}</span></h2></div>
+          <div class="sec-head"><h2 id="motion-h">In motion</h2></div>
           <div class="sheet">
             {blocked.length > 0 && (
               <section aria-labelledby="blocked-h" class="sheet-group">
-                <h3 id="blocked-h" class="sheet-group-h">Has conflicts <span class="count-quiet">{blocked.length}</span></h3>
+                <h3 id="blocked-h" class="sheet-group-h">Has conflicts</h3>
                 <ul class="sheet-rows">
                   {blocked.map((r) => (
                     <li class="item-row">
@@ -198,7 +198,7 @@ const lede = [
             )}
             {onAuthor.length > 0 && (
               <section aria-labelledby="author-h" class="sheet-group">
-                <h3 id="author-h" class="sheet-group-h">Being revised <span class="count-quiet">{onAuthor.length}</span></h3>
+                <h3 id="author-h" class="sheet-group-h">Being revised</h3>
                 <ul class="sheet-rows">
                   {onAuthor.map((r) => (
                     <li class="item-row">
@@ -225,7 +225,7 @@ const lede = [
 
     <aside class="ov-side" aria-label="For you">
       <section aria-labelledby="await-h" class="ov-sec">
-        <div class="sec-head"><h2 id="await-h">Your view is wanted <span class="count-quiet">{awaiting.length}</span></h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
+        <div class="sec-head"><h2 id="await-h">Your view is wanted</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
         {awaiting.length === 0 ? (
           <p class="blankslate inline">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "Nothing waits on your view; the open pull requests are in motion."}</p>
         ) : (
@@ -251,7 +251,7 @@ const lede = [
 
       {ready.length > 0 && (
         <section aria-labelledby="ready-h" class="ov-sec">
-          <div class="sec-head"><h2 id="ready-h">Yours to merge <span class="count-quiet">{ready.length}</span></h2></div>
+          <div class="sec-head"><h2 id="ready-h">Yours to merge</h2></div>
           <p class="sec-sub">You approved these and nothing else stands in the way.</p>
           <ul class="sheet-stack">
             {ready.map((r) => { const sz = size(r); return (

@@ -1,0 +1,67 @@
+---
+/**
+ * The head of a file page (file view, blame): the path as the page's title, the directories before
+ * it as quiet links, the ref and size under it, and on the right the file's two views (Code, Blame)
+ * as one segmented switch (Preview · Code · Blame for Markdown, which opens on its preview), then
+ * History and Raw. One place, so moving between a file's views keeps
+ * everything else still.
+ *
+ * @example <FileHead repo={name} ref={ref} path={path} view="blame" meta="25 lines · TypeScript" />
+ */
+import Icon from "./Icon.astro";
+import { blamePath, blobPath, commitsPath, rawPath, refName, treePath } from "../lib/format";
+interface Props {
+  repo: string;
+  ref: string;
+  path: string;
+  view: "preview" | "code" | "blame";
+  /** A Markdown file: it has a Preview, and its Code view is `&plain=1`. */
+  markdown?: boolean;
+  meta?: string;
+}
+const { repo, ref, path, view, markdown = false, meta } = Astro.props;
+const codeHref = markdown ? `${blobPath(repo, ref, path)}&plain=1` : blobPath(repo, ref, path);
+const parts = path.split("/");
+const file = parts.at(-1)!;
+---
+<header class="file-head">
+  <div class="fh-title">
+    <nav aria-label="Path" class="fh-path mono">
+      <a href={treePath(repo, ref)}>{repo.split("/").at(-1)}</a>
+      {parts.slice(0, -1).map((p, i) => <><span class="sep" aria-hidden="true">/</span><a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a></>)}
+      <span class="sep" aria-hidden="true">/</span>
+    </nav>
+    <h1 class="mono">{file}</h1>
+    <p class="fh-meta"><span class="ref">{refName(ref)}</span>{meta && <> · {meta}</>}</p>
+  </div>
+  <div class="fh-actions">
+    <nav class="subnav fh-views" aria-label="View">
+      <ul>
+        {markdown && <li><a href={blobPath(repo, ref, path)} aria-current={view === "preview" ? "page" : undefined}><Icon name="eye" />Preview</a></li>}
+        <li><a href={codeHref} aria-current={view === "code" ? "page" : undefined}><Icon name="code" />Code</a></li>
+        <li><a href={blamePath(repo, ref, path)} aria-current={view === "blame" ? "page" : undefined}><Icon name="history" />Blame</a></li>
+      </ul>
+    </nav>
+    <a class="btn" href={commitsPath(repo, { ref: ref || null, path })}>History</a>
+    <a class="btn" href={rawPath(repo, ref, path)}>Raw</a>
+  </div>
+</header>
+<style>
+  .file-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-5);
+    margin-bottom: var(--space-4);
+  }
+  .fh-title { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 0; min-width: 0; }
+  .fh-path { display: inline-flex; flex-wrap: wrap; align-items: baseline; font-size: var(--text-lg); color: var(--fg-muted); }
+  .fh-path a { color: var(--fg-muted); }
+  .fh-path a:hover { color: var(--fg-accent); }
+  .sep { padding: 0 0.35em; color: var(--fg-subtle); }
+  h1 { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
+  .fh-meta { grid-column: 1 / -1; margin: var(--space-1) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .fh-actions { display: flex; align-items: center; gap: var(--space-2); }
+  .fh-actions .btn { font-size: var(--text-sm); }
+</style>

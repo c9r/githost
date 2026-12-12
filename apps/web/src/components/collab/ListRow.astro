@@ -10,8 +10,10 @@
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
 interface Props {
-  kind: "pull" | "issue";
-  state: "open" | "closed";
+  /** "run": a workflow run; its look comes from `look` (states.ts lookOf(state, "run")). */
+  kind: "pull" | "issue" | "run";
+  look?: { v: string; icon: IconName; word?: string } | null;
+  state: "open" | "closed" | string;
   reason?: string | null;
   merged?: boolean;
   draft?: boolean;
@@ -24,9 +26,11 @@ interface Props {
   /** The move is the viewer's own: the sentence carries weight. */
   whyMine?: boolean;
 }
-const { kind, state, reason, merged = false, draft = false, href, title, class: cls, whyTone = null, whyIcon = null, whyMine = false } = Astro.props;
+const { kind, look = null, state, reason, merged = false, draft = false, href, title, class: cls, whyTone = null, whyIcon = null, whyMine = false } = Astro.props;
+const TONE: Record<string, string> = { success: "open", danger: "closed", done: "done", attention: "attention", accent: "accent", default: "muted" };
 const s: { icon: IconName; tone: string; word: string } =
-  kind === "pull"
+  look ? { icon: look.icon, tone: TONE[look.v] ?? "muted", word: look.word ?? String(state).replace(/_/g, " ") }
+  : kind === "pull"
     ? merged ? { icon: "git-merge", tone: "done", word: "Merged" }
       : state === "closed" ? { icon: "git-pull-request-closed", tone: "closed", word: "Closed" }
       : draft ? { icon: "git-pull-request-draft", tone: "muted", word: "Draft" }
@@ -54,6 +58,8 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-open { background: var(--bg-success-subtle); color: var(--fg-success); }
   .lr-done { background: var(--bg-done-subtle); color: var(--fg-done); }
   .lr-closed { background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .lr-attention { background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .lr-accent { background: var(--bg-accent-subtle); color: var(--fg-accent); }
   .lr-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .lr p { margin: 0; }
   .lr-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-body); line-height: 1.4; }
