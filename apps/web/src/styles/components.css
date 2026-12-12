@@ -19,7 +19,7 @@
   color: var(--fg-default);
   background: var(--bg-canvas);
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
   text-decoration: none;
@@ -310,7 +310,7 @@
   font-weight: var(--fw-medium);
   color: var(--fg-muted);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   padding: 0 var(--space-1);
   white-space: nowrap;
 }
@@ -447,7 +447,7 @@
   display: inline-flex;
   flex-wrap: wrap;
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   overflow: hidden;
 }
 .subnav li + li {
@@ -505,7 +505,7 @@
     border-left: 0;
   }
   .subnav ul:has(> li:nth-child(5)) a {
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-control);
   }
   .subnav ul:not(:has(> li:nth-child(5))) {
     display: grid;
@@ -533,7 +533,7 @@
   gap: var(--space-1) var(--space-2);
   padding: var(--space-3) var(--space-4);
   border: 1px solid color-mix(in oklab, var(--c) 45%, transparent);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   background: var(--bgc);
   color: var(--fg-default);
 }
@@ -594,7 +594,7 @@
   color: var(--fg-muted);
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
 }
 .blankslate {
   display: flex;
@@ -623,12 +623,15 @@
   border: 0;
 }
 
-/* ---- Box (and .panel): a bordered container; rows divide with a hairline. */
+/* ---- Box (and .panel): a bordered container; rows divide with a hairline. It clips what lies
+   flush inside it (its head, its rows' hover fill), so rows never round themselves. Menus open
+   beside a box, never inside one. */
 .box,
 .panel {
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
+  overflow: clip;
 }
 .box-danger {
   border-color: var(--border-danger);
@@ -644,7 +647,7 @@
   padding: var(--space-3) var(--space-4);
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-default);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  border-radius: calc(var(--radius-container) - 1px) calc(var(--radius-container) - 1px) 0 0;
 }
 .box-title {
   font-size: var(--text-sm);
@@ -730,7 +733,8 @@
   padding: 0;
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
+  overflow: clip;
 }
 .list > li {
   padding: var(--space-3) var(--space-4);
@@ -746,7 +750,7 @@
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
 }
 table.data {
   width: 100%;
@@ -868,7 +872,7 @@ select {
   color: var(--fg-default);
   background: var(--bg-canvas);
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   padding: var(--space-1) var(--space-3);
   min-height: var(--control-md);
   width: 100%;
@@ -1012,7 +1016,7 @@ legend {
   background: var(--bg-neutral);
   color: var(--fg-muted);
   font-weight: var(--fw-medium);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 .mark {
   --size: 20px;
@@ -1023,7 +1027,7 @@ legend {
   height: var(--size);
   /* A tile's corner is barely there at any size: 2px at 20, never past 4px (a big tile with a
      round corner read as an app icon, not an identity). */
-  border-radius: min(calc(var(--size) / 10), 4px);
+  border-radius: min(calc(var(--size) / 10), 4px); /* spacing: an identity mark's drawn shape (agents' slab), out of curvature's scope */
   font-size: calc(var(--size) * 0.5);
   font-weight: 600;
   line-height: 1;
@@ -1037,7 +1041,7 @@ legend {
   user-select: none;
 }
 .mark.round {
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   /* People: a round, lighter disc in their tone with the letter in its ink: a face, not a tile. */
   color: light-dark(oklch(0.38 0.07 var(--hue)), oklch(0.9 0.04 var(--hue)));
   background: light-dark(oklch(0.9 0.035 var(--hue)), oklch(0.4 0.05 var(--hue)));
@@ -1045,7 +1049,7 @@ legend {
 }
 .mark.org {
   /* Organizations: a tile in their own identity tone like an agent's, with a softer corner. */
-  border-radius: min(calc(var(--size) / 5), 10px);
+  border-radius: min(calc(var(--size) / 5), 10px); /* spacing: an identity mark's drawn shape (an org), out of curvature's scope */
 }
 /* Brand trial (stones): the stone is drawn, the letter sits inside it. */
 .mark.stone { position: relative; background: none; box-shadow: none; border-radius: 0; color: var(--stone-initial); }
@@ -1060,7 +1064,7 @@ legend {
   line-height: 1.125rem;
   color: var(--fg-default);
   background: var(--bg-neutral);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   padding: 0 0.375rem;
   /* The chip carries its line's baseline, so it has no overflow of its own: an inline-block with
      overflow other than visible takes its bottom edge as its baseline (CSS 2.1; WebKit, even for
@@ -1112,7 +1116,7 @@ dl.facts dd {
   display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   margin-right: var(--space-1);
   background: var(--fg-muted);
   vertical-align: 0.05em;

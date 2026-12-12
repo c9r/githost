@@ -169,13 +169,21 @@
   --space-8: 3rem; /* 48 */
 
   /* ---- Radius */
-  /* Corners. A border already draws an edge, so bordered things are square (md, lg, card): cards,
-     panels, inputs, buttons, code, labels. Filled tokens with no border keep a shape of their own:
-     sm for small filled chips (refs, kinds, agent tiles), full for pills, discs and people. */
-  --radius-sm: 2px;
-  --radius-md: 0;
-  --radius-lg: 0;
-  --radius-card: 0;
+  /* Curvature, with meaning (the owner's decision, 2026-12-12; program projects/design/PLAN.md
+     "Curvature"): a radius marks an object, square marks the ground, the stones' own grammar.
+     Controls, the things you touch (buttons, inputs, selects, chips and labels, code spans, kbd),
+     take 3px. Containers, the things that hold (sheets, cards, the merge box, menus, dialogs, code
+     frames, flashes), take 6px. The ground and the parts of a whole (full-bleed bars, rules, tab
+     underlines, the rail, rows and cells inside a container, inner segments of a joined control)
+     stay square. Full round only for a person and a state pill (and discs); identity marks keep
+     their drawn shapes. Nested: inner = outer - inset, never larger. Small and fixed, never scaled. */
+  --radius-control: 3px;
+  --radius-container: 6px;
+  /* Older names, kept for anything written before the split; new code uses the two above. */
+  --radius-sm: var(--radius-control);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-container);
+  --radius-card: var(--radius-container);
   /* A card's inner margin, the same for every sheet on a page. */
   --card-pad: 1.25rem;
   --radius-full: 9999px;

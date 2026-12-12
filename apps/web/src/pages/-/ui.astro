@@ -489,7 +489,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
   .ui-scale, .spaces, .ui-matrix, .ui-events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .ui-scale li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); }
   .spaces li { display: flex; align-items: center; gap: var(--space-3); }
-  .space { display: inline-block; height: 0.75rem; background: var(--fg-accent); border-radius: 2px; }
+  .space { display: inline-block; height: 0.75rem; background: var(--fg-accent); border-radius: 2px; /* spacing: a drawn bar of the scale, not a corner */ }
   .radius { display: inline-flex; align-items: center; justify-content: center; width: 9rem; height: 4rem; border: 1px solid var(--border-control); background: var(--bg-subtle); }
   .radius.card { background: var(--bg-canvas); border-color: var(--border-default); box-shadow: var(--shadow-card); }
   .radius.overlay { box-shadow: var(--shadow-overlay); background: var(--bg-overlay); border-color: var(--border-default); }
