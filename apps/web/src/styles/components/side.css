@@ -3,7 +3,7 @@
    hairlines, each heading with its edit control at the right. Global, not scoped to Sidebar,
    because pages put sections of their own in its slot (changes, sessions, reviewers, people). */
 .side { min-width: 0; }
-.side:not(.side-top) { position: sticky; top: var(--space-5); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
+.side:not(.side-top) { position: sticky; top: var(--space-5); background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
 .side.stack > * + * { margin-top: 0; }
 .side-sec { position: relative; padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
 .side:not(.side-top) > .side-sec:last-of-type { border-bottom: 0; }

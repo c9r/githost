@@ -58,7 +58,7 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
   .ct-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
   .ct-h > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .ct-h :global(svg) { color: var(--fg-subtle); }
-  .ct-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ct-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ct-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) var(--card-pad); }
   .ct-row + .ct-row { border-top: 1px solid var(--border-muted); }
   .ct-row:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
