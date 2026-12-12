@@ -24,7 +24,7 @@ export function routeOf(method, path) {
   else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) (base = "api"), (p = m[1] ?? "");
   else if ((m = /^\/api\/(reviews|pulls)\/?$/.exec(p))) return `${method} /api/${m[1]}`;
   else return null;
-  if (!/^\/(issues|pulls|reviews|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue)(\/|$)/.test(p)) return null;
+  if (!/^\/(issues|pulls|reviews|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps)(\/|$)/.test(p)) return null;
   p = p
     .replace(/^\/branches\/.+\/protection/, "/branches/{branch}/protection")
     .replace(/^\/rules\/branches\/.+$/, "/rules/branches/{branch}")
@@ -77,6 +77,9 @@ export const CEILINGS = {
   // The merge queue (pulls/queue.ts): enter and leave are auth 3, the pull 1, the Repo DO 1; the
   // queue is auth 3 and one Repo DO read, however many entries it has.
   "PUT {v3}/pulls/{n}/queue": 5, "DELETE {v3}/pulls/{n}/queue": 5, "GET {v3}/merge-queue": 4,
+  // Overlap (V3; api/v3-overlaps.ts): authorize ≤ 3 + one Repo DO read (≤ 50 rows). The pull page
+  // bundle's "Also changing these files" comes with its pullView read: +0.
+  "GET {v3}/overlaps": 4,
   // POST pulls: 6 from a branch here; 10 from a fork (auth 3, the fork's auth, its source, the base's state,
   // the engine's adopt, the open; the base DO links the fork and returns the pull: was 12).
   "DELETE {repo}/branches/{branch}/protection": 2, "DELETE {repo}/issues/{n}/assignees": 5,
@@ -190,6 +193,8 @@ export const ROUTES = [
   "GET /pulls/comments/{n}/reactions", "POST /pulls/comments/{n}/reactions",
   // The legacy review API (api.ts) and the cross-repository list.
   "GET /reviews", "GET /reviews/{n}", "POST /reviews/{n}/comments", "POST /reviews/{n}/verdicts", "POST /reviews/{n}/merge",
+  // Overlap (V3, overlap/store.ts): who else is changing these files.
+  "GET /overlaps",
 ];
 
 export function collabAuditCheck(t, log) {

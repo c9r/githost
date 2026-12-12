@@ -1,0 +1,159 @@
+// Overlap and watches (V3; apps/gateway/src/overlap/store.ts, docs/API.md "Overlaps"), end to end
+// through real git pushes on a real serve: two agents change one file on two branches; the second
+// push prints the overlap (`remote:` lines naming who, which branch, which pull request, how long
+// ago); both agents get collab.overlap in their notifications (reason subscribed); GET …/overlaps
+// and the pull request page show it; merging the pull request removes its rows; a change to
+// AGENTS.md on the default branch reaches the agents with open work. The push's subrequests are
+// a push's without overlap (+0).
+import { createHash } from "node:crypto";
+import { writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+export async function overlap(t) {
+  const { check, ok, call, git, sh, expect, eq, bearer, remote, mk, tmp, R: base } = t;
+  const R = `ov-${base}`;
+  const poll = async (f, okf, what, ms = 30_000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const v = await f();
+      if (okf(v)) return v;
+      if (Date.now() - t0 > ms) throw new Error(`${what}: not after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 400)}`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  };
+  // Two agents (unowned), and a person with an agent of their own (the "(for …)" wording).
+  const pia = await mk("ov-pia");
+  const quin = await mk("ov-quin");
+  const ana = await ok("POST", "/api/users", { body: { login: `ov-ana-${base}` } });
+  const botLogin = `ov-bot-${base}`;
+  await ok("POST", "/api/v3/user/agents", { auth: bearer(ana), body: { login: botLogin } });
+  const minted = await ok("POST", `/api/v3/users/${botLogin}/tokens`, {
+    auth: bearer(ana),
+    body: { name: "ov", permissions: { contents: "write", metadata: "read" }, repositories: [`acceptance/${R}`], expires_at: null },
+  });
+  const bot = { name: botLogin, token: minted.token };
+  await ok("POST", "/api/repos", { body: { name: R, writers: [pia.name, quin.name, botLogin], readers: [] } });
+  const V = `/api/v3/repos/acceptance/${R}`;
+  const as = (a) => ({ auth: bearer(a) });
+
+  const work = join(tmp, "ov");
+  await git(tmp, "init", "-q", "-b", "main", work);
+  mkdirSync(join(work, "src"), { recursive: true });
+  writeFileSync(join(work, "src/geo.ts"), "export const geo = 1;\n");
+  writeFileSync(join(work, "AGENTS.md"), "# Rules\n");
+  await git(work, "add", ".");
+  await git(work, "commit", "-qm", "first");
+  await git(work, "push", "-q", remote(R, pia), "main");
+  const main0 = await git(work, "rev-parse", "HEAD");
+  /** A branch from main0 that changes `files`, pushed by `who`: git's output. */
+  const branch = async (name, who, files) => {
+    await git(work, "checkout", "-q", "-B", name, main0);
+    for (const f of files) writeFileSync(join(work, f), `${name} ${f} ${Math.random()}\n`);
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", `${name}: change ${files.join(", ")}`);
+    const r = await sh("git", ["push", remote(R, who), name], work);
+    eq(r.code, 0, `push ${name}: ${r.stderr}`);
+    return r.stderr;
+  };
+  const inbox = (a) => ok("GET", "/api/v3/notifications?all=true", as(a));
+  const overlapThread = (l) => l.find((x) => x.repository?.full_name === `acceptance/${R}` && /\/overlaps\?ref=/.test(x.subject.url ?? ""));
+
+  // pia changes src/geo.ts on pia/fix and opens a pull request; quin changes it on quin/fix.
+  const first = await branch("pia/fix", pia, ["src/geo.ts", "src/a.ts"]);
+  const pr = await ok("POST", `${V}/pulls`, { ...as(pia), body: { title: "Fix geo", head: "pia/fix", base: "main" } });
+  // The index step runs from the Repo DO's alarm, after the push: wait until pia's paths are in.
+  await poll(() => ok("GET", `${V}/overlaps?path=src/geo.ts`, as(pia)), (l) => l.length === 1, "pia's paths indexed");
+  const second = await branch("quin/fix", quin, ["src/geo.ts", "src/b.ts"]);
+
+  await check("overlap: the first push prints none; the second prints who, which branch, which pull request, how long ago, and a link", async () => {
+    expect(!/also changed/.test(first), `first push: ${first}`);
+    const line = new RegExp(`remote: src/geo\\.ts is also changed on ${pia.name}'s pia/fix \\(pull request #${pr.number}, pushed (just now|\\d+ min ago)\\)`);
+    expect(line.test(second), `second push's output: ${second}`);
+    expect(new RegExp(`remote: Overlaps of quin/fix with 1 other branch: http://[^ ]+${V}/overlaps\\?ref=refs%2Fheads%2Fquin%2Ffix`).test(second), `link line: ${second}`);
+    expect(!/conflict/i.test(second), "informational: never 'conflict'");
+  });
+
+  await check("overlap: both agents get collab.overlap (reason subscribed), once", async () => {
+    for (const a of [pia, quin]) {
+      const th = overlapThread(await poll(() => inbox(a), overlapThread, `${a.name}'s collab.overlap`));
+      eq(th.reason, "subscribed", `${a.name}'s reason`);
+      expect(/src\/geo\.ts/.test(th.subject.title), `title: ${th.subject.title}`);
+    }
+    // In the feed too, where people see it.
+    const ev = await poll(() => ok("GET", `/api/repos/${R}/events`, as(pia)), (l) => (Array.isArray(l) ? l : l.events ?? []).some((e) => e.type === "collab.overlap"), "collab.overlap in the feed");
+    const e = (Array.isArray(ev) ? ev : ev.events).find((x) => x.type === "collab.overlap");
+    expect(JSON.stringify(e).includes("src/geo.ts"), `feed row: ${JSON.stringify(e).slice(0, 300)}`);
+  });
+
+  await check("overlap: GET …/overlaps by ref and by path, ≤ 50 rows, 1 Repo DO call; 422 without either", async () => {
+    const byRef = await ok("GET", `${V}/overlaps?ref=quin/fix`, as(quin));
+    eq(byRef.map((h) => [h.path, h.branch, h.pull_request?.number ?? null, h.agent.login]), [["src/geo.ts", "pia/fix", pr.number, pia.name]], "quin/fix's overlaps");
+    expect(typeof byRef[0].pushed_at === "string", "pushed_at");
+    const byPath = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    eq(byPath.map((h) => h.branch).sort(), ["pia/fix", "quin/fix"], "src/geo.ts's branches");
+    eq((await call("GET", `${V}/overlaps`, as(quin))).status, 422, "no ref, no path");
+    const r = await call("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    const n = Number(r.headers.get("x-githost-subrequests"));
+    expect(n > 0 && n <= 4, `GET …/overlaps: ${n} subrequests (authorize ≤ 3 + 1 Repo DO)`);
+  });
+
+  await check("overlap: the pull request page bundle has \"Also changing these files\" from its one Repo DO read", async () => {
+    const page = await ok("GET", `${V}/pulls/${pr.number}/page`, as(pia));
+    eq(page.overlaps.status, 200, "overlaps part");
+    eq(page.overlaps.body.map((o) => [o.branch, o.agent.login, o.paths]), [["quin/fix", quin.name, ["src/geo.ts"]]], "other work on this pull's files");
+  });
+
+  await check("overlap: an agent working for a person is named with them; the push's subrequests are a push's without overlap (+0)", async () => {
+    await branch("bot/fix", bot, ["src/geo.ts"]);
+    await poll(() => ok("GET", `${V}/overlaps?path=src/geo.ts`, as(pia)), (l) => l.length === 3, "bot's paths indexed");
+    await git(work, "checkout", "-q", "quin/fix");
+    writeFileSync(join(work, "src/geo.ts"), `quin again ${Math.random()}\n`);
+    await git(work, "commit", "-qam", "again");
+    const r = await sh("git", ["push", remote(R, quin), "quin/fix"], work);
+    expect(new RegExp(`src/geo\\.ts is also changed on ${botLogin}'s bot/fix \\(for ${ana.name}; pushed`).test(r.stderr), `output: ${r.stderr}`);
+    // The same push as receive-pack requests made here (so the counter is seen): a new branch at
+    // quin's tip (paths against main: overlaps) and one at main's (no paths), each an empty pack.
+    const push = async (ref, oid) => {
+      const pkt = (l) => (l.length + 4).toString(16).padStart(4, "0") + l;
+      const cmds = pkt(`${"0".repeat(40)} ${oid} ${ref}\0report-status side-band-64k\n`) + "0000";
+      const head = Buffer.from([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2, 0, 0, 0, 0]);
+      const pack = Buffer.concat([head, createHash("sha1").update(head).digest()]);
+      const res = await fetch(`${t.BASE ?? `http://${new URL(remote(R, quin)).host}`}/${R}.git/git-receive-pack`, {
+        method: "POST",
+        headers: { authorization: `Basic ${Buffer.from(`${quin.name}:${quin.token}`).toString("base64")}`, "content-type": "application/x-git-receive-pack-request" },
+        body: Buffer.concat([Buffer.from(cmds), pack]),
+      });
+      return { n: Number(res.headers.get("x-githost-subrequests")), text: Buffer.from(await res.arrayBuffer()).toString("latin1") };
+    };
+    const quinTip = await git(work, "rev-parse", "HEAD");
+    const withOverlap = await push("refs/heads/quin/copy", quinTip);
+    const without = await push("refs/heads/plain", main0);
+    expect(/also changed on/.test(withOverlap.text), `raw push prints the overlap: ${withOverlap.text.slice(0, 400)}`);
+    expect(!/also changed on/.test(without.text), "a push without overlap prints none");
+    expect(withOverlap.n > 0 && withOverlap.n === without.n && withOverlap.n <= 6, `receive-pack subrequests: ${withOverlap.n} with overlap, ${without.n} without (ceiling 6)`);
+  });
+
+  await check("overlap: merging the pull request removes its rows; deleting a branch removes its rows", async () => {
+    await ok("PUT", `${V}/pulls/${pr.number}/merge`, { ...as(pia), body: { merge_method: "merge" } });
+    const after = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    expect(!after.some((h) => h.branch === "pia/fix"), `pia/fix's rows gone: ${JSON.stringify(after.map((h) => h.branch))}`);
+    const del = await sh("git", ["push", remote(R, bot), "--delete", "bot/fix"], work);
+    eq(del.code, 0, `delete bot/fix: ${del.stderr}`);
+    const later = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    expect(!later.some((h) => h.branch === "bot/fix"), `bot/fix's rows gone: ${JSON.stringify(later.map((h) => h.branch))}`);
+  });
+
+  await check("watches: AGENTS.md changed on the default branch reaches the agents with open work (collab.watched_path_changed)", async () => {
+    await git(work, "fetch", "-q", remote(R, pia), "main");
+    await git(work, "checkout", "-q", "-B", "main", "FETCH_HEAD");
+    writeFileSync(join(work, "AGENTS.md"), "# Rules\n\nRun the gate before landing.\n");
+    await git(work, "commit", "-qam", "rules: run the gate");
+    const oid = await git(work, "rev-parse", "HEAD");
+    const r = await sh("git", ["push", remote(R, pia), "main"], work);
+    eq(r.code, 0, `push main: ${r.stderr}`);
+    const watched = (l) => l.find((x) => x.repository?.full_name === `acceptance/${R}` && (x.subject.url ?? "").endsWith(`/commits/${oid}`));
+    const th = watched(await poll(() => inbox(quin), watched, "quin's watch notice"));
+    eq(th.reason, "subscribed", "reason");
+    expect(/AGENTS\.md changed on main/.test(th.subject.title), `title: ${th.subject.title}`);
+  });
+}
