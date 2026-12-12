@@ -31,23 +31,23 @@ flowchart LR
   web -->|API| gw
 
   subgraph DOs["Durable Objects (SQLite)"]
-    repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
+    repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events,<br/>its search indexes"]
     acct["Account: people, agents,<br/>orgs, teams, tokens"]
     reg["Registry: names, ids, the directory (writes)"]
     tenant["Tenant, one per org or person:<br/>its feed, repositories, pull requests,<br/>members, teams, and the views<br/>of its people into other tenants"]
     inbox["Inbox: notifications"]
-    search["Search: code index manifests"]
   end
 
-  gw --> repo & acct & inbox & search
+  gw --> repo & acct & inbox
   gw -->|cross-repository reads| tenant
   gw -->|writes| reg
-  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS: accounts, repos,<br/>grants, and the directory:<br/>each one's tenant")]
+  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS: accounts, repos,<br/>public repositories' search facts,<br/>and the directory: each one's tenant")]
   gw -->|the directory, sessions| d1acc
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
-  q --> tenant & inbox & search
+  q --> tenant & inbox
+  q -->|search: index code and commits| repo
   tenant -->|a person's view, fed on write| tenant
 
   gw -->|anything that computes| engine["Engine Container (Rust, gix):<br/>index and check packs, fetch packs,<br/>merges, blame, diff, repack, search"]
