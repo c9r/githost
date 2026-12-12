@@ -772,7 +772,8 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
         message ? { message } : {},
       ),
 
-    agents: () => call<Principal[]>("GET", "/agents"),
+    /** Who works in the viewer's space, or with `org` in that org's (its members only). */
+    agents: (org?: string) => call<Principal[]>("GET", "/agents", org ? { org } : undefined),
     /** Rotate: a new token, the old one and every session end at once (admin, or oneself). */
     rotateToken: (name: string) => call<{ name: string; token: string }>("POST", `/principals/${seg(name)}/token`),
     /** Revoke: no token works for `name` any more; its history stays (admin). */

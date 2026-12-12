@@ -28,6 +28,8 @@ export function shots(s) {
     { id: "settings-agents", title: "Your settings: Agents (one active, one revoked)", path: "/settings/agents" },
     { id: "org", title: "An organization's profile, as its owner", path: "/routing" },
     { id: "org-people", title: "An organization's people", path: "/orgs/routing/people" },
+    { id: "agents", title: "Agents and people: who works in your repositories (the org switcher)", path: "/agents" },
+    { id: "agents-org", title: "Agents and people in an org you belong to", path: "/agents?org=routing" },
     { id: "orgs", title: "Your organizations", path: "/orgs" },
     { id: "settings-sign-in", title: "Your settings: Sign-in methods", path: "/settings/sign-in" },
     { id: "settings-instance-sign-in", title: "Instance settings: Sign-in (join mode, invites, providers)", path: "/settings/instance/sign-in" },
