@@ -545,7 +545,7 @@ const REVIEW_STATE: Record<string, string> = { APPROVED: "APPROVED", CHANGES_REQ
 export class PullRequestNode extends Conversation {
   readonly __typename = "PullRequest";
   protected kind: NodeType = "PullRequest";
-  private page: { pull: any; reviews: any; review_comments: any; comments: any; comments_last: any; check_runs: any; status: any; required_checks: string[] | null } | null = null;
+  private page: { pull: any; reviews: any; review_comments: any; comments: any; comments_last: any; check_runs: any; status: any; required_checks: { context: string }[] | null } | null = null;
   private issue: any;
   private base: any;
   constructor(ctx: GqlCtx, scope: RepoScope, number: number, d: { issue?: any; base?: any }) {
@@ -750,7 +750,7 @@ export class PullRequestNode extends Conversation {
   }
   /** The base branch's required check names (the view's, from its rule). */
   async requiredChecks(): Promise<Set<string>> {
-    return new Set((await this.loadPage()).required_checks ?? []);
+    return new Set(((await this.loadPage()).required_checks ?? []).map((c) => c.context));
   }
   /** The head commit's latest check runs and combined status (the view's), or null without checks:read. */
   async headChecks(): Promise<{ check_runs: any[]; statuses: any[] } | null> {

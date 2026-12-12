@@ -369,7 +369,7 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these (
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
   `bypass_pull_request_allowances.users|apps`, and ours, `require_merger_approval`),
-  `required_status_checks` (`strict`, `contexts` and/or `checks: [{context}]`),
+  `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
   Non-empty `restrictions` and `dismissal_restrictions` are refused with 422; use ref-scoped
@@ -380,6 +380,19 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these (
   GitHub's rule objects (`pull_request`, `required_status_checks`, `non_fast_forward`,
   `deletion`, `required_linear_history`, `update` for a locked branch), each with its
   `pattern`; `[]` if unprotected. Ask this before pushing.
+- **A required check's source** is GitHub's `app_id` on `checks` (`integration_id` in the
+  `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
+  id, means githost's runner: only the check run githost's runner made for a workflow job of
+  that name counts. Its `app.id` is 15368, it carries the job's run, and only the runner can
+  change it. A check run or commit status posted through the API is *reported*: it is shown,
+  with who posted it, and doesn't count. That includes a check run a workflow step posts with
+  its `GITHUB_TOKEN`. `null` (or absent, or -1, or a name in the legacy `contexts` list) means
+  any source, which was the only behavior before 15368, and is still the default for API
+  callers. Any other id is refused with 422: githost has no other apps. To require one agent's
+  report, name a context only that agent posts. When only a report exists for a context whose
+  rule wants 15368, the merge is blocked by `required_check_source`, whose hint names the
+  context and its reporter. The merge queue applies the same rule to a group's checks. Use
+  15368 for a check your workflow runs (`gate.yml`'s `gate`), so that nobody can post it.
 - The most specific matching pattern wins: no wildcards first, then more literal characters.
 - **Merges** (`PUT …/pulls/:n/merge`) follow the
   rule: approvals of the current head (or of any revision, when `dismiss_stale_reviews` is off;
@@ -1892,7 +1905,12 @@ A pull request asked for by number or id is read through `GET /api/v3/repos/{own
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
 - `comments_last`: `{offset, body}`, at least the last 100 conversation comments, from `offset`;
 - `check_runs` and `status`: the head commit's, as `GET …/commits/{sha}/check-runs?per_page=100` (latest) and `…/status?per_page=100` answer them; null without `checks:read`;
-- `required_checks`: the base branch's required status check contexts; null without `checks:read`.
+- `required_checks`: the base branch's required checks at the head, null without `checks:read`:
+  `[{context, app_id, state, satisfied_by, reported_by}]`. `app_id` is the source the rule wants
+  (15368: githost's runner; null: any). `state` is one of `success`, `pending`, `failure`,
+  `missing`, or `reported`: the rule wants the runner and only a report exists. `satisfied_by` and
+  `reported_by` are `{type: "check_run"|"status", id, app_id, login, run_id, url}` or null.
+  `satisfied_by` is what made the check pass. `reported_by` is a report that didn't count.
 
 `createPullRequest` from a fork (`headRepositoryId` another repository's, or a `headRefName` of `"owner:branch"`) is `POST …/pulls`' fork path, which authorizes the fork itself: it plans 10 (authorize 3 for the parent, the fork path 7), as `gh pr create -H owner:branch` sends it.
 

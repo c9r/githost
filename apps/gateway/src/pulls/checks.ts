@@ -5,6 +5,7 @@
 import { requiredChecksState } from "../ci/store";
 import { repoIdentity } from "../events/emit";
 import { ruleFor } from "./gate";
+import { runnerContexts } from "./protection";
 
 export type HeadChecks = {
   /** failing: some check failed; pending: some still running or a required one hasn't reported; passing: all passed. */
@@ -17,7 +18,8 @@ export type HeadChecks = {
 const MAX_CONTEXTS = 50;
 
 export function headChecks(sql: SqlStorage, head: string, target: string): HeadChecks {
-  const required = ruleFor(sql, target)?.rule.checks?.contexts ?? [];
+  const rc = ruleFor(sql, target)?.rule.checks;
+  const required = rc?.contexts ?? [];
   let names: string[];
   try {
     names = sql
@@ -35,7 +37,7 @@ export function headChecks(sql: SqlStorage, head: string, target: string): HeadC
   }
   const all = [...new Set([...required, ...names])];
   if (!all.length) return null;
-  const s = requiredChecksState(sql, head, all);
+  const s = requiredChecksState(sql, head, all, runnerContexts(rc));
   const req = new Set(required);
   const full = repoIdentity(sql)?.full_name ?? null;
   const failing = s.failing

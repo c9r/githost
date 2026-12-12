@@ -131,8 +131,12 @@ describe("requiredChecksState", () => {
     await stub.ci("jobUpdate", { repo: r, id: reg.jobIds.test, update: { status: "in_progress", steps: [] } });
     await stub.ci("createStatus", { repo: r, sha: SHA, status: { state: "success", context: "lint", target_url: null, description: null }, actor: who });
     await stub.ci("createStatus", { repo: r, sha: SHA, status: { state: "failure", context: "e2e", target_url: null, description: null }, actor: who });
-    const state = (contexts: string[]) =>
-      runInDurableObject(stub, (_: Repo, s) => requiredChecksState(s.storage.sql, SHA, contexts));
+    const state = (contexts: string[], runner: string[] = []) =>
+      runInDurableObject(stub, (_: Repo, s) => {
+        const { state, missing, failing } = requiredChecksState(s.storage.sql, SHA, contexts, new Set(runner));
+        return { state, missing, failing };
+      });
+    const full = (contexts: string[], runner: string[] = []) => runInDurableObject(stub, (_: Repo, s) => requiredChecksState(s.storage.sql, SHA, contexts, new Set(runner)));
     expect(await state(["build", "lint"])).toEqual({ state: "success", missing: [], failing: [] });
     expect(await state(["build", "test"])).toEqual({ state: "pending", missing: [], failing: [] });
     expect(await state(["build", "deploy"])).toEqual({ state: "pending", missing: ["deploy"], failing: [] });
@@ -145,6 +149,18 @@ describe("requiredChecksState", () => {
     })) as { id: number };
     expect(c.id).toBeGreaterThan(0);
     expect(await state(["build", "e2e"])).toEqual({ state: "success", missing: [], failing: [] });
+
+    // app_id 15368 (githost's runner): only a job's check run counts. build's job passes; lint's
+    // status and e2e's check run are reports, which don't count; test's job is still running.
+    const w = await full(["build", "lint", "e2e", "test"], ["build", "lint", "e2e", "test"]);
+    expect([w.state, w.missing, w.failing, w.pending, w.reported]).toEqual(["pending", [], [], ["test"], ["lint", "e2e"]]);
+    const [build, lint, e2e] = w.checks;
+    expect([build.state, build.app_id, build.satisfied_by?.type, build.satisfied_by?.app_id, build.satisfied_by?.login]).toEqual(["success", 15368, "check_run", 15368, "github-actions"]);
+    expect([lint.state, lint.satisfied_by, lint.reported_by?.type, lint.reported_by?.login]).toEqual(["reported", null, "status", "bot"]);
+    expect([e2e.state, e2e.reported_by?.type, e2e.reported_by?.id, e2e.reported_by?.app_id]).toEqual(["reported", "check_run", c.id, null]);
+    // The same contexts from any source: the reports count, as before.
+    const any = await full(["lint", "e2e"]);
+    expect([any.state, any.checks.map((x) => [x.app_id, x.satisfied_by?.login])]).toEqual(["success", [[null, "bot"], [null, "bot"]]]);
   });
 });
 
