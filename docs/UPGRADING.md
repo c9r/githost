@@ -77,7 +77,7 @@ Expand, then contract. When data moves to a new home, one release (the expand) w
 
 | Stop | What it moves | The contract after it |
 |---|---|---|
-| **v0.1.0** | The cross-repository index (feed, repository lists, pull request index, org members, teams, grants) from the singleton Index DO and `DB_INDEX` into each org's and person's Tenant DO. The post-deploy sync (`POST /-/setup/migrate`, or `POST /api/admin/mirror/sync`) fills the tenants a page at a time and reports `pending` until it's done. | **v0.2.0** deletes the `Index` class (`"state": "deleted"`; local tag `v9`) and its data, and unbinds `DB_INDEX`. |
+| **v0.1.0** | The cross-repository index (feed, repository lists, pull request index, org members, teams, grants) from the singleton Index DO and `DB_INDEX` into each org's and person's Tenant DO. The post-deploy sync (`POST /-/setup/migrate`, or `POST /api/admin/mirror/sync`) fills the tenants a page at a time and reports `pending` until it's done. | **v0.2.0** deletes the `Index` class (`"state": "deleted"`; local tag `v9`) and its data, and unbinds `DB_INDEX`. Once v0.2.0 is serving, that database is unused: `pnpm selfhost --prune` deletes it (or `wrangler d1 delete <prefix>-index` by hand, `githost-index` without a prefix). |
 
 To add a stop: the expand reads and writes nothing from the old home, its sync moves the old home's data and reports `pending` until it's done, and its tag goes in `REQUIRED_STOPS` in the release that contracts. The upgrade suite (`tests/upgrade`, below) pins the stop as its baseline when the contract lands. The stop seeds the state and serves it again after the contract, so the contract can't lose anything the stop still serves.
 
