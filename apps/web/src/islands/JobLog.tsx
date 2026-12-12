@@ -18,6 +18,8 @@ interface Props {
   complete: boolean;
   /** The next live part to read. */
   next: number;
+  /** What to say once the log is complete, if not "Log complete." (a log that ended early). */
+  endNote?: string;
 }
 
 const POLL_MS = 2000;
@@ -89,13 +91,13 @@ function Section({ s, state, job, open, onToggle }: { s: LogSection; state: stri
   );
 }
 
-export default function JobLog({ api, job: initialJob, text, complete: initialComplete, next: initialNext }: Props) {
+export default function JobLog({ api, job: initialJob, text, complete: initialComplete, next: initialNext, endNote = "" }: Props) {
   const first = split(text);
   const [all, setAll] = useState<LogLine[]>(first.lines);
   const sgr = useRef<Sgr>(first.st);
   const [job, setJob] = useState(initialJob);
   const [complete, setComplete] = useState(initialComplete);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(endNote);
   const rest = useRef(first.rest);
   const next = useRef(initialNext);
   const done = job.status === "completed";
