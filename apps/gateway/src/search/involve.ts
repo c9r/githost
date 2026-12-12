@@ -142,16 +142,16 @@ export function keepInvolved(sql: SqlStorage, repo: RepoRef & { handle: string }
   if (old) sql.exec("DELETE FROM involved_fts WHERE rowid = ?", old.id);
   const id = sql
     .exec<{ id: number }>(
-      `INSERT INTO involved (repo_name, repo_id, repo, number, pull, title, author, state, state_reason, merged, draft, labels, assignees, reviewers, commenters, mentions,
-                             comments, created_at, updated_at, closed_at, merged_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO involved (repo_name, repo_id, repo, number, pull, title, author, author_kind, author_id, author_owner, state, state_reason, merged, draft, labels, assignees,
+                             reviewers, commenters, mentions, comments, created_at, updated_at, closed_at, merged_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (repo_name, number) DO UPDATE SET repo_id = excluded.repo_id, repo = excluded.repo, pull = excluded.pull, title = excluded.title,
-         author = excluded.author, state = excluded.state, state_reason = excluded.state_reason, merged = excluded.merged, draft = excluded.draft,
+         author = excluded.author, author_kind = excluded.author_kind, author_id = excluded.author_id, author_owner = excluded.author_owner, state = excluded.state, state_reason = excluded.state_reason, merged = excluded.merged, draft = excluded.draft,
          labels = excluded.labels, assignees = excluded.assignees, reviewers = excluded.reviewers, commenters = excluded.commenters, mentions = excluded.mentions,
          comments = excluded.comments, created_at = excluded.created_at, updated_at = excluded.updated_at, closed_at = excluded.closed_at, merged_at = excluded.merged_at
        RETURNING id`,
       repo.handle, repo.id, j({ id: repo.id, full_name: repo.full_name, visibility: repo.visibility }), item.number, item.pull, item.title, item.author,
-      item.state, item.state_reason, item.merged, item.draft, j(item.labels), j(item.assignees), j(item.reviewers), j(item.commenters), j(item.mentions),
+      item.author_kind ?? null, item.author_id ?? null, item.author_owner ?? null, item.state, item.state_reason, item.merged, item.draft, j(item.labels), j(item.assignees), j(item.reviewers), j(item.commenters), j(item.mentions),
       item.comments, item.created_at, item.updated_at, item.closed_at, item.merged_at,
     )
     .one().id;

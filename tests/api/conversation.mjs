@@ -136,5 +136,13 @@ export async function run(t) {
     eq([mine.user.agent_owner, "agent_owner" in theirs.user], [tm1.name, false], "issue comments list");
     eq((await ok("GET", `${V}/pulls/${pr.number}/comments`, as(own))).find((x) => x.id === lc.id).user.agent_owner, tm1.name, "review comments list");
     eq((await ok("GET", `${V}/pulls/${pr.number}/reviews`, as(own))).find((x) => x.id === rv.id).user.agent_owner, tm1.name, "reviews list");
+    // An issue the bot opens names its owner too: as posted, read back, and in search results.
+    const is = await ok("POST", `${V}/issues`, { ...as(bot), body: { title: `bot opened ${R}` } });
+    eq([is.user.login, is.user.type, is.user.agent_owner], [botLogin, "Bot", tm1.name], "issue as posted");
+    eq((await ok("GET", `${V}/issues/${is.number}`, as(own))).user.agent_owner, tm1.name, "issue read back");
+    const found = await ok("GET", `/api/v3/search/issues?q=${encodeURIComponent(`repo:${org}/conv opened ${R}`)}`, as(own));
+    const hit = found.items.find((x) => x.number === is.number);
+    eq([hit?.user.type, hit?.user.agent_owner], ["Bot", tm1.name], "search item");
+    eq("agent_owner" in (await ok("GET", `${V}/pulls/${pr.number}`, as(own))).user, false, "a person's pull request: none");
   });
 }

@@ -157,6 +157,9 @@ export type ReviewRow = {
   topic: string;
   author: string;
   authorKind: Kind;
+  /** The issue part's author id and a Bot author's owner, kept at write (collab/2); null on older rows. */
+  authorId?: number | null;
+  authorOwner?: string | null;
   state: ReviewState;
   head: string;
   base: string | null;

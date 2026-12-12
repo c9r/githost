@@ -37,6 +37,9 @@ export type IssueRow = {
   body: string;
   author: string;
   authorKind: Kind;
+  /** Kept at write (collab/2): the author's account id, and a Bot author's owner. Null on older rows. */
+  authorId: number | null;
+  authorOwner: string | null;
   state: "open" | "closed";
   stateReason: string | null;
   locked: number;
@@ -47,7 +50,7 @@ export type IssueRow = {
   closedBy: string | null;
   closedByKind: Kind | null;
 };
-const ISSUE_COLS = `number, pull, title, body, author, author_kind AS authorKind, state, state_reason AS stateReason, locked, milestone,
+const ISSUE_COLS = `number, pull, title, body, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, state, state_reason AS stateReason, locked, milestone,
   created_at AS createdAt, updated_at AS updatedAt, closed_at AS closedAt, closed_by AS closedBy, closed_by_kind AS closedByKind`;
 
 export type LabelRow = { id: number; name: string; color: string; description: string | null };
@@ -386,13 +389,15 @@ export function nextNumber(sql: SqlStorage): number {
 export function insertIssue(db: Db, a: Actor, p: { title: string; body: string; pull: boolean; milestone?: number | null }, now: number): number {
   const n = nextNumber(db.sql);
   db.sql.exec(
-    "INSERT INTO issues (number, pull, title, body, author, author_kind, state, milestone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+    "INSERT INTO issues (number, pull, title, body, author, author_kind, author_id, author_owner, state, milestone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
     n,
     p.pull ? 1 : 0,
     p.title,
     p.body,
     a.name,
     a.kind,
+    a.id ?? null,
+    a.kind === "agent" ? (a.owner ?? null) : null,
     p.milestone ?? null,
     now,
     now,
