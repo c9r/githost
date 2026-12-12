@@ -16,7 +16,7 @@ import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ApiError, type CiJob } from "../../../../../lib/api";
-import { actionsPath, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, span, repoParam } from "../../../../../lib/format";
+import { actionsPath, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
 
@@ -56,6 +56,7 @@ const note = flash(Astro.url);
 const st = ciState(run.status, run.conclusion);
 const writer = !!me && viewerCan(repo, "actions:write");
 const live = run.status !== "completed";
+const runTook = tookOf(run.run_started_at, run.updated_at, !live, run.conclusion);
 // A run from a fork whose author can't write here, waiting for someone who can (POST …/approve).
 const waiting = !attempt && run.conclusion === "action_required";
 const failed = jobs.some((j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out");
@@ -113,8 +114,10 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       {attempt && <Flash variant="attention" title="An earlier attempt.">You are looking at attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
       <dl class="sum panel">
         <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
-        {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
-        <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{span(run.run_started_at, live ? null : run.updated_at) || "not started"}</dd></div>
+        {runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
+          {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
+          <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}</dd></div>
+        </>}
         <div><dt>Branch</dt><dd><Ref name={run.head_branch} href={actionsPath(name, { branch: run.head_branch })} max={0} /></dd></div>
         <div><dt>Commit</dt><dd><Oid oid={run.head_sha} href={commitPath(name, run.head_sha)} /></dd></div>
         {run.approved_by && <div><dt>Approved by</dt><dd><Who name={run.approved_by.login} kind="User" />{ms(run.approved_at) && <span class="muted"><Time at={ms(run.approved_at)!} /></span>}</dd></div>}
@@ -141,7 +144,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
                     <li class:list={["job-card", `jc-${lookOf(js, "run").v}`]}>
                       <span class="jc-state" title={ciWord(js)}><Icon name={lookOf(js, "run").icon} /><span class="sr-only">{ciWord(js)}:</span></span>
                       <a class="job-name" href={jobPath(name, j.id)}>{j.name}</a>
-                      <span class="small muted">{j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : span(j.started_at, j.completed_at)}</span>
+                      <span class="small muted">{j.status === "queued" ? "queued" : j.conclusion === "skipped" ? "" : tookOf(j.started_at, j.completed_at, j.status === "completed", j.conclusion)}</span>
                       {(() => {
                         // Where it failed: the first step that didn't succeed (the job's steps are on the response).
                         const at = js === "failure" || js === "timed_out" || js === "cancelled" ? settledSteps(j).find((x) => x.conclusion === "failure" || x.conclusion === "timed_out" || x.conclusion === "cancelled") : null;
@@ -172,6 +175,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   .run-actions form { display: inline; }
   /* The run at a glance: one row of facts, small labels over values, as GitHub's run summary. */
   .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding: var(--space-4) var(--card-pad); }
+  /* After a banner (an earlier attempt, a run waiting for approval), the stack's room, which margin 0 took. */
+  :global(.flash) + .sum { margin-top: var(--space-4); }
   .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .sum dt { font-size: var(--text-meta); color: var(--fg-muted); }
   .sum dd { margin: 0; display: flex; align-items: center; gap: var(--space-2); min-height: 24px; }

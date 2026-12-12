@@ -35,7 +35,7 @@ const at = (p: number) => (p === 1 ? tagsPath(name) : `${tagsPath(name)}?page=${
               <td data-label="Commit"><Oid oid={t.oid} href={commitPath(name, t.oid)} /></td>
               <td data-label="Date" class="nowrap small"><Time at={t.committedAt} /> <span class="muted">by {t.author.name}</span></td>
               <td data-label="Release" class="small">{t.release ? <a href={releasePath(name, t.name)}>{t.release.name || t.name}{t.release.prerelease && " (pre-release)"}</a> : <span class="muted">no release</span>}</td>
-              <td class="nowrap small">
+              <td data-label="Download" class="nowrap small">
                 <a href={archivePath(name, `refs/tags/${t.name}`, "zip")}>zip<span class="sr-only"> of {t.name}</span></a> ·{" "}
                 <a href={archivePath(name, `refs/tags/${t.name}`, "tar.gz")}>tar.gz<span class="sr-only"> of {t.name}</span></a>
               </td>
