@@ -25,7 +25,7 @@ export function accountsQuery(logins: string[]): Query<AccountRef[]> {
  * lookupAccounts, and for each agent its chain's logins (V2: its creator, theirs, …, ≤ 8, nearest
  * first) by a recursive walk over creator_id. Still one D1 query.
  */
-export async function lookupAccountsWithChain(env: object, logins: string[]): Promise<(AccountRef & { chain: string[] })[]> {
+export async function lookupAccountsWithChain(env: object, logins: string[]): Promise<(AccountRef & { chain: { id: number; login: string; type: "User" | "Bot" }[] })[]> {
   if (!logins.length) return [];
   const rows = await query<(AccountRef & { chain: string | null })[]>(env, "accounts", {
     sql: `WITH RECURSIVE pick AS (SELECT id, login, type, owner, creator_id FROM accounts WHERE login_lc IN (SELECT lower(value) FROM json_each(?))),
@@ -33,11 +33,11 @@ export async function lookupAccountsWithChain(env: object, logins: string[]): Pr
               SELECT id, creator_id, 1 FROM pick WHERE type = 'Bot' AND creator_id IS NOT NULL
               UNION ALL SELECT up.start, a.creator_id, up.depth + 1 FROM up JOIN accounts a ON a.id = up.id WHERE a.creator_id IS NOT NULL AND up.depth < 8)
           SELECT p.id, p.login, p.type, p.owner, o.type AS ownerType,
-                 (SELECT json_group_array(login) FROM (SELECT a.login FROM up JOIN accounts a ON a.id = up.id WHERE up.start = p.id ORDER BY up.depth)) AS chain
+                 (SELECT json_group_array(json_object('id', id, 'login', login, 'type', type)) FROM (SELECT a.id, a.login, a.type FROM up JOIN accounts a ON a.id = up.id WHERE up.start = p.id ORDER BY up.depth)) AS chain
             FROM pick p LEFT JOIN accounts o ON o.login_lc = lower(p.owner)`,
     params: [JSON.stringify(logins.slice(0, MAX_LOGINS))],
   });
-  return rows.map((r) => ({ ...r, chain: r.chain ? (JSON.parse(r.chain) as string[]) : [] }));
+  return rows.map((r) => ({ ...r, chain: r.chain ? (JSON.parse(r.chain) as { id: number; login: string; type: "User" | "Bot" }[]) : [] }));
 }
 
 /** Accounts by login (any case), as created; unknown logins are left out. One D1 query (none for none). */

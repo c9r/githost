@@ -6,7 +6,7 @@
 import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
-import { roleOf, type Subject } from "../auth/can";
+import { chainCap, ownRole, type RepoPolicy, roleOf, type Subject } from "../auth/can";
 import { accountStub, repoStub, tenantStub } from "../env";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
@@ -155,12 +155,12 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
  * yet): left out, and no limit is claimed from it.
  */
 async function chainLimits(
-  c: V3Ctx, tenant: () => Promise<number | null>, accounts: { type: string; chain: string[] }[], merged: Map<string, { role: Role }>, all: { after: string; through: string | null } | null,
+  c: V3Ctx, tenant: () => Promise<number | null>, accounts: { type: string; chain: { login: string }[] }[], merged: Map<string, { role: Role }>, all: { after: string; through: string | null } | null,
 ): Promise<Map<string, Role | null>> {
   const out = new Map<string, Role | null>();
   const ask: string[] = [];
   for (const a of accounts)
-    for (const l of a.type === "Bot" ? a.chain.map((x) => x.toLowerCase()) : []) {
+    for (const l of a.type === "Bot" ? a.chain.map((x) => x.login.toLowerCase()) : []) {
       if (out.has(l) || ask.includes(l)) continue;
       const m = merged.get(l);
       if (m) out.set(l, m.role);
@@ -177,9 +177,9 @@ async function chainLimits(
 }
 
 /** The lowest role along `chain` when it's below `own`: {login, role_name} (role_name null: no access here). */
-function limitOf(chain: string[], own: Role, roles: Map<string, Role | null>): { login: string; role_name: Role | null } | null {
+function limitOf(links: { login: string }[], own: Role, roles: Map<string, Role | null>): { login: string; role_name: Role | null } | null {
   let cap: { login: string; role_name: Role | null } | null = null;
-  for (const l of chain) {
+  for (const l of links.map((x) => x.login)) {
     if (!roles.has(l.toLowerCase())) continue;
     const r = roles.get(l.toLowerCase()) ?? null;
     if (rank(r) < rank(cap ? cap.role_name : own)) cap = { login: l, role_name: r };
@@ -272,11 +272,16 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
  * A login's role on this repository from every source (roleOf()): its account, the Repo DO's
  * policy for it, and its standing with the owner. 3 calls, in parallel.
  */
-async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountRef | null; role: Role | null }> {
+async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountRef | null; role: Role | null; limitedBy?: { login: string; role_name: Role | null } | null }> {
   if (!validLogin(login)) return { account: null, role: null };
   const owner = c.policy!.owner;
-  const [[a], part, view] = await Promise.all([lookupAccounts(c.env, [login]), c.repo.policy(login), accountStub(c.env, owner).ownerView(login)]);
-  if (!a || a.type === "Organization" || !part) return { account: a ?? null, role: null };
+  // The account first: an agent's chain (V2, the directory's creator_id walk) goes with the two calls after it.
+  const [a] = await lookupAccountsWithChain(c.env, [login]);
+  if (!a || a.type === "Organization") return { account: a ?? null, role: null };
+  const chain = a.type === "Bot" ? a.chain : [];
+  const links = chain.map((l) => l.login);
+  const [part, view] = await Promise.all([c.repo.policy(login, undefined, undefined, links), accountStub(c.env, owner).ownerView(login, links)]);
+  if (!part) return { account: a, role: null };
   const subject: Subject = {
     id: a.id,
     login: a.login,
@@ -285,9 +290,17 @@ async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountR
     owner: a.owner,
     orgs: view?.membership ? { [owner]: view.membership } : {},
     token: null,
+    ...(chain.length ? { chain } : {}),
   };
-  const policy = { ...part, baseRole: part.ownerType === "Organization" ? (view?.baseRole ?? null) : null, botOwner: view?.botOwner ?? null };
-  return { account: a, role: roleOf(subject, policy) };
+  const policy: RepoPolicy = {
+    ...part,
+    baseRole: part.ownerType === "Organization" ? (view?.baseRole ?? null) : null,
+    botOwner: view?.botOwner ?? null,
+    ...(chain.length ? { chainOrgs: view?.chain ?? {} } : {}),
+  };
+  // The role can() acts on: capped by the chain, and by whom (null: nothing taken away).
+  const cap = chainCap(subject, policy, ownRole(subject, policy));
+  return { account: a, role: roleOf(subject, policy), ...(a.type === "Bot" ? { limitedBy: cap ? { login: cap.login, role_name: cap.role } : null } : {}) };
 }
 
 /** `GET /repos/:owner/:repo/collaborators/:username`: 204 if they can read it, else 404. 3 calls. */
@@ -303,6 +316,7 @@ async function collaboratorPermission(c: V3Ctx): Promise<Response> {
     permission: legacyPermission(r.role),
     role_name: r.role ?? "none",
     user: { ...userOf(c, a), permissions: permissionsOf(r.role), role_name: r.role ?? "none" },
+    ...(r.limitedBy !== undefined ? { limited_by: r.limitedBy } : {}),
   });
 }
 

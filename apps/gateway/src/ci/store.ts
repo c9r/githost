@@ -11,7 +11,7 @@
 
 import * as PlansCi from "../plans/plans-ci";
 import { conditionalTag, ifNoneMatchHas } from "../api/etag";
-import { roleOf, type Subject } from "../auth/can";
+import { type ChainLink, roleOf, type Subject } from "../auth/can";
 import { policyFor } from "../repo/access";
 import type { Env } from "../env";
 import { artifactOp, expireArtifacts, MAX_RETENTION_DAYS, nextExpiry } from "./artifacts";
@@ -691,21 +691,34 @@ export class CiStore {
     const d = this.sql.exec<{ d: string }>("SELECT dispatch AS d FROM ci_runs WHERE id = ?", runId).toArray()[0]?.d;
     const pr = d ? (JSON.parse(d) as Dispatch).pr : undefined;
     if (!pr?.fork) return false;
-    return !this.writesHere(pr.author ?? "");
+    return !this.writesHere(pr.author ?? "", pr.number);
   }
 
-  /** Can `login` write here, by what this Repo DO knows (can.ts roleOf over policyFor)? */
-  private writesHere(login: string): boolean {
+  /**
+   * Can `login` write here, by what this Repo DO knows (can.ts roleOf over policyFor)? An agent
+   * author is capped by its chain as can() caps it (V2): its ancestors' rows here, and no org or
+   * team membership for them (chainOrgs {}), so an ancestor who writes only through an org or a
+   * team caps it to none and the run is held: conservative, as this is a trust decision. A pull
+   * request opened before chains were kept has no author_chain and reads uncapped (not backfilled).
+   */
+  private writesHere(login: string, pull: number): boolean {
     if (!login) return false;
     let p: ReturnType<typeof policyFor>;
+    let chain: ChainLink[] = [];
     try {
-      p = policyFor(this.sql, login);
+      const c = this.sql.exec<{ c: string | null }>("SELECT author_chain AS c FROM reviews WHERE id = ?", pull).toArray()[0]?.c;
+      chain = c ? (JSON.parse(c) as ChainLink[]) : [];
+    } catch {
+      // no review tables (unit tests that register runs directly): no chain known
+    }
+    try {
+      p = policyFor(this.sql, login, chain.map((l) => l.login));
     } catch {
       return false; // no access tables (unit tests that register runs directly)
     }
     if (!p) return false;
-    const subject: Subject = { id: 0, login, type: "User", siteAdmin: false, owner: null, orgs: {}, token: null };
-    const role = roleOf(subject, { ...p, baseRole: null, botOwner: null });
+    const subject: Subject = { id: 0, login, type: chain.length ? "Bot" : "User", siteAdmin: false, owner: null, orgs: {}, token: null, ...(chain.length ? { chain } : {}) };
+    const role = roleOf(subject, { ...p, baseRole: null, botOwner: null, ...(chain.length ? { chainOrgs: {} } : {}) });
     return role === "write" || role === "maintain" || role === "admin";
   }
 
