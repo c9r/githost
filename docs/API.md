@@ -2378,8 +2378,9 @@ public ones you hold no role on included; that adds 1 + named repositories + own
 access check and one query of the accounts database for the public ones. Best match is
 approximate when `repo:` names repositories you hold no role on (their scores come from another
 index); `sort=updated` is exact. A site administrator
-searches every repository's facts in the accounts database (3 subrequests); to reach a private
-repository you hold no role on, name it with `repo:`.
+searches every public repository (the accounts database keeps public repositories' facts) and
+their own private ones, 3 subrequests; to reach a private repository they hold no role on, they
+name it with `repo:`, which asks that repository's tenant.
 
 ### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
 

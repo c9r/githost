@@ -1,4 +1,8 @@
 {
   "commit": "aaf7bbba8debd038d95772059e1f82574c37850a",
-  "note": "v0.2.0 (2026-12-12), the second required stop: the release before the directory's grants and private search facts go (docs/UPGRADING.md, \"Required stops\"). Re-pin to each release tag's commit: tests/upgrade/run.mjs."
+  "note": "v0.2.0 (2026-12-12), the second required stop: the release before the directory's grants and private search facts go (docs/UPGRADING.md, \"Required stops\"). Re-pin to each release tag's commit: tests/upgrade/run.mjs.",
+  "back": {
+    "skip": "v0.3.0 drops tables v0.2.0 writes (Registry grants); rolling back isn't possible, so recover with point-in-time recovery or a backup instead",
+    "for": "aaf7bbba8debd038d95772059e1f82574c37850a"
+  }
 }
