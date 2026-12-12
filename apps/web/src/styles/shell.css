@@ -46,7 +46,8 @@
    the boxes are sized from the stones: they fill 0.550 of lockup.svg's height and 0.627 of mark-small's. */
 .brand-lockup, .brand-mark { display: block; line-height: 0; }
 .brand-lockup, .brand-lockup svg { height: calc(24px / 0.550); }
-.brand-mark, .brand-mark svg { height: calc(24px / 0.627); }
+/* The phone's mark alone, beside the section's name: 18px, mark-small's size (the README: below 24px), so the name keeps its room. */
+.brand-mark, .brand-mark svg { height: calc(18px / 0.627); }
 .brand-lockup svg, .brand-mark svg { width: auto; display: block; }
 .brand .on-dark, .brand-mark { display: none; }
 @media (prefers-color-scheme: dark) {
