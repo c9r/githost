@@ -10,6 +10,7 @@ import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
 import { actorOf } from "./events/emit";
+import { setMembership } from "./accounts/orgs";
 import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
@@ -352,7 +353,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
     const [acct] = await accountsForWrite(env, [b]);
     if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
-    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c));
+    // Threat review H6, as on /api/v3: an invitation they accept, unless they may be added at once.
+    const ic = { env, subject: c.auth.subject, policy: c.auth.policy, repo: c.stub, full: c.ref, origin: publicOrigin(env, url) };
+    // Loaded here, not at the top: v3-invitations imports the v3 router, which imports this module's peers.
+    const { invitationShape, inviteOrAdd } = await import("./api/v3-invitations");
+    const out = await inviteOrAdd(ic, acct!, { role, refs }, actor(c));
+    if ("invitation" in out) return json({ name: acct!.login, role: null, permission: null, refs: null, invitation: invitationShape(ic.origin, { id: c.ref.id, full: c.ref.full, owner: c.ref.owner, name: c.ref.name }, out.invitation, acct!) }, 201);
     return json({ name: acct!.login, role: legacyRole(role), permission: role, refs });
   }
   if (a === "teams" && b && !d && (m === "PUT" || m === "DELETE")) {
@@ -411,8 +417,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const res = await protectionRoutes(m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
   }
-  if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees" || a === "pulls") {
-    const res = await dispatch(a === "pulls" ? pullRoutes : issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
+  if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees" || a === "pulls" || a === "merge-queue") {
+    const res = await dispatch(a === "pulls" || a === "merge-queue" ? pullRoutes : issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
   }
 
@@ -808,6 +814,33 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ provider: v.provider, subject: v.subject, status: r === "ok" ? "linked" : "already" }, r === "ok" ? 201 : 200);
   }
 
+  // Restore an org's member or a repository's collaborator from a backup (scripts/backup.mjs):
+  // added as they were, not invited (threat review H6 invites everyone else), since a restore puts
+  // back what existed. Administrators only; each add's event carries restore: true. 3 calls (tests/api/budget.mjs).
+  if (parts[0] === "admin" && parts[1] === "orgs" && parts[3] === "members" && parts.length === 5 && m === "PUT") {
+    if (!p.admin) fail(403, "administrators only");
+    const v = await body(req);
+    const role = v.role === "member" || v.role === "owner" ? v.role : fail(400, "role must be member or owner");
+    const both = await accountsForWrite(env, [parts[2], parts[4]]);
+    const org = both.find((a) => a.login.toLowerCase() === parts[2].toLowerCase() && a.type === "Organization");
+    const acct = both.find((a) => a.login.toLowerCase() === parts[4].toLowerCase() && a.type !== "Organization");
+    if (!org) fail(404, "no such organization");
+    if (!acct) fail(404, "no such user or agent");
+    await setMembership(env, org!.login, acct!.login, role, actorOf(auth.actor.name, auth.actor.kind, auth.subject.id), true);
+    return json({ login: acct!.login, role, restore: true });
+  }
+  if (parts[0] === "admin" && parts[1] === "repos" && parts[3] === "grants" && parts.length === 5 && m === "PUT") {
+    if (!p.admin) fail(403, "administrators only");
+    const c = await repoCtx(env, req, url, parts[2]);
+    const v = await body(req);
+    const role = parseRole(v.role);
+    const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
+    const [acct] = await accountsForWrite(env, [parts[4]]);
+    if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
+    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c), true);
+    return json({ name: acct!.login, role: legacyRole(role), permission: role, refs, restore: true });
+  }
+
   // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
   // (src/pitr.ts, docs/BACKUP.md): 3 calls. The answer's `undo` recovers to just before.
   if (parts[0] === "admin" && parts[1] === "pitr" && parts.length === 2 && m === "POST") {
@@ -893,7 +926,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const visibility = v.visibility === undefined ? "private" : v.visibility === "private" || v.visibility === "public" ? v.visibility : fail(400, "visibility must be private or public");
       if (visibility === "public" && owner.toLowerCase() === ACCEPTANCE_ORG) fail(422, "acceptance repositories are always private");
       const prot = v.protected === undefined ? [] : patterns(v.protected, "protected");
-      const r = await createRepo(env, owner, name, { grants: [...grants.values()], visibility: visibility as "private" | "public", protected: prot });
+      // Threat review H6: grants are added at once, so they may name only agents the creator or the
+      // owner owns (checked in the Registry's write); others are invited once it exists. A site
+      // admin's repository in the acceptance org is POST /acceptance/repos (docs/API.md), whose
+      // grants are direct like that endpoint's.
+      const acceptancePath = !!p.admin && owner.toLowerCase() === ACCEPTANCE_ORG;
+      const r = await createRepo(env, owner, name, { grants: [...grants.values()], visibility: visibility as "private" | "public", protected: prot, ownedBy: acceptancePath ? undefined : { logins: [p.name, owner], ownerless: !!p.admin } });
+      if (typeof r === "object" && "notOwned" in r)
+        fail(422, `${r.notOwned.join(", ")} can't be added when the repository is made: only agents you or ${owner} own can. Invite them once it exists (PUT /api/v3/repos/${owner}/${name}/collaborators/:username).`);
       if (r === "exists") fail(409, "repo exists");
       if (r === "no owner") fail(422, `no account ${owner}`);
       if (typeof r === "object" && "refused" in r) fail(403, gitLine(r.refused, publicOrigin(env, url)));

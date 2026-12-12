@@ -3,7 +3,8 @@
  * One event in an issue's or pull request's timeline, as a sentence with its actor (mark and
  * kind) and time: labeled, assigned, closed (by hand, by a commit, or by a merged pull request
  * that fixes it), reopened, renamed, milestoned, review requested, merged, pushed, mentioned in
- * another issue or pull request (cross-referenced), referenced from a commit.
+ * another issue or pull request (cross-referenced), referenced from a commit, added to or removed
+ * from the merge queue (with why).
  *
  * @example <EventRow repo={name} e={event} />
  */
@@ -22,6 +23,17 @@ const icons: Record<string, IconName> = {
   labeled: "tag", unlabeled: "tag", assigned: "person", unassigned: "person", closed: "issue-closed", reopened: "issue-reopened",
   renamed: "pencil", milestoned: "milestone", demilestoned: "milestone", review_requested: "eye", review_request_removed: "eye",
   merged: "git-merge", referenced: "git-commit", "cross-referenced": "comment", head_ref_force_pushed: "git-commit", locked: "lock", unlocked: "unlock", ready_for_review: "eye", convert_to_draft: "git-pull-request-draft",
+  added_to_merge_queue: "git-merge", removed_from_merge_queue: "git-merge",
+};
+// Why the merge queue let a pull request go (GitHub's removal reasons), in words.
+const removedWhy: Record<string, string> = {
+  CI_FAILURE: "checks failed on its merge group",
+  CI_TIMEOUT: "its merge group's checks didn't report in time",
+  MERGE_CONFLICT: "it conflicted with the pull requests ahead of it",
+  ALREADY_MERGED: "it was merged",
+  QUEUE_CLEARED: "the queue was turned off",
+  BRANCH_PROTECTIONS: "whoever queued it may no longer merge",
+  UNKNOWN_REMOVAL_REASON: "its head changed",
 };
 const ev = e.event === "edited" && e.rename ? "renamed" : pull && e.event === "closed" && e.commit_id ? "merged" : e.event;
 const msTitle = e.milestone ? (e.milestone.title ?? milestones?.get(e.milestone.number) ?? `milestone ${e.milestone.number}`) : "";
@@ -58,6 +70,8 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
       {ev === "unlocked" && <>unlocked the conversation</>}
       {ev === "ready_for_review" && <>marked this ready for review</>}
       {ev === "convert_to_draft" && <>marked this as a draft</>}
+      {ev === "added_to_merge_queue" && <>added this to the merge queue</>}
+      {ev === "removed_from_merge_queue" && <>removed this from the merge queue{e.reason && removedWhy[e.reason] ? <>: {removedWhy[e.reason]}</> : ""}</>}
       {" "}<span class="muted"><Time at={ms(e.created_at)} /></span>
     </p>
   </li>
