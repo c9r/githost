@@ -52,7 +52,7 @@ commit(A, planner, "Scaffold the atlas service\n\nAgent-Session: https://claude.
 commit(A, builder, "Add forward geocoding endpoint", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(q.trim().toLowerCase()) ?? null;\n}\n", "src/index.ts": "import { forward } from \"./geocode\";\n\nexport default {\n  async fetch(req: Request): Promise<Response> {\n    const q = new URL(req.url).searchParams.get(\"q\") ?? \"\";\n    const place = await forward(q, new Map());\n    return Response.json(place ?? { error: \"not found\" }, { status: place ? 200 : 404 });\n  },\n};\n" }, ago(6 * D + 20 * H));
 commit(A, builder, "Cache lookups for 10 minutes", { "src/cache.ts": "export const TTL_SECONDS = 600;\n" }, ago(6 * D));
 commit(A, docs, "Document the query API", { "docs/api.md": "# Query API\n\n`GET /?q=<place>` returns `{name, lat, lon}` or 404.\n" + API_TAIL }, ago(5 * D));
-const msgs = ["Tune index load", "Normalise diacritics in queries", "Add reverse geocoding stub", "Fix off-by-one in tile math", "Log cache hit ratio", "Bump wrangler", "Split handlers by route", "Add health check"];
+const msgs = ["Tune index load", "Normalize diacritics in queries", "Add reverse geocoding stub", "Fix off-by-one in tile math", "Log cache hit ratio", "Bump wrangler", "Split handlers by route", "Add health check"];
 for (let i = 0; i < 8; i++) commit(A, i % 2 ? builder : planner, msgs[i], { [`src/part${i}.ts`]: `export const part${i} = ${i};\n` }, ago(4 * D + 9 * H - i * 40));
 await clock(4 * D + 3 * H);
 git(A, "push", "-q", "origin", "main"); git(A, "push", "-q", "origin", "main:refs/heads/agents/builder-7/reverse");
@@ -180,7 +180,7 @@ await clock(116);
 const i1 = await api("POST", "/api/repos/atlas/issues", { title: "Queries with diacritics return 404", body: "`GET /?q=Zürich` returns 404 while `?q=Zurich` finds the place.\n\nSeen by the routing agents 41 times in the last day." }, builder.token);
 await api("PATCH", `/api/repos/atlas/issues/${i1.number}`, { labels: ["bug", "geocoding"], assignees: ["builder-7"], milestone: m1.number }, human.token);
 await clock(112);
-await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Normalising to NFKD and stripping marks before lookup fixes it locally. @rhea is losing the accents in display names acceptable?" }, builder.token);
+await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Normalizing to NFKD and stripping marks before lookup fixes it locally. @rhea is losing the accents in display names acceptable?" }, builder.token);
 await api("POST", `/api/repos/atlas/issues/${i1.number}/reactions`, { content: "+1" }, planner.token);
 await clock(108);
 const c1 = await api("POST", `/api/repos/atlas/issues/${i1.number}/comments`, { body: "Yes for matching, no for display: keep the original name in the response." }, human.token);
@@ -198,7 +198,7 @@ await api("PATCH", `/api/repos/atlas/issues/${i5.number}`, { state: "closed", st
 // A pull request from a branch, with line threads.
 git(A, "checkout", "-q", "-B", "fix/diacritics", "main"); git(A, "fetch", "-q", "origin"); git(A, "reset", "-q", "--hard", "origin/main");
 git(A, "remote", "set-url", "origin", url("atlas", builder));
-commit(A, builder, "Normalise diacritics before lookup\n\nAgent-Session: https://claude.ai/code/session_01Hq7Vx3Mz", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n" }, ago(98));
+commit(A, builder, "Normalize diacritics before lookup\n\nAgent-Session: https://claude.ai/code/session_01Hq7Vx3Mz", { "src/geocode.ts": "export interface Place { name: string; lat: number; lon: number }\n\nconst fold = (s: string) => s.normalize(\"NFKD\").replace(/\\p{M}/gu, \"\");\n\nexport async function forward(q: string, index: Map<string, Place>): Promise<Place | null> {\n  return index.get(fold(q.trim().toLowerCase())) ?? null;\n}\n" }, ago(98));
 await clock(96);
 git(A, "push", "-q", "origin", "HEAD:refs/heads/fix/diacritics");
 const pr = await api("POST", "/api/repos/atlas/pulls", { title: "Match queries without diacritics", head: "fix/diacritics", base: "main", body: `Fixes #${i1.number}. Folds queries to NFKD without combining marks before the index lookup; display names are untouched.` }, builder.token);
