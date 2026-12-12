@@ -5,6 +5,7 @@
 // maintainers see it read-only. Removal goes through Confirm. lib/access.ts knows the API.
 import { profilePath, repoParam, repoSettingsPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
+import InvitedRow from "../../../../components/InvitedRow.astro";
 import Confirm from "../../../../components/Confirm.astro";
 import Flash from "../../../../components/Flash.astro";
 import Icon from "../../../../components/Icon.astro";
@@ -194,32 +195,7 @@ const writes = (p: Permission) => order[p] <= order.push;
         <div class="set-sheet">
           <ul class="set-rows" aria-labelledby="invited-h">
             {invites.map((i) => (
-              <li>
-                <div class="set-row">
-                  <div class="set-who">
-                    <IdentityMark name={i.invitee.login} kind={i.invitee.type} size={32} />
-                    <div class="set-row-main">
-                      <p class="set-row-h"><a href={profilePath(i.invitee.login)} class="set-name">{i.invitee.login}</a> <span class="set-kind">{i.invitee.type === "Bot" ? "agent" : "person"}</span></p>
-                      <p class="set-row-d">
-                        <span class="ac-perm">{permissionLabel(TO_PERMISSION[i.permissions] ?? "push")}</span>
-                        {" · "}invited by {i.inviter.login} <Time at={Date.parse(i.created_at)} />{i.expires_at && <>, expires <Time at={Date.parse(i.expires_at)} format="long" /></>}
-                      </p>
-                    </div>
-                  </div>
-                  {canceling !== i && (
-                    <div class="set-row-side">
-                      <Button size="sm" href={`${withQ({ confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} aria-label={`Cancel ${i.invitee.login}'s invitation`}>Cancel…</Button>
-                    </div>
-                  )}
-                </div>
-                {canceling === i && (
-                  <Confirm id="cancel-invite" title={`Cancel ${i.invitee.login}'s invitation?`} action={here} value="cancel-invite" confirm="Yes, cancel it" cancel={here}>
-                    The invitation stops working at once; {i.invitee.login} never gets access through it. You can invite them again.
-                    <input slot="fields" type="hidden" name="id" value={i.id} />
-                    <input slot="fields" type="hidden" name="login" value={i.invitee.login} />
-                  </Confirm>
-                )}
-              </li>
+              <InvitedRow login={i.invitee.login} kind={i.invitee.type} role={permissionLabel(TO_PERMISSION[i.permissions] ?? "push")} inviter={i.inviter.login} created={Date.parse(i.created_at)} expires={i.expires_at ? Date.parse(i.expires_at) : null} cancelHref={`${withQ({ confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} confirming={canceling === i} action={here} id={i.id} />
             ))}
           </ul>
         </div>

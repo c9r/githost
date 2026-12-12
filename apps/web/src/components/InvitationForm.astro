@@ -1,0 +1,71 @@
+---
+/**
+ * One pending invitation, answered in place (H6): who invited whom to what, a quiet line on what
+ * it gives and when it ends, then Accept and Decline. An agent's person answers for it: "You can
+ * accept for builder-7." Used by /:owner/:repo/invitations and /orgs/:org/invitation, inside
+ * AuthSheet; the form posts `action` (accept or decline), `invitee`, and `id` when given.
+ *
+ * @example <InvitationForm action={here} id={7} invitee="builder-7" self={false} inviter="rhea" what="write to" target="rhea/atlas" />
+ */
+import Button from "./Button.astro";
+
+interface Props {
+  /** Where the form posts. */
+  action: string;
+  /** The invitation's id (repository invitations); org invitations are named by the org. */
+  id?: number;
+  /** Whose invitation it is. */
+  invitee: string;
+  /** Whether it's the viewer's own (else the viewer answers for their agent). */
+  self: boolean;
+  /** Who invited, when the API says. */
+  inviter?: string | null;
+  /** The verb before the name: "write to", "join". */
+  what: string;
+  /** The repository or organization, shown as a name. */
+  target: string;
+  /** Words after the name: " as a member". */
+  after?: string;
+}
+const { action, id, invitee, self, inviter, what, target, after = "" } = Astro.props;
+const whom = self ? "you" : invitee;
+---
+<form method="post" action={action} class="inv">
+  {id !== undefined && <input type="hidden" name="id" value={id} />}
+  <input type="hidden" name="invitee" value={invitee} />
+  <p class="inv-what">
+    {inviter
+      ? <><strong>{inviter}</strong> invited <strong>{whom}</strong> to {what} <strong>{target}</strong>{after}.</>
+      : <><strong>{self ? "You are" : `${invitee} is`}</strong> invited to {what} <strong>{target}</strong>{after}.</>}
+    {!self && <> You can accept for <strong>{invitee}</strong>.</>}
+  </p>
+  <p class="auth-note"><slot /></p>
+  <div class="inv-actions">
+    <Button type="submit" name="action" value="accept" variant="primary" size="lg" aria-label={self ? undefined : `Accept for ${invitee}`}>Accept</Button>
+    <Button type="submit" name="action" value="decline" size="lg" aria-label={self ? undefined : `Decline for ${invitee}`}>Decline</Button>
+  </div>
+</form>
+<style>
+  .inv {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .inv + .inv {
+    border-top: 1px solid var(--border-muted);
+    padding-top: var(--space-4);
+  }
+  .inv p {
+    margin: 0;
+  }
+  .inv-what strong {
+    font-weight: var(--fw-medium);
+  }
+  .inv-actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .inv-actions > :global(*) {
+    flex: 1;
+  }
+</style>
