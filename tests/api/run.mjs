@@ -27,6 +27,7 @@ import { createHmac } from "node:crypto";
 import { servePort } from "../port.mjs";
 import { protection } from "./protection.mjs";
 import { mergeQueue } from "./queue.mjs";
+import { overlap } from "./overlap.mjs";
 import { auditCheck, budgetChecks, installRecorder } from "./budget.mjs";
 import { unthrottle } from "./unthrottle.mjs";
 
@@ -810,6 +811,11 @@ async function main() {
     await mergeQueue(t).catch((e) => {
       failures++;
       console.log(`FAIL merge queue setup: ${e.message}`);
+    });
+    // Overlap and watches (V3) end to end, on a repository of its own (tests/api/overlap.mjs).
+    await overlap(t).catch((e) => {
+      failures++;
+      console.log(`FAIL overlap setup: ${e.message}`);
     });
     await collabAudit(t);
   } // part "collab"
