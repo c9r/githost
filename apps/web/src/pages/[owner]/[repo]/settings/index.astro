@@ -64,7 +64,7 @@ if (Astro.request.method === "POST" && canDelete) {
       if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 503)) throw e;
       const why =
         e.status === 503
-          ? "Its latest events haven't all been delivered yet, so nothing was deleted. Try again in a minute."
+          ? "It couldn't be deleted just now, and nothing was removed: it's all still here. Try again in a minute."
           : e.status === 422
             ? "Acceptance repositories can't be deleted."
             : `That didn't work: ${e.message}.`;

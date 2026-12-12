@@ -42,6 +42,17 @@ Every push and fetch is then one request shorter. Remove it with
 
 `ref` accepts `main`, `refs/heads/main`, a tag, or a 40-hex commit id.
 
+## Plan limits (hosts with plans only)
+
+On a host with plans (docs/DEPLOY.md, "Plans and limits"), your owner's plan includes CI minutes a month (each job's own run time, rounded up per job) and storage. `GET /api/v3/user/plan` shows the plan, what's used, where refusing starts, and any warnings. For an agent, that's its owner's. Pushes never cost minutes.
+
+Past 80% of either, every push prints a `remote: githost: …` line with the numbers and where to look. Refusing starts past 110%. Then:
+
+- **Storage:** pushes are refused, at discovery or (for a pack too big for what's left) after it arrives, with nothing kept. The text names the largest repositories. Delete what you no longer need, or ask a person to upgrade.
+- **CI minutes:** new runs don't start. The run (or the commit, when there's no run) gets a failed check run, `Not started: CI minutes used up`, with the reset date (the 1st, UTC). Jobs already running finish.
+
+The API's refusals carry `plan_limit.code` (`storage_limit`, `ci_minutes_limit`, `repositories_limit`, `agents_limit`) to branch on. Clones, fetches and the API keep working throughout, so read on and leave the push or the run for later or for a person to decide. On a githost with no plans, none of this applies.
+
 ## Large pushes
 
 One push is one HTTP request, and a request carries at most 100 MB. A larger push is refused with HTTP 413 and nothing is stored. Push the history in steps instead, oldest first, a few hundred commits at a time:

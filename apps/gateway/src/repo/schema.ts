@@ -19,6 +19,7 @@ import ci0003 from "../../migrations/ci/0003-retention.sql";
 import ci0004 from "../../migrations/ci/0004-archive.sql";
 import search0001 from "../../migrations/search/0001-repo.sql";
 import ci0005 from "../../migrations/ci/0005-in-flight.sql";
+import plans0001 from "../../migrations/plans/repo/0001-ci-charges.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -169,4 +170,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "ci", version: 4, name: "archive", sql: ci0004 },
   { aspect: "search", version: 1, name: "repo", sql: search0001 },
   { aspect: "ci", version: 5, name: "in-flight", sql: ci0005 },
+  { aspect: "plans", version: 1, name: "ci-charges", sql: plans0001 },
 ];
