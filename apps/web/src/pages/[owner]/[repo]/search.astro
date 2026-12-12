@@ -1,0 +1,79 @@
+---
+// A repository's search: its code, commits, issues and pull requests (GET /api/v3/search/code,
+// /commits, /issues with repo:<owner/name>, docs/API.md "Search"). The query may name up to four
+// more repositories with repo:, and then rows say which one. Inside the repository's shell, under
+// none of its tabs, as on GitHub. The header's field lands here when its scope chip is on.
+import PageHeader from "../../../components/PageHeader.astro";
+import SearchView, { type SearchKind } from "../../../components/SearchView.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { ApiError, type CodeSearch, type SearchCommit, type SearchIssue, type SearchPage } from "../../../lib/api";
+import { repoParam, repoSearchPath, searchPath } from "../../../lib/format";
+import { load } from "../../../lib/page";
+
+const name = repoParam(Astro.params);
+const repo = await load(Astro, () => Astro.locals.api.repo(name));
+if (repo instanceof Response) return repo;
+const full = repo.full_name ?? `acceptance/${name}`;
+const short = full.split("/").at(-1)!;
+
+const KINDS: SearchKind[] = [
+  { key: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file on the default branch. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR.', placeholder: "parseCsv path:src/" },
+  { key: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on the default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c.", placeholder: "fix author-date:>2026-01-01" },
+  { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: "Words match titles, bodies and comments. Narrow with is:open, label:bug, author:builder-7, assignee:@me, mentions:rhea.", placeholder: "is:open label:bug" },
+  { key: "pulls", label: "Pull requests", icon: "git-pull-request", noun: ["pull request", "pull requests"], hint: "Words match titles, bodies and comments. Narrow with is:open, is:merged, draft:true, author:builder-7, review-requested:@me.", placeholder: "is:open review-requested:@me" },
+];
+const PER_PAGE = 20;
+const sp = Astro.url.searchParams;
+const q = (sp.get("q") ?? "").trim();
+const type = KINDS.some((k) => k.key === sp.get("type")) ? sp.get("type")! : "code";
+const pageNo = Math.max(1, Math.min(50, Number.parseInt(sp.get("page") ?? "1", 10) || 1));
+const here = (k = type, p = 1) => `${repoSearchPath(name, q || undefined, k)}${p > 1 ? `&page=${p}` : ""}`;
+
+let code: CodeSearch | null = null;
+let commits: SearchPage<SearchCommit> | null = null;
+let issues: SearchPage<SearchIssue> | null = null;
+let error: string | null = null;
+if (q) {
+  const api = Astro.locals.api;
+  // This repository always; the query may add others with its own repo: (up to 5 in all).
+  const scoped = `repo:${full} ${q}${type === "issues" ? " is:issue" : type === "pulls" ? " is:pr" : ""}`;
+  const page = { q: scoped, page: pageNo, per_page: PER_PAGE };
+  const r = await load(Astro, async () => {
+    if (type === "code") code = await api.searchCode(page);
+    else if (type === "commits") commits = await api.searchCommits(page);
+    else issues = await api.searchIssues(page);
+  }).catch((e) => {
+    if (e instanceof ApiError && (e.status === 422 || e.status === 503)) {
+      const errs = (e.body.errors as { message?: string; code?: string }[] | undefined) ?? [];
+      const msg = errs.find((x) => x.message)?.message ?? e.message;
+      error = /repo:/.test(msg) && (q.match(/(^|\s)repo:/g)?.length ?? 0) >= 5 ? "Search names up to 5 repositories at a time, this one included." : msg;
+      return null;
+    }
+    throw e;
+  });
+  if (r instanceof Response) return r;
+}
+const K = KINDS.find((k) => k.key === type)!;
+---
+<Layout title={q ? `${q} · Search · ${name}` : `Search · ${name}`} repo={{ name, tab: null, detail: repo }}>
+  <PageHeader title={`Search ${short}`} />
+  <SearchView
+    kinds={KINDS}
+    type={type}
+    q={q}
+    action={repoSearchPath(name)}
+    tabHref={(k) => here(k)}
+    pageHref={(p) => here(type, p)}
+    pageNo={pageNo}
+    perPage={PER_PAGE}
+    code={code}
+    commits={commits}
+    issues={issues}
+    error={error}
+    within={name}
+    label={`Search ${K.label.toLowerCase()} in ${full}`}
+    start={{ title: `Search ${short}'s ${K.label.toLowerCase()}`, text: `Type words above, or a qualifier alone. An agent asks the same with GET /api/v3/search/${type === "pulls" ? "issues" : type}?q=repo:${full}+…` }}
+  >
+    <p slot="scope" class="sr-scope">In <strong>{full}</strong>. <a href={searchPath(q, "repositories")}>Search all of githost</a></p>
+  </SearchView>
+</Layout>

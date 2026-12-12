@@ -138,6 +138,16 @@ export const settingsPath = (section?: "profile" | "sign-in" | "tokens" | "agent
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";
 /** Search (search stream); `q` is the query. */
+/** A repository's own search (`/:owner/:repo/search`), with a query and a kind. */
+export function repoSearchPath(repo: string, q?: string, type?: string): string {
+  const p = new URLSearchParams();
+  if (q) p.set("q", q);
+  if (type) p.set("type", type);
+  const s = p.toString();
+  return `${repoPath(repo)}/search${s ? `?${s}` : ""}`;
+}
+/** The page handle for an API full name: acceptance's repositories go by their bare name. */
+export const repoHandle = (fullName: string) => (fullName.toLowerCase().startsWith(`${ACCEPTANCE}/`) ? fullName.slice(ACCEPTANCE.length + 1) : fullName);
 export function searchPath(q?: string, type?: string): string {
   const p = new URLSearchParams();
   if (q) p.set("q", q);
