@@ -44,6 +44,7 @@ export function shots(s) {
     { id: "org-agents-new", title: "An org's agents: the new-agent form", path: "/orgs/routing/agents?new=1" },
     { id: "repo-settings", title: "Repository settings: General", path: "/acceptance/atlas/settings" },
     { id: "repo-settings-access", title: "Repository settings: Access", path: "/acceptance/atlas/settings/access" },
+    { id: "people", title: "A repository's People: everyone with a role, from every source", path: "/acceptance/atlas/people" },
     { id: "repo-settings-delete", title: "Repository settings: delete (Confirm)", path: "/acceptance/scout-notes/settings?confirm=delete" },
     { id: "repo-settings-access-add", title: "Repository settings: add people or agents", path: "/acceptance/atlas/settings/access?add=1" },
     { id: "repo-settings-branches", title: "Repository settings: Branches", path: "/acceptance/atlas/settings/branches" },

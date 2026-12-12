@@ -276,6 +276,10 @@ export const ms = (at: string | null | undefined): number | null => (at ? Date.p
 export const repoSettingsPath = (repo: string, section?: "access" | "branches") => `${repoPath(repo)}/settings${section ? `/${section}` : ""}`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */
+/** A repository's People: everyone with a role on it, and from where (`/<owner>/<repo>/people`). */
+export function peoplePath(repo: string, after?: string | null): string {
+  return `${repoPath(repo)}/people${after ? `?${new URLSearchParams({ after })}` : ""}`;
+}
 export function branchesPath(repo: string): string {
   return `${repoPath(repo)}/branches`;
 }

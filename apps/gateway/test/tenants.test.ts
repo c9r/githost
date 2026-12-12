@@ -1,6 +1,6 @@
 // Tenants (program reads.md "Tenants: complete isolation", step 1): the directory says which
 // tenant every account and repository belongs to, mirrored to DB_ACCOUNTS, and events carry it.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
 import { repoStub, tenantStub } from "../src/env";
@@ -375,7 +375,7 @@ describe("repository search from tenants (GET /search/repositories)", () => {
   it("descriptions the tenant lacks are filled from the directory's facts, a page at a time", async () => {
     const ivy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-ivy" });
     const I = as(ivy.token);
-    await call("POST", "/api/repos", { owner: "fs-ivy", name: "atlas" }, I);
+    await call("POST", "/api/repos", { owner: "fs-ivy", name: "atlas", visibility: "public" }, I); // the directory has public ones' facts
     await call("PATCH", "/api/v3/repos/fs-ivy/atlas", { description: "Maps of the coast" }, I);
     await until(() => search("coast", I), (r) => r.json.total_count === 1, "described");
     // As if written before 0005: no description in the tenant, the fill pending.
@@ -388,5 +388,53 @@ describe("repository search from tenants (GET /search/repositories)", () => {
     const s = await until(() => search("coast", I), (r) => r.json.total_count === 1, "filled by the alarm");
     expect(s.json.items[0]?.description).toBe("Maps of the coast");
     expect(await runInDurableObject(t, (_i, st) => st.storage.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length)).toBe(0);
+  }, 30_000);
+
+  it("the directory has public repositories' facts only: privatized drops them, publicized brings them back whole", async () => {
+    const jo = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-jo" });
+    const J = as(jo.token);
+    await call("POST", "/api/repos", { owner: "fs-jo", name: "comet", visibility: "public" }, J);
+    await call("PATCH", "/api/v3/repos/fs-jo/comet", { description: "Tails and orbits" }, J);
+    const id = (await d1("SELECT id FROM repos WHERE full_name_lc = 'fs-jo/comet'"))!.id as number;
+    const fact = () => d1("SELECT description FROM repo_facts WHERE id = ?", id);
+    await until(fact, (f) => f?.description === "Tails and orbits", "public facts in D1");
+    await call("PATCH", "/api/v3/repos/fs-jo/comet", { private: true }, J);
+    await until(fact, (f) => f === null, "private: gone from D1");
+    // Still found by its owner (their tenant has it).
+    expect((await search("orbits", J)).json.total_count).toBe(1);
+    await call("PATCH", "/api/v3/repos/fs-jo/comet", { private: false }, J);
+    await until(fact, (f) => f?.description === "Tails and orbits", "public again, description resent");
+  }, 30_000);
+
+  it("a tenant's backfill makes the directory forget its private repositories' facts from before", async () => {
+    const kit = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-kit" });
+    await call("POST", "/api/repos", { owner: "fs-kit", name: "vault" }, as(kit.token));
+    const id = (await d1("SELECT id FROM repos WHERE full_name_lc = 'fs-kit/vault'"))!.id as number;
+    // As if written before the contract: the private repository's facts in the directory.
+    const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
+    await runInDurableObject(reg, (_i, s) => void s.storage.sql.exec("INSERT INTO repo_facts (id, name, description) VALUES (?, 'vault', 'Secret plans')", id));
+    await reg.remirror();
+    while (await runDurableObjectAlarm(reg));
+    await until(() => d1("SELECT description FROM repo_facts WHERE id = ?", id), (f) => f?.description === "Secret plans", "mirrored");
+    const t = tenantStub(e, await idOf("fs-kit"));
+    await until(() => runInDurableObject(t, (_i, s) => s.storage.sql.exec("SELECT visibility FROM repos WHERE id = ?", id).toArray()), (r) => r.length === 1, "the tenant has it");
+    await runInDurableObject(t, (_i, s) => void s.storage.sql.exec("INSERT INTO tenant_meta (k, v) VALUES ('private_after', '0') ON CONFLICT (k) DO UPDATE SET v = '0'"));
+    await runDurableObjectAlarm(t);
+    expect(await runInDurableObject(reg, (_i, s) => s.storage.sql.exec("SELECT 1 FROM repo_facts WHERE id = ?", id).toArray().length)).toBe(0);
+    await until(() => d1("SELECT 1 AS x FROM repo_facts WHERE id = ?", id), (f) => f === null, "gone from D1");
+    expect(await runInDurableObject(t, (_i, s) => s.storage.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'private_after'").toArray().length)).toBe(0);
+  }, 30_000);
+
+  it("a site administrator searches public repositories and their own private ones; another's private one by repo:", async () => {
+    const boss = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-boss", admin: true });
+    const lu = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-lu" });
+    const B = as(boss.token);
+    await call("POST", "/api/repos", { owner: "fs-boss", name: "quasar-own" }, B);
+    await call("POST", "/api/repos", { owner: "fs-lu", name: "quasar-pub", visibility: "public" }, as(lu.token));
+    await call("POST", "/api/repos", { owner: "fs-lu", name: "quasar-hid" }, as(lu.token));
+    const s = await until(() => search("quasar in:name", B), (r) => r.json.total_count === 2, "public + own");
+    expect(full(s.json)).toEqual(["fs-boss/quasar-own", "fs-lu/quasar-pub"]);
+    const named = await until(() => search("quasar repo:fs-lu/quasar-hid", B), (r) => r.json.total_count === 1, "named, from its tenant");
+    expect(full(named.json)).toEqual(["fs-lu/quasar-hid"]);
   }, 30_000);
 });
