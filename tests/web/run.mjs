@@ -785,6 +785,40 @@ try {
     expect((await b.get("/orgs/guild/teams")).status === 200, "a member can't open guild's teams");
   });
 
+  await check("invitations: ada accepts a repository invitation for herself and declines one for her agent; an org's, as its owner; each page axe-clean", async () => {
+    // H6: the admin's PUT collaborator invites ada (site admins included) and ada-bot (not the inviter's).
+    await api("POST", "/acceptance/repos", { body: { name: "invited", writers: [], readers: [] } });
+    await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada", { body: { permission: "push" } });
+    await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada-bot", { body: { permission: "pull" } });
+    const page = await b.get("/acceptance/invited/invitations");
+    expect(page.status === 200, `/acceptance/invited/invitations: ${page.status}`);
+    expect(/invited <strong>you<\/strong> to write to <strong>invited<\/strong>/.test(page.html), "ada's own invitation isn't worded 'invited you to write to invited'");
+    expect(page.html.includes("You can accept for <strong>ada-bot</strong>"), "the agent's invitation doesn't say ada can accept for it");
+    const v = await audit("/acceptance/invited/invitations", page.html);
+    expect(v.length === 0, v.join("\n    "));
+    const ids = [...page.html.matchAll(/name="id" value="(\d+)"[^>]*>\s*<input type="hidden" name="invitee" value="([^"]+)"/g)].map((m) => ({ id: m[1], who: m[2] }));
+    const own = ids.find((x) => x.who === "ada");
+    const bot = ids.find((x) => x.who === "ada-bot");
+    expect(own && bot, `the forms don't carry both invitations: ${JSON.stringify(ids)}`);
+    const acc = await b.post("/acceptance/invited/invitations", { id: own.id, invitee: "ada", action: "accept" });
+    expect(acc.status === 303 && acc.location.startsWith("/acceptance/invited?"), `accept: ${acc.status} ${acc.location}`);
+    const dec = await b.post("/acceptance/invited/invitations", { id: bot.id, invitee: "ada-bot", action: "decline" });
+    expect(dec.status === 303 && dec.location.startsWith("/notifications?"), `decline for ada-bot: ${dec.status} ${dec.location}`);
+    const col = await api("GET", "/api/v3/repos/acceptance/invited/collaborators");
+    expect(col.some((c) => c.login === "ada") && !col.some((c) => c.login === "ada-bot"), `collaborators after answering: ${col.map((c) => c.login)}`);
+    const gone = await b.get("/acceptance/invited/invitations");
+    expect(gone.status === 404 && gone.html.includes("No invitation here"), `answered, the page still offers it (${gone.status})`);
+    // An org's owner-to-be is invited by the site admin, and accepts from the page.
+    await api("POST", "/api/orgs", { body: { login: "embassy", owners: ["ada"] } });
+    const op = await b.get("/orgs/embassy/invitation");
+    expect(op.status === 200 && op.html.includes("invited to join <strong>embassy</strong> as an owner"), `/orgs/embassy/invitation: ${op.status}`);
+    const ov = await audit("/orgs/embassy/invitation", op.html);
+    expect(ov.length === 0, ov.join("\n    "));
+    const oa = await b.post("/orgs/embassy/invitation", { invitee: "ada", action: "accept" });
+    expect(oa.status === 303 && oa.location.startsWith("/embassy?"), `org accept: ${oa.status} ${oa.location}`);
+    expect((await b.get("/orgs/embassy/invitation")).status === 404, "the org invitation is still offered after accepting");
+  });
+
   await check("a reader sees no Settings tab and no merge or verdict controls", async () => {
     const rb = browser();
     const si = await rb.post("/signin", { name: "critic", token: critic.token });
