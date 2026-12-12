@@ -3,7 +3,7 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
-import { indexStub, repoStub, tenantStub } from "../src/env";
+import { repoStub, tenantStub } from "../src/env";
 import { orgIdentity, type QueueBody, repoIdentity } from "../src/events/emit";
 import { indexConsumer, TENANTS_PER_BATCH } from "../src/events/queue";
 import registry0004 from "../migrations/registry/0004-tenants.sql";
@@ -87,7 +87,7 @@ describe("tenants in the directory", () => {
   });
 });
 
-// Step 2: each tenant's index, written by the `index` consumer and backfilled from the Index.
+// Step 2: each tenant's index, written by the `index` consumer.
 const ev = (rid: number, full: string, seq: number, type: string, action: string | null, payload: Record<string, unknown>, tenant?: number) =>
   ({ seq, id: `${rid}:${seq}`, repo: { id: rid, full_name: full, visibility: "private", ...(tenant ? { tenant } : {}) }, type, action, actor: { id: 5, login: "mo", type: "User" }, at: new Date().toISOString(), payload }) as unknown as QueueBody;
 const orgEv = (id: number, login: string, seq: number, type: string, action: string, payload: Record<string, unknown>) =>
@@ -152,40 +152,6 @@ describe("each tenant's index", () => {
     await indexConsumer(again.batch, e);
     expect(again.retried).toEqual([]);
     expect(await rows(owner, "SELECT id, repo FROM repos")).toEqual([{ id: 7400, repo: "tr-own/r" }]);
-    // Nothing writes the Index any more (step 4's expand): the tenants are the store.
-    const ix = await runInDurableObject(indexStub(e), (_i, s) => s.storage.sql.exec<{ id: number }>("SELECT id FROM repos WHERE id BETWEEN 7300 AND 7401 ORDER BY id").toArray().map((r) => r.id));
-    expect(ix).toEqual([]);
-  });
-
-  it("the backfill copies the Index's rows to each tenant, by owner, in bounded pages, without undoing newer writes", async () => {
-    const boss = await call<{ name: string; token: string }>("POST", "/api/users", { login: "tb-boss" });
-    await call("POST", "/api/orgs", { login: "tb-org", owners: ["tb-boss"] });
-    const T = await idOf("tb-org");
-    const B = await idOf("tb-boss");
-    void boss;
-    const full = "tb-org/old";
-    await indexStub(e).ingest([
-      orgEv(T, "tb-org", 1, "organization", "member_added", { membership: { user: { login: "mem" }, role: "member" } }),
-      ev(7501, full, 1, "repository", "created", { collaborators: [{ login: "rob", role: "write", refs: null }] }),
-      ev(7501, full, 2, "push", null, { ref: "refs/heads/main" }),
-      state(7501, full, 3),
-      ev(7502, "tb-boss/mine", 1, "repository", "created", { collaborators: [] }),
-    ]);
-    // A newer state already reached the tenant: the backfill's older copy doesn't undo it.
-    await tenantStub(e, T).ingest(T, [state(7501, full, 5)]);
-    // The post-deploy sync (src/mirror-sync.ts) drives it a page a call, pending until it's done.
-    await indexStub(e).restartTenantBackfill();
-    let pending = 1;
-    for (let i = 0; i < 50 && pending; i++) pending = (await indexStub(e).sync()).pending;
-    expect(pending).toBe(0);
-    expect((await indexStub(e).tenantBackfill()).left).toBe(false);
-    expect(await rows(T, "SELECT id, repo, state_v, refs FROM repos WHERE id = 7501")).toEqual([{ id: 7501, repo: full, state_v: 5, refs: 5 }]);
-    expect(await rows(T, "SELECT login, role FROM access WHERE rid = 7501")).toEqual([{ login: "rob", role: "writer" }]);
-    expect(await rows(T, "SELECT login, role FROM org_members WHERE login = 'mem'")).toEqual([{ login: "mem", role: "member" }]);
-    expect(await rows(T, "SELECT rid, type FROM feed WHERE rid = 7501")).toEqual([{ rid: 7501, type: "ref.updated" }]);
-    expect(await rows(T, "SELECT v FROM review_index WHERE rid = 7501")).toEqual([{ v: 5 }]);
-    expect(await rows(B, "SELECT id FROM repos WHERE id = 7502")).toEqual([{ id: 7502 }]);
-    expect(await rows(T, "SELECT id FROM repos WHERE id = 7502")).toEqual([]);
   });
 });
 
@@ -276,4 +242,151 @@ describe("reads from tenants", () => {
     expect(names((await get("/api/admin/repos?after=vw-eve/a&limit=1", ADMIN)).json)).toEqual(["vw-eve/b"]);
     expect((await get("/api/admin/repos", as(eve.token))).status).toBe(403);
   });
+});
+
+// Step 4b: GET /api/agents reads one tenant, not the Registry's grants.
+describe("principals from tenants (GET /api/agents)", () => {
+  type P = { name: string; repos?: { name: string; role: string }[] };
+  const list = async (path: string, h: Record<string, string>) => {
+    const r = await get(path, h);
+    if (!Array.isArray(r.json)) throw new Error(`${path}: ${r.status} ${JSON.stringify(r.json)}`);
+    return r.json as unknown as P[];
+  };
+  // While the queue feeds a tenant, a member's ?org= can still be 404: wait it out as empty.
+  const settle = (path: string, h: Record<string, string>) => list(path, h).catch(() => [] as P[]);
+  const repoNames = (ps: P[], who: string) => ps.find((x) => x.name === who)?.repos?.map((r) => `${r.name}:${r.role}`);
+
+  it("who works in my space, with roles from every source; my agents always; another space's people are its own", async () => {
+    const cy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pr-cy" });
+    const dee = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pr-dee" });
+    const eve = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pr-eve" });
+    await call("POST", "/api/users", { login: "pr-olga" });
+    await call("POST", "/api/v3/user/agents", { login: "pr-cybot" }, as(cy.token));
+    await call("POST", "/api/repos", { owner: "pr-cy", name: "notes" }, as(cy.token));
+    for (const [who, tok] of [["pr-dee", dee.token], ["pr-eve", eve.token]] as const) {
+      const put = await SELF.fetch(`http://h/api/v3/repos/pr-cy/notes/collaborators/${who}`, { method: "PUT", headers: as(cy.token), body: JSON.stringify({ permission: "push" }) });
+      expect(put.status).toBe(201);
+      await call("PATCH", `/api/v3/user/repository_invitations/${((await put.json()) as { id: number }).id}`, undefined, as(tok));
+    }
+    // cy's space: cy, cy's agent (no grants yet), both collaborators on notes, with their roles.
+    const C = as(cy.token);
+    const mine = await until(() => list("/api/agents", C), (ps) => !!repoNames(ps, "pr-dee") && !!repoNames(ps, "pr-eve"), "cy sees the collaborators");
+    expect(repoNames(mine, "pr-cy")).toEqual(["pr-cy/notes:admin"]);
+    expect(repoNames(mine, "pr-cybot")).toEqual([]);
+    expect(repoNames(mine, "pr-dee")).toEqual(["pr-cy/notes:writer"]);
+    expect(mine.map((x) => x.name)).not.toContain("pr-olga");
+    // dee's space: dee and the owner of what dee reads elsewhere; eve is on cy's repository, not dee's.
+    const D = as(dee.token);
+    const hers = await until(() => list("/api/agents", D), (ps) => !!repoNames(ps, "pr-cy")?.length, "dee sees cy");
+    expect(repoNames(hers, "pr-cy")).toEqual(["pr-cy/notes:admin"]);
+    expect(hers.map((x) => x.name)).not.toContain("pr-eve");
+    expect((await get("/api/agents/pr-cy", D)).status).toBe(200);
+    expect((await get("/api/agents/pr-eve", D)).status).toBe(404);
+    // A site administrator: every principal by name, without repositories; one principal has theirs.
+    const all = await list("/api/agents?limit=100", ADMIN);
+    expect(all.every((x) => x.repos === undefined)).toBe(true);
+    const one = (await get("/api/agents/pr-dee", ADMIN)).json as unknown as P;
+    expect(one.repos?.map((r) => `${r.name}:${r.role}`)).toEqual(["pr-cy/notes:writer"]);
+  }, 30_000);
+
+  it("?org= lists an org's people and agents for its members only; pages are bounded and resume", async () => {
+    const ann = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pq-ann" });
+    const bob = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pq-bob" });
+    const out = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pq-out" });
+    await call("POST", "/api/orgs", { login: "pq-org", owners: ["pq-ann"] });
+    await call("PATCH", "/api/v3/user/memberships/orgs/pq-org", { state: "active" }, as(ann.token));
+    await call("PUT", "/api/v3/orgs/pq-org/memberships/pq-bob", { role: "member" }, as(ann.token));
+    await call("PATCH", "/api/v3/user/memberships/orgs/pq-org", { state: "active" }, as(bob.token));
+    await call("POST", "/api/v3/orgs/pq-org/agents", { login: "pq-obot" }, as(ann.token));
+    const B = as(bob.token);
+    const org = await until(() => settle("/api/agents?org=pq-org", B), (ps) => ["pq-ann", "pq-bob", "pq-obot"].every((n) => ps.some((x) => x.name === n)), "the org's people");
+    expect(org.map((x) => x.name)).not.toContain("pq-out");
+    expect((await get("/api/agents?org=pq-org", as(out.token))).status).toBe(404);
+    // One at a time: each page links the next, and the pages add up to the whole list.
+    const seen: string[] = [];
+    let path: string | null = "/api/agents?org=pq-org&limit=1";
+    for (let i = 0; path && i < 20; i++) {
+      const r = await get(path, B);
+      seen.push(...(r.json as unknown as P[]).map((x) => x.name));
+      const link = r.headers.get("link");
+      path = link ? link.slice(1, link.indexOf(">")) : null;
+    }
+    expect(seen).toEqual(org.map((x) => x.name));
+  }, 30_000);
+});
+
+// Private search facts (reads.md step 4, expand): /search/repositories reads the caller's home
+// Tenant, whose search_fts covers the name and description of every repository they hold a role
+// on, their own and those fed from other tenants. repo: merges the directory's public facts.
+describe("repository search from tenants (GET /search/repositories)", () => {
+  type S = { total_count: number; items: { full_name: string; description: string | null }[] };
+  const search = async (q: string, h: Record<string, string>) => {
+    const r = await get(`/api/v3/search/repositories?q=${encodeURIComponent(q)}`, h);
+    return { status: r.status, sub: Number(r.headers.get("x-githost-subrequests")), json: r.json as unknown as S };
+  };
+  const full = (s: S) => s.items.map((i) => i.full_name).sort();
+
+  it("own and fed repositories by name and description; another person's private ones never; repo: reaches public ones", async () => {
+    const fy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-fy" });
+    const gus = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-gus" });
+    const hal = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-hal" });
+    const F = as(fy.token), G = as(gus.token), H = as(hal.token);
+    await call("POST", "/api/repos", { owner: "fs-fy", name: "telescope" }, F);
+    await call("POST", "/api/repos", { owner: "fs-gus", name: "lenses" }, G);
+    await call("POST", "/api/repos", { owner: "fs-hal", name: "mirrors" }, H); // private, gus has no role
+    await call("POST", "/api/repos", { owner: "fs-hal", name: "optics", visibility: "public" }, H);
+    for (const [r, d] of [["fs-fy/telescope", "Star charts and optics"], ["fs-gus/lenses", "Ground glass optics"], ["fs-hal/mirrors", "Optics for mirrors"], ["fs-hal/optics", "Public optics notes"]] as const) {
+      const p = await SELF.fetch(`http://h/api/v3/repos/${r}`, { method: "PATCH", headers: as(r.startsWith("fs-fy") ? fy.token : r.startsWith("fs-gus") ? gus.token : hal.token), body: JSON.stringify({ description: d }) });
+      expect(p.status, r).toBe(200);
+    }
+    const put = await SELF.fetch("http://h/api/v3/repos/fs-fy/telescope/collaborators/fs-gus", { method: "PUT", headers: F, body: JSON.stringify({ permission: "pull" }) });
+    expect(put.status).toBe(201);
+    await call("PATCH", `/api/v3/user/repository_invitations/${((await put.json()) as { id: number }).id}`, undefined, G);
+    // gus: his own and fy's (fed into his home), by description; never hal's.
+    const s = await until(() => search("optics", G), (r) => r.json.total_count === 2, "gus finds his and fy's");
+    expect(full(s.json)).toEqual(["fs-fy/telescope", "fs-gus/lenses"]);
+    expect(s.json.items.find((i) => i.full_name === "fs-fy/telescope")?.description).toBe("Star charts and optics");
+    expect(s.sub).toBeLessThanOrEqual(3);
+    expect(full((await search("telescope in:name", G)).json)).toEqual(["fs-fy/telescope"]);
+    expect((await search("charts in:name", G)).json.total_count).toBe(0);
+    expect(full((await search("optics user:fs-gus", G)).json)).toEqual(["fs-gus/lenses"]);
+    // A description changes: the old words go, the new ones come.
+    await call("PATCH", "/api/v3/repos/fs-fy/telescope", { description: "Star charts" }, F);
+    await until(() => search("optics", G), (r) => r.json.total_count === 1, "fy's old description dropped");
+    // repo: names a public repository gus holds no role on: the directory's facts, merged.
+    const named = await until(() => search("optics repo:fs-hal/optics repo:fs-gus/lenses", G), (r) => r.json.total_count === 2, "repo: merge");
+    expect(full(named.json)).toEqual(["fs-gus/lenses", "fs-hal/optics"]);
+    // The merge keeps the order asked for: hal's optics (the directory's) was created after gus's
+    // lenses (his home's), and neither was pushed. One direction is never best match's order.
+    const order = async (dir: string) => {
+      const r = await get(`/api/v3/search/repositories?q=${encodeURIComponent("optics repo:fs-hal/optics repo:fs-gus/lenses")}&sort=updated&order=${dir}`, G);
+      return (r.json as unknown as S).items.map((i) => i.full_name);
+    };
+    expect(await order("desc")).toEqual(["fs-hal/optics", "fs-gus/lenses"]);
+    expect(await order("asc")).toEqual(["fs-gus/lenses", "fs-hal/optics"]);
+    expect((await search("optics repo:fs-hal/mirrors", G)).status).toBe(422);
+    // Removing the collaborator hides fy's repository from gus's search at once.
+    const rm = await SELF.fetch("http://h/api/v3/repos/fs-fy/telescope/collaborators/fs-gus", { method: "DELETE", headers: F });
+    expect(rm.status).toBe(204);
+    expect((await search("telescope in:name", G)).json.total_count).toBe(0);
+    expect((await search("optics", { authorization: "" })).status).toBe(401);
+  }, 30_000);
+
+  it("descriptions the tenant lacks are filled from the directory's facts, a page at a time", async () => {
+    const ivy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "fs-ivy" });
+    const I = as(ivy.token);
+    await call("POST", "/api/repos", { owner: "fs-ivy", name: "atlas" }, I);
+    await call("PATCH", "/api/v3/repos/fs-ivy/atlas", { description: "Maps of the coast" }, I);
+    await until(() => search("coast", I), (r) => r.json.total_count === 1, "described");
+    // As if written before 0005: no description in the tenant, the fill pending.
+    const t = tenantStub(e, await idOf("fs-ivy"));
+    await runInDurableObject(t, (_i, s) => {
+      s.storage.sql.exec("UPDATE repos SET description = NULL");
+      s.storage.sql.exec("INSERT INTO tenant_meta (k, v) VALUES ('facts_after', '0') ON CONFLICT (k) DO UPDATE SET v = '0'");
+    });
+    expect((await search("coast", I)).json.total_count).toBe(0);
+    const s = await until(() => search("coast", I), (r) => r.json.total_count === 1, "filled by the alarm");
+    expect(s.json.items[0]?.description).toBe("Maps of the coast");
+    expect(await runInDurableObject(t, (_i, st) => st.storage.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length)).toBe(0);
+  }, 30_000);
 });

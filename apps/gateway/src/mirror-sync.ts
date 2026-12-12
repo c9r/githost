@@ -4,12 +4,12 @@
 // until `pending` is 0. Three doors, one handler: POST /api/admin/mirror/sync (a site administrator,
 // a deploy by hand), POST /internal/mirror/sync (INTERNAL_SECRET; scripts/serve.mjs, where /internal
 // is on loopback) and POST /-/setup/migrate (pnpm selfhost's SETUP_TOKEN; src/setup/migrate.ts).
-// Subrequests: one DO call per writer (a fixed list).
+// Subrequests: one DO call per writer (a fixed list: the Registry, since v0.2.0 deleted the Index).
 
-import { type Env, indexStub, json, registry } from "./env";
+import { type Env, json, registry } from "./env";
 
 export async function mirrorSync(env: Env): Promise<Response> {
-  const [accounts, index] = await Promise.all([registry(env).sync(), indexStub(env).sync()]);
-  const status = { accounts, index };
+  const accounts = await registry(env).sync();
+  const status = { accounts };
   return json({ ...status, pending: Object.values(status).reduce((n, s) => n + s.pending, 0) });
 }

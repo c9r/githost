@@ -13,6 +13,15 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 Nothing yet.
 
+## v0.2.0 (2026-12-12, 0acfbdc6)
+
+- **Action — required stop: run v0.1.0 first.** This release deletes the `Index` Durable Object class and its data. v0.1.0 moved everything the Index held into each org's and person's Tenant, and its post-deploy sync reported `pending` until that was done. `pnpm selfhost` refuses to deploy this release on an instance that hasn't run v0.1.0. If you deploy by hand, deploy v0.1.0, call `POST /api/admin/mirror/sync` until `pending` is 0, and only then deploy this.
+- **Action:** once this release is serving, the index's D1 database is unused but still holds data and costs storage. `pnpm selfhost` lists it as unused. Export it with `wrangler d1 export` if you want a copy; then `pnpm selfhost --prune` deletes it (or `wrangler d1 delete <prefix>-index` by hand, `githost-index` without a prefix).
+- **Migrations:** the `Index` class is deleted (`exports`: `"state": "deleted"`; local migration tag `v9`), and the `githost-index` D1 database is no longer bound. Cloudflare won't roll back across a class deletion, so this release can't be rolled back to v0.1.0 (docs/UPGRADING.md, "Durable Object classes").
+- **API:** `POST /api/admin/mirror/sync` answers `{"pending", "accounts": {…}}`; the `index` member is gone.
+- **API:** repository search (`/search/repositories`) answers from the caller's own Tenant: every repository they hold a role on, with an exact `total_count` and best match (it used to stop at 500 readable repositories). `repo:` still reaches public repositories. A site administrator searches every repository's facts as before. **Migrations:** Tenant migration 5 adds descriptions and a search index to each Tenant, and fills descriptions from the accounts database within minutes of the upgrade. No action needed.
+- **Behavior — API and UI:** `GET /api/agents` (the Agents page) lists who works in your space: anyone with a role, from any source (teams, org, ownership, not only direct grants), on your repositories; the owners of what you read elsewhere; and your own agents, always. `?org=<org>` lists an org's people and agents for its members. It no longer lists who else is on another space's repository: ask that repository (`GET /api/v3/repos/:owner/:repo/collaborators`). A site administrator's list names every principal without their repositories; opening one (`/api/agents/:name`) shows them. Pages hold at most 100 (500 for a site administrator).
+
 ## v0.1.1 (2026-12-12, b577d0b2)
 
 - **Local and self-run hosts:** the engine and CI runner binaries carry a hash of the sources they were built from, and `pnpm acceptance:serve` (and anything built on `scripts/serve.mjs`) refuses an engine or runner built from other sources, or with no hash, and tells you to rebuild. Cloudflare deployments are unaffected: `pnpm selfhost` already pins images by the same hash. No action needed.
@@ -83,7 +92,9 @@ They keep working, unchanged, through 0.1.x. Move off them now.
 - Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
   they were and are shown with the new names.
 
-## v0.2.0 (planned)
+## v0.3.0 (planned)
+
+The old review names were kept through v0.2.0 and go in a later release.
 
 ### Removed
 

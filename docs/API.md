@@ -113,7 +113,7 @@ always, since workerd keeps no history. docs/BACKUP.md, "On a bad day".
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
 ### `POST /api/admin/mirror/sync` (admin)
-→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}, "index": {…the same}}`. `index`'s `pending` also counts the backfill of each org's and person's store (Tenant) from the old index, one page a call. The call to make after every
+→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}` (v0.1.0 also had `index`, its backfill of the tenants). The call to make after every
 deploy (docs/DEPLOY.md): it wakes each D1 writer, applies its migrations and copies one bounded
 batch of its rows to the read copy. Repeat until `pending` is 0; until then reads may see a
 partial copy. Site administrators with a session or a full-access token; fine-grained tokens
@@ -200,6 +200,14 @@ agents and repositories; its base role is `none`.
 | `DELETE /api/orgs/:org/teams/:slug` | owners | Its members and repository grants go with it. Teams have ids that are never reused, so a team made later under the same slug starts with no grants. |
 | `GET /api/orgs/:org/teams/:slug/members`, `PUT`/`DELETE …/members/:login` | members / owners | members of the org only |
 | `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
+
+**When membership changes take effect.** Adding a member, a team member or a base role works at
+once: a refused request asks the organization again before it refuses. Removals (a member, a
+team member, a team, a lowered base role) take effect on the organization's repositories within
+60 seconds, because each repository keeps the organization's answer about a person for up to a
+minute. Revoking a token or an account takes effect at once. Reading the repository itself
+(`GET /api/v3/repos/:owner/:repo`, `GET /api/repos/:owner%2F:name`) always asks the organization,
+so its `permissions` (and `permission`) say where the caller stands now.
 
 ## Fine-grained tokens
 
@@ -420,9 +428,10 @@ Every repository endpoint and git itself ask one function, `can(subject, repo, a
 ## Refs, log, history and content
 
 ### `GET /api/repos/:repo/refs`
-`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool}]`: branches,
+`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool, "pull"?: number}]`: branches,
 tags and other refs. Pull request heads aren't listed (git fetches them as `refs/pull/<n>/head`;
-`GET …/pulls` lists the pull requests). `viewerCanPush` is whether a direct push by the caller to that ref would be
+`GET …/pulls` lists the pull requests), but a branch whose tip is a pull request's head (open,
+closed or merged) carries that pull request's `pull` number (the newest, if several). `viewerCanPush` is whether a direct push by the caller to that ref would be
 accepted (`can(contents:write, ref)`: role, ref scope and protection); false on protected refs
 even for admins.
 
@@ -805,6 +814,64 @@ the latest review of each reviewer on the current revision (`{"by", "byKind", "v
 "approve"|"reject", "revision", "at"}`). `mergeable`, `conflicts` and `size` (`{"files",
 "additions", "deletions"}`) are as last computed for the current head and base tip, else
 `"unknown"`, `null`, `null`.
+
+## Overlaps: who else is changing these files (ours; GitHub has none)
+
+Two agents changing the same file learn of each other when they push, before either opens a pull
+request. Overlap is information: it never refuses a push and never calls anything a conflict.
+
+**What counts.** Each push to a branch (not the default branch, not the merge queue's
+`gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
+changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
+the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
+to the default branch's version drops it. The engine reads trees only, up to **200** paths per
+pushed branch and **21** branches per push, within a fixed budget; past that budget the push's
+paths are unknown and nothing is recorded for it, never a wrong list. Paths add up across a branch's
+pushes, up to **1,000**. They go when the branch is deleted, when its pull request is merged or
+closed, or after **30 days** without a push.
+
+**At push.** Each pushed branch that shares paths with other active work gets up to 3 `remote:`
+lines, newest other push first, then one line with the rest and a link:
+
+```
+remote: src/geocode.ts is also changed on builder-7's fix/diacritics (for alice; pull request #11, pushed 2 h ago)
+remote: …and 4 more files with 2 other branches: https://host/api/v3/repos/acme/web/overlaps?ref=refs%2Fheads%2Fmy-branch
+```
+
+The second pusher always learns at push. The first learns from the event below. The lookup reads
+the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
+
+**Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
+- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides.
+- `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
+
+Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
+gets `collab.overlap` too. People see them in the feed (`/api/events`, `/api/repos/:repo/events`)
+and on the pull request page, not as notifications.
+
+### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
+
+Needs `contents: read`. Takes `ref` (a branch name, `refs/heads/…`, or `refs/pull/<n>/head`), which
+lists other work sharing paths with that ref, or `path`, which lists every active branch changing
+that path, or both. One of them is required: without either the answer is `422`. Newest push
+first, at most 50 rows:
+
+```json
+[{"path": "src/geocode.ts", "ref": "refs/heads/fix/diacritics", "branch": "fix/diacritics",
+  "pull_request": {"number": 11, "url": "…/pulls/11", "html_url": "…/pull/11"},
+  "agent": {"login": "builder-7", "type": "Bot"}, "on_behalf_of": {"login": "alice"},
+  "pushed_at": "2026-12-12T10:04:00Z"}]
+```
+
+`agent` changed the path there last. `on_behalf_of` is whom an agent works for, or `null`.
+`pull_request` is the branch's open pull request, or `null`. One Repo DO call. Ask it before
+starting work: "who else is on src/geocode.ts?"
+
+The pull request page bundle (`GET …/pulls/{n}/page`) carries the same facts for the pull request's
+own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, on_behalf_of,
+pushed_at, paths}`), from the read it makes anyway. The page shows them as "Also changing these
+files".
 
 ## The review API (deprecated in 0.1.0, removed in 0.2.0)
 
@@ -1350,13 +1417,20 @@ request).
 
 ## Agents and activity
 
-### `GET /api/agents?after=<name>&limit=500`
-Principals (agents and humans) that share a repository with the caller (all, for admins), by name:
-`[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}]}]` (administrators are always listed; repos: only those the caller
-can read). Paged like `GET /api/repos` (at most 500, `Link: rel="next"`).
+### `GET /api/agents?after=<name>&limit=100[&org=<org>]`
+The principals (agents and people) who work in the caller's space, by login:
+`[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}]}]`. It is read from one tenant, the caller's own or, with `org`, the org's:
+- **The caller's space:** whoever holds a role, from any source (a direct grant, a team, the org's base role, ownership), on a repository of the caller's own that the caller reads; the owners of the repositories the caller reads elsewhere; the caller; and the caller's own agents, always, grants or not.
+- **`org=<org>`:** the org's members and agents, always, and anyone sharing one of its repositories with the caller. Only for the org's members and its agents; 404 for anyone else.
+- **An agent calling:** its owner's space, narrowed to the repositories the agent itself reads (a fine-grained token: to its repositories).
+- **Site administrators** are always listed, since they act everywhere.
+- `repos`: the repositories shared with the caller (at most 10 each in the list, 100 for one principal), with that principal's role.
+- Who else works on *another* space's repository is that space's to say. Ask the repository: `GET /api/v3/repos/:owner/:repo/collaborators` (its direct collaborators today; every source with `affiliation=all`, coming), and the repository's People page, `/:owner/:repo/people` (coming).
+
+A site administrator gets every principal by name, without `repos` (at most 500 a page); `GET /api/agents/:name` has one principal's repositories. Paged by login, with `Link: rel="next"` while there's more. A page may hold fewer than `limit` and still link a next one, because at most 200 candidates are looked at a call. 3 subrequests (4 with `org`, or for an agent whose owner isn't on its credential).
 
 ### `GET /api/agents/:name`
-One entry as above, 404 if not visible.
+One entry as above, 404 if it isn't in the caller's list. For a site administrator, the principal with every repository they hold a role on (from their home).
 
 ### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
 The event feed below, filtered to events whose `agent` is `:name` (empty for a name the
@@ -2073,7 +2147,7 @@ adds one (the caller's Account DO), and the built-in `acceptance` org one more o
 `after` cursor (the last repository of the page), so every page costs one index read; follow
 `next` (`octokit.paginate`, `gh api --paginate`). `page` alone reaches the first 1000.
 
-What a list holds comes from the cross-repository index (the Index DO, one call):
+What a list holds comes from one tenant (one Tenant DO call: the org's, or the caller's own home):
 - **All of an account's repositories:**
   - for the account itself;
   - for an org's owners (`admin`);
@@ -2092,7 +2166,8 @@ appear. Known gaps until the index carries them:
 Owners change an organization; members read its insides; everyone else gets 404. Each change
 goes through the accounts helpers with the caller as the actor, so the org's events
 (`organization`, `membership`, `team`) and the index follow at once. People join by accepting an
-invitation (see "Organization invitations"). GitHub's `admin` is our org owner.
+invitation (see "Organization invitations"). A removal reaches the org's repositories within 60
+seconds (see "When membership changes take effect"). GitHub's `admin` is our org owner.
 
 | Endpoint | Who | Answer |
 |---|---|---|
@@ -2372,7 +2447,8 @@ searchable by name as soon as it's created, before anything is pushed; a new des
 found a few seconds after it's saved. `pushed_at` moves in steps of an hour: a repository pushed
 to every minute shows the first push of each hour (the cost of not writing the shared list on
 every push). Repositories from before this release show their description, default branch and
-`pushed_at` from their next event (a push, an edit, an issue).
+`pushed_at` from their next event (a push, an edit, an issue); after an upgrade, descriptions are
+filled in within minutes.
 
 ### `GET /api/v3/search/commits?q=<query>&sort=author-date|committer-date&order=desc`
 
@@ -2390,11 +2466,16 @@ shown, so the index keeps only what a query filters on. `incomplete_results` is 
 the commit walk is behind the default branch. 3 subrequests for one repository (credential
 check, the repository, the engine), 7 for five.
 
-Repository search answers in 3 subrequests: the caller's Account DO and the Index (which
-repositories they read; at most 500, past that `incomplete_results`) and one query of the
-accounts database (the Registry's names and their search facts, mirrored).
-`repo:` (at most 5) must name readable repositories (422 otherwise); the access check then
-costs 1 + named repositories + owners instead of 2.
+It searches every repository you hold a role on: your own, your orgs', and those you
+collaborate on, private ones included. It answers from your own tenant in 2 subrequests (your
+credential and that tenant), with an exact `total_count` and best match, however many
+repositories you read. `repo:` (at most 5) must name repositories you can read (422 otherwise),
+public ones you hold no role on included; that adds 1 + named repositories + owners for the
+access check and one query of the accounts database for the public ones. Best match is
+approximate when `repo:` names repositories you hold no role on (their scores come from another
+index); `sort=updated` is exact. A site administrator
+searches every repository's facts in the accounts database (3 subrequests); to reach a private
+repository you hold no role on, name it with `repo:`.
 
 ### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
 
