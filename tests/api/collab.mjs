@@ -547,7 +547,7 @@ export async function collab(t) {
     eq(sets, [["*", [lc(walt.name)]], ["*.md", ["acceptance/docs"]], ["/src/", [lc(bob.name), lc(rita.name)].sort()], ["docs/", [lc(alice.name)]]], "owner sets: the last matching line decides");
     eq(got.code_owners.truncated, false, "not truncated");
     // How much of the change each set decides (the first 3 paths, in path order), and what no one owns.
-    const counts = Object.fromEntries(got.code_owners.sets.map((x) => [x.pattern, [x.paths, x.sample]]));
+    const counts = Object.fromEntries(got.code_owners.sets.map((x) => [x.pattern, [x.paths, x.sample]]).sort((x, y) => (x[0] < y[0] ? -1 : 1)));
     eq(counts, {
       "*": [1, ["w.txt"]],
       "*.md": [1, ["notes.md"]],
