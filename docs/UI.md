@@ -119,7 +119,7 @@ The server still decides: hiding a control is a courtesy, never the check.
 - **One namespace, `/<login>`**: people, agents and organizations share it, as on GitHub. An
   organization renders there; a person's or agent's login redirects to `/agents/<name>`. So link
   any account by `orgPath(login)` when you don't know its kind: the repo header's owner and a
-  bot's "Owned by" do.
+  bot's "Works with" do.
 - **Organizations**: `/<org>` (its repositories the viewer can read), `/orgs/<org>/people` and
   `/orgs/<org>/teams` render on ProfileLayout with `orgTabs(org, member)`, fed by `lib/orgs.ts`
   (`/api/v3/orgs/:org`, its members, owners via `role=admin`, and teams). Membership is private:
