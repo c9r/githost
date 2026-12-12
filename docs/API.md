@@ -128,6 +128,12 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/teams/:slug/members`, `PUT`/`DELETE …/members/:login` | members / owners | members of the org only |
 | `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
 
+**When membership changes take effect.** Adding a member, a team member or a base role works at
+once: a refused request asks the organization again before it refuses. Removals (a member, a
+team member, a team, a lowered base role) take effect on the organization's repositories within
+60 seconds, because each repository keeps the organization's answer about a person for up to a
+minute. Revoking a token or an account takes effect at once.
+
 ## Fine-grained tokens
 
 Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
@@ -1768,7 +1774,8 @@ appear. Known gaps until the index carries them:
 Owners change an organization; members read its insides; everyone else gets 404. Each change
 goes through the accounts helpers with the caller as the actor, so the org's events
 (`organization`, `membership`, `team`) and the index follow at once. Members join at once: there
-are no invitations. GitHub's `admin` is our org owner.
+are no invitations. A removal reaches the org's repositories within 60 seconds (see "When
+membership changes take effect"). GitHub's `admin` is our org owner.
 
 | Endpoint | Who | Answer |
 |---|---|---|
