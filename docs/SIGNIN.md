@@ -43,7 +43,19 @@ The callback (redirect) URLs to register are below, where `https://git.example.c
 | Google | `https://git.example.com/signin/google/callback` |
 | OIDC | `https://git.example.com/signin/oidc/callback` |
 
-Provider URLs must be https (plain http is accepted only on loopback, for local testing). Set secrets with `wrangler secret put <NAME>` and vars in your generated `wrangler` config (the setup command does both).
+Provider URLs must be https (plain http is accepted only on loopback, for local testing).
+
+With `pnpm selfhost` ([SELFHOST.md](SELFHOST.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
+
+```jsonc
+"signin": {
+  "github": { "clientId": "Iv1.…" },                     // "url" for GitHub Enterprise Server
+  "google": { "clientId": "….apps.googleusercontent.com" },
+  "oidc": { "issuer": "https://acme.okta.com", "clientId": "…", "name": "Okta" }
+}
+```
+
+Without it, set secrets with `wrangler secret put <NAME>` and vars in your `wrangler` config.
 
 ## Registering githost with each provider
 
