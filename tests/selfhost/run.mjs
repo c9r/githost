@@ -222,6 +222,35 @@ await check("required stops: refuses to skip one, says how; passes a new instanc
   assert(record(join(dir, "fresh-state.json"), "fresh-packs")?.commit === head, "the new instance wasn't recorded");
 });
 
+await check("required stops, down: refuses to go back across a contract, says restore instead; allows a rollback on one side of it", () => {
+  // An instance running something newer than this checkout: a child of HEAD (an object, no ref).
+  const child = execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", `${head}^{tree}`, "-p", head, "-m", "newer"], { encoding: "utf8" }).trim();
+  const st = join(dir, "acme-state.json");
+  const refusedWith = (name, stops) => {
+    try {
+      selfhost(name, acmeArgs, { GITHOST_SELFHOST_STOPS: stops });
+    } catch (e) {
+      return e.message;
+    }
+    return null;
+  };
+  // The contract is the child: HEAD is before it.
+  setRecord(st, "acme-packs", { version: "v9.9.9", commit: child });
+  const down = refusedWith("down-contract", `${rev("HEAD~1")}:${child}`);
+  assert(down && /restore from a point in time/.test(down) && /can't roll back/.test(down), `going back across the contract wasn't refused: ${down}`);
+  assert(record(st, "acme-packs").commit === child, "a refused run changed the record");
+  // No contract tag in this checkout yet: anything past the stop counts as past it.
+  const fallback = refusedWith("down-untagged", `${head}:v99.0.0`);
+  assert(fallback && /restore from a point in time/.test(fallback), `going back to the stop wasn't refused: ${fallback}`);
+  // Both on the far side of the contract: an ordinary one-release rollback.
+  assert(refusedWith("down-same-side", `${rev("HEAD~2")}:${rev("HEAD~1")}`) === null, "a rollback past the contract on both sides was refused");
+  // A record naming a commit this checkout doesn't have: fetch first.
+  setRecord(st, "acme-packs", { version: "f".repeat(40), commit: "f".repeat(40) });
+  const unknown = refusedWith("down-unknown", rev("HEAD~1"));
+  assert(unknown && /git fetch --tags/.test(unknown), `an unknown running commit wasn't refused: ${unknown}`);
+  setRecord(st, "acme-packs", { version: head, commit: head });
+});
+
 // 5. The post-deploy sync outlasting its token (scripts/selfhost/migrate.mjs).
 await check("sync: pages until pending 0; stops, saying rerun, when the token runs out or is refused; waits out a blip", async () => {
   // A route that needs `pages` calls; `script` overrides answers by call number (1-based).
