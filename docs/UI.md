@@ -1,8 +1,9 @@
 # The githost UI: conventions, tokens and components
 
 For anyone building a page in `apps/web` (Astro 7.4, server-rendered; React islands only where
-state changes live). The live library is **`/-/ui`** (sign in, then open it): every component in
-every state, light and dark. This file says what each one is for and how to use it.
+state changes live). The live library is **`/-/ui`** (sign in, then open it): every component on
+main in every variant and state, each shown in light and dark side by side. This file says what
+each one is for and how to use it.
 
 ## Page structure
 
@@ -118,7 +119,7 @@ The server still decides: hiding a control is a courtesy, never the check.
 - **One namespace, `/<login>`**: people, agents and organizations share it, as on GitHub. An
   organization renders there; a person's or agent's login redirects to `/agents/<name>`. So link
   any account by `orgPath(login)` when you don't know its kind: the repo header's owner and a
-  bot's "Owned by" do.
+  bot's "Works with" do.
 - **Organizations**: `/<org>` (its repositories the viewer can read), `/orgs/<org>/people` and
   `/orgs/<org>/teams` render on ProfileLayout with `orgTabs(org, member)`, fed by `lib/orgs.ts`
   (`/api/v3/orgs/:org`, its members, owners via `role=admin`, and teams). Membership is private:
@@ -262,7 +263,7 @@ on the primary.
 | success | approved, passing, clean; the Merge button | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis` |
 | danger | rejected, conflict, failing, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis`, `--border-danger` (in dark, the danger color at border strength; the button inside keeps the full red) |
 | done | merged, completed: purple, as merged is on GitHub, but a warm plum that sits with the sand | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
-| attention | waiting, pending, unknown | `--fg-attention`, `--bg-attention-subtle` |
+| attention | waiting, pending, unknown | `--fg-attention`, `--bg-attention-subtle`, `--bg-attention-emphasis` (a solid tile, white at 4.5:1) |
 | neutral | draft, not planned, cancelled, skipped, dismissed | `--bg-neutral`, `--fg-muted` |
 
 Clay is the accent and stays rare, so that it means something. Links inside prose (what people
@@ -292,7 +293,7 @@ as static cuts only (Red Hat Text 400/500/600, JetBrains 400/500, latin woff2, i
 `projects/design/type-trial/NOTES.md`): the lightest and evenest Regular on a whole page, with the
 least bloom in dark. `font-synthesis: none` means a weight we don't ship falls back rather than
 being faked, so `--fw-*` are 400/500/600. Ligatures are off in code. The scale is by role:
-`--text-title` 30 (a PR's or issue's title, tight tracking) · `--text-2xl` 32 (blankslate, sign-in)
+`--text-title` 30 (a PR's or issue's title, `--tracking-title`) · `--text-2xl` 32 (blankslate, sign-in)
 · `--text-xl` 24 h1 · `--text-lg` 20 h2 and panel headlines · `--text-md` 16 section titles ·
 `--text-body` 15 what people and agents wrote, at `--lh-body` 1.6 · `--text-sm` 14 UI, tables,
 controls · `--text-meta` 13 meta and sidebar · `--text-xs` 12 counters and labels.
@@ -341,7 +342,7 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
 | `IdentityMark` | the mark: **square agent, round person**, softer square org, in one of eight identity hues per name (see Tokens, "Identity is not status") | `name`, `kind`, `size` 16–64 |
 | `Who` | an identity inline: mark + linked name. Only agents are labelled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
-| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-coloured square button; primary is ink (clay in dark); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
+| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-coloured square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
 | `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
 | `StateLabel` | a state: icon + word + colour; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
 | `Badge` | compatibility: routes states to StateLabel, the rest to Label | `value`, `label`, `plain` |
@@ -363,8 +364,26 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
 | `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. The Code ▾ menu and About use it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
-| `.disc` (class) | a status icon on a tinted circle (merge requirements, checks); set `--tone` and `--tint` | |
+| `Specimen` | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark` | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once) |
+| `.disc` (class) | a state icon on a toned circle (merge requirements, checks, a row's lead) | `tone-success/danger/attention/done/accent` (neutral without), `lg` (2rem, a 16px icon: a row's lead) |
 | `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
+
+**The library's classes (`styles/components/`, one file each).** Shapes a page composes from,
+with variants instead of overrides: a page that needs to reach into one is a sign it's missing
+a variant. They load after `content.css`, and their link rules carry the same specificity as
+base.css's, so they win wherever they're used. `/-/ui` shows each one under "Lists".
+
+| class | use it for | variants |
+|---|---|---|
+| `.sheet` | the surface: hairline, canvas, the card's lift, square. Holds `.sheet-rows`, or `.sheet-group`s (each a small muted `.sheet-group-h` over its rows) | `padded` (a card: one item, not rows), `tone-success` (the edge mixed toward a role) |
+| `.sheet-stack` | a list of separate sheets (cards), 12px apart | |
+| `.item-row` | one item in a sheet: a 2rem lead (a mark or `.disc.lg`), `.item-main` (`.item-title`, then `.meta-line`s and a why), and one `.item-act` or a time; a hairline between rows. On a phone the act drops under the title | `roomy` (16px: rows whose item is the subject: agents, repositories) |
+| `.meta-line` | the line under a title: 13px, muted, 24px tall so its links are 24px targets. Its links are **ink links** | |
+| `.ink-links` | ink links in any line of words: ink, regular weight, a hairline underline in `--border-default` (ink on muted is under 3:1, so the underline is the cue that isn't color), clay on hover and focus. A `Who` keeps its own name style; prose keeps its own links | |
+| `.sec-head` | a section's head above its sheet: the h2 (20px), a `.count-quiet` after it, and at its right one `.see-all` link or `.sec-acts`; `.sec-sub` under it | |
+| `.count-quiet` | a count after a head: a quiet number. `Counter` (the pill) is for tabs and filters | |
+| `.see-all` | a section's one "see all" link: muted, no underline, clay and underlined on hover | |
+| `.blankslate.inline` | one dashed line where a section's sheet would be, for a section that's empty for now | |
 
 **The conversation (`components/collab/`)**, composed on the pull request page and shared with
 issues. Its reading order is the design: the title and its state, with a "Next ·" line saying what
@@ -427,6 +446,19 @@ blockquote, `pre > code.language-x`, code, tables (alignment from inline `text-a
 (max-width 100%), hr, del, `sup.footnote-reference`, `div.footnote-definition`. Code blocks and
 tables scroll sideways inside their own frame, so the page never does. /-/ui has a sample of each.
 
+### Mermaid diagrams
+
+A fenced ` ```mermaid ` block renders as a diagram, as on GitHub, wherever Markdown is rendered:
+READMEs and `.md` file views (`.markdown`) and comments (`collab/Body.astro`, `.body-text`). The
+server doesn't change: it still emits the block as sanitized code (`pre > code.language-mermaid`),
+and the sanitizer lets nothing new through. `components/Mermaid.astro`, included once in
+`Layout.astro`, is a tiny script that looks for such blocks and, only if it finds one, imports
+mermaid (self-hosted from npm, its own chunk; pages without a diagram load none of it). It renders
+each with `securityLevel: "strict"` and no HTML labels, themed from the tokens (paper, ink, muted
+lines, clay only for the accent), puts the SVG in a `.mermaid-figure` after the code and hides
+the code. If JS is off or a diagram fails to parse, the code stays visible as it was. It redraws
+when the color scheme changes. It makes no request to the API, so no page's subrequest count moves.
+
 ## Actions: one primary
 
 A view has one primary: the action it is for (Create, Submit review), in `--bg-primary`, warm ink
@@ -443,6 +475,10 @@ what's missing, what happened) and never says who is waiting on whom or who owes
 say who did something, not whose turn it is. Buttons name their effect. Empty states say what
 is absent and what would appear. The reasoning is in the program repository,
 `projects/design/notebooks/identity.md` (the stance) and `copy-audit.md` (every string).
+
+Agents and people work together; work is credited to whoever did it. Say "started by" or "works
+with", not "owned by"; "credited", not "accountable"; a grant gives room, it doesn't fence. The API
+keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not who owns whom.
 
 | Before | After |
 | --- | --- |
@@ -538,7 +574,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/actions/workflows/[file].ts` | 2 |
 | `[owner]/[repo]/branches.astro` | 6 |
 | `[owner]/[repo]/blame.astro` | 7 |
-| `[owner]/[repo]/blob.astro` | 6 |
+| `[owner]/[repo]/blob.astro` | 7 |
 | `[owner]/[repo]/commit/[oid].astro` | 7 |
 | `[owner]/[repo]/commits.astro` | 8 |
 | `[owner]/[repo]/compare.astro` | 7 |
@@ -705,6 +741,16 @@ gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page,
 a PNG Buffer, or throws when no usable frame comes (never a screenshot); `captures.n` counts them. Close the browser on every exit
 path. No `screenshot()` anywhere in tests/web, apps/web/test or scripts:
 `apps/web/test/no-capture.test.mjs`.
+
+**When your change should move no pixels** (a component factored out of page styles, a
+stylesheet split): `pnpm ui:same <base>` (scripts/ui-same.mjs) proves it on every page, not only
+the gate's nine. It shoots every page and state in `scripts/ui-pages.mjs` (focus shots aside),
+light and dark, 1440 and 390, at `<base>` and at your committed tree, with the gate's capture,
+normalization and comparison, and fails on any changed pixel, naming the page and writing its
+diff to `.ui-same/diff/`. Nothing is committed. It checks the base out in place (commit first; it
+always returns to your branch), and before shooting it opens every open pull request, since
+lists show mergeability as last computed. It takes about twenty minutes a tree: run it under a
+time bound.
 
 **When your change moves pixels on purpose** (tokens, components, a page): run
 `pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),
