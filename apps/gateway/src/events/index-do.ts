@@ -5,6 +5,7 @@ import { migrateD1 } from "../d1migrate";
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import { warnIfLarge } from "../storagewatch";
 
 /**
  * The cross-repository index (MODEL.md §5, `index` consumer): a singleton DO
@@ -32,6 +33,8 @@ import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, ty
 export interface Reader {
   name: string;
   admin: boolean;
+  /** A fine-grained token's repository list (lowercased handles): nothing outside it, whatever the reach. */
+  repos?: string[] | null;
 }
 
 export interface RepoSummaryRow {
@@ -384,6 +387,7 @@ export class Index extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     if (this.backfill().left) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    await warnIfLarge(this.ctx.storage, "the Index DO");
   }
 
   // ---- writes: the `index` consumer, one call per batch ----
@@ -642,9 +646,22 @@ export class Index extends DurableObject<Env> {
    * Repositories `p` reads, as SQL over `col` (admins: all). `withPublic` adds every public
    * repository, as GitHub's public events and search do: the feed and the reviews index. The
    * repository list stays "repositories you have access to" (GitHub's /user/repos). Visibility is
-   * the repository's current one, so making it private hides its indexed history again.
+   * the repository's current one, so making it private hides its indexed history again. A
+   * fine-grained token's list narrows it further (`only`).
    */
   private scope(p: Reader, col: string, withPublic = false): { sql: string; args: string[] } {
+    const reach = this.reach(p, col, withPublic);
+    const only = this.only(p, col);
+    return only ? { sql: `(${reach.sql} AND ${only.sql})`, args: [...reach.args, ...only.args] } : reach;
+  }
+
+  /** A token's repository list as a condition on the repository id `col`, or null for none. */
+  private only(p: Reader, col: string): { sql: string; args: string[] } | null {
+    if (!p.repos) return null;
+    return { sql: `${col} IN (SELECT id FROM repos WHERE lower(repo) IN (SELECT value FROM json_each(?)))`, args: [JSON.stringify(p.repos)] };
+  }
+
+  private reach(p: Reader, col: string, withPublic: boolean): { sql: string; args: string[] } {
     if (p.admin) return { sql: "1", args: [] };
     const lc = p.name.toLowerCase();
     // Set-based, one subquery per source (each indexed), as can() takes them; `col` is a
@@ -774,9 +791,10 @@ export class Index extends DurableObject<Env> {
     const own = acceptance ? "instr(r.repo, '/') = 0" : "r.repo > ? AND r.repo < ?";
     const ownArgs = acceptance ? [] : [`${owner}/`, `${owner}0`];
     // Public ones, and every one `p` reaches by can()'s union (direct, owner, org, teams).
-    const reach = all || p.admin || !p.name ? null : this.scope(p, "r.id");
-    const sc = all || p.admin ? "1" : reach ? `(r.visibility = 'public' OR ${reach.sql})` : "r.visibility = 'public'";
-    const scArgs = reach ? reach.args : [];
+    const reach = all || p.admin || !p.name ? null : this.reach(p, "r.id", false);
+    const only = this.only(p, "r.id");
+    const sc = (all || p.admin ? "1" : reach ? `(r.visibility = 'public' OR ${reach.sql})` : "r.visibility = 'public'") + (only ? ` AND ${only.sql}` : "");
+    const scArgs = [...(reach ? reach.args : []), ...(only ? only.args : [])];
     // The effective role by can()'s union (null: none, e.g. a public repository's outsider).
     const role = p.admin ? "'admin'" : !p.name ? "NULL" : `(CASE ${rankSql("?", "?", this.done)} WHEN 3 THEN 'admin' WHEN 2 THEN 'writer' WHEN 1 THEN 'reader' END)`;
     const roleArgs = p.admin || !p.name ? [] : rankArgs(p.name);
