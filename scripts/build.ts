@@ -141,15 +141,18 @@ export function staleBinary(name: string, bin: string): string | null {
   return got === want ? null : `${name} built from other sources (${bin} is ${got}, this checkout is ${want}): rebuild (pnpm build)`;
 }
 
-/** apps/gateway/build/wire.wasm. */
+/** apps/gateway/build/wire.wasm and commit.wasm. */
 export async function buildWasm(): Promise<void> {
   const t0 = performance.now();
-  await cargo("[wasm]", ["--target", "wasm32-unknown-unknown", "--target-dir", join(targetDir, "wasm"), "-p", "githost-wire"]);
-  const built = join(targetDir, "wasm/wasm32-unknown-unknown/release/githost_wire.wasm");
-  const staged = join(root, "apps/gateway/build/wire.wasm");
-  mkdirSync(dirname(staged), { recursive: true });
-  // Copy only on change, so the staged file's mtime means something to whatever watches it.
-  if (!existsSync(staged) || !readFileSync(staged).equals(readFileSync(built))) copyFileSync(built, staged);
+  // githost-commit beside wire: the Repo DO's server-side commits (apps/gateway/src/commitwasm.ts).
+  await cargo("[wasm]", ["--target", "wasm32-unknown-unknown", "--target-dir", join(targetDir, "wasm"), "-p", "githost-wire", "-p", "githost-commit"]);
+  for (const [crate, file] of [["githost_wire", "wire.wasm"], ["githost_commit", "commit.wasm"]]) {
+    const built = join(targetDir, `wasm/wasm32-unknown-unknown/release/${crate}.wasm`);
+    const staged = join(root, "apps/gateway/build", file);
+    mkdirSync(dirname(staged), { recursive: true });
+    // Copy only on change, so the staged file's mtime means something to whatever watches it.
+    if (!existsSync(staged) || !readFileSync(staged).equals(readFileSync(built))) copyFileSync(built, staged);
+  }
   log(`wasm ${since(t0)}`);
 }
 
