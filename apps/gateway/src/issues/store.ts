@@ -338,7 +338,7 @@ export function record(
   action: string,
   extra: Record<string, unknown>,
   now: number,
-  opts: { timeline?: boolean; text?: string | null; reason?: Reason; also?: [string, Reason][] } = {},
+  opts: { timeline?: boolean; text?: string | null; reason?: Reason; also?: [string, Reason][]; self?: string } = {},
 ): void {
   const participants = new Map<string, Reason>();
   participants.set(issue.author, "author");
@@ -351,6 +351,10 @@ export function record(
   if (opts.reason) for (const [k] of participants) if (participants.get(k) === "author") participants.set(k, opts.reason);
   for (const [login, reason] of opts.also ?? []) participants.set(login, reason);
   participants.delete(a.name);
+  // A participant who is also the actor and must hear of it anyway (work handed back to them by
+  // their own retiring of an agent: pulls/store.ts handBack).
+  const selfReason = opts.self && opts.self === a.name ? (opts.also?.find(([l]) => l === opts.self)?.[1] ?? "assign") : null;
+  if (selfReason) participants.set(opts.self!, selfReason);
   // Teams last, as `org/slug`: the notify consumer expands them to their members (events/notify.ts),
   // and anyone already a participant keeps their own reason, as on GitHub.
   for (const t of teamMentions(opts.text)) if (!participants.has(t)) participants.set(t, "team_mention");
@@ -368,7 +372,7 @@ export function record(
       ...(type === "pull_request" ? { pull_request: pullPayload(db.sql, issue.number) } : {}),
       notify: {
         subject: { type: issue.pull ? "PullRequest" : "Issue", number: issue.number, title: issue.title },
-        participants: [...participants].map(([login, reason]) => ({ login, reason })),
+        participants: [...participants].map(([login, reason]) => ({ login, reason, ...(selfReason && login === opts.self ? { self: true } : {}) })),
       },
     },
     now,
@@ -451,7 +455,7 @@ export function labelIssue(db: Db, a: Actor, n: number, names: string[], mode: "
 }
 
 /** Assignees are logins the caller vouches for (the handler checks they can read the repo). */
-export function assignIssue(db: Db, a: Actor, n: number, who: Who[], mode: "add" | "set" | "remove", now: number): void {
+export function assignIssue(db: Db, a: Actor, n: number, who: Who[], mode: "add" | "set" | "remove", now: number, ctx: { extra?: Record<string, unknown>; self?: string } = {}): void {
   const issue = mustIssue(db.sql, n);
   const have = db.sql.exec<{ login: string; kind: Kind }>("SELECT login, kind FROM issue_assignees WHERE issue = ?", n).toArray();
   const add = mode === "remove" ? [] : who.filter((w) => !have.some((h) => h.login === w.login));
@@ -459,11 +463,11 @@ export function assignIssue(db: Db, a: Actor, n: number, who: Who[], mode: "add"
   if (have.length - drop.length + add.length > 10) refuse(422, "at most 10 assignees");
   for (const w of drop) {
     db.sql.exec("DELETE FROM issue_assignees WHERE issue = ? AND login = ?", n, w.login);
-    record(db, a, issue, kindOf(issue.pull), "unassigned", { assignee: w.login, assignee_kind: w.kind }, now);
+    record(db, a, issue, kindOf(issue.pull), "unassigned", { assignee: w.login, assignee_kind: w.kind, ...ctx.extra }, now);
   }
   for (const w of add) {
     db.sql.exec("INSERT INTO issue_assignees (issue, login, kind) VALUES (?, ?, ?)", n, w.login, w.kind);
-    record(db, a, issue, kindOf(issue.pull), "assigned", { assignee: w.login, assignee_kind: w.kind }, now, { reason: "assign" });
+    record(db, a, issue, kindOf(issue.pull), "assigned", { assignee: w.login, assignee_kind: w.kind, ...ctx.extra }, now, { reason: "assign", ...(ctx.self === w.login ? { self: w.login, also: [[w.login, "assign"]] } : {}) });
   }
   if (add.length || drop.length) touch(db.sql, n, now);
 }

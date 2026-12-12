@@ -2808,6 +2808,8 @@ export type CollabOp =
   | { op: "disableAutoMerge"; n: number; reason: string }
   | { op: "applySuggestions"; n: number; old: string; new: string; comments: number[] }
   | { op: "reviewers"; n: number; who: { login: string; kind: Kind }[]; remove: boolean }
+  // Retiring an agent (api/retire.ts): its open work on item n goes to its creator.
+  | { op: "handBack"; n: number; from: { login: string; kind: Kind }; to: { login: string; kind: Kind } }
   // From collab's queue consumer (pulls/consumer.ts):
   | { op: "commitRefs"; commits: { oid: string; message: string }[]; via?: { pull: number; commit: string } }
   | { op: "crossReferencedFrom"; n: number; source: { type: string; number: number; title: string; pull: boolean; repo: string } }
@@ -2871,6 +2873,8 @@ function collabOp(db: pulls.PullDb, a: Actor, o: CollabOp, now: number): unknown
       return pulls.applySuggestions(db, a, o.n, o, now);
     case "reviewers":
       return pulls.requestReviewers(db, a, o.n, o.who, o.remove, now);
+    case "handBack":
+      return pulls.handBack(db, a, o.n, o.from, o.to, now);
   }
 
 }

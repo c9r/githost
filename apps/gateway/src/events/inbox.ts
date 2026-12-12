@@ -7,8 +7,9 @@ import inbox0002 from "../../migrations/inbox/0002-threads-age.sql";
 import inbox0003 from "../../migrations/inbox/0003-involve.sql";
 import inbox0004 from "../../migrations/inbox/0004-involved-author.sql";
 import inbox0005 from "../../migrations/inbox/0005-owner-type.sql";
+import inbox0006 from "../../migrations/inbox/0006-retired-mention.sql";
 import { handleOf } from "./emit";
-import { type Involved, keepInvolved, searchInvolved } from "../search/involve";
+import { type Involved, keepInvolved, openWork, searchInvolved } from "../search/involve";
 import type { MetaQuery } from "../search/metaquery";
 import type { Page } from "../search/repo";
 import retention0001 from "../../migrations/retention/0001-due.sql";
@@ -33,6 +34,8 @@ export interface Delivery {
   involved?: Involved;
   /** Who caused it: the page's Who mark. */
   actor?: { login: string; type: string };
+  /** A mention of this retired agent, delivered to the recipient as its nearest active ancestor (V2-3). */
+  retired_mention?: string;
   at: number;
 }
 
@@ -46,9 +49,11 @@ export interface Thread {
   updated_at: number;
   last_read_at: number | null;
   actor: { login: string; type: string } | null;
+  /** The retired agent the latest mention named, when it reached this principal for it (V2-3). */
+  retired_mention: string | null;
 }
 
-type Raw = { id: number; repo_name: string; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null; actor: string | null };
+type Raw = { id: number; repo_name: string; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null; actor: string | null; retired_mention: string | null };
 
 const threadOf = (r: Raw): Thread => ({
   id: r.id,
@@ -59,9 +64,10 @@ const threadOf = (r: Raw): Thread => ({
   updated_at: r.updated_at,
   last_read_at: r.last_read_at,
   actor: r.actor ? JSON.parse(r.actor) : null,
+  retired_mention: r.retired_mention ?? null,
 });
 
-const COLS = "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor";
+const COLS = "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention";
 
 const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention", "delegated"];
 
@@ -101,6 +107,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 3, name: "involve", sql: inbox0003 },
   { aspect: "inbox", version: 4, name: "involved-author", sql: inbox0004 },
   { aspect: "inbox", version: 5, name: "owner-type", sql: inbox0005 },
+  { aspect: "inbox", version: 6, name: "retired-mention", sql: inbox0006 },
 ];
 
 /** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/RETENTION.md). */
@@ -141,8 +148,8 @@ export class Inbox extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
       this.sql.exec(
-        `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?)
-         ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, actor = excluded.actor,
+        `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor, retired_mention) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, actor = excluded.actor, retired_mention = excluded.retired_mention,
            updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
         key,
         d.repo?.full_name ?? "",
@@ -152,6 +159,7 @@ export class Inbox extends DurableObject<Env> {
         d.at,
         d.event,
         d.actor ? JSON.stringify(d.actor) : null,
+        d.retired_mention ?? null,
       );
       this.touch();
       // Bounded memory of events seen: a redelivery older than this is long settled.
@@ -164,6 +172,11 @@ export class Inbox extends DurableObject<Env> {
   /** Involvement search for this principal (search/involve.ts searchInvolved), in the repositories `readable` names. */
   searchInvolved(q: MetaQuery, readable: string[], kinds: { issues: boolean; pulls: boolean }, page: Page) {
     return searchInvolved(this.sql, q, readable, kinds, page);
+  }
+
+  /** A page of this principal's open work (search/involve.ts openWork): retiring it hands these back. */
+  openWork(login: string, after: number, limit: number) {
+    return openWork(this.sql, login, after, Math.min(Math.max(limit, 1), 50));
   }
 
   /** Threads past 5 months, a page at a time (src/retention.ts). */

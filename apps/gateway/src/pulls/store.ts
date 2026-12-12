@@ -16,7 +16,7 @@ import { actorDecider, askReview, mergeDecisionHolds, reopenMerge, reviewCheck, 
 import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
-import { dequeue, type Entry, entryWithPosition, groupChecks, type ListedEntry, queueChecksChanged, queueOf } from "./queue";
+import { dequeue, type Entry, entryOf, entryWithPosition, groupChecks, type ListedEntry, queueChecksChanged, queueOf } from "./queue";
 import {
   type CommentData,
   type Db,
@@ -29,6 +29,7 @@ import {
   mustIssue,
   record,
   refuse,
+  assignIssue,
   closeFromPull,
   crossReference,
   timeline,
@@ -227,7 +228,7 @@ export function requestedReviewers(sql: SqlStorage, n: number): { login: string;
   return sql.exec<{ login: string; kind: Kind }>("SELECT login, kind FROM pull_reviewers WHERE pull = ? ORDER BY login", n).toArray();
 }
 
-export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: string; kind: Kind }[], remove: boolean, now: number): void {
+export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: string; kind: Kind }[], remove: boolean, now: number, ctx: { extra?: Record<string, unknown>; self?: string } = {}): void {
   const r = mustPull(db.sql, n);
   for (const w of who) {
     if (!remove && w.login === r.author) refuse(422, "the author cannot be a reviewer of their own pull request");
@@ -236,8 +237,9 @@ export function requestReviewers(db: PullDb, a: Actor, n: number, who: { login: 
     if (remove) db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, w.login);
     else db.sql.exec("INSERT INTO pull_reviewers (pull, login, kind) VALUES (?, ?, ?)", n, w.login, w.kind);
     const issue = mustIssue(db.sql, n);
-    record(db, a, issue, "pull_request", remove ? "review_request_removed" : "review_requested", { requested_reviewer: w.login, requested_reviewer_kind: w.kind }, now, {
+    record(db, a, issue, "pull_request", remove ? "review_request_removed" : "review_requested", { requested_reviewer: w.login, requested_reviewer_kind: w.kind, ...ctx.extra }, now, {
       also: remove ? [] : [[w.login, "review_requested"]],
+      ...(!remove && ctx.self === w.login ? { self: w.login } : {}),
     });
     // Delegation (repo/decisions.ts): each request is a review decision.
     if (remove) withdrawReview(db, a, n, w.login, now);
@@ -854,4 +856,52 @@ export function mergePull(
   // "Fixes #n" in its description closes those issues when it lands on the default branch.
   if (m.intoDefault) closeFromPull(db, a, mustIssue(db.sql, n), m.merged, now);
   return { error: null, review: review(db.sql, n) };
+}
+
+/** What handBack did to one item (the retiring agent's Account DO counts it for its notice). */
+export type HandedBack = { assigned: boolean; reviewer: boolean; authored: boolean; autoMerge: boolean };
+
+/**
+ * Retiring an agent hands its open work to its creator (program agents-tree.md "Retiring hands
+ * back"; POST /users/:agent/retire), one item per call, in the caller's transaction:
+ * - an assignment moves from `from` to `to`;
+ * - a review request moves from `from` to `to` (its review decision with it: requestReviewers);
+ * - a pull request `from` authored keeps its author (that's history) and gains `to` as assignee;
+ * - auto-merge `from` enabled is turned off: it merges as its enabler, and nobody is to merge on
+ *   someone else's authority. An entry already in a merge queue lands under the queue's name and
+ *   is left alone.
+ * The events carry `handed_from`; `to` hears of each even when it's the one retiring `from`.
+ * Closed items and roles `to` already holds are skipped, so a retried page changes nothing twice.
+ */
+export function handBack(db: PullDb, a: Actor, n: number, from: { login: string; kind: Kind }, to: { login: string; kind: Kind }, now: number): HandedBack {
+  const out: HandedBack = { assigned: false, reviewer: false, authored: false, autoMerge: false };
+  const issue = mustIssue(db.sql, n);
+  if (issue.state !== "open") return out;
+  const lc = (x: string) => x.toLowerCase();
+  const ctx = { extra: { handed_from: from.login }, self: to.login };
+  const assignees = db.sql.exec<{ login: string; kind: Kind }>("SELECT login, kind FROM issue_assignees WHERE issue = ?", n).toArray();
+  const holds = (login: string) => assignees.some((x) => lc(x.login) === lc(login));
+  const was = assignees.find((x) => lc(x.login) === lc(from.login));
+  if (was) {
+    assignIssue(db, a, n, [was], "remove", now, ctx);
+    out.assigned = true;
+  }
+  const r = issue.pull ? pullRow(db.sql, n) : null;
+  const authored = !!r && lc(issue.author) === lc(from.login);
+  // GitHub's cap of 10 assignees: a full list keeps its people (the notice still names the item).
+  if ((was || authored) && !holds(to.login) && assignees.length - (was ? 1 : 0) < 10) assignIssue(db, a, n, [to], "add", now, ctx);
+  out.authored = authored;
+  if (!r || r.state === "merged" || r.state === "closed") return out;
+  const req = db.sql.exec<{ login: string; kind: Kind }>("SELECT login, kind FROM pull_reviewers WHERE pull = ? AND lower(login) = ? AND kind != 'team'", n, lc(from.login)).toArray()[0];
+  if (req) {
+    requestReviewers(db, a, n, [req], true, now, ctx);
+    // The author is never requested; nor is someone already requested.
+    const already = db.sql.exec("SELECT 1 FROM pull_reviewers WHERE pull = ? AND lower(login) = ?", n, lc(to.login)).toArray().length > 0;
+    if (lc(r.author) !== lc(to.login) && !already) requestReviewers(db, a, n, [to], false, now, ctx);
+    out.reviewer = true;
+  }
+  const am = db.sql.exec<{ a: string | null }>("SELECT auto_merge AS a FROM reviews WHERE id = ?", n).toArray()[0]?.a;
+  if (am && lc((JSON.parse(am) as { by: string }).by) === lc(from.login) && !entryOf(db.sql, n))
+    out.autoMerge = disableAutoMerge(db, a, n, "enabler retired", now, { handed_from: from.login });
+  return out;
 }
