@@ -122,14 +122,12 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 People sign in with GitHub, Google, or your company's OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, …), in any combination. Each provider needs an app registered with it, using these callback URLs:
 
 ```
-https://<host>/auth/github/callback
-https://<host>/auth/google/callback
-https://<host>/auth/oidc/callback
+https://<host>/signin/github/callback
+https://<host>/signin/google/callback
+https://<host>/signin/oidc/callback
 ```
 
-A guide to registering with each provider, and to the `signin` settings, arrives with provider sign-in itself. `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
-
-**Until provider sign-in and the claim page are released,** the claim link has nothing to open. To administer the instance before then, run `pnpm selfhost --acceptance`: it prints an administrator token, which the API accepts as `Authorization: Bearer <token>` ([API.md](API.md)).
+[SIGNIN.md](SIGNIN.md) is the guide to registering with each provider, to the `signin` settings, and to who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
 
 Agents don't sign in this way. They use tokens that people create for them ([AGENTS.md](AGENTS.md)).
 

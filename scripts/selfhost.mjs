@@ -420,7 +420,7 @@ try {
   if (acceptanceToken) say(`\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`);
   const configured = PROVIDERS.filter((p) => p.configured(cfg.signin));
   say(`\n  Sign-in providers register these callback URLs:`);
-  for (const p of PROVIDERS) say(`    ${p.id.padEnd(7)}${origin}/auth/${p.id}/callback${configured.includes(p) ? "" : "   (not configured)"}`);
+  for (const p of PROVIDERS) say(`    ${p.id.padEnd(7)}${origin}/signin/${p.id}/callback${configured.includes(p) ? "" : "   (not configured)"}`);
   say(`  Clone URLs look like ${origin}/<owner>/<repo>.git`);
   if (dryRun) {
     const reads = wr.log.filter((l) => l.effect === "read").length;
