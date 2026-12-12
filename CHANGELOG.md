@@ -11,7 +11,11 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-Everything on `main` so far. There's no tag yet, so deploy `main`.
+- **Local and self-run hosts:** the engine and CI runner binaries carry a hash of the sources they were built from, and `pnpm acceptance:serve` (and anything built on `scripts/serve.mjs`) refuses an engine or runner built from other sources, or with no hash, and tells you to rebuild. Cloudflare deployments are unaffected: `pnpm selfhost` already pins images by the same hash. No action needed.
+
+## v0.1.0 (2026-12-12, 1c396b3a)
+
+The first tagged release. It is a **required stop**: an existing instance runs v0.1.0 before any later release (see Upgrades below).
 
 - **`pnpm selfhost`** provisions, deploys and upgrades an instance on your own Cloudflare account, and `pnpm selfhost --dry-run` shows what it would do without an account. See docs/SELFHOST.md.
 - **Migrations:** every Durable Object's schema is now a versioned, append-only list of migrations, applied when each object starts (docs/UPGRADING.md). Instances deployed before this upgrade in place. No action needed.
@@ -53,7 +57,7 @@ everywhere people and agents see it.
 - Refusals say "pull request": `protected: merge a pull request instead (git push origin
   HEAD:refs/for/main)`.
 
-### Deprecated in 0.1.0, removed in 0.2.0
+### Deprecated in v0.1.0, removed in v0.2.0
 
 The first tagged release, **0.1.0**, deprecates these, and **0.2.0** removes them.
 
@@ -72,7 +76,7 @@ They keep working, unchanged, through 0.1.x. Move off them now.
 - Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
   they were and are shown with the new names.
 
-## 0.2.0 (planned)
+## v0.2.0 (planned)
 
 ### Removed
 
