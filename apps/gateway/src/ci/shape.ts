@@ -150,7 +150,13 @@ export function user(login: string, type = "Bot") {
 
 export const branchOf = (ref: string) => (ref.startsWith("refs/heads/") ? ref.slice(11) : ref.startsWith("refs/tags/") ? ref.slice(10) : ref);
 
-const ACTIONS_APP = { id: 0, slug: "github-actions", name: "GitHub Actions", owner: null };
+/**
+ * GitHub Actions' app id, which githost's runner answers as: a workflow job's check run carries
+ * it, and a required check with this app_id counts only those (pulls/protection.ts).
+ */
+export const RUNNER_APP_ID = 15368;
+
+const ACTIONS_APP = { id: RUNNER_APP_ID, slug: "github-actions", name: "GitHub Actions", owner: null };
 
 export function workflow(b: Base, w: WorkflowRow) {
   return {

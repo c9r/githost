@@ -275,7 +275,7 @@ export function pullData(sql: SqlStorage, rows: PullRow[], issues: IssueData[]):
   // without asking CI again.
   const entry = (p: PullRow) => {
     const e = entryWithPosition(sql, p.id);
-    return e ? { ...e, checks: groupChecks(sql, e, queueAt(p.target)!.contexts) } : null;
+    return e ? { ...e, checks: groupChecks(sql, e, queueAt(p.target)!.contexts, queueAt(p.target)!.runner) } : null;
   };
   return rows.map((p) => ({
     pull: p,

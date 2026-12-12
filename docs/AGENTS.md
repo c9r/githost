@@ -235,6 +235,12 @@ curl -sH "$H" "$A/actions/jobs/<job>/logs/live?after=0" | jq -r .text   # while 
 - **Report your own verdict** as a check run (`POST …/check-runs` with `name`, `head_sha`,
   then `PATCH` with a `conclusion` and an `output` summary) or a status
   (`POST …/statuses/<sha>` with `state` and `context`). Branch protection can require either by name.
+- **A required check githost runs can't be reported.** When a branch's rule requires a check
+  with `app_id` 15368, only the check run githost's runner made for that workflow job counts.
+  Posting a check run or status with the same name doesn't satisfy it: the merge stays blocked
+  by `required_check_source`, and the page shows it as reported by you. Push, and let the
+  workflow run. `GET …/pulls/<n>/view`'s `required_checks` shows the source each check wants
+  and what satisfied it.
 - **Secrets:** GitHub's protocol (what `gh secret set` does: seal the value to
   `…/actions/secrets/public-key`, then `PUT` `encrypted_value` and `key_id`), or
   `PUT …/actions/secrets/<NAME>` with `{"value": "…"}` (needs write access).
