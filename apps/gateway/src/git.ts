@@ -139,7 +139,8 @@ interface EngineReceive {
   objects: number;
   bytes: number;
   duplicates?: number;
-  tips: { oid: string; kind: string; peeled: string | null }[];
+  /** `workflows`: whether the tip's commit has `.github/workflows/*.yml|*.yaml`; absent: not looked at. */
+  tips: { oid: string; kind: string; peeled: string | null; workflows?: boolean }[];
   /** Every commit in the pack. */
   commits?: string[];
   /** The command list, parsed by the engine. */
@@ -321,7 +322,10 @@ export async function receivePack(
     seen.add(c.ref);
     if (error) results.set(c.ref, error);
     else if (reviewTarget(c.ref)) reviews.push(c);
-    else updates.push({ ref: c.ref, old: c.old, new: c.new, peeled: tipInfo.get(c.new)?.peeled ?? null, ...(bypass ? { reason: "bypass" as const } : {}) });
+    else {
+      const wf = tipInfo.get(c.new)?.workflows;
+      updates.push({ ref: c.ref, old: c.old, new: c.new, peeled: tipInfo.get(c.new)?.peeled ?? null, ...(bypass ? { reason: "bypass" as const } : {}), ...(wf === undefined ? {} : { workflows: wf }) });
+    }
   }
   if (reviews.length > MAX_REVIEW_REFS) {
     await settle();
