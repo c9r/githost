@@ -42,7 +42,7 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
 
 What's kept forever still grows. Each kept-forever store has a path for when it gets big: archiving older rows to R2, or splitting across objects. Each path triggers at 2 GB.
 
-So every SQLite-backed Durable Object that writes checks its size when its alarm runs: the Repo, Account and Inbox DOs, and the Registry and Index DOs. The Index also checks its D1 copy, `DB_INDEX`, by the size D1 reports after each mirror batch. Past 2 GB each logs a warning, at most once a day, like this:
+So every SQLite-backed Durable Object that writes checks its size when its alarm runs: the Repo, Account, Inbox and Tenant DOs, and the Registry. Past 2 GB each logs a warning, at most once a day, like this:
 
 `storage: Repo DO acme/web holds 2.10 GB of SQLite (warning at 2 GB; the cap is 10 GB; see docs/RETENTION.md). Largest tables by row count: ref_log ≈9,800,000, …`
 

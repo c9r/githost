@@ -24,6 +24,7 @@ import { kindOf, ms, names, ownersOf, type Pull } from "../../../../lib/collab";
 import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { recentPushes } from "../../../../lib/propose";
+import { ordinal } from "../../../../lib/collab-forms";
 import { flash, load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -55,7 +56,10 @@ const at = (s: string, page?: number) => repoPullsPath(name, { state: s === "ope
 const canReview = viewerCan(repo, "pulls:review");
 const waits = (p: Pull) => {
   const w = p.waiting_on;
-  if (p.state !== "open" || !w || w.kind === "nobody") return null;
+  if (p.state !== "open") return null;
+  // Already on its way: where it stands in its base's merge queue, before anyone's move.
+  if (p.merge_queue_entry) return { text: `In the merge queue · ${ordinal(p.merge_queue_entry.position)}`, tone: "merger" as const, icon: "git-merge" as const, check: null };
+  if (!w || w.kind === "nobody") return null;
   if (w.kind === "author") {
     // Why: a failing required check names itself (linked to its run); else it's the author's move.
     const f = p.checks?.failing.find((c) => c.required);

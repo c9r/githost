@@ -1,4 +1,4 @@
 {
-  "commit": "08322668a014032292453f3876436df8f6c95bd4",
-  "note": "githost main before schema versions began (2026-12-11). Re-pin to each release tag's commit: tests/upgrade/run.mjs."
+  "commit": "b1fd5c21fabc319296770d9df026caf3144a7ab5",
+  "note": "v0.1.0 (2026-12-12), the first required stop: the release before the Index's deletion (docs/UPGRADING.md, \"Required stops\"). Re-pin to each release tag's commit: tests/upgrade/run.mjs."
 }

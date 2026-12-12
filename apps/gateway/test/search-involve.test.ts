@@ -3,7 +3,7 @@
 // owners; each Inbox DO's rows and queries; GET /search/issues without repo: for @me and own agents.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { type Env, repoStub } from "../src/env";
+import { type Env, repoStub, tenantStub } from "../src/env";
 import { actorOf, emit, type QueueBody } from "../src/events/emit";
 import { inboxStub, notifyConsumer } from "../src/events/notify";
 import type { Repo } from "../src/repo";
@@ -174,10 +174,10 @@ describe("the notify consumer, decision events", () => {
   });
 });
 
-describe("the Index's readersOf", () => {
+describe("the Tenant's readersOf", () => {
   it("adds up a repository's readers over a batch's events, never keeps the last event's alone", async () => {
-    const ix = e.INDEX.get(e.INDEX.idFromName("index"));
-    await runInDurableObject(ix, (_i, st) => void st.storage.sql.exec("INSERT OR REPLACE INTO repos (repo, visibility, seen_seq) VALUES ('si-rd', 'public', 99)"));
+    const ix = tenantStub(e, 990_301);
+    await runInDurableObject(ix, (_i, st) => void st.storage.sql.exec("INSERT OR REPLACE INTO repos (id, repo, owner, visibility, seen_seq, created_at) VALUES (990301, 'si-rd', 'acceptance', 'public', 99, 1)"));
     const r = (await ix.readersOf([{ repo: "si-rd", logins: ["kim"] }, { repo: "si-rd", logins: ["bot1"] }])) as Record<string, string[]>;
     expect(r["si-rd"].sort()).toEqual(["bot1", "kim"]);
   });
@@ -207,7 +207,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
       expect(r.status, `${q}: ${r.status}`).toBe(200);
       return ((await r.json()) as { items: { title: string; repository: { full_name: string } }[] }).items.map((i) => i.title);
     };
-    // The readable list is DB_INDEX's, fed by the index queue: it may lag the repository's creation.
+    // The readable list is the caller's Tenant's, fed by the index queue: it may lag the repository's creation.
     for (let t = Date.now(); Date.now() - t < 20_000; await new Promise((r) => setTimeout(r, 200))) if ((await titles("involves:@me")).length) break;
     expect(await titles("involves:@me")).toEqual(["Quokka sighting"]);
     expect(await titles("quokka author:@me is:open label:bug")).toEqual(["Quokka sighting"]);

@@ -31,7 +31,7 @@ export function reposQueries(s: Search): [Query<{ n: number }[]>, Query<Row[]>] 
   return [
     { sql: `SELECT count(*) AS n ${from}`, params: args },
     {
-      sql: `SELECT r.handle AS repo, r.owner, r.name, f.description, f.default_branch, r.created_at, f.pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
+      sql: `SELECT r.id, r.handle AS repo, r.owner, r.name, f.description, f.default_branch, r.created_at, f.pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
             ${from} ORDER BY ${order}, f.id LIMIT ? OFFSET ?`,
       params: [...args, s.limit, s.offset],
     },

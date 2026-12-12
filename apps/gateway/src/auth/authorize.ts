@@ -3,7 +3,8 @@
 // Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
 // DO (org membership and base role, or a Bot's owner). The Registry is never involved.
 import { homeOf } from "../events/tenant-reads";
-import type { AccountInfo, Verified } from "../accounts/account";
+import type { AccountInfo, OwnerView, Verified } from "../accounts/account";
+import type { RepoPolicyPart } from "../repo/access";
 import { ACCEPTANCE_ORG, loginShaped, type RepoName } from "../accounts/names";
 import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
@@ -15,7 +16,6 @@ import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 import { anonymous, exempt, limitsOf } from "../accounts/ratelimit";
 import { currentMeter, enforce, type MeterCtx, takeMeter } from "./meter";
-import type { RepoPolicyPart } from "../repo/access";
 
 export { ACCEPTANCE_ORG };
 
@@ -207,20 +207,43 @@ export async function authenticate(env: Env, req: Request): Promise<Authenticate
   return finish(p, v);
 }
 
-/** The most repositories one authorizeAll() may check: 1 + 5 + 5 Durable Object calls at most. */
+/** The most repositories one authorizeAll() may check: 1 + 5 + 5 Durable Object calls at most (5 re-asks on refusals). */
 export const MAX_AUTHORIZE_REPOS = 5;
 
+/**
+ * What a caller is about to check (`can(action, ref)`): if the owner facts the repository had
+ * cached refuse it, authorize() asks the owner once more, fresh, before the caller refuses.
+ */
+export interface Want {
+  action: Action;
+  ref?: string;
+  /**
+   * The request writes, with checks the caller makes later (/api's handlers): on cached facts it
+   * asks fresh unless they already make the caller an admin, so a role given within the minute
+   * isn't refused by a later can(). One more call, on writes only.
+   */
+  write?: boolean;
+  /**
+   * The answer reports the caller's role (GET of the repository itself: `permission`,
+   * `permissions`): ask the owner fresh, so a grant, a team or a base role given or taken within the
+   * minute is reported as it is. Decisions elsewhere keep the cache (a refusal re-asks).
+   */
+  fresh?: boolean;
+}
+
 /** Who is asking about `repo`, and what they may do there. */
-export async function authorize(env: Env, req: Request, repo: RepoName): Promise<Authorized> {
-  return (await authorizeAll(env, req, [repo]))[0];
+export async function authorize(env: Env, req: Request, repo: RepoName, want?: Want): Promise<Authorized> {
+  return (await authorizeAll(env, req, [repo], want))[0];
 }
 
 /**
  * The same for a few repositories at once (search's `repo:` qualifiers): the credential is
- * verified once, and each distinct owner's Account DO is asked once. 1 + repos + owners calls,
- * all in parallel; callers keep `repos` small (MODEL.md: 3 for one repository).
+ * verified once, and each Repo DO answers with its access table and the owner's view of the
+ * caller, which it caches for up to OWNER_FACTS_MS (repo.ts access()). 1 + repos calls in
+ * parallel, and with `want`, one more per repository whose cached view refused it. Callers keep
+ * `repos` small.
  */
-export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): Promise<Authorized[]> {
+export async function authorizeAll(env: Env, req: Request, repos: RepoName[], want?: Want): Promise<Authorized[]> {
   // By construction, not by caller discipline: a list that could grow with the data would make
   // the request's subrequests grow with it (charter). Search's `repo:` qualifiers stay within it.
   if (repos.length > MAX_AUTHORIZE_REPOS) throw new Error(`authorizeAll: at most ${MAX_AUTHORIZE_REPOS} repositories per request, got ${repos.length}`);
@@ -229,25 +252,33 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[]): P
   const login = p.claimed?.login ?? null;
   // The claimed login loads the caller's rows in parallel with verifying it; if the credential
   // doesn't verify, they're discarded.
-  const owners = [...new Set(repos.map((r) => r.owner.toLowerCase()))];
-  const [v, parts, views] = await Promise.all([
-    p.verified,
-    Promise.all(repos.map((r) => repoStub(env, r.full).policy(login))),
-    Promise.all(owners.map((o) => (login ? accountStub(env, o).ownerView(login) : null))),
-  ]);
+  const [v, answers] = await Promise.all([p.verified, Promise.all(repos.map((r) => repoStub(env, r.full).access(login, !!want?.fresh)))]);
   await settle(env, p, v ?? null);
-  const viewOf = new Map(owners.map((o, i) => [o, views[i]]));
-  return repos.map((r, i) => {
+  const build = (a: Access): Authorized => {
     const auth = finish(p, v ?? null);
-    const part = parts[i];
-    const owner = viewOf.get(r.owner.toLowerCase()) ?? null;
-    const policy: RepoPolicy | null = part
-      ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
-      : null;
-    if (v && owner?.membership) auth.subject.orgs = { [owner.login]: owner.membership };
+    const { policy, orgs } = withOwner(a.part, a.owner);
+    if (v && orgs) auth.subject.orgs = orgs;
     const subject = auth.subject;
     return { ...auth, policy, can: (action, ref, opts) => decide(subject, policy, action, ref, opts), role: () => (policy ? roleOf(subject, policy) : null) };
-  });
+  };
+  const out = answers.map(build);
+  if (!want || !v || !login) return out;
+  // A refusal on cached owner facts is asked again, fresh, once: a member added within the
+  // cache's minute isn't refused. Only refusals pay for it.
+  const again = repos.map((_, i) => answers[i].cached && (!out[i].can(want.action, want.ref).ok || (!!want.write && out[i].role() !== "admin")));
+  if (!again.some(Boolean)) return out;
+  const fresh = await Promise.all(repos.map((r, i) => (again[i] ? repoStub(env, r.full).access(login, true) : null)));
+  return out.map((a, i) => (fresh[i] ? build(fresh[i]) : a));
+}
+
+type Access = { part: RepoPolicyPart | null; owner: OwnerView | null; cached: boolean };
+
+/** The repository's policy with the owner's view folded in, and the subject's org membership there. */
+function withOwner(part: RepoPolicyPart | null, owner: OwnerView | null): { policy: RepoPolicy | null; orgs: Subject["orgs"] | null } {
+  const policy: RepoPolicy | null = part
+    ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
+    : null;
+  return { policy, orgs: owner?.membership ? { [owner.login]: owner.membership } : null };
 }
 
 /**
@@ -290,10 +321,10 @@ async function authorizeJob(env: Env, p: Pending, repos: RepoName[]): Promise<Au
  */
 export async function authorizeAs(env: Env, who: { login: string; id: number | null }, repo: RepoName): Promise<{ can(action: Action, ref?: string): Decision; role(): Role | null }> {
   const { login } = who;
-  const [a, part, owner] = await Promise.all([
+  const [a, { part, owner }] = await Promise.all([
     login === "admin" ? null : accountStub(env, login).profile(),
-    repoStub(env, repo.full).policy(login === "admin" ? null : login),
-    login === "admin" ? null : accountStub(env, repo.owner).ownerView(login),
+    // Fresh: this acts for someone without a request, rarely; it needn't trust the cache.
+    repoStub(env, repo.full).access(login === "admin" ? null : login, true),
   ]);
   const subject: Subject =
     login === "admin"
@@ -348,20 +379,26 @@ export async function askerOf(env: Env, req: Request): Promise<{ auth: Authentic
 /**
  * Inside a Repo DO: the subject and policy for `a`, from this repository's access table (`part`,
  * the Repo DO's own policy(), asked with the job if there is one) and, for an account, the owner's
- * view of it (one Account DO call, as authorizeAll makes). Then decide() as anywhere else.
+ * view of it (`facts`: the Repo DO's ownerFacts(), cached up to OWNER_FACTS_MS, as access() is).
+ * Then decide() as anywhere else. `cached`: the view came from the cache (a refusal may re-ask).
  */
-export async function subjectHere(env: Env, part: RepoPolicyPart | null, a: Asker): Promise<{ subject: Subject; policy: RepoPolicy | null }> {
+export async function subjectHere(
+  facts: (owner: string, login: string) => Promise<{ view: OwnerView | null; cached: boolean }>,
+  part: RepoPolicyPart | null,
+  a: Asker,
+): Promise<{ subject: Subject; policy: RepoPolicy | null; cached: boolean }> {
   if (a.job) {
     const own = !!part && `r${part.id}` === a.job.r;
     const subject = own && part!.jobLive ? jobAuth(a.job).subject : ANONYMOUS;
-    return { subject, policy: part ? { ...part, baseRole: null, botOwner: null } : null };
+    return { subject, policy: part ? { ...part, baseRole: null, botOwner: null } : null, cached: false };
   }
   const s = a.subject;
   const login = s.type === "Anonymous" || (s.siteAdmin && s.id === 0) ? null : s.login;
-  const owner = part && login ? await accountStub(env, part.owner).ownerView(login) : null;
+  const got = part && login ? await facts(part.owner, login) : { view: null, cached: false };
+  const owner = got.view;
   const policy: RepoPolicy | null = part
     ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
     : null;
   const subject = owner?.membership ? { ...s, orgs: { ...s.orgs, [owner.login]: owner.membership } } : s;
-  return { subject, policy };
+  return { subject, policy, cached: got.cached };
 }

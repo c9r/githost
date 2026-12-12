@@ -1,6 +1,6 @@
 // The feed's and the cross-repository reads' shared shapes and helpers: who asks (Reader), what a
 // list row and a feed event look like, how an event becomes a slim feed row, and the windows. The
-// Tenant DOs (src/tenant.ts) hold and read them; the Index (index-do.ts) kept them before.
+// Tenant DOs (src/tenant.ts) hold and read them (the Index DO kept them before v0.2.0).
 
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
