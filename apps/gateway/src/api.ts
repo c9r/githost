@@ -104,7 +104,8 @@ interface Ctx {
 async function repoCtx(env: Env, req: Request, url: URL, name: string): Promise<Ctx> {
   const rn = parseRepo(name);
   if (!rn) fail(404, "repository not found");
-  const auth = await authorize(env, req, rn!, { action: "metadata:read" });
+  // Handlers check their own actions later: a write asks the owner fresh (Want.write).
+  const auth = await authorize(env, req, rn!, { action: "metadata:read", write: req.method !== "GET" && req.method !== "HEAD" });
   if (auth.badCredentials) fail(401, "bad credentials");
   csrf(req, url, auth);
   const d = auth.can("metadata:read");
