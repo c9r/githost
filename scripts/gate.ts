@@ -77,7 +77,7 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
     }));
 const SUITES: Suite[] = [
   // The preflight checks' own tests: machine paths and TypeScript only (the scans run below).
-  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/"], build: false },
+  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/*.test.ts"], build: false },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // apps/web's in-browser checks (apps/web/test/ui.test.mjs: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
