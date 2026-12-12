@@ -1,7 +1,7 @@
 // V2-2 (program agents-tree.md "V2-2 revocation, as decided"): a revoke reaches everything below,
 // pushed from each Account DO's own children list. A small subtree stops before the revoke
 // answers; a wide one stops a page per alarm on every DO at once, in about its depth in hops.
-import { env, SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
@@ -38,6 +38,7 @@ async function until<T>(f: () => Promise<T>, done: (v: T) => boolean, what: stri
     await new Promise((r) => setTimeout(r, 50));
   }
 }
+const e = env as unknown as { ACCOUNT: DurableObjectNamespace };
 const GRANT = (repo: string) => ({ permissions: { contents: "read", metadata: "read" }, repositories: [repo] });
 
 describe("a revoke reaches everything below", () => {
@@ -111,7 +112,6 @@ describe("a revoke reaches everything below", () => {
     const late = (await ok("POST", "/api/v3/user/agents", { login: "rr-late" }, ines)) as J;
     const lateT = await tokenFor("rr-late");
     expect(await me(lateT)).toBe(200);
-    const e = env as unknown as { ACCOUNT: DurableObjectNamespace };
     const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("rr-a")) as unknown as { addChild(id: number, login: string): Promise<void> };
     await stub.addChild(Number(late.id), "rr-late");
     const t0 = Date.now();
@@ -165,4 +165,49 @@ describe("adoption", () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(await me(shared)).toBe(200);
   });
+});
+
+describe("an orphaned org agent is never silent", () => {
+  it("its creator leaves the org: it's marked stopped and its refusals say why; their return clears it, and so does adoption", async () => {
+    const own = await user("or-own");
+    const m = await user("or-m");
+    await ok("POST", "/api/orgs", { login: "or-org" }, own);
+    await ok("PUT", "/api/orgs/or-org/members/or-m", { role: "owner" }, own);
+    await ok("PATCH", "/api/v3/user/memberships/orgs/or-org", { state: "active" }, m);
+    await ok("POST", "/api/repos", { owner: "or-org", name: "app", visibility: "private" }, own);
+    await ok("POST", "/api/v3/orgs/or-org/agents", { login: "or-bot" }, m);
+    await ok("PUT", "/api/orgs/or-org/members/or-m", { role: "member" }, own);
+    await ok("PUT", "/api/v3/repos/or-org/app/collaborators/or-bot", { permission: "push" }, own);
+    const bot = await tokenFor("or-bot");
+    expect((await call("GET", "/api/v3/repos/or-org/app", undefined, bot)).status).toBe(200);
+    const stoppedOf = async () => ((await ok("GET", "/api/v3/users/or-bot", undefined, own)) as J).stopped;
+    expect(await stoppedOf()).toBeNull();
+
+    // or-m leaves: the agent's reach falls to nothing at once, and on the org's alarm it's marked.
+    await ok("DELETE", "/api/v3/orgs/or-org/members/or-m", undefined, own);
+    expect(await until(stoppedOf, (x) => x !== null, "or-bot marked stopped")).toEqual({ reason: "creator_left", org: "or-org" });
+    // The org records it under or-m (its owners' one notice lists these; the queue isn't delivered here).
+    const org = e.ACCOUNT.get(e.ACCOUNT.idFromName("or-org"));
+    const rec = await runInDurableObject(org, (_i, st: DurableObjectState) => ({
+      orphaned: st.storage.sql.exec<{ agent: string }>("SELECT agent FROM orphaned WHERE member_lc = 'or-m'").toArray().map((r) => r.agent),
+      jobs: st.storage.sql.exec("SELECT 1 FROM orphan_jobs").toArray().length,
+    }));
+    expect(rec).toEqual({ orphaned: ["or-bot"], jobs: 0 });
+    const refused = await call("GET", "/api/v3/repos/or-org/app", undefined, bot);
+    expect(refused.status).toBe(403);
+    expect(JSON.stringify(refused.json)).toContain("its creator left or-org; an org owner can adopt it (POST /api/v3/users/or-bot/adopt)");
+
+    // They come back: cleared.
+    await ok("PUT", "/api/orgs/or-org/members/or-m", { role: "member" }, own);
+    await ok("PATCH", "/api/v3/user/memberships/orgs/or-org", { state: "active" }, m);
+    await until(stoppedOf, (x) => x === null, "or-bot cleared on or-m's return");
+    expect((await call("GET", "/api/v3/repos/or-org/app", undefined, bot)).status).toBe(200);
+
+    // They leave again; an org owner adopts it: cleared, and it works within the adopter's reach.
+    await ok("DELETE", "/api/v3/orgs/or-org/members/or-m", undefined, own);
+    await until(stoppedOf, (x) => x !== null, "or-bot marked again");
+    await ok("POST", "/api/v3/users/or-bot/adopt", undefined, own);
+    expect(await stoppedOf()).toBeNull();
+    expect((await call("GET", "/api/v3/repos/or-org/app", undefined, bot)).status).toBe(200);
+  }, 60_000);
 });

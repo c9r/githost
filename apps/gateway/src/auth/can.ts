@@ -58,6 +58,8 @@ export interface Subject {
   grant?: AgentGrant | null;
   /** An agent's chain (V2): its creator first, ending at a person; [] for a root. */
   chain?: ChainLink[];
+  /** V2-2: an org's agent whose creator left the org (its refusals say so, and how to adopt it). */
+  stopped?: { reason: "creator_left"; org: string } | null;
   /** null: a session or full-access credential. */
   token: TokenLimits | null;
   /**
@@ -268,7 +270,10 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
   const cap = chainCap(s, r, own);
   const role = cap ? cap.role : own;
   // Narrowing is never silent (V2): an agent capped by its chain hears by whom.
-  const limited = cap ? `limited to what ${cap.login} can do (${cap.role ?? "no access"} here)` : null;
+  const left = cap && s.stopped && s.chain?.[0]?.login === cap.login ? s.stopped.org : null;
+  const limited = left
+    ? `its creator left ${left}; an org owner can adopt it (POST /api/v3/users/${s.login}/adopt)`
+    : cap ? `limited to what ${cap.login} can do (${cap.role ?? "no access"} here)` : null;
   if (!own) return s.type === "Anonymous" ? deny(401, "authentication required") : deny(404, "repository not found");
   // An agent's grant bounds what it reaches before its chain does: outside it, the repository isn't there.
   if (s.grant) {

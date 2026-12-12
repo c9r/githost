@@ -73,6 +73,8 @@ export interface AccountInfo {
   revokedAt: number | null;
   /** V2-3: when the agent was retired (it's revoked too, for good), or null. */
   retiredAt: number | null;
+  /** V2-2: an org's agent whose creator left the org, until it's adopted or they come back. */
+  stopped?: { reason: "creator_left"; org: string } | null;
 }
 
 /**
@@ -410,6 +412,7 @@ export class Account extends DurableObject<Env> {
       bio: (r.bio as string | undefined) ?? "",
       revokedAt: (r.revoked_at as number | null | undefined) ?? null,
       retiredAt: (r.retired_at as number | null | undefined) ?? null,
+      ...(r.stopped ? { stopped: JSON.parse(r.stopped as string) } : {}),
     };
   }
 
@@ -908,6 +911,27 @@ export class Account extends DurableObject<Env> {
     return { logins: page.map((r) => r.login), next: rows.length > RETIRE_PAGE ? page[page.length - 1].login.toLowerCase() : null };
   }
 
+  /** A page of this account's own agents by login, for its org's orphan pages (V2-2); null while still filling. */
+  children(after: string): Promise<{ logins: string[]; next: string | null } | null> {
+    return this.childPage(after);
+  }
+
+  /** Its creator `member` left `org`, which owns it (V2-2): marked stopped, and true; else false (not this one's case). */
+  creatorLeft(org: string, member: string): boolean {
+    const a = this.info();
+    if (!a || a.type !== "Bot" || a.retiredAt !== null) return false;
+    if ((a.owner ?? "").toLowerCase() !== org.toLowerCase() || (a.creator?.login ?? "").toLowerCase() !== member.toLowerCase()) return false;
+    this.sql.exec("UPDATE account SET stopped = ?", JSON.stringify({ reason: "creator_left", org: a.owner }));
+    return true;
+  }
+
+  /** Its creator `member` came back to `org` (V2-2): no longer stopped, if it still answers to them. */
+  creatorBack(org: string, member: string): void {
+    const a = this.info();
+    if (!a?.stopped || a.stopped.org.toLowerCase() !== org.toLowerCase() || (a.creator?.login ?? "").toLowerCase() !== member.toLowerCase()) return;
+    this.sql.exec("UPDATE account SET stopped = NULL");
+  }
+
   /** The alarm's cascade step: a page, then again soon while any is left. */
   private async cascadeWork(): Promise<void> {
     if (!this.cascadeState()) return;
@@ -979,7 +1003,8 @@ export class Account extends DurableObject<Env> {
     const a = this.info();
     if (!a || a.type !== "Bot") return false;
     const chain = [to, ...toChain].slice(0, MAX_CHAIN);
-    this.sql.exec("UPDATE account SET creator_id = ?, creator_login = ?, chain = ?, rechain_after = ''", to.id, to.login, JSON.stringify(chain));
+    // A new creator: an orphaned agent (its creator left its org) isn't one any more.
+    this.sql.exec("UPDATE account SET creator_id = ?, creator_login = ?, chain = ?, rechain_after = '', stopped = NULL", to.id, to.login, JSON.stringify(chain));
     // V2-2: its new creator's list has it, so a revoke there reaches it, and its old one's doesn't.
     const was = a.creator && a.creator.id !== to.id ? a.creator.login : null;
     await Promise.all([
@@ -1372,6 +1397,8 @@ export class Account extends DurableObject<Env> {
       return r.out;
     });
     await this.outbox.flush();
+    // V2-2: a member who left or came back has agents to mark or clear, on the alarm.
+    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length) await alarmBy(this.ctx.storage, Date.now() + 50);
     return out;
   }
 
@@ -1384,6 +1411,7 @@ export class Account extends DurableObject<Env> {
     await this.backfillOwner();
     await this.backfillTree();
     await this.cascadeWork();
+    await this.orphanWork();
     // One page of work per alarm: a retirement waits while the walk above still has pages.
     // A chain re-stored waits for a retirement's page, so one alarm never runs both.
     if (!this.needsOwner() && !this.treeWork()) {
@@ -1500,6 +1528,7 @@ export class Account extends DurableObject<Env> {
       const lc = m.login.toLowerCase();
       const was = this.sql.exec<{ role: string }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0]?.role;
       this.sql.exec("INSERT OR REPLACE INTO members (login_lc, login, role) VALUES (?, ?, ?)", lc, m.login, m.role);
+      if (was === undefined) this.memberBack(m.login);
       if (was !== m.role)
         events.push({ type: "organization", action: "member_added", payload: { membership: { user: { login: m.login }, role: ghRole(m.role), state: "active" } } });
     }
@@ -1519,18 +1548,77 @@ export class Account extends DurableObject<Env> {
     return this.change(by, () => ({ out: undefined, events: this.upsertMembers(list.slice(0, 100)) }));
   }
 
-  /** Remove a member and their team memberships (the index drops those on member_removed). */
-  removeMember(login: string, by: EventActor = SYSTEM): Promise<boolean> {
-    return this.change(by, () => {
+  /**
+   * Remove a member and their team memberships (the index drops those on member_removed). The
+   * org's agents they made are marked stopped, and its owners hear once, on this DO's alarm (V2-2).
+   */
+  async removeMember(login: string, by: EventActor = SYSTEM): Promise<boolean> {
+    const removed = await this.change(by, () => {
       const lc = login.toLowerCase();
       const m = this.sql.exec<{ login: string; role: "member" | "owner" }>("SELECT login, role FROM members WHERE login_lc = ?", lc).toArray()[0];
       this.sql.exec("DELETE FROM team_members WHERE login_lc = ?", lc);
       this.sql.exec("DELETE FROM members WHERE login_lc = ?", lc);
+      if (m) this.sql.exec("INSERT OR REPLACE INTO orphan_jobs (member_lc, member, kind, after) VALUES (?, ?, 'left', '')", lc, m.login);
       return {
         out: !!m,
         events: m ? [{ type: "organization", action: "member_removed", payload: { membership: { user: { login: m.login }, role: ghRole(m.role), state: "active" } } }] : [],
       };
     });
+    return removed;
+  }
+
+  /** A member came back: their agents marked stopped here are cleared, on the alarm (V2-2). */
+  private memberBack(login: string): boolean {
+    const lc = login.toLowerCase();
+    this.sql.exec("DELETE FROM orphan_jobs WHERE member_lc = ? AND kind = 'left'", lc);
+    if (!this.sql.exec("SELECT 1 FROM orphaned WHERE member_lc = ? LIMIT 1", lc).toArray().length) return false;
+    this.sql.exec("INSERT OR REPLACE INTO orphan_jobs (member_lc, member, kind, after) VALUES (?, ?, 'back', '')", lc, login);
+    return true;
+  }
+
+  /**
+   * One page of an orphan job (V2-2): 'left' asks the member's DO for a page of its agents and
+   * marks those this org owns (≤ RETIRE_PAGE + 1 calls); at the end, one notice to the org's owners
+   * listing them. 'back' clears a page of those marked (≤ RETIRE_PAGE calls).
+   */
+  private async orphanWork(): Promise<void> {
+    const j = this.sql.exec<{ member_lc: string; member: string; kind: "left" | "back"; after: string }>("SELECT member_lc, member, kind, after FROM orphan_jobs LIMIT 1").toArray()[0];
+    if (!j) return;
+    const org = this.info()!.login;
+    const stub = (l: string) => this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(l.toLowerCase()));
+    try {
+      if (j.kind === "back") {
+        const rows = this.sql.exec<{ agent: string }>("SELECT agent FROM orphaned WHERE member_lc = ? ORDER BY agent LIMIT ?", j.member_lc, RETIRE_PAGE).toArray();
+        await Promise.all(rows.map((r) => stub(r.agent).creatorBack(org, j.member)));
+        for (const r of rows) this.sql.exec("DELETE FROM orphaned WHERE member_lc = ? AND agent = ?", j.member_lc, r.agent);
+        if (rows.length < RETIRE_PAGE) this.sql.exec("DELETE FROM orphan_jobs WHERE member_lc = ?", j.member_lc);
+      } else {
+        const page = await stub(j.member).children(j.after);
+        if (page) {
+          const marked = await Promise.all(page.logins.map((l) => stub(l).creatorLeft(org, j.member)));
+          page.logins.forEach((l, i) => marked[i] && this.sql.exec("INSERT OR IGNORE INTO orphaned (member_lc, agent) VALUES (?, ?)", j.member_lc, l));
+          if (page.next !== null) this.sql.exec("UPDATE orphan_jobs SET after = ? WHERE member_lc = ?", page.next, j.member_lc);
+          else {
+            this.sql.exec("DELETE FROM orphan_jobs WHERE member_lc = ?", j.member_lc);
+            await this.orphanNotice(j.member_lc, j.member);
+          }
+        }
+      }
+    } catch (e) {
+      console.error(`orphans ${org} ${j.member}: ${(e as Error).message}`);
+    }
+    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length) await alarmBy(this.ctx.storage, Date.now() + 1000);
+  }
+
+  /** One notice to the org's owners: the agents `member` made for it that stopped when they left. */
+  private async orphanNotice(memberLc: string, member: string): Promise<void> {
+    const n = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM orphaned WHERE member_lc = ?", memberLc).one().n;
+    if (!n) return;
+    const org = this.info()!.login;
+    const shown = this.sql.exec<{ agent: string }>("SELECT agent FROM orphaned WHERE member_lc = ? ORDER BY agent LIMIT 5", memberLc).toArray().map((r) => r.agent);
+    const more = n > shown.length ? ` and ${n - shown.length} more` : "";
+    const title = `${member} left ${org}: ${n === 1 ? "an agent" : `${n} agents`} they made for ${org} stopped (${shown.join(", ")}${more}). An org owner can adopt ${n === 1 ? "it" : "them"}.`;
+    await this.accountNotice(title, `orphans:${org.toLowerCase()}:${memberLc}`, `/${shown[0]}`);
   }
 
   private team(slug: string): { id: number; slug: string; name: string } | null {

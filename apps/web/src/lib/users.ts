@@ -20,6 +20,10 @@ export interface Account {
   chain: string[];
   /** Where its chain took away a role it held (shown to the agent, its chain, its owner, administrators). */
   narrowed: { repo: string; was: string; now: string | null; by: string }[];
+  /** An org's agent whose creator left the org (V2-2): until an org owner adopts it, or they come back. */
+  stopped: { org: string } | null;
+  /** A revoke or retirement working down the agents below it (V2-2, V2-3), while it runs. */
+  cascade: { kind: "revoke" | "retire" } | null;
 }
 export interface AccountRepo {
   /** `owner/name`. */
@@ -63,6 +67,8 @@ export async function loadAccount(api: Api, login: string): Promise<Account | nu
     narrowed: Array.isArray(u.narrowed)
       ? (u.narrowed as Json[]).map((n) => ({ repo: str(n.repository) ?? "?", was: str(n.was) ?? "?", now: str(n.now), by: str(n.limited_by) ?? "?" }))
       : [],
+    stopped: str((u.stopped as Json | null | undefined)?.org) ? { org: str((u.stopped as Json).org)! } : null,
+    cascade: (u.cascade as Json | null | undefined)?.kind === "revoke" || (u.cascade as Json | null | undefined)?.kind === "retire" ? { kind: (u.cascade as Json).kind as "revoke" | "retire" } : null,
   };
 }
 
