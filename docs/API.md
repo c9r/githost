@@ -362,7 +362,10 @@ site admin's repository in `acceptance` is the acceptance endpoint's, and its gr
 ### `GET /api/repos/:repo`
 `{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
 "defaultBranch", "createdAt", "protected": [pattern], "grants": [{"name", "kind", "role",
-"permission", "refs": [pattern]|null}], "teams": [{"slug", "role"}]}`
+"permission", "refs": [pattern]|null}], "teams": [{"slug", "role"}], "record": bool}`
+
+`record` is true when the repository has a record summary (`.githost/` on its default branch; see
+"The record summary").
 
 ### `PATCH /api/repos/:repo` (repository admins)
 `{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
@@ -876,6 +879,77 @@ the latest review of each reviewer on the current revision (`{"by", "byKind", "v
 "approve"|"reject", "revision", "at"}`). `mergeable`, `conflicts` and `size` (`{"files",
 "additions", "deletions"}`) are as last computed for the current head and base tip, else
 `"unknown"`, `null`, `null`.
+
+## The record summary (ours; GitHub has none)
+
+A program's repository says where it stands in ordinary files: a status document, a folder per
+project, notes. The record summary reads them in one bounded request, for the Record home and for
+agents. Only a repository with a `.githost/` folder on its default branch has one. Its places come
+from `.githost/config`, a strict subset of YAML:
+
+```yaml
+status: STATUS.md        # the status document (or a list, tried in order)
+projects: [projects/]    # folders whose subfolders are projects
+```
+
+A missing key leaves its section out (`null`), with no defaults and no guessing. A config that
+doesn't parse leaves every place out, and `config_error` names the line. Unknown keys are kept.
+
+**When it's computed.** The engine computes the summary after ref updates, never on a read. The
+first update arms a pass 1.5 s ahead, and later updates in that window ride along. The summary
+trails a push by a second or two, and `computed_at` says when it was built. Every walk is capped,
+so a large repository gets a partial answer (`capped`, `branches_truncated`, a null `last`), never
+a slow one.
+
+**Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
+identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
+email claims: `<name>@agents.invalid`, this host's noreply addresses, or `<login>@githost`, else
+null. `kind` is `"agent"`, `"human"` or `"unknown"`, and `owner` is the person an agent acts for.
+As on GitHub, this is a claim for display, never for access (provenance is the verified record).
+Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
+activity, with `"merge": true`.
+
+### `GET /api/repos/:repo/record`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most), whatever the repository's size. 404 when the default branch has no `.githost/`.
+
+```ts
+type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
+type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who; merge?: true };
+type Record = {
+  places: { status: string | null; projects: string[] };   // as .githost/config gives them
+  config_error: string | null;
+  pending: boolean;            // true until the first compute: everything else is empty
+  computed_at: number | null;  // ms
+  ref: string | null;          // the default branch, "refs/heads/main"
+  built_from: string | null;   // the commit the views were computed at
+  status: { path: string; markdown: string /* ≤ 64 KiB */; truncated: boolean; last: Commit | null } | null;
+  projects: {                  // ≤ 12, most recently changed first; null without `projects:`
+    name: string; path: string;                     // "platform", "projects/platform"
+    status_line: string | null;                     // the first line of <path>/<status file name> that isn't empty or a heading
+    last: Commit | null;
+    authors: Who[];                                 // distinct authors of its last 20 commits, ≤ 5
+    branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // project/<name>, against the default branch
+              last: Commit; status_line: string | null } | null;                          // its status line from the branch
+  }[] | null;
+  notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
+  branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit }[];  // ≤ 100: the default first, then the newest
+  branches_total: number;
+  branches_truncated: boolean;
+  activity: (Commit & { branch: string })[];   // ≤ 30, newest first, across branches (gh-readonly-queue/* left out)
+  for_you: { path: string; branch: string; project: string | null; line: number; text: string;
+             logins: string[]; phrase: string | null; last: Commit }[];   // ≤ 20, for the viewer
+};
+```
+
+`ahead` and `behind` stop counting at 1000 (`capped`). An activity row's `branch` is the default
+branch for its recent history, else the first branch whose walk reached the commit.
+
+**For you.** Each compute scans the lines added to `*.md` files on every branch since the tips
+the last summary saw. A branch new to the summary is scanned from where it leaves the default
+branch. A line is kept when it names a login (`@login`), or says "waiting on the owner", "owner's
+call", "for the owner" or "reserved". The newest 200 are kept. A reader sees the lines naming
+them, and the repository's administrators also see the owner's phrases.
 
 ## Overlaps: who else is changing these files (ours; GitHub has none)
 
