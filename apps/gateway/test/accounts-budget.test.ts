@@ -56,7 +56,7 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     "org agent revoke": 6,
     "org agent restore": 6,
     "admin rotate": 5, // + the owner's agents list
-    "admin revoke": 4, // + the owner (profile) and its agents list
+    "admin revoke": 3, // + the owner's agents list (revokeAll names the owner)
     "admin agent create, owned, no token": 6,
     "accounts page": 1,
     "accounts export page": 1,
