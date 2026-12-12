@@ -249,7 +249,10 @@ mod tests {
         assert_eq!(list(&got[2]), ["AGENTS.md"], "the default branch: what the push changed");
         assert_eq!(list(&got[3]), ["src/a.ts", "src/deep/b.ts", "src/deep/c.ts"], "a new branch: against the default tip");
         assert!(got.iter().all(|t| !t.truncated));
-        assert!(got.iter().all(|t| t.reverted.is_empty()));
+        // Merging main in sets AGENTS.md to main's version: listed as set back, which drops a row
+        // the branch never had (no harm); a merge can't be told from a revert by trees alone.
+        assert_eq!(got[1].reverted, ["AGENTS.md"]);
+        assert!([&got[0], &got[2], &got[3]].iter().all(|t| t.reverted.is_empty()));
 
         // The branch sets src/a.ts back to main's version: no longer its change.
         r.write("src/a.ts", "a");
