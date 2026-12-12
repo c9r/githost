@@ -18,7 +18,7 @@ import SubNav from "../../components/SubNav.astro";
 import Time from "../../components/Time.astro";
 import Who from "../../components/Who.astro";
 import Layout from "../../layouts/Layout.astro";
-import { ApiError, type NotificationThread } from "../../lib/api";
+import { type AccountNotice, ApiError, type NotificationThread } from "../../lib/api";
 import { issuePath, notificationsPath, pullPath, repoPath } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
@@ -68,15 +68,19 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
+// Account notices (a plan's warnings, billing) exist only on hosts with plans: one call there,
+// on the first page of the unfiltered views; none elsewhere.
+const withNotices = !!Astro.locals.me?.plans && !repo && page === 1 && view !== "participating";
 const data = await load(Astro, () =>
   Promise.all([
     api.notifications.list({ all: view === "all", participating: view === "participating", repo, page, per_page: PER_PAGE }),
     // The repository filter lists the repositories with something in the inbox (one call).
     api.notifications.list({ all: true, per_page: 100 }),
+    withNotices ? api.notifications.notices({ all: view === "all" }) : Promise.resolve([] as AccountNotice[]),
   ]),
 );
 if (data instanceof Response) return data;
-const [threads, recent] = data;
+const [threads, recent, notices] = data;
 const note = flash(Astro.url);
 
 // Groups in order of each repository's newest thread.
@@ -142,7 +146,7 @@ const repoItems = [
 ];
 const older = threads.length === PER_PAGE ? here({ page: page + 1 }) : undefined;
 const newer = page > 1 ? here({ page: page - 1 > 1 ? page - 1 : null }) : undefined;
-const anyUnread = threads.some((t) => t.unread);
+const anyUnread = threads.some((t) => t.unread) || notices.some((t) => t.unread);
 const empty = {
   unread: { title: "No unread notifications", text: "New activity on pull requests, issues and runs you take part in appears here." },
   participating: { title: "No threads you take part in", text: "Threads you authored, were assigned, mentioned in or asked to review appear here." },
@@ -164,8 +168,41 @@ const empty = {
     <SubNav label="Notification filters" items={views} />
     {repos.length > 0 && <SubNav label="Repository" items={repoItems} />}
   </div>
+  {notices.length > 0 && (
+    <Box title="Your account" flush level={2}>
+      <ul class="box-rows">
+        {notices.map((t) => (
+          <li class:list={["box-row", "thread", { unread: t.unread }]}>
+            <span class="kind" title="Account notice"><Icon name="alert" /></span>
+            <div class="box-row-main">
+              <a class="title" href={t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
+                {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
+              </a>
+              <div class="box-row-meta meta"><span>Account notice</span><Time at={Date.parse(t.updated_at)} /></div>
+            </div>
+            <div class="box-row-side actions">
+              {t.unread && (
+                <form method="post" action={here()}>
+                  <input type="hidden" name="action" value="read" />
+                  <input type="hidden" name="id" value={t.id} />
+                  <input type="hidden" name="title" value="the account notice" />
+                  <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark the account notice read">Mark as read</Button>
+                </form>
+              )}
+              <form method="post" action={here()}>
+                <input type="hidden" name="action" value="done" />
+                <input type="hidden" name="id" value={t.id} />
+                <input type="hidden" name="title" value="the account notice" />
+                <Button type="submit" size="sm" variant="invisible" icon="check" aria-label="Done with the account notice">Done</Button>
+              </form>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Box>
+  )}
   {threads.length === 0 ? (
-    <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
+    notices.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
   ) : (
     <div class="groups">
       {[...groups].map(([full, list]) => (

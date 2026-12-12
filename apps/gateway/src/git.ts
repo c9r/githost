@@ -1,7 +1,10 @@
 import { engineFetch } from "./budget";
 import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
-import { type Env, publicOrigin, repoStub, json } from "./env";
+import { accountStub, type Env, publicOrigin, repoStub, json } from "./env";
+import type { Refusal } from "./plans/plans";
+import { plansOn } from "./plans/plans-config";
+import { gitLine, warningLine } from "./plans/plans-refusal";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
 import type { Update } from "./repo";
 import { advertiseV2, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
@@ -41,13 +44,25 @@ export function wantsV2(req: Request): boolean {
   return (req.headers.get("git-protocol") ?? "").split(":").includes("version=2");
 }
 
-export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false): Promise<Response> {
+/** A push refused by the owner's plan, as git shows it: text/plain, each line prefixed `remote:`. */
+function pushRefused(r: Refusal, origin: string): Response {
+  return new Response(`${gitLine(r, origin)}\n`, { status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+}
+
+export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false, origin = ""): Promise<Response> {
   if (v2 && service === "git-upload-pack") {
     // v2 over HTTP: the capability advertisement, with no `# service` line (as git http-backend).
     return new Response(advertiseV2(AGENT), { headers: noCache(`application/x-${service}-advertisement`) });
   }
   // Streamed from the Repo DO a page at a time: one call, and memory flat in the number of refs.
-  const body = await repoStub(env, repo.full).advertisement({ service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS });
+  // Plans: a push's discovery is where git shows a refusal best (its text/plain body as
+  // `remote:` lines), so an account past its storage is told here, before git sends a pack.
+  // One call to the owner's Account DO, in parallel; none when PLANS is unset.
+  const [body, refused] = await Promise.all([
+    repoStub(env, repo.full).advertisement({ service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS }),
+    service === "git-receive-pack" && plansOn(env) ? accountStub(env, repo.owner).pushCheck() : null,
+  ]);
+  if (refused) return pushRefused(refused, origin);
   return new Response(body, { headers: noCache(`application/x-${service}-advertisement`) });
 }
 
@@ -168,6 +183,7 @@ export async function receivePack(
   repo: RepoRef,
   req: Request,
   auth: Authorized,
+  origin = "",
 ): Promise<Response> {
   const agent = auth.actor.name;
   // The body goes to the engine untouched, a native pipe: the engine parses the command list
@@ -184,8 +200,15 @@ export async function receivePack(
   const whole = cap?.body ?? raw;
 
   const stub = repoStub(env, repo.full);
-  // The live packs only (one indexed read): not every ref through state().
-  const state = { packs: (await stub.packList()).map((p) => p.key) };
+  // The live packs only (one indexed read): not every ref through state(). With plans, the
+  // owner's Account DO admits the push (storage) and records its engine time, in parallel (1 call).
+  const payer = plansOn(env) ? accountStub(env, repo.owner) : null;
+  const [live, admission] = await Promise.all([stub.packList(), payer ? payer.admitPush(repo.key) : null]);
+  if (admission && !admission.ok) {
+    await whole.cancel().catch(() => {});
+    return pushRefused(admission.refusal, origin);
+  }
+  const state = { packs: live.map((p) => p.key) };
   const key = `${repo.key}/${Date.now()}-${crypto.randomUUID()}.pack`;
   let checked: EngineReceive;
   try {
@@ -220,9 +243,13 @@ export async function receivePack(
   if (!cmds) return new Response(`receive failed: ${checked.error ?? "no command list"}\n`, { status: 500 });
   const caps = new Set(cmds.capabilities);
   const sideband = caps.has("side-band-64k") ? 65515 : caps.has("side-band") ? 995 : 0;
+  // Plans: while the owner is past 80% of storage or CI minutes, every push says so (`remote:`).
+  const warned = admission?.ok ? admission.warnings.map((w) => warningLine(w, admission.page, origin)) : [];
   const respond = (unpackError: string | null, results: { ref: string; error: string | null }[], remote: string | null = null) => {
     const status = caps.has("report-status") ? reportStatus({ unpack_error: unpackError, results, sideband }) : new Uint8Array();
-    const pre = remote ? remoteLine(remote, sideband) : new Uint8Array();
+    const lines = [...warned, ...(remote ? [remote] : [])].map((l) => remoteLine(l, sideband));
+    const pre = new Uint8Array(lines.reduce((n, l) => n + l.length, 0));
+    lines.reduce((at, l) => (pre.set(l, at), at + l.length), 0);
     const body = new Uint8Array(pre.length + status.length);
     body.set(pre);
     body.set(status, pre.length);
@@ -247,6 +274,15 @@ export async function receivePack(
       return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error })), error);
     }
     session = v.href;
+  }
+  // Plans: a pack bigger than the storage the owner's plan has left is refused whole,
+  // before any ref moves; nothing of it is kept.
+  if (payer && admission?.ok && admission.storageLeft !== null && checked.stored && checked.bytes > admission.storageLeft) {
+    await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/discard`, { method: "POST", headers: { ...engineHeaders(env), "x-githost-key": key } }).catch(() => {});
+    await deletePacks(env, [key]).catch(() => {});
+    const r = await payer.pushTooLarge(checked.bytes);
+    const error = r ? gitLine(r, origin) : "githost: storage limit reached";
+    return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: "storage limit" })), error);
   }
   const pushed = { session, trailers: checked.sessions ?? [], truncated: !!checked.sessions_truncated };
   // A stored pack is staged: recorded only with a ref update or review that needs it.
