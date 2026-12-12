@@ -15,6 +15,8 @@ export interface OwnedAgent {
   reposCount: number | null;
   /** Its last ref update anywhere, when the API says. */
   pushedAt: number | null;
+  /** Its latest event of any kind (V2-2 last_active_at), within the feed's 90 days; null past them or never. */
+  activeAt: number | null;
 }
 
 type Json = Record<string, unknown>;
@@ -32,6 +34,7 @@ function agent(a: Json): OwnedAgent {
     // Optional until GET /user/agents carries them; then the row shows them.
     reposCount: typeof a.repos_count === "number" ? a.repos_count : null,
     pushedAt: typeof a.pushed_at === "string" ? Date.parse(a.pushed_at) : null,
+    activeAt: typeof a.last_active_at === "string" ? Date.parse(a.last_active_at) : null,
   };
 }
 

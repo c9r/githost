@@ -8,7 +8,7 @@
 //   PATCH  /api/v3/user/agents/:login                    {rate_limit: {core?, graphql?} | null} → {login, rate_limit}
 //   …and the same under /api/v3/orgs/:org/agents for the org's owners (members may list).
 // An agent's tokens are /api/v3/users/:agent/tokens (api/tokens.ts), which its owner manages.
-// Listing adds one Index call per page (repos_count, pushed_at).
+// Listing adds one Index call per page (repos_count, pushed_at, last_active_at).
 // Subrequests per request, besides the router's authentication: at most 5 (creating an org's
 // agent: the org's owner view, its list, the Registry, the agent's Account DO, the list again).
 import { CASCADE_BUDGET } from "../accounts/cascade";
@@ -35,7 +35,7 @@ const MAX_BIO = 160;
 
 type Owner = { login: string; type: "User" | "Organization"; id?: number };
 
-type Stats = { repos: number; pushedAt: number | null };
+type Stats = { repos: number; pushedAt: number | null; activeAt?: number | null };
 
 /** What a created agent shows beyond the list's row (V2): its chain and grant, at creation. */
 type Tree = { chain: ChainLink[]; grant: AgentGrant | null; names: Map<number, string> };
@@ -56,7 +56,7 @@ function agentShape(origin: string, owner: Owner, a: OwnedAgent, st?: Stats, tre
     revoked: a.revoked,
     html_url: `${origin}/${encodeURIComponent(a.login)}`,
     // Lists only: what it reaches and when it last pushed, from the index.
-    ...(st ? { repos_count: st.repos, pushed_at: iso(st.pushedAt) } : {}),
+    ...(st ? { repos_count: st.repos, pushed_at: iso(st.pushedAt), last_active_at: iso(st.activeAt ?? null) } : {}),
   };
 }
 
@@ -157,7 +157,7 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   // one owner lives there): an org's id, or the caller's for a person's.
   const t = page.length ? (owner.id ?? c.subject.id) : null;
   const stats: Record<string, Stats> = t ? await tenantStub(c.env, t).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
-  const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
+  const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null, activeAt: null })), more);
   // `next` continues after the page's last login, so every page costs one bounded call.
   const link = res.headers.get("link");
   if (more && link && page.length)

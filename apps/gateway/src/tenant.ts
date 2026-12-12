@@ -11,6 +11,7 @@ import tenant0004 from "../migrations/tenant/0004-principals.sql";
 import tenant0005 from "../migrations/tenant/0005-facts.sql";
 import tenant0006 from "../migrations/tenant/0006-exact-roles.sql";
 import tenant0007 from "../migrations/tenant/0007-forget-private.sql";
+import tenant0008 from "../migrations/tenant/0008-agent-last-active.sql";
 import { registry, tenantStub } from "./env";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
@@ -59,6 +60,7 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 6, name: "exact-roles", sql: tenant0006 },
   // v0.3.0: the directory forgets private repositories\' search facts.
   { aspect: "tenant", version: 7, name: "forget-private", sql: tenant0007 },
+  { aspect: "tenant", version: 8, name: "agent-last-active", sql: tenant0008 },
 ];
 
 /**
@@ -730,20 +732,26 @@ export class Tenant extends DurableObject<Env> {
     }
   }
 
-  /** Per agent of this tenant (≤ 100): the repositories it reaches, and when it last updated a ref (ms, or null). */
-  agentStats(agents: { login: string; id: number }[]): Record<string, { repos: number; pushedAt: number | null }> {
-    const out: Record<string, { repos: number; pushedAt: number | null }> = {};
+  /**
+   * Per agent of this tenant (≤ 100): the repositories it reaches, when it last updated a ref, and
+   * when it last did anything in the feed (V2-2 last_active; ms, or null past the 90-day window).
+   * Index seeks only: feed_agent_id_at, feed_agent_last (by id), feed_agent (rows from before ids).
+   */
+  agentStats(agents: { login: string; id: number }[]): Record<string, { repos: number; pushedAt: number | null; activeAt: number | null }> {
+    const out: Record<string, { repos: number; pushedAt: number | null; activeAt: number | null }> = {};
     for (const a of agents.slice(0, 100)) {
       const lc = a.login.toLowerCase();
       const r = this.sql
-        .exec<{ repos: number; t: number | null }>(
+        .exec<{ repos: number; t: number | null; active: number | null }>(
           `SELECT (SELECT COUNT(*) FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${RANK_SQL()} > 0) + (SELECT COUNT(*) FROM views WHERE login = ?) AS repos,
                   (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ? AND type = 'ref.updated'
-                                       UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)) AS t`,
-          ...rankArgs(lc), lc, a.id, a.login,
+                                       UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)) AS t,
+                  (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ?
+                                       UNION ALL SELECT at FROM (SELECT at FROM feed WHERE agent = ? AND agent_id IS NULL ORDER BY seq DESC LIMIT 1))) AS active`,
+          ...rankArgs(lc), lc, a.id, a.login, a.id, a.login,
         )
         .one();
-      out[a.login] = { repos: r.repos, pushedAt: r.t ?? null };
+      out[a.login] = { repos: r.repos, pushedAt: r.t ?? null, activeAt: r.active ?? null };
     }
     return out;
   }
