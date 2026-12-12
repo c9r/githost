@@ -51,13 +51,15 @@ export const CEILINGS = {
   "GET /api/agents": 2,
   "GET /api/agents/{n}": 2,
   "GET /api/agents/{n}/activity": 2,
-  "GET /api/events": 2,
+  // The feed (events/index-reads.ts): authenticate + one DB_INDEX batch; `wait=` long-polls by
+  // at most 3 such probes (reads.md decision 3), whatever the wait: 1 + 3.
+  "GET /api/events": 4,
   "GET /api/me": 1,
   "GET /api/me/orgs": 2,
   "GET /api/orgs/{org}/teams/{t}/repos": 3,
   "GET /api/repos": 2,
   "GET /api/repos/{r}": 5,
-  "GET /api/repos/{r}/events": 4,
+  "GET /api/repos/{r}/events": 6, // authorize ≤3 + ≤3 DB_INDEX probes (wait=)
   "GET /api/repos/{r}/log": 4,
   "GET /api/v3/notifications": 2,
   "GET /api/v3/notifications/count": 2,
