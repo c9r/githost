@@ -11,7 +11,7 @@ import { setupRoute } from "./setup/migrate";
 import { isSignInFlow, signInFlow } from "./signin/flow";
 import { v3 } from "./api/v3";
 import { graphqlHttp } from "./api/graphql";
-import { authorize } from "./auth/authorize";
+import { authorize, chargeDeferred } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import { type BindingKind, budgeted, newBudget, runWith, SubrequestBudgetExceeded } from "./budget";
@@ -19,7 +19,7 @@ import { consume } from "./search/consumer";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { asUi, metered, PAGE_VIEW, PAGE_VIEW_HEADER } from "./auth/meter";
+import { asUi, coreMeter, metered, PAGE_VIEW, PAGE_VIEW_HEADER, RateLimited, rateHeaders } from "./auth/meter";
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
@@ -136,6 +136,8 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
     return new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status });
   }
 
+  // Served: a caller with no credential is charged to its IP now (index.ts limited(), H4 2).
+  await chargeDeferred(env);
   const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
   if (rest === "info/refs") {
     const res = await infoRefs(env, ref, service, wantsV2(req), publicOrigin(env, url));
@@ -151,6 +153,31 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
 
 /** `/<name>.git/…` (acceptance/<name>) or `/<owner>/<name>.git/…`; `.git` optional. */
 const GIT_PATH = /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+
+/**
+ * Run a legacy /api/* or git request under a core meter (auth/meter.ts coreMeter): the credential
+ * check it makes anyway charges it (no call of its own), its answer carries GitHub's
+ * X-RateLimit-* headers, and a refusal is GitHub's 403 or 429 with Retry-After, as JSON for the
+ * API or plain text for git (which prints it).
+ */
+function limited(write: boolean, text: boolean, fn: () => Promise<Response>): Promise<Response> {
+  return metered(coreMeter(write), async (m) => {
+    m.deferAnon = text;
+    let res: Response;
+    try {
+      res = await fn();
+    } catch (e) {
+      if (!(e instanceof RateLimited)) throw e;
+      const headers = { ...rateHeaders(m), "content-type": text ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" };
+      return new Response(text ? `${e.message}\n` : JSON.stringify({ error: e.message, documentation_url: e.documentationUrl }), { status: e.status, headers });
+    }
+    const rh = rateHeaders(m);
+    if (!Object.keys(rh).length) return res;
+    const h = new Headers(res.headers);
+    for (const [k, v] of Object.entries(rh)) h.set(k, v);
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  });
+}
 
 async function route(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
@@ -173,7 +200,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     // `pnpm selfhost`'s route (src/setup/migrate.ts), on its own public path: the command calls it
     // over the instance's hostname. It answers only to that run's SETUP_TOKEN (404 without one).
     if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
-    if (path.startsWith("/api/")) return api(req, env, url);
+    // Legacy /api/* is metered as /api/v3 is (H4 1): 1 per request, writes toward the secondary limit.
+    if (path.startsWith("/api/")) return limited(req.method !== "GET" && req.method !== "HEAD", false, () => api(req, env, url));
     // The engine's and runner's door, on the public route only where they are native processes on
     // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
     // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
@@ -182,7 +210,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (isSignInFlow(req.method, path, url.searchParams)) return signInFlow(req, env, url);
     const m = GIT_PATH.exec(path);
     const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
-    if (m && repo) return git(req, env, url, repo, m[3]);
+    // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own limit.
+    if (m && repo) return limited(req.method === "POST" && m[3] === "git-receive-pack", true, () => git(req, env, url, repo, m[3]));
     // Everything else is the web UI (apps/web), reached through a service binding.
     if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
     return new Response("not found\n", { status: 404 });
