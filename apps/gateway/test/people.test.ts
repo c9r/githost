@@ -37,11 +37,11 @@ interface Person {
   type: string;
   role_name: string;
   permissions: Record<string, boolean>;
-  sources: { kind: string; team?: string }[];
+  sources: { kind: string; team?: string; role_name: string }[];
   agent_owner?: string | null;
   ref_patterns: string[] | null;
 }
-const brief = (ps: Person[]) => ps.map((p) => [p.login, p.role_name, p.sources.map((s) => (s.team ? `${s.kind}:${s.team}` : s.kind)).join(",")]);
+const brief = (ps: Person[]) => ps.map((p) => [p.login, p.role_name, p.sources.map((s) => `${s.team ? `${s.kind}:${s.team}` : s.kind}=${s.role_name}`).join(",")]);
 
 /** Invite `who` as a collaborator on `repo` and accept as `accepter` (themselves, or an agent's person). */
 async function collaborator(repo: string, by: Record<string, string>, who: string, permission: string, accepter: Record<string, string>) {
@@ -74,10 +74,10 @@ describe("GET /repos/:o/:r/collaborators", () => {
     const list = (q: string, h = bob.h) => call("GET", `/api/v3/repos/pp-org/app/collaborators${q}`, undefined, h);
     const all = await until(() => list(""), (x) => x.status === 200 && x.json.length === 4 && x.json.some((p) => p.login === "pp-bob" && p.role_name === "maintain"), "every source in the tenant");
     expect(brief(all.json)).toEqual([
-      ["pp-ann", "admin", "org"],
-      ["pp-bob", "maintain", "org,team:core"],
-      ["pp-bot", "read", "direct"],
-      ["pp-cy", "write", "direct"],
+      ["pp-ann", "admin", "org=admin"],
+      ["pp-bob", "maintain", "team:core=maintain,org=read"],
+      ["pp-bot", "read", "direct=read"],
+      ["pp-cy", "write", "direct=write"],
     ]);
     const byLogin = Object.fromEntries(all.json.map((p) => [p.login, p]));
     expect(byLogin["pp-bob"].permissions).toEqual({ admin: false, maintain: true, push: true, triage: true, pull: true });
@@ -85,8 +85,8 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect(byLogin["pp-cy"].ref_patterns).toEqual(["refs/heads/feature/*"]);
     expect(byLogin["pp-ann"].agent_owner).toBeUndefined();
 
-    expect(brief((await list("?affiliation=direct")).json)).toEqual([["pp-bot", "read", "direct"], ["pp-cy", "write", "direct"]]);
-    expect(brief((await list("?affiliation=outside")).json)).toEqual([["pp-bot", "read", "direct"], ["pp-cy", "write", "direct"]]);
+    expect(brief((await list("?affiliation=direct")).json)).toEqual([["pp-bot", "read", "direct=read"], ["pp-cy", "write", "direct=write"]]);
+    expect(brief((await list("?affiliation=outside")).json)).toEqual([["pp-bot", "read", "direct=read"], ["pp-cy", "write", "direct=write"]]);
     expect((await list("?affiliation=members")).status).toBe(422);
 
     // One a page, following the Link: each person once, in order, and no next after the last.
@@ -112,8 +112,8 @@ describe("GET /repos/:o/:r/collaborators", () => {
     await collaborator("pp-eve/site", eve.h, "pp-fay", "triage", fay.h);
     const list = (q: string) => call("GET", `/api/v3/repos/pp-eve/site/collaborators${q}`, undefined, gus.h);
     const all = await until(() => list(""), (x) => x.status === 200 && x.json.length === 2, "the owner in the tenant");
-    expect(brief(all.json)).toEqual([["pp-eve", "admin", "owner"], ["pp-fay", "triage", "direct"]]);
+    expect(brief(all.json)).toEqual([["pp-eve", "admin", "owner=admin"], ["pp-fay", "triage", "direct=triage"]]);
     // A person's repository has no org: outside is every direct grant.
-    expect(brief((await list("?affiliation=outside")).json)).toEqual([["pp-fay", "triage", "direct"]]);
+    expect(brief((await list("?affiliation=outside")).json)).toEqual([["pp-fay", "triage", "direct=triage"]]);
   });
 });
