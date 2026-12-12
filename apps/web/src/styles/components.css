@@ -960,10 +960,11 @@ legend {
   white-space: nowrap;
   color: var(--fg-default);
   font-weight: var(--fw-medium);
-  /* A 24px target (WCAG 2.5.8) without a taller line: the padding grows what takes the click, the
-     margin gives the room back. */
-  padding-block: 0.1875rem;
-  margin-block: -0.1875rem;
+  /* A 24px target (WCAG 2.5.8) without a taller line: the padding grows what takes the click (21px
+     to 25px), the margin gives the room back. No more than that: it would crowd a neighbor's own
+     target (an issue label above a meta line). */
+  padding-block: 0.125rem;
+  margin-block: -0.125rem;
 }
 /* The kind after a name ("agent"): a quiet tag with its chip, lighter than the name it qualifies. */
 .who > .kind-label {
