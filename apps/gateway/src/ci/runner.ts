@@ -54,7 +54,7 @@ export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
 
 /**
  * Send a dispatch: null when the runner took it, else why not (unreachable, refused), or
- * `{refused}` when the owner's plan refuses it (compute minutes used up; src/plans): that
+ * `{refused}` when the owner's plan refuses it (CI minutes used up; src/plans): that
  * is final, not retried. The plan check is one call to the owner's Account DO, only with PLANS set.
  */
 export async function trySend(env: Env, d: Dispatch, origin = ""): Promise<string | null | { refused: string }> {
