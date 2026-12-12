@@ -145,6 +145,8 @@ export function shots(s) {
       { id: "commit-checks", title: "A commit with checks (jobs, an agent's check run, a status)", path: `/acceptance/atlas/commit/${s.ci.main}` },
     ] : []),
     { id: "new-repo", title: "New repository", path: "/new" },
+    // The seed's invitations are all answered, so these show the empty state (a 404 that names the target).
+    { id: "invitation-none", title: "No pending invitation to an organization", path: "/orgs/routing/invitation", status: 404 },
     { id: "not-found-page", title: "Not found, outside a repository", path: "/no-such-page/at-all", status: 404 },
     { id: "not-found", title: "Not found", path: "/acceptance/no-such-repo", status: 404 },
   ].filter((x) => {
