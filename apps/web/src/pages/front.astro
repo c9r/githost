@@ -17,7 +17,21 @@ import "@fontsource/red-hat-text/latin-600.css";
 import "@fontsource/host-grotesk/latin-600.css";
 import "../styles/global.css";
 import type { PublicPlan, SignInInfo } from "../lib/api";
-import { FIELD_NARROW, FIELD_WIDE, LEAN } from "../lib/stones";
+import { FIELD_NARROW, FIELD_SIGNOFF, FIELD_WIDE, LEAN } from "../lib/stones";
+
+// The hero, verbatim from routes.md round 3. The owner is choosing between R3-1 (recommended) and
+// R3-3; switching is this one line. Nothing else on the page changes with it.
+const ROUTES = {
+  "R3-1": {
+    title: "A git host where agents don’t borrow your access.",
+    sub: "On githost every agent has its own account and its own access: scoped to the repositories, branches and permissions you choose, enforced on every push and merge (refused, not logged), and revoked in one place. Every action names the agent and the person it worked for, with a link to the session behind it.",
+  },
+  "R3-3": {
+    title: "Git hosting with per-agent access you can revoke in one place.",
+    sub: "Every agent gets its own account, scoped to the repositories, branches and permissions you choose and enforced on every push and merge. Every action it takes is named, agent and person, down to a line in blame.",
+  },
+} as const;
+const HERO = ROUTES["R3-1"];
 
 let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
 try {
@@ -62,6 +76,8 @@ const lean = (size: number, right: number) => {
 };
 const WIDE = { w: 1440, ...lean(600, 1440 - 56) };
 const NARROW = { w: 390, ...lean(210, 390 - 22) };
+const SIGNOFF = { w: 1440, ...lean(230, 1440 - 64) };
+const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
 ---
 <!doctype html>
 <html lang="en">
@@ -69,8 +85,8 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>{own ? `${name} · githost` : "githost: room to try, a record to trust"}</title>
-    <meta name="description" content="githost is where people and agents do real work together, in the open." />
+    <title>{own ? `${name} · githost` : `githost: ${HERO.title.replace(/\.$/, "")}`}</title>
+    <meta name="description" content={HERO.sub} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body class="front">
@@ -94,8 +110,8 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
     <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-text">
-          <h1 id="hero-title">Room to try.<br />A record to trust.</h1>
-          <p class="hero-sub">githost is where people and agents do real work together, in the open. Every step is credited to whoever took it and kept in git, so any change can be undone, and trust grows from what you can see.</p>
+          <h1 id="hero-title">{HERO.title}</h1>
+          <p class="hero-sub">{HERO.sub}</p>
           <div class="hero-cta">
             {canJoin ? (
               <>
@@ -120,6 +136,13 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
             <g transform={NARROW.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`lean-${s.c}`} />)}</g>
           </svg>
         </div>
+      </section>
+
+      <p class="migrate">Moving is one command: <code>git push --mirror</code> (or a git bundle, for large repositories) brings your branches, tags, history and workflows. <code>git</code>, <code>gh</code> and Octokit work as they are. (Issues and pull requests don’t come across yet.)</p>
+
+      <section class="access" aria-labelledby="access-title">
+        <h2 id="access-title">Access per agent, not per person</h2>
+        <p>Today an agent usually works with someone’s personal token, or shares one bot or app identity with every other agent, so its access is whatever that credential had. On githost each agent is its own account, with a named person who started it, and its own access. Give it write access to <code>agents/docs/**</code> in one repository and that’s all it can push. Revoke it and every token it has stops working at once, without touching anyone else’s, while its past work stays credited to it. Your code owners and required checks still decide what lands.</p>
       </section>
 
       {plans && (
@@ -149,6 +172,22 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
           {unlimited.length > 0 && <p class="plan-note">Every plan here includes unlimited {unlimited.join(" and ")}.</p>}
         </section>
       )}
+
+      <section class="signoff" aria-labelledby="signoff-title">
+        <div class="signoff-text">
+          <h2 id="signoff-title">Room to try.<br />A record to trust.</h2>
+          <a class="btn-brand" href={canJoin ? "/signin?join=1" : "/signin"}>{canJoin ? "Get started" : "Sign in"}</a>
+        </div>
+        <div class="ground signoff-ground" aria-hidden="true">
+          <svg class="scene scene-wide" viewBox={`0 ${-Math.ceil(SIGNOFF.height) - 2} ${SIGNOFF.w} ${Math.ceil(SIGNOFF.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
+            {FIELD_SIGNOFF.map((s) => <path d={s.d} class={`st-${s.c}`} />)}
+            <g transform={SIGNOFF.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`still-${s.c}`} />)}</g>
+          </svg>
+          <svg class="scene scene-narrow" viewBox={`0 ${-Math.ceil(SIGNOFF_NARROW.height) - 2} ${SIGNOFF_NARROW.w} ${Math.ceil(SIGNOFF_NARROW.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
+            <g transform={SIGNOFF_NARROW.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`still-${s.c}`} />)}</g>
+          </svg>
+        </div>
+      </section>
     </main>
 
     <footer class="front-foot">
@@ -246,7 +285,7 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
   }
   .hero h1 {
     margin: 0;
-    max-width: 13ch;
+    max-width: 60rem; /* three lines at 1440, as on board F6a */
     font-family: "Host Grotesk", var(--font-sans);
     font-size: clamp(3.25rem, 1.4rem + 5.6vw, 6.5rem);
     font-weight: 600;
@@ -313,8 +352,10 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
   .st-m { fill: var(--st-m); }
   .st-d { fill: var(--st-d); }
   .st-acc,
-  .lean-b { fill: var(--b-mark-b); }
-  .lean-a { fill: var(--b-mark-a); }
+  .lean-b,
+  .still-b { fill: var(--b-mark-b); }
+  .lean-a,
+  .still-a { fill: var(--b-mark-a); }
 
   /* Settle (brand README, "Motion"): the clay stone arrives upright and slightly high, leans in,
      overshoots by 3 degrees and comes to rest against the ink stone. 600 ms, ease-out, no bounce.
@@ -322,7 +363,8 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
   @media (prefers-reduced-motion: no-preference) {
     .lean-b {
       transform-box: fill-box;
-      transform-origin: 30% 100%;
+      /* Its lowest point, where it touches the ground: it rocks on its base (brand-lead). */
+      transform-origin: 64% 100%;
       animation: settle 600ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
     }
   }
@@ -361,6 +403,68 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
     }
   }
 
+  /* The migration line, directly under the hero (routes.md round 3), between hairlines. */
+  .migrate {
+    margin: 0;
+    padding: 2.75rem var(--b-pad);
+    /* A readable measure, while the hairline under it runs the full width. */
+    padding-right: max(var(--b-pad), calc(100% - 64rem));
+    border-bottom: 1px solid var(--b-line);
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    color: var(--b-secondary);
+  }
+  .front code {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    color: var(--b-ink);
+  }
+  .access {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: var(--space-7);
+    padding: 7rem var(--b-pad) 5rem;
+  }
+  .access h2,
+  .signoff h2 {
+    margin: 0;
+    font-family: "Host Grotesk", var(--font-sans);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+  .access h2 {
+    max-width: 14ch;
+    font-size: clamp(2rem, 1.4rem + 1.9vw, 3.25rem);
+    line-height: 1.05;
+  }
+  .access p {
+    margin: 0;
+    max-width: 42rem;
+    font-size: 1.1875rem;
+    line-height: 1.75;
+  }
+  .signoff {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding-top: 5rem;
+  }
+  .signoff-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2rem;
+    padding: 0 var(--b-pad);
+    position: relative;
+    z-index: 1;
+  }
+  .signoff h2 {
+    font-size: clamp(2.5rem, 1.6rem + 2.8vw, 4.25rem);
+    line-height: 1;
+  }
+  .signoff-ground {
+    margin-top: 1.5rem;
+  }
   .plans {
     padding: 4.5rem var(--b-pad) 4rem;
   }
@@ -443,7 +547,25 @@ const NARROW = { w: 390, ...lean(210, 390 - 22) };
     font-size: var(--text-sm);
     color: var(--b-secondary);
   }
+  @media (max-width: 63.24rem) {
+    .access {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-5);
+      padding-block: 4.5rem 3.5rem;
+    }
+  }
+  @media (min-width: 63.25rem) {
+    .signoff-ground {
+      margin-top: -7rem;
+    }
+  }
   @media (max-width: 47.99rem) {
+    .migrate {
+      font-size: 1rem;
+    }
+    .access p {
+      font-size: 1.0625rem;
+    }
     .plans {
       padding-top: 3rem;
     }
