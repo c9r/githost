@@ -54,7 +54,7 @@ export const repoFullName = (handle: string): string => parseRepo(handle)?.full 
 /**
  * Repositories searched without `repo:`: the first `limit` (by name, after `after`) on which the
  * caller of `req` may `action`, decided by can() (platform's auth/readable.ts). Credential check
- * + one Index DO call. Names without the owner (today's one-segment repositories).
+ * + one Tenant DO call. Names without the owner (today's one-segment repositories).
  */
 export async function readableNames(env: Env, req: Request, limit: number, action: Action, after = ""): Promise<{ anonymous: boolean; names: string[] }> {
   const page = await readableRepos(env, req, { action, after, limit });
