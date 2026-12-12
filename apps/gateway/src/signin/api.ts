@@ -8,7 +8,7 @@
 //   DELETE /api/me/identities/<provider>/<sub>  unlink one (never the last)
 //   GET    /api/admin/signin                    join policy, domains, invites, providers
 //   PUT    /api/admin/signin                    {join: open|domains|invite, domains: [...], verifiedEmail?: bool}
-//   POST   /api/admin/signin/invites            {email}
+//   POST   /api/admin/signin/invites            {email} (a restore adds invitedBy, createdAt, usedBy, usedAt)
 //   DELETE /api/admin/signin/invites/<email>
 
 import type { Authenticated } from "../auth/authorize";
@@ -79,9 +79,13 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
     if (parts[2] === "invites" && parts.length === 3 && m === "POST") {
       const v = await body(req);
       const email = normalizeEmail(str(v.email, "email", 254)) ?? fail(400, "not an email address");
-      const r = await registry(env).signinInvite({ email: email!, invitedBy: by });
+      // A restore (scripts/backup.mjs) also gives who invited, when, and who used it.
+      const time = (x: unknown, what: string) => (x === undefined || x === null ? undefined : Number.isSafeInteger(x) && (x as number) >= 0 ? (x as number) : fail(400, `${what} must be milliseconds since 1970`));
+      const invitedBy = v.invitedBy === undefined ? by : str(v.invitedBy, "invitedBy", 100);
+      const usedBy = v.usedBy === undefined || v.usedBy === null ? null : str(v.usedBy, "usedBy", 100);
+      const r = await registry(env).signinInvite({ email: email!, invitedBy, createdAt: time(v.createdAt, "createdAt"), usedBy, usedAt: usedBy ? (time(v.usedAt, "usedAt") ?? null) : null });
       if (r === "full") fail(422, "the invite list is full: remove used or old invites first");
-      return json({ email, invitedBy: by }, r === "ok" ? 201 : 200);
+      return json({ email, invitedBy }, r === "ok" ? 201 : 200);
     }
     if (parts[2] === "invites" && parts.length === 4 && m === "DELETE") {
       const email = normalizeEmail(parts[3]) ?? fail(404, "no such invite");

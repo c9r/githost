@@ -17,6 +17,7 @@ import type { Env } from "../env";
 import { artifactOp, expireArtifacts, MAX_RETENTION_DAYS, nextExpiry } from "./artifacts";
 import { annotationsForSha, appendAnnotations, listAnnotations, MAX_FOR_SHA, migrateAnnotations, runnerAnnotations, type Annotation } from "./annotations";
 import { CACHE_SCHEMA, cacheOp } from "./cache";
+import type { Refusal } from "./runner";
 import { MAX_JOB_TOKEN_MS, capPerms, mintJobToken } from "../auth/jobtoken";
 import { CONCURRENCY_SCHEMA, acquireForRun, concurrencyOp, jobCancelled, registeredAgain, sweepConcurrency } from "./concurrency";
 import type { NotifySpec } from "../events/emit";
@@ -848,12 +849,11 @@ export class CiStore {
    * never sent. Its run, if it has one, ends failed with a job saying why; a push's dispatch with
    * no run yet gets a commit status saying so instead, so the refusal shows on the commit.
    */
-  dispatchRefused(id: string, message: string, now = Date.now()) {
+  dispatchRefused(id: string, message: string, now = Date.now(), title = "Not started: CI minutes used up", context = "githost/ci-minutes") {
     const d = this.sql.exec<{ body: string; run_id: number | null }>("SELECT body, run_id FROM ci_dispatches WHERE id = ? AND state = 'pending'", id).toArray()[0];
     if (!d) return { refused: false };
-    // Plans: the owner is past its CI minutes. Never silent: the run (or, with no run yet, the
-    // commit) gets a failed check run whose text says what's over and what to do.
-    const title = "Not started: CI minutes used up";
+    // The owner is past its CI minutes, or the runner refused the dispatch for good. Never silent:
+    // the run (or, with no run yet, the commit) gets a failed check run whose text says why and what to do.
     this.tx(() => {
       this.sql.exec("UPDATE ci_dispatches SET state = 'failed', next_at = NULL, error = ? WHERE id = ?", message.slice(0, 500), id);
       const r = d.run_id === null ? null : this.runRow(d.run_id);
@@ -865,7 +865,7 @@ export class CiStore {
       const sha = (JSON.parse(d.body) as Dispatch).sha;
       this.createCheck(
         {
-          name: "githost/ci-minutes",
+          name: context,
           head_sha: sha,
           status: "completed",
           conclusion: "failure",
@@ -1072,7 +1072,7 @@ export class CiStore {
    * call each. Taken → sent; refused → tried again later (backoff); past DISPATCH_HORIZON_MS
    * → failed, and its run with it.
    */
-  async retryDispatches(send: (d: Dispatch) => Promise<string | null | { refused: string }>, now = Date.now()): Promise<number> {
+  async retryDispatches(send: (d: Dispatch) => Promise<string | null | Refusal>, now = Date.now()): Promise<number> {
     const due = this.sql
       .exec<{ id: string; body: string; at: number; tries: number; run_id: number | null; error: string | null }>(
         "SELECT id, body, at, tries, run_id, error FROM ci_dispatches WHERE state = 'pending' AND next_at <= ? ORDER BY next_at LIMIT ?",
@@ -1102,7 +1102,7 @@ export class CiStore {
         continue;
       }
       const error = await send(JSON.parse(d.body) as Dispatch);
-      if (error !== null && typeof error === "object") this.dispatchRefused(d.id, error.refused, Date.now());
+      if (error !== null && typeof error === "object") this.dispatchRefused(d.id, error.refused, Date.now(), error.title, error.context);
       else if (error === null) {
         this.dispatchSent(d.id, Date.now());
         room--;
@@ -1767,7 +1767,13 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
     case "dispatchSent":
       return s.dispatchSent(String(args.id));
     case "dispatchRefused":
-      return s.dispatchRefused(String(args.id), String(args.message ?? "compute minutes used up"));
+      return s.dispatchRefused(
+        String(args.id),
+        String(args.message ?? "compute minutes used up"),
+        Date.now(),
+        typeof args.title === "string" ? args.title : undefined,
+        typeof args.context === "string" ? args.context : undefined,
+      );
     case "dispatchFailed":
       return s.dispatchFailed(String(args.id), String(args.error ?? "the runner did not take it"));
     case "cancel":
