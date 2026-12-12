@@ -155,13 +155,16 @@ export async function ownersAndAdmins(
     const [t, a, w] = await s.batch([
       s.prepare("SELECT a.login_lc AS login, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(o)),
       s.prepare("SELECT login_lc AS login FROM accounts WHERE site_admin = 1 AND login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(p)),
-      // The owners of the agents among `agents` (involvement search: an agent's items reach its owner).
-      s.prepare("SELECT login_lc AS login, owner FROM accounts WHERE type = 'Bot' AND owner IS NOT NULL AND login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(g)),
+      // The owners of the agents among `agents` (involvement search: an agent's items reach its
+      // owner), in the same batch, only when there are any.
+      ...(g.length
+        ? [s.prepare("SELECT login_lc AS login, owner FROM accounts WHERE type = 'Bot' AND owner IS NOT NULL AND login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(g))]
+        : []),
     ]);
     return {
       tenants: new Map((t.results as { login: string; tenant: number }[]).map((r) => [r.login, r.tenant])),
       admins: new Set((a.results as { login: string }[]).map((r) => r.login)),
-      agentOwners: new Map((w.results as { login: string; owner: string }[]).map((r) => [r.login, r.owner])),
+      agentOwners: new Map(((w?.results ?? []) as { login: string; owner: string }[]).map((r) => [r.login, r.owner])),
     };
   } catch (e) {
     if (/no such table/i.test(String((e as Error)?.message ?? e))) return none();
