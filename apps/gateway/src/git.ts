@@ -16,6 +16,7 @@ import { type PushCheck, protectedPush } from "./pulls/push";
 import type { Authorized } from "./auth/authorize";
 import { repoHtmlUrl, type RepoRef } from "./accounts/names";
 import { sessionError, validateSession } from "./provenance/session";
+import { type PushPaths, remoteLines } from "./overlap/store";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -151,6 +152,8 @@ interface EngineReceive {
   sessions?: string[];
   sessions_truncated?: boolean;
   sessions_ignored?: number;
+  /** Per pushed branch (and refs/for into the default branch): the paths it changes (overlap.rs); `paths` null: unknown. */
+  paths?: ({ ref: string } & PushPaths)[];
 }
 
 /** A side-band progress line (band 2): git prints it as `remote: <text>`. */
@@ -201,10 +204,12 @@ export async function receivePack(
   const whole = cap?.body ?? raw;
 
   const stub = repoStub(env, repo.full);
-  // The live packs only (one indexed read): not every ref through state(). With plans, the
-  // owner's Account DO admits the push (storage) and records its engine time, in parallel (1 call).
+  // The live packs and the default branch's tip (one indexed read): not every ref through
+  // state(). With plans, the owner's Account DO admits the push (storage) and records its
+  // engine time, in parallel (1 call).
   const payer = plansOn(env) ? accountStub(env, repo.owner) : null;
-  const [live, admission] = await Promise.all([stub.packList(), payer ? payer.admitPush(repo.key) : null]);
+  const [start, admission] = await Promise.all([stub.pushStart(), payer ? payer.admitPush(repo.key) : null]);
+  const live = start.packs;
   if (admission && !admission.ok) {
     await whole.cancel().catch(() => {});
     return pushRefused(admission.refusal, origin);
@@ -220,6 +225,8 @@ export async function receivePack(
         "x-githost-key": key,
         "x-githost-parse": "1",
         "x-githost-packs": state.packs.join(","),
+        // What new branches' changed paths are compared against (overlap.rs).
+        ...(start.head && start.head.oid !== ZERO_ID ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` } : {}),
       },
       body: whole,
     });
@@ -299,6 +306,7 @@ export async function receivePack(
 
 
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
+  const pathsOf = new Map((checked.paths ?? []).map(({ ref, ...p }) => [ref, p]));
   const results = new Map<string, string | null>();
   const updates: Update[] = [];
   const seen = new Set<string>();
@@ -324,7 +332,16 @@ export async function receivePack(
     else if (reviewTarget(c.ref)) reviews.push(c);
     else {
       const wf = tipInfo.get(c.new)?.workflows;
-      updates.push({ ref: c.ref, old: c.old, new: c.new, peeled: tipInfo.get(c.new)?.peeled ?? null, ...(bypass ? { reason: "bypass" as const } : {}), ...(wf === undefined ? {} : { workflows: wf }) });
+      const paths = pathsOf.get(c.ref);
+      updates.push({
+        ref: c.ref,
+        old: c.old,
+        new: c.new,
+        peeled: tipInfo.get(c.new)?.peeled ?? null,
+        ...(bypass ? { reason: "bypass" as const } : {}),
+        ...(wf === undefined ? {} : { workflows: wf }),
+        ...(paths ? { paths } : {}),
+      });
     }
   }
   if (reviews.length > MAX_REVIEW_REFS) {
@@ -338,10 +355,18 @@ export async function receivePack(
     return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? "atomic push failed" })));
   }
   const actor = { repo: repo.handle, ...auth.actor, session };
-  for (const r of await stub.update(actor, updates, atomic, pack, pushed)) {
+  const applied = await stub.push(actor, updates, atomic, pack, pushed);
+  for (const r of applied.results) {
     results.set(r.ref, r.error);
     if (!r.error) kept = true;
   }
+  // Overlap (V3): other branches changing the same files, from the Repo DO's index, at no extra
+  // call. Informational: up to 3 lines and a link per pushed ref (overlap/store.ts remoteLines).
+  const origin_ = publicOrigin(env, new URL(req.url));
+  const overlapLink = (ref: string) => `${origin_}/api/v3/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/overlaps?ref=${encodeURIComponent(ref)}`;
+  const overlapNotes: string[] = [];
+  const pushedAt = Date.now();
+  for (const o of applied.overlaps) overlapNotes.push(...remoteLines(o, overlapLink(o.ref), pushedAt));
   if (pack && !kept && reviews.length && !(atomic && updates.some((u) => results.get(u.ref)))) {
     // Reviews read the pushed objects; record the pack before opening them.
     await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits, actor, session);
@@ -371,12 +396,14 @@ export async function receivePack(
               description: opts.get("description") ?? null,
               reason: "push" as const,
               association: assoc,
+              ...(pathsOf.has(c.ref) ? { paths: pathsOf.get(c.ref) } : {}),
             };
           }),
         );
         for (const c of reviews) results.set(c.ref, null);
         const base = repoHtmlUrl(publicOrigin(env, new URL(req.url)), repo);
         opened.forEach((o, i) => proposed.push(`${o.created ? "Opened" : "Updated"} pull request #${o.id} (${reviews[i].ref}): ${base}/pull/${o.id}`));
+        for (const o of opened) if (o.overlap) overlapNotes.push(...remoteLines(o.overlap, overlapLink(o.overlap.ref), pushedAt));
       } catch (e) {
         for (const c of reviews) results.set(c.ref, `pull request failed: ${(e as Error).message}`);
       }
@@ -385,7 +412,7 @@ export async function receivePack(
   await settle();
   // Invalid trailers are the client's history: ignored, and counted here (sessions_ignored).
   const ignored = checked.sessions_ignored ?? 0;
-  const notes = [...proposed, ...(ignored ? [`provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)`] : [])];
+  const notes = [...proposed, ...overlapNotes, ...(ignored ? [`provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)`] : [])];
   const note = notes.length ? notes.join("\n") : null;
   return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })), note);
 }

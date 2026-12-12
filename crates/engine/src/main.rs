@@ -32,6 +32,7 @@ mod owners;
 mod markdown;
 mod rawdiff;
 mod session;
+mod overlap;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -164,7 +165,14 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             tips: list("x-githost-tips"),
             protect: Vec::new(),
             skip_parsed: 0,
+            paths: Vec::new(),
         };
+        // x-githost-head: "<default branch ref> <tip>" (the Repo DO's, read with the live packs):
+        // what new branches' paths are compared against (overlap.rs).
+        let head = header(&req, "x-githost-head").and_then(|v| {
+            let (name, tip) = v.split_once(' ')?;
+            Some((name.to_owned(), ObjectId::from_hex(tip.as_bytes()).ok()?))
+        });
 
         // x-githost-parse: the body opens with the command list; parse it here (its new values
         // are the tips) and return it, so the gateway passes the request body through untouched.
@@ -188,6 +196,8 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                         .take(protect::MAX_REFS)
                         .map(|c| (c.name.clone(), c.old.clone(), c.new.clone()))
                         .collect();
+                    let all: Vec<_> = c.commands.iter().map(|c| (c.name.clone(), c.old.clone(), c.new.clone())).collect();
+                    r.paths = overlap::wants(&all, head.as_ref().map(|(n, t)| (n.as_str(), *t)));
                     commands = Some(c);
                 }
                 Err(e) => {
@@ -521,6 +531,8 @@ struct ReceiveReq {
     tips: Vec<String>,
     /// Updates (ref, old, new): checked for force pushes and merges (branch protection).
     protect: Vec<(String, String, String)>,
+    /// Refs whose changed paths are wanted (overlap.rs), with what each is compared against.
+    paths: Vec<overlap::Want>,
 }
 
 #[derive(Serialize, Default)]
@@ -551,6 +563,10 @@ struct ReceiveRes {
     /// Per update: force push? merge commits? (protect.rs; the gateway applies the rules)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     protected: Vec<protect::Check>,
+    /// Per pushed branch (and `refs/for` into the default branch): the paths it changes, capped
+    /// and budgeted (overlap.rs), for the Repo DO's overlap index and watches.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    paths: Vec<overlap::TipPaths>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -862,6 +878,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     let mut commits = Vec::new();
     let (mut sessions, mut sessions_truncated, mut sessions_ignored) = (Vec::new(), false, 0);
     let mut protected = Vec::new();
+    let mut paths = Vec::new();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
         let live = odb(cfg, repo)?;
@@ -938,6 +955,13 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
                 None => break, // out of budget: the gateway refuses unchecked protected updates
             }
         }
+        // Branch tips only: a tag or blob pushed to refs/heads is refused by the gateway anyway.
+        let tp = std::time::Instant::now();
+        let wanted: Vec<_> = r.paths.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
+        if !wanted.is_empty() {
+            paths = overlap::changed(db, wanted);
+            eprintln!("receive {repo}: paths of {} tips in {:?}", paths.len(), tp.elapsed());
+        }
         Ok(tips)
     })();
     eprintln!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);
@@ -984,6 +1008,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             res.tips = tips;
             res.duplicates = duplicates;
             res.protected = std::mem::take(&mut protected);
+            res.paths = std::mem::take(&mut paths);
             Ok(res)
         }
         (Ok(tips), new_pack) => {
@@ -993,6 +1018,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             res.tips = tips;
             res.duplicates = duplicates;
             res.protected = protected;
+            res.paths = paths;
             Ok(res)
         }
         (Err(e), new_pack) => {
@@ -1474,7 +1500,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new() }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new() }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
