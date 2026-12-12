@@ -1,6 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
 import type { NotifySpec, RepoRef } from "./emit";
+import { pruneByTime, retain, retainBy } from "../retention";
+import inbox0002 from "../../migrations/inbox/0002-threads-age.sql";
+import retention0001 from "../../migrations/retention/0001-due.sql";
+import { warnIfLarge } from "../storagewatch";
 
 /**
  * One per account (`idFromName(login.toLowerCase())`): its notification threads, GitHub's way
@@ -48,37 +53,60 @@ const COLS = "id, repo, subject, reason, unread, updated_at, last_read_at, actor
 
 const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention", "delegated"];
 
+/**
+ * The inbox schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * INBOX_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function inboxBaseline(sql: SqlStorage): void {
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS threads (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      key TEXT NOT NULL UNIQUE,
+      repo_name TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      unread INTEGER NOT NULL DEFAULT 1,
+      done INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      last_read_at INTEGER,
+      last_event TEXT
+    );
+    CREATE INDEX IF NOT EXISTS threads_updated ON threads(done, updated_at);
+    CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  `);
+  // When anything in the inbox last changed (Last-Modified for the notifications API).
+  sql.exec("CREATE TABLE IF NOT EXISTS changed (k INTEGER PRIMARY KEY CHECK (k = 1), at INTEGER NOT NULL)");
+  // Added after the first inboxes were made: the last event's actor.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'").toArray().length) sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const INBOX_MIGRATIONS: readonly Migration[] = [
+  baseline("inbox", (s) => inboxBaseline(s.sql)),
+  { aspect: "inbox", version: 2, name: "threads-age", sql: inbox0002 },
+  { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+];
+
+/** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/RETENTION.md). */
+export const THREAD_KEEP_MS = 152 * 86_400_000;
+
+/** One page of threads past the window, oldest first by updated_at (src/retention.ts). */
+export function pruneThreads(sql: SqlStorage, now: number): number | null {
+  return pruneByTime(sql, { table: "threads", time: "updated_at", cutoff: now - THREAD_KEEP_MS, keepMs: THREAD_KEEP_MS, page: 2_000, now });
+}
+
 export class Inbox extends DurableObject<Env> {
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS threads (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        key TEXT NOT NULL UNIQUE,
-        repo_name TEXT NOT NULL,
-        repo TEXT NOT NULL,
-        subject TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        unread INTEGER NOT NULL DEFAULT 1,
-        done INTEGER NOT NULL DEFAULT 0,
-        updated_at INTEGER NOT NULL,
-        last_read_at INTEGER,
-        last_event TEXT
-      );
-      CREATE INDEX IF NOT EXISTS threads_updated ON threads(done, updated_at);
-      CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
-    `);
-    // When anything in the inbox last changed (Last-Modified for the notifications API).
-    this.sql.exec("CREATE TABLE IF NOT EXISTS changed (k INTEGER PRIMARY KEY CHECK (k = 1), at INTEGER NOT NULL)");
-    // Added after the first inboxes were made: the last event's actor.
-    if (!this.sql.exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'").toArray().length) this.sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
+    applyAspectMigrations(ctx.storage, INBOX_MIGRATIONS);
   }
 
   /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */
-  deliver(d: Delivery): boolean {
+  async deliver(d: Delivery): Promise<boolean> {
     if (this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray().length) return false;
     const key = `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`;
     this.ctx.storage.transactionSync(() => {
@@ -100,7 +128,14 @@ export class Inbox extends DurableObject<Env> {
       // Bounded memory of events seen: a redelivery older than this is long settled.
       this.sql.exec("DELETE FROM seen WHERE at < ?", Date.now() - 7 * 24 * 3600 * 1000);
     });
+    await retainBy(this.ctx.storage, "threads", d.at + THREAD_KEEP_MS);
     return true;
+  }
+
+  /** Threads past 5 months, a page at a time (src/retention.ts). */
+  async alarm(): Promise<void> {
+    await retain(this.ctx.storage, "threads", Date.now(), (t) => pruneThreads(this.sql, t));
+    await warnIfLarge(this.ctx.storage, `Inbox DO ${this.ctx.id.toString()}`);
   }
 
   /** Record a change now (monotonic: never earlier than the last). */

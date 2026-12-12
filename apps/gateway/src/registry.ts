@@ -1,5 +1,39 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
+import { migrateD1 } from "./d1migrate";
+import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "./mirror";
+import { warnIfLarge } from "./storagewatch";
+import registry0002 from "../migrations/registry/0002-repo-facts.sql";
+import { PUSHED_AT_STEP_MS } from "./events/emit";
+
+/** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
+export const REGISTRY_MIRROR: readonly MirrorTable[] = [
+  { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at"] },
+  { name: "repos", key: ["id"], cols: ["id", "full_name_lc", "owner", "name", "handle", "created_at"] },
+  { name: "grants", key: ["repo", "agent"], cols: ["repo", "agent", "role"] },
+  // Repository search's facts (migrations/registry/0002-repo-facts.sql). Appended: the mirror's
+  // prune cursor names a table by its place in this list.
+  { name: "repo_facts", key: ["id"], cols: ["id", "name", "description", "default_branch", "pushed_at"] },
+];
+
+/** What a Repo DO's state message tells the Registry for repository search (RepoFacts in events/emit.ts), with its repository id and `v`. */
+export interface RepoFactsChange {
+  id: number;
+  v: number;
+  description: string | null;
+  default_branch: string | null;
+  pushed_at: number | null;
+}
+
+/** A write's answer: its value, and DB_ACCOUNTS's bookmark once the write reached it (src/d1.ts). */
+export interface Written<T> {
+  value: T;
+  bookmark: string | null;
+}
+import type * as SignIn from "./signin/signin";
+import * as SignInOps from "./signin/signin-ops";
+import * as SignInSql from "./signin/signin-sql";
 
 export type Role = "reader" | "writer";
 
@@ -21,65 +55,129 @@ export interface Principal {
 export type WriterSpec = string | { name: string; refs?: string[] | null };
 
 /**
- * Singleton (idFromName("registry")): name lookups (accounts and repositories, with numeric
- * ids) and, until the Index DO takes it, the cross-repository index.
+ * The registry schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * REGISTRY_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function registryBaseline(sql: SqlStorage): void {
+  // Name lookups (MODEL.md §1): used on create and in directory listings, never on the git
+  // or per-repository API path. Credentials live in Account DOs, access in Repo DOs.
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      login_lc TEXT NOT NULL UNIQUE,
+      login TEXT NOT NULL,
+      type TEXT NOT NULL,
+      owner TEXT,
+      site_admin INTEGER NOT NULL DEFAULT 0,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS repos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      full_name_lc TEXT NOT NULL UNIQUE,
+      owner TEXT NOT NULL,
+      name TEXT NOT NULL,
+      handle TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL
+    );
+    -- The index's copy of direct grants, by repository handle, for filtering cross-repo views
+    -- (the Index DO replaces it). Roles in the old names: reader, writer, admin.
+    CREATE TABLE IF NOT EXISTS grants (
+      repo TEXT NOT NULL,
+      agent TEXT NOT NULL,
+      role TEXT NOT NULL,
+      PRIMARY KEY (repo, agent)
+    );
+    INSERT OR IGNORE INTO accounts (login_lc, login, type, created_at) VALUES ('acceptance', 'acceptance', 'Organization', 0);
+    CREATE VIEW IF NOT EXISTS agents AS
+      SELECT login AS name, CASE type WHEN 'Bot' THEN 'agent' ELSE 'human' END AS kind, site_admin AS admin, revoked, created_at
+      FROM accounts WHERE type != 'Organization';
+  `);
+  sql.exec("CREATE INDEX IF NOT EXISTS grants_agent ON grants(agent, repo)");
+  sql.exec("CREATE TABLE IF NOT EXISTS grant_seq (repo TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (repo, agent))");
+  // The cross-repository index (feed, repo summaries, reviews) moved to the Index DO
+  // (src/events/index-do.ts), fed by the `index` queue; drop what is left of it here.
+  sql.exec("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS repo_index; DROP TABLE IF EXISTS review_index;");
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const REGISTRY_MIGRATIONS: readonly Migration[] = [
+  baseline("registry", (s) => registryBaseline(s.sql)),
+  // The outbox of the mirror to DB_ACCOUNTS, and every row from before it (src/mirror.ts).
+  ...mirrorMigrations(REGISTRY_MIRROR),
+  { aspect: "registry", version: 2, name: "repo-facts", sql: registry0002 },
+  // Sign-in (src/signin/): identities, settings, invites.
+  ...SignInSql.migrations,
+];
+
+/**
+ * Singleton (idFromName("registry")): the writer of names (accounts and repositories, with
+ * numeric ids) and the direct grants listings filter by. Its SQLite is the source of truth, and
+ * it mirrors every change to DB_ACCOUNTS (src/mirror.ts), where every read comes from
+ * (src/registry-client.ts). It's on write paths only: no request reads through it.
  */
 export class Registry extends DurableObject<Env> {
   private sql: SqlStorage;
+  private mirror: Mirror;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    // Name lookups (MODEL.md §1): used on create and in directory listings, never on the git
-    // or per-repository API path. Credentials live in Account DOs, access in Repo DOs.
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS accounts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        login_lc TEXT NOT NULL UNIQUE,
-        login TEXT NOT NULL,
-        type TEXT NOT NULL,
-        owner TEXT,
-        site_admin INTEGER NOT NULL DEFAULT 0,
-        revoked INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS repos (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        full_name_lc TEXT NOT NULL UNIQUE,
-        owner TEXT NOT NULL,
-        name TEXT NOT NULL,
-        handle TEXT NOT NULL UNIQUE,
-        created_at INTEGER NOT NULL
-      );
-      -- The index's copy of direct grants, by repository handle, for filtering cross-repo views
-      -- (the Index DO replaces it). Roles in the old names: reader, writer, admin.
-      CREATE TABLE IF NOT EXISTS grants (
-        repo TEXT NOT NULL,
-        agent TEXT NOT NULL,
-        role TEXT NOT NULL,
-        PRIMARY KEY (repo, agent)
-      );
-      INSERT OR IGNORE INTO accounts (login_lc, login, type, created_at) VALUES ('acceptance', 'acceptance', 'Organization', 0);
-      CREATE VIEW IF NOT EXISTS agents AS
-        SELECT login AS name, CASE type WHEN 'Bot' THEN 'agent' ELSE 'human' END AS kind, site_admin AS admin, revoked, created_at
-        FROM accounts WHERE type != 'Organization';
-    `);
-    this.sql.exec("CREATE INDEX IF NOT EXISTS grants_agent ON grants(agent, repo)");
-    this.sql.exec("CREATE TABLE IF NOT EXISTS grant_seq (repo TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (repo, agent))");
-    // The cross-repository index (feed, repo summaries, reviews) moved to the Index DO
-    // (src/events/index-do.ts), fed by the `index` queue; drop what is left of it here.
-    this.sql.exec("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS repo_index; DROP TABLE IF EXISTS review_index;");
+    applyAspectMigrations(ctx.storage, REGISTRY_MIGRATIONS);
+    // DB_ACCOUNTS, the read copy this DO writes (src/d1migrate.ts): current before any call.
+    void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_ACCOUNTS, "accounts").catch((e) => console.error("DB_ACCOUNTS migration", e)));
+    this.mirror = new Mirror(ctx, () => this.env.DB_ACCOUNTS, REGISTRY_MIRROR, () => migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts"));
   }
 
-  /** Repositories `p` reads, as SQL over `repo` (admins: all). */
-  private scope(p: Principal, col = "repo"): { sql: string; args: string[] } {
-    return p.admin ? { sql: "1", args: [] } : { sql: `${col} IN (SELECT repo FROM grants WHERE agent = ?)`, args: [p.name] };
+  async alarm(): Promise<void> {
+    await this.mirror.alarm();
+    // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts): the split trigger.
+    await warnIfLarge(this.ctx.storage, "the Registry DO");
   }
 
-  // ---- name lookups ----
+  /**
+   * Every row (or one account's, by login) back to DB_ACCOUNTS, by the alarm: D1 rebuilds from
+   * here. `prune`: also delete what D1 has and this DO doesn't (after a recovery to an earlier
+   * moment); returns at once, and mirrorStatus() says when it's done.
+   */
+  async remirror(arg?: string | { login?: string; prune?: boolean }): Promise<{ queued: number }> {
+    const o = typeof arg === "string" ? { login: arg } : (arg ?? {});
+    if (o.prune) return this.mirror.prune();
+    if (o.login === undefined) return { queued: await this.mirror.remirror() };
+    const lc = o.login.toLowerCase();
+    return {
+      queued:
+        (await this.mirror.remirror({ table: "accounts", where: "login_lc = ?", args: [lc] })) +
+        (await this.mirror.remirror({ table: "grants", where: "lower(agent) = ?", args: [lc] })),
+    };
+  }
+
+  /** The mirror's progress: keys waiting for D1, and whether a prune is under way or when it finished. */
+  mirrorStatus(): MirrorStatus {
+    return this.mirror.status();
+  }
+
+  /** The value, once this call's changes are in DB_ACCOUNTS (or queued for the alarm). */
+  private async written<T>(value: T): Promise<Written<T>> {
+    return { value, bookmark: await this.mirror.flush() };
+  }
+
+  /**
+   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync for a site administrator
+   * after a deploy by hand, POST /internal/mirror/sync on loopback for serve). Reads never wake this DO,
+   * so until something does, DB_ACCOUNTS lacks the tables and rows it holds. Applies the D1 migrations and
+   * drains one flush's worth of the outbox (bounded); the caller repeats until `pending` is 0.
+   */
+  async sync(): Promise<MirrorStatus> {
+    await migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts");
+    await this.mirror.flush();
+    return this.mirror.status();
+  }
+
+  // ---- writes: each returns once its changes are mirrored, with DB_ACCOUNTS's bookmark ----
 
   /** Claim a login (case-insensitive); its numeric id, or null if taken. */
-  createAccount(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean }): number | null {
+  private createAccount(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean }): number | null {
     if (this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ?", a.login.toLowerCase()).toArray().length) return null;
     return this.sql
       .exec<{ id: number }>(
@@ -89,16 +187,30 @@ export class Registry extends DurableObject<Env> {
       .one().id;
   }
 
-  /** createAccount, with the owner's id (provenance's on_behalf_of) read in the same call. */
-  createAccountWithOwner(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean }): { id: number; ownerId: number | null } | null {
+  /** Claim a login, with the owner's id (provenance's on_behalf_of) read in the same call; null if taken. */
+  async createAccountWithOwner(a: {
+    login: string;
+    type: "User" | "Bot" | "Organization";
+    owner?: string | null;
+    siteAdmin?: boolean;
+  }): Promise<Written<{ id: number; ownerId: number | null } | null>> {
     const id = this.createAccount(a);
-    if (id === null) return null;
+    if (id === null) return { value: null, bookmark: null };
     const ownerId = a.owner ? (this.accounts([a.owner])[0]?.id ?? null) : null;
-    return { id, ownerId };
+    return this.written({ id, ownerId });
   }
 
-  /** Accounts by login (any case), as created; unknown logins are left out. At most 1000. */
-  accounts(logins: string[]): AccountRef[] {
+  /**
+   * Accounts by login (any case), as created, from the source of truth: for write paths that
+   * check an account an earlier request made (PUT collaborator, org owners and members, an
+   * agent's owner), which a D1 replica may not have yet. Never for reads: every read uses
+   * DB_ACCOUNTS (src/registry-client.ts). At most 1000.
+   */
+  accountsForWrite(logins: string[]): AccountRef[] {
+    return this.accounts(logins);
+  }
+
+  private accounts(logins: string[]): AccountRef[] {
     return this.sql
       .exec<AccountRef>(
         "SELECT id, login, type, owner FROM accounts WHERE login_lc IN (SELECT lower(value) FROM json_each(?))",
@@ -109,18 +221,19 @@ export class Registry extends DurableObject<Env> {
 
   /**
    * Claim `owner/name` for a new repository and record its direct grants in the index's copy.
-   * Returns its id and the owner's account, or why not.
+   * Returns its id and the owner's account, or why not. The owner and grantees are read here, from
+   * the source of truth: an account made a moment ago is there.
    */
-  createRepo(
+  async createRepo(
     owner: string,
     name: string,
     handle: string,
     grants: { login: string; role: string }[],
-  ): { id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" } {
+  ): Promise<Written<{ id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" }>> {
     const [o] = this.accounts([owner]);
-    if (!o) return { error: "no owner" };
+    if (!o) return { value: { error: "no owner" }, bookmark: null };
     const full = `${o.login}/${name}`.toLowerCase();
-    if (this.sql.exec("SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?", full, handle).toArray().length) return { error: "exists" };
+    if (this.sql.exec("SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?", full, handle).toArray().length) return { value: { error: "exists" }, bookmark: null };
     const id = this.ctx.storage.transactionSync(() => {
       const id = this.sql
         .exec<{ id: number }>(
@@ -131,17 +244,29 @@ export class Registry extends DurableObject<Env> {
       for (const g of grants) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", handle, g.login, g.role);
       // Owners see their own repositories in listings (org owners: through the Index DO, later).
       if (o.type !== "Organization") this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, 'admin')", handle, o.login);
+      this.sql.exec("INSERT OR REPLACE INTO repo_facts (id, name) VALUES (?, ?)", id, name);
       return id;
     });
-    return { id, owner: o, grantees: this.accounts(grants.map((g) => g.login)) };
+    return this.written({ id, owner: o, grantees: this.accounts(grants.map((g) => g.login)) });
   }
 
   /**
-   * The index consumer's grant changes (from `repository` and `member` events), in one call off
-   * the request path. `seq` is the Repo DO's event seq: a late change never undoes a newer one.
+   * The index consumer's grant changes (from `repository` and `member` events) and repository
+   * search's facts (from state messages), in one call per batch off the request path. `seq` is the
+   * Repo DO's event seq and `v` its state message's: a late change never undoes a newer one.
    */
-  indexGrants(changes: { repo: string; login: string; role: string | null; seq: number }[]): void {
+  async indexGrants(changes: { repo: string; login: string; role: string | null; seq: number }[], facts: RepoFactsChange[] = []): Promise<Written<void>> {
     this.ctx.storage.transactionSync(() => {
+      // Repository search's facts, by repository id: a deleted repository's late message matches
+      // no row (a recreated one has a new id). Rows are written only when something changes.
+      for (const f of facts) {
+        this.sql.exec(
+          "UPDATE repo_facts SET description = ?, default_branch = ?, state_v = ? WHERE id = ? AND state_v < ? AND (description IS NOT ? OR default_branch IS NOT ?)",
+          f.description, f.default_branch, f.v, f.id, f.v, f.description, f.default_branch,
+        );
+        if (f.pushed_at !== null)
+          this.sql.exec("UPDATE repo_facts SET pushed_at = ? WHERE id = ? AND (pushed_at IS NULL OR pushed_at <= ?)", f.pushed_at, f.id, f.pushed_at - PUSHED_AT_STEP_MS);
+      }
       for (const c of changes) {
         const last = this.sql.exec<{ seq: number }>("SELECT seq FROM grant_seq WHERE repo = ? AND agent = ?", c.repo, c.login).toArray()[0]?.seq ?? -1;
         if (c.seq <= last) continue;
@@ -150,6 +275,7 @@ export class Registry extends DurableObject<Env> {
         else this.sql.exec("DELETE FROM grants WHERE repo = ? AND agent = ?", c.repo, c.login);
       }
     });
+    return this.written(undefined);
   }
 
   /**
@@ -157,48 +283,109 @@ export class Registry extends DurableObject<Env> {
    * recreated repository's Repo DO counts from 1 again). Returns the
    * handle it went by, or null if there was none. Bounded: three indexed statements.
    */
-  deleteRepo(fullLc: string): string | null {
-    return this.ctx.storage.transactionSync(() => {
-      const r = this.sql.exec<{ handle: string }>("DELETE FROM repos WHERE full_name_lc = ? RETURNING handle", fullLc).toArray()[0];
+  async deleteRepo(fullLc: string): Promise<Written<string | null>> {
+    const handle = this.ctx.storage.transactionSync(() => {
+      const r = this.sql.exec<{ id: number; handle: string }>("DELETE FROM repos WHERE full_name_lc = ? RETURNING id, handle", fullLc).toArray()[0];
       if (!r) return null;
+      this.sql.exec("DELETE FROM repo_facts WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM grants WHERE repo = ?", r.handle);
       this.sql.exec("DELETE FROM grant_seq WHERE repo = ?", r.handle);
       return r.handle;
     });
+    return handle === null ? { value: null, bookmark: null } : this.written(handle);
   }
 
-  /** Mark an account's credentials revoked (or live again) for listings. */
-  setRevoked(login: string, revoked: boolean): boolean {
-    return this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
+  // ---- the signin aspect (src/signin/): one call per sign-in callback or settings page ----
+
+  /**
+   * A callback's identity: the login it's linked to (with `claim`, that person claims the
+   * instance in this call if nobody has), or whether this new person may join.
+   */
+  async signinResolve(ext: SignIn.External, o: { claim: boolean }): Promise<Written<SignInResolved>> {
+    const r = this.ctx.storage.transactionSync((): SignInResolved => {
+      const login = SignInOps.lookup(this.sql, ext);
+      const claimable = o.claim && !SignInOps.settings(this.sql).claimed;
+      if (login) {
+        const claimed = claimable && SignInOps.claim(this.sql, login);
+        if (claimed) this.sql.exec("UPDATE accounts SET site_admin = 1 WHERE login_lc = ?", login.toLowerCase());
+        return { login, claimed };
+      }
+      return { login: null, admit: SignInOps.admit(this.sql, ext, claimable), claimable };
+    });
+    // Only a claim changes a mirrored row (accounts.site_admin).
+    return r.login !== null && r.claimed ? this.written(r) : { value: r, bookmark: null };
   }
 
   /**
-   * Principals sharing a readable repository with `p` (all, for admins), with those repos, by
-   * name, one page at a time. Administrators act everywhere, so everyone sees them.
+   * A new person, in one transaction: the policy again (it may have changed since the callback),
+   * the claim (for the first administrator), the account's name and its first identity.
    */
-  principals(p: Principal, after = "", limit = 500, only: string | null = null): PrincipalItem[] {
-    const sc = this.scope(p, "g.repo");
-    const visible = p.admin
-      ? "1"
-      : "(a.admin = 1 OR a.name = ? OR EXISTS (SELECT 1 FROM grants g WHERE g.agent = a.name AND g.repo IN (SELECT repo FROM grants WHERE agent = ?)))";
-    const rows = this.sql
-      .exec<{ name: string; kind: string; created_at: number; admin: number; revoked: number; repos: string }>(
-        `SELECT a.name, a.kind, a.created_at, a.admin, a.revoked,
-           (SELECT json_group_array(json_object('name', g.repo, 'role', g.role)) FROM (SELECT * FROM grants g WHERE g.agent = a.name AND ${sc.sql} ORDER BY g.repo) g) AS repos
-         FROM agents a WHERE a.name > ? ${only === null ? "" : "AND a.name = ?"} AND ${visible} ORDER BY a.name LIMIT ?`,
-        ...sc.args, after, ...(only === null ? [] : [only]), ...(p.admin ? [] : [p.name, p.name]), limit,
-      )
-      .toArray();
-    return rows.map((a) => ({
-      name: a.name,
-      kind: a.kind,
-      admin: !!a.admin,
-      revoked: !!a.revoked,
-      createdAt: a.created_at,
-      repos: JSON.parse(a.repos) as { name: string; role: Role }[],
-    }));
+  async signinJoin(
+    login: string,
+    ext: SignIn.External,
+    o: { claim: boolean },
+  ): Promise<Written<{ id: number; admin: boolean } | { error: "taken" | "linked" | "claimed" | SignIn.Refusal }>> {
+    const r = this.ctx.storage.transactionSync(() => {
+      if (o.claim && SignInOps.settings(this.sql).claimed) return { error: "claimed" as const };
+      const a = SignInOps.admit(this.sql, ext, o.claim);
+      if (!a.ok) return { error: a.reason };
+      if (SignInSql.selectIdentity(this.sql, ext)) return { error: "linked" as const };
+      const id = this.createAccount({ login, type: "User", siteAdmin: o.claim });
+      if (id === null) return { error: "taken" as const };
+      SignInOps.link(this.sql, login, ext, a.email);
+      if (o.claim) SignInOps.claim(this.sql, login);
+      return { id, admin: o.claim };
+    });
+    return "error" in r ? { value: r, bookmark: null } : this.written(r);
+  }
+
+  signinLink(login: string, ext: SignIn.External): "ok" | "already" | "other" | "full" {
+    return this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email));
+  }
+
+  signinUnlink(login: string, ref: SignInOps.UnlinkRef, enabled: SignIn.IssuerRef[]): "ok" | "last" | "missing" {
+    return this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref, enabled));
+  }
+
+  signinIdentities(login: string): SignIn.IdentityVal[] {
+    return SignInSql.selectIdentitiesOf(this.sql, login);
+  }
+
+  signinSettings(): SignIn.Settings {
+    return SignInOps.settings(this.sql);
+  }
+
+  /** The settings and the invites, for the instance's sign-in settings page. */
+  signinAdmin(): SignIn.Settings & { invites: SignIn.InviteVal[] } {
+    return { ...SignInOps.settings(this.sql), invites: SignInSql.selectInvites(this.sql) };
+  }
+
+  setInstanceName(name: string): SignIn.Settings {
+    return SignInOps.setName(this.sql, name);
+  }
+
+  setSigninPolicy(p: SignInOps.PolicyChange): SignIn.Settings {
+    return this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p));
+  }
+
+  signinInvite(def: SignIn.InviteDef): "ok" | "exists" | "full" {
+    return SignInOps.invite(this.sql, def);
+  }
+
+  signinUninvite(ref: SignIn.InviteRef): boolean {
+    return SignInSql.deleteInvite(this.sql, ref) !== undefined;
+  }
+
+  /** Mark an account's credentials revoked (or live again) for listings. */
+  async setRevoked(login: string, revoked: boolean): Promise<Written<boolean>> {
+    const changed = this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
+    return changed ? this.written(true) : { value: false, bookmark: null };
   }
 }
+
+export type SignInResolved =
+  | { login: string; claimed: boolean }
+  | { login: null; admit: SignIn.Admission; claimable: boolean };
 
 export interface PrincipalItem {
   name: string;

@@ -14,7 +14,7 @@ const SHA = "a".repeat(40);
 let n = 0;
 const fresh = () => repoStub(env, `ci-unit-${++n}-${Date.now()}`);
 
-async function register(stub: ReturnType<typeof fresh>, jobs = [{ key: "build", name: "build", needs: [] as string[] }]) {
+async function register(stub: ReturnType<typeof fresh>, jobs = [{ key: "build", name: "build", needs: [] as string[] }], extra: Record<string, unknown> = {}) {
   return (await stub.ci("register", {
     repo: "acceptance/x",
     dispatchId: crypto.randomUUID(),
@@ -25,6 +25,7 @@ async function register(stub: ReturnType<typeof fresh>, jobs = [{ key: "build", 
     event: "push",
     actor: "alice",
     jobs,
+    ...extra,
   })) as { runId: number; jobIds: Record<string, number> };
 }
 
@@ -53,6 +54,36 @@ describe("watchdog", () => {
     expect(job.output.title).toMatch(/stopped reporting/);
   });
 
+  it("closes the job's open step: the running one fails with the job, unstarted ones are skipped", async () => {
+    const stub = fresh();
+    const reg = await register(stub);
+    const at = new Date().toISOString();
+    await stub.ci("jobUpdate", {
+      repo: "acceptance/x",
+      id: reg.jobIds.build,
+      update: {
+        status: "in_progress",
+        steps: [
+          { name: "Set up job", status: "completed", conclusion: "success", number: 1, startedAt: at, completedAt: at },
+          { name: "build", status: "in_progress", number: 2, startedAt: at },
+          { name: "test", status: "queued", number: 3 },
+        ],
+      },
+    });
+    await runInDurableObject(stub, (_: Repo, state) => new CiStore(state.storage, env, "").watchdog(Date.now() + STALL_MS + 1000));
+    const job = (await stub.ci("getJob", { repo: "acceptance/x", id: reg.jobIds.build })) as {
+      status: string;
+      steps: { name: string; status: string; conclusion: string | null; completed_at: string | null }[];
+    };
+    expect(job.status).toBe("completed");
+    expect(job.steps.map((x) => [x.name, x.status, x.conclusion])).toEqual([
+      ["Set up job", "completed", "success"],
+      ["build", "completed", "failure"],
+      ["test", "completed", "skipped"],
+    ]);
+    expect(job.steps[1].completed_at).not.toBeNull();
+  });
+
   it("ends a run whose cancel the runner never acted on as cancelled", async () => {
     const stub = fresh();
     const reg = await register(stub);
@@ -67,6 +98,23 @@ describe("watchdog", () => {
     expect(await runDurableObjectAlarm(stub)).toBe(false);
     await register(stub);
     expect(await runDurableObjectAlarm(stub)).toBe(true);
+  });
+});
+
+describe("display_title", () => {
+  it("is the head commit's subject for a push, and the workflow's name without one", async () => {
+    const stub = fresh();
+    const titled = await register(stub, undefined, { title: "Fix the parser" });
+    const plain = await register(stub);
+    const get = async (id: number) => ((await stub.ci("getRun", { repo: "acceptance/x", id })) as { display_title: string }).display_title;
+    expect(await get(titled.runId)).toBe("Fix the parser");
+    expect(await get(plain.runId)).toBe("CI");
+  });
+
+  it("is the workflow's name for workflow_dispatch, whatever the commit", async () => {
+    const stub = fresh();
+    const reg = await register(stub, undefined, { title: "Fix the parser", event: "workflow_dispatch" });
+    expect(((await stub.ci("getRun", { repo: "acceptance/x", id: reg.runId })) as { display_title: string }).display_title).toBe("CI");
   });
 });
 

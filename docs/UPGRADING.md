@@ -1,0 +1,82 @@
+# Upgrading githost, and changing its storage
+
+An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing githost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This page is for whoever changes githost's storage. The operator's side (how to upgrade, back up and recover) is in `docs/SELFHOST.md`.
+
+## The stores
+
+| Store | What changes it | Where the version is recorded |
+|---|---|---|
+| Durable Object SQLite (Repo, Account, Registry, Index, Inbox, Search) | each class's migration list, applied by the object itself on start (`src/migrate.ts`) | `_migrations` in each object |
+| R2 layout (where a repository's bytes live) | `R2_LAYOUT` in `src/layout.ts`, moved by the Repo DO's alarm in pages | `meta.r2_layout` in each Repo DO |
+| D1 databases | numbered `.sql` files per database under `apps/gateway/migrations/<database>/`, applied by the one Durable Object that writes that database | `_migrations` in that writer object |
+| Durable Object classes themselves | `exports` in `apps/gateway/wrangler.production.jsonc` (see below) | Cloudflare |
+
+## Durable Object SQLite
+
+Each class keeps its tables by *aspect*: the Repo DO holds `core` (refs, ref log, packs), `collab`, `ci`, `provenance`, `access`, `decisions`, `releases`, `forks`, `events`, `hooks`, `rate`, `protection` and `queue` (the merge queue's entries). Every aspect has its own numbered, append-only list of migrations. Each migration is an object `{aspect, version, name, sql}`, where `sql` is a `.sql` file imported as text, or `{aspect, version, name, run}` for a backfill that needs code. The class's list (`REPO_MIGRATIONS` in `src/repo/schema.ts`; `ACCOUNT_MIGRATIONS`, `REGISTRY_MIGRATIONS`, `INDEX_MIGRATIONS`, `INBOX_MIGRATIONS` and `SEARCH_MIGRATIONS` beside their classes) is every aspect's entries, in the order they apply.
+
+On every start, the object calls `applyAspectMigrations(ctx.storage, LIST)`. It reads `_migrations` (one SELECT), runs each entry it hasn't recorded, in order, and records it. Each entry runs in its own transaction together with its record, so it happens whole or not at all, and once per object. An object that sits idle through three releases applies all three releases' entries, in order, the next time it wakes.
+
+Version 1 of every aspect that existed before versions began (githost 1e8d7149) is the code that built its tables then: `CREATE TABLE IF NOT EXISTS` and try/catch `ALTER TABLE`. It's idempotent, so state written by any earlier githost upgrades through it. That code is frozen; each function it calls says so.
+
+### Adding a column (or a table, or an index)
+
+1. Write the next file for the aspect, for example `apps/gateway/migrations/collab/0002-issue-pinned.sql`:
+   ```sql
+   -- Pinned issues (GitHub's pinned_issue): null until pinned.
+   ALTER TABLE issues ADD COLUMN pinned_at INTEGER;
+   ```
+2. Import it and append an entry at the end of the class's list:
+   ```ts
+   import collab0002 from "../../migrations/collab/0002-issue-pinned.sql";
+   // …
+   { aspect: "collab", version: 2, name: "issue-pinned", sql: collab0002 },
+   ```
+3. That's all. `applyAspectMigrations` checks that each aspect's versions climb 1, 2, 3, with no gaps or repeats. `apps/gateway/test/migrate.test.ts` builds each class's state from before versions (the baselines alone, nothing recorded) and runs the whole list over it, so only the baselines need to be idempotent and your entry is applied once, and the upgrade test (below) serves state from an older githost through your entry.
+
+A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE`, not `IF NOT EXISTS`: no object has it yet.
+
+### The rules, and why
+
+- **Append only.** Never edit, renumber or remove an entry that has landed on main. Objects that applied it won't run it again, so an edit reaches only new objects, and the two drift apart without anyone noticing. A fix is a new entry.
+- **Expand, then contract.** A release's migrations must leave data the previous release can still serve. `wrangler rollback` brings back the old Worker code but not the old schema, and rolling back is an operator's first move on a bad day. So in one release: add tables, add nullable columns or columns with defaults, and backfill. Renames, drops and new NOT NULL constraints without a default wait for a later release, once no shipped code reads the old shape. The code is also built to tolerate a rollback: an object whose `_migrations` records entries the running code doesn't know (it was migrated by a newer release) leaves them alone and serves.
+- **Bounded.** An entry runs inside one object's start, so it may only do work bounded by that object's own rows: an ALTER, an index, or a backfill of its own tables. Anything that reaches other objects, D1 or R2 runs in the object's alarm or through a queue, in pages, like any other growing work (`PLAN.md`, *Bounded subrequests*).
+- **No more try/catch ALTERs or `pragma_table_info` checks in constructors.** An entry runs exactly when it's needed, so it doesn't need to guard itself.
+- **Read every `RETURNING` cursor in a `run` entry.** An unread cursor inside `transactionSync` fails the object with an opaque "internal error".
+- **Exports follow the schema.** A per-repository export (`docs/BACKUP.md`) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason.
+
+## D1
+
+Each D1 database has exactly one Durable Object that writes it, and that object owns its schema. Its migrations are numbered `.sql` files in `apps/gateway/migrations/d1-<database>/` (`src/d1migrate.ts`), recorded in that object's `_migrations` (aspect `d1:<database>`). The writer applies them on first use, the same way it applies its own. The rules above apply unchanged, and one more applies too:
+
+- **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes, and reads never wake it. So after a deploy, `pnpm selfhost` calls the D1 sync (`POST /-/setup/migrate`, with its run's SETUP_TOKEN; an administrator can call the same at `POST /api/admin/mirror/sync`) until nothing is pending, before it reports success (`scripts/serve.mjs` does the same before "ready"). Even so, don't make a read path depend on a column in the same release that adds it.
+- **A re-seed opens a window.** The first deploy of a mirror, or a migration that re-queues rows (the `mirror` aspect's seed), leaves D1 empty or partial until sync reports `pending: 0`. Reads in that window see the partial copy; none falls back to the DO.
+- **A mirrored table changes in three places, in one landing.** A column added to a table the writer mirrors to D1 (`src/mirror.ts`; `REGISTRY_MIRROR`, `INDEX_MIRROR`) needs its DO migration entry, its `d1-<database>` file and its `MirrorTable` `cols`. The mirror's triggers come from the key columns in code and are recreated on every start.
+
+## R2
+
+`src/layout.ts` describes the layout: packs, release assets, CI logs and artifacts, and search segments, each under the repository's storage key. Each Repo DO records the layout its objects are in (`meta.r2_layout`, which the `core` migrations set), and an export names it.
+
+To change the layout, bump `R2_LAYOUT` and add a migration that marks repositories as pending. Then the Repo DO's alarm moves objects a bounded page at a time (a fixed number of R2 calls per alarm run), and records the new version when it's done. Until then, readers look in both places. Never move objects in one request, or in a migration: a bucket's size has no bound, and a request's subrequests must not grow with it.
+
+## Durable Object classes
+
+`wrangler.production.jsonc` declares the classes with `exports` (Cloudflare's declarative form), not the older `migrations` array. The two can't be combined in one configuration, and once a Worker deploys with `exports` it can't go back. After a first real deploy, `exports` *is* the class history:
+
+- **Never just remove an entry.** To delete a class, mark it `"state": "deleted"` and remove the class from the code in the same deploy. Deleting removes the namespace and every object's data permanently, with no trash. Move the data somewhere first.
+- **To rename a class**, keep the old name with `"state": "renamed", "renamed_to": "New"` and add the new name. Its data moves.
+- The local `wrangler.jsonc` keeps its own `migrations` array for Miniflare. When a class is added, renamed or deleted, change both files.
+
+Source: Cloudflare, *Durable Objects migrations* (developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/), read 2026-12-11.
+
+## How upgrades are proven
+
+The gate's `upgrade` suite (`tests/upgrade/run.mjs`) checks the whole path, not only the schema:
+
+1. An older githost, the commit pinned in `tests/upgrade/baseline.json`, is built and served with a fresh state. It's seeded through its own API and git: people, agents (one with a rotated token, one revoked), a fine-grained token, an org and team, repositories with branches and tags, issues with labels, a milestone, assignees, comments and reactions, a merged and an open pull request with reviews and line comments, branch protection, releases with an asset, statuses, a check run with an annotation, a real workflow run, and a webhook. Everything it serves is recorded (`snapshot.mjs`).
+2. This code serves a copy of that state. Everything recorded must still be there and unchanged (newer code may add fields).
+3. The baseline serves the state this code migrated, and everything must match again. This proves a rollback works.
+4. This code serves the state once more and takes writes: a push, a comment, a new pull request numbered after the seeded ones, and a new agent and repository. Then `schema.mjs` compares, class by class, the SQLite of objects made fresh with the ones upgraded. A difference means a shipped migration was edited.
+
+The first run in a checkout builds and seeds the baseline, which takes minutes. The result is cached under `target/upgrade/`, or under `GITHOST_UPGRADE_CACHE`. After that, the suite takes about 20 seconds. **When a release is tagged, re-pin:** put the tag's commit in `baseline.json`. The seed may only use what the baseline serves.
+

@@ -30,9 +30,10 @@
 // The API (after authorization): one Repo DO call, plus one R2 batch delete for DELETE.
 
 import type { Env } from "../env";
-import { json, repoStub, timingSafeEqual } from "../env";
+import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
 import type { ApiHelpers } from "./artifacts";
+import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { iso } from "./shape";
 import type { CiError, CiStore, Dispatch } from "./store";
@@ -46,6 +47,8 @@ const EVICT_BATCH = 1000;
 /** An upload not completed in this long no longer holds its space. */
 const STALE_UPLOAD_MS = 6 * 3600_000;
 
+// Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const CACHE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS ci_caches (
     id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, key TEXT NOT NULL, version TEXT NOT NULL,
@@ -177,7 +180,7 @@ function reserve(s: CiStore, a: { jobId: number; key: unknown; version: unknown;
         free += c.size;
       }
       if (free < size) return err(413, `the cache is full (${cap} bytes, uploads in progress included); try again later`);
-      for (const id of evicted) s.sql.exec("UPDATE ci_caches SET status = 'deleted' WHERE id = ?", id);
+      for (const id of evicted) s.sql.exec("UPDATE ci_caches SET status = 'deleted', deleted_at = ? WHERE id = ?", now, id);
     }
     const id = s.sql
       .exec<{ id: number }>(
@@ -232,7 +235,7 @@ function remove(s: CiStore, a: Record<string, unknown>) {
     ).toArray();
   }
   if (!rows.length) return err(404, "Not Found");
-  for (const c of rows) s.sql.exec("UPDATE ci_caches SET status = 'deleted' WHERE id = ?", c.id);
+  for (const c of rows) s.sql.exec("UPDATE ci_caches SET status = 'deleted', deleted_at = ? WHERE id = ?", Date.now(), c.id);
   return { deleted: rows.map(shape), keys: rows.map((c) => cacheKey(s.key, c.id)) };
 }
 
@@ -321,17 +324,18 @@ async function smallJson(req: Request): Promise<Record<string, unknown> | null> 
 }
 
 /** `/internal/ci/caches/<o>/<n>/<jobId>/...` */
-export async function cacheInternal(req: Request, env: Env, url: URL): Promise<Response> {
+export async function cacheInternal(req: Request, env: Env, url: URL, scope: DispatchScope): Promise<Response> {
   const m = /^\/internal\/ci\/caches\/([^/]+)\/([^/]+)\/(\d+)(?:\/(.+))?$/.exec(url.pathname);
   if (!m) return bad(404, "not found");
   const owner = decodeURIComponent(m[1]);
   const name = decodeURIComponent(m[2]);
   const doName = repoDoName(owner, name);
-  if (!doName) return bad(404, "repository not found");
+  if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
   const full = fullName(owner, name);
-  const stub = repoStub(env, doName);
-  const ci = (op: string, args: Record<string, unknown>) => stub.ci(op, { repo: full, ...args });
   const jobId = Number(m[3]);
+  // A runner's request: the job must be its dispatch's (scopeArgs).
+  const scoped = scopedCi(env, doName, scope);
+  const ci = (op: string, args: Record<string, unknown>) => scoped(op, { repo: full, ...args }, { job: jobId });
   const rest = m[4] ? m[4].split("/") : [];
   const method = req.method;
 

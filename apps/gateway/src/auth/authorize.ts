@@ -8,16 +8,21 @@ import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
 import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
-import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject } from "./can";
+import type { Reader } from "../events/index-do";
+import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject, tokenHandles } from "./can";
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 import { anonymous, exempt, limitsOf } from "../accounts/ratelimit";
 import { enforce, type MeterCtx, takeMeter } from "./meter";
+import type { RepoPolicyPart } from "../repo/access";
 
 export { ACCEPTANCE_ORG };
 
 export const ANONYMOUS: Subject = { id: 0, login: "", type: "Anonymous", siteAdmin: false, owner: null, orgs: {}, token: null };
 export const SITE_ADMIN: Subject = { id: 0, login: "admin", type: "User", siteAdmin: true, owner: null, orgs: {}, token: null };
+
+/** The Index's reader for a caller: a fine-grained token's repository list narrows every list. */
+export const readerOf = (p: Principal, s: Subject): Reader => ({ name: p.name, admin: p.admin, repos: tokenHandles(s.token) });
 
 export interface Authenticated {
   /** Anonymous when no credential verified (see badCredentials). */
@@ -264,4 +269,63 @@ export async function authorizeAs(env: Env, who: { login: string; id: number | n
     ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
     : null;
   return { can: (action, ref) => decide(subject, policy, action, ref), role: () => (policy ? roleOf(subject, policy) : null) };
+}
+
+/**
+ * Who is asking, for a check made inside the Repo DO itself (search: each `repo:` is one call,
+ * which checks access and answers in the same call). A verified subject, or a job token's claims
+ * (checked here, no call), and the request's meter for a job's charge.
+ */
+export interface Asker {
+  subject: Subject;
+  job: JobClaims | null;
+  meter: import("../accounts/ratelimit").Meter | null;
+}
+
+/**
+ * authenticate() for callers that pass an Asker to Repo DOs: one Account DO call (none for a job
+ * token, the admin token or anonymous). `charged` records a job's rate-limit state that a Repo DO
+ * returned, and refuses (RateLimited) as authorizeJob does.
+ */
+export async function askerOf(env: Env, req: Request): Promise<{ auth: Authenticated; asker: Asker; charged(rate: RepoPolicyPart["rate"] | undefined, repo: string): void }> {
+  const p = start(env, req);
+  if (p.job) {
+    const c = await p.job;
+    const auth = c ? jobAuth(c) : finish(p, null);
+    return {
+      auth: { ...auth, subject: c ? auth.subject : ANONYMOUS },
+      asker: { subject: ANONYMOUS, job: c, meter: p.meter?.meter ?? null },
+      charged(rate, repo) {
+        if (!p.meter || !c || !rate) return;
+        p.meter.rate = rate;
+        p.meter.who = { kind: "job", repo, job: { run: c.run, job: c.job, att: c.att } };
+        enforce(p.meter);
+      },
+    };
+  }
+  const v = p.verified ? await p.verified : null;
+  await settle(env, p, v);
+  const auth = finish(p, v);
+  return { auth, asker: { subject: auth.subject, job: null, meter: null }, charged() {} };
+}
+
+/**
+ * Inside a Repo DO: the subject and policy for `a`, from this repository's access table (`part`,
+ * the Repo DO's own policy(), asked with the job if there is one) and, for an account, the owner's
+ * view of it (one Account DO call, as authorizeAll makes). Then decide() as anywhere else.
+ */
+export async function subjectHere(env: Env, part: RepoPolicyPart | null, a: Asker): Promise<{ subject: Subject; policy: RepoPolicy | null }> {
+  if (a.job) {
+    const own = !!part && `r${part.id}` === a.job.r;
+    const subject = own && part!.jobLive ? jobAuth(a.job).subject : ANONYMOUS;
+    return { subject, policy: part ? { ...part, baseRole: null, botOwner: null } : null };
+  }
+  const s = a.subject;
+  const login = s.type === "Anonymous" || (s.siteAdmin && s.id === 0) ? null : s.login;
+  const owner = part && login ? await accountStub(env, part.owner).ownerView(login) : null;
+  const policy: RepoPolicy | null = part
+    ? { ...part, baseRole: part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null, botOwner: owner?.botOwner ?? null }
+    : null;
+  const subject = owner?.membership ? { ...s, orgs: { ...s.orgs, [owner.login]: owner.membership } } : s;
+  return { subject, policy };
 }

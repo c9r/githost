@@ -60,7 +60,7 @@ const detail: RepoDetail = { name: repo, url: "http://example.invalid/atlas.git"
 const log: LogEntry[] = [
   { seq: 4, agent: "rhea", kind: "human", ref: "refs/heads/main", old: oid("1a2b"), new: oid("3c4d"), at: now - 2 * H, reason: "merge" },
   { seq: 3, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", ref: "refs/heads/agents/migration/billing-regions", old: ZERO, new: oid("5e6f"), at: now - 7 * H, reason: "push" },
-  { seq: 2, agent: "builder-7", kind: "agent", ref: "refs/reviews/4", old: ZERO, new: oid("7a8b"), at: now - 30 * H, reason: "review" },
+  { seq: 2, agent: "builder-7", kind: "agent", ref: "refs/pull/4/head", old: ZERO, new: oid("7a8b"), at: now - 30 * H, reason: "pull_request", pull_request: 4 },
   { seq: 1, agent: "planner", kind: "agent", ref: "refs/heads/agents/planner/old-idea", old: oid("9c0d"), new: ZERO, at: now - 90 * H, reason: "push" },
 ];
 const commits: Commit[] = [
@@ -71,9 +71,9 @@ const commits: Commit[] = [
 const base = { cursor: "", repo };
 const events: GitEvent[] = [
   { ...base, id: 1, at: now - 5 * 60_000, agent: "migration-planner-for-legacy-billing-v2", kind: "agent", type: "ref.updated", ref: "refs/heads/agents/migration/billing-regions", old: oid("5e6f"), new: oid("6f70"), reason: "push" },
-  { ...base, id: 2, at: now - H, agent: "builder-7", kind: "agent", type: "review.opened", review: 4, title: "Implement reverse geocoding", target: "refs/heads/main", head: oid("7a8b") },
-  { ...base, id: 3, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.verdict", review: 4, verdict: "approve", body: "Thanks: the fixture with ocean coordinates covers it." },
-  { ...base, id: 4, at: now - 2 * H, agent: "rhea", kind: "human", type: "review.merged", review: 4, mergedOid: oid("3c4d"), method: "merge", target: "refs/heads/main" },
+  { ...base, id: 2, at: now - H, agent: "builder-7", kind: "agent", type: "pull_request", action: "opened", number: 4, title: "Implement reverse geocoding", pull: true },
+  { ...base, id: 3, at: now - 2 * H, agent: "rhea", kind: "human", type: "pull_request_review", action: "submitted", number: 4, title: "Implement reverse geocoding", pull: true, state: "APPROVED", body: "Thanks: the fixture with ocean coordinates covers it." },
+  { ...base, id: 4, at: now - 2 * H, agent: "rhea", kind: "human", type: "pull_request", action: "closed", number: 4, title: "Implement reverse geocoding", pull: true, merged: true, merge_commit_sha: oid("3c4d"), merge_method: "merge", pull_request: { base: { ref: "main" } } },
 ];
 const states = ["clean", "fast-forward", "conflict", "unknown"];
 const stateMatrix: ["pull" | "issue" | "review" | "run", string[]][] = [
@@ -231,7 +231,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
 
     <section id="flash" aria-labelledby="flash-h" class="stack">
       <h2 id="flash-h">Flash</h2>
-      <Flash title="Heads up.">Reviews opened by agents show up in the Overview.</Flash>
+      <Flash title="Heads up.">Pull requests opened by agents show up in the Overview.</Flash>
       <Flash variant="success" title="Done.">Merged into <Ref name="main" /> as <Oid oid={oid("3c4d")} />.</Flash>
       <Flash variant="attention" title="Copy this token now.">It won't be shown again.<Button slot="actions" size="sm">Dismiss</Button></Flash>
       <Flash variant="danger" title="Not done.">The target branch moved while merging. Try again.</Flash>
@@ -239,7 +239,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
 
     <section id="blankslate" aria-labelledby="blankslate-h" class="stack">
       <h2 id="blankslate-h">Blankslate</h2>
-      <Blankslate icon="git-pull-request" title="No open reviews">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action" variant="primary">Read how</Button></Blankslate>
+      <Blankslate icon="git-pull-request" title="No open pull requests">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action" variant="primary">Read how</Button></Blankslate>
       <Blankslate title="Nothing new since you last looked" />
     </section>
 
@@ -273,7 +273,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <tr><th scope="row"><Who name="rhea" kind="human" /></th><td><Label size="sm">admin</Label></td><td class="num">17</td></tr>
         </tbody>
       </DataTable>
-      <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, review and merge" />
+      <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, pull request and merge" />
       <CommitTable repo={repo} commits={commits} caption="CommitTable: same pusher and author, a claimed author, and a commit within a push" />
     </section>
 
@@ -316,7 +316,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <dl class="facts">
         <dt>Time</dt><dd><Time at={now - 30_000} />, <Time at={now - 3 * H} />, <Time at={now - 50 * H} /></dd>
         <dt>Oid</dt><dd><Oid oid={oid("3c4d")} href={commitPath(repo, oid("3c4d"))} />, <Oid oid={oid("9e9e")} />, <Oid oid={null} /></dd>
-        <dt>Ref</dt><dd><Ref name="refs/heads/main" />, <Ref name="refs/tags/v1.2.0" />, <Ref name="refs/reviews/4" />, <Ref name="refs/heads/agents/migration/billing-regions-and-currency-rounding" /></dd>
+        <dt>Ref</dt><dd><Ref name="refs/heads/main" />, <Ref name="refs/tags/v1.2.0" />, <Ref name="refs/pull/4/head" />, <Ref name="refs/heads/agents/migration/billing-regions-and-currency-rounding" /></dd>
         <dt>Kind</dt><dd><span class="kind">agent</span> <span class="kind">human</span></dd>
         <dt>Diff stat</dt><dd><span class="adds">+12</span> <span class="dels">−3</span></dd>
       </dl>

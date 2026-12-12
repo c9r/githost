@@ -177,6 +177,8 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
     for v in env.secrets.values() {
         masker.add(v);
     }
+    // The dispatch's token never reaches a job, but if it ever showed in a log line, it's masked.
+    masker.add(env.gw.secret());
     let sink = GwSink { gw: env.gw.clone(), repo: env.repo.clone(), job_id };
     let root = env.cfg.data.join("work").join(format!("{}-{job_id}-{}", sanitize(&env.repo), unique()));
     let mut r = Runner {
@@ -220,9 +222,13 @@ pub fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
+/// The longest a job (or step) runs, whatever `timeout-minutes` says: GitHub's limit for its
+/// hosted runners, and the bound on what one job can cost the operator (hardening.md H5).
+pub const MAX_TIMEOUT_MINUTES: f64 = 360.0;
+
 fn minutes(v: &Value) -> Option<Duration> {
     let m = expr::to_number(v);
-    (m.is_finite() && m > 0.0).then(|| Duration::from_secs_f64(m * 60.0))
+    (m.is_finite() && m > 0.0).then(|| Duration::from_secs_f64(m.min(MAX_TIMEOUT_MINUTES) * 60.0))
 }
 
 /// `NAME=value` lines and `NAME<<DELIM` heredocs, as GITHUB_ENV and GITHUB_OUTPUT hold them.
@@ -405,6 +411,9 @@ impl Runner<'_> {
         self.line(&format!("Job: {} ({}), runs-on: {} (recorded, not matched)", self.plan.name, self.plan.key, expr::to_string(&job.runs_on).replace("Array", &serde_json::to_string(&job.runs_on).unwrap_or_default())));
         self.line(&format!("Workflow: {} at {}", wf.path, self.env.sha));
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
+        if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
+            self.line("##[warning]This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).");
+        }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
         }
@@ -442,10 +451,10 @@ impl Runner<'_> {
         }
         let timeout = match &job.timeout_minutes {
             Some(v) => match expr::eval_deep(v, &scope1) {
-                Ok(v) => minutes(&v).unwrap_or(Duration::from_secs(360 * 60)),
+                Ok(v) => minutes(&v).unwrap_or(Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60)),
                 Err(e) => return fail(self, &format!("timeout-minutes: {e}")),
             },
-            None => Duration::from_secs(360 * 60),
+            None => Duration::from_secs(MAX_TIMEOUT_MINUTES as u64 * 60),
         };
         let deadline = Instant::now() + timeout;
         let mut timed_out = false;
@@ -1471,6 +1480,16 @@ pub fn runner_arch() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeouts_are_clamped() {
+        assert_eq!(minutes(&json!(5)), Some(Duration::from_secs(300)));
+        assert_eq!(minutes(&json!(100000)), Some(Duration::from_secs(360 * 60)));
+        // Huge values used to panic in from_secs_f64; now they're the cap too.
+        assert_eq!(minutes(&json!(1e300)), Some(Duration::from_secs(360 * 60)));
+        assert_eq!(minutes(&json!(0)), None);
+        assert_eq!(minutes(&json!("nope")), None);
+    }
 
     #[test]
     fn kv_files() {

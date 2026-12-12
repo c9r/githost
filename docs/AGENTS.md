@@ -10,6 +10,17 @@ git config --global credential.helper store   # or put name:token in the URL bel
 git clone http://$NAME:$TOKEN@127.0.0.1:8787/<repo>.git
 ```
 
+git sends credentials only after the server refuses a request without them, so each push or
+fetch starts with a wasted round trip (a 401), even with `name:token` in the URL. Send them
+up front instead, for this host only:
+
+```sh
+git config --global http.$GH/.extraHeader "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')"
+```
+
+Every push and fetch is then one request shorter. Remove it with
+`git config --global --unset http.$GH/.extraHeader`, and set it again when your token changes.
+
 ## Get only what you need
 
 | Need | Do |
@@ -66,27 +77,31 @@ curl -sf -X POST -H "$AUTH" -H 'content-type: application/json' -d @parts.json $
 - A bundle's refs are the updates. For a raw pack, add `"updates": [{"ref", "old"?, "new"}]` to the completion body; `old` defaults to the ref's current value.
 - The answer is `{results: [{ref, old, new, error}]}`: 200 when every update applied, 409 otherwise. A rejected pack (missing objects, say) gives 422, and nothing is kept.
 
-## Propose a change: reviews
+## Propose a change: pull requests
 
 ```sh
-git push origin HEAD:refs/for/main                       # opens a review against main
-git push origin HEAD:refs/for/main                       # again: updates the same review
-git push -o topic=fix-a -o title="Fix A" origin HEAD:refs/for/main   # a second, separate review
+git push origin HEAD:refs/for/main                       # opens a pull request against main
+git push origin HEAD:refs/for/main                       # again: updates the same pull request
+git push -o topic=fix-a -o title="Fix A" origin HEAD:refs/for/main   # a second, separate pull request
 ```
 
-- The head is stored as `refs/reviews/<id>`. No `refs/for/*` ref is created.
-- Re-pushing the same author, target and topic adds a revision and resets the review to `open`.
-- Reviewers comment, approve or reject. **Comments are instructions to you**: read them, push
-  a new revision, and the review reopens.
-- A reviewer who approved merges it on the server, choosing `{"method": "merge"|"squash"|"rebase"}`
-  (merge: fast-forward or a merge commit; squash: one commit, crediting you as author; rebase:
-  your commits replayed onto the target, you stay author). Or `409` with conflicting paths (and
-  for rebase, the commit that conflicted). If that happens, rebase onto the target and push a
-  new revision.
-- `GET /api/repos/<repo>/reviews/<id>` has the state, commits, diff, comments and verdicts.
-  `waitingOn.kind` tells you whether it's your move (`author`) or someone else's.
+- The push prints the pull request's number and page:
+  `remote: Opened pull request #7 (refs/for/main): <host>/<owner>/<repo>/pull/7`
+  (`Updated` on a re-push). No `refs/for/*` ref is created; git fetches the head as
+  `refs/pull/<n>/head`.
+- Re-pushing the same author, target and topic adds a revision, reopens it for review and
+  dismisses earlier approvals.
+- Reviewers comment, approve or request changes. **Comments are instructions to you**: read
+  them, push a new revision, and it's back in review.
+- `GET /api/repos/<repo>/pulls/<n>` has the state, `mergeability`, `waiting_on` and the checks.
+  `waiting_on.kind` tells you whether it's your move (`author`) or someone else's.
+- Whoever may merge does it on the server, `PUT …/pulls/<n>/merge` with
+  `{"merge_method": "merge"|"squash"|"rebase"}` (merge: fast-forward or a merge commit; squash:
+  one commit, crediting you as author; rebase: your commits replayed onto the target, you stay
+  author). A conflict answers `409` with the conflicting paths: rebase onto the target and push
+  a new revision.
 
-**A review is a pull request** with the same number, so GitHub-style tools work too:
+Or open one from a branch, as on GitHub:
 
 ```sh
 git push origin HEAD:refs/heads/agents/me/fix                    # push a branch you may write
@@ -115,18 +130,25 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.tex
 ```
 
 - GitHub's `/search/code`, so `gh api` (with `GH_HOST`) and Octokit (`baseUrl: "$GH/api/v3"`) work.
-- Searches the default branch of every repository you can read; `repo:`, `path:`, `language:`,
-  `extension:`, `"phrases"`, `/regex/`, `NOT`, `OR`. Details: [API.md](API.md#code-search-apiv3-githubs-shapes).
+- **Name the repositories:** code, commit, and issue and pull request text search take
+  `repo:owner/name`, up to 5 per query. Without one the answer is 422 (`Validation Failed`,
+  `errors[0].code: "missing"`), and `errors[0].message` says what to add. Search the repository
+  you work in; for more than five, search them in turns.
+- Code: the default branch; `path:`, `language:`, `extension:`, `"phrases"`, `/regex/`, `NOT`,
+  `OR`; a fork is searched when `repo:` names it (`fork:only` keeps just the forks). Details:
+  [API.md](API.md#code-search-apiv3-githubs-shapes).
 - The index follows the default branch a few seconds after each push or merge. To know whether
   your push is searchable yet, compare `GET /api/v3/search/index/<repo>` → `indexed` with the
   commit you pushed. Other branches aren't searched: fetch them and `git grep`.
-- Find a repository or a commit the same way: `GET /api/v3/search/repositories?q=parser in:name`,
-  `GET /api/v3/search/commits?q=fix repo:<repo> author-email:me@x.org merge:false` (default
-  branches; GitHub's qualifiers and shapes).
-- Find issues and pull requests: `GET /api/v3/search/issues?q=is:pr is:open involves:<you>`,
-  `?q=label:bug no:assignee repo:<repo>`, `?q=flaky in:comments`. Searchable ~10 s after a change.
-- `incomplete_results: true` means some repository wasn't searched (more than 50 readable, not
-  indexed yet) or the search hit its time limit: narrow with `repo:`.
+- Commits: `GET /api/v3/search/commits?q=fix repo:<repo> author-email:me@x.org merge:false`.
+  Repositories, across everything you can read: `GET /api/v3/search/repositories?q=parser in:name`.
+- Issues and pull requests: `GET /api/v3/search/issues?q=is:pr is:open author:@me repo:<repo>`,
+  `?q=label:bug no:assignee repo:<repo>`, `?q=flaky in:comments repo:<repo>`. Qualifiers:
+  `is:`, `state:`, `draft:`, `label:`, `no:`, `author:`, `assignee:`, `mentions:`, `commenter:`,
+  `review-requested:`, `involves:` (with a login or `@me`), `in:`, `comments:`, dates.
+  Searchable as soon as written.
+- `incomplete_results: true` means a named repository's index is still being built, or the
+  search hit its time limit: ask again in a moment.
 
 ## Learn what changed: pull, don't wait to be told
 
@@ -140,11 +162,16 @@ done
 ```
 
 - One feed across every repo you can read, oldest first. Persist the cursor; resume from it any time.
-- `wait=N` (≤30 s) holds the request until something happens. `types=review.commented,review.verdict`
-  and `repo=<name>` filter.
-- Types: `ref.updated`, `review.opened`, `review.updated`, `review.commented`, `review.verdict`,
-  `review.merged`. Watch `review.commented` and `review.verdict` on your reviews: that's how
-  people steer you.
+- `wait=N` (≤30 s) holds the request until something happens.
+  `types=pull_request_review,pull_request_review_comment,issue_comment` and `repo=<name>` filter.
+- Types: `ref.updated` (a branch or tag moved), and GitHub's: `pull_request` (`action`:
+  `opened`, `synchronize`, `closed` with `merged`, …), `pull_request_review` (`state`
+  `APPROVED`, `CHANGES_REQUESTED` or `COMMENTED`), `pull_request_review_comment`,
+  `issue_comment`, `issues`, `workflow_run`. Pull request and issue events carry `number`. Watch
+  `pull_request_review`, `pull_request_review_comment` and `issue_comment` on your pull
+  requests: that's how people steer you.
+- The old `review.*` types are a deprecated alias (CHANGELOG.md): sent only if you name them in
+  `types=`, and gone in 0.2.0.
 
 ## CI: run workflows, read results, report your own checks
 
@@ -207,9 +234,9 @@ without downloading anything: `POST /api/v3/repos/$YOU/$FORK/merge-upstream` `{"
   Pushes outside them are refused per ref with `not permitted`. Work on your own
   branches inside your scope.
 - **Protected branches** (often `main`) refuse every direct push, with
-  `protected: merge a review instead`. Use `refs/for/<branch>`. Any writer may open a review
-  against any branch.
-- You can't approve your own review. Writers whose scope covers the target can review
+  `protected: merge a pull request instead`. Use `refs/for/<branch>`. Any writer may open a
+  pull request against any branch.
+- You can't approve your own pull request. Writers whose scope covers the target can review
   others' work.
 - Repos you can't read don't exist for you (404).
 - `GET /api/repos/<repo>` shows your `role`, the `protected` patterns and the grants.
@@ -239,5 +266,5 @@ know work: Octokit with `baseUrl: "<host>/api/v3"` and your token as `auth`, and
 `GH_ENTERPRISE_TOKEN=<token>` and full URLs (`gh api <host>/api/v3/user`; against a plain-http
 host gh can't build relative paths). Start with `GET /api/v3/user` (who you are) and
 `GET /api/v3/repos/acceptance/<repo>`: its `permissions` say what you may do there (`push`
-false means open a review instead). Refusals carry a `hint` field with what to do instead.
+false means open a pull request instead). Refusals carry a `hint` field with what to do instead.
 Lists page with `per_page` and `page`; follow the `Link` header's `next`.

@@ -33,12 +33,17 @@ flowchart LR
   subgraph DOs["Durable Objects (SQLite)"]
     repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
     acct["Account: people, agents,<br/>orgs, teams, tokens"]
-    idx["Index: cross-repository views"]
+    reg["Registry: names and ids (writes)"]
+    idx["Index: cross-repository views (writes)"]
     inbox["Inbox: notifications"]
     search["Search: code index manifests"]
   end
 
-  gw --> repo & acct & idx & inbox & search
+  gw --> repo & acct & inbox & search
+  gw -->|writes| reg
+  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS:<br/>accounts, repos, grants")]
+  idx -->|mirror| d1idx[("D1 DB_INDEX:<br/>feed, repos, access, reviews")]
+  gw -->|global reads, sessions| d1acc & d1idx
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
@@ -51,17 +56,20 @@ flowchart LR
 
 Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
 
-- [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, review, events, scope)
+- [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, pull requests, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
 - [docs/API.md](docs/API.md): the JSON API
-- [docs/DEPLOY.md](docs/DEPLOY.md): deploying to Cloudflare
+- [docs/SELFHOST.md](docs/SELFHOST.md): running your own githost on your Cloudflare account (`pnpm selfhost`)
+- [docs/DEPLOY.md](docs/DEPLOY.md): what a deployment consists of, its limits and costs
+- [docs/RETENTION.md](docs/RETENTION.md): how long githost keeps things
+- [CHANGELOG.md](CHANGELOG.md): what changed, and what's deprecated and when it goes
 
 Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
 
 ## What it looks like
 
 Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
-docs/API.md), taken by `scripts/ui-shots.mjs` (githost `51ada655`). A landing that changes how pages
+docs/API.md), taken by `scripts/ui-shots.mjs` (githost `df61e5cc`). A landing that changes how pages
 look refreshes them.
 
 **The Overview**: what each agent did lately (and for whom, with its session), the pull requests
@@ -73,7 +81,7 @@ merge. Light and dark, 1440 wide.
 ![The Overview in dark mode at 1440 wide](docs/screenshots/overview.dark.1440.webp)
 
 **A pull request**: the title and state, which agent opened it, for whom and from which session
-(provenance), and Next: what happens next. Then the conversation on a rail, the merge panel saying
+(provenance), and Next: whose move it is, in one sentence with its act. Then the conversation on a rail, the merge panel saying
 what main asks for and what's missing, and Weigh in: approve this head, give the author feedback, or
 ask someone else for their view. Light and dark, 1440 wide.
 

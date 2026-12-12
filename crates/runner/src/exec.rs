@@ -7,7 +7,9 @@
 //!   runner itself runs inside a sandbox (as agents' sessions do): then there's no OS sandbox.
 //! - Linux: `bwrap` (bubblewrap) when installed and user namespaces are allowed: read-only root,
 //!   the job directory writable, private /tmp, pid and network namespaces, die-with-parent.
-//! - Neither: the process group, rlimits and the clean environment are all there is.
+//! - Neither: the runner refuses jobs (fail closed), unless its operator set
+//!   GITHOST_RUNNER_ALLOW_UNISOLATED=1; then the process group, rlimits and the clean environment
+//!   are all there is, and every job's log says that it isn't isolated.
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -17,8 +19,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    /// No OS sandbox, and why.
+    /// No OS sandbox, and why; allowed by GITHOST_RUNNER_ALLOW_UNISOLATED=1.
     None(String),
+    /// No OS sandbox, and why; jobs are refused.
+    Refused(String),
     SandboxExec,
     Bwrap(PathBuf),
 }
@@ -39,9 +43,26 @@ impl Sandbox {
         Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], deny_read: vec![], network: true }
     }
 
+    pub fn refused(reason: &str) -> Sandbox {
+        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], deny_read: vec![], network: false }
+    }
+
+    /// Why this runner runs no jobs, when it has no sandbox and wasn't told to run them unisolated.
+    pub fn refusal(&self) -> Option<String> {
+        match &self.kind {
+            Kind::Refused(why) => Some(format!(
+                "This runner has no working sandbox ({why}), so it runs no jobs: unisolated, a job could read other jobs' files and the runner's own credentials. Install a sandbox (bubblewrap on Linux), or, where every workflow is trusted, start the runner with GITHOST_RUNNER_ALLOW_UNISOLATED=1."
+            )),
+            _ => None,
+        }
+    }
+
     pub fn describe(&self) -> String {
         match &self.kind {
-            Kind::None(why) => format!("none ({why}); jobs run as the runner's user with a clean environment, their own process group and rlimits"),
+            Kind::None(why) => format!(
+                "NONE ({why}; GITHOST_RUNNER_ALLOW_UNISOLATED=1): jobs are NOT isolated from each other or from the runner; they run as the runner's user with only a clean environment, their own process group and rlimits"
+            ),
+            Kind::Refused(why) => format!("none ({why}): this runner refuses jobs"),
             Kind::SandboxExec => format!(
                 "macOS sandbox-exec: writes only inside the job directory, no reads of home directories or runner data, network {}",
                 if self.network { "allowed" } else { "loopback only" }
@@ -53,12 +74,9 @@ impl Sandbox {
         }
     }
 
-    /// Find a working sandbox. `mode`: `auto` (use one if it works), `required` (fail if none),
-    /// `off`.
-    pub fn probe(mode: &str, scratch: &Path, deny_read: Vec<PathBuf>, allow_read: Vec<PathBuf>, network: bool) -> Result<Sandbox, String> {
-        if mode == "off" {
-            return Ok(Sandbox::none("turned off with GITHOST_RUNNER_SANDBOX=off"));
-        }
+    /// Find a working sandbox. Without one: refused, or with `allow_unisolated` (the operator's
+    /// explicit GITHOST_RUNNER_ALLOW_UNISOLATED=1), none. Never a silent fallback.
+    pub fn probe(allow_unisolated: bool, scratch: &Path, deny_read: Vec<PathBuf>, allow_read: Vec<PathBuf>, network: bool) -> Result<Sandbox, String> {
         let mut candidates = Vec::new();
         if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
             candidates.push(Kind::SandboxExec);
@@ -89,10 +107,7 @@ impl Sandbox {
                 Err(e) => why = format!("{}: {e}", argv[0]),
             }
         }
-        if mode == "required" {
-            return Err(format!("GITHOST_RUNNER_SANDBOX=required but no sandbox works: {why}"));
-        }
-        Ok(Sandbox::none(&why))
+        Ok(if allow_unisolated { Sandbox::none(&why) } else { Sandbox::refused(&why) })
     }
 
     /// The command line that runs `argv` inside the sandbox, for a job rooted at `root`.
@@ -101,6 +116,8 @@ impl Sandbox {
         let root_s = root.to_string_lossy().to_string();
         match &self.kind {
             Kind::None(_) => argv,
+            // Never runs a job (dispatches are refused first); if anything asked, it fails.
+            Kind::Refused(_) => vec!["/bin/sh".into(), "-c".into(), "echo 'githost-runner: no sandbox; jobs are refused' >&2; exit 1".into()],
             Kind::SandboxExec => {
                 let q = |p: &Path| {
                     let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -129,8 +146,11 @@ impl Sandbox {
                 for a in ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] {
                     v.push(a.into());
                 }
+                // The runner's data (other jobs' workspaces, other dispatches' objects) is hidden
+                // even though this job's directory lives in it: an empty tmpfs over it, then the
+                // job's own directory bound back in below. The probe runs this same shape.
                 for p in &self.deny_read {
-                    if p.exists() && !root.starts_with(p) {
+                    if p.exists() {
                         v.extend(["--tmpfs".to_string(), p.to_string_lossy().to_string()]);
                     }
                 }
@@ -281,13 +301,19 @@ mod tests {
     #[test]
     fn probe_falls_back_or_works() {
         let dir = std::env::temp_dir().join(format!("runner-probe-{}", std::process::id()));
-        let sb = Sandbox::probe("auto", &dir, vec![], vec![], false).unwrap();
-        // Either a sandbox works here, or we say why not.
+        // Either a sandbox works here, or jobs are refused and we say why: never a silent fallback.
+        let sb = Sandbox::probe(false, &dir, vec![], vec![], false).unwrap();
         match &sb.kind {
-            Kind::None(why) => assert!(!why.is_empty()),
-            _ => assert!(!sb.describe().is_empty()),
+            Kind::Refused(why) => assert!(!why.is_empty() && sb.refusal().is_some_and(|r| r.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"))),
+            Kind::None(_) => panic!("no sandbox without the operator's GITHOST_RUNNER_ALLOW_UNISOLATED"),
+            _ => assert!(sb.refusal().is_none()),
         }
-        assert!(matches!(Sandbox::probe("off", &dir, vec![], vec![], false).unwrap().kind, Kind::None(_)));
+        // Only the explicit opt-out runs jobs without one, and says so.
+        let open = Sandbox::probe(true, &dir, vec![], vec![], false).unwrap();
+        if let Kind::None(_) = &open.kind {
+            assert!(open.describe().contains("NOT isolated"));
+        }
+        assert!(open.refusal().is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

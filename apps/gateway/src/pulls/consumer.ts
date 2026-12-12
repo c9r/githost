@@ -14,6 +14,9 @@
 //   (pulls/forks.ts: the fork's state 1, then 3 each, at most FORK_PULLS_FOLLOWED).
 // A push can be both (a fork's default branch): 4 + 1 + 3 × 3 = 14.
 // - `repository deleted` naming fork links: each other side is told (1 each, at most 10).
+// - `collab.queue` (pulls/queue.ts), one merge queue entry per envelope: build its group (Repo DO
+//   1, engine 1, Repo DO 1 = 3), land it (Repo DO 1 ‖ authorizeAs 3, then Repo DO 1 = 5), enter
+//   it from auto-merge (Repo DO 1), or tick (Repo DO 1). See queueStep.
 import { parseRepo } from "../accounts/names";
 import { engineFetch } from "../budget";
 import type { Env } from "../env";
@@ -25,6 +28,7 @@ import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
 import { forkDeleted, forkPushOf, syncForkPulls } from "./forks";
 import type { Owners } from "./owners";
+import { type BuildResult, headCommit, type QueueStep } from "./queue";
 
 /** Commits read per default-branch push (the newest first); more are left unreferenced. */
 export const MAX_PUSH_COMMITS = 100;
@@ -58,6 +62,8 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
     await codeOwners(env, e);
   } else if (e.type === "collab.auto_merge") {
     await autoMerge(env, e);
+  } else if (e.type === "collab.queue") {
+    await queueStep(env, e);
   } else if (e.type === "collab.cross_reference_out" && e.repo.visibility === "public") {
     await foreignRefs(env, e);
   } else if (e.type === "repository" && e.action === "deleted") {
@@ -106,6 +112,71 @@ async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
   if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
   const owners = ((await res.json()) as { owners?: Owners }).owners;
   if (owners) await stub.noteCheck(p.number, { head, tip, mergeable: "unknown", conflicts: null, size: null, owners });
+}
+
+/**
+ * One merge queue step (pulls/queue.ts). Every DO half checks the entry's generation, so a
+ * step that's stale (the queue moved on) or delivered twice does nothing.
+ * - build: queueBuildJob 1, engine merge 1, queueBuilt 1 = 3. On an engine failure, queueBuilt
+ *   counts the attempt and the message is retried (each delivery is its own invocation).
+ * - land: queueLandJob 1 ‖ the enqueuer's grants 3, then queueLand 1 = 5.
+ * - enqueue: queueStepEnqueue 1. tick: queueTick 1.
+ */
+async function queueStep(env: Env, e: RepoEvent): Promise<void> {
+  const p = e.payload as QueueStep;
+  const rn = parseRepo(e.repo.full_name);
+  if (!rn) return;
+  const stub = repoStub(env, rn.full);
+  const actor = actorOf(e, rn.handle);
+  if (p.op === "tick") return void (await stub.queueTick(p.base));
+  if (p.op === "enqueue") {
+    const r = await stub.queueStepEnqueue(actor, p.number, p.head);
+    if ("error" in r) console.log(`merge queue ${rn.full}#${p.number}: not enqueued (${r.error})`);
+    return;
+  }
+  if (p.op === "land") {
+    const [job, auth] = await Promise.all([stub.queueLandJob(p.number, p.gen), authorizeAs(env, { login: e.actor.login, id: e.actor.id || null }, rn)]);
+    if (!job) return;
+    const r = await stub.queueLand(p.number, p.gen, auth.can("pulls:merge", job.base).ok);
+    if ("error" in r) throw new Error(`merge queue land ${rn.full}#${p.number}: ${r.error}`);
+    return;
+  }
+  const job = await stub.queueBuildJob(p.number, p.gen);
+  if (!job) return;
+  let result: BuildResult;
+  let pack: { key: string; objects: number; bytes: number } | null = null;
+  try {
+    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${job.key}/merge`, {
+      method: "POST",
+      headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+      body: JSON.stringify({
+        packs: job.packs,
+        key: `${job.key}/${Date.now()}-${crypto.randomUUID()}.pack`,
+        ours: job.ours,
+        theirs: job.theirs,
+        method: job.method,
+        fastForward: job.method === "rebase",
+        message: job.message,
+        name: job.enqueuer.name,
+        email: `${job.enqueuer.name}@githost`,
+        author: { name: job.author, email: `${job.author}@githost` },
+      }),
+    });
+    const v = (await res.json()) as { method?: string; oid?: string | null; conflicts?: string[]; pack?: typeof pack; commit?: Parameters<typeof headCommit>[0]; error?: string; reason?: string };
+    if (!res.ok) result = { ok: false, error: v.reason ?? v.error ?? `engine: ${res.status}` };
+    else if (v.method === "conflict") result = { ok: false, conflicts: v.conflicts ?? [] };
+    else if (!v.oid) result = { ok: false, error: "engine: no commit" };
+    else {
+      result = { ok: true, oid: v.oid, commit: headCommit(v.commit, v.oid) };
+      pack = v.pack ?? null;
+    }
+  } catch (err) {
+    result = { ok: false, error: (err as Error).message };
+  }
+  const r = await stub.queueBuilt(p.number, p.gen, result, pack);
+  if ("error" in r) throw new Error(`merge queue build ${rn.full}#${p.number}: ${r.error}`);
+  // The engine failed and the entry has attempts left: the queue delivers the step again.
+  if (r.ok === "retry") throw new Error(`merge queue build ${rn.full}#${p.number}: ${"error" in result ? result.error : "retry"}`);
 }
 
 /** A public repository's issue named issues elsewhere: record it on each. */

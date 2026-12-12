@@ -269,7 +269,10 @@ async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
   const child = spawn("pnpm", ["acceptance:serve"], {
     cwd: root,
-    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_FRONT_REFUSED_LOG: REFUSED },
+    // The real runner runs this suite's jobs. A runner without a working sandbox refuses jobs
+    // (docs/CI.md, Isolation); this suite checks gh against the Actions API, not the sandbox, and
+    // its own workflows are trusted, so it opts in explicitly where no sandbox can start.
+    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_FRONT_REFUSED_LOG: REFUSED, GITHOST_RUNNER_ALLOW_UNISOLATED: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });

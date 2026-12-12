@@ -1,0 +1,174 @@
+// The Repo DO's schema migrations (src/migrate.ts, docs/UPGRADING.md). Each aspect's entries
+// are numbered and append-only: a change to the Repo DO's tables is a new entry with its aspect's
+// next version, never an edit to one that has shipped. The order of REPO_MIGRATIONS is the
+// order entries apply in.
+import { ensureRateTables } from "../accounts/ratelimit";
+import { ensureSchema as ensureCiSchema, forgetSchema as forgetCiSchema } from "../ci/store";
+import { ensureEventTables } from "../events/emit";
+import { FORK_SCHEMA } from "../forks/store";
+import { ensureHookTables } from "../hooks/store";
+import { migrateCollab } from "../issues/schema";
+import { baseline, type Migration, tryExec } from "../migrate";
+import { migrateProvenance } from "../provenance/store";
+import { PROTECTION_SCHEMA } from "../pulls/protection";
+import { RELEASE_SCHEMA } from "../releases/store";
+import core0002 from "../../migrations/core/0002-r2-layout.sql";
+import ci0002 from "../../migrations/ci/0002-run-title.sql";
+import retention0001 from "../../migrations/retention/0001-due.sql";
+import ci0003 from "../../migrations/ci/0003-retention.sql";
+import ci0004 from "../../migrations/ci/0004-archive.sql";
+import search0001 from "../../migrations/search/0001-repo.sql";
+import ci0005 from "../../migrations/ci/0005-in-flight.sql";
+import queue0001 from "../../migrations/queue/0001-merge-queue.sql";
+import { ACCESS_SCHEMA, migrateAccess } from "./access";
+import { migrateDecisions } from "./decisions";
+
+/** Refs, the ref log, packs, meta and the first review tables, as they stood at 1e8d7149. */
+const CORE_SCHEMA = `
+      CREATE TABLE IF NOT EXISTS refs (
+        name TEXT PRIMARY KEY,
+        oid TEXT NOT NULL,
+        peeled TEXT
+      );
+      CREATE TABLE IF NOT EXISTS ref_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent TEXT NOT NULL,
+        ref TEXT NOT NULL,
+        old TEXT NOT NULL,
+        new TEXT NOT NULL,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS packs (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT NOT NULL UNIQUE,
+        objects INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        duplicates INTEGER NOT NULL DEFAULT 1,
+        agent TEXT NOT NULL,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS commit_pushes (
+        oid TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        seq INTEGER,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS pack_garbage (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      -- R2 prefixes of deleted repositories, emptied by the alarm a page at a time (deleteRepo).
+      CREATE TABLE IF NOT EXISTS sweeps (prefix TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      -- A deleted networked repository's packs, released to its network's ledger (which deletes
+      -- those no fork still holds) by the alarm.
+      CREATE TABLE IF NOT EXISTS pack_releases (
+        key TEXT NOT NULL,
+        holder TEXT NOT NULL,
+        network TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (key, holder)
+      );
+      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        data TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        target TEXT NOT NULL,
+        topic TEXT NOT NULL DEFAULT '',
+        author TEXT NOT NULL,
+        author_kind TEXT NOT NULL,
+        state TEXT NOT NULL,
+        head TEXT NOT NULL,
+        base TEXT,
+        revision INTEGER NOT NULL,
+        merged_oid TEXT,
+        merged_by TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS revisions (
+        review INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        head TEXT NOT NULL,
+        base TEXT,
+        by TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (review, revision)
+      );
+      CREATE TABLE IF NOT EXISTS comments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        review INTEGER NOT NULL,
+        author TEXT NOT NULL,
+        author_kind TEXT NOT NULL,
+        body TEXT NOT NULL,
+        path TEXT,
+        line INTEGER,
+        revision INTEGER NOT NULL,
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS verdicts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        review INTEGER NOT NULL,
+        by TEXT NOT NULL,
+        by_kind TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        revision INTEGER NOT NULL,
+        at INTEGER NOT NULL
+      );
+`;
+
+function core(storage: DurableObjectStorage): void {
+  const sql = storage.sql;
+  sql.exec(CORE_SCHEMA);
+  for (const stmt of [
+    "ALTER TABLE ref_log ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'",
+    "ALTER TABLE ref_log ADD COLUMN reason TEXT NOT NULL DEFAULT 'push'",
+    // Nonzero (a change count) while the index lacks this review's latest state.
+    "ALTER TABLE reviews ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1",
+    // Last computed mergeability and size: {head, tip, mergeable, conflicts, size}.
+    "ALTER TABLE reviews ADD COLUMN checked TEXT",
+  ])
+    tryExec(sql, stmt);
+  sql.exec("CREATE INDEX IF NOT EXISTS ref_log_new ON ref_log(new)");
+}
+
+/**
+ * The Repo DO's migrations, in the order they apply. Version 1 of each aspect is its schema code
+ * from before versions began, frozen (each function it calls says so). Add an entry at the end.
+ */
+export const REPO_MIGRATIONS: readonly Migration[] = [
+  baseline("releases", (s) => s.sql.exec(RELEASE_SCHEMA)),
+  baseline("forks", (s) => s.sql.exec(FORK_SCHEMA)),
+  baseline("events", (s) => ensureEventTables(s.sql)),
+  baseline("rate", (s) => ensureRateTables(s.sql)),
+  baseline("hooks", (s) => ensureHookTables(s.sql)),
+  baseline("core", core),
+  baseline("provenance", (s) => migrateProvenance(s.sql)),
+  baseline("access", (s) => {
+    s.sql.exec(ACCESS_SCHEMA);
+    migrateAccess(s.sql);
+  }),
+  baseline("protection", (s) => s.sql.exec(PROTECTION_SCHEMA)),
+  baseline("collab", migrateCollab),
+  baseline("decisions", (s) => migrateDecisions(s.sql)),
+  // CI's tables, made lazily before versions began (ci/store.ts ensureSchema). Forgotten first: its
+  // made-once cache must not skip the tables when they are made again (a restore drops them).
+  baseline("ci", (s) => {
+    forgetCiSchema(s.sql);
+    ensureCiSchema(s.sql);
+  }),
+  { aspect: "core", version: 2, name: "r2-layout", sql: core0002 },
+  { aspect: "ci", version: 2, name: "run-title", sql: ci0002 },
+  { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+  { aspect: "ci", version: 3, name: "retention", sql: ci0003 },
+  { aspect: "ci", version: 4, name: "archive", sql: ci0004 },
+  { aspect: "search", version: 1, name: "repo", sql: search0001 },
+  { aspect: "ci", version: 5, name: "in-flight", sql: ci0005 },
+  { aspect: "queue", version: 1, name: "merge-queue", sql: queue0001 },
+];

@@ -5,6 +5,7 @@ import type { RepoEvent } from "../events/emit";
 import { repoHtmlUrl } from "../accounts/names";
 import { handleOf } from "../events/emit";
 import { CONVERSATION_EVENTS, conversationPayload } from "./conversation";
+import { prunePrefix } from "../retention";
 
 export interface HookConfig {
   url: string;
@@ -37,17 +38,45 @@ export interface DeliveryRow {
   duration: number;
   delivered_at: number;
   attempt: number;
-  request: { headers: Record<string, string>; payload: string };
-  response: { headers: Record<string, string>; payload: string | null };
+  /** `cut`: the body's length when it was longer than githost stores (MAX_STORED_BODY). */
+  request: { headers: Record<string, string>; payload: string; cut?: number };
+  response: { headers: Record<string, string>; payload: string | null; cut?: number };
+  /** False when a redelivery can't send the original body (it was cut and its event has gone). */
+  redeliverable?: boolean;
 }
 
 /** GitHub's limit: 20 webhooks per event per repository. */
 export const MAX_HOOKS = 20;
 /** Deliveries kept per hook (older ones are pruned as new ones are recorded). */
 export const KEEP_DELIVERIES = 500;
-/** Stored request bodies past this are cut (redelivery then sends the event re-built). */
-const MAX_STORED_BODY = 256_000;
+/**
+ * Stored request and response bodies past this many characters are cut, with a marker saying so
+ * (docs/RETENTION.md). A redelivery of a cut request re-builds it from its event while the
+ * outbox still holds it (7 days, events/emit.ts).
+ */
+export const MAX_STORED_BODY = 65_536;
+/** Before 64 KB cuts were marked, request bodies were cut silently at this length. */
+const OLD_CUT = 256_000;
+/** How long a delivery's detail is kept, from its delivered_at (PRODUCT.md): 30 days. */
+export const DELIVERY_KEEP_MS = 30 * 86_400_000;
+const PRUNE_PAGE = 2_000;
 
+/** A body as stored: at most MAX_STORED_BODY characters, then a marker with its full length. */
+export function cutBody(body: string): { payload: string; cut?: number } {
+  if (body.length <= MAX_STORED_BODY) return { payload: body };
+  return { payload: body.slice(0, MAX_STORED_BODY) + `\n[githost: cut at ${MAX_STORED_BODY.toLocaleString("en-US")} of ${body.length.toLocaleString("en-US")} characters]`, cut: body.length };
+}
+
+/** Whether a stored request body is cut short (marked, or from before the marker). */
+export const isCut = (d: DeliveryRow): boolean => d.request.cut !== undefined || d.request.payload.length >= OLD_CUT;
+
+/** One page of deliveries past 30 days, oldest first by delivered_at (src/retention.ts). */
+export function pruneDeliveries(sql: SqlStorage, now: number): number | null {
+  return prunePrefix(sql, { table: "hook_deliveries", key: "id", time: "delivered_at", cutoff: now - DELIVERY_KEEP_MS, keepMs: DELIVERY_KEEP_MS, page: PRUNE_PAGE, now }).next;
+}
+
+// Frozen: version 1 of the Repo DO's "hooks" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export function ensureHookTables(sql: SqlStorage): void {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS hooks (
@@ -147,7 +176,7 @@ export function hooksFor(sql: SqlStorage, type: string): number[] {
     .map((h) => h.id);
 }
 
-type RawDelivery = Omit<DeliveryRow, "redelivery" | "request" | "response"> & { redelivery: number; request: string; response: string };
+type RawDelivery = Omit<DeliveryRow, "redelivery" | "request" | "response" | "redeliverable"> & { redelivery: number; request: string; response: string };
 
 const deliveryOf = (r: RawDelivery): DeliveryRow => ({ ...r, redelivery: !!r.redelivery, request: JSON.parse(r.request), response: JSON.parse(r.response) });
 
@@ -165,7 +194,8 @@ export function getDelivery(sql: SqlStorage, hookId: number, id: number): Delive
 }
 
 export function recordDelivery(sql: SqlStorage, d: Omit<DeliveryRow, "id">): number {
-  const req = { ...d.request, payload: d.request.payload.length > MAX_STORED_BODY ? d.request.payload.slice(0, MAX_STORED_BODY) : d.request.payload };
+  const req = { headers: d.request.headers, ...cutBody(d.request.payload) };
+  const res = { headers: d.response.headers, ...(d.response.payload === null ? { payload: null } : cutBody(d.response.payload)) };
   sql.exec(
     `INSERT INTO hook_deliveries (guid, hook_id, event, action, event_seq, redelivery, status_code, status, duration, delivered_at, attempt, request, response)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -181,7 +211,7 @@ export function recordDelivery(sql: SqlStorage, d: Omit<DeliveryRow, "id">): num
     d.delivered_at,
     d.attempt,
     JSON.stringify(req),
-    JSON.stringify(d.response),
+    JSON.stringify(res),
   );
   const id = sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   sql.exec(

@@ -53,10 +53,14 @@ export const SOURCE: Record<string, Source> = {
   mergePullRequest: S("mergePullRequest", 5, "PUT /repos/{o}/{r}/pulls/{n}/merge"),
   enablePullRequestAutoMerge: S("enablePullRequestAutoMerge", 4, "PUT /repos/{o}/{r}/pulls/{n}/auto-merge"),
   disablePullRequestAutoMerge: S("disablePullRequestAutoMerge", 2, "DELETE /repos/{o}/{r}/pulls/{n}/auto-merge"),
+  // The merge queue (pulls/routes.ts): each the pull 1 and the Repo DO 1 past authorize.
+  enqueuePullRequest: S("enqueuePullRequest", 2, "PUT /repos/{o}/{r}/pulls/{n}/queue"),
+  dequeuePullRequest: S("dequeuePullRequest", 2, "DELETE /repos/{o}/{r}/pulls/{n}/queue"),
+  mergeQueue: S("mergeQueue", 1, "GET /repos/{o}/{r}/merge-queue?branch="),
 };
 
 /** Levels: `policy` (authorize's access table), `repo`, `issue` (an issue's or a PR's issue part), `pullBase` (a PR as lists give it), `pull` (as GET pull gives it). */
-const LEVEL_SOURCE: Record<string, string> = { repo: "repo", issue: "issue", pullBase: "pull", pull: "pull" };
+const LEVEL_SOURCE: Record<string, string> = { repo: "repo", issue: "issue", pullBase: "pull", pull: "pull", mergeQueue: "mergeQueue" };
 
 /** Levels a field's object(s) carry. */
 export const PROVIDES: Record<string, string[]> = {
@@ -93,7 +97,8 @@ export const NEEDS: Record<string, string> = {
   ...fields("Repository", "description defaultBranchRef createdAt pushedAt updatedAt owner", "repo"),
   ...fields("Issue", `${SHARED} stateReason comments`, "issue"),
   ...fields("PullRequest", `${SHARED} comments`, "issue"),
-  ...fields("PullRequest", "merged mergedAt isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner autoMergeRequest", "pullBase"),
+  ...fields("PullRequest", "merged mergedAt isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry", "pullBase"),
+  ...fields("MergeQueue", "configuration entries", "mergeQueue"),
   ...fields("PullRequest", "mergeable mergeStateStatus additions deletions changedFiles commits reviewRequests reviews latestReviews reviewDecision", "pull"),
 };
 
@@ -120,6 +125,8 @@ export const CALLS: Record<string, string> = {
   "Mutation.mergePullRequest": "mergePullRequest",
   "Mutation.enablePullRequestAutoMerge": "enablePullRequestAutoMerge",
   "Mutation.disablePullRequestAutoMerge": "disablePullRequestAutoMerge",
+  "Mutation.enqueuePullRequest": "enqueuePullRequest",
+  "Mutation.dequeuePullRequest": "dequeuePullRequest",
 };
 
 /** The source that loads `level` on an object of `type` (a pull request loads every level from its page). */

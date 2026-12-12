@@ -5,9 +5,10 @@ import { addOwners, setMembership } from "../accounts/orgs";
 import { ACCEPTANCE_ORG, invalidLogin, slugify, validLogin, validTeamSlug } from "../accounts/names";
 import { isRole, type Role } from "../auth/actions";
 import type { Authenticated } from "../auth/authorize";
-import { accountStub, type Env, json, registry } from "../env";
+import { accountStub, type Env, json } from "../env";
 import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
+import { accountsForWrite, lookupAccounts } from "../registry-client";
 
 /** POST /api/orgs: registry lookup + create (2) + base role + members + one call per owner. */
 // Each owner is one call to their own Account DO (its memberships copy): 3 keeps org create at
@@ -35,7 +36,7 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     // Each owner is one more DO call (their memberships copy): capped to stay within the budget.
     if (!Array.isArray(owners) || owners.length > MAX_OWNERS || !owners.every((o) => typeof o === "string"))
       fail(400, `owners must be a list of at most ${MAX_OWNERS} logins`);
-    const found = owners.length ? await registry(env).accounts(owners as string[]) : [];
+    const found = owners.length ? await accountsForWrite(env, owners as string[]) : [];
     if (found.length !== owners.length || found.some((a) => a.type !== "User")) fail(422, "owners must be existing people");
     const role = v.baseRole === undefined ? "read" : baseRole(v.baseRole);
     const id = await createAccount(env, { login, type: "Organization", name: optStr(v.fullName, "fullName", 200) ?? "", baseRole: role });
@@ -85,7 +86,7 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
       manage();
       if (m === "DELETE") return (await setMembership(env, view!.login, b, null, by)) ? new Response(null, { status: 204 }) : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
-      const [acct] = await registry(env).accounts([b]);
+      const [acct] = await accountsForWrite(env, [b]);
       if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
       await setMembership(env, view!.login, acct!.login, role, by);
       return json({ login: acct!.login, role });

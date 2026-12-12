@@ -9,11 +9,12 @@
 // merge) folds into the act it belongs to (lib/feedrows.ts).
 import { useEffect, useRef, useState } from "react";
 import type { EventPage, GitEvent } from "../lib/api";
-import { absolute, agentPath, commitPath, describeUpdate, identityHue, middleRef, orgPath, relative, repoPath, reviewPath, short } from "../lib/format";
+import { absolute, agentPath, commitPath, describeUpdate, identityHue, issuePath, middleRef, orgPath, pullPath, relative, repoPath, short } from "../lib/format";
+import { shown } from "../lib/feed";
 import { excerpt, feedRows, ownersIn, refWords, sessionOf } from "../lib/feedrows";
 
-/** The event types this feed renders (lib/api.ts SHOWN_TYPES); issue and PR events aren't shown yet. */
-const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
+/** The event types this feed asks for (lib/api.ts SHOWN_TYPES, kept here so the island doesn't bundle lib/api). */
+const SHOWN_TYPES = "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
 
 interface Props {
   initial: GitEvent[];
@@ -56,7 +57,7 @@ function refAct(e: RefUpdate, times?: number): React.ReactNode {
   const how = describeUpdate(e.old, e.new);
   const chip = <Chip name={r.name} full={e.ref} />;
   const n = times ? ` ${times} times` : "";
-  if (r.kind === "pull") return <>{how === "deleted" ? "removed the head of" : "moved the head of"} <a href={reviewPath(e.repo, r.name)}>pull request #{r.name}</a>{n}</>;
+  if (r.kind === "pull") return <>{how === "deleted" ? "removed the head of" : "moved the head of"} <a href={pullPath(e.repo, r.name)}>pull request #{r.name}</a>{n}</>;
   if (r.kind === "tag") return how === "deleted" ? <>deleted tag {chip}</> : (e.reason as string) === "release" ? <>released {chip}</> : how === "created" ? <>tagged {chip}</> : <>moved tag {chip}{n}</>;
   if (how === "created") return <>created {r.kind === "branch" ? "branch " : ""}{chip}</>;
   if (how === "deleted") return <>deleted {r.kind === "branch" ? "branch " : ""}{chip}</>;
@@ -64,7 +65,7 @@ function refAct(e: RefUpdate, times?: number): React.ReactNode {
   return <>pushed to {chip}{n}</>;
 }
 
-const pr = (e: { repo: string; review: string | number }) => <a href={reviewPath(e.repo, e.review)}>pull request #{String(e.review)}</a>;
+const pr = (e: { repo: string; number: number }) => <a href={pullPath(e.repo, e.number)}>pull request #{e.number}</a>;
 
 interface RowProps { e: GitEvent; run?: RefUpdate[]; at?: string; fresh: boolean; showWho: boolean; showRepo: boolean; owner?: string }
 
@@ -80,25 +81,32 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
       if (refWords(e.ref).kind !== "pull" || describeUpdate(e.old, e.new) !== "deleted") meta.push(<Change key="c" repo={e.repo} old={oldest.old} now={e.new} />);
       break;
     }
-    case "review.opened":
-      what = <>opened <a className="fe-title" href={reviewPath(e.repo, e.review)}>{e.title}</a> <span className="fe-num">#{String(e.review)}</span>{inRepo}</>;
-      meta.push(<span key="t">into <Chip name={refWords(e.target).name} full={e.target} />{at && <> at <Oid repo={e.repo} oid={at} /></>}</span>);
+    case "pull_request": {
+      if (e.action === "opened") {
+        what = <>opened <a className="fe-title" href={pullPath(e.repo, e.number)}>{e.title}</a> <span className="fe-num">#{e.number}</span>{inRepo}</>;
+        const base = e.pull_request?.base?.ref;
+        if (base || at) meta.push(<span key="t">{base && <>into <Chip name={refWords(base).name} full={base} /></>}{at && <>{base ? " " : ""}at <Oid repo={e.repo} oid={at} /></>}</span>);
+      } else if (e.action === "synchronize") {
+        what = <>{e.revision ? `pushed revision ${e.revision} to` : "pushed to"} {pr(e)}{inRepo}</>;
+        if (at) meta.push(<span key="a">at <Oid repo={e.repo} oid={at} /></span>);
+      } else if (e.action === "closed" && e.merged) {
+        const base = e.pull_request?.base?.ref;
+        what = <>merged {pr(e)}{base && <> into <Chip name={refWords(base).name} full={base} /></>}{inRepo}</>;
+        if (e.merge_commit_sha) meta.push(<span key="m">{e.merge_method === "fast-forward" ? "fast-forward to" : `${e.merge_method ?? "merge"} as`} <Oid repo={e.repo} oid={e.merge_commit_sha} /></span>);
+      } else what = <>{e.action} {pr(e)}{inRepo}</>;
       break;
-    case "review.updated":
-      what = <>pushed revision {e.revision} to {pr(e)}{inRepo}</>;
-      if (at ?? e.head) meta.push(<span key="a">at <Oid repo={e.repo} oid={at ?? e.head} /></span>);
+    }
+    case "pull_request_review":
+      what = <>{e.state === "APPROVED" ? "approved" : e.state === "CHANGES_REQUESTED" ? "requested changes on" : "reviewed"} {pr(e)}{inRepo}</>;
+      if (e.body) quote = excerpt(e.body);
       break;
-    case "review.commented":
+    case "pull_request_review_comment":
       what = <>commented on {pr(e)}{inRepo}</>;
       if (e.body) quote = <>{e.path && <span className="mono fe-path">{e.path}{e.line ? `:${e.line}` : ""}</span>}{excerpt(e.body)}</>;
       break;
-    case "review.verdict":
-      what = <>{e.verdict === "approve" ? "approved" : "requested changes on"} {pr(e)}{inRepo}</>;
+    case "issue_comment":
+      what = <>commented on {e.pull ? pr(e) : <a href={issuePath(e.repo, e.number)}>issue #{e.number}</a>}{inRepo}</>;
       if (e.body) quote = excerpt(e.body);
-      break;
-    case "review.merged":
-      what = <>merged {pr(e)} into <Chip name={refWords(e.target).name} full={e.target} />{inRepo}</>;
-      meta.push(<span key="m">{e.method === "fast-forward" ? "fast-forward to" : `${e.method} as`} <Oid repo={e.repo} oid={e.mergedOid} /></span>);
       break;
     default:
       what = <>did something{inRepo}</>;
@@ -138,7 +146,7 @@ const MAX = 200;
 const key = (e: GitEvent) => `${e.repo}:${e.id}`;
 
 export default function ActivityFeed({ initial, cursor: start, repo, agent, live = false, label = "Events, newest first", empty = "Nothing has happened yet. Events appear here as agents push and review." }: Props) {
-  const [events, setEvents] = useState<GitEvent[]>(() => [...initial].reverse());
+  const [events, setEvents] = useState<GitEvent[]>(() => [...initial].reverse().filter(shown));
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState<"live" | "paused" | "retrying">("live");
@@ -178,11 +186,12 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent, live
           cursor.current = page.cursor || cursor.current;
           setStatus("live");
           delay = 1000;
-          if (page.events.length) {
-            const added = [...page.events].reverse();
+          // Labels, assignments and the like arrive too (same types): the feed leaves them out.
+          const added = [...page.events].reverse().filter(shown);
+          if (added.length) {
             setEvents((prev) => [...added, ...prev].slice(0, MAX));
             setFresh(new Set(added.map(key)));
-            setAnnounce(`${page.events.length} new ${page.events.length === 1 ? "event" : "events"}`);
+            setAnnounce(`${added.length} new ${added.length === 1 ? "event" : "events"}`);
           }
         } catch {
           if (ctl.signal.aborted) return;

@@ -21,8 +21,9 @@
       { "name": "ACCOUNT", "class_name": "Account" }
     ]
   },
-  // Declarative exports (a fresh deployment, so no migration history). The Durable
-  // Object classes keep their state in SQLite; Engine also drives its container.
+  // Declarative exports: after the first deploy, this is the classes' history. Never remove an
+  // entry: delete with "state": "deleted", rename with "state": "renamed" (docs/UPGRADING.md).
+  // The Durable Object classes keep their state in SQLite; Engine also drives its container.
   "exports": {
     "Registry": { "type": "durable-object", "storage": "sqlite" },
     "Repo": { "type": "durable-object", "storage": "sqlite" },
@@ -85,8 +86,19 @@
   // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/DEPLOY.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
   "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
+  // Global read copies (program reads.md; src/mirror.ts). Ids are the owner's, at deploy
+  // (docs/DEPLOY.md "D1": create both, enable read replication). Their writer DOs apply the
+  // migrations (src/d1migrate.ts); there is no `wrangler d1 migrations apply` step.
+  "d1_databases": [
+    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" },
+    { "binding": "DB_INDEX", "database_name": "githost-index", "database_id": "00000000-0000-0000-0000-000000000000" }
+  ],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
-  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  "rules": [
+    { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
+    // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).
+    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }
+  ],
   "vars": {
     // Built into request URLs only; with ENGINE bound, requests go through the binding.
     "ENGINE_URL": "http://engine",

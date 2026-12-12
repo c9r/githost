@@ -1,10 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
 import type { TokenLimits } from "../auth/can";
-import { type Env, registry } from "../env";
+import { type Env } from "../env";
 import { actorOf, emit, ensureEventTables, type EventActor, Outbox, orgIdentity, setOrgIdentity } from "../events/emit";
 import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, type RateState, type Resource } from "./ratelimit";
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
+import retention0001 from "../../migrations/retention/0001-due.sql";
+import account0002 from "../../migrations/account/0002-tokens-ended.sql";
+import { pruneByTime, retain, retainBy } from "../retention";
+import { lookupAccounts } from "../registry-client";
+import { warnIfLarge } from "../storagewatch";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
@@ -108,6 +114,132 @@ export function tokenLive(t: { revoked_at: number | null; expires_at: number | n
 const TOUCH_MS = 60_000;
 
 /**
+ * The account schema from before versions began (githost 1e8d7149), frozen: version 1 of
+ * ACCOUNT_MIGRATIONS (src/migrate.ts). A change is a new entry at the end of the list.
+ */
+function accountBaseline(sql: SqlStorage): void {
+  // An org's membership and team changes are events (MODEL.md §5), from its own outbox:
+  // repo null, organization {id, login}; the router gives them to the index.
+  ensureEventTables(sql);
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS account (
+      id INTEGER NOT NULL,
+      login TEXT NOT NULL,
+      type TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      owner TEXT,
+      site_admin INTEGER NOT NULL DEFAULT 0,
+      base_role TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tokens (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      hash TEXT NOT NULL UNIQUE,
+      full INTEGER NOT NULL,
+      permissions TEXT NOT NULL DEFAULT '{}',
+      repositories TEXT NOT NULL DEFAULT '"all"',
+      refs TEXT,
+      expires_at INTEGER,
+      last_used_at INTEGER,
+      revoked_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS members (
+      login_lc TEXT PRIMARY KEY,
+      login TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('member', 'owner'))
+    );
+    CREATE TABLE IF NOT EXISTS teams (
+      slug TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      tid INTEGER
+    );
+    -- Counters (next_team: teams.tid, never reused even after a team is deleted).
+    CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS team_members (
+      slug TEXT NOT NULL,
+      login_lc TEXT NOT NULL,
+      PRIMARY KEY (slug, login_lc)
+    );
+    CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login_lc);
+    -- A person's or agent's own copy of the orgs it belongs to (GET /user/orgs), written by
+    -- accounts/orgs.ts setMembership after the org's members row.
+    CREATE TABLE IF NOT EXISTS memberships (
+      org_lc TEXT PRIMARY KEY,
+      org TEXT NOT NULL,
+      role TEXT NOT NULL
+    );
+    -- An org's copy of the repositories each team is granted (GET /orgs/:org/teams/:slug/repos),
+    -- written by accounts/grants.ts setTeamGrant before the Repo DO's team_grants row.
+    CREATE TABLE IF NOT EXISTS team_repos (
+      slug TEXT NOT NULL,
+      repo_lc TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      role TEXT NOT NULL,
+      PRIMARY KEY (slug, repo_lc)
+    );
+    CREATE INDEX IF NOT EXISTS team_repos_repo ON team_repos(repo_lc);
+  `);
+  // An owner's agents (accounts/agents.ts): a copy for listing in one call, written by the
+  // owner's routes alongside the agent's own Account DO.
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS agents (
+      login_lc TEXT PRIMARY KEY,
+      login TEXT NOT NULL,
+      id INTEGER NOT NULL DEFAULT 0,
+      name TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      revoked INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  ensureRateTables(sql);
+  for (const [col, ddl] of [
+    ["bio", "ALTER TABLE account ADD COLUMN bio TEXT NOT NULL DEFAULT ''"],
+    ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
+    // An owner's caps on this agent's rate limits (JSON Caps), or null: the defaults.
+    ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
+    // A Bot's owner's account id (provenance). Set at creation; older Bots get it from alarm().
+    ["owner_id", "ALTER TABLE account ADD COLUMN owner_id INTEGER"],
+  ]) {
+    try {
+      sql.exec(`SELECT ${col} FROM account LIMIT 0`);
+    } catch {
+      sql.exec(ddl);
+    }
+  }
+  // The agents count, kept (addAgent checks it against MAX_AGENTS without counting the list).
+  initAgentsCount(sql);
+  // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
+  try {
+    sql.exec("SELECT tid FROM teams LIMIT 0");
+  } catch {
+    sql.exec("ALTER TABLE teams ADD COLUMN tid INTEGER");
+    for (const t of sql.exec<{ slug: string }>("SELECT slug FROM teams ORDER BY created_at, slug").toArray())
+      sql.exec("UPDATE teams SET tid = ? WHERE slug = ?", sql.exec<{ v: number }>("INSERT INTO counters (k, v) VALUES ('next_team', 1) ON CONFLICT (k) DO UPDATE SET v = v + 1 RETURNING v").one().v, t.slug);
+  }
+}
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
+  baseline("account", (s) => accountBaseline(s.sql)),
+  { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+  { aspect: "account", version: 2, name: "tokens-ended", sql: account0002 },
+];
+
+/** How long a revoked or expired personal access token is kept after it ended (docs/RETENTION.md). */
+export const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
+/** When a token ended: the earlier of its revocation and its expiry (the tokens_ended index's expression). */
+const ENDED = "min(coalesce(revoked_at, expires_at), coalesce(expires_at, revoked_at))";
+
+/** One page of personal access tokens that ended more than 90 days ago (src/retention.ts). */
+export function pruneEndedTokens(sql: SqlStorage, now: number): number | null {
+  return pruneByTime(sql, { table: "tokens", time: ENDED, where: "kind = 'p'", cutoff: now - ENDED_TOKEN_KEEP_MS, keepMs: ENDED_TOKEN_KEEP_MS, page: 2_000, now });
+}
+
+/**
  * One per account (idFromName(login lowercased)), SQLite: the profile; for people and agents,
  * their tokens and sessions (hashed); for orgs, members, teams and the base role.
  */
@@ -118,113 +250,12 @@ export class Account extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    // An org's membership and team changes are events (MODEL.md §5), from its own outbox:
-    // repo null, organization {id, login}; the router gives them to the index.
-    ensureEventTables(this.sql);
+    applyAspectMigrations(ctx.storage, ACCOUNT_MIGRATIONS);
     this.outbox = new Outbox({ sql: this.sql, queue: env.EVENTS, storage: ctx.storage, state: () => null });
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS account (
-        id INTEGER NOT NULL,
-        login TEXT NOT NULL,
-        type TEXT NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        owner TEXT,
-        site_admin INTEGER NOT NULL DEFAULT 0,
-        base_role TEXT,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS tokens (
-        id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL,
-        name TEXT NOT NULL DEFAULT '',
-        hash TEXT NOT NULL UNIQUE,
-        full INTEGER NOT NULL,
-        permissions TEXT NOT NULL DEFAULT '{}',
-        repositories TEXT NOT NULL DEFAULT '"all"',
-        refs TEXT,
-        expires_at INTEGER,
-        last_used_at INTEGER,
-        revoked_at INTEGER,
-        created_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS members (
-        login_lc TEXT PRIMARY KEY,
-        login TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('member', 'owner'))
-      );
-      CREATE TABLE IF NOT EXISTS teams (
-        slug TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        created_at INTEGER NOT NULL,
-        tid INTEGER
-      );
-      -- Counters (next_team: teams.tid, never reused even after a team is deleted).
-      CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS team_members (
-        slug TEXT NOT NULL,
-        login_lc TEXT NOT NULL,
-        PRIMARY KEY (slug, login_lc)
-      );
-      CREATE INDEX IF NOT EXISTS team_members_login ON team_members(login_lc);
-      -- A person's or agent's own copy of the orgs it belongs to (GET /user/orgs), written by
-      -- accounts/orgs.ts setMembership after the org's members row.
-      CREATE TABLE IF NOT EXISTS memberships (
-        org_lc TEXT PRIMARY KEY,
-        org TEXT NOT NULL,
-        role TEXT NOT NULL
-      );
-      -- An org's copy of the repositories each team is granted (GET /orgs/:org/teams/:slug/repos),
-      -- written by accounts/grants.ts setTeamGrant before the Repo DO's team_grants row.
-      CREATE TABLE IF NOT EXISTS team_repos (
-        slug TEXT NOT NULL,
-        repo_lc TEXT NOT NULL,
-        repo TEXT NOT NULL,
-        role TEXT NOT NULL,
-        PRIMARY KEY (slug, repo_lc)
-      );
-      CREATE INDEX IF NOT EXISTS team_repos_repo ON team_repos(repo_lc);
-    `);
-    // An owner's agents (accounts/agents.ts): a copy for listing in one call, written by the
-    // owner's routes alongside the agent's own Account DO.
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS agents (
-        login_lc TEXT PRIMARY KEY,
-        login TEXT NOT NULL,
-        id INTEGER NOT NULL DEFAULT 0,
-        name TEXT NOT NULL DEFAULT '',
-        created_at INTEGER NOT NULL,
-        revoked INTEGER NOT NULL DEFAULT 0
-      );
-    `);
-    ensureRateTables(this.sql);
-    for (const [col, ddl] of [
-      ["bio", "ALTER TABLE account ADD COLUMN bio TEXT NOT NULL DEFAULT ''"],
-      ["revoked_at", "ALTER TABLE account ADD COLUMN revoked_at INTEGER"],
-      // An owner's caps on this agent's rate limits (JSON Caps), or null: the defaults.
-      ["rate_limit", "ALTER TABLE account ADD COLUMN rate_limit TEXT"],
-      // A Bot's owner's account id (provenance). Set at creation; older Bots get it from alarm().
-      ["owner_id", "ALTER TABLE account ADD COLUMN owner_id INTEGER"],
-    ]) {
-      try {
-        this.sql.exec(`SELECT ${col} FROM account LIMIT 0`);
-      } catch {
-        this.sql.exec(ddl);
-      }
-    }
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
     if (this.needsOwnerId()) ctx.blockConcurrencyWhile(async () => {
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
     });
-    // The agents count, kept (addAgent checks it against MAX_AGENTS without counting the list).
-    initAgentsCount(this.sql);
-    // teams.tid: the team's id, never reused (Repo DOs' team grants and can() match by it).
-    try {
-      this.sql.exec("SELECT tid FROM teams LIMIT 0");
-    } catch {
-      this.sql.exec("ALTER TABLE teams ADD COLUMN tid INTEGER");
-      for (const t of this.sql.exec<{ slug: string }>("SELECT slug FROM teams ORDER BY created_at, slug").toArray())
-        this.sql.exec("UPDATE teams SET tid = ? WHERE slug = ?", this.nextTeamId(), t.slug);
-    }
   }
 
   private info(): AccountInfo | null {
@@ -368,6 +399,7 @@ export class Account extends DurableObject<Env> {
     );
     // Sessions are short-lived: drop the expired ones as new ones come.
     if (kind === "s") this.sql.exec("DELETE FROM tokens WHERE kind = 's' AND expires_at < ?", now);
+    else if (o.expiresAt) await retainBy(this.ctx.storage, "tokens", o.expiresAt + ENDED_TOKEN_KEEP_MS);
     return { token, row: this.row(this.sql.exec<Row>("SELECT * FROM tokens WHERE id = ?", id).one()) };
   }
 
@@ -383,6 +415,26 @@ export class Account extends DurableObject<Env> {
     return out && { session: out.token, expiresAt, account: v.account };
   }
 
+  /**
+   * A session for a person who signed in with a linked external identity (signin/flow.ts, which
+   * has verified it). With `admin`, they have just claimed the instance as its first
+   * administrator: the flag is set (and announced, for the index's list) in the same call.
+   */
+  async openSession(o: { admin?: boolean } = {}): Promise<{ session: string; expiresAt: number; account: AccountInfo } | null> {
+    const a = this.info();
+    if (!a || a.type !== "User" || a.revokedAt !== null) return null;
+    if (o.admin && !a.siteAdmin) {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("UPDATE account SET site_admin = 1");
+        emit(this.sql, { type: "account", action: "edited", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type }, site_admin: true } });
+      });
+      await this.outbox.flush();
+    }
+    const expiresAt = Date.now() + SESSION_MS;
+    const out = await this.createToken({ kind: "s", full: true, expiresAt });
+    return out && { session: out.token, expiresAt, account: this.info()! };
+  }
+
   endSession(hash: string): void {
     this.sql.exec("DELETE FROM tokens WHERE kind = 's' AND hash = ?", hash);
   }
@@ -391,8 +443,11 @@ export class Account extends DurableObject<Env> {
     return this.sql.exec<Row>("SELECT * FROM tokens WHERE kind = 'p' ORDER BY created_at, id LIMIT 500").toArray().map((t) => this.row(t));
   }
 
-  revokeToken(id: string): boolean {
-    return this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE id = ? AND kind = 'p' AND revoked_at IS NULL", Date.now(), id).rowsWritten > 0;
+  async revokeToken(id: string): Promise<boolean> {
+    const now = Date.now();
+    const ok = this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE id = ? AND kind = 'p' AND revoked_at IS NULL", now, id).rowsWritten > 0;
+    if (ok) await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
+    return ok;
   }
 
   /**
@@ -412,6 +467,7 @@ export class Account extends DurableObject<Env> {
         this.accountEvent(a, "revoked", by);
       }
     });
+    await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
     await this.outbox.flush();
     return true;
   }
@@ -542,12 +598,17 @@ export class Account extends DurableObject<Env> {
   }
 
   /**
-   * Retries what the outbox couldn't send (it sets the alarm), and fills a Bot's owner id when
+   * Retries what the outbox couldn't send (it sets the alarm), deletes sent events past 7 days
+   * and tokens 90 days after they ended (a page of each, docs/RETENTION.md), and fills a Bot's owner id when
    * it was made before ids were kept: one Registry lookup, once per account, never on a request.
    */
   async alarm(): Promise<void> {
     await this.backfillOwnerId();
     await this.outbox.flush();
+    const now = Date.now();
+    await this.outbox.prune(now);
+    await retain(this.ctx.storage, "tokens", now, (t) => pruneEndedTokens(this.sql, t));
+    await warnIfLarge(this.ctx.storage, `Account DO ${this.info()?.login ?? this.ctx.id.toString()}`, now);
   }
 
   /** A Bot with an owner login and no owner id (made before provenance). */
@@ -559,7 +620,7 @@ export class Account extends DurableObject<Env> {
   private async backfillOwnerId(): Promise<void> {
     const owner = this.needsOwnerId();
     if (!owner) return;
-    const [o] = await registry(this.env).accounts([owner]);
+    const [o] = await lookupAccounts(this.env, [owner]);
     if (o) this.sql.exec("UPDATE account SET owner_id = ? WHERE owner_id IS NULL", o.id);
   }
 

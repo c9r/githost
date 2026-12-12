@@ -2,7 +2,7 @@
 /**
  * Code → Branches: a page of branches (the default first, then the most recently committed), each
  * with its tip's author and age, ahead/behind against the default, the open pull request from it,
- * and whether it merges only by review. One API call (GET /api/repos/:repo/branches).
+ * and whether it merges only by pull request. One API call (GET /api/repos/:repo/branches).
  */
 import DataTable from "../../../components/DataTable.astro";
 import Label from "../../../components/Label.astro";
@@ -72,7 +72,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                   </span>
                 ) : <span class="muted">no PR</span>}
               </td>
-              <td data-label="Protection">{b.protected ? <Label size="sm">merge by review only</Label> : <Label size="sm">direct push</Label>}</td>
+              <td data-label="Protection">{b.protected ? <Label size="sm">merge by pull request only</Label> : <Label size="sm">direct push</Label>}</td>
               <td class="nowrap small">
                 <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a> ·{" "}
                 <a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a>

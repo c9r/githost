@@ -14,6 +14,9 @@ export interface Env {
   INDEX: DurableObjectNamespace<Index>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
   INBOX: DurableObjectNamespace<Inbox>;
+  /** Global read copies (program reads.md; src/mirror.ts): the Registry's, and the index's. */
+  DB_ACCOUNTS: D1Database;
+  DB_INDEX: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
   EVENTS?: Queue<QueueBody>;
   INDEX_QUEUE?: Queue<QueueBody>;
@@ -25,8 +28,14 @@ export interface Env {
   HOOK_DELIVERIES?: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
-  /** Bearer token for /acceptance/* (administrator). */
+  /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
+  WEBHOOK_PRIVATE_TARGETS?: string;
+  /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/CI.md. */
+  CI_MAX_INFLIGHT_DISPATCHES?: string;
+  /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */
   ACCEPTANCE_TOKEN?: string;
+  /** `pnpm selfhost`'s token for /-/setup/* only, new on every run (src/setup/migrate.ts). */
+  SETUP_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
   INTERNAL_SECRET?: string;
   /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */
@@ -59,6 +68,29 @@ export interface Env {
   ANON_LIMITER?: RateLimit;
   /** Tests only (tests/api/limits.mjs, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */
   RATE_LIMITS?: string;
+  /**
+   * Sign-in with providers (src/signin/, docs/SIGNIN.md). Each provider is enabled when its client
+   * id (a var) and secret (a secret) are set, and AUTH_SECRET (a secret: ≥ 32 random bytes) signs
+   * the flow's short-lived cookies.
+   */
+  AUTH_SECRET?: string;
+  AUTH_GITHUB_CLIENT_ID?: string;
+  AUTH_GITHUB_CLIENT_SECRET?: string;
+  /** GitHub Enterprise Server (or the local mock): its web origin, and its API base if not <origin>/api/v3. */
+  AUTH_GITHUB_URL?: string;
+  AUTH_GITHUB_API_URL?: string;
+  AUTH_GOOGLE_CLIENT_ID?: string;
+  AUTH_GOOGLE_CLIENT_SECRET?: string;
+  /** Tests only: the local mock IdP standing in for https://accounts.google.com. */
+  AUTH_GOOGLE_ISSUER?: string;
+  /** A generic OIDC provider (Okta, Entra ID, Google Workspace, Keycloak, …) by issuer URL. */
+  AUTH_OIDC_ISSUER?: string;
+  AUTH_OIDC_CLIENT_ID?: string;
+  AUTH_OIDC_CLIENT_SECRET?: string;
+  /** What the sign-in page calls it ("Okta", "Acme SSO"); default "Single sign-on". */
+  AUTH_OIDC_NAME?: string;
+  /** Secret: the setup command's one-time code for claiming the instance as its first administrator. */
+  ADMIN_CLAIM?: string;
 }
 
 export function registry(env: Env) {

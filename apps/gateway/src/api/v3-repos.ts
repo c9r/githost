@@ -7,8 +7,9 @@ import { deleteRepo } from "../accounts/create";
 import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
-import { accountStub, indexStub, registry } from "../env";
-import type { OutEvent } from "../events/index-do";
+import { accountStub, repoStub } from "../env";
+import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/index-do";
+import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
 import type { Actor } from "../repo";
@@ -17,6 +18,8 @@ import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
+import { accountsForWrite, lookupAccounts } from "../registry-client";
+import * as IndexReads from "../events/index-reads";
 
 const R = "/repos/:owner/:repo";
 
@@ -47,7 +50,7 @@ export async function repoNow(c: V3Ctx) {
   if (!info) return ghFail(404, "Not Found");
   let ownerId = info.ownerId ?? null;
   if (ownerId === null) {
-    const [o] = await registry(c.env).accounts([info.owner]);
+    const [o] = await lookupAccounts(c.env, [info.owner]);
     if (o) {
       ownerId = o.id;
       await c.repo.setOwnerId(o.id);
@@ -92,6 +95,17 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
   if (b.visibility !== undefined) vis = b.visibility === "public" || b.visibility === "private" ? b.visibility : ghFail(422, "visibility must be public or private");
   if (b.private !== undefined) vis = b.private === true ? "private" : b.private === false ? "public" : ghFail(422, "private must be a boolean");
   if (vis === "public" && c.full!.owner.toLowerCase() === ACCEPTANCE_ORG) ghFail(422, "acceptance repositories are always private");
+  // A fork of a private repository stays private, as on GitHub: making it public would publish
+  // the parent's history to everyone (hardening.md M1). Its parent is asked as it is now (1 call).
+  if (vis === "public" && vis !== c.policy!.visibility) {
+    const f = await c.repo.forkInfo();
+    if (f.parent) {
+      const parent = await repoStub(c.env, f.parent).policy(null);
+      const same = parent && (f.parentId === null || parent.id === f.parentId);
+      if (!same || parent!.visibility !== "public")
+        ghFail(422, "a fork of a private repository can't be made public", { errors: [{ resource: "Repository", field: "visibility", code: "invalid" }] });
+    }
+  }
   const description = descriptionOf(b.description);
   const branch = b.default_branch;
   if (branch !== undefined && (typeof branch !== "string" || !branch || branch.startsWith("refs/")))
@@ -135,7 +149,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   const all = [...info.collaborators].sort((x, y) => x.login.toLowerCase().localeCompare(y.login.toLowerCase())).slice(0, 500);
   const p = paging(c.url);
   const slice = all.slice((p.page - 1) * p.perPage, p.page * p.perPage);
-  const ids = new Map((slice.length ? await registry(c.env).accounts(slice.map((x) => x.login)) : []).map((a) => [a.login.toLowerCase(), a]));
+  const ids = new Map((slice.length ? await lookupAccounts(c.env, slice.map((x) => x.login)) : []).map((a) => [a.login.toLowerCase(), a]));
   return pageResponse(c, p, slice.map((x) => collaboratorShape(c, x, ids.get(x.login.toLowerCase()))), false, all.length);
 }
 
@@ -146,7 +160,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
 async function roleOfLogin(c: V3Ctx, login: string): Promise<{ account: AccountRef | null; role: Role | null }> {
   if (!validLogin(login)) return { account: null, role: null };
   const owner = c.policy!.owner;
-  const [[a], part, view] = await Promise.all([registry(c.env).accounts([login]), c.repo.policy(login), accountStub(c.env, owner).ownerView(login)]);
+  const [[a], part, view] = await Promise.all([lookupAccounts(c.env, [login]), c.repo.policy(login), accountStub(c.env, owner).ownerView(login)]);
   if (!a || a.type === "Organization" || !part) return { account: a ?? null, role: null };
   const subject: Subject = {
     id: a.id,
@@ -189,7 +203,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
   const pats = b.ref_patterns;
   const refs = pats === undefined || pats === null ? null : Array.isArray(pats) && pats.length && pats.every(validPattern) ? (pats as string[]).map(normalizePattern) : ghFail(422, "ref_patterns must be a non-empty list of ref patterns, or null");
   if (!validLogin(c.params.username)) ghFail(404, "Not Found");
-  const [a] = await registry(c.env).accounts([c.params.username]);
+  const [a] = await accountsForWrite(c.env, [c.params.username]);
   if (!a || a.type === "Organization") ghFail(404, "Not Found");
   const prev = await c.repo.setCollaborator({ login: a!.login, type: a!.type as Collaborator["type"], role, refs, id: a!.id }, actor(c));
   if (prev) return noContent();
@@ -290,29 +304,32 @@ function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
   };
 }
 
-/** As GitHub: the newest 300 events at most. */
-const MAX_EVENTS = 300;
-
-/** `GET /repos/:owner/:repo/events`: newest first (metadata:read). Index 1 + Registry 1. */
+/**
+ * `GET /repos/:owner/:repo/events`: newest first, payloads whole, as GitHub: the newest
+ * REPO_EVENTS_MAX, none older than 90 days (metadata:read). They're the repository's own
+ * (the Repo DO's events, events/emit.ts recentEvents); the global feed keeps only a slim row.
+ * Repo DO 1 (+ D1 1 for rows without an actor id).
+ */
 async function repoEvents(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const from = (p.page - 1) * p.perPage;
-  if (from >= MAX_EVENTS) return pageResponse(c, p, [], false);
-  const n = Math.min(p.page * p.perPage + 1, MAX_EVENTS);
-  // The router checked metadata:read on this repository, so its rows are read as an admin.
-  const res = await indexStub(c.env).events({ name: "", admin: true }, { after: 0, limit: n, repo: c.full!.handle, last: n });
-  // RPC typing turns OutEvent's index signature into never: cast back to the DO's own type.
-  const newest = [...((res as unknown as { events: OutEvent[] }).events)].reverse();
-  const slice = newest.slice(from, from + p.perPage);
-  // The newest event fixes every page: a client that has it gets 304 before the Registry call.
-  const top = newest[0];
-  const cond = await conditional(c, top ? String(top.id) : "none", top ? Number(top.at) : null);
+  if (from >= REPO_EVENTS_MAX) return pageResponse(c, p, [], false);
+  const { top, events } = (await c.repo.recentEvents(from, p.perPage + 1, [...NOT_IN_FEED])) as ReturnType<typeof recentEvents>;
+  // The newest event fixes every page: a client that has it gets 304.
+  const cond = await conditional(c, top ? String(top.seq) : "none", top ? top.at : null);
   if (cond.notModified) return cond.notModified;
-  // Rows carry the actor's id since it was kept; older ones ask the Registry, once per page.
-  const logins = [...new Set(slice.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()))];
-  const actors = new Map((logins.length ? await registry(c.env).accounts(logins) : []).map((a) => [a.login.toLowerCase(), a]));
-  const more = newest.length > from + p.perPage && from + p.perPage < MAX_EVENTS;
-  const out = pageResponse(c, p, slice.map((e) => eventShape(c, e, actors)), more);
+  // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed;
+  // recentEvents leaves the review.* alias out), whole.
+  const rows: OutEvent[] = [];
+  for (const ev of events.slice(0, p.perPage)) {
+    const row = feedRow(ev);
+    if (!row) continue;
+    rows.push({ ...row.data, id: ev.seq, cursor: String(ev.seq), at: Date.parse(ev.at), repo: c.full!.handle, agent: ev.actor.login, agent_id: ev.actor.id || null, kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"), type: row.type } as OutEvent);
+  }
+  const logins = [...new Set(rows.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()))];
+  const actors = new Map((logins.length ? await lookupAccounts(c.env, logins) : []).map((a) => [a.login.toLowerCase(), a]));
+  const more = events.length > p.perPage && from + p.perPage < REPO_EVENTS_MAX;
+  const out = pageResponse(c, p, rows.map((e) => eventShape(c, e, actors)), more);
   for (const [k, v] of Object.entries(cond.headers)) out.headers.set(k, v);
   return out;
 }

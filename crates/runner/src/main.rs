@@ -6,8 +6,16 @@
 //! - `POST /cancel` `{runId}` → 200.
 //! - `GET /health` → 200.
 //!
-//! All but `/health` need `x-githost-secret`. Environment: GITHOST_INTERNAL_SECRET (required),
-//! GITHOST_GATEWAY (default for --gateway), GITHOST_RUNNER_SANDBOX (auto | required | off),
+//! All but `/health` need `x-githost-secret`: GITHOST_RUNNER_SECRET, which the gateway derives
+//! from its own secret. The runner never holds the gateway's INTERNAL_SECRET (it refuses to start
+//! with GITHOST_INTERNAL_SECRET set): each dispatch carries a token for that dispatch alone, and
+//! every call it makes for the dispatch carries that token.
+//!
+//! Without a working sandbox the runner runs no jobs: each run fails, saying why. Only
+//! GITHOST_RUNNER_ALLOW_UNISOLATED=1, the operator's explicit choice, runs them without one.
+//!
+//! Environment: GITHOST_RUNNER_SECRET (required), GITHOST_GATEWAY (default for --gateway),
+//! GITHOST_RUNNER_ALLOW_UNISOLATED (1: run jobs even without a sandbox, unisolated),
 //! GITHOST_RUNNER_NETWORK (1 lets sandboxed jobs reach beyond loopback),
 //! GITHOST_RUNNER_ALLOW_READ (colon-separated paths sandboxed jobs may read).
 
@@ -41,8 +49,13 @@ fn main() {
             }
         }
     }
-    let secret = std::env::var("GITHOST_INTERNAL_SECRET").unwrap_or_else(|_| {
-        eprintln!("GITHOST_INTERNAL_SECRET must be set");
+    if std::env::var_os("GITHOST_INTERNAL_SECRET").is_some() {
+        // Whatever a job can read of this process must not open the gateway: refuse to hold it.
+        eprintln!("runner: GITHOST_INTERNAL_SECRET is set, and the runner must never hold the gateway's secret. Give it GITHOST_RUNNER_SECRET instead (the gateway derives it: ci/dispatchtoken.ts runnerSecret) and rotate INTERNAL_SECRET, which jobs on this runner may have seen.");
+        std::process::exit(2);
+    }
+    let secret = std::env::var("GITHOST_RUNNER_SECRET").ok().filter(|s| s.len() >= 32).unwrap_or_else(|| {
+        eprintln!("GITHOST_RUNNER_SECRET must be set (at least 32 characters)");
         std::process::exit(2);
     });
     std::fs::create_dir_all(&data).expect("data dir");
@@ -51,10 +64,13 @@ fn main() {
     std::fs::remove_dir_all(data.join("work")).ok();
     std::fs::remove_dir_all(data.join("dispatch")).ok();
 
-    let mode = std::env::var("GITHOST_RUNNER_SANDBOX").unwrap_or_else(|_| "auto".into());
+    if let Ok(v) = std::env::var("GITHOST_RUNNER_SANDBOX") {
+        eprintln!("runner: GITHOST_RUNNER_SANDBOX={v} is no longer read: a sandbox is always required, unless GITHOST_RUNNER_ALLOW_UNISOLATED=1");
+    }
+    let allow_unisolated = std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1");
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
     let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
-    let sandbox = match Sandbox::probe(&mode, &data.join("probe"), vec![data.clone()], allow_read, network) {
+    let sandbox = match Sandbox::probe(allow_unisolated, &data.join("probe"), vec![data.clone()], allow_read, network) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("runner: {e}");
@@ -63,6 +79,11 @@ fn main() {
     };
     std::fs::remove_dir_all(data.join("probe")).ok();
     eprintln!("runner: sandbox: {}", sandbox.describe());
+    if let Some(why) = sandbox.refusal() {
+        eprintln!("runner: REFUSING JOBS. {why}");
+    } else if matches!(sandbox.kind, githost_runner::exec::Kind::None(_)) {
+        eprintln!("runner: WARNING: jobs on this runner are NOT ISOLATED (GITHOST_RUNNER_ALLOW_UNISOLATED=1): a job can read other jobs' files and this runner's environment. Use it only where every workflow is trusted.");
+    }
 
     let cfg = Arc::new(Config {
         data,
@@ -78,8 +99,8 @@ fn main() {
         cfg,
         gw: Arc::new(Http::new(&gateway, &secret)),
         slots: Slots::new(jobs),
-        runs: Mutex::default(),
-        cancelled: Mutex::default(),
+        runs: Arc::default(),
+        cancelled: Arc::default(),
     });
     let server = tiny_http::Server::http(&listen).expect("listen");
     println!("runner listening on {}", server.server_addr().to_ip().expect("ip address"));

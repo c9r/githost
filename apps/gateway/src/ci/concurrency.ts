@@ -17,10 +17,13 @@
 //     → {state: running | pending | cancelled}                       Repo 1 + runner ≤ 1 (/cancel)
 
 import type { Env } from "../env";
-import { json, repoStub } from "../env";
+import { json } from "../env";
+import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import type { CiError, CiStore } from "./store";
 
+// Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const CONCURRENCY_SCHEMA = `
   CREATE TABLE IF NOT EXISTS ci_concurrency (
     kind TEXT NOT NULL, id INTEGER NOT NULL, run_id INTEGER NOT NULL, grp TEXT NOT NULL, label TEXT NOT NULL,
@@ -206,13 +209,13 @@ export async function notifyCancels(env: Env, v: unknown): Promise<void> {
 const bad = (status: number, error: string) => json({ error }, status);
 
 /** `POST /internal/ci/concurrency/<owner>/<name>/(runs|jobs)/<id>` (behind x-githost-secret). */
-export async function concurrencyInternal(req: Request, env: Env, url: URL): Promise<Response> {
+export async function concurrencyInternal(req: Request, env: Env, url: URL, scope: DispatchScope): Promise<Response> {
   const m = /^\/internal\/ci\/concurrency\/([^/]+)\/([^/]+)\/(runs|jobs)\/(\d+)$/.exec(url.pathname);
   if (!m || req.method !== "POST") return bad(404, "not found");
   const owner = decodeURIComponent(m[1]);
   const name = decodeURIComponent(m[2]);
   const doName = repoDoName(owner, name);
-  if (!doName) return bad(404, "repository not found");
+  if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
   const text = (await req.text()) || "{}";
   if (text.length > 4096) return bad(413, "body too large");
   let body: Record<string, unknown>;
@@ -223,12 +226,12 @@ export async function concurrencyInternal(req: Request, env: Env, url: URL): Pro
   }
   const c = parseGroup(Object.keys(body).length ? body : null);
   if (typeof c === "string") return bad(400, c);
-  const res = (await repoStub(env, doName).ci("concurrency", {
+  const res = (await scopedCi(env, doName, scope)("concurrency", {
     repo: fullName(owner, name),
     kind: m[3],
     id: Number(m[4]),
     ...(c ?? {}),
-  })) as Held | CiError;
+  }, m[3] === "runs" ? { run: Number(m[4]) } : { job: Number(m[4]) })) as Held | CiError;
   if ("$error" in res) return bad(res.$error, res.message);
   await notifyCancels(env, res);
   return json({ state: res.state });

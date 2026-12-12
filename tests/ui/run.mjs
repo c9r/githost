@@ -146,7 +146,7 @@ try {
     runner = await startFakeRunner();
     server = spawn(process.execPath, [join(root, "scripts/serve.mjs")], {
       cwd: root,
-      env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url },
+      env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret },
       stdio: ["ignore", "pipe", "pipe"],
     });
     server.stderr.on("data", () => {});

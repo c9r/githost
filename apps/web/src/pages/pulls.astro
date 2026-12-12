@@ -20,7 +20,7 @@ const view = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all"
 const states = { open: "open,approved,rejected", closed: "merged,closed", all: undefined }[view];
 const after = sp.get("after") ?? undefined;
 const page = await api.reviewIndex({ state: states, order: "recent", limit: 50, after });
-const list = page.reviews;
+const list = page.pulls;
 const next = page.cursor ? `${pullsPath(view === "open" ? undefined : view)}${view === "open" ? "?" : "&"}${new URLSearchParams({ after: page.cursor })}` : undefined;
 const wait = (r: (typeof list)[number]) => {
   const w = r.waitingOn;

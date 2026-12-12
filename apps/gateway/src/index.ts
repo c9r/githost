@@ -1,4 +1,5 @@
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
+import { prewarm } from "./prewarm";
 import { ACCEPTANCE_ORG, invalidLogin, parseRepo, type RepoName, repoName, repoRef, validAcceptanceLogin, validRepoName } from "./accounts/names";
 import { createAccount, createRepo } from "./accounts/create";
 import { credential } from "./auth/credentials";
@@ -6,6 +7,8 @@ import { api } from "./api";
 import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
+import { setupRoute } from "./setup/migrate";
+import { isSignInFlow, signInFlow } from "./signin/flow";
 import { v3 } from "./api/v3";
 import { graphqlHttp } from "./api/graphql";
 import { authorize } from "./auth/authorize";
@@ -28,6 +31,7 @@ import { indexConsumer, Q, router } from "./events/queue";
 import { ciConsumer } from "./ci/consumer";
 import { collabConsumer } from "./pulls/consumer";
 import type { QueueBody } from "./events/emit";
+import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
 export { Engine, EngineEgress } from "./container";
 export { Search } from "./search/do";
 export { Runner, RunnerEgress } from "./ci/runner";
@@ -60,6 +64,9 @@ export const isAcceptanceApi = (method: string, path: string): boolean =>
   (method === "POST" && (path === "/acceptance/agents" || path === "/acceptance/repos")) || (method === "GET" && ACCEPTANCE_LOG.test(path));
 
 async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
+  // An instance that didn't ask for the acceptance interface doesn't have it (`pnpm selfhost`
+  // sets ACCEPTANCE_TOKEN only with --acceptance): no door to knock on, not a locked one.
+  if (!env.ACCEPTANCE_TOKEN) return json({ error: "not found" }, 404);
   if (!isAdminRequest(req, env)) return json({ error: "unauthorized" }, 401);
   const path = url.pathname;
   if (req.method === "POST" && path === "/acceptance/agents") {
@@ -122,12 +129,18 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
   const d = auth.can(write ? "contents:write" : "contents:read");
   if (!d.ok) {
     if (d.status === 401) return challenge();
-    const msg = d.status === 404 ? "repository not found" : d.reason.startsWith("forbidden") ? d.reason : `forbidden: ${d.reason}`;
+    // A reader's push keeps "forbidden: read-only access" in front of the plain words: git clients
+    // and scripts have matched that text since the first release.
+    const msg = d.status === 404 ? "repository not found" : d.readOnly ? `forbidden: read-only access: ${d.reason}` : d.reason.startsWith("forbidden") ? d.reason : `forbidden: ${d.reason}`;
     return new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status });
   }
 
   const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
-  if (rest === "info/refs") return infoRefs(env, ref, service, wantsV2(req));
+  if (rest === "info/refs") {
+    // A push is coming: start the engine while git builds its pack (prewarm.ts).
+    if (write) prewarm(env, ref.key, auth.subject);
+    return infoRefs(env, ref, service, wantsV2(req));
+  }
   if (write) return receivePack(env, ref, req, auth);
   return uploadPack(env, ref, req);
 }
@@ -153,8 +166,16 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
     // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).
     if (path === "/api/graphql") return graphqlHttp(req, env, url);
+    // `pnpm selfhost`'s route (src/setup/migrate.ts), on its own public path: the command calls it
+    // over the instance's hostname. It answers only to that run's SETUP_TOKEN (404 without one).
+    if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
     if (path.startsWith("/api/")) return api(req, env, url);
-    if (path.startsWith("/internal/")) return internal(req, env, url);
+    // The engine's and runner's door, on the public route only where they are native processes on
+    // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
+    // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
+    if (path.startsWith("/internal/") && !env.ENGINE) return internal(req, env, url);
+    // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
+    if (isSignInFlow(req.method, path, url.searchParams)) return signInFlow(req, env, url);
     const m = GIT_PATH.exec(path);
     const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
     if (m && repo) return git(req, env, url, repo, m[3]);
@@ -174,6 +195,9 @@ export const BINDINGS: Record<string, BindingKind> = {
   ENGINE: "durable-object",
   RUNNER: "durable-object",
   SEARCH: "durable-object",
+  // Global read copies (src/mirror.ts): one per statement run or batch.
+  DB_ACCOUNTS: "d1",
+  DB_INDEX: "d1",
   PACKS: "r2",
   WEB: "service",
   EVENTS: "service",
@@ -229,8 +253,14 @@ const handler = {
       return new Response(`request body exceeds ${MAX_REQUEST_BODY} bytes\n`, { status: 413 });
     const env = budgeted(rawEnv, budget, BINDINGS);
     let res: Response;
+    let bm: string | null = null;
     try {
-      res = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
+      // D1 reads go through this request's sessions (src/d1.ts); the response says how far they read.
+      res = await withReads(req, async () => {
+        const r = await runWith(budget, () => withCtx(ctx, () => route(req, env)));
+        bm = bookmark();
+        return r;
+      });
     } catch (e) {
       if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 502 });
       if (!(e instanceof SubrequestBudgetExceeded)) throw e;
@@ -242,6 +272,7 @@ const handler = {
     if (res.status === 101 || res.webSocket) return res;
     const out = new Response(res.body, res);
     out.headers.set("x-githost-subrequests", String(budget.used));
+    if (bm) out.headers.set(BOOKMARK_HEADER, bm);
     return out;
   },
 

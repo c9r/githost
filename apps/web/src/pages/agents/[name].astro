@@ -11,7 +11,7 @@ import Time from "../../components/Time.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import { ApiError } from "../../lib/api";
-import { latest } from "../../lib/feed";
+import { latest, tally } from "../../lib/feed";
 import { agentPath, profileTabPath, repoPath } from "../../lib/format";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -49,18 +49,11 @@ const note = flash(Astro.url);
 const data = await load(Astro, () => Promise.all([api.agent(name), latest((q) => api.activity(name, q), 50), loadAccount(api, name)]));
 if (data instanceof Response) return data;
 const [p, feed, account] = data;
-const counts = new Map<string, number>();
-for (const e of feed.events) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
-/** "1 comment", "2 comments": the labels are plural; for one, drop the noun's s. */
-const one = (words: string, n: number) => (n === 1 ? words.replace(/s(?= opened$| pushed$|$)/, "") : words);
-const label: Record<string, string> = {
-  "ref.updated": "ref updates",
-  "review.opened": "pull requests opened",
-  "review.updated": "revisions pushed",
-  "review.commented": "comments",
-  "review.verdict": "reviews",
-  "review.merged": "merges",
-};
+const counts = new Map<string, { words: [string, string]; n: number }>();
+for (const e of feed.events) {
+  const t = tally(e);
+  if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
+}
 const everywhere = !!p.admin || p.kind === "admin";
 const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: profileTabPath(name, t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? p.repos.length : null }));
 const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
@@ -90,7 +83,10 @@ const creds = `${profileTabPath(name)}#credentials`;
         {counts.size === 0 ? (
           <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
         ) : (
-          <ul class="pf-stats">{[...counts].map(([t, n]) => <li><span class="pf-num">{n}</span> <span class="pf-what">{one(label[t] ?? t, n)}</span></li>)}</ul>
+          <>
+            <ul class="pf-stats">{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
+            <p class="pf-stats-note">In {name}'s latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}.</p>
+          </>
         )}
       </section>
       {feed.events.length > 0 && (
@@ -159,6 +155,11 @@ const creds = `${profileTabPath(name)}#credentials`;
   )}
 </ProfileLayout>
 <style>
+  .pf-stats-note {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+  }
   .profile-flash { margin-bottom: var(--space-4); }
   .pf { display: flex; flex-direction: column; gap: var(--space-6); }
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }

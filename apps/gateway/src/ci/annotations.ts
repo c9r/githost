@@ -44,6 +44,8 @@ export const ANNOTATIONS_SCHEMA = `
   CREATE INDEX IF NOT EXISTS ci_annotations_check ON ci_annotations(check_id, id);
 `;
 
+// Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 /** The columns ci_checks gained for annotations (store.ts ensureSchema adds them once). */
 export function migrateAnnotations(sql: SqlStorage): void {
   sql.exec(ANNOTATIONS_SCHEMA);
@@ -173,8 +175,11 @@ export function annotationShape(html: string, sha: string, r: Row) {
 
 /** A check run's stored annotations, in the order they were made. */
 export function listAnnotations(sql: SqlStorage, html: string, checkId: number, limit: number, offset: number) {
-  const c = sql.exec<{ head_sha: string; ann_stored: number }>("SELECT head_sha, ann_stored FROM ci_checks WHERE id = ?", checkId).toArray()[0];
+  const c = sql.exec<{ head_sha: string; ann_stored: number; ann_dropped: number; expired_at: number | null }>("SELECT head_sha, ann_stored, ann_dropped, expired_at FROM ci_checks WHERE id = ?", checkId).toArray()[0];
   if (!c) return err(404, "check run not found");
+  // Gone with the log (ci/retention.ts): say so, rather than answer an empty list.
+  if (c.expired_at !== null && c.ann_stored + c.ann_dropped > 0)
+    return err(410, `This check run's ${c.ann_stored + c.ann_dropped} annotations expired with its log on ${new Date(c.expired_at).toISOString()}.`);
   const rows = sql.exec<Row>("SELECT * FROM ci_annotations WHERE check_id = ? ORDER BY id LIMIT ? OFFSET ?", checkId, limit, offset).toArray();
   return { total_count: c.ann_stored, annotations: rows.map((r) => annotationShape(html, c.head_sha, r)) };
 }

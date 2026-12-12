@@ -36,6 +36,21 @@ export interface Rule {
   conversationResolution: boolean;
   /** Who may skip the pull request requirement (GitHub's bypass_pull_request_allowances.users). */
   bypass: string[];
+  /** Merges into the branch go through its merge queue (pulls/queue.ts), or null. */
+  mergeQueue: QueueConfig | null;
+}
+
+/** GitHub's ruleset rule `merge_queue`, its seven parameters (docs/API.md "Merge queue"). */
+export interface QueueConfig {
+  /** check_response_timeout_minutes (1–360): a group's required checks must finish within it. */
+  timeout: number;
+  grouping: "ALLGREEN" | "HEADGREEN";
+  maxBuild: number;
+  maxMerge: number;
+  minMerge: number;
+  /** min_entries_to_merge_wait_minutes (0–360). */
+  minWait: number;
+  method: "MERGE" | "SQUASH" | "REBASE";
 }
 
 export interface StoredRule {
@@ -57,10 +72,13 @@ export const MIGRATED: Rule = {
   lock: false,
   conversationResolution: false,
   bypass: [],
+  mergeQueue: null,
 };
 
 // ---- storage (called inside the Repo DO) ----
 
+// Frozen: version 1 of the Repo DO's "protection" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 export const PROTECTION_SCHEMA = `
   CREATE TABLE IF NOT EXISTS protection (
     pattern TEXT PRIMARY KEY,
@@ -125,6 +143,7 @@ export function protectionSummary(rules: StoredRule[]): ProtectionSummary[] {
     deletions: r.deletions,
     forcePushes: r.forcePushes,
     linearHistory: r.linearHistory,
+    queue: r.mergeQueue !== null,
   }));
 }
 
@@ -140,6 +159,40 @@ const names = (v: unknown, field: string): string[] =>
     : Array.isArray(v) && v.length <= 100 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100)
       ? [...new Set(v as string[])]
       : fail(422, `${field} must be a list of names`);
+
+const intIn = (v: unknown, field: string, lo: number, hi: number): number =>
+  Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? (v as number) : fail(422, `${field} must be an integer from ${lo} to ${hi}`);
+const enumOf = <T extends string>(v: unknown, field: string, values: readonly T[]): T =>
+  typeof v === "string" && values.includes(v.toUpperCase() as T) ? (v.toUpperCase() as T) : fail(422, `${field} must be one of ${values.join(", ")}`);
+
+/** GitHub's `merge_queue` rule parameters (all seven required, as in a ruleset), or null. */
+export function parseQueue(v: unknown): QueueConfig | null {
+  const q = obj(v, "merge_queue");
+  if (!q) return null;
+  const f = (k: string) => `merge_queue.${k}`;
+  return {
+    timeout: intIn(q.check_response_timeout_minutes, f("check_response_timeout_minutes"), 1, 360),
+    grouping: enumOf(q.grouping_strategy, f("grouping_strategy"), ["ALLGREEN", "HEADGREEN"] as const),
+    maxBuild: intIn(q.max_entries_to_build, f("max_entries_to_build"), 0, 100),
+    maxMerge: intIn(q.max_entries_to_merge, f("max_entries_to_merge"), 0, 100),
+    minMerge: intIn(q.min_entries_to_merge, f("min_entries_to_merge"), 0, 100),
+    minWait: intIn(q.min_entries_to_merge_wait_minutes, f("min_entries_to_merge_wait_minutes"), 0, 360),
+    method: enumOf(q.merge_method, f("merge_method"), ["MERGE", "SQUASH", "REBASE"] as const),
+  };
+}
+
+/** The rule's merge queue as GitHub's `merge_queue` parameters. */
+export function queueParams(q: QueueConfig) {
+  return {
+    check_response_timeout_minutes: q.timeout,
+    grouping_strategy: q.grouping,
+    max_entries_to_build: q.maxBuild,
+    max_entries_to_merge: q.maxMerge,
+    merge_method: q.method,
+    min_entries_to_merge: q.minMerge,
+    min_entries_to_merge_wait_minutes: q.minWait,
+  };
+}
 
 /** `PUT .../protection`'s body (GitHub's fields; absent means null or false). */
 export function parseRule(v: Record<string, unknown>): Rule {
@@ -190,6 +243,8 @@ export function parseRule(v: Record<string, unknown>): Rule {
     lock: bool(v.lock_branch, "lock_branch"),
     conversationResolution: bool(v.required_conversation_resolution, "required_conversation_resolution"),
     bypass,
+    // githost: GitHub configures a merge queue in a ruleset; here it is part of the branch's rule.
+    mergeQueue: parseQueue(v.merge_queue),
   };
 }
 
@@ -230,6 +285,8 @@ export function protectionJson(c: Pick<CollabCtx, "origin" | "apiBase">, branch:
     required_conversation_resolution: on(r.conversationResolution),
     lock_branch: on(r.lock),
     allow_fork_syncing: on(false),
+    // githost: the branch's merge queue as the ruleset rule's parameters, or null.
+    merge_queue: r.mergeQueue ? queueParams(r.mergeQueue) : null,
     updated_by: s.updatedBy,
     updated_at: iso(s.updatedAt),
   };
@@ -267,6 +324,7 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
       },
       ...src,
     });
+  if (r.mergeQueue) out.push({ type: "merge_queue", parameters: queueParams(r.mergeQueue), ...src });
   return out;
 }
 

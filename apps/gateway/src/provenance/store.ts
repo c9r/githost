@@ -48,6 +48,8 @@ export const PROVENANCE_SCHEMA = `
   );
 `;
 
+// Frozen: version 1 of the Repo DO's "provenance" migrations (repo/schema.ts).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
 /** Additive columns, null by default: rows from before provenance read as unknown. */
 export function migrateProvenance(sql: SqlStorage): void {
   sql.exec(PROVENANCE_SCHEMA);
