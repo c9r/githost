@@ -77,7 +77,8 @@ export async function run(t) {
     // Until the compute after the push, the last one's answer stands (404: no .githost/ yet).
     const r = await poll(() => call("GET", path).then((x) => x.json ?? {}), (v) => !v.pending && v.built_from === c2 && v.branches_total === 3, "summary");
     eq(r.ref, "refs/heads/main", "ref");
-    eq([r.places, r.config_error], [{ status: "STATUS.md", projects: ["projects/"] }, null], "places from .githost/config");
+    eq([r.places, r.config_error], [{ status: "STATUS.md", plan: null, projects: ["projects/"] }, null], "places from .githost/config");
+    eq([r.plan, r.projects[0].plan], [null, null], "no plan: key, no plans");
     eq((await ok("GET", `/api/repos/${R}`)).record, true, "GET repo: record");
     expect(typeof r.computed_at === "number" && r.computed_at > 0, `computed_at ${r.computed_at}`);
     eq(r.status.path, "STATUS.md", "status path");

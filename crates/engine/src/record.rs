@@ -46,8 +46,10 @@ const ACTIVITY: usize = 30;
 const ACTIVITY_SCAN: usize = 2_000;
 /// The status document's markdown, at most (`truncated` past it).
 const STATUS_BYTES: usize = 64 * 1024;
-/// A status line or matched line, at most (characters).
+/// A matched line or heading, at most (characters).
 const LINE_CHARS: usize = 500;
+/// A status line, at most (characters).
+const STATUS_LINE: usize = 200;
 /// Tree reads by all diffs together.
 const TREE_BUDGET: usize = 20_000;
 /// Files a commit's diff lists, at most.
@@ -107,18 +109,14 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         Some(b) => config::parse(&String::from_utf8_lossy(&b)),
         None => json!({"keys": {}, "builtins": {}, "warnings": []}),
     };
-    let status_paths: Option<Vec<String>> = config::list(&parsed, "status").map(|l| l.into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect());
-    let dirs: Option<Vec<String>> = config::list(&parsed, "projects").map(|l| l.into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect());
-    // A project's own status file has the status document's name (STATUS.md for `status: STATUS.md`).
-    let status_name: Option<String> = status_paths.as_ref().and_then(|l| l.first()).map(|p| p.rsplit('/').next().unwrap_or(p).to_string());
-    let mut status_path: Option<String> = None;
-    for p in status_paths.iter().flatten() {
-        if r.blob_at(head, p)?.is_some() {
-            status_path = Some(p.clone());
-            break;
-        }
-    }
-    let places = Places { status: status_path, status_name, dirs: dirs.clone().unwrap_or_default() };
+    let paths = |key: &str| -> Option<Vec<String>> { config::list(&parsed, key).map(|l| l.into_iter().map(|p| p.trim_matches('/').to_string()).filter(|p| !p.is_empty()).collect()) };
+    // `status:` and `plan:` are file names (or lists, tried in order), at the root and in each project folder.
+    let status_names = paths("status");
+    let plan_names = paths("plan");
+    let dirs = paths("projects");
+    let status_path = r.first_file(head, "", status_names.as_deref().unwrap_or_default())?;
+    let places = Places { status: status_path, status_names: status_names.clone().unwrap_or_default(), dirs: dirs.clone().unwrap_or_default() };
+    let plan_names = plan_names.unwrap_or_default();
     let walk = r.default_walk(head, &places)?;
     let status = match &places.status {
         Some(p) => r.status(head, p, walk.status_last)?,
@@ -128,19 +126,18 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let mut projects = Vec::new();
     for p in walk.projects.iter().take(PROJECTS) {
         let branch_name = format!("refs/heads/project/{}", p.name);
-        let status_file = places.status_name.as_ref().map(|n| format!("{}/{n}", p.path));
         let branch = match tip_of.get(branch_name.as_str()) {
             Some(&tip) => {
                 let (ahead, behind, capped) = r.ahead_behind(tip, head)?;
-                let line = match &status_file { Some(f) => r.status_line(tip, f)?, None => None };
+                let line = match r.first_file(tip, &p.path, &places.status_names)? { Some(f) => r.status_line(tip, &f)?, None => None };
                 json!({"name": format!("project/{}", p.name), "sha": tip.to_string(), "ahead": ahead, "behind": behind, "capped": capped,
                     "last": r.commit(tip)?, "status_line": line})
             }
             None => Value::Null,
         };
         let authors: Vec<Value> = p.authors.iter().map(|(n, e)| json!({"name": n, "email": e})).collect();
-        let line = match &status_file { Some(f) => r.status_line(head, f)?, None => None };
-        projects.push(json!({"name": p.name, "path": p.path, "status_line": line,
+        let line = match r.first_file(head, &p.path, &places.status_names)? { Some(f) => r.status_line(head, &f)?, None => None };
+        projects.push(json!({"name": p.name, "path": p.path, "status_line": line, "plan": r.plan(head, &p.path, &plan_names)?,
             "last": match p.last { Some(id) => r.commit(id)?, None => Value::Null }, "authors": authors, "branch": branch}));
     }
     let mut branches = Vec::new();
@@ -156,8 +153,9 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     for (path, id) in walk.notes {
         notes.push(json!({"path": path, "project": places.project_of(&path), "heading": r.heading(head, &path)?, "last": r.commit(id)?}));
     }
-    let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_paths, "projects": dirs});
-    Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status,
+    let plan = r.plan(head, "", &plan_names)?;
+    let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_names, "projects": dirs});
+    Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan,
         "projects": if dirs.is_some() { json!(projects) } else { Value::Null }, "notes": notes,
         "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you, "for_you_gone": for_you_gone}))
 }
@@ -166,8 +164,8 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
 struct Places {
     /// The status document: the first `status:` path that is a file at the tip.
     status: Option<String>,
-    /// Its file name: each project's status file.
-    status_name: Option<String>,
+    /// `status:` names: each project's status file is the first of them it has.
+    status_names: Vec<String>,
     /// `projects:` folders.
     dirs: Vec<String>,
 }
@@ -182,10 +180,19 @@ impl Places {
         })
     }
 
-    /// A status file: the status document, or any file with its name (projects' and others').
+    /// A status file: the status document, or any file with a `status:` name (projects' and others').
     fn is_status(&self, path: &str) -> bool {
-        self.status.as_deref() == Some(path) || self.status_name.as_deref().is_some_and(|n| path.rsplit('/').next() == Some(n))
+        let base = path.rsplit('/').next().unwrap_or(path);
+        self.status.as_deref() == Some(path) || self.status_names.iter().any(|n| n == path || n == base)
     }
+}
+
+/// A line wholly in emphasis or parentheses: `*…*`, `_…_`, `**…**`, `(…)`, `*(…)*`.
+fn byline(l: &str) -> bool {
+    let inner = l.trim_matches(|c| c == '*' || c == '_');
+    let emphasized = inner.len() < l.len() && l.len() - inner.len() >= 2 && l.starts_with(['*', '_']) && l.ends_with(['*', '_']);
+    let parens = inner.starts_with('(') && inner.ends_with(')');
+    !inner.is_empty() && (emphasized || parens)
 }
 
 fn truncate(s: &str, n: usize) -> String {
@@ -295,11 +302,31 @@ impl Rec<'_> {
         Ok(Some(self.g.find_blob(id)?.detach().data))
     }
 
-    /// The first line of a document that isn't empty or a heading.
+    /// The first of `names` that is a file in `dir` ("" for the root) at a commit: its path.
+    fn first_file(&self, commit: ObjectId, dir: &str, names: &[String]) -> Res<Option<String>> {
+        for n in names {
+            let path = if dir.is_empty() { n.clone() } else { format!("{dir}/{n}") };
+            if self.blob_at(commit, &path)?.is_some() {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The plan in `dir` (the first `plan:` name it has): `{path, heading}`, or null.
+    fn plan(&self, commit: ObjectId, dir: &str, names: &[String]) -> Res<Value> {
+        Ok(match self.first_file(commit, dir, names)? {
+            Some(path) => json!({"heading": self.heading(commit, &path)?, "path": path}),
+            None => Value::Null,
+        })
+    }
+
+    /// The first line of a document that says something: not empty, a heading, a rule, or a byline
+    /// (a line wholly in emphasis or parentheses, like `*design-director, 2026-12-11*`). ≤ STATUS_LINE.
     fn status_line(&self, commit: ObjectId, path: &str) -> Res<Option<String>> {
         let Some(b) = self.blob_at(commit, path)? else { return Ok(None) };
         let text = String::from_utf8_lossy(&b);
-        Ok(text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#') && *l != "---").map(|l| truncate(l, LINE_CHARS)))
+        Ok(text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#') && *l != "---" && !byline(l)).map(|l| truncate(l, STATUS_LINE)))
     }
 
     /// A document's first heading, else its first line, else its file name.
@@ -838,12 +865,30 @@ mod tests {
         assert_eq!(v["status"]["path"], "STATUS.md");
         let ps = v["projects"].as_array().unwrap();
         assert_eq!(ps.len(), 1);
-        assert_eq!((ps[0]["name"].clone(), ps[0]["path"].clone(), ps[0]["status_line"].clone()), (json!("a"), json!("work/teams/a"), Value::Null), "project status files have the first status name: NOW.md");
+        assert_eq!((ps[0]["name"].clone(), ps[0]["path"].clone(), ps[0]["status_line"].clone()), (json!("a"), json!("work/teams/a"), json!("team a")), "a project's status file is the first status name it has");
         // A config that doesn't parse: the places are absent.
         r.commit(".githost/config", "status: *x\n", "config 3");
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!((v["status"].clone(), v["projects"].clone()), (Value::Null, Value::Null));
         assert_eq!(v["config"]["parsed"]["error"], "line 1: a value can't start with * (quote it)");
+    }
+
+    #[test]
+    fn plans_and_status_lines() {
+        let r = Repo::new("record-plans");
+        r.write(".githost/config", "status: STATUS.md\nplan: [PLAN.md, ROADMAP.md]\nprojects: [projects/]\n");
+        r.write("STATUS.md", "# S\n");
+        r.write("PLAN.md", "# The plan\n");
+        r.write("projects/a/ROADMAP.md", "# A's road\n");
+        r.write("projects/b/STATUS.md", &format!("# B\n\n*design-director, 2026-12-11*\n(lead, earlier)\n{}\n", "x".repeat(300)));
+        r.commit("projects/a/STATUS.md", "# A\n\n**Now:** going.\n", "one");
+        let v = run(&r, "refs/heads/main", &[]);
+        assert_eq!(v["plan"], json!({"path": "PLAN.md", "heading": "The plan"}));
+        let p = |n: &str| v["projects"].as_array().unwrap().iter().find(|p| p["name"] == n).unwrap().clone();
+        assert_eq!(p("a")["plan"], json!({"path": "projects/a/ROADMAP.md", "heading": "A's road"}));
+        assert_eq!(p("a")["status_line"], "**Now:** going.");
+        assert_eq!(p("b")["plan"], Value::Null);
+        assert_eq!(p("b")["status_line"], format!("{}…", "x".repeat(200)));
     }
 
     #[test]
