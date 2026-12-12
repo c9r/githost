@@ -45,7 +45,7 @@ flowchart LR
   gw -->|writes| reg
   reg -->|mirror| d1acc[("D1 DB_ACCOUNTS: accounts, repos,<br/>grants, and the directory:<br/>each one's tenant")]
   idx -->|mirror| d1idx[("D1 DB_INDEX:<br/>feed, repos, access, reviews")]
-  gw -->|global reads, sessions| d1acc & d1idx
+  gw -->|the directory, sessions| d1acc
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
