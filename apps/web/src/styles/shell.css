@@ -567,10 +567,15 @@ summary::-webkit-details-marker {
   margin: 0 0 var(--space-3);
   color: var(--fg-attention);
 }
+/* Rows of text beside labels and counts sit on one baseline (the owner's rule, checked by
+   tests/ui/rule.mjs); controls center on the row. */
+.repo-title-row > .repo-actions {
+  align-self: center;
+}
 .repo-title-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2) var(--space-3);
   margin-bottom: var(--space-3);
 }
@@ -713,7 +718,7 @@ main:focus {
 .page-header-title {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2) var(--space-3);
   min-width: 0;
   flex: 1 1 auto;

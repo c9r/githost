@@ -656,7 +656,7 @@ h2 .counter {
 }
 .box-row {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-muted);
@@ -673,8 +673,10 @@ h2 .counter {
   position: relative;
   top: calc((16px - 1cap) / 2);
 }
-.box-row:has(> .octicon:first-child + .box-row-main > .box-row-meta) > .box-row-side {
-  align-self: flex-start;
+/* A one-line row's lead (an icon, a mark, a disc) centers on the row; its texts, main and side, share
+   the row's baseline (the owner's rule, tests/ui/rule.mjs). */
+.box-row:not(:has(> .box-row-main > .box-row-meta)) > :is(.octicon, .mark, .disc):first-child {
+  align-self: center;
 }
 .box-rows > .box-row:first-child {
   border-top: 0;
