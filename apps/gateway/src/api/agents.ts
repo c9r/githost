@@ -22,6 +22,7 @@ import { csrf, HttpError } from "./http";
 import { ghRefusal } from "../plans/plans-refusal";
 import { limitsOf, validCaps } from "../accounts/ratelimit";
 import { fullUser, iso } from "./shapes";
+import { grantJson } from "../accounts/grant";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { registryWrite } from "../registry-client";
 import { query } from "../d1";
@@ -37,16 +38,7 @@ type Stats = { repos: number; pushedAt: number | null };
 /** What a created agent shows beyond the list's row (V2): its chain and grant, at creation. */
 type Tree = { chain: ChainLink[]; grant: AgentGrant | null; names: Map<number, string> };
 
-/** An agent's grant as the API shows it: repositories by owner/name (null: everything its roles allow). */
-export function grantJson(g: AgentGrant | null, names: Map<number, string>) {
-  if (!g) return null;
-  return {
-    permissions: g.permissions,
-    repositories: g.repositories === "all" ? "all" : g.repositories.map((id) => names.get(id) ?? `#${id}`),
-    refs: g.refs ?? null,
-    expires_at: iso(g.expiresAt),
-  };
-}
+export { grantJson } from "../accounts/grant";
 
 function agentShape(origin: string, owner: Owner, a: OwnedAgent, st?: Stats, tree?: Tree) {
   return {

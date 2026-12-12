@@ -228,7 +228,9 @@ async function* pages(c, path) {
   }
 }
 
-const ACCOUNTS_FORMAT = 1;
+// 2: an agent's creator (login) and grant (repositories by owner/name), so a restore rebuilds the
+// agent tree no wider than it was. 1 is still read, failing closed where it can't tell (restoreAccounts).
+const ACCOUNTS_FORMAT = 2;
 
 /**
  * Export the instance's accounts (an administrator's token) into `file`, one JSON line each:
@@ -286,9 +288,9 @@ export async function exportAccounts(c, file) {
 export async function restoreAccounts(c, file) {
   const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
   const head = JSON.parse(lines.shift());
-  if (head.format !== ACCOUNTS_FORMAT) throw new Error(`accounts format ${head.format}: this githost reads ${ACCOUNTS_FORMAT}`);
+  if (head.format !== ACCOUNTS_FORMAT && head.format !== 1) throw new Error(`accounts format ${head.format}: this githost reads 1 and ${ACCOUNTS_FORMAT}`);
   const all = lines.map((l) => JSON.parse(l));
-  const made = [], existing = [], failed = [];
+  const made = [], existing = [], failed = [], grants = [];
   const step = async (a, what, f) => {
     try {
       await f();
@@ -298,19 +300,38 @@ export async function restoreAccounts(c, file) {
   };
   const create = async (a, path, body) => {
     const r = await c.req("POST", path, { body, ok: [201, 409] });
-    await r.arrayBuffer();
+    const out = r.status === 201 ? await r.json() : (await r.arrayBuffer(), null);
     (r.status === 201 ? made : existing).push(a.login);
-    return r.status === 201;
+    return out;
   };
   const fresh = new Set();
-  const order = [...all.filter((a) => a.type === "User"), ...all.filter((a) => a.type === "Organization"), ...all.filter((a) => a.type === "Bot")];
+  // Agents after their creators (an agent's agents after it): the chain is built from the creator.
+  const byLogin = new Map(all.map((a) => [a.login.toLowerCase(), a]));
+  const depth = (a, seen = 0) => {
+    const up = a.creator ? byLogin.get(a.creator.toLowerCase()) : null;
+    return up?.type === "Bot" && seen < 8 ? 1 + depth(up, seen + 1) : 0;
+  };
+  const bots = all.filter((a) => a.type === "Bot").sort((x, y) => depth(x) - depth(y));
+  const order = [...all.filter((a) => a.type === "User"), ...all.filter((a) => a.type === "Organization"), ...bots];
+  // What a restore tells the server about an agent (V2: it fails closed). Format 2 says who made it
+  // and whether it had a grant (set once its repositories are back: restoreAll). Format 1 can't: a
+  // person's agent is capped by its person anyway; an organization's comes back with no access.
+  const tree = (a) => {
+    if (head.format >= 2) return { creator: a.creator ?? null, grant: a.grant ? "pending" : null };
+    const owner = a.owner ? byLogin.get(a.owner.toLowerCase()) : null;
+    return owner?.type === "Organization" ? { creator: null, grant: "empty" } : undefined;
+  };
   for (const a of order)
     await step(a, "create", async () => {
       const ok =
         a.type === "Organization"
           ? await create(a, "/api/orgs", { login: a.login, fullName: a.name, bio: a.bio, baseRole: a.baseRole })
-          : await create(a, "/api/principals", { name: a.login, kind: a.type === "Bot" ? "agent" : "human", admin: a.siteAdmin, owner: a.owner ?? undefined, fullName: a.name, bio: a.bio, token: false });
+          : await create(a, "/api/principals", { name: a.login, kind: a.type === "Bot" ? "agent" : "human", admin: a.siteAdmin, owner: a.owner ?? undefined, fullName: a.name, bio: a.bio, token: false, ...(a.type === "Bot" && tree(a) ? { restore: tree(a) } : {}) });
       if (ok) fresh.add(a.login);
+      const r = ok?.restore;
+      if (r?.creator === "unresolved") failed.push({ login: a.login, step: "creator", error: `its creator ${a.creator} isn't here, or can't have made it: restored with no access (an administrator grants it: PUT /api/admin/accounts/${a.login}/grant)` });
+      else if (r?.grant === "empty") failed.push({ login: a.login, step: "creator", error: "format 1 can't say who made it: restored with no access (an org owner adopts it, or an administrator grants it)" });
+      else if (r?.grant === "pending") grants.push({ login: a.login, grant: a.grant });
     });
   for (const a of all) {
     if (!fresh.has(a.login)) continue;
@@ -333,7 +354,30 @@ export async function restoreAccounts(c, file) {
     await step(it, "join policy", () => c.json("PUT", "/api/admin/signin", { body: { join: s.join, domains: s.domains, verifiedEmail: s.verifiedEmail } }));
     for (const i of s.invites ?? []) await step(it, `invite ${i.email}`, () => c.json("POST", "/api/admin/signin/invites", { body: i }));
   }
-  return { made, existing, failed };
+  return { made, existing, failed, grants };
+}
+
+/**
+ * Give restored agents their grants back, once their repositories are restored (the names must
+ * resolve here). One that doesn't stays with no access and is listed. A repository just restored
+ * reaches the read copy a moment later: a missing one is asked again for up to 30 s.
+ */
+export async function regrantAgents(c, grants) {
+  const failed = [];
+  for (const g of grants) {
+    for (const t0 = Date.now(); ; ) {
+      const r = await c.req("PUT", `/api/admin/accounts/${encodeURIComponent(g.login)}/grant`, { body: { grant: g.grant }, ok: [200, 422, 404] });
+      const text = await r.text();
+      if (r.status === 200) break;
+      if (/no repository/.test(text) && Date.now() - t0 < 30_000) {
+        await new Promise((d) => setTimeout(d, 500));
+        continue;
+      }
+      failed.push({ login: g.login, step: "grant", error: `${text.slice(0, 200)}: left with no access` });
+      break;
+    }
+  }
+  return failed;
 }
 
 /**
@@ -423,6 +467,8 @@ export async function restoreAll(c, dir) {
       log(`${name}: FAILED ${e.message}`);
     }
   }
+  // Agents' grants last: they name repositories, which are back now.
+  for (const f of await regrantAgents(c, out.accounts?.grants ?? [])) out.failed.push({ account: f.login, step: f.step, error: f.error });
   return out;
 }
 
