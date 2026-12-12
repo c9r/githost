@@ -723,7 +723,7 @@ export class Tenant extends DurableObject<Env> {
     const total = this.sql.exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...candArgs, ...args).one().n;
     const rows = this.sql
       .exec(
-        `SELECT c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, c.head AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
+        `SELECT c.rid AS id, c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, c.head AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
          ${from} ORDER BY ${order}, c.rid LIMIT ? OFFSET ?`,
         ...candArgs, ...args, s.limit, s.offset,
       )
