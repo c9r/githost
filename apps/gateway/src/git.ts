@@ -1,7 +1,7 @@
 import { engineFetch } from "./budget";
 import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
-import { type Env, repoStub, json } from "./env";
+import { type Env, publicOrigin, repoStub, json } from "./env";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
 import type { Update } from "./repo";
 import { advertiseV2, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
@@ -11,7 +11,7 @@ import { pushCheck, reviewTarget } from "./policy";
 import { association, protectionOf } from "./auth/can";
 import { type PushCheck, protectedPush } from "./pulls/push";
 import type { Authorized } from "./auth/authorize";
-import type { RepoRef } from "./accounts/names";
+import { repoHtmlUrl, type RepoRef } from "./accounts/names";
 import { sessionError, validateSession } from "./provenance/session";
 
 const AGENT = "agent=githost/0.1";
@@ -140,16 +140,24 @@ interface EngineReceive {
 /** A side-band progress line (band 2): git prints it as `remote: <text>`. */
 function remoteLine(text: string, sideband: number): Uint8Array {
   if (!sideband) return new Uint8Array();
-  const body = new TextEncoder().encode(`\x02${text}\n`);
-  const head = new TextEncoder().encode((body.length + 4).toString(16).padStart(4, "0"));
-  const out = new Uint8Array(head.length + body.length);
-  out.set(head);
-  out.set(body, head.length);
+  // One packet per line, each within the side-band's packet size (995 bytes for side-band).
+  const enc = new TextEncoder();
+  const pkts = text.split("\n").map((line) => {
+    const body = enc.encode(`\x02${line}\n`).slice(0, sideband);
+    const head = enc.encode((body.length + 4).toString(16).padStart(4, "0"));
+    const out = new Uint8Array(head.length + body.length);
+    out.set(head);
+    out.set(body, head.length);
+    return out;
+  });
+  const out = new Uint8Array(pkts.reduce((n, x) => n + x.length, 0));
+  let at = 0;
+  for (const x of pkts) out.set(x, (at += x.length) - x.length);
   return out;
 }
 
 /**
- * refs/for refs one push may carry: each opens or updates a review. Their subjects come from one
+ * refs/for refs one push may carry: each opens or updates a pull request. Their subjects come from one
  * engine call and they open in one Repo DO call, so the bound keeps the push's work fixed; past
  * it the whole push is refused before anything changes.
  */
@@ -235,10 +243,7 @@ export async function receivePack(
     const v = validateSession(opts.get("session")!);
     if (!v.ok) {
       const error = `session: ${sessionError(v.reason)}`;
-      if (checked.stored) {
-        await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/discard`, { method: "POST", headers: { ...engineHeaders(env), "x-githost-key": key } }).catch(() => {});
-        await deletePacks(env, [key]).catch(() => {});
-      }
+      if (checked.stored) await deletePacks(env, [key]).catch(() => {});
       return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error })), error);
     }
     session = v.href;
@@ -249,15 +254,12 @@ export async function receivePack(
     ? { key, objects: checked.objects, bytes: checked.bytes, duplicates: checked.duplicates ?? 1, agent, known: state.packs, commits: checked.commits ?? [] }
     : undefined;
   let kept = false;
+  // The engine keeps nothing it isn't told about: its staged pack is adopted when a later live pack
+  // list names it, and swept by age otherwise. Only a refused pack's R2 object needs deleting.
   const settle = async () => {
-    if (!pack) return;
-    const action = kept ? "commit" : "discard";
-    await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/${action}`, {
-      method: "POST",
-      headers: { ...engineHeaders(env), "x-githost-key": key },
-    }).catch(() => {});
-    if (!kept) await deletePacks(env, [key]).catch(() => {});
+    if (pack && !kept) await deletePacks(env, [key]).catch(() => {});
   };
+
 
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
   const results = new Map<string, string | null>();
@@ -305,17 +307,19 @@ export async function receivePack(
     await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits, actor, session);
     kept = true;
   }
-  // Pushes to refs/for/<branch> open or update reviews; refs/for/* itself is never created.
+  // Pushes to refs/for/<branch> open or update pull requests; refs/for/* itself is never created.
+  // Each one's number and page go back to the pusher as `remote:` lines, as GitHub prints its own.
+  const proposed: string[] = [];
   if (!(atomic && updates.some((u) => results.get(u.ref)))) {
     if (reviews.length) {
       // Fixed work for any number of refs (≤ MAX_REVIEW_REFS): one engine call for the titles
-      // (none with -o title=), one Repo DO transaction for the reviews.
+      // (none with -o title=), one Repo DO transaction for the pull requests.
       const title = opts.get("title") ?? null;
       const packs = kept && pack ? [...state.packs, pack.key] : state.packs;
       const subjects = title ? new Map<string, string>() : await commitSubjects(env, repo, packs, [...new Set(reviews.map((c) => c.new))]);
       try {
         const assoc = association(auth.subject, auth.policy);
-        await stub.proposeMany(
+        const opened = await stub.proposeMany(
           actor,
           reviews.map((c) => {
             const t = reviewTarget(c.ref)!;
@@ -323,7 +327,7 @@ export async function receivePack(
               target: t.target,
               topic: t.topic ?? opts.get("topic") ?? "",
               head: c.new,
-              title: title ?? subjects.get(c.new) ?? `Review for ${t.target.replace(/^refs\/heads\//, "")}`,
+              title: title ?? subjects.get(c.new) ?? `Pull request for ${t.target.replace(/^refs\/heads\//, "")}`,
               description: opts.get("description") ?? null,
               reason: "push" as const,
               association: assoc,
@@ -331,15 +335,18 @@ export async function receivePack(
           }),
         );
         for (const c of reviews) results.set(c.ref, null);
+        const base = repoHtmlUrl(publicOrigin(env, new URL(req.url)), repo);
+        opened.forEach((o, i) => proposed.push(`${o.created ? "Opened" : "Updated"} pull request #${o.id} (${reviews[i].ref}): ${base}/pull/${o.id}`));
       } catch (e) {
-        for (const c of reviews) results.set(c.ref, `review failed: ${(e as Error).message}`);
+        for (const c of reviews) results.set(c.ref, `pull request failed: ${(e as Error).message}`);
       }
     }
   }
   await settle();
   // Invalid trailers are the client's history: ignored, and counted here (sessions_ignored).
   const ignored = checked.sessions_ignored ?? 0;
-  const note = ignored ? `provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)` : null;
+  const notes = [...proposed, ...(ignored ? [`provenance: sessions_ignored=${ignored} (Agent-Session trailers that aren't valid session URLs)`] : [])];
+  const note = notes.length ? notes.join("\n") : null;
   return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error: results.get(c.ref) ?? null })), note);
 }
 

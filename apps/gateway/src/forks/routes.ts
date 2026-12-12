@@ -8,6 +8,7 @@
 import { type Env, accountStub, json, publicOrigin, repoStub } from "../env";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
 import { authorize } from "../auth/authorize";
+import { fineGrainedWrite } from "../auth/can";
 import { createRepo, type NewGrant } from "../accounts/create";
 import { ACCEPTANCE_ORG, parseRepo, type RepoRef, storageKey, validAcceptanceLogin, validLogin, validRepoName } from "../accounts/names";
 import { adopt } from "./adopt";
@@ -49,6 +50,10 @@ async function createFork(c: V3Ctx): Promise<Response> {
     }
   }
   const s = c.auth.subject;
+  // Reading the parent is can()'s (the route's action); creating the fork is a repository
+  // creation, under the rule for fine-grained tokens that POST /user/repos follows.
+  const refused = s.token ? fineGrainedWrite(s.token, "create-repository") : null;
+  if (refused) return ghError(403, refused);
   const login = s.type === "Anonymous" || s.id === 0 ? null : s.login; // the built-in admin has no namespace
   const owner = typeof v.organization === "string" && v.organization ? v.organization : (login ?? c.repo.owner);
   if (!(validLogin(owner) || validAcceptanceLogin(owner))) return invalid("organization");

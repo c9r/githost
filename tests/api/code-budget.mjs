@@ -423,11 +423,11 @@ export async function run(t) {
 // after the header and aren't in these counts (see the table).
 const CEILINGS = {
   "GET {git}/info/refs?service=git-upload-pack": 4,
-  "GET {git}/info/refs?service=git-receive-pack": 4,
+  "GET {git}/info/refs?service=git-receive-pack": 5, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
   "POST {git}/git-upload-pack": 5,
-  // 6 for ref updates alone, 7 with a pack (the engine's commit of a stored pack); flat in refs
-  // (2000 in one push) and bytes (40 MiB).
-  "POST {git}/git-receive-pack": 7,
+  // 6 with or without a pack: the engine adopts a stored pack lazily (no commit call); flat in
+  // refs (2000 in one push) and bytes (40 MiB).
+  "POST {git}/git-receive-pack": 6,
   "POST {git}/git-receive-pack (refs only)": 6,
   // A push's reviews: titles in one engine call, all opened in one Repo DO call (collab-engine's
   // #40, after this audit found 8 + 3 per refs/for ref); at most 20 refs/for refs, refused whole past that.

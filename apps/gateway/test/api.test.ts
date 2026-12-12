@@ -95,7 +95,8 @@ describe("API", () => {
     expect(again.created).toBe(false);
     expect(again.review.revision).toBe(2);
     const refs = (await call("GET", "/api/repos/r1/refs", undefined, rita.auth)).json;
-    expect(refs).toEqual([{ name: `refs/reviews/${review.id}`, oid: B, peeled: null, protected: false, viewerCanPush: false }]);
+    // refs/reviews/<n> is internal: the API lists no refs for a repository with only a pull request.
+    expect(refs).toEqual([]);
 
     const v = `/api/repos/r1/reviews/${review.id}/verdicts`;
     expect((await call("POST", v, { verdict: "approve" }, alice.auth)).status).toBe(403);
@@ -114,15 +115,18 @@ describe("API", () => {
     expect(rej.json.review.state).toBe("rejected");
     expect((await call("POST", `/api/repos/r1/reviews/${review.id}/merge`, {}, cookie)).status).toBe(409);
 
-    // Events: everything, in order; last=N; cursor; outsiders see none. The legacy types only:
-    // the same actions also emit GitHub-named events (pull_request, pull_request_review, ...).
+    // Events: everything, in order; last=N; cursor; outsiders see none. The deprecated `review.*`
+    // alias, named in `types` (CHANGELOG 0.1.0): the same actions emit the pull_request family,
+    // and a pull request's internal refs/reviews/<n> moves emit no ref.updated.
     const legacy = "types=ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
     const t0 = Date.now();
-    const all = (await until(() => call("GET", `/api/events?${legacy}`, undefined, rita.auth), (r) => r.json.events.length >= 6)).json;
+    const all = (await until(() => call("GET", `/api/events?${legacy}`, undefined, rita.auth), (r) => r.json.events.length >= 4)).json;
     console.log(`index lag: ${Date.now() - t0} ms`);
-    expect(all.events.map((e: { type: string }) => e.type)).toEqual([
-      "ref.updated", "review.opened", "ref.updated", "review.updated", "review.commented", "review.verdict",
-    ]);
+    expect(all.events.map((e: { type: string }) => e.type)).toEqual(["review.opened", "review.updated", "review.commented", "review.verdict"]);
+    // Unnamed, the feed is the pull_request family alone: one event per act, no alias.
+    const plain = (await call("GET", "/api/events", undefined, rita.auth)).json;
+    expect(plain.events.filter((e: { type: string }) => e.type.startsWith("review.") || e.type === "ref.updated")).toEqual([]);
+    expect(plain.events.filter((e: { type: string; action: string }) => e.type === "pull_request").map((e: { action: string }) => e.action)).toEqual(["opened", "synchronize"]);
     const last2 = (await call("GET", `/api/events?last=2&${legacy}`, undefined, rita.auth)).json;
     expect(last2.events.map((e: { type: string }) => e.type)).toEqual(["review.commented", "review.verdict"]);
     // last=N puts the cursor at the feed's head, so nothing matching is newer than either cursor.
@@ -130,7 +134,8 @@ describe("API", () => {
     expect((await call("GET", `/api/events?after=${all.cursor}&${legacy}`, undefined, rita.auth)).json.events).toEqual([]);
     expect((await call("GET", "/api/events", undefined, olga.auth)).json.events).toEqual([]);
     const act = (await call("GET", "/api/agents/hana/activity", undefined, rita.auth)).json;
-    expect(act.events.filter((e: { type: string }) => e.type.startsWith("review.")).map((e: { type: string; verdict: string }) => [e.type, e.verdict])).toEqual([["review.verdict", "reject"]]);
+    expect(act.events.filter((e: { type: string }) => e.type.startsWith("pull_request_review")).map((e: { type: string; state: string }) => [e.type, e.state])).toEqual([["pull_request_review", "CHANGES_REQUESTED"]]);
+    expect(act.events.some((e: { type: string }) => e.type.startsWith("review."))).toBe(false);
 
     // Rotation and revocation.
     expect((await call("POST", "/api/principals/rita/token", undefined, olga.auth)).status).toBe(403);

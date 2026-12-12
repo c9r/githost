@@ -2,6 +2,7 @@
 // access. GitHub's shapes (api/shapes.ts); our additions are extra fields only.
 //
 // Subrequests, after the router's authentication: at most 2 per handler (named on each).
+import { prewarm } from "../prewarm";
 import { repoNow } from "./v3-repos";
 import { csrf, HttpError } from "./http";
 import { agentRoutes } from "./agents";
@@ -33,6 +34,8 @@ const cloneUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `
 
 /** `GET /repos/:owner/:repo` (api/v3-repos.ts repoNow: the Repo DO, 2 calls). */
 async function getRepo(c: V3Ctx): Promise<Response> {
+  // Reading the repository: start its engine (prewarm.ts).
+  if (c.key) prewarm(c.env, c.key, c.subject);
   return ghJson(await repoNow(c));
 }
 

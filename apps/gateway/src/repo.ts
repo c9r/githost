@@ -43,24 +43,29 @@ import {
   setVisibility,
   collaboratorId,
 } from "./repo/access";
-import type { Role } from "./auth/actions";
+import type { Action, Role } from "./auth/actions";
+import { JOB_ACTOR } from "./auth/jobtoken";
 import { parseRepo, storageKey } from "./accounts/names";
-import { kindOf } from "./auth/authorize";
+import { type Asker, decide, kindOf, subjectHere } from "./auth/authorize";
 import { type Owners, ownersToRequest } from "./pulls/owners";
 import { ledgerName } from "./forks/store";
 import { FORK_LINKS_ON_DELETE, FORK_PULLS_FOLLOWED, type ForkLinks } from "./pulls/forks";
 import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseStore } from "./releases/store";
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
-import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
-import type { RepoEvent, StateMessage } from "./events/emit";
+import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, recentEvents, REPO_EVENTS_MAX, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
+import { PUSHED_AT_STEP_MS, type RepoEvent, type RepoFacts, type StateMessage } from "./events/emit";
 import * as hooks from "./hooks/store";
 import type { PreparedDelivery } from "./hooks/deliver";
 
 /** Who changes access when no caller is named (the acceptance administrator, migrations). */
 const SYSTEM: Actor = { repo: "", name: "admin", kind: "admin" };
-import { searchDocs } from "./issues/search";
+import * as rs from "./search/repo";
+import type { EngineCommit } from "./search/meta";
+import { handleOf } from "./search/names";
+import type { SearchEnv } from "./search/seam";
 import { retain, retainBy } from "./retention";
 import { normalizePattern } from "./patterns";
+import { warnIfLarge } from "./storagewatch";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
 export const ADVERTISE_PAGE = 2000;
@@ -174,6 +179,31 @@ export const reviewRef = pulls.reviewRef;
 /** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 const PACK_GRACE_MS = 15 * 60_000;
 
+/** Ref updates in one push past which only the default branch and the first few get events. */
+export const MAX_PUSH_EVENTS = 20;
+/** As GitHub: a push of more tags than this creates no events for its tags. */
+export const MAX_PUSH_TAG_EVENTS = 3;
+
+/**
+ * The refs of one push that get no events (push, create, delete; so no webhooks, workflows or
+ * feed entries): every tag when it carries more than MAX_PUSH_TAG_EVENTS, and every other ref past
+ * the first MAX_PUSH_EVENTS. The default branch always gets its events (search indexes it). Each
+ * ref still updates and is in the ref log. Bounds what one push fans out to (hardening.md M2).
+ */
+export function quietRefs(updates: { ref: string }[], head: string | null): Set<string> {
+  const quiet = new Set<string>();
+  const isDefault = (ref: string) => ref === (head ?? "refs/heads/main") || (head === null && ref === "refs/heads/master");
+  const tags = updates.filter((u) => u.ref.startsWith("refs/tags/")).length;
+  let left = MAX_PUSH_EVENTS;
+  for (const u of updates) {
+    if (isDefault(u.ref)) continue;
+    if (u.ref.startsWith("refs/tags/") && tags > MAX_PUSH_TAG_EVENTS) quiet.add(u.ref);
+    else if (left > 0) left--;
+    else quiet.add(u.ref);
+  }
+  return quiet;
+}
+
 export class Repo extends DurableObject<Env> {
   private sql: SqlStorage;
   private rel: ReleaseStore;
@@ -197,6 +227,8 @@ export class Repo extends DurableObject<Env> {
       sql: this.sql,
       queue: this.env.EVENTS,
       storage: this.ctx.storage,
+      // GET /repos/:o/:r/events reads the newest of them, for up to 90 days (events/emit.ts).
+      keepNewest: REPO_EVENTS_MAX,
       state: () => this.indexState(),
     });
   }
@@ -478,16 +510,46 @@ export class Repo extends DurableObject<Env> {
       const data = { ...r, description: r.description.length > 2000 ? r.description.slice(0, 2000) + "…" : r.description };
       reviews.push({ id: r.id, kind: "review", state: r.state, updated_at: r.updatedAt, data });
     }
+    const summary = this.summary();
+    const registry = this.registryFacts(summary);
     return {
-      summary: this.summary(),
+      summary,
       reviews,
+      registry: registry?.facts,
       clear: (sent: number[]) => {
+        if (registry) this.setMeta("registry_sent", registry.mark);
         const ids = new Set(sent);
         // Only clear what was sent, and only if it hasn't changed since.
         for (const d of dirty) if (ids.has(d.id)) this.sql.exec("UPDATE reviews SET dirty = 0 WHERE id = ? AND dirty = ?", d.id, d.dirty);
         return this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM reviews WHERE dirty > 0").one().n > 0;
       },
     };
+  }
+
+  /**
+   * What the Registry's repository search should hear (registry.ts repo_facts), or null if nothing
+   * it shows changed since the last state message that carried it (meta `registry_sent`, set once
+   * that message is sent): the description or default branch changed, or the last push is an hour
+   * or more past the pushed_at sent. So at most one message an hour per repository carries it
+   * for pushes, and the Registry is asked only for those (events/queue.ts indexConsumer).
+   */
+  private registryFacts(s: RepoSummaryRow): { facts: RepoFacts; mark: string } | null {
+    const description = s.description ?? null;
+    const branch = s.head?.replace(/^refs\/heads\//, "") ?? null;
+    const pushed = s.lastPush?.at ?? null;
+    let prev: { d: string | null; b: string | null; p: number | null } | null = null;
+    try {
+      prev = JSON.parse(this.meta("registry_sent") ?? "null");
+    } catch {}
+    const moved = pushed !== null && (prev?.p == null || pushed >= prev.p + PUSHED_AT_STEP_MS);
+    if (prev && prev.d === description && prev.b === branch && !moved) return null;
+    const p = moved ? pushed : (prev?.p ?? null);
+    return { facts: { description, default_branch: branch, pushed_at: p }, mark: JSON.stringify({ d: description, b: branch, p }) };
+  }
+
+  /** A page of recent events, newest first, payloads whole (GET /repos/:o/:r/events; events/emit.ts recentEvents). */
+  recentEvents(offset: number, limit: number, skip: string[] = []): ReturnType<typeof recentEvents> {
+    return recentEvents(this.sql, offset, limit, Date.now(), skip);
   }
 
   /** One event, payload untruncated: consumers re-fetch payloads the queue message left out. */
@@ -591,6 +653,8 @@ export class Repo extends DurableObject<Env> {
 
   /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
   private async retention(now: number): Promise<void> {
+    // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts).
+    await warnIfLarge(this.ctx.storage, `Repo DO ${repoIdentity(this.sql)?.full_name ?? this.meta("key") ?? this.ctx.id.toString()}`, now);
     await this.outbox.prune(now);
     await retain(this.ctx.storage, "ci_events", now, (t) => pruneCiEvents(this.sql, t));
     await retain(this.ctx.storage, "hook_deliveries", now, (t) => hooks.pruneDeliveries(this.sql, t));
@@ -598,6 +662,8 @@ export class Repo extends DurableObject<Env> {
     await retain(this.ctx.storage, "ci_artifacts", now, (t) => pruneArtifactRows(this.sql, t));
     await retain(this.ctx.storage, "ci_caches", now, (t) => pruneCacheRows(this.sql, t));
     await retain(this.ctx.storage, "ci_archive", now, (t) => archiveChecks(this.ctx.storage, this.env.PACKS, this.meta("key") ?? "", t));
+    // Not retention, but the same bounded pages: the search index's backfill after the upgrade.
+    await retain(this.ctx.storage, "search_fts", now, (t) => (this.ctx.storage.transactionSync(() => rs.ftsBackfill(this.sql)) ? null : t));
   }
 
   // ---- export and restore (repo/export.ts, docs/BACKUP.md) ----
@@ -756,9 +822,79 @@ export class Repo extends DurableObject<Env> {
     }
   }
 
-  /** A page of issue and pull request search documents (src/issues/search.ts), read-only. */
-  searchIssues(afterSeq: number, afterNumber: number | null) {
-    return searchDocs(this.sql, afterSeq, afterNumber);
+  // ---- search (src/search/repo.ts, docs/SEARCH.md) ----
+
+  /**
+   * This repository's part of a search (GET /search/code, /commits, /issues with `repo:`): access
+   * is checked here, for the caller the Worker verified (`a`), so a `repo:` costs one call. A
+   * refusal says only what the caller may know (404 for a repository it can't see). While an
+   * index is still being built the answer says `incomplete`, and asks for the build: the issue
+   * index's backfill from the alarm, the commit walk and code index through the search queue
+   * (at most once per SEARCH_ASK_MS).
+   */
+  async search(a: Asker, req: rs.RepoSearchReq): Promise<rs.RepoSearchRes> {
+    const part = this.policy(a.job ? JOB_ACTOR : a.subject.type === "Anonymous" ? null : a.subject.login, a.job ? { run: a.job.run, job: a.job.job, att: a.job.att } : undefined, a.meter);
+    const { subject, policy } = await subjectHere(this.env, part, a);
+    const rate = part?.rate;
+    const may = (act: Action) => decide(subject, policy, act).ok;
+    const deny = (): rs.RepoSearchRes => ({ ok: false, anonymous: subject.type === "Anonymous", rate });
+    const full = repoIdentity(this.sql)?.full_name ?? this.meta("full_name") ?? "";
+    const now = Date.now();
+    if (req.kind === "issues") {
+      const kinds = { issues: req.issues && may("issues:read"), pulls: req.pulls && may("pulls:read") };
+      if (!may("issues:read") && !may("pulls:read")) return deny();
+      const ready = rs.ftsReady(this.sql);
+      if (!ready) await retainBy(this.ctx.storage, "search_fts", now);
+      const r = rs.searchIssues(this.sql, req.q, kinds, req.page);
+      return { ok: true, repo: full, incomplete: !ready, total: r.total, issues: r.rows, rate };
+    }
+    if (!may("contents:read")) return deny();
+    const head = this.headRef();
+    const tip = head ? (this.ref(head)?.oid ?? null) : null;
+    const st = { key: this.meta("key"), packs: this.packList().map((p) => p.key) };
+    const fork = this.meta("parent") !== null || this.meta("fork") !== null;
+    if (req.kind === "commits") {
+      const walk = rs.commitWalk(this.sql);
+      const behind = tip !== null && (walk.indexedTip !== tip || walk.walkTip !== null);
+      if (behind) await this.askSearch("commits", full, now);
+      const r = rs.searchCommits(this.sql, req.q, req.page);
+      return { ok: true, repo: full, incomplete: behind, total: r.total, commits: r.rows, ...st, rate };
+    }
+    const m = rs.manifest(this.sql);
+    const behind = tip !== null && m?.indexed !== tip;
+    if (behind) await this.askSearch("code", full, now);
+    return { ok: true, repo: full, incomplete: behind, manifest: m, empty: tip === null, fork, ...st, rate };
+  }
+
+  /** Ask the search queue to build an index, at most once per SEARCH_ASK_MS (a push asks too). */
+  private async askSearch(what: "code" | "commits", full: string, now: number): Promise<void> {
+    const k = `search_asked_${what}`;
+    if (Number(this.meta(k) ?? 0) > now - rs.SEARCH_ASK_MS) return;
+    const q = (this.env as SearchEnv).SEARCH_INDEX;
+    if (!q) return;
+    this.setMeta(k, String(now));
+    const repo = handleOf(full);
+    await q.send(what === "code" ? { repo, at: now } : { repo, kind: "commits" }).catch((e: Error) => console.error(`search: ask ${what} ${full}: ${e.message}`));
+  }
+
+  /** The commit walk's state (the search consumer's, src/search/consumer.ts). */
+  commitWalk(): rs.CommitWalk {
+    return rs.commitWalk(this.sql);
+  }
+
+  /** One step of the commit walk (rs.addCommitPage), compare-and-swap. */
+  addCommitPage(walkTip: string, frontier: string[], commits: EngineCommit[]): { ok: boolean; added: number; walk: rs.CommitWalk } {
+    return this.ctx.storage.transactionSync(() => rs.addCommitPage(this.sql, walkTip, frontier, commits));
+  }
+
+  /** The code index's manifest. */
+  codeManifest(): rs.Manifest | null {
+    return rs.manifest(this.sql);
+  }
+
+  /** Replace the code index's manifest if it is still at `expected` (rs.swapManifest). */
+  swapCodeManifest(expected: string | null, next: { indexed: string; segments: rs.Segment[]; stats: Record<string, number> | null }, drop: string[], fresh: string[]) {
+    return this.ctx.storage.transactionSync(() => rs.swapManifest(this.sql, Date.now(), expected, next, drop, fresh));
   }
 
   // ---- refs and packs ----
@@ -842,13 +978,15 @@ export class Repo extends DurableObject<Env> {
 
   /**
    * Refs after `after` in name order, at most `limit`, with every pull request's derived
-   * refs/pull/<n>/head merged in (as `state()` lists them). Keyset paging on the refs index.
+   * refs/pull/<n>/head merged in (as `state()` lists them), and without the internal
+   * refs/reviews/<n> (the same heads, under the name clients don't see). The filter sits inside
+   * the page's LIMIT, so keyset paging on the refs index stays exact.
    */
   private refsAfter(after: string, limit: number): RefRow[] {
     return this.sql
       .exec<RefRow>(
         `SELECT name, oid, peeled FROM (
-           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 ORDER BY name LIMIT ?2)
+           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 AND name NOT LIKE 'refs/reviews/%' ORDER BY name LIMIT ?2)
            UNION ALL
            SELECT * FROM (SELECT 'refs/pull/' || id || '/head' AS name, head AS oid, NULL AS peeled FROM reviews WHERE name > ?1 ORDER BY name LIMIT ?2)
          ) ORDER BY name LIMIT ?2`,
@@ -944,7 +1082,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** Apply one checked update and record it in the log and the event log. Inside a transaction. */
-  private apply(a: Actor, u: Update, reason: Reason, now: number): void {
+  private apply(a: Actor, u: Update, reason: Reason, now: number, quiet = false): void {
     if (u.new === ZERO_ID) this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
     else this.sql.exec("INSERT OR REPLACE INTO refs VALUES (?, ?, ?)", u.ref, u.new, u.peeled ?? null);
     this.sql.exec(
@@ -958,7 +1096,8 @@ export class Repo extends DurableObject<Env> {
       reason,
       ...prov.refLogProvenance(a),
     );
-    this.emitRefUpdate(a, u, reason, now);
+    // A push of very many refs emits events for a bounded few (quietRefs): the rest update, logged.
+    if (!quiet) this.emitRefUpdate(a, u, reason, now);
     // Their mergeability was computed against the old tip.
     this.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE target = ? AND state != 'merged'", u.ref);
     // Pull requests opened from this branch follow it.
@@ -985,6 +1124,9 @@ export class Repo extends DurableObject<Env> {
   }
 
   private emitRefUpdate(a: Actor, u: Update, reason: Reason, at: number): void {
+    // A pull request's internal head ref: its pull_request event says it (opened, synchronize),
+    // and clients never see the ref (refs/pull/<n>/head is theirs). The ref log keeps the move.
+    if (u.ref.startsWith("refs/reviews/")) return;
     const created = u.old === ZERO_ID;
     const deleted = u.new === ZERO_ID;
     this.emit(
@@ -1075,8 +1217,9 @@ export class Repo extends DurableObject<Env> {
       if (pack && results.some((r) => !r.error)) {
         this.insertPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known);
       }
+      const quiet = quietRefs(updates.filter((_, i) => !results[i].error), this.headRef());
       updates.forEach((u, i) => {
-        if (!results[i].error) this.apply(a, u, u.reason ?? "push", now);
+        if (!results[i].error) this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
       });
       if (pack?.commits?.length && results.some((r) => !r.error)) {
         const seq = this.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log").one().seq;
@@ -1906,12 +2049,12 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** In the base: a fork pull request as its re-sync needs it. */
-  forkPullInfo(n: number): { open: boolean; headRepo: string | null; head: string; key: string; packs: string[]; have: string[] } | null {
+  forkPullInfo(n: number): { open: boolean; headRepo: string | null; head: string; author: string; key: string; packs: string[]; have: string[] } | null {
     const r = pulls.pullRow(this.sql, n);
     if (!r) return null;
     const open = r.state !== "merged" && this.sql.exec<{ state: string }>("SELECT state FROM issues WHERE number = ?", n).one().state === "open";
     const have = this.sql.exec<{ oid: string }>("SELECT DISTINCT oid FROM refs WHERE name NOT LIKE 'refs/reviews/%' LIMIT 1000").toArray().map((x) => x.oid);
-    return { open, headRepo: r.headRepo, head: r.head, key: this.meta("key") ?? "", packs: this.packList().map((p) => p.key), have: [...have, r.head] };
+    return { open, headRepo: r.headRepo, head: r.head, author: r.author, key: this.meta("key") ?? "", packs: this.packList().map((p) => p.key), have: [...have, r.head] };
   }
 
   /** In the base: the fork's branch moved to `head` (adopted as `pack`): a new revision. */

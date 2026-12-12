@@ -3,13 +3,28 @@ import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
 import { migrateD1 } from "./d1migrate";
 import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "./mirror";
+import { warnIfLarge } from "./storagewatch";
+import registry0002 from "../migrations/registry/0002-repo-facts.sql";
+import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
 export const REGISTRY_MIRROR: readonly MirrorTable[] = [
   { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at"] },
   { name: "repos", key: ["id"], cols: ["id", "full_name_lc", "owner", "name", "handle", "created_at"] },
   { name: "grants", key: ["repo", "agent"], cols: ["repo", "agent", "role"] },
+  // Repository search's facts (migrations/registry/0002-repo-facts.sql). Appended: the mirror's
+  // prune cursor names a table by its place in this list.
+  { name: "repo_facts", key: ["id"], cols: ["id", "name", "description", "default_branch", "pushed_at"] },
 ];
+
+/** What a Repo DO's state message tells the Registry for repository search (RepoFacts in events/emit.ts), with its repository id and `v`. */
+export interface RepoFactsChange {
+  id: number;
+  v: number;
+  description: string | null;
+  default_branch: string | null;
+  pushed_at: number | null;
+}
 
 /** A write's answer: its value, and DB_ACCOUNTS's bookmark once the write reached it (src/d1.ts). */
 export interface Written<T> {
@@ -87,6 +102,7 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   baseline("registry", (s) => registryBaseline(s.sql)),
   // The outbox of the mirror to DB_ACCOUNTS, and every row from before it (src/mirror.ts).
   ...mirrorMigrations(REGISTRY_MIRROR),
+  { aspect: "registry", version: 2, name: "repo-facts", sql: registry0002 },
 ];
 
 /**
@@ -110,6 +126,8 @@ export class Registry extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     await this.mirror.alarm();
+    // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts): the split trigger.
+    await warnIfLarge(this.ctx.storage, "the Registry DO");
   }
 
   /**
@@ -140,8 +158,8 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync for the deploy step and
-   * `pnpm selfhost`, POST /internal/mirror/sync on loopback for serve). Reads never wake this DO,
+   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync for a site administrator
+   * after a deploy by hand, POST /internal/mirror/sync on loopback for serve). Reads never wake this DO,
    * so until something does, DB_ACCOUNTS lacks the tables and rows it holds. Applies the D1 migrations and
    * drains one flush's worth of the outbox (bounded); the caller repeats until `pending` is 0.
    */
@@ -221,17 +239,29 @@ export class Registry extends DurableObject<Env> {
       for (const g of grants) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", handle, g.login, g.role);
       // Owners see their own repositories in listings (org owners: through the Index DO, later).
       if (o.type !== "Organization") this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, 'admin')", handle, o.login);
+      this.sql.exec("INSERT OR REPLACE INTO repo_facts (id, name) VALUES (?, ?)", id, name);
       return id;
     });
     return this.written({ id, owner: o, grantees: this.accounts(grants.map((g) => g.login)) });
   }
 
   /**
-   * The index consumer's grant changes (from `repository` and `member` events), in one call off
-   * the request path. `seq` is the Repo DO's event seq: a late change never undoes a newer one.
+   * The index consumer's grant changes (from `repository` and `member` events) and repository
+   * search's facts (from state messages), in one call per batch off the request path. `seq` is the
+   * Repo DO's event seq and `v` its state message's: a late change never undoes a newer one.
    */
-  async indexGrants(changes: { repo: string; login: string; role: string | null; seq: number }[]): Promise<Written<void>> {
+  async indexGrants(changes: { repo: string; login: string; role: string | null; seq: number }[], facts: RepoFactsChange[] = []): Promise<Written<void>> {
     this.ctx.storage.transactionSync(() => {
+      // Repository search's facts, by repository id: a deleted repository's late message matches
+      // no row (a recreated one has a new id). Rows are written only when something changes.
+      for (const f of facts) {
+        this.sql.exec(
+          "UPDATE repo_facts SET description = ?, default_branch = ?, state_v = ? WHERE id = ? AND state_v < ? AND (description IS NOT ? OR default_branch IS NOT ?)",
+          f.description, f.default_branch, f.v, f.id, f.v, f.description, f.default_branch,
+        );
+        if (f.pushed_at !== null)
+          this.sql.exec("UPDATE repo_facts SET pushed_at = ? WHERE id = ? AND (pushed_at IS NULL OR pushed_at <= ?)", f.pushed_at, f.id, f.pushed_at - PUSHED_AT_STEP_MS);
+      }
       for (const c of changes) {
         const last = this.sql.exec<{ seq: number }>("SELECT seq FROM grant_seq WHERE repo = ? AND agent = ?", c.repo, c.login).toArray()[0]?.seq ?? -1;
         if (c.seq <= last) continue;
@@ -250,8 +280,9 @@ export class Registry extends DurableObject<Env> {
    */
   async deleteRepo(fullLc: string): Promise<Written<string | null>> {
     const handle = this.ctx.storage.transactionSync(() => {
-      const r = this.sql.exec<{ handle: string }>("DELETE FROM repos WHERE full_name_lc = ? RETURNING handle", fullLc).toArray()[0];
+      const r = this.sql.exec<{ id: number; handle: string }>("DELETE FROM repos WHERE full_name_lc = ? RETURNING id, handle", fullLc).toArray()[0];
       if (!r) return null;
+      this.sql.exec("DELETE FROM repo_facts WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM grants WHERE repo = ?", r.handle);
       this.sql.exec("DELETE FROM grant_seq WHERE repo = ?", r.handle);
       return r.handle;

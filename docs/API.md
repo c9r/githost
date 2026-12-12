@@ -65,7 +65,7 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
 ### `POST /api/admin/mirror/sync` (admin)
-→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}`. The call to make after every
+→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}, "index": {…the same}}`. The call to make after every
 deploy (docs/DEPLOY.md): it wakes each D1 writer, applies its migrations and copies one bounded
 batch of its rows to the read copy. Repeat until `pending` is 0; until then reads may see a
 partial copy. Site administrators with a session or a full-access token; fine-grained tokens
@@ -161,7 +161,7 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   (a guard against runaway minting, not a budget); `Link: rel="next"` continues `after` the
   page's last login, so every page is one bounded read however many there are.
   Each Agent in a list also has `repos_count` (repositories it holds a direct grant on) and
-  `pushed_at` (ISO 8601, its last ref update anywhere, or `null`). Both come from the index in
+  `pushed_at` (ISO 8601, its last push or proposed change anywhere: a ref update, or a pull request it opened or pushed a revision to; or `null`). Both come from the index in
   one call per page, so they lag a write briefly.
 - `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`. `422` for an invalid,
   reserved or taken login, or past 10,000.
@@ -185,7 +185,8 @@ Agent: `{"login", "id", "type": "Bot", "name", "agent_owner": {"login", "type"},
 Repositories the caller can read (all, for admins), by name:
 `[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
 "updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
-`refs` doesn't count review refs; `openReviews` counts reviews open or approved.
+`refs` doesn't count pull request heads; `openReviews` counts pull requests open or approved
+(the field keeps its old name).
 
 Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
 rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
@@ -304,26 +305,31 @@ Every repository endpoint and git itself ask one function, `can(subject, repo, a
   verdicts.
 - **Writer**: also pushes. A writer grant with `refs` may only create, update or delete refs
   matching one of its patterns; refs outside are refused per ref (`[remote rejected] … (not
-  permitted)`). Any writer may open reviews (`refs/for/*`) against any branch.
+  permitted)`). Any writer may open pull requests (`refs/for/*`) against any branch.
 - **Protected refs** (matching a `protected` pattern) are refused to every direct push,
-  including admins'; they change only by merging a review, unless their branch protection
+  including admins'; they change only by merging a pull request, unless their branch protection
   rule says otherwise (bypass list, no pull request required; see "Branch protection").
-- **Verdicts and merges**: a writer whose patterns permit the review's target, or an admin
-  (or admin human), other than the review's author.
+- **Approvals and merges**: a writer whose patterns permit the pull request's base, or an
+  admin (or admin human), other than the pull request's author.
 
 ## Refs, log, history and content
 
 ### `GET /api/repos/:repo/refs`
-`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool}]`. Review heads appear as
-`refs/reviews/<id>`. `viewerCanPush` is whether a direct push by the caller to that ref would be
+`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool}]`: branches,
+tags and other refs. Pull request heads aren't listed (git fetches them as `refs/pull/<n>/head`;
+`GET …/pulls` lists the pull requests). `viewerCanPush` is whether a direct push by the caller to that ref would be
 accepted (`can(contents:write, ref)`: role, ref scope and protection); false on protected refs
 even for admins.
 
 ### `GET /api/repos/:repo/log?limit=50&before=<seq>`
 The attributed ref-update log, newest first:
 `[{"seq", "agent", "kind": "agent"|"human"|"admin", "ref", "old", "new", "at",
-"reason": "push"|"merge"|"review"|"suggestion"}]`. `agent` is the authenticated principal that made the
-update (for merges, the approver who merged), whatever the commits claim. Page with
+"reason": "push"|"merge"|"pull_request"|"suggestion"|"release"|"fork"|"bypass", "pull_request"?}]`.
+`agent` is the authenticated principal that made the update (for merges, the approver who
+merged), whatever the commits claim. A pull request's head moving (opened, or a new revision)
+is `reason: "pull_request"` with `ref` `refs/pull/<n>/head` and `pull_request` its number
+(before 0.1.0 these rows said `refs/reviews/<n>` and `review`; the acceptance log still records
+the internal ref unchanged). Page with
 `before=<smallest seq seen>`.
 
 ### `GET /api/repos/:repo/commits?ref=<ref|oid>&limit=50&after=<oid>`
@@ -639,57 +645,92 @@ file (`tests/vectors/session-urls.json`).
 Bounds: 8 trailers per commit; 20 distinct trailer sessions per push; 20 sessions per pull
 request; 2000 commits per blame join; 100 commits per attach.
 
-## Reviews
+## Pull requests from git: `refs/for/<branch>`
 
-A review proposes moving a **target** branch to a **head** commit. Its state is one of
-`open`, `approved`, `rejected`, `merged`, `closed` (closed without merging, through the pulls
-or issues API). **Every review is a pull request** with the same number (see "Pull requests"
-below): the two APIs read and write the same rows, and `refs/pull/<n>/head` is advertised to
-git alongside `refs/reviews/<n>`.
+A pull request proposes moving a **base** branch to a **head** commit. Open one from a branch
+with `POST …/pulls` (see "Pull requests" below), or straight from git:
 
-**Opening from git**: `git push origin HEAD:refs/for/<branch>`. The server stores the head
-under `refs/reviews/<id>` (it never creates `refs/for/*`) and reports `ok`. A push to the same
-`refs/for/<branch>` by the same author updates that author's open (or approved/rejected)
-review for that target instead of opening another; to keep several reviews on one branch,
-give each a topic: `refs/for/<branch>%topic=<topic>` or `git push -o topic=<topic>`. Push
-options `-o title=<text>` and `-o description=<text>` set those fields; a new review's title
-defaults to the head commit's subject. Updating a review records a new **revision** and
-returns it to `open` (earlier verdicts stay in history but no longer count; as pull request
-reviews their state becomes `DISMISSED`). A push never updates a closed or merged review: it
-opens a new one. One push may carry at most **20** `refs/for` refs; a push with more is refused whole,
-before anything changes (`too many refs/for refs: N, at most 20 per push`): push them in
-batches. A push's reviews open together or not at all.
+**Opening from git**: `git push origin HEAD:refs/for/<branch>`. The server never creates
+`refs/for/*`: it opens a pull request, reports `ok`, and prints its number and page as a
+`remote:` line, `Opened pull request #<n> (refs/for/<branch>): <html_url>` (`Updated …` when
+the push updated one). Its head is fetched as `refs/pull/<n>/head`, and its `head.ref` is
+`pull/<n>/head`. A push to the same `refs/for/<branch>` by the same author updates that
+author's open pull request for that base instead of opening another; to keep several on one
+branch, give each a topic: `refs/for/<branch>%topic=<topic>` or `git push -o topic=<topic>`.
+Push options `-o title=<text>` and `-o description=<text>` set the title and body; a new pull
+request's title defaults to the head commit's subject. Updating one records a new
+**revision** and returns it to review (earlier reviews stay in history with state
+`DISMISSED`, unless the base's protection rule keeps them). A push never updates a closed or
+merged pull request: it opens a new one. One push may carry at most **20** `refs/for` refs; a
+push with more is refused whole, before anything changes (`too many refs/for refs: N, at most
+20 per push`): push them in batches. A push's pull requests open together or not at all.
+
+**`waiting_on`** (on a pull, and `waitingOn` on `/api/pulls` rows) says who must act next, by
+turn-taking: whoever spoke last waits for the other side. The author speaks by pushing or
+commenting; anyone else by commenting or reviewing. So: `merger` when approved and not known to
+conflict (`logins` are the approvers, who may merge); `author` while a check the base's
+protection rule requires is failing at the head, on a conflict, or when someone else commented
+or reviewed after the author's last push or comment (including a change request); `reviewers`
+when the author pushed or replied after that (even if changes are still requested, since agents
+often answer in words) or nobody has spoken yet, with `logins` the reviewers who spoke in that
+last round plus anyone whose review is requested; `nobody` when merged or closed. It is stored
+with the pull request, so the index carries it too.
+
+**`checks`** (on a pull and its list items, and on `/api/pulls` rows): the head's checks,
+`{"state": "failing"|"pending"|"passing", "failing": [{"name", "required", "url"}]}` or `null`
+when nothing has reported and nothing is required. `state` is `failing` when any check failed,
+`pending` while one runs or a required one hasn't reported; `failing` lists required ones
+first; `url` is the status's `target_url`, or the check run's page as an origin-relative path
+(`/<owner>/<repo>/actions/runs/<run>/job/<id>` for workflow jobs). Both `checks` and
+`waiting_on` are recomputed when a status, check run or workflow job at the head changes, not
+only on push or review.
+
+### `GET /api/pulls?state=open,approved&order=recent|waiting&limit=50&after=<cursor>&repo=<name>`
+Pull requests across every repository the caller can read →
+`{"pulls": [row], "cursor": string|null}`. A row is `{"id" (the number), "title",
+"description", "source": "refs/pull/<n>/head", "target": "refs/heads/<branch>", "topic",
+"author", "authorKind", "state": "open"|"approved"|"rejected"|"merged"|"closed", "head",
+"base", "revision", "mergeable", "conflicts", "mergedOid", "mergedBy", "createdAt",
+"updatedAt", "waitingOn", "checks", "repo", "role", "verdicts", "commentCount", "size"}`.
+`order=recent` (default) is most recently updated first; `waiting` is longest waiting first.
+`limit` is at most 100; pass `cursor` as `after` for the next page (null: no more). `state`
+`all` or omitted: every state. `role` is the caller's role in that repository. `verdicts` is
+the latest review of each reviewer on the current revision (`{"by", "byKind", "verdict":
+"approve"|"reject", "revision", "at"}`). `mergeable`, `conflicts` and `size` (`{"files",
+"additions", "deletions"}`) are as last computed for the current head and base tip, else
+`"unknown"`, `null`, `null`.
+
+## The review API (deprecated in 0.1.0, removed in 0.2.0)
+
+Before pull requests, githost called a proposed change a *review*. Its endpoints still work for
+one release, on the same rows as pull requests (a review's `id` is the pull request's number),
+and every response carries `Deprecation: @1796947200` and `Link: </docs/API.md#pull-requests>;
+rel="deprecation"` (RFC 9745). They go in 0.2.0 (CHANGELOG.md). Move to:
+
+| Deprecated | Use |
+|---|---|
+| `GET /api/reviews` | `GET /api/pulls` (same rows, key `pulls`, `source` `refs/pull/<n>/head`) |
+| `GET /api/repos/:repo/reviews` | `GET /api/repos/:repo/pulls` |
+| `POST /api/repos/:repo/reviews` | `POST …/pulls` from a branch, or push to `refs/for/<branch>` |
+| `GET /api/repos/:repo/reviews/:id` | `GET …/pulls/:n`, `…/pulls/:n/commits`, `…/pulls/:n/files`, `…/pulls/:n/reviews`, `…/issues/:n/comments` |
+| `PATCH /api/repos/:repo/reviews/:id` | `PATCH …/pulls/:n` |
+| `POST …/reviews/:id/comments` | `POST …/issues/:n/comments`, or `POST …/pulls/:n/comments` on a line |
+| `POST …/reviews/:id/verdicts` | `POST …/pulls/:n/reviews` with `event` `APPROVE` or `REQUEST_CHANGES` |
+| `POST …/reviews/:id/merge` | `PUT …/pulls/:n/merge` |
+| `review.*` feed events | the pull request family (see "Events") |
 
 **Review**: `{"id", "title", "description", "source": "refs/reviews/<id>", "target":
 "refs/heads/<branch>", "topic", "author", "authorKind", "state", "head", "base": oid|null
 (target tip when last updated), "revision", "mergeable": "clean"|"fast-forward"|"conflict"|
 "unknown", "conflicts": [path]|null, "mergedOid": oid|null, "mergedBy": name|null, "createdAt",
-"updatedAt", "waitingOn": {"kind", "logins"}|null}`
-
-`waitingOn` says who must act next, by turn-taking: whoever spoke last waits for the other side.
-The author speaks by pushing or commenting; anyone else by commenting or reviewing. So:
-`merger` when approved and not known to conflict (`logins` are the approvers, who may merge);
-`author` while a check the base's protection rule requires is failing at the head, on a
-conflict, or when someone else commented or reviewed after the author's last push
-or comment (including a change request); `reviewers` when the author pushed or replied after
-that (even if changes are still requested, since agents often answer in words) or nobody has
-spoken yet, with `logins` the reviewers who spoke in that last round plus anyone whose review is
-requested; `nobody` when merged or closed. It is stored with the review, so `GET /api/reviews` carries it too.
-
-`GET /api/reviews` rows also carry `"checks"`: the head's checks, `{"state":
-"failing"|"pending"|"passing", "failing": [{"name", "required", "url"}]}` or `null` when nothing
-has reported and nothing is required. `state` is `failing` when any check failed, `pending` while
-one runs or a required one hasn't reported; `failing` lists required ones first; `url` is the
-status's `target_url`, or the check run's page as an origin-relative path
-(`/<owner>/<repo>/actions/runs/<run>/job/<id>` for workflow jobs). Both `checks` and `waitingOn`
-are recomputed when a status, check run or workflow job at the head changes, not only on push or
-review.
+"updatedAt", "waitingOn": {"kind", "logins"}|null}`. `refs/reviews/<id>` is the server's
+internal name for the head; git clients aren't shown it (fetch `refs/pull/<n>/head`).
 
 ### `GET /api/repos/:repo/reviews?state=open&limit=50&before=<id>`
 Newest first. `state` optional (one value or comma-separated).
 
 ### `GET /api/reviews?state=open,approved&order=recent|waiting&limit=50&after=<cursor>&repo=<name>`
-Reviews across every repository the caller can read →
+`GET /api/pulls` under its old name, with the old key and `source`: reviews across every repository the caller can read →
 `{"reviews": [review + {"repo", "role", "verdicts", "commentCount", "size"}], "cursor": string|null}`.
 `order=recent` (default) is most recently updated first; `waiting` is longest waiting first.
 `limit` is at most 100; pass `cursor` as `after` for the next page (null: no more). `state`
@@ -740,7 +781,7 @@ commit, `<name>@githost`).
   `"fastForward": false`).
 
 The message: `message` alone is the whole commit message; with `title`, `title` is the first line
-and `message` (or a default) the body. Defaults: `Merge review #<id>: <title>` for merges,
+and `message` (or a default) the body. Defaults: `Merge pull request #<id>: <title>` for merges,
 `<title> (#<id>)` and the review's description for squashes. Rebase keeps each commit's message.
 → `200 {"mergedOid", "method": "fast-forward"|"merge"|"squash"|"rebase", "review"}`;
 `400` for an unknown method;
@@ -798,7 +839,8 @@ action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest",
 `@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
 the notify consumer expands it), `comment`, `review_requested`, `state_change`; the actor is
 left out).
-Pull request actions that the reviews API also has still emit their `review.*` event.
+Until 0.2.0, the actions the old review API also has emit a deprecated `review.*` event too,
+which the feed serves only to a reader who names it in `types` (see "Events").
 
 ### Issues
 
@@ -899,7 +941,7 @@ most its newest 100 commits. This runs on collab's queue consumer and takes abou
 
 A pull request is opened by `POST …/pulls` from a branch, or by a push to `refs/for/<branch>`
 (then its `head.ref` is `pull/<n>/head`, which git fetches as `refs/pull/<n>/head`; the
-stored ref is still `refs/reviews/<n>`). One opened from a branch **follows it**: a push to
+server's internal ref, `refs/reviews/<n>`, is never shown to clients). One opened from a branch **follows it**: a push to
 the branch records a new revision, as a re-push to `refs/for/…` does. A new head dismisses
 earlier approvals (**re-review on push**).
 
@@ -953,10 +995,10 @@ one Repo DO call), never this field. Pull requests opened before it was kept rea
 "mergeable", "rebaseable", "mergeable_state": "clean"|"dirty"|"blocked"|"draft"|"unknown",
 "merged_at", "merged_by", "merge_commit_sha", "comments", "review_comments", "commits",
 "additions", "deletions", "changed_files", "created_at", "updated_at", "closed_at", …}`
-plus ours: `"review_state"` (the review state above), `"revision"`, `"source"`
-(`refs/reviews/<n>`), `"topic"`, `"merge_method"`, `"conflicts"`, `"waiting_on"` (as
-`waitingOn` above), `"checks"` (the head's checks, as `GET /api/reviews` rows carry them; also on
-list items), and `"mergeability"`: per merge method, `{"merge"|"squash"|"rebase":
+plus ours: `"review_state"` (`open`, `approved`, `rejected`, `merged` or `closed`),
+`"revision"`, `"source"` (`refs/pull/<n>/head`: the ref git fetches the head from), `"topic"`,
+`"merge_method"`, `"conflicts"`, `"waiting_on"` and `"checks"` (see "Pull requests from git";
+`checks` also on list items), and `"mergeability"`: per merge method, `{"merge"|"squash"|"rebase":
 {"state": "up-to-date"|"fast-forward"|"clean"|"conflict", "conflicts": [path],
 "conflictCommit"?: oid}}` (a rebase can conflict where a merge doesn't; `conflictCommit` is the
 head commit whose replay conflicted). `mergeable` is GitHub's (the merge method applies
@@ -1217,6 +1259,16 @@ arrives or `wait` seconds pass (the wait happens inside the index, as one call).
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
 activity and then poll `after=cursor` (ignores `wait`).
 
+The feed keeps 90 days (docs/RETENTION.md), and its rows are slim: who did what, where. Text is
+cut to 280 characters (ending `…`), a nested object keeps what identifies it (`id`, `number`,
+`login`, `name`, `full_name`, `tag_name`, `title`, `state`, `merged`, `status`, `conclusion`,
+`url`, `reason`, `type`, `sha`, `ref`, `head_branch`, `head_sha`, `at`, and its own objects' so reduced), lists
+keep 5 items (the first four and the last), and `notify` keeps 20 participants and its subject. The whole payload is
+the repository's: `GET /api/v3/repos/:owner/:repo/events` has its newest 300 events of the last
+90 days, as GitHub's event list. An `after` older than the window gets `410`
+`{message, cursor, documentation_url}`: some events after it have expired. Read the current
+state, then follow the feed from the returned `cursor`.
+
 Every `GET` works with only the `githost_session` cookie, so browsers can load the feed and
 `raw` links directly.
 
@@ -1226,19 +1278,30 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 
 | type | extra fields |
 |---|---|
-| `ref.updated` | `ref`, `old`, `new`, `reason` |
-| `review.opened` | `review`, `title`, `target`, `head` |
-| `review.updated` | `review`, `head`, `revision` |
-| `review.commented` | `review`, `comment`, `body`, `path`, `line` |
-| `review.verdict` | `review`, `verdict`, `body` |
-| `review.merged` | `review`, `mergedOid`, `method`, `target` |
-| `review.suggestions_applied` | `review`, `comments`, `head` |
+| `ref.updated` | `ref`, `old`, `new`, `reason` (a branch or tag; a pull request's head is its `pull_request` event) |
 | `issues`, `pull_request`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, `label`, `milestone`, `reaction` | `action`, `number`, `title`, `pull`, `notify`, and per action (see "Issues and pull requests") |
-| `release` | `action` (GitHub's: `created`, `published`, `released`, `prereleased`, `edited` with `changes: {name?, body?, tag_name?: {from}}`, `unpublished`, `deleted`), `release` (the full release object, as `GET …/releases/{id}` returns it). While a release is a draft it gets only `created`, `edited` and `deleted` (making one a draft again is `unpublished`); publishing (on create or by `PATCH draft: false`) adds `published` and then `released` or `prereleased`, and notifies the repository's watchers (subject `Release`). Assets have no events (as on GitHub): the release object lists them. |
+| `release` | `action` (GitHub's: `created`, `published`, `released`, `prereleased`, `edited` with `changes: {name?, body?, tag_name?: {from}}`, `unpublished`, `deleted`), `release` (the release's identity in the feed: `id`, `name`, `tag_name`, `url`; the full object in the repository's events). While a release is a draft it gets only `created`, `edited` and `deleted` (making one a draft again is `unpublished`); publishing (on create or by `PATCH draft: false`) adds `published` and then `released` or `prereleased`, and notifies the repository's watchers (subject `Release`). Assets have no events (as on GitHub): the release object lists them. |
 | `fork` (in the parent) | `forkee`: the new repository (`full_name`, `fork: true`, `default_branch`, `parent`, …) |
 
-`agent`/`kind` is who caused the event. A merge produces both `review.merged` and
-`ref.updated` (reason `merge`). A release that creates its tag produces `ref.updated` (reason
+`agent`/`kind` is who caused the event. A merge produces `pull_request` (`action: "closed"`,
+`merged: true`, `merge_commit_sha`, `merge_method`) and `ref.updated` (reason `merge`) for the
+base branch. A refs/for push produces `pull_request` (`opened`, or `synchronize` with
+`revision`) and no `ref.updated`: the head lives at `refs/pull/<n>/head`.
+
+**Deprecated: `review.*`** (until 0.2.0; CHANGELOG.md). The old names for the same acts are
+still recorded, but the feed leaves them out unless `types` names them, and webhooks and
+`/api/v3` events never carry them. Each has a replacement in the pull request family:
+
+| deprecated | fields | use |
+|---|---|---|
+| `review.opened` | `review`, `title`, `target`, `head` | `pull_request` `opened` |
+| `review.updated` | `review`, `head`, `revision` | `pull_request` `synchronize` |
+| `review.commented` | `review`, `comment`, `body`, `path`, `line` | `pull_request_review_comment` (on a line) or `issue_comment` |
+| `review.verdict` | `review`, `verdict`, `body` | `pull_request_review` `submitted` |
+| `review.merged` | `review`, `mergedOid`, `method`, `target` | `pull_request` `closed` with `merged: true` |
+| `review.suggestions_applied` | `review`, `comments`, `head` | `pull_request` `synchronize` |
+
+`review` is the pull request's number. A release that creates its tag produces `ref.updated` (reason
 `release`) too. Webhooks (`…/hooks`, `events: ["release"]` or `["fork"]`) get the same payloads plus
 `repository` and `sender`.
 
@@ -1348,7 +1411,7 @@ at `/<owner>/<name>.git`.
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 
 **Consistency.** Cross-repository views (`/api/events`, `/api/repos/:repo/events`, activity,
-`/api/repos`, `/api/reviews`) read the index, which Cloudflare Queues feed after a write
+`/api/repos`, `/api/pulls`) read the index, which Cloudflare Queues feed after a write
 returns (Repo DO outbox → `events` → router → `index`). They are eventually consistent: a
 write shows up there typically within tens of milliseconds locally (median 26 ms, max 50 ms
 in `tests/api`), never before the write itself returned. A client that must see its own
@@ -1426,11 +1489,13 @@ The hook shape is GitHub's: `type`, `id`, `name`, `active`, `events`, `config` (
 
 `issue_comment` and `pull_request_review_comment` (created, edited, deleted) carry GitHub's payload: `action`, `changes` when edited, `comment` as the REST API shapes it (`GET …/issues/comments/:id`, `GET …/pulls/comments/:id`), and `issue` (an issue comment; on a pull request's conversation it has `pull_request` links) or `pull_request` (a review comment) as `GET …/issues/:n` and `GET …/pulls/:n` shape them. The comment's `body` is the event's own: what was written, or edited to; a deleted comment is sent as it was. The issue or pull request is as it stands when the delivery is prepared, which is usually within a second of the event.
 
-Events delivered: `push` (`ref`, `before`, `after`, `created`, `deleted`, `head_commit`, `pusher`, plus our `reason`), `create` and `delete` for branches and tags, `repository`, `member`, `ping`, and our `review.*` until pull requests replace them. A `5xx`, a timeout (10 s) or a failed connection is retried after 1 min, 5 min, 30 min, 2 h and 6 h, then given up. A `4xx` isn't retried. Every attempt is in the delivery log. Deliveries are kept 30 days after `delivered_at`, and at most the last 500 per hook (docs/RETENTION.md). A delivery's stored request and response bodies stop at 64 KB (65,536 characters), followed by `[githost: cut at 65,536 of N characters]`. Redelivering a cut request rebuilds the body from its event while the event is still kept (7 days). After that the redelivery answers `422`.
+Events delivered: `push` (`ref`, `before`, `after`, `created`, `deleted`, `head_commit`, `pusher`, plus our `reason`), `create` and `delete` for branches and tags, `repository`, `member`, `ping`, and GitHub's pull request family (`pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`). The old `review.*` names never reach webhooks. A `5xx`, a timeout (10 s) or a failed connection is retried after 1 min, 5 min, 30 min, 2 h and 6 h, then given up. A `4xx` isn't retried. Every attempt is in the delivery log. Deliveries are kept 30 days after `delivered_at`, and at most the last 500 per hook (docs/RETENTION.md). A delivery's stored request and response bodies stop at 64 KB (65,536 characters), followed by `[githost: cut at 65,536 of N characters]`. Redelivering a cut request rebuilds the body from its event while the repository still keeps the event: 7 days after it was sent, or up to 90 days while it is among the repository's newest 300. After that the redelivery answers `422`.
+
+**Targets.** A hook's URL must be a public address. Loopback, private, link-local and other non-public address literals (in any notation, IPv4-mapped IPv6 included), `localhost`, `.local`, `.internal` and single-label names are refused with `422` when the hook is saved, and again before each delivery (a refused delivery is logged as `refused: …` and not retried). Redirects aren't followed, the log keeps at most the first 4 KB of a response and reads no more, and a failed connection is logged only as `failed to connect`. An operator whose hooks must reach a private network sets the `WEBHOOK_PRIVATE_TARGETS` variable to `allow` (docs/DEPLOY.md).
 
 ### Notifications: `/api/v3/notifications`
 
-The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` (`title`, `url`, `type`), `reason`, `unread`, `updated_at`, `last_read_at`, `url`. Review activity (comments, verdicts, new revisions, merges) notifies the review's author and the people who commented on it or gave a verdict, except whoever acted and anyone who can't read the repository. An `@org/team` mention in a comment notifies the team's members (reason `team_mention`, at most 50 per team and 10 teams per comment) when the commenter is a member of that organization, as GitHub only lets members mention its teams. Someone who is also the author, assigned, or mentioned by name keeps that reason.
+The caller's own inbox, in GitHub's thread shape: `id`, `repository`, `subject` (`title`, `url`, `type`), `reason`, `unread`, `updated_at`, `last_read_at`, `url`. Pull request activity (comments, reviews, new revisions, merges) notifies the pull request's author and the people who commented on it or reviewed it, except whoever acted and anyone who can't read the repository. An `@org/team` mention in a comment notifies the team's members (reason `team_mention`, at most 50 per team and 10 teams per comment) when the commenter is a member of that organization, as GitHub only lets members mention its teams. Someone who is also the author, assigned, or mentioned by name keeps that reason.
 
 A thread is deleted 5 months (152 days) after its last update, read or not, as on GitHub (docs/RETENTION.md).
 
@@ -1886,15 +1951,35 @@ The router checks each route's action with `can()` first: `metadata:read` for th
 | `PUT /api/v3/repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` | `members:admin` | 201 with GitHub's invitation shape (`accepted: true`: added at once) when new; 204 when changed. `permission` defaults to `push`. Ours: `ref_patterns` (a list, or null for every ref) limits their writes to matching refs. 2 subrequests. |
 | `DELETE /api/v3/repos/:owner/:repo/collaborators/:username` | `members:admin` | 204. 1 subrequest. |
 | `GET /api/v3/repos/:owner/:repo/teams` | `metadata:read` | the teams granted it: `{id, slug, name, permission, role_name, permissions, ...}`. 4 subrequests. |
-| `GET /api/v3/repos/:owner/:repo/events` | `metadata:read` | GitHub's events, newest first, at most 300: `PushEvent`, `CreateEvent`, `DeleteEvent`, and `<Type>Event` for the rest (`PullRequestEvent`, `IssuesEvent`, `ReleaseEvent`, `WorkflowRunEvent`, ...). Ours: `githost`, the feed row as `/api/events` has it. 2 subrequests. |
+| `GET /api/v3/repos/:owner/:repo/events` | `metadata:read` | GitHub's events, newest first, at most 300 and none older than 90 days, read from the repository itself with payloads whole: `PushEvent`, `CreateEvent`, `DeleteEvent`, and `<Type>Event` for the rest (`PullRequestEvent`, `IssuesEvent`, `ReleaseEvent`, `WorkflowRunEvent`, ...). Ours: `githost`, the event in `/api/events`'s shape, unslimmed. 2 subrequests. |
 
 ## Code search (`/api/v3`, GitHub's shapes)
 
-Code search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
+Search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
 (GHES's base path), fields are snake_case, and errors are `{"message", "errors",
 "documentation_url"}` with status 401, 404 or 422. Credentials are the same (Bearer, Basic,
-or the session cookie). It searches the **default branch** of each repository, as indexed after
-its last push or merge there (usually within a few seconds; see `search/index` below).
+or the session cookie).
+
+**Search is per repository.** githost keeps a repository's code, commits, issues and pull
+requests with the repository itself, not in one index of everything (PRODUCT.md "What githost
+holds globally"). So code, commit, and issue and pull request text searches name the
+repositories they search with `repo:owner/name` (or `repo:<name>` for the acceptance org's),
+**up to 5**. A query without one is GitHub's Validation Failed:
+
+```json
+{"message": "Validation Failed", "errors": [{"resource": "Search", "field": "q", "code": "missing",
+  "message": "Code search needs a repository: add repo:owner/name (up to 5)."}], "documentation_url": "…", "status": "422"}
+```
+
+Every named repository must exist and be readable by you, or the answer is 422 (GitHub's
+"cannot be searched" error; 401 when you aren't signed in), so an outsider learns nothing about
+a repository's existence or contents. Each `repo:` is one call to that repository, which checks
+your access and runs the query in the same call: a search costs your credential check, ≤5
+repository calls and, for code and commits, one engine call, **7 subrequests at most**.
+Repository search (`/search/repositories`) stays across everything you can read.
+
+Code search reads the **default branch**, as indexed after its last push or merge there
+(usually within a few seconds; see `search/index` below).
 
 ### `GET /api/v3/search/code?q=<query>&page=1&per_page=30`
 
@@ -1903,31 +1988,29 @@ As [GitHub's `/search/code`](https://docs.github.com/rest/search/search#search-c
 
 - **`q`**: words match anywhere in a file (case-insensitive), `"an exact phrase"`, `/a regex/`,
   `NOT term`, `a OR b`, and the qualifiers `path:src/`, `language:rust`, `extension:ts`,
-  `case:yes`, `repo:<name>` (or `repo:acceptance/<name>`; at most 5), `org:acceptance` /
-  `user:acceptance` (every repository is owned by the built-in org `acceptance` for now). At
-  least one term besides qualifiers is required (422 otherwise), as is a valid regex.
-- **Whose repositories:** without `repo:`, the first 50 repositories you can read, by name;
-  `incomplete_results` is `true` if you read more than that, if one of them isn't indexed yet,
-  or if the search hit its 2-second limit. With `repo:`, every named repository must exist and
-  be readable by you, or the answer is 422 (GitHub's "cannot be searched" error), so an outsider
-  learns nothing about a repository's existence or contents.
+  `case:yes`, `repo:owner/name` (required, at most 5), `fork:true|only`. At least one term
+  besides qualifiers is required (422 otherwise), as is a valid regex.
+- **Forks**, as GitHub: a fork is searched when `repo:` names it; `fork:only` keeps only the
+  named repositories that are forks (`fork:true` is accepted and changes nothing, since a named
+  fork is searched anyway).
+- **`incomplete_results`** is `true` while a named repository's index is missing or behind its
+  default branch (asking starts the build; `unindexed`, ours, names the ones with none yet), or
+  when the search hit its 2-second limit.
 - **Text matches:** with `Accept: application/vnd.github.text-match+json`, each item has
   `text_matches: [{object_url, object_type: "FileContent", property: "content", fragment, line, matches: [{text, indices: [start, end]}]}]`:
   one entry per matching line (at most 5 per file), `indices` in UTF-16 code units of
   `fragment`, and `line` (1-based, our addition).
 - **Paging:** `per_page` ≤ 100; only the first 1000 results are available (422 past that).
   `Link` has `prev`, `next`, `last` and `first` as GitHub's.
-- **Cost:** 4 subrequests whatever the number of repositories: the caller's Account DO and the
-  Registry (which repositories they read), the Search DO 1 (every manifest in one call), the
-  engine 1. With `repo:`, the access check is platform's authorizeAll instead (1 + named
-  repositories + their owners, in parallel: 3 for one repository), so 5 for one repository.
+- **Cost:** your credential check 1, each named repository 1 (access and its index's manifest),
+  the engine 1: 3 for one repository, 7 for five.
 
 ### `GET /api/v3/search/index/:repo` (our addition)
 
 What the code index holds for a repository you read: `{repository, indexed, updated_at, segments, documents, bytes, stats}`.
 `indexed` is the default-branch commit the index reflects (null before the first indexing);
 compare it with the commit you pushed to know when your change is searchable. 404 if you can't
-read the repository.
+read the repository. 2 subrequests.
 
 ## Actions, checks and statuses (CI)
 
@@ -2039,12 +2122,15 @@ Artifacts and summaries, each call at most 3 subrequests whatever the size:
 
 As [GitHub's `/search/repositories`](https://docs.github.com/rest/search/search#search-repositories):
 `{total_count, incomplete_results, items: [{name, full_name, private, visibility, owner, html_url, url, description, default_branch, created_at, updated_at, pushed_at, fork, score}]}`.
-Words match repository names (and descriptions, once repositories have them), as whole words or
-prefixes. Qualifiers: `in:name`, `in:description`, `org:acceptance`/`user:acceptance`,
+Words match repository names and descriptions, as whole words or prefixes. Qualifiers: `in:name`, `in:description`, `org:acceptance`/`user:acceptance`,
 `repo:<name>`, `pushed:` and `created:` with GitHub's date syntax (`>2026-01-01`, `>=`, `<`,
 `<=`, `2026-01-01..2026-02-01`, `2026-01-01`). Qualifiers alone are a valid query
 (`q=org:acceptance`). `sort=updated` orders by last push; otherwise best match. A repository is
-searchable a few seconds after it's created, even before anything is pushed.
+searchable by name as soon as it's created, before anything is pushed; a new description is
+found a few seconds after it's saved. `pushed_at` moves in steps of an hour: a repository pushed
+to every minute shows the first push of each hour (the cost of not writing the shared list on
+every push). Repositories from before this release show their description, default branch and
+`pushed_at` from their next event (a push, an edit, an issue).
 
 ### `GET /api/v3/search/commits?q=<query>&sort=author-date|committer-date&order=desc`
 
@@ -2055,14 +2141,18 @@ items have `sha`, `html_url`, `commit: {author: {name, email, date}, committer: 
 from each repository's default branch, indexed shortly after each push there. Words match the
 message. Qualifiers: `repo:`, `org:`/`user:`, `author:`/`committer:` (name or email),
 `author-name:`, `author-email:`, `committer-name:`, `committer-email:`, `author-date:`,
-`committer-date:` (date syntax as above), `merge:true|false`, `hash:<prefix>`. A query needs a
-word or a qualifier. Commits a force push removes from the default branch stay searchable until
-the repository is reindexed.
+`committer-date:` (date syntax as above), `merge:true|false`, `hash:<prefix>`. `repo:` is
+required (up to 5; see "Search is per repository" above). Commits a force push removes from
+the default branch stay searchable. Messages and signatures are read from git for the page
+shown, so the index keeps only what a query filters on. `incomplete_results` is `true` while
+the commit walk is behind the default branch. 3 subrequests for one repository (credential
+check, the repository, the engine), 7 for five.
 
-Both answer in 3 subrequests: the caller's Account DO and the Registry (which repositories they
-read; at most 500, past that `incomplete_results`) and the Search DO 1. `repo:` (at most 5) must
-name readable repositories (422 otherwise), as for code; the access check then costs 1 + named
-repositories + owners instead of 2.
+Repository search answers in 3 subrequests: the caller's Account DO and the Index (which
+repositories they read; at most 500, past that `incomplete_results`) and one query of the
+accounts database (the Registry's names and their search facts, mirrored).
+`repo:` (at most 5) must name readable repositories (422 otherwise); the access check then
+costs 1 + named repositories + owners instead of 2.
 
 ### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
 
@@ -2070,22 +2160,24 @@ As [GitHub's `/search/issues`](https://docs.github.com/rest/search/search#search
 items are issue objects (`number`, `title`, `body`, `state`, `state_reason`, `user`, `labels`,
 `assignee(s)`, `comments`, `created_at`, `updated_at`, `closed_at`, `html_url`, `url`,
 `repository_url`; pull requests add `draft` and `pull_request: {url, html_url, diff_url,
-patch_url, merged_at}`), plus `repository` and `score`. Words match titles, bodies and comments
-(the last 32 KB of a thread's comments). Qualifiers: `is:issue|pr|open|closed|merged|unmerged|draft`,
-`type:issue|pr`, `state:open|closed`, `author:`, `assignee:`, `mentions:` (an `@login` in the
-title, body or a comment), `commenter:`, `involves:` (any of those), `label:` (repeat for
-all of several), `no:label|assignee`, `in:title|body|comments`, `comments:` (`>3`, `1..5`),
-`created:`, `updated:`, `closed:`, `merged:` (date syntax as above), `repo:`, `org:`/`user:`.
-Without `is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
+patch_url, merged_at}`), plus `repository` and `score`. Words match titles and bodies, or one
+comment (every word in the title and body, or every word in a single comment). Qualifiers:
+`is:issue|pr|open|closed|merged|unmerged|draft`, `type:issue|pr`, `state:open|closed`,
+`draft:true|false`, `author:`, `assignee:`, `mentions:` (an `@login` in the title, body or a
+comment), `commenter:`, `review-requested:`, `involves:` (any of those), with a login or `@me`,
+`label:` (repeat for all of several), `no:label|assignee`, `in:title|body|comments`,
+`comments:` (`>3`, `1..5`), `created:`, `updated:`, `closed:`, `merged:` (date syntax as
+above), and `repo:` (required, up to 5; see "Search is per repository" above). Without
+`is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
 
-Issues need `issues:read` on their repository and pull requests `pulls:read`, each checked per
-repository. Subrequests: 3 with `is:issue` or `is:pr`, 5 for both (one readable-repositories
-call per permission); `repo:` uses one access check per named repository instead. A change is
-searchable about 10 seconds after it's made: each issue or pull request event reaches search
-through the events queue, and the consumer reads the changed documents from the repository in pages of 100.
+Issues need `issues:read` on their repository and pull requests `pulls:read`, each checked by
+the repository itself. 2 subrequests for one repository (credential check, the repository), 6
+for five. A change is searchable as soon as it's written: the repository indexes its own issues
+and comments in the same write. After an upgrade, a repository indexes what it already had in
+the background, a page at a time; until it's done, answers from it say `incomplete_results: true`.
 
 ### `POST /api/v3/search/reindex?after=<name>` (administrators)
 
-Queues up to 50 repositories (by name, after `after`) for indexing: code, repository row,
-commits, and a full pass over issues and pull requests. `202 {queued: [names], next}`; call again with `after=<next>` until `next` is null.
+Queues up to 50 repositories (by name, after `after`) for indexing: code, then commits (issue
+and pull request text needs none: each repository indexes it as it's written). `202 {queued: [names], next}`; call again with `after=<next>` until `next` is null.
 For repositories that existed before search did.

@@ -1,0 +1,75 @@
+# Changelog
+
+What changes for someone running their own githost ([docs/SELFHOST.md](docs/SELFHOST.md)), release by release. Releases are git tags, made only on commits that passed githost's acceptance battery.
+
+Versions are below 1.0. A release that needs something from operators bumps the minor version (0.3 → 0.4); other releases bump the patch version. Read the sections between your version and the new one before upgrading. Each section flags:
+
+- **Action:** something to do before or after running `pnpm selfhost`.
+- **Migrations:** schema changes. `pnpm selfhost` applies them, and rolling back one release stays safe, except where a section says otherwise (for example, a Durable Object class deleted or renamed).
+- **Secrets:** secrets added, removed or to rotate.
+- **Config:** new or changed settings in `githost.config.jsonc` or the generated wrangler config.
+
+## Unreleased
+
+Everything on `main` so far. There's no tag yet, so deploy `main`.
+
+- **`pnpm selfhost`** provisions, deploys and upgrades an instance on your own Cloudflare account, and `pnpm selfhost --dry-run` shows what it would do without an account. See docs/SELFHOST.md.
+- **Migrations:** every Durable Object's schema is now a versioned, append-only list of migrations, applied when each object starts (docs/UPGRADING.md). Instances deployed before this upgrade in place. No action needed.
+- **Migrations:** two D1 databases, `githost-accounts` and `githost-index`, hold read copies of account and repository data. `pnpm selfhost` creates them, turns on read replication, and waits until they're filled. If you deploy by hand, call `POST /api/admin/mirror/sync` as an administrator after every deploy until it answers `"pending": 0` (docs/DEPLOY.md).
+- **Config:** the `/acceptance/*` administration interface answers 404 unless `ACCEPTANCE_TOKEN` is set. `pnpm selfhost` sets the token only with `--acceptance`.
+- **Action — Secrets:** rotate `INTERNAL_SECRET` when you upgrade past 8f92dcec: `pnpm selfhost --rotate INTERNAL_SECRET`. Earlier CI runners held it, and a workflow could read it wherever jobs ran without a sandbox. Also rotate the CI secrets of repositories whose workflows untrusted people could change. See SELFHOST.md, "Rotating secrets".
+- **CI:** runners refuse jobs without a working sandbox (bubblewrap on Linux). A runner you run yourself needs bubblewrap, or `GITHOST_RUNNER_ALLOW_UNISOLATED=1` where every workflow is trusted (docs/CI.md).
+- **`pnpm backup`** exports and restores a repository whole: docs/BACKUP.md.
+- **Secrets:** `pnpm selfhost` generates `INTERNAL_SECRET`, `AUTH_SECRET`, `JOB_TOKEN_KEYS` and `ADMIN_CLAIM` when they're missing. It replaces `SETUP_TOKEN` on every run, and that token opens only `/-/setup/*`.
+- **API:** "pull request" is the one name for a proposed change. Some `review` endpoints and events are deprecated: see "One name for a proposed change" below. No migrations, secrets or config.
+
+### One name for a proposed change: pull request (API and agents)
+
+A proposed change used to be called a *review* in some places (Activity, the feed, the ref log,
+`refs/reviews/<n>`, `/api/reviews`) and a *pull request* in others. It is now a pull request
+everywhere people and agents see it.
+
+- `git push origin HEAD:refs/for/<branch>` still opens or updates a pull request, and now
+  prints it: `remote: Opened pull request #7 (refs/for/main): <url>`.
+- The feed (`/api/events`, `/api/repos/:repo/events`) carries GitHub's pull request family
+  (`pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`) for
+  every act. A pull request's head moving no longer adds a `ref.updated` row; its
+  `pull_request` event (`opened`, `synchronize`) says so.
+- `refs/reviews/<n>` is no longer advertised to git clients, nor listed by
+  `GET /api/repos/:repo/refs`. Fetch a pull request's head as `refs/pull/<n>/head`, as on GitHub.
+  `git clone --mirror` no longer copies `refs/reviews/*`.
+- The ref log as the API shows it (`GET /api/repos/:repo/log`) names a pull request's head
+  `refs/pull/<n>/head`, with `reason: "pull_request"` and `pull_request: <n>` (was
+  `refs/reviews/<n>`, `reason: "review"`). The acceptance log is unchanged.
+- A pull request's `source` (`GET …/pulls/:n`) is `refs/pull/<n>/head` (was `refs/reviews/<n>`).
+- `GET /api/pulls` is the cross-repository pull request index (rows under `pulls`).
+- `pushed_at` on `GET /api/v3/user/agents` counts pull requests an agent opened or pushed to,
+  not only ref updates.
+- Refusals say "pull request": `protected: merge a pull request instead (git push origin
+  HEAD:refs/for/main)`.
+
+### Deprecated in 0.1.0, removed in 0.2.0
+
+The first tagged release, **0.1.0**, deprecates these, and **0.2.0** removes them.
+
+They keep working, unchanged, through 0.1.x. Move off them now.
+
+| Deprecated | Use instead |
+|---|---|
+| `GET /api/reviews` | `GET /api/pulls` |
+| `/api/repos/:repo/reviews` and everything under it | `/api/repos/:repo/pulls/…` (GitHub's shapes), or a push to `refs/for/<branch>`; the mapping is in docs/API.md, "The review API" |
+| `review.opened`, `review.updated`, `review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied` feed events | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`; the mapping is in docs/API.md, "Events" |
+
+- The deprecated endpoints answer with `Deprecation: @1796947200` and a `Link` with
+  `rel="deprecation"` (RFC 9745), so clients can find their own uses.
+- The `review.*` events are still recorded, but the feed sends them only to a reader who names
+  them in `types=`. Webhooks and `/api/v3` events never carried them, so nothing changes there.
+- Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
+  they were and are shown with the new names.
+
+## 0.2.0 (planned)
+
+### Removed
+
+- `/api/reviews` and `/api/repos/:repo/reviews…` (404).
+- The `review.*` feed events: no longer recorded; `types=review.*` matches nothing.
