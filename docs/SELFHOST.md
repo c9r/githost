@@ -44,7 +44,27 @@ Installing normally also builds the native engine and runner for local developme
 cd apps/gateway && pnpm exec wrangler login && cd ../..
 ```
 
-This opens a browser. On a machine without one, create an [API token](https://dash.cloudflare.com/profile/api-tokens) and `export CLOUDFLARE_API_TOKEN=...` instead. The token needs edit access to Workers Scripts, Workers Routes, D1, Workers R2 Storage, Queues and Containers on the account, and to the zone, so it can add the custom domain.
+This opens a browser. On a machine without one, or to give the command no more than it needs, create an API token instead and `export CLOUDFLARE_API_TOKEN=...`.
+
+### The API token
+
+[My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) → **Create Token** → **Create Custom Token**. Add these permissions, one row each:
+
+| Scope | Permission | Access | What uses it |
+|---|---|---|---|
+| Account | Workers Scripts | Edit | deploying both Workers, their Durable Objects and secrets |
+| Account | Containers | Edit | the engine and runner containers, and the registry credentials the image copy uses |
+| Account | D1 | Edit | creating the D1 databases and turning on read replication |
+| Account | Workers R2 Storage | Edit | the bucket and its lifecycle rules |
+| Account | Queues | Edit | creating the queues |
+| Account | Account Settings | Read | finding the account (`wrangler whoami`) |
+| Zone | Workers Routes | Edit | the custom domain on your hostname |
+| User | User Details | Read | `wrangler whoami`'s login line (optional) |
+| User | Memberships | Read | `wrangler whoami`'s role line (optional) |
+
+Then, under **Account Resources**, include only your account. Under **Zone Resources**, choose **Specific zone** and your domain (`example.com`). Leave **Client IP Address Filtering** empty, or set it to your machine's address. A **TTL** that ends after your deploy limits what a leaked token can do. The token is shown once. Keep it in a password manager, not in a file in the repository.
+
+These names come from Cloudflare's [permissions list](https://developers.cloudflare.com/fundamentals/api/reference/permissions/) and its [Workers roles](https://developers.cloudflare.com/workers/authorization/workers/) page (read 2026-12-11), which says a deploy that changes a custom domain needs Workers Routes write on that zone. Cloudflare doesn't document the minimum for containers or the registry, so the first real deploy confirms the list ([below](#what-only-a-real-deploy-can-prove)). If a step fails with "Authentication error [code: 10000]", it names the call, and the row it needs is in the table.
 
 ## Run it
 
@@ -177,7 +197,19 @@ The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Co
 - Each image is tagged `src-<hash>`, a hash of everything its Dockerfile copies at that commit. A commit that doesn't change the engine reuses the engine image built before it, and the image you deploy always matches the code you deploy.
 - **`pnpm selfhost` copies** the image matching your checkout into your account's registry over the registry protocol, with short-lived credentials from `wrangler containers registries credentials`, and pins it by digest. You need no Docker and no GitHub account.
 
-**Until the images are published** (none are yet), `pnpm selfhost` stops at this step with "no image". Use `--images docker`, which needs Docker, or wait for the first release.
+**Private images.** A package in GitHub's registry is private until its owner makes it public. `pnpm selfhost` can still pull it, with a GitHub token that may read it:
+
+1. Push this repository to a GitHub repository of your own, and let its **images** workflow run (Actions tab). It runs on every push to `main` that changes what the images are built from, and you can start it by hand (**Run workflow**). The packages it publishes, `ghcr.io/<owner>/githost-engine` and `githost-runner`, are private.
+2. Create a [personal access token (classic)](https://github.com/settings/tokens/new) with only the **read:packages** scope, as a user who can see those packages. GitHub's registry doesn't take fine-grained tokens.
+3. Run setup with it in the environment, for that run only:
+
+   ```sh
+   GITHOST_GHCR_TOKEN=ghp_... pnpm selfhost --image-source ghcr.io/<owner>
+   ```
+
+   The token goes only to GitHub's registry, to get a pull token for the two packages, and it's never written anywhere. The username is `<owner>` unless you set `GITHOST_GHCR_USER`. Once the images are in your Cloudflare registry, they stay there: later runs need the token only when an image changed.
+
+**Until images are published publicly** (none are yet), `pnpm selfhost` without a token stops at this step with "no image", or with "a private package needs GITHOST_GHCR_TOKEN". Use a token as above, or `--images docker`, which needs Docker.
 
 If you changed `crates/` yourself, either push your fork and let its Actions build (`--image-source ghcr.io/<you>`), or build on your machine with Docker (`--images docker`). The command warns you if your working tree's engine sources differ from what's committed.
 
@@ -206,7 +238,8 @@ pnpm selfhost --dry-run --host git.example.com
 ## Troubleshooting
 
 - **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
-- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, or use `--images docker`. On a fork, set `--image-source` to your fork's owner and make its packages public.
+- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, or use `--images docker`. On a fork, set `--image-source` to your fork's owner.
+- **"token 401" or "token 403" from ghcr.io**: the packages are private. Set `GITHOST_GHCR_TOKEN` to a classic token with `read:packages`, from a user who can see them ([Container images](#container-images)).
 - **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
 - **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
@@ -219,8 +252,8 @@ pnpm selfhost --dry-run --host git.example.com
 Everything above runs in githost's gate except what needs a Cloudflare account. These are the things nobody has seen work yet, to check on the first real deploy:
 
 - **wrangler against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error text `pnpm selfhost` reads as "doesn't exist" (`[code: 10006]`, `[code: 10007]`, `[code: 11000]`). The dry run's stand-in answers in wrangler's formats as read from its source, not from a live API.
-- **The API token permissions** listed above, as the minimum that works.
-- **The image copy:** that GitHub's registry serves the images anonymously once their packages are public, and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. **The images aren't published yet:** running the workflow and making its packages public is the githost owner's call, still to be made.
+- **The API token permissions** [listed above](#the-api-token), as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need.
+- **The image copy:** that GitHub's registry hands a pull token for a private package to a classic `read:packages` token sent as Basic credentials to its token endpoint (and serves public packages anonymously), and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. **No images are published publicly:** making the packages public is the githost owner's call, still to be made. Private packages and a token work without it.
 - **The images themselves:** the workflow and both Dockerfiles have never run (no Docker here), so the first build may need fixes.
 - **First deploy order:** whether wrangler would have accepted the gateway's binding to a web Worker that doesn't exist yet. `pnpm selfhost` avoids the question by deploying the gateway without it first.
 - **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
@@ -232,7 +265,87 @@ Everything above runs in githost's gate except what needs a Cloudflare account. 
 - **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock.
 - **What [DEPLOY.md](DEPLOY.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
 
-After a first deploy, check:
-- `curl https://<host>/healthz` answers `ok`.
-- You can claim the instance, create an agent and a repository, then `git clone`, push, and `git clone --depth 1`.
-- Rerunning `pnpm selfhost` reports "nothing new to create".
+After a first deploy, run the checks in [First real deploy: a staging instance](#first-real-deploy-a-staging-instance). They work on any instance.
+
+## First real deploy: a staging instance
+
+A new account's first deploy is best a staging instance: the same code under its own names and hostname, with the acceptance interface on so githost's test battery can run against it. Production can go beside it in the same account later, under the default prefix. Here, the domain is `githost.ai` and staging answers at `staging.githost.ai`. Use your own.
+
+**Before you start:**
+- The account is on **Workers Paid**.
+- `githost.ai` is a zone on the account, and its status is **Active**: its nameservers point at Cloudflare. Nothing else (no DNS record, no other Worker) uses `staging.githost.ai`.
+- You're signed in with `wrangler login`, or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `githost.ai` zone.
+- The images: until they're published publicly, a GitHub token that can read them, in `GITHOST_GHCR_TOKEN` ([Container images](#container-images)). Add `--image-source ghcr.io/<owner>` if they're built in your own GitHub repository.
+
+**1. A config file of its own.** Then production later keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's, or the two would share counters.
+
+```sh
+echo '{ "rateLimitNamespace": "1002" }' > githost.staging.jsonc
+```
+
+Files named `githost.*.jsonc` are gitignored.
+
+**2. The dry run.** This checks everything short of uploading, against a pretend account, with no Cloudflare login. It prints the names it would create, `githost-staging-gateway`, `githost-staging-web`, `githost-staging-packs`, `githost-staging-accounts` and so on, and ends with "Dry run complete".
+
+```sh
+pnpm selfhost --dry-run --config githost.staging.jsonc --host staging.githost.ai --prefix githost-staging --acceptance
+```
+
+**3. The deploy.**
+
+```sh
+pnpm selfhost --config githost.staging.jsonc --host staging.githost.ai --prefix githost-staging --acceptance
+```
+
+It runs these steps in order, each under its own heading:
+- **Settings**, then **Cloudflare account**: the account it found, saved to `githost.staging.jsonc`. With several accounts, it asks which one, or takes `--account <id>`.
+- **Building**: the WebAssembly module and the web UI, a minute or two the first time.
+- **D1 databases**: `githost-staging-accounts` and `githost-staging-index`, each with "(read replication auto)".
+- **R2**: the bucket `githost-staging-packs` and its three lifecycle rules.
+- **Queues**: eleven `githost-staging-*` queues.
+- **Container images**: "pulling from ghcr.io/… with GITHOST_GHCR_TOKEN", then the engine and runner copied into `registry.cloudflare.com/<account>/githost-staging-{engine,runner}` and pinned by digest. The first copy moves the whole images. Later runs copy only the layers that changed.
+- **Configuration**: the generated wrangler configs.
+- **Secrets**: "setting INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, SETUP_TOKEN, ADMIN_CLAIM, ACCEPTANCE_TOKEN".
+- **Deploy**: three `wrangler deploy` runs on the first deploy (the gateway without the web binding, the web UI, then the gateway again). The container deploys take the longest.
+- **Migrations**: it waits for `https://staging.githost.ai` to answer while the custom domain gets its DNS record and certificate, a minute or two and at most five. Then it syncs until "pending: 0".
+- **The summary**: the URL, the **claim link** and the **`ACCEPTANCE_TOKEN`**, each shown once. Put both in a password manager now.
+
+If a step fails, fix what it names and run the same command again. It picks up where it stopped and creates nothing twice.
+
+**4. The checks.** Set these first:
+
+```sh
+export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
+```
+
+- **Health:** `curl -sS $HOST/healthz` answers `ok`.
+- **The battery:** githost's stand-in for the acceptance battery, run from the repository against the deployed URL. `BATTERY_STRICT=1` honors the 100 MB request cap of a Free or Pro zone (its one over-cap push is skipped, and the large repository arrives through the import API instead). `BATTERY_LOCK=0` skips a lock that only githost's own test machines use. It ends with every check passing.
+
+  ```sh
+  BATTERY_URL=$HOST BATTERY_STRICT=1 BATTERY_LOCK=0 node tests/battery/run.mjs
+  ```
+
+  The owner's own battery takes the same URL and token.
+- **The engine:** in a repository the battery left behind, or one you create through `/acceptance/repos`, run `git clone --depth 1`. Shallow clones are served by the engine container, so this proves the container starts from the copied image and reaches the gateway. The first one waits a few seconds for the container to start.
+- **The subrequest budget:** every gateway response carries `x-githost-subrequests`, the number of subrequests that request made. Production enforces the limit, local development doesn't. Look at it on a clone, a push and a page:
+
+  ```sh
+  curl -sS -o /dev/null -D - -u <agent>:<token> "$HOST/<owner>/<repo>.git/info/refs?service=git-upload-pack" | grep -i x-githost-subrequests
+  ```
+
+  It should be a small number on every request, and it shouldn't grow with the repository's size or history. The gateway holds itself to a budget of 16, well under Cloudflare's limit (`src/budget.ts`). Also run `pnpm exec wrangler tail githost-staging-gateway` in `apps/gateway` during the battery. A "subrequest budget exceeded" line, or Cloudflare's own "Too many subrequests", is a bug, so report it.
+- **CI isolation:** claim the instance (the claim link), create a repository, and push a workflow with one job and one step:
+
+  ```yaml
+  on: push
+  jobs:
+    probe:
+      runs-on: ubuntu-latest
+      steps:
+        - run: id -u; cat /proc/1/environ; ls /data
+  ```
+
+  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI.md](CI.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](#troubleshooting).
+- **Rerun:** `pnpm selfhost --config githost.staging.jsonc` again (it remembers the rest). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
+
+Then work through [What only a real deploy can prove](#what-only-a-real-deploy-can-prove), and write down what you find.
