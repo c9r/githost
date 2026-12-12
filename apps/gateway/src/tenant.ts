@@ -112,6 +112,9 @@ const RANK_SQL = (r = "r") => `MAX(
 const rankArgs = (lc: string) => [lc, lc, lc, lc, lc, lc];
 /** A repository row (alias `r`) that holds its name: no live row with a larger id has the same name (a recreation whose older namesake's rename or deletion hasn't arrived yet). */
 const LIVE_NAME = (r: string, table = "repos", id = "id") => `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
+/** GET /api/agents: candidates looked at per call, and shared repositories listed per principal. */
+export const PRINCIPAL_SCAN = 200;
+export const PRINCIPAL_REPOS = 100;
 const ROLE_CASE = (rk: string) => `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
 const REPO_COLS = "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v";
 type SummaryRow = { repo: string; id: number | null; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number };
@@ -640,6 +643,89 @@ export class Tenant extends DurableObject<Env> {
       out[a.login] = { repos: r.repos, pushedAt: r.t ?? null };
     }
     return out;
+  }
+
+  /**
+   * `GET /api/agents` (step 4b): the principals `p` works with in this tenant, one page by
+   * lowercased login. In `p`'s home (`org` null): whoever holds a role, from any source, on a
+   * repository here that `p` reads; the owners of the repositories `p` reads elsewhere (its views);
+   * `p` itself and its own agents. In an org's tenant (`org`): the org's members and agents always,
+   * and anyone sharing a repository here with `p`; null when `p` is neither a member nor one of the
+   * org's agents. `repos`: the repositories shared with `p` (≤ PRINCIPAL_REPOS each), with the
+   * principal's role. At most PRINCIPAL_SCAN candidates are looked at a call: `next` is where the
+   * next page starts (null at the end). Local SQL only.
+   */
+  principals(p: Reader, after: string, limit: number, only: string | null, org: string | null): { items: { login: string; repos: { name: string; role: string }[] }[]; next: string | null } | null {
+    const lc = p.name.toLowerCase();
+    const orgLc = org?.toLowerCase() ?? null;
+    if (orgLc && !p.admin) {
+      const member = this.sql.exec("SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL", lc).toArray().length
+        || this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?", lc, orgLc).toArray().length;
+      if (!member) return null;
+    }
+    const o = this.only(p, "r.repo");
+    const mine = JSON.stringify(
+      this.sql
+        .exec<{ id: number }>(
+          `SELECT r.id FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`}${o.sql}`,
+          ...(p.admin ? [] : rankArgs(lc)), ...o.args,
+        )
+        .toArray()
+        .map((r) => r.id),
+    );
+    const ownerOfView = "lower(CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END)";
+    const lim = Math.max(1, Math.min(limit, 100));
+    // Every source's next page past the cursor, merged (a compound SELECT allows few terms here).
+    const cur = after.toLowerCase();
+    const onlyLc = only?.toLowerCase() ?? null;
+    const sources: [string, unknown[]][] = [
+      ["SELECT lower(login) AS l FROM access WHERE role IS NOT NULL", []],
+      ["SELECT lower(login) AS l FROM org_members WHERE role IS NOT NULL", []],
+      ["SELECT lower(login) AS l FROM team_members WHERE present = 1", []],
+      ["SELECT lower(login) AS l FROM readers", []],
+      ["SELECT lower(login) AS l FROM accounts", []],
+      ["SELECT lower(owner) AS l FROM repos WHERE deleted = 0", []],
+      [`SELECT ${ownerOfView} AS l FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?`, [lc]],
+    ];
+    const found = new Set<string>(lc > cur && (onlyLc === null || onlyLc === lc) ? [lc] : []);
+    for (const [q, args] of sources)
+      for (const r of this.sql.exec<{ l: string }>(
+        `SELECT DISTINCT l FROM (${q}) WHERE l > ?${onlyLc === null ? "" : " AND l = ?"} ORDER BY l LIMIT ?`,
+        ...args, cur, ...(onlyLc === null ? [] : [onlyLc]), PRINCIPAL_SCAN + 1,
+      ))
+        found.add(r.l);
+    const cands = [...found].sort().slice(0, PRINCIPAL_SCAN + 1);
+    const scan = cands.slice(0, PRINCIPAL_SCAN);
+    const items: { login: string; repos: { name: string; role: string }[] }[] = [];
+    let last: string | null = null;
+    for (const x of scan) {
+      if (items.length === lim) break;
+      last = x;
+      const shared = this.sql
+        .exec<{ repo: string; rk: number }>(
+          `SELECT repo, rk FROM (SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE r.id IN (SELECT value FROM json_each(?))) WHERE rk > 0 ORDER BY repo LIMIT ?`,
+          ...rankArgs(x), mine, PRINCIPAL_REPOS,
+        )
+        .toArray()
+        .map((r) => ({ name: r.repo, role: roleOf(r.rk)! }));
+      if (orgLc === null && shared.length < PRINCIPAL_REPOS) {
+        const o2 = this.only(p, "v.repo");
+        for (const r of this.sql.exec<{ repo: string }>(
+          `SELECT v.repo FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${ownerOfView} = ? AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql} ORDER BY v.repo LIMIT ?`,
+          lc, x, ...o2.args, PRINCIPAL_REPOS - shared.length,
+        ))
+          shared.push({ name: r.repo, role: "admin" });
+      }
+      const always =
+        x === lc ||
+        this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?", x, lc).toArray().length > 0 ||
+        (orgLc !== null &&
+          (this.sql.exec("SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL", x).toArray().length > 0 ||
+            this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?", x, orgLc).toArray().length > 0));
+      if (always || shared.length) items.push({ login: x, repos: shared });
+    }
+    // More when a candidate remains past the last one looked at (cands holds one past the scan).
+    return { items, next: last !== null && cands.indexOf(last) < cands.length - 1 ? last : null };
   }
 
   /**
