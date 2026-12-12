@@ -1,0 +1,464 @@
+---
+// The public front page: what a signed-out visitor sees at / on every githost instance (the
+// middleware serves it there). Built from githost's approved brand (program repo, project/brand:
+// projects/brand/HANDOFF-front.md and identity/symbol/final/, boards F4a and F4b): the hero line,
+// the subhead verbatim from the brand platform, the big Lean standing on a ground line with a row
+// of stones beside it, square buttons, and the settle motion on load (the still mark for reduced
+// motion). It's the same page on every instance, in that instance's name; sign-in and joining
+// follow its join policy, and plans show only when the operator configured PLANS. One API call:
+// GET /api/instance.
+//
+// Brand rules kept here (README "Rules"): clay appears only as the leaning stone (and the
+// lockup's i dot), never as a ground and never under light type; every stone is whole and rests
+// on the ground line.
+import "@fontsource/red-hat-text/latin-400.css";
+import "@fontsource/red-hat-text/latin-500.css";
+import "@fontsource/red-hat-text/latin-600.css";
+import "@fontsource/host-grotesk/latin-600.css";
+import "../styles/global.css";
+import type { PublicPlan, SignInInfo } from "../lib/api";
+import { FIELD_NARROW, FIELD_WIDE, LEAN } from "../lib/stones";
+
+let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
+try {
+  info = { ...info, ...(await Astro.locals.api.signInInfo()) };
+} catch {
+  // A gateway without /api/instance: githost under its own name, sign-in only.
+}
+const name = (info.name ?? "").trim() || "githost";
+const own = name.toLowerCase() !== "githost";
+// Joining happens by signing in with a provider, so it's offered only when one is enabled.
+const canJoin = info.providers.length > 0 && info.join !== "invite";
+const plans = info.plans?.length ? info.plans : null;
+
+/** The self-hosting guide, in githost's public repository. */
+const SELFHOST_DOC = "https://github.com/c9r/githost/blob/main/docs/SELFHOST.md";
+
+/** Plans count storage in decimal units, as the limits are written (1 GB = 10^9 bytes). */
+function storage(n: number): string {
+  for (const [u, s] of [[1e12, "TB"], [1e9, "GB"], [1e6, "MB"]] as const) if (n >= u) return `${Number((n / u).toFixed(1))} ${s}`;
+  return `${n} bytes`;
+}
+const count = (n: number) => n.toLocaleString("en-US");
+const everyUnlimited = (k: keyof PublicPlan["limits"]) => !!plans && plans.every((p) => p.limits[k] === undefined);
+function rows(p: PublicPlan): { k: string; v: string }[] {
+  const l = p.limits;
+  const out = [
+    { k: "CI minutes", v: l.ciMinutes === undefined ? "Unlimited" : `${count(l.ciMinutes)} a month` },
+    { k: "Storage", v: l.storage === undefined ? "Unlimited" : storage(l.storage) },
+  ];
+  if (!everyUnlimited("repositories")) out.push({ k: "Repositories", v: l.repositories === undefined ? "Unlimited" : count(l.repositories) });
+  if (!everyUnlimited("agents")) out.push({ k: "Agents", v: l.agents === undefined ? "Unlimited" : count(l.agents) });
+  return out;
+}
+const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimited("agents") && "agents"].filter(Boolean) as string[];
+
+// The ground scenes (brand hero.mjs): the Lean stood on the ground line at the right, its stones
+// scaled from the mark's 100-unit box; the field to its left. y = 0 is the ground line.
+const [lx, ly, lw, lh] = LEAN.box;
+const lean = (size: number, right: number) => {
+  const s = size / 100;
+  return { transform: `translate(${(right - (lx + lw) * s).toFixed(2)} ${(-(ly + lh) * s).toFixed(2)}) scale(${s})`, height: lh * s };
+};
+const WIDE = { w: 1440, ...lean(600, 1440 - 56) };
+const NARROW = { w: 390, ...lean(210, 390 - 22) };
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{own ? `${name} · githost` : "githost: room to try, a record to trust"}</title>
+    <meta name="description" content="githost is where people and agents do real work together, in the open." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body class="front">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="front-nav">
+      <a class="front-brand" href="/" aria-label={own ? `${name}, on githost` : "githost"}>
+        <picture>
+          <source srcset="/brand/lockup-ink.svg" media="(prefers-color-scheme: dark)" />
+          <img src="/brand/lockup-paper.svg" alt="" width="92" height="28" />
+        </picture>
+        {own && <span class="front-instance">{name}</span>}
+      </a>
+      <nav aria-label="Site">
+        <ul>
+          {plans && <li><a href="#plans">Pricing</a></li>}
+          <li><a href="/signin">Sign in</a></li>
+        </ul>
+      </nav>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-text">
+          <h1 id="hero-title">Room to try.<br />A record to trust.</h1>
+          <p class="hero-sub">githost is where people and agents do real work together, in the open. Every step is credited to whoever took it and kept in git, so any change can be undone, and trust grows from what you can see.</p>
+          <div class="hero-cta">
+            {canJoin ? (
+              <>
+                <a class="btn-brand" href="/signin?join=1">Get started</a>
+                <a class="link-brand" href="/signin">Sign in</a>
+              </>
+            ) : (
+              <a class="btn-brand" href="/signin">Sign in</a>
+            )}
+          </div>
+          {!canJoin && <p class="hero-note">New accounts are by invitation from an administrator.</p>}
+          {canJoin && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
+        </div>
+
+        <div class="ground" aria-hidden="true">
+          <svg class="scene scene-wide" viewBox={`0 ${-Math.ceil(WIDE.height) - 2} ${WIDE.w} ${Math.ceil(WIDE.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
+            {FIELD_WIDE.map((s) => <path d={s.d} class={`st-${s.c}`} />)}
+            <g transform={WIDE.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`lean-${s.c}`} />)}</g>
+          </svg>
+          <svg class="scene scene-narrow" viewBox={`0 ${-Math.ceil(NARROW.height) - 2} ${NARROW.w} ${Math.ceil(NARROW.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
+            {FIELD_NARROW.map((s) => <path d={s.d} class={`st-${s.c}`} />)}
+            <g transform={NARROW.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`lean-${s.c}`} />)}</g>
+          </svg>
+        </div>
+      </section>
+
+      {plans && (
+        <section id="plans" class="plans" aria-labelledby="plans-title">
+          <h2 id="plans-title">Plans</h2>
+          <ul class="plan-list">
+            {plans.map((p) => (
+              <li class="plan" aria-labelledby={`plan-${p.id}`}>
+                <h3 id={`plan-${p.id}`} class="plan-label">{p.label}</h3>
+                {p.price && <p class="plan-price">{p.price}</p>}
+                {p.description && <p class="plan-desc">{p.description}</p>}
+                <dl class="plan-ruled">
+                  {rows(p).map((r) => <div><dt>{r.k}</dt><dd>{r.v}</dd></div>)}
+                </dl>
+              </li>
+            ))}
+            {/* Every instance runs the same open source, so any instance that shows pricing says so (owner, 2026-12-11). */}
+            <li class="plan" aria-labelledby="plan-front-selfhost">
+              <h3 id="plan-front-selfhost" class="plan-label">Self-hosted</h3>
+              <p class="plan-price">Open source</p>
+              <div class="plan-ruled">
+                <p class="plan-desc">Run githost on your own Cloudflare account, under the MIT license. You pay Cloudflare for what you use, and the limits are yours to set.</p>
+                <a class="link-brand plan-link" href={SELFHOST_DOC}>Running your own githost</a>
+              </div>
+            </li>
+          </ul>
+          {unlimited.length > 0 && <p class="plan-note">Every plan here includes unlimited {unlimited.join(" and ")}.</p>}
+        </section>
+      )}
+    </main>
+
+    <footer class="front-foot">
+      <p>githost is open source, under the MIT license.</p>
+    </footer>
+  </body>
+</html>
+<style>
+  /* The brand's color roles (identity/symbol/final/README.md, "Color roles"), day and night. */
+  .front {
+    --b-ground: light-dark(#f4f1ea, #151311);
+    --b-ink: light-dark(#1d1a17, #ece8e1);
+    --b-secondary: light-dark(#4a443d, #c9c2b8);
+    --b-mark-a: light-dark(#1d1a17, #ece8e1);
+    --b-mark-b: light-dark(#c2492f, #d0573c);
+    --b-line: light-dark(rgb(29 26 23 / 0.22), rgb(236 232 225 / 0.22));
+    /* The stone field's tones (hero.mjs): black, pale, mid and dark sand by day; warm greys by night. */
+    --st-k: light-dark(#1d1a17, #2a2622);
+    --st-p: light-dark(#d9d2c6, #3a3430);
+    --st-m: light-dark(#b8ad9c, #4a433d);
+    --st-d: light-dark(#8a8178, #5a524a);
+    --b-pad: 4rem;
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--b-ground);
+    color: var(--b-ink);
+  }
+
+  .front-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: 1.875rem var(--b-pad);
+  }
+  .front-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--b-ink);
+    text-decoration: none;
+  }
+  .front-brand img {
+    display: block;
+    height: 1.75rem;
+    width: auto;
+  }
+  .front-instance {
+    padding-left: var(--space-3);
+    border-left: 1px solid var(--b-line);
+    font-size: var(--text-md);
+    font-weight: var(--fw-medium);
+  }
+  .front-nav ul {
+    display: flex;
+    gap: 1.875rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .front-nav nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.5rem;
+    color: var(--b-ink);
+    font-size: 0.9375rem;
+    font-weight: var(--fw-medium);
+    text-decoration: none;
+  }
+  .front-nav nav a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  main {
+    flex: 1 0 auto;
+  }
+  main:focus {
+    outline: none;
+  }
+
+  /* The hero: text on the left; the ground line runs the full width under it, with the field and
+     the big Lean standing on it. */
+  .hero {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .hero-text {
+    padding: 4.875rem var(--b-pad) 0;
+    position: relative;
+    z-index: 1;
+  }
+  .hero h1 {
+    margin: 0;
+    max-width: 13ch;
+    font-family: "Host Grotesk", var(--font-sans);
+    font-size: clamp(3.25rem, 1.4rem + 5.6vw, 6.5rem);
+    font-weight: 600;
+    line-height: 0.97;
+    letter-spacing: -0.035em;
+  }
+  .hero-sub {
+    margin: 1.875rem 0 0;
+    max-width: 34rem;
+    font-size: 1.25rem;
+    line-height: 1.55;
+    color: var(--b-secondary);
+  }
+  .hero-cta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.375rem;
+    margin-top: 2.25rem;
+  }
+  /* Square buttons (brand and product agree): ink on paper by day, paper on ink by night. */
+  .btn-brand {
+    display: inline-flex;
+    align-items: center;
+    min-height: 3rem;
+    padding: 0 1.5rem;
+    background: var(--b-ink);
+    color: var(--b-ground);
+    font-size: 1rem;
+    font-weight: 600;
+    text-decoration: none;
+    border-radius: 0;
+  }
+  .btn-brand:hover {
+    background: color-mix(in oklab, var(--b-ink) 86%, var(--b-ground));
+  }
+  .link-brand {
+    color: var(--b-ink);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.35em;
+  }
+  .hero-note {
+    margin: var(--space-3) 0 0;
+    font-size: var(--text-sm);
+    color: var(--b-secondary);
+  }
+
+  .ground {
+    margin-top: 2.5rem;
+    border-bottom: 1px solid var(--b-line);
+  }
+  .scene {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .scene-narrow {
+    display: none;
+  }
+  .st-k { fill: var(--st-k); }
+  .st-p { fill: var(--st-p); }
+  .st-m { fill: var(--st-m); }
+  .st-d { fill: var(--st-d); }
+  .st-acc,
+  .lean-b { fill: var(--b-mark-b); }
+  .lean-a { fill: var(--b-mark-a); }
+
+  /* Settle (brand README, "Motion"): the clay stone arrives upright and slightly high, leans in,
+     overshoots by 3 degrees and comes to rest against the ink stone. 600 ms, ease-out, no bounce.
+     Only on load, only here; reduced motion gets the still mark. */
+  @media (prefers-reduced-motion: no-preference) {
+    .lean-b {
+      transform-box: fill-box;
+      transform-origin: 30% 100%;
+      animation: settle 600ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+    }
+  }
+  @keyframes settle {
+    0% { transform: translateY(-4%) rotate(32deg); }
+    75% { transform: rotate(-3deg); }
+    100% { transform: none; }
+  }
+
+  /* Wide: the Lean stands beside the text, rising from the ground to the subhead's height. */
+  @media (min-width: 63.25rem) {
+    .ground {
+      margin-top: -16rem;
+      pointer-events: none;
+    }
+  }
+  @media (max-width: 47.99rem) {
+    .front {
+      --b-pad: 1.375rem;
+    }
+    .front-nav {
+      padding-block: 1.375rem;
+    }
+    .hero-text {
+      padding-top: 2.125rem;
+    }
+    .hero-sub {
+      font-size: 1.0625rem;
+      line-height: 1.5;
+    }
+    .scene-wide {
+      display: none;
+    }
+    .scene-narrow {
+      display: block;
+    }
+  }
+
+  .plans {
+    padding: 4.5rem var(--b-pad) 4rem;
+  }
+  .plans > h2 {
+    margin: 0 0 var(--space-5);
+    font-family: "Host Grotesk", var(--font-sans);
+    font-size: 2rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .plan-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-6);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .plan {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: 1.5rem;
+    border: 1px solid var(--b-line);
+  }
+  .plan-label {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: var(--fw-medium);
+  }
+  .plan-price {
+    margin: 0;
+    font-family: "Host Grotesk", var(--font-sans);
+    font-size: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .plan-desc {
+    margin: 0;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--b-secondary);
+  }
+  /* The limits, and Self-hosted's sentence in their place, under the same rule. */
+  .plan-ruled {
+    margin: var(--space-2) 0 0;
+    border-top: 1px solid var(--b-line);
+  }
+  .plan-ruled div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-2) 0;
+    font-size: var(--text-sm);
+  }
+  .plan-ruled div + div {
+    border-top: 1px solid var(--b-line);
+  }
+  .plan-ruled dt {
+    color: var(--b-secondary);
+  }
+  .plan-ruled dd {
+    margin: 0;
+    font-weight: var(--fw-medium);
+  }
+  div.plan-ruled {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding-top: var(--space-2);
+  }
+  .plan-link {
+    font-size: var(--text-sm);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+  .plan-note {
+    margin: var(--space-4) 0 0;
+    font-size: var(--text-sm);
+    color: var(--b-secondary);
+  }
+  @media (max-width: 47.99rem) {
+    .plans {
+      padding-top: 3rem;
+    }
+    .plan-list {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-4);
+    }
+  }
+
+  .front-foot {
+    padding: var(--space-5) var(--b-pad) var(--space-6);
+    font-size: var(--text-sm);
+    color: var(--b-secondary);
+  }
+  .front-foot p {
+    margin: 0;
+  }
+</style>

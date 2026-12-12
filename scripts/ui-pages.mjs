@@ -10,6 +10,7 @@ export function shots(s) {
   const I = (k) => `/acceptance/atlas/issues/${s.issues?.[k]}`;
   const PR = (k) => `/acceptance/atlas/pull/${s.pulls?.[k]}`;
   return [
+    { id: "front", title: "Public front page (signed out)", path: "/", auth: false },
     { id: "signin", title: "Sign in", path: "/signin", auth: false },
     { id: "signin-next", title: "Sign in, redirected from a deep link", path: "/signin?next=%2Facceptance%2Fatlas", auth: false },
     { id: "needs-you", title: "Needs you (front page)", path: "/" },
