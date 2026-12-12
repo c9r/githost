@@ -1738,7 +1738,7 @@ const READ_OPS = new Set(["logRetention",
   "listAnnotations", "annotationsForSha",
 ]);
 
-/** CI's change counter (ci_meta "version"): bumped around every write op and every alarm. */
+/** CI's change counter (ci_meta "version"): bumped around every write op and every alarm turn that writes (ciAlarm). */
 export function bumpCiVersion(sql: SqlStorage): void {
   ensureSchema(sql);
   sql.exec("INSERT INTO ci_meta (k, v) VALUES ('version', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1");
@@ -1967,13 +1967,29 @@ async function ciOpRaw(storage: DurableObjectStorage, env: Env, op: string, args
 
 /** The Repo DO's alarm: the watchdog (and nothing at all for a repository without CI). */
 export async function ciAlarm(storage: DurableObjectStorage, env: Env): Promise<void> {
-  const has = storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ci_runs'").one().n;
+  const sql = storage.sql;
+  const has = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ci_runs'").one().n;
   if (!has) return;
-  bumpCiVersion(storage.sql);
+  // Bumped before the work, so a read during it can't pair what it writes with the old version;
+  // and if the turn changed nothing (no row written, here or by a request served meanwhile), put
+  // back, so an alarm turn that only looked leaves every CI ETag as it was. Any alarm turn runs
+  // this (a record pass's, retention's), and a moved ETag costs every client a full response.
+  const before = ciCounter(sql);
+  bumpCiVersion(sql);
+  const changes = totalChanges(sql);
   const s = new CiStore(storage, env, "");
   // Dispatches no runner has taken yet, a few per alarm; then the watchdog (which re-arms).
   const { trySend } = await import("./runner");
   await s.retryDispatches((d) => trySend(env, d));
   await s.watchdog();
-  bumpCiVersion(storage.sql);
+  if (totalChanges(sql) === changes) sql.exec("UPDATE ci_meta SET v = ? WHERE k = 'version'", String(before));
+  else bumpCiVersion(sql);
+}
+
+function ciCounter(sql: SqlStorage): number {
+  return Number(sql.exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'").toArray()[0]?.v ?? 0);
+}
+/** Rows written on this database since it opened (SQLite's total_changes()). */
+function totalChanges(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT total_changes() AS n").one().n;
 }
