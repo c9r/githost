@@ -200,3 +200,36 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
   }
   return out;
 }
+
+// Doubled spacing (a probe, `--rule margins`, not a gate check): a child with its own outer margin
+// inside a flex or grid parent that spaces its children with a gap. Margins don't collapse with a
+// gap, so the two add (components own no outer margin: design-director, 2026-12-12). Returns
+// [{ selector, parent, margin, gap }] for margins along the parent's spacing axis between siblings.
+export function marginsRule() {
+  const describe = (el) => {
+    const parts = [];
+    for (let e = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
+      if (e.id) { parts.unshift(`${e.tagName.toLowerCase()}#${e.id}`); break; }
+      parts.unshift(e.tagName.toLowerCase() + [...e.classList].slice(0, 2).map((c) => `.${c}`).join(""));
+    }
+    return parts.join(" > ");
+  };
+  const out = [];
+  for (const parent of document.body.querySelectorAll("*")) {
+    const s = getComputedStyle(parent);
+    const flex = /flex$/.test(s.display), grid = /grid$/.test(s.display);
+    if (!flex && !grid) continue;
+    const column = grid || s.flexDirection.startsWith("column");
+    const gap = parseFloat(column ? s.rowGap : s.columnGap) || 0;
+    if (!gap) continue;
+    const kids = [...parent.children].filter((k) => { const c = getComputedStyle(k); return c.display !== "none" && c.position !== "absolute" && c.position !== "fixed"; });
+    kids.forEach((k, i) => {
+      const c = getComputedStyle(k);
+      const before = i > 0 ? parseFloat(column ? c.marginTop : c.marginLeft) || 0 : 0;
+      const after = i < kids.length - 1 ? parseFloat(column ? c.marginBottom : c.marginRight) || 0 : 0;
+      const m = Math.max(before, after);
+      if (m > 0) out.push({ selector: describe(k), parent: describe(parent), margin: m, gap });
+    });
+  }
+  return out;
+}
