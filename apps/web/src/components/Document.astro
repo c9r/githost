@@ -1,24 +1,27 @@
 ---
 /**
- * A Markdown file read as a document: who last changed it, for whom and when (from the history
+ * A Markdown file read as a document: who last changed it, for whom and when, the time linking to
+ * that commit (from the history
  * call the page already makes), its title, its front matter as quiet Facts under the title (never
  * raw YAML), then its text at a reading measure. A side outline of its sections appears on wide
  * screens when it has three or more h2s. The page's FileHead keeps Code one click away.
  *
- * @example <Document html={preview.html} facts={frontMatter(blob.content)} commit={latest} history={commitsPath(name, { ref, path })} />
+ * @example <Document html={preview.html} facts={frontMatter(blob.content)} commit={latest} commitHref={commitPath(name, latest.oid)} />
  */
 import type { Commit } from "../lib/api";
 import { type Fact, factLabel, outline, splitTitle } from "../lib/doc";
 import CommitWho from "./CommitWho.astro";
+import Time from "./Time.astro";
 interface Props {
   html: string;
   facts: Fact[] | null;
   commit: Commit | null;
-  history: string;
+  /** The commit that last changed the file: its time links there. */
+  commitHref: string | null;
   /** The engine cut the render short: say so, and point at the code. */
   truncated?: string | null;
 }
-const { html, facts, commit, history, truncated } = Astro.props;
+const { html, facts, commit, commitHref, truncated } = Astro.props;
 const { title, rest } = splitTitle(html);
 const heads = outline(html);
 // Three or more sections get an outline; a long notebook lists its sections only, not their parts.
@@ -28,7 +31,7 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
 ---
 <div class:list={["doc", sections.length && "has-outline"]}>
   <article class="doc-sheet">
-    {commit && <p class="doc-prov meta-line">Changed by <CommitWho commit={commit} size={16} session={false} /><span aria-hidden="true">·</span><a href={history}>History</a></p>}
+    {commit && <p class="doc-prov meta-line">Changed by <CommitWho commit={commit} size={16} when={false} session={false} /><span aria-hidden="true">·</span>{commitHref ? <a href={commitHref}><Time at={commit.pushedBy?.at ?? commit.author.at} /></a> : <Time at={commit.pushedBy?.at ?? commit.author.at} />}</p>}
     <div class="markdown doc-text">
       {title && <Fragment set:html={title} />}
       {facts && facts.length > 0 && (

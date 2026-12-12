@@ -5,10 +5,13 @@ import { factLabel, frontMatter, outline, splitTitle } from "../src/lib/doc.ts";
 
 test("front matter: whatever keys a writer gives, as facts", () => {
   const src =
-    '---\nname: backend-actor\ndescription: "When writing actor queue messages"\nowners: [planner, ines]\nreviewed_by:\n  - rhea\n  - builder-7\nlink: https://example.com/x\n---\n\n# Title\n';
+    '---\nname: status-writer\ndescription: "When a status needs its first lines rewritten"\nowners: [planner, ines]\nreviewed_by:\n  - rhea\n  - builder-7\nlink: https://example.com/x\n---\n\n# Title\n';
   assert.deepEqual(frontMatter(src), [
-    { key: "name", value: "backend-actor" },
-    { key: "description", value: "When writing actor queue messages" },
+    { key: "name", value: "status-writer" },
+    {
+      key: "description",
+      value: "When a status needs its first lines rewritten",
+    },
     { key: "owners", value: ["planner", "ines"] },
     { key: "reviewed_by", value: ["rhea", "builder-7"] },
     { key: "link", value: "https://example.com/x" },

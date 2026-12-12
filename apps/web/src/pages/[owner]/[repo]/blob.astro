@@ -3,7 +3,7 @@ import Document from "../../../components/Document.astro";
 import FileHead from "../../../components/FileHead.astro";
 import LatestCommit from "../../../components/LatestCommit.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { blobPath, blamePath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
+import { blobPath, blamePath, commitPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter } from "../../../lib/doc";
 import { load } from "../../../lib/page";
 
@@ -40,7 +40,7 @@ const raw = rawPath(name, ref, path);
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} />
   {preview ? (
-    <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} commit={latest} history={commitsPath(name, { ref: ref || null, path })} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
+    <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} commit={latest} commitHref={latest ? commitPath(name, latest.oid) : null} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
   ) : (
   <div class="stack">
     <section class="file" aria-label={`Contents of ${path}`}>
