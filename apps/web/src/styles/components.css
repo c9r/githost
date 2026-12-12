@@ -1437,7 +1437,8 @@ a.set-name:hover {
   font-size: var(--text-body);
   line-height: var(--lh-body);
 }
-.auth-sheet > p.auth-note {
+.auth-sheet > p.auth-note,
+.auth-sheet form > p.auth-note {
   font-size: var(--text-sm);
   color: var(--fg-muted);
 }
