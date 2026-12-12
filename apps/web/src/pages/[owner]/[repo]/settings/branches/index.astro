@@ -38,7 +38,7 @@ if (Astro.request.method === "POST") {
                 <span class="set-icon" aria-hidden="true"><Icon name="shield-lock" /></span>
                 <div class="set-row-main">
                   <p class="set-row-h"><a class="bp-ref" title={p} href={rulePath(name, p.replace(/^refs\/heads\//, ""))}>{p.replace(/^refs\/heads\//, "")}</a>{p === `refs/heads/${repo.defaultBranch}` && <span class="bp-default"> default</span>}</p>
-                  <p class="set-row-d">{p.startsWith("refs/heads/") ? <span class="mono">{p}</span> : "a pattern"} · open the rule for what it asks</p>
+                  {p.startsWith("refs/heads/") && <p class="set-row-d"><span class="mono">{p}</span></p>}
                 </div>
               </div>
             </li>
