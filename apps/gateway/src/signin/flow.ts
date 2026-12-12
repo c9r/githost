@@ -134,8 +134,7 @@ async function start(req: Request, env: Env, url: URL, origin: string, secret: s
   }
   // Every instance may have strangers on it: starts are limited per address, like any anonymous
   // caller (the ANON_LIMITER binding, accounts/ratelimit.ts), so nobody can churn flows or guess claims.
-  const ip = req.headers.get("cf-connecting-ip") ?? "local";
-  if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `signin:${ip}` })).success) return redirect(errorPage(intent, "busy"));
+  if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `signin:${clientIp(req)}` })).success) return redirect(errorPage(intent, "busy"));
   let claimHash: string | undefined;
   if (intent === "claim") {
     claimHash = await sha256b64url(f.get("code") ?? "");
@@ -215,6 +214,10 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
   const f = await form(req);
   const login = (f.get("login") ?? "").trim();
   const back = (error: string) => usernameUrl(pending.ext, login, !!pending.claim, error);
+  // Sign-ups are limited per address too (every attempt counts, valid or not), so nobody can mint
+  // accounts in bulk on an open instance. 429, with the username page saying to try again later;
+  // the pending cookie stays, so resubmitting the form later works.
+  if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `signup:${clientIp(req)}` })).success) return busyJoin(env, origin, back("busy"));
   if (!validLogin(login)) return redirect(back("invalid"));
   if (pending.claim && !(await claimCurrent(env, pending.claim))) return redirect(errorPage("claim", "code"), [clearCookie(JOIN_COOKIE, origin)]);
   const r = await registryWrite(env, (g) => g.signinJoin(login, pending.ext, { claim: !!pending.claim }));
@@ -230,6 +233,19 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
   const done = clearCookie(JOIN_COOKIE, origin);
   if (!s) return redirect(errorPage("signin", "account"), [done]);
   return redirect(r.admin ? "/settings/instance/sign-in?claimed=1" : pending.x, [done, sessionCookie(s.session, origin)]);
+}
+
+const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "local";
+
+/** The username page with its "too many" notice, as a 429 (one WEB call; a plain 429 without the web UI). */
+async function busyJoin(env: Env, origin: string, path: string): Promise<Response> {
+  const headers = { "content-type": "text/plain; charset=utf-8", "retry-after": "60", "cache-control": "no-store" };
+  if (!env.WEB) return new Response("Too many sign-ups from here. Wait a minute, then try again.\n", { status: 429, headers });
+  const page = await env.WEB.fetch(new Request(new URL(path, origin)));
+  const h = new Headers(page.headers);
+  h.set("retry-after", "60");
+  h.set("cache-control", "no-store");
+  return new Response(page.body, { status: 429, headers: h });
 }
 
 /** Who the provider says this is, to show back to them: the verified email, else the provider's username. */
