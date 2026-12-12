@@ -968,6 +968,10 @@ trails a push by a second or two, and `computed_at` says when it was built. Ever
 so a large repository gets a partial answer (`capped`, `branches_truncated`, a null `last`), never
 a slow one.
 
+**Dot-directories never show.** Nothing under a directory whose name starts with `.` (`.claude/`,
+`.githost/`) is a note, and a commit that changes only such directories at the root isn't
+activity: a program keeps private files there.
+
 **Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
 identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
 email claims: `<name>@agents.invalid`, this host's noreply addresses, or `<login>@githost`, else

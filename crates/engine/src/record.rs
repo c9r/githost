@@ -218,6 +218,12 @@ impl Places {
     }
 }
 
+/// A path under a dot-directory (`.claude/skills/x.md`), or a dot-file: never shown on the record
+/// (the owner's private files live there).
+fn hidden(path: &str) -> bool {
+    path.split('/').any(|c| c.starts_with('.'))
+}
+
 /// A line wholly in emphasis or parentheses: `*…*`, `_…_`, `**…**`, `(…)`, `*(…)*`.
 fn byline(l: &str) -> bool {
     let inner = l.trim_matches(|c| c == '*' || c == '_');
@@ -579,7 +585,7 @@ impl Rec<'_> {
                     if out.notes.len() >= NOTES {
                         break;
                     }
-                    if new.is_some() && path.ends_with(".md") && !places.is_status(&path) && seen_notes.insert(path.clone()) {
+                    if new.is_some() && path.ends_with(".md") && !hidden(&path) && !places.is_status(&path) && seen_notes.insert(path.clone()) {
                         out.notes.push((path, id));
                     }
                 }
@@ -637,6 +643,24 @@ impl Rec<'_> {
         Ok(())
     }
 
+    /// Whether a non-merge commit changes only dot-entries at the root (`.claude/`, `.githost/`):
+    /// one tree read per side.
+    fn only_hidden(&mut self, c: &gix::Commit<'_>) -> Res<bool> {
+        let tree = c.tree_id()?.detach();
+        let parent = match c.parent_ids().next() {
+            Some(p) => Some(self.tree_of(p.detach())?),
+            None => None,
+        };
+        if Some(tree) == parent {
+            return Ok(false);
+        }
+        let n = self.entries(tree)?.unwrap_or_default();
+        let o = match parent { Some(t) => self.entries(t)?.unwrap_or_default(), None => Vec::new() };
+        let changed = |a: &[Entry], b: &[Entry]| a.iter().filter(|e| !b.contains(e)).map(|e| e.0.clone()).collect::<Vec<_>>();
+        let names: Vec<BString> = changed(&n, &o).into_iter().chain(changed(&o, &n)).collect();
+        Ok(!names.is_empty() && names.iter().all(|x| x.starts_with(b".")))
+    }
+
     /// The latest commits across all branches, newest first. A commit on the default branch's
     /// recent history is labeled with it; any other with the first branch whose walk reached it.
     fn activity(&mut self, tips: &[(String, ObjectId, i64)], head: Option<&str>, on_default: &HashSet<ObjectId>) -> Res<Vec<Value>> {
@@ -671,6 +695,10 @@ impl Rec<'_> {
                     let t = self.g.find_commit(p).ok().and_then(|c| c.time().ok()).map(|t| t.seconds).unwrap_or(0);
                     queue.push((t, Reverse(seq), p));
                 }
+            }
+            // Work only in dot-directories (.claude/ and the like) is never shown.
+            if c.parent_ids().count() <= 1 && self.only_hidden(&c)? {
+                continue;
             }
             let mut v = self.commit(id)?;
             v["branch"] = json!(tips[i].0.trim_start_matches("refs/heads/"));
@@ -889,6 +917,21 @@ mod tests {
         assert_eq!(p("a")["status_line"], "**Now:** going.");
         assert_eq!(p("b")["plan"], Value::Null);
         assert_eq!(p("b")["status_line"], format!("{}…", "x".repeat(200)));
+    }
+
+    #[test]
+    fn dot_directories_never_show() {
+        let r = Repo::new("record-hidden");
+        r.write(".githost/config", "status: STATUS.md\n");
+        r.commit("STATUS.md", "# S\n", "status");
+        r.commit(".claude/skills/x.md", "# Private skill\n", "private skill");
+        r.commit("docs/.notes/y.md", "# Nested private\n", "nested");
+        r.commit("docs/a.md", "# Public\n", "public");
+        let v = run(&r, "refs/heads/main", &[]);
+        let notes: Vec<&str> = v["notes"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap()).collect();
+        assert_eq!(notes, vec!["docs/a.md"]);
+        let subjects: Vec<&str> = v["activity"].as_array().unwrap().iter().map(|a| a["subject"].as_str().unwrap()).collect();
+        assert!(!subjects.contains(&"private skill"), "{subjects:?}");
     }
 
     #[test]
