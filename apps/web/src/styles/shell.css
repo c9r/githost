@@ -65,7 +65,9 @@
   .brand-lockup.on-light { display: none; }
   .brand-lockup.on-dark { display: block; }
 }
-/* Narrow, beside the current section: the mark alone (the word gives way, as before). */
+/* Narrow, beside the current section: the mark alone (the word gives way, as before), with no rule
+   between them (the owner; land-4 drops the rule on main, and this stays harmless after it). */
+.app-header-inner > .section-title { border-left: 0; }
 @media (max-width: 47.99rem) {
   .app-header-inner:has(.section-title) > .brand .brand-lockup { display: none; }
   .app-header-inner:has(.section-title) > .brand .brand-mark.on-light { display: block; }
