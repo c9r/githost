@@ -185,7 +185,7 @@ const lede = [
                       <span class="disc lg tone-danger" aria-hidden="true"><Icon name="x" size={16} /></span>
                       <div class="item-main">
                         <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
                         <p class="ov-why ink-links">Conflicts in <span class="mono">{r.conflicts?.length ? r.conflicts.join(", ") : "files not listed"}</span></p>
                       </div>
                       <form method="post" action={reviewPath(r.repo, r.id)} class="item-act">
@@ -207,7 +207,7 @@ const lede = [
                       <span class:list={["disc lg", failingRequired(r).length > 0 ? "tone-danger" : "tone-attention"]} aria-hidden="true"><Icon name={failingRequired(r).length > 0 ? "x-circle" : "pencil"} size={16} /></span>
                       <div class="item-main">
                         <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
                         <p class="ov-why ink-links">{failingRequired(r).length > 0
                           ? <>Has {failingRequired(r).length === 1 ? "a required check" : "required checks"} failing: {failingRequired(r).slice(0, 2).map((c, i) => <>{i > 0 && ", "}<a href={c.url ?? `${reviewPath(r.repo, r.id)}#checks`}>{c.name}</a></>)}{failingRequired(r).length > 2 && ` and ${failingRequired(r).length - 2} more`}</>
                           : r.state === "rejected" ? "Has changes requested" : "Has new review comments since the last push"}</p>
@@ -236,7 +236,7 @@ const lede = [
               <li class="sheet padded ov-card">
                 <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
                 <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>· <Time at={r.updatedAt} /></span></p>
-                <p class="meta-line">into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
+                <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <div class="signals">
                   <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
                   {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
@@ -260,7 +260,7 @@ const lede = [
               <li class="sheet padded tone-success ov-card">
                 <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
                 <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /></p>
-                <p class="meta-line">into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
+                <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <form method="post" action={reviewPath(r.repo, r.id)} class="ov-card-act">
                   <input type="hidden" name="action" value="merge" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
                   <button class="btn btn-sm btn-merge merge" type="submit">Merge<span class="sr-only"> {r.title}</span></button>

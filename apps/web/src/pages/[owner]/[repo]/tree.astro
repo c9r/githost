@@ -33,7 +33,7 @@ const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 const n = (x: number) => x.toLocaleString("en");
 ---
 <Layout title={`${path || "Files"} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref">{refName(ref)}</span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
+  <PageHeader title="Files">{tree && <Fragment slot="description">at <span class="ref"><span class="ref-t">{refName(ref)}</span></span> · <Oid oid={tree.commit} href={commitPath(name, tree.commit)} /></Fragment>}</PageHeader>
   {!tree ? <p class="empty">This repository is empty.</p> : (
     <div class="stack">
       <div class="row small treebar">

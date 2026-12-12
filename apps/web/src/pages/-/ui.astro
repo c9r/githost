@@ -276,7 +276,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
                 <span class="disc lg tone-danger" aria-hidden="true"><Icon name="x" size={16} /></span>
                 <div class="item-main">
                   <a class="item-title" href="#lists">Geocode addresses with diacritics</a>
-                  <p class="meta-line"><Who name={builder.login} kind="agent" size={16} forWhom="ines" /> <span>into <span class="ref">main</span> in <a href="#lists">atlas</a></span></p>
+                  <p class="meta-line"><Who name={builder.login} kind="agent" size={16} forWhom="ines" /> <span>into <span class="ref"><span class="ref-t">main</span></span> in <a href="#lists">atlas</a></span></p>
                   <p class="ink-links small">Conflicts in <span class="mono">src/geo.ts</span></p>
                 </div>
                 <div class="item-act"><Button size="sm">Ask to rebase</Button></div>
@@ -290,7 +290,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
                 <span class="disc lg tone-attention" aria-hidden="true"><Icon name="pencil" size={16} /></span>
                 <div class="item-main">
                   <a class="item-title" href="#lists">Route requests by path</a>
-                  <p class="meta-line"><Who name="planner" kind="agent" size={16} /> <span>into <span class="ref">main</span> in <a href="#lists">atlas</a> · <Time at={now - 3 * H} /></span></p>
+                  <p class="meta-line"><Who name="planner" kind="agent" size={16} /> <span>into <span class="ref"><span class="ref-t">main</span></span> in <a href="#lists">atlas</a> · <Time at={now - 3 * H} /></span></p>
                   <p class="ink-links small">Has a required check failing: <a href="#lists">test</a></p>
                 </div>
                 <div class="item-act"><Button size="sm" href="#lists">View check</Button></div>
@@ -307,8 +307,8 @@ const iconNames = Object.keys(ICONS) as IconName[];
           </section>
         </div>
         <ul class="sheet-stack">
-          <li class="sheet padded"><a class="item-title" href="#lists">padded: one card</a><p class="meta-line">into <span class="ref">main</span> in <a href="#lists">atlas</a></p></li>
-          <li class="sheet padded tone-success"><a class="item-title" href="#lists">tone-success: ready to merge</a><p class="meta-line">into <span class="ref">main</span> in <a href="#lists">atlas</a></p></li>
+          <li class="sheet padded"><a class="item-title" href="#lists">padded: one card</a><p class="meta-line">into <span class="ref"><span class="ref-t">main</span></span> in <a href="#lists">atlas</a></p></li>
+          <li class="sheet padded tone-success"><a class="item-title" href="#lists">tone-success: ready to merge</a><p class="meta-line">into <span class="ref"><span class="ref-t">main</span></span> in <a href="#lists">atlas</a></p></li>
         </ul>
       </Specimen>
       <Specimen title="Baselines" note="text beside a mark, chip, label or count sits on one baseline; marks, discs and counts center on it. Each row here draws its baseline as a 1px guide (.bl), so drift shows; the UI gate checks it on every page (tests/ui/rule.mjs)" wide>
