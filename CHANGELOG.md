@@ -22,7 +22,7 @@ Everything on `main` so far. There's no tag yet, so deploy `main`.
 - **`pnpm backup`** exports and restores a repository whole: docs/BACKUP.md.
 - **Backups:** an export no longer copies the repository while it runs. It costs only the rows changed during the export, so a repository near a Durable Object's 10 GB limit can still be exported. An export that has started always finishes, because its git packs are kept until then. A CI log removed by retention partway through is recorded as gone instead of failing the export. If githost is upgraded while an export is open, start the export again. No action needed.
 - **Secrets:** `pnpm selfhost` generates `INTERNAL_SECRET`, `AUTH_SECRET`, `JOB_TOKEN_KEYS` and `ADMIN_CLAIM` when they're missing. It replaces `SETUP_TOKEN` on every run, and that token opens only `/-/setup/*`.
-- **Migrations — API:** every org and person has a Tenant, a Durable Object of its own (`Tenant`, migration tag `v8`) holding its feed, repository list, pull request index, members and teams; `githost-accounts` gains the `tenants`, `account_tenants` and `repo_tenants` tables. Each Tenant fills from the Index by itself after the upgrade. Feed cursors stored before it get `410` with a cursor to resume from; `/api/events` and `/api/pulls` without `repo=` cover what the caller holds a role on, and there is no instance-wide feed. The `review.*` feed events are gone (below). Rolling back one release is safe: the old index is still written.
+- **Migrations — API:** every org and person has a Tenant, a Durable Object of its own (`Tenant`, migration tag `v8`) holding its feed, repository list, pull request index, members and teams; `githost-accounts` gains the `tenants`, `account_tenants` and `repo_tenants` tables. Each Tenant fills from the Index by itself after the upgrade. Feed cursors stored before it get `410` with a cursor to resume from; `/api/events` and `/api/pulls` without `repo=` cover what the caller holds a role on, and there is no instance-wide feed. The `review.*` events are no longer recorded (below). The old index (the `Index` class and `githost-index`) is no longer read or written; it stays in this release so a rollback finds it, and fills the Tenants: `POST /api/admin/mirror/sync` reports that backfill as pending until it's done (`pnpm selfhost` waits for it). The next minor release deletes it, so upgrade through this one.
 - **API:** "pull request" is the one name for a proposed change. Some `review` endpoints and events are deprecated: see "One name for a proposed change" below. No migrations, secrets or config.
 
 ### One name for a proposed change: pull request (API and agents)
@@ -64,8 +64,8 @@ They keep working, unchanged, through 0.1.x. Move off them now.
 
 - The deprecated endpoints answer with `Deprecation: @1796947200` and a `Link` with
   `rel="deprecation"` (RFC 9745), so clients can find their own uses.
-- The `review.*` events are gone from the feed (with the Tenants, above), even when `types=`
-  names them. Webhooks and `/api/v3` events never carried them, so nothing changes there.
+- The `review.*` events are no longer recorded, and the feed doesn't serve older ones, even when
+  `types=` names them. Webhooks and `/api/v3` events never carried them, so nothing changes there.
 - Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
   they were and are shown with the new names.
 

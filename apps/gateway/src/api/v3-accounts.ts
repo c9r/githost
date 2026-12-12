@@ -9,7 +9,7 @@ import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { tokenHandles } from "../auth/can";
 import { accountStub, type Env } from "../env";
-import type { RepoListItem } from "../events/index-do";
+import type { RepoListItem } from "../events/feed";
 import type { AccountRef, Principal } from "../registry";
 import { fullUser, iso, nodeId, provisionalId, repoShape, simpleUser } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
@@ -119,7 +119,7 @@ const ROLE: Record<string, Role> = { admin: "admin", writer: "write", reader: "r
 type Row = Omit<RepoListItem, "role"> & { visibility?: string; role: string | null };
 
 /**
- * One page of repositories the viewer reads, by name: the Index DO (1 call). With `owner`, that
+ * One page of repositories the viewer reads, by name: one Tenant DO (1 call; + 1 directory query for another owner's). With `owner`, that
  * account's (its public ones too); without, those the caller reads directly. Pages follow `after`
  * (the last name of the page before) in the Link's `next`, so a deep page costs what the first
  * does; `page` alone reaches the first 1000.
