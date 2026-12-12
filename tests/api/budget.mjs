@@ -22,7 +22,7 @@ const HEADER = "x-githost-subrequests";
  */
 export const CEILINGS = {
   "DELETE /api/orgs/{org}/members/{u}": 4,
-  "DELETE /api/principals/{n}/token": 2,
+  "DELETE /api/principals/{n}/token": 3, // + the owner's agents list, for an agent a person or org owns (accounts-budget.test.ts)
   "DELETE /api/repos/{r}": 6,
   "DELETE /api/v3/notifications/threads/{id}": 2,
   "DELETE /api/v3/orgs/{org}/agents/{a}": 6,
@@ -54,7 +54,7 @@ export const CEILINGS = {
   // The feed (events/index-reads.ts): authenticate + one DB_INDEX batch; `wait=` long-polls by
   // at most 3 such probes (reads.md decision 3), whatever the wait: 1 + 3.
   "GET /api/events": 4,
-  "GET /api/me": 1,
+  "GET /api/me": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   "GET /api/me/orgs": 2,
   "GET /api/orgs/{org}/teams/{t}/repos": 3,
   "GET /api/repos": 2,
@@ -87,7 +87,7 @@ export const CEILINGS = {
   "GET /api/v3/repos/{o}/{r}/hooks/{n}/deliveries/{n}": 5,
   "GET /api/v3/repos/{o}/{r}/notifications": 4,
   "GET /api/v3/repos/{o}/{r}/teams": 6,
-  "GET /api/v3/user": 1,
+  "GET /api/v3/user": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   // Plans (api/plan.ts): authenticate 1 + the Account DO 1 (an agent's owner is asked by its DO, not here).
   "GET /api/v3/user/plan": 2,
   // Account notices (events/notifications.ts): authenticate 1 + the Inbox DO 1.
@@ -123,7 +123,7 @@ export const CEILINGS = {
   "POST /api/orgs": 8,
   "POST /api/orgs/{org}/teams": 3,
   "POST /api/principals": 3,
-  "POST /api/principals/{n}/token": 4,
+  "POST /api/principals/{n}/token": 5, // + the owner's agents list, as DELETE
   "POST /api/repos": 4,
   "POST /api/session": 1,
   "POST /api/users": 3,
