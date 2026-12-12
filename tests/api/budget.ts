@@ -82,6 +82,8 @@ export const CEILINGS: Record<string, number> = {
   // The record summary (src/repo/record.ts), the root's page or a project's (`?project=`): authorize ≤3 + 1 Repo DO read. Computed by the Repo
   // DO's alarm after ref updates (engine 1 + D1 ≤1 there), never on a read.
   "GET /api/repos/{r}/record": 4,
+  // A board (src/repo/record.ts readBoard): authorize ≤3 + 1 Repo DO read of the issue index.
+  "GET /api/repos/{r}/record/board": 4,
   "GET /api/v3/notifications": 2,
   "GET /api/v3/notifications/count": 2,
   "GET /api/v3/notifications/threads/{id}": 2,
@@ -445,10 +447,10 @@ export async function budgetChecks(h: Helpers) {
     expect(a.status === 201, `acceptance agent ${a.status}`);
     const log = await call("GET", `/acceptance/repos/${name}/log`, admin);
     expect(log.status === 200, `log ${log.status}`);
-    for (const path of [`/api/repos/${name}`, `/api/repos/${name}/log?limit=1000`, `/api/repos/${encodeURIComponent(big)}`, `/api/repos/${encodeURIComponent(big)}/events?limit=100`, `/api/repos/${name}/record`, `/api/repos/${name}/record?project=projects/x`, `/api/repos/${encodeURIComponent(big)}/record`]) {
+    for (const path of [`/api/repos/${name}`, `/api/repos/${name}/log?limit=1000`, `/api/repos/${encodeURIComponent(big)}`, `/api/repos/${encodeURIComponent(big)}/events?limit=100`, `/api/repos/${name}/record`, `/api/repos/${name}/record?project=projects/x`, `/api/repos/${name}/record/board`, `/api/repos/${encodeURIComponent(big)}/record`]) {
       const g = await call("GET", path, admin);
       // A repository without .githost/ has no record (404), nor projects, at the same cost as one with.
-      expect(g.status === 200 || (/\/record(\?|$)/.test(path) && g.status === 404), `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`);
+      expect(g.status === 200 || (/\/record(\/board)?(\?|$)/.test(path) && g.status === 404), `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`);
     }
     const st = await fetch(`${BASE}/${name}.git/info/refs?service=git-receive-pack`, { headers: { authorization: basic(agents[99]).auth } });
     await st.arrayBuffer();
