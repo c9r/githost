@@ -225,7 +225,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .station-icon.tone-danger { background: var(--bg-danger-emphasis); }
   .station-icon.tone-done { background: var(--bg-done-emphasis); }
   .station-icon.tone-attention { background: var(--bg-attention-emphasis); }
-  .station-card { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .station-card { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
   .station-card :global(> *) { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
   .station-card :global(> * + *) { border-top: 1px solid var(--border-muted); }
   .station-card { border-color: color-mix(in oklab, var(--station-tone, var(--fg-attention)) 30%, var(--border-default)); }

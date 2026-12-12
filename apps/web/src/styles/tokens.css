@@ -54,6 +54,12 @@
   /* ---- Borders: warm hairlines. */
   --border-default: light-dark(#dfd9d0, #3b342e);
   --border-muted: light-dark(#ebe7e0, #2a2521);
+  /* A container sits on its own surface (canvas on the page, with a soft shadow in light, a lighter
+     plane in dark), so it needs no stroke: its border is transparent, which keeps its size and, in
+     forced-colors mode, is drawn in the system's text color, so it still shows. */
+  --border-surface: transparent;
+  /* A link in prose: accent, with a soft accent underline that turns full on hover. */
+  --link-underline: color-mix(in oklab, var(--fg-accent) 40%, transparent);
   /* Inputs, controls and badges' boundaries: ≥ 3:1 against canvas (WCAG 1.4.11). */
   --border-control: light-dark(#8a837a, #7d7266);
   /* The current tab's underline (≥ 3:1; the tab is also bold and aria-current). */
@@ -120,8 +126,10 @@
   --mark-human: light-dark(#4a5180, #aeb3dc); /* Unused since the critter avatars; kept for flat uses. */
   --mark-org: light-dark(#5b4a8a, #6c5aa3);
 
-  /* ---- Focus */
+  /* ---- Focus: a ring in the follow color with a soft halo of it, following the element's corners
+     (not a hard white stroke). The ring keeps 3:1 against the surfaces (1.4.11); the halo only softens it. */
   --focus-color: light-dark(#19648c, #8fe3ff); /* follow */
+  --focus-halo: 0 0 0 calc(var(--focus-offset) + var(--focus-width) + 3px) color-mix(in oklab, var(--focus-color) 22%, transparent);
   --focus-width: 2px;
   --focus-offset: 2px;
 
