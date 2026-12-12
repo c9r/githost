@@ -63,7 +63,7 @@ import { type NewRelease, type Release, type ReleasePatch, type Which, ReleaseSt
 import { type Base as ShapeBase, releaseJson } from "./releases/shape";
 import { actorOf, emit, type NewEvent, type NotifySpec, Outbox, recentEvents, REPO_EVENTS_MAX, repoIdentity, setRepoIdentity, storedEvent, touchState } from "./events/emit";
 import { PUSHED_AT_STEP_MS, type RepoEvent, type RepoFacts, type StateMessage } from "./events/emit";
-import { involveBackfill, involvedOf, involveMessages } from "./search/involve";
+import { type Involved, involveBackfill, involveChanged, involvedOf, involveMessages, involveSent } from "./search/involve";
 import * as hooks from "./hooks/store";
 import type { PreparedDelivery } from "./hooks/deliver";
 
@@ -275,7 +275,8 @@ export class Repo extends DurableObject<Env> {
       // GET /repos/:o/:r/events reads the newest of them, for up to 90 days (events/emit.ts).
       keepNewest: REPO_EVENTS_MAX,
       state: () => this.indexState(),
-      involved: (numbers: number[]) => involvedOf(this.sql, numbers),
+      involved: (numbers: number[]) => involveChanged(this.sql, involvedOf(this.sql, numbers)),
+      involvedSent: (items: Involved[]) => involveSent(this.sql, items),
     });
   }
 
@@ -873,6 +874,7 @@ export class Repo extends DurableObject<Env> {
       if (!this.env.NOTIFY_QUEUE) return null;
       const handle = this.meta("name") ?? handleOf(repo.full_name);
       await this.env.NOTIFY_QUEUE.sendBatch(involveMessages(repo, handle, page.items, now).map((body) => ({ body: body as never, contentType: "json" as const })));
+      involveSent(this.sql, page.items);
     }
     this.setMeta("involve_backfill_through", String(page.through));
     return page.through >= Number.MAX_SAFE_INTEGER ? null : now;
