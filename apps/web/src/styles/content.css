@@ -178,6 +178,17 @@ table.code tr.hunk td {
   padding-top: var(--space-1);
   padding-bottom: var(--space-1);
 }
+/* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. The line
+   numbers and the +/- marker stay in their cells; a continuation line hangs 2ch further in than
+   the line's start. Desktop keeps one line per line and scrolls. */
+@media (max-width: 39.99rem) {
+  .file .body table.code tr:not(.note) > td:last-child {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding-left: calc(var(--space-2) + 2ch);
+    text-indent: -2ch;
+  }
+}
 /* Token classes from the engine's highlighter (crates/engine/src/highlight.rs), on file, blame
    and diff tables with class "hl". */
 .hl .t-c { color: var(--syntax-comment); }
