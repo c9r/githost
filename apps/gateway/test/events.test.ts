@@ -68,6 +68,9 @@ function fakeMessage<T>(body: T, attempts = 1) {
   return m;
 }
 
+/** A directory that knows no one (D1's withSession → batch). */
+const NO_DIRECTORY = { withSession: () => ({ prepare: () => ({ bind: () => ({}) }), batch: async () => [{ results: [] }, { results: [] }] }) };
+
 const fakeBatch = <T>(queue: string, messages: ReturnType<typeof fakeMessage<T>>[]) =>
   ({ queue, messages, ackAll() {}, retryAll() {} }) as unknown as MessageBatch<T> & { messages: typeof messages };
 
@@ -99,7 +102,8 @@ describe("queues", () => {
   it("notify skips the actor unless a participant is marked self (ci_activity)", async () => {
     const out: { login: string; reason: string }[] = [];
     const e = {
-      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => Object.fromEntries(xs.map((x) => [x.repo, x.logins])) }) },
+      DB_ACCOUNTS: NO_DIRECTORY,
+      TENANT: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => Object.fromEntries(xs.map((x) => [x.repo, x.logins])) }) },
       NOTIFY_DELIVER: { sendBatch: async (xs: { body: { login: string; reason: string } }[]) => void out.push(...xs.map((x) => x.body)) },
     } as unknown as Env;
     const ev = (self: boolean) =>
@@ -115,11 +119,12 @@ describe("queues", () => {
     expect(out.map((d) => [d.login, d.reason])).toEqual([["trig", "ci_activity"], ["other", "author"]]);
   });
 
-  it("notify expands @org/team participants (team_mention) through the same Index call; direct reasons win", async () => {
+  it("notify expands @org/team participants (team_mention) through the same tenant call; direct reasons win", async () => {
     const out: { login: string; reason: string }[] = [];
     const calls: unknown[] = [];
     const e = {
-      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; teams?: string[]; actor?: string }[]) => {
+      DB_ACCOUNTS: NO_DIRECTORY,
+      TENANT: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; teams?: string[]; actor?: string }[]) => {
         calls.push(xs);
         return { ...Object.fromEntries(xs.map((x) => [x.repo, x.logins])), teams: { t: { "acme/docs": ["ann", "bob", "me"] } } };
       } }) },
@@ -136,11 +141,12 @@ describe("queues", () => {
     expect(out.map((d) => [d.login, d.reason])).toEqual([["ann", "author"], ["bob", "team_mention"]]);
   });
 
-  it("notify waits (retries) while the index hasn't applied a repository's earlier events, then delivers", async () => {
+  it("notify waits (retries) while the tenant hasn't applied a repository's earlier events, then delivers", async () => {
     const out: string[] = [];
     let applied = 0;
     const e = {
-      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; seq?: number }[]) => {
+      DB_ACCOUNTS: NO_DIRECTORY,
+      TENANT: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[]; seq?: number }[]) => {
         const r: Record<string, unknown> = {};
         for (const x of xs) if (x.seq !== undefined && applied < x.seq - 1) ((r.behind ??= []) as string[]).push(x.repo); else r[x.repo] = applied ? x.logins : [];
         return r;

@@ -10,9 +10,10 @@
 
 import type { Env } from "../env";
 import { indexStub, repoStub, tenantStub } from "../env";
+import { ACCEPTANCE_TENANT } from "../tenant";
 import { legacyRole } from "./index-do";
 import { INDEX_DELAY_S } from "../search/seam";
-import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
 import type { RepoFactsChange } from "../registry";
 import { registryWrite, tenantsOfLogins } from "../registry-client";
 
@@ -129,6 +130,30 @@ const ownerLogin = (b: QueueBody): string =>
 const carried = (b: QueueBody): number | undefined => (isOrgEvent(b) ? b.organization.tenant : (b as RepoEvent | StateMessage).repo.tenant);
 
 /**
+ * Logins a message may give a role to (grants, membership, a site admin's account), lowercased:
+ * the tenant needs their home tenants to feed their views (src/tenant.ts).
+ */
+export function grantees(b: QueueBody): string[] {
+  if (b.type === "githost.state") return [];
+  const p = (b as RepoEvent | OrgEvent).payload as {
+    collaborators?: { login: string }[];
+    member?: { login?: string };
+    membership?: { user?: { login?: string } };
+    account?: { login?: string };
+    site_admin?: boolean;
+  };
+  const out: (string | undefined)[] = [];
+  if (b.type === "repository" && b.action === "created") out.push(...(p.collaborators ?? []).map((c) => c.login));
+  else if (b.type === "member" || b.type === "membership") out.push(p.member?.login);
+  else if (b.type === "organization") out.push(p.membership?.user?.login);
+  else if (b.type === "account" && p.site_admin) out.push(p.account?.login);
+  return out.filter((l): l is string => !!l).map((l) => l.toLowerCase());
+}
+
+/** An account event of a site administrator: the built-in org's tenant gets it too (site admins administer its repositories). */
+const siteAdminEvent = (b: QueueBody) => isOrgEvent(b) && b.type === "account" && !!(b.payload as { site_admin?: boolean }).site_admin;
+
+/**
  * `index`: payloads the queue left out come back from their Repo DO; then each message goes to its
  * tenant's DO (program reads.md "Tenants"), at most TENANTS_PER_BATCH tenants per invocation (the
  * rest come back), and to the Index DO. A message without a tenant (from a DO older than tenants)
@@ -154,26 +179,34 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
     }
     fetched.push({ m, b });
   }
+  // Owners of messages without a tenant, and everyone a message may give a role to: one query.
   const unknown = fetched.filter((x) => !carried(x.b)).map((x) => ownerLogin(x.b));
-  const looked = (unknown.length ? await tenantsOfLogins(env.DB_ACCOUNTS, unknown) : null) ?? new Map<string, number>();
+  const people = fetched.flatMap((x) => grantees(x.b));
+  const looked = (unknown.length || people.length ? await tenantsOfLogins(env.DB_ACCOUNTS, [...unknown, ...people]) : null) ?? new Map<string, number>();
   const byTenant = new Map<number, QueueBody[]>();
   const ready: QueueBody[] = [];
   for (const { m, b } of fetched) {
     const t = carried(b) ?? looked.get(ownerLogin(b));
-    if (t !== undefined) {
-      const list = byTenant.get(t);
-      if (!list && byTenant.size >= TENANTS_PER_BATCH) {
-        m.retry({ delaySeconds: 1 });
-        continue;
-      }
-      if (list) list.push(b);
-      else byTenant.set(t, [b]);
+    const to = t === undefined ? [] : siteAdminEvent(b) && t !== ACCEPTANCE_TENANT ? [t, ACCEPTANCE_TENANT] : [t];
+    if (to.filter((x) => !byTenant.has(x)).length + byTenant.size > TENANTS_PER_BATCH) {
+      m.retry({ delaySeconds: 1 });
+      continue;
     }
+    for (const x of to) byTenant.set(x, [...(byTenant.get(x) ?? []), b]);
     ready.push(b);
   }
+  // Each tenant learns the homes of the people its own messages name, and no one else's.
+  const homesOf = (bodies: QueueBody[]) => {
+    const h: Record<string, number> = {};
+    for (const l of bodies.flatMap(grantees)) {
+      const home = looked.get(l);
+      if (home !== undefined) h[l] = home;
+    }
+    return h;
+  };
   await Promise.all([
     ready.length ? indexStub(env).ingest(ready) : null,
-    ...[...byTenant].map(([t, bodies]) => tenantStub(env, t).ingest(t, bodies)),
+    ...[...byTenant].map(([t, bodies]) => tenantStub(env, t).ingest(t, bodies, homesOf(bodies))),
   ]);
   // The Registry's copy of direct grants (the agents directory reads it) and repository search's
   // facts (state messages that carry them, the newest per repository): one call, if any.
