@@ -163,9 +163,12 @@ People sign in with GitHub, Google or the instance's OIDC provider through brows
 which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
 
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
-  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool}`: what the instance
-  calls itself, who may join (never the domain list), the enabled providers, and whether the
-  first-admin claim is still open. Limited per address like any anonymous call.
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans"}`: what the
+  instance calls itself, who may join (never the domain list), the enabled providers, whether the
+  first-admin claim is still open, and its plans as the public front page shows them: `null` unless
+  the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
+  {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
+  unlimited; Stripe ids never appear). Limited per address like any anonymous call.
 - `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
   "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities.
 - `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
