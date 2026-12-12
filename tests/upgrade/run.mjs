@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { servePort } from "../port.mjs";
 import { seed } from "./seed.mjs";
 import { snapshot, compare } from "./snapshot.mjs";
@@ -145,9 +145,15 @@ function killGroup(c, sig) {
   } catch {}
 }
 
-/** The baseline's seeded state, manifest and snapshot (once per machine per baseline). */
+/**
+ * The baseline's seeded state, manifest and snapshot: once per machine per baseline and per
+ * version of seed.mjs and snapshot.mjs (an edit to either seeds again, rather than comparing
+ * against a snapshot the edited code didn't take).
+ */
 async function seeded() {
-  const dir = join(old, "seeded");
+  const h = createHash("sha256");
+  for (const f of ["seed.mjs", "snapshot.mjs"]) h.update(readFileSync(join(here, f)));
+  const dir = join(old, `seeded-${h.digest("hex").slice(0, 12)}`);
   if (existsSync(join(dir, "snapshot.json"))) return dir;
   await locked(dir, async () => {
     if (existsSync(join(dir, "snapshot.json"))) return;
