@@ -12,6 +12,8 @@ import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
 import Unset from "../../../components/record/Unset.astro";
+import ForYou from "../../../components/record/ForYou.astro";
+import Changes from "../../../components/record/Changes.astro";
 import type { Readme } from "../../../lib/api";
 import { repoPath, blobPath, branchesPath, commitPath, comparePath, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
@@ -43,8 +45,8 @@ const doing = record.activity.filter((a) => {
   return true;
 }).slice(0, 8);
 const notes = record.notes.slice(0, 6);
-const forYouHead = record.for_you.slice(0, 5);
-const forYouRest = record.for_you.slice(5);
+const changes = record.activity.slice(0, 10);
+const moreChanges = record.activity.slice(10);
 const projects = record.projects ?? [];
 const moreProjects = Math.max(0, projects.length - 8);
 const moreBranches = record.branches_total - record.branches.length;
@@ -57,6 +59,7 @@ const moreBranches = record.branches_total - record.branches.length;
   {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record shows no places: {record.config_error}</p>}
   <div class="cols">
     <div class="stack-lg main">
+      {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-phone-h" class="phone-only" />}
       {places.status ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Where it stands</h2>
@@ -74,6 +77,8 @@ const moreBranches = record.branches_total - record.branches.length;
           </Box>
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Where it stands: the file that says where the work is" />}
+
+      {record.for_you.length === 0 && <p class="small muted nothing">Nothing is waiting on you.</p>}
 
       {places.projects.length > 0 ? (<section class="stack" aria-labelledby="projects-h">
         <div class="section-head"><h2 id="projects-h">Projects</h2><a class="small" href={branchesPath(name)}>Branches</a></div>
@@ -107,6 +112,22 @@ const moreBranches = record.branches_total - record.branches.length;
         )}
       </section>) : <Unset key="projects" example="projects/" what="Projects: a folder of folders, one per project" />}
 
+      {record.activity.length > 0 && (
+        <section class="stack" aria-labelledby="changes-h">
+          <h2 id="changes-h">Latest changes</h2>
+          <p class="muted small lede">What changed lately, by project and who wrote it, newest first.</p>
+          <div class="box box-pad">
+            <Changes repo={name} rows={changes} />
+            {moreChanges.length > 0 && (
+              <details class="more">
+                <summary class="small">{moreChanges.length} more</summary>
+                <div class="more-body"><Changes repo={name} rows={moreChanges} /></div>
+              </details>
+            )}
+          </div>
+        </section>
+      )}
+
       <section class="stack" aria-labelledby="notes-h">
         <h2 id="notes-h">Recent notes</h2>
         <p class="muted small lede">Notes and decisions changed lately, newest first.</p>
@@ -128,33 +149,8 @@ const moreBranches = record.branches_total - record.branches.length;
       </section>
     </div>
 
-    <aside class="stack-lg" aria-label="For you, and who's working">
-      <section class="panel panel-pad stack" aria-labelledby="foryou-h">
-        <h2 id="foryou-h">For you</h2>
-        {record.for_you.length === 0 ? <p class="muted small">Nothing is asking for you right now.</p> : (
-          <>
-            <ul class="rec-list">
-              {forYouHead.map((f) => (
-                <li>
-                  <a class="clamp" href={`${blobPath(name, shortRef(f.branch), f.path)}#L${f.line}`}>{plain(f.text)}</a>
-                  <div class="small muted"><span class="mono">{f.path}</span>{f.project && <> · {f.project}</>} · <Time at={at(f.last)} /></div>
-                </li>
-              ))}
-            </ul>
-            {forYouRest.length > 0 && (
-              <details class="more">
-                <summary class="small">{forYouRest.length} more</summary>
-                <ul class="rec-list">{forYouRest.map((f) => (
-                <li>
-                  <a class="clamp" href={`${blobPath(name, shortRef(f.branch), f.path)}#L${f.line}`}>{plain(f.text)}</a>
-                  <div class="small muted"><span class="mono">{f.path}</span>{f.project && <> · {f.project}</>} · <Time at={at(f.last)} /></div>
-                </li>
-              ))}</ul>
-              </details>
-            )}
-          </>
-        )}
-      </section>
+    <aside class="stack-lg" aria-label="For you, and who's doing what">
+      {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-h" class="wide-only" />}
       <section class="panel panel-pad stack" aria-labelledby="doing-h">
         <h2 id="doing-h">Who's doing what</h2>
         {doing.length === 0 ? <p class="muted small">No pushes lately. When a person or agent pushes, they appear here with where they're working.</p> : (
@@ -206,5 +202,14 @@ const moreBranches = record.branches_total - record.branches.length;
   .p-status.clamp { -webkit-line-clamp: 2; line-clamp: 2; }
   .more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
   .more > .rec-list { margin-top: var(--space-3); }
+  .box-pad { padding: var(--space-4) var(--space-5); }
+  .more-body { margin-top: var(--space-4); }
+  .nothing { margin: 0; }
+  /* One column (phones, narrow windows): For you leads when it has rows (it's what needs the reader); the sidebar's copy is for wider screens. */
+  .cols :global(.phone-only) { display: none; }
+  @media (max-width: 63.24rem) {
+    .cols :global(.phone-only) { display: flex; }
+    .cols :global(.wide-only) { display: none; }
+  }
   aside .panel > h2 { margin-bottom: 0; }
 </style>
