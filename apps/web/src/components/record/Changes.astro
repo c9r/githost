@@ -24,6 +24,9 @@ for (const r of rows) {
   g.set(k, [...(g.get(k) ?? []), r]);
   groups.set(place(r.branch), g);
 }
+// A run of merges says one thing ("merged these branches"), not one row each.
+const merged = (rows: RecordActivity[]) =>
+  rows.filter((r) => r.merge).map((r) => /Merge (?:remote-tracking )?branch '(?:origin\/)?(?:project\/)?([^']+)'/.exec(r.subject)?.[1] ?? r.sha.slice(0, 7));
 ---
 <ul class="changes">
   {[...groups].map(([where, people]) => (
@@ -34,12 +37,18 @@ for (const r of rows) {
           <li class="change-person">
             <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? null : mine[0].author.kind} forWhom={mine[0].author.owner} link={false} size={16} />
             <ul class="change-rows">
-              {mine.map((r) => (
+              {mine.filter((r) => !r.merge).map((r) => (
                 <li>
                   <a href={commitPath(repo, r.sha)}>{r.subject || r.sha.slice(0, 7)}</a>
                   <span class="small muted"> · <Time at={Date.parse(r.date)} />{r.merge && " · merge"}</span>
                 </li>
               ))}
+              {merged(mine).length > 0 && (
+                <li>
+                  <span>merged {merged(mine).join(", ")}</span>
+                  <span class="small muted"> · <Time at={Date.parse(mine.find((r) => r.merge)!.date)} /></span>
+                </li>
+              )}
             </ul>
           </li>
         ))}
