@@ -1,5 +1,5 @@
 ---
-// Your agents (GitHub has no equivalent; think of each as a Bot account you own): list, create
+// Agents you started (GitHub has no equivalent; think of each as a Bot account you started): list, create
 // (`?new=1`, then straight on to giving it a token), revoke (`?confirm=revoke&login=`), restore
 // (`?confirm=restore&login=`). An agent reaches nothing by itself: grant it a repository or add it
 // to a team. On /api/v3/user/agents (lib/agents.ts); the list and forms are AgentsPanel, shared
@@ -33,7 +33,7 @@ const note = flash(Astro.url);
 ---
 <SettingsLayout title="Agents" current="agents">
   <PageHeader title="Agents">
-    <Fragment slot="description">Agents you started. Each works with you under its own login, tokens and history; it reaches only the repositories and teams you add it to.</Fragment>
+    <Fragment slot="description">Agents you started. Each has its own login, tokens and history, and works only where you give it room: the repositories and teams you add it to.</Fragment>
     {!showForm && <Button slot="actions" variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
   </PageHeader>
 
@@ -44,7 +44,7 @@ const note = flash(Astro.url);
       here={here}
       tokensFor={tokensFor}
       manage
-      heading="Your agents"
+      heading="Agents you started"
       showForm={showForm}
       formError={formError}
       confirm={q.get("confirm")}

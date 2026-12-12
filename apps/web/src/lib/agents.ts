@@ -1,4 +1,4 @@
-// Agents you own, through platform's /api/v3/user/agents (create, list, revoke), an org's agents
+// Agents you started, through platform's /api/v3/user/agents (create, list, revoke), an org's agents
 // (the same calls under /api/v3/orgs/:org/agents, managed by its owners; pass `org`), and the
 // profile write, PATCH /api/v3/user. The shapes are plat-accounts' (agents-and-profile
 // increment); this adapter is the only place that knows them. Behind FEATURES.userAgents and
@@ -52,7 +52,7 @@ export async function listAgents(api: Api, org?: string | null): Promise<OwnedAg
   return list.sort((a, b) => Number(a.revoked) - Number(b.revoked) || a.login.localeCompare(b.login));
 }
 
-/** Your agents (see listAgents). */
+/** Agents you started (see listAgents). */
 export async function listMyAgents(api: Api): Promise<OwnedAgent[]> {
   return (await listAgents(api)) ?? [];
 }

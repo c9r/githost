@@ -1,21 +1,17 @@
 ---
 /**
- * Commits: the message takes the width; who pushed it (verified, from the ref log) is the
- * identity shown, and the claimed author is written only when it differs. "Authored" is the
- * commit's own date; the push time is in the pusher's title. The pusher column sizes to its
- * longest entry (a name ellipsizes only past about 16 characters, the claimed author past about
- * 30) and the message column takes the rest.
+ * Commits, grouped by the day they were pushed, newest first: each one's subject in ink, and under
+ * it who pushed it (verified), for whom, when, and the session behind it (CommitWho); its checks
+ * and id at the right. The claimed author is written only when it differs from the pusher.
  *
  * @example <CommitTable repo={name} commits={commits} caption="Commits on main, newest first" />
  */
 import type { Commit, CommitCheckState } from "../lib/api";
-import { absolute, commitPath, subject } from "../lib/format";
-import DataTable from "./DataTable.astro";
+import { commitPath, subject } from "../lib/format";
+import CommitWho from "./CommitWho.astro";
 import Icon from "./Icon.astro";
 import { lookOf } from "./states";
 import Oid from "./Oid.astro";
-import Time from "./Time.astro";
-import Who from "./Who.astro";
 interface Props {
   repo: string;
   commits: Commit[];
@@ -27,46 +23,59 @@ const { repo, commits, caption, checks } = Astro.props;
 const word = (s: CommitCheckState) =>
   s.state === "failure" ? `checks failing: ${s.failing} of ${s.total}` : s.state === "pending" ? `checks running: ${s.pending} of ${s.total}` : s.state === "success" ? `checks passing: ${s.total}` : `${s.total} neutral checks`;
 const look = (s: CommitCheckState) => lookOf(s.state === "pending" ? "in_progress" : s.state, "run");
+// Days, as GitHub groups history: "Commits on Dec 7, 2026", by the push (else the authored) time.
+const dayOf = (c: Commit) => new Date(c.pushedBy?.at ?? c.author.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const days: { day: string; commits: Commit[] }[] = [];
+for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.push({ day: d, commits: [] }); days.at(-1)!.commits.push(c); }
 ---
-<DataTable caption={caption} class="commit-table">
-  <thead><tr><th scope="col">Commit</th><th scope="col">Message</th><th scope="col">Pushed by <span class="verified" title="Verified: from the ref log, recorded by the host as the push happened"><Icon name="shield-check" size={12} /><span class="sr-only">(verified from the ref log)</span></span></th><th scope="col">Authored</th></tr></thead>
-  <tbody>
-    {commits.map((c) => {
-      const msg = subject(c.message);
-      const differs = !c.pushedBy || c.pushedBy.agent !== c.author.name;
-      return (
-        <tr>
-          <td class="nowrap"><Oid oid={c.oid} href={commitPath(repo, c.oid)} />{checks?.[c.oid] && (
-            <a class:list={["check-mark", `label-${look(checks[c.oid]).v}`]} href={`${commitPath(repo, c.oid)}#checks`} title={word(checks[c.oid])}><Icon name={look(checks[c.oid]).icon} /><span class="sr-only">{word(checks[c.oid])}</span></a>
-          )}</td>
-          <td class="wide"><a class="truncate" href={commitPath(repo, c.oid)} title={msg}>{msg || "(no message)"}</a></td>
-          <td class="pusher" data-label="pushed by">
-            {c.pushedBy ? (
-              <span title={`pushed ${absolute(c.pushedBy.at)}`}><Who name={c.pushedBy.agent} /></span>
-            ) : (
-              <span class="muted" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>
-            )}
-            {differs && <span class="claimed small muted" title={c.author.email}>author claims {c.author.name}</span>}
-          </td>
-          <td class="nowrap muted" data-label="authored"><Time at={c.author.at} title={`authored ${absolute(c.author.at)}`} /></td>
-        </tr>
-      );
-    })}
-  </tbody>
-</DataTable>
+<section class="ct" aria-label={caption}>
+  {days.map(({ day, commits: cs }) => (
+    <div class="ct-day">
+      <h2 class="ct-h"><Icon name="git-commit" size={16} />Commits on {day}</h2>
+      <ol class="ct-list">
+        {cs.map((c) => {
+          const msg = subject(c.message);
+          const st = checks?.[c.oid];
+          return (
+            <li class="ct-row">
+              <div class="ct-main">
+                <a class="ct-subj" href={commitPath(repo, c.oid)} title={msg}>{msg || "(no message)"}</a>
+                <CommitWho commit={c} />
+              </div>
+              <div class="ct-side">
+                {st && <a class:list={["check-mark", `label-${look(st).v}`]} href={`${commitPath(repo, c.oid)}#checks`} title={word(st)}><Icon name={look(st).icon} /><span class="sr-only">{word(st)}</span></a>}
+                <Oid oid={c.oid} href={commitPath(repo, c.oid)} />
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  ))}
+</section>
 <style>
-  .check-mark { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; margin-left: var(--space-1); vertical-align: middle; background: none; border: 0; }
+  .ct { display: flex; flex-direction: column; gap: var(--space-5); }
+  .ct-h { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .ct-h :global(svg) { color: var(--fg-subtle); }
+  .ct-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ct-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) var(--card-pad); }
+  .ct-row + .ct-row { border-top: 1px solid var(--border-muted); }
+  .ct-row:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
+  .ct-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ct-subj { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 24px; line-height: 24px; }
+  .ct-subj:hover { color: var(--fg-accent); text-decoration: underline; }
+  /* On a phone the subject wraps to two lines rather than losing its end, and the id sits top right. */
+  @media (max-width: 33.99rem) {
+    .ct-row { align-items: flex-start; gap: var(--space-3); }
+    .ct-subj { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.4; min-height: 0; padding-block: 2px; overflow-wrap: anywhere; }
+  }
+  .ct-side { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+  /* The id is a tool, not a headline: quiet mono, ink on hover. */
+  .ct-side :global(a.oid) { color: var(--fg-muted); text-decoration: none; font-size: var(--text-meta); padding: 2px var(--space-2); border-radius: var(--radius-sm, 4px); }
+  .ct-side :global(a.oid:hover) { color: var(--fg-default); background: var(--bg-hover); }
+  .check-mark { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; background: none; border: 0; }
   .check-mark.label-success { color: var(--fg-success); }
   .check-mark.label-danger { color: var(--fg-danger); }
   .check-mark.label-attention { color: var(--fg-attention); }
   .check-mark.label-default { color: var(--fg-muted); }
-  .claimed { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Wider than the card breakpoint (40rem): the pusher column takes its content's width (width 1%
-     with nowrap content), capped, so "author claims …" isn't cut to a few letters by the message. */
-  @media (min-width: 40.01rem) {
-    .pusher { width: 1%; white-space: nowrap; }
-    .pusher :global(.who > a) { max-width: 16ch; }
-    .claimed { max-width: 30ch; }
-  }
-  .commit-table :global(td.wide .truncate) { max-width: 100%; }
 </style>

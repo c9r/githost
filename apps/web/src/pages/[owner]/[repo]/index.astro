@@ -1,4 +1,5 @@
 ---
+import LatestCommit from "../../../components/LatestCommit.astro";
 /**
  * A repository's front page (Code → Files): the tree at a ref (the default branch unless
  * `?ref=`), the latest commit on top, the README rendered below; About, recent ref updates and
@@ -109,24 +110,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           </div>
           <section class="box" aria-labelledby="files-h">
             <h2 id="files-h" class="sr-only">Files at {refName(ref)}</h2>
-            {latest && (
-              <div class="box-header latest">
-                <span class="who">
-                  {latest.pushedBy ? (
-                    <span title={`pushed ${absolute(latest.pushedBy.at)}`}><Who name={latest.pushedBy.agent} /> <span class="muted small">pushed</span></span>
-                  ) : (
-                    <span class="muted small">pushed within a push</span>
-                  )}
-                  {authorDiffers && <span class="muted small" title={latest.author.email}> · authored by {latest.author.name}</span>}
-                </span>
-                <a class="truncate subject" href={commitPath(name, latest.oid)} title={subject(latest.message)}>{subject(latest.message) || "(no message)"}</a>
-                <span class="row small muted end">
-                  <Oid oid={latest.oid} href={commitPath(name, latest.oid)} />
-                  <Time at={latest.author.at} title={`authored ${absolute(latest.author.at)}`} />
-                  <a href={commitsPath(name, { ref })}><Icon name="history" /> History</a>
-                </span>
-              </div>
-            )}
+            {latest && <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref })} />}
             <ul class="box-rows files" aria-label={`Files at ${refName(ref)}`}>
               {entries.length === 0 && <li class="box-row muted">No files.</li>}
               {entries.map((e) => (
@@ -177,10 +161,10 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
       <section class="panel panel-pad stack" aria-labelledby="access-h">
         <h2 id="access-h">Who has access</h2>
         {sortedGrants.length === 0 ? <p class="muted">Only administrators.</p> : (
-          <ul class="grants">
+          <ul class="grants access">
             {sortedGrants.map((g) => (
               <li>
-                <Who name={g.name} kind={g.kind} /> <Badge value={g.role} plain />
+                <span class="grant"><Who name={g.name} kind={g.kind} /><Badge value={g.role} plain /></span>
                 {g.refs && <div class="small muted">limited to {g.refs.map((p) => <span class="ref">{p}</span>)}</div>}
               </li>
             ))}
@@ -198,18 +182,34 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
     </aside>
   </div>
 </Layout>
-<script>
-  // About's clone URL is narrower than most URLs: show its end (the repository's path), not the
-  // origin every URL here shares. The whole URL is still selected and copied.
-  for (const el of document.querySelectorAll<HTMLInputElement>(".about-clone input")) el.scrollLeft = el.scrollWidth;
-</script>
 <style>
   .grants,
   .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
   .facts .ref + .ref { margin-left: 0.3rem; }
   /* An icon and its words as one link: the underline starts at the words, not a space. */
   .icon-text { display: inline-flex; align-items: center; gap: 0.25rem; }
-  .about-clone :global(.clone-label) { color: var(--fg-muted); }
+  :global(.about-clone .clone-label) { color: var(--fg-muted); }
+  /* The clone URL reads from its start, as written, across the sheet's whole width (the copy button
+     sits up by its label); a longer URL scrolls, and focus selects it whole (CloneUrl). */
+  :global(.clone-url.about-clone) { position: relative; }
+  :global(.about-clone .clone-label) { display: block; line-height: var(--control-sm); margin-bottom: var(--space-1); }
+  :global(.about-clone .input-group) { display: block; }
+  :global(.about-clone .input-group input) { width: 100%; min-width: 0; border-radius: var(--radius-md); padding-inline: var(--space-2); }
+  :global(.about-clone .input-group button) { position: absolute; top: 0; right: 0; border-radius: var(--radius-md); }
+  /* Who has access: a long name gives way (ellipsis, the full name in its title), never the role. */
+  .grant { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .grant > :global(.who) { flex: 0 1 auto; min-width: 0; }
+  .grant > :global(.who > a) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grant > :global(:last-child) { flex: none; }
+  /* Every sheet's head has the same air under it (the lists' own margin: 0 had cancelled the stack's). */
+  aside .panel > :is(h2, .section-head) { margin-bottom: 0; }
+  aside .panel > :is(h2, .section-head) + :is(ul, p, .clone-url) { margin-top: var(--space-4); }
+  /* About: the clone field sits as far from "Default" as the facts sit from each other. */
+  :global(.about-clone) + .facts { margin-top: var(--space-3); }
+  /* The files bar's counts and downloads are meta links: ink, regular, a hairline underline; clay
+     stays for prose and hover. */
+  .filesbar a { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .filesbar a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   .filesbar { flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; }
   .refpick { gap: var(--space-2); align-items: center; }
   .refpick select { max-width: 14rem; }
