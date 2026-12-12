@@ -77,7 +77,7 @@ const PAGES = (s) => [
   { id: "pull", path: `/acceptance/atlas/pull/${s.pulls.diacritics}` },
   { id: "pull-files", path: `/acceptance/atlas/pull/${s.pulls.diacritics}/files` },
   { id: "code", path: "/acceptance/atlas" },
-  // Who works here, and for whom: every source, grouped (the code page's "Added directly" → Everyone with access).
+  // Who works here, and for whom: every source, grouped (the code page's "Access" → Everyone with access).
   { id: "people", path: "/acceptance/atlas/people" },
   // A list with a labeled row (target sizes: a label in a title line).
   { id: "pulls", path: "/acceptance/atlas/pulls" },
