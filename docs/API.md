@@ -250,7 +250,8 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   Each Agent in a list also has `repos_count` (repositories it holds a direct grant on),
   `pushed_at` (ISO 8601, its last push or proposed change anywhere: a ref update, or a pull request it opened or pushed a revision to; or `null`) and
   `last_active_at` (its latest event of any kind in the activity feed: a push, a comment, a review…;
-  `null` when it has none in the feed's 90 days). All three come from the index in one call per
+  `null` when it has none in the feed's 90 days). It counts what the agent did (events it caused),
+  not what it read: reads aren't recorded. All three come from the index in one call per
   page, so they lag a write briefly.
 - `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`. `422` for an invalid,
   reserved or taken login, or past 10,000.
