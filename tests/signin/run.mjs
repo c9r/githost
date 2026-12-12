@@ -423,7 +423,11 @@ try {
     await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
     expect(f.to.startsWith("/signin/username"), `not a new person: ${f.to}`);
     let r;
-    for (let i = 0; i < 70; i++) {
+    // The limiter's windows are aligned to the wall clock (60 a minute: miniflare, like Cloudflare,
+    // counts per fixed minute), so a burst that straddles a minute starts counting again: 70
+    // attempts never reached 61 in one window then (a gate run in a CI job, 2026-12-11). Two
+    // windows' worth always does.
+    for (let i = 0; i < 130; i++) {
       r = await req("POST", "/signin/join", { jar: f.jar, form: { login: "-nope" } });
       if (r.status === 429) break;
       expect(r.status === 303, `attempt ${i}: ${r.status}`);
