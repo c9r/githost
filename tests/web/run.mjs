@@ -63,34 +63,41 @@ async function api(method, path, { auth = `Bearer ${TOKEN}`, body } = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-/** A browser-ish client for the UI: keeps the session cookie, posts forms with an Origin. */
+/** A browser-ish client for the UI: keeps the session and bookmark cookies, posts forms with an Origin. */
 function browser() {
   let cookie = "";
+  let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   const store = (res) => {
     const c = res.headers.get("set-cookie");
     const m = c && /githost_session=([^;]*)/.exec(c);
     if (m) cookie = m[1] ? `githost_session=${m[1]}` : "";
+    const bm = c && /githost_bookmark=([^;]*)/.exec(c);
+    if (bm) bookmark = bm[1] ? `githost_bookmark=${bm[1]}` : "";
   };
+  const jar = () => [cookie, bookmark].filter(Boolean).join("; ");
   return {
     get cookie() {
       return cookie;
     },
+    get bookmark() {
+      return bookmark;
+    },
     async get(path) {
-      const res = await fetch(BASE + path, { headers: cookie ? { cookie } : {}, redirect: "manual" });
+      const res = await fetch(BASE + path, { headers: jar() ? { cookie: jar() } : {}, redirect: "manual" });
       budget.record("GET", path, res);
       store(res);
-      return { status: res.status, location: res.headers.get("location"), html: await res.text() };
+      return { status: res.status, location: res.headers.get("location"), setCookie: res.headers.get("set-cookie"), html: await res.text() };
     },
     async post(path, fields) {
       const res = await fetch(BASE + path, {
         method: "POST",
         body: new URLSearchParams(fields),
-        headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) },
+        headers: { origin: BASE, "content-type": "application/x-www-form-urlencoded", ...(jar() ? { cookie: jar() } : {}) },
         redirect: "manual",
       });
       budget.record("POST", path, res);
       store(res);
-      return { status: res.status, location: res.headers.get("location"), html: await res.text() };
+      return { status: res.status, location: res.headers.get("location"), setCookie: res.headers.get("set-cookie"), html: await res.text() };
     },
   };
 }
@@ -1251,6 +1258,9 @@ try {
     expect(v.length === 0, v.join("\n    "));
     const r = await b.post("/agents/critic", { action: "revoke" });
     expect(outcome(r).get("done")?.includes("revoked"), `revoke failed: ${r.location}`);
+    // The revoke wrote the registry: its answer hands the browser the write's bookmark, briefly,
+    // and the redirect's render (sent it back by the browser) reads from at least that write.
+    expect(/githost_bookmark=[^;]*accounts%3D[^;]+; HttpOnly; SameSite=Lax; Path=\/; Max-Age=60/.test(r.setCookie ?? ""), `no bookmark cookie on the write: ${r.setCookie}`);
     expect((await lsRemote(critic.token)).code !== 0, "revoked token still works for git");
     const list = await b.get("/agents");
     expect(/critic[\s\S]{0,400}revoked/.test(list.html), "agents page doesn't show revoked");
