@@ -226,7 +226,7 @@ async function orgRepos(c: V3Ctx, org: AccountInfo, known?: Awaited<ReturnType<t
 async function getUserByLogin(c: V3Ctx): Promise<Response> {
   const a = await profile(c.env, c.params.username);
   if (a.type === "Organization") return ghJson(orgShape(c.origin, a, { member: false, role: null }));
-  return ghJson({ ...fullUser(c.origin, userOf(a)), ...(a.type === "Bot" ? await agentTree(c, a as AccountInfo & { narrowed?: Narrowed[] }) : {}) });
+  return ghJson({ ...fullUser(c.origin, userOf(a)), ...(a.type === "Bot" ? await agentTree(c, a as AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown }) : {}) });
 }
 
 /**
@@ -234,10 +234,12 @@ async function getUserByLogin(c: V3Ctx): Promise<Response> {
  * grant and where its chain narrowed what it held only for itself, its chain, its owner and site
  * administrators (they name repositories). One D1 query when its grant lists repositories.
  */
-async function agentTree(c: V3Ctx, a: AccountInfo & { narrowed?: Narrowed[] }) {
+async function agentTree(c: V3Ctx, a: AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown }) {
   const s = c.subject;
   const chain = (a.chain ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
-  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain };
+  // V2-3: a retired agent says so, and while what it held moves up, how far that has got.
+  const retired = a.retiredAt ? { retired_at: iso(a.retiredAt), cascade: a.cascade ?? null } : {};
+  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain, ...retired };
   const near = s.type !== "Anonymous" && (s.siteAdmin || s.id === a.id || s.id === a.ownerId || chain.some((l) => l.id === s.id));
   if (!near) return out;
   const names = a.grant && a.grant.repositories !== "all" ? await repoNames(c.env, a.grant.repositories) : new Map<number, string>();

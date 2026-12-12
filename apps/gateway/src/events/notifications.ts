@@ -35,6 +35,8 @@ function threadOut(c: V3Ctx, t: Thread) {
     subscription_url: `${url}/subscription`,
     /** githost's addition: who caused the latest update. */
     actor: t.actor,
+    /** githost's addition (V2-3): the retired agent a mention named; it reached you as its nearest active ancestor. */
+    ...(t.retired_mention ? { retired_mention: { login: t.retired_mention } } : {}),
   };
 }
 
