@@ -17,7 +17,8 @@
   /* ---- Surfaces. Warm paper, not white: the page is a soft paper tone, and what you read and
      act on (cards, the conversation, forms) sits on a lighter sheet above it. In dark, a warm
      charcoal page with sheets a step lighter. */
-  --bg-page: light-dark(#f5f3ef, #161412);
+  /* The stones (brand acc410c): brand.ground, paper by day, ink by night. */
+  --bg-page: light-dark(#f4f1ea, #151311);
   --bg-canvas: light-dark(#fefdfb, #201d1a);
   --bg-subtle: light-dark(#f8f6f2, #221e1b);
   --bg-inset: light-dark(#f0ede8, #110f0d);
@@ -33,8 +34,9 @@
   --bg-neutral: light-dark(#ebe7e0, #36302a);
 
   /* ---- Text: warm ink, never pure black or white. */
-  --fg-default: light-dark(#2a2622, #eee7dd);
-  --fg-muted: light-dark(#66605a, #a99e91);
+  /* The stones: text in the wordmark's ink (mark.a) and its secondary (text.secondary). */
+  --fg-default: light-dark(#1d1a17, #ece8e1);
+  --fg-muted: light-dark(#4a443d, #c9c2b8);
   --fg-subtle: light-dark(#716a63, #998d80);
   --fg-on-emphasis: #ffffff;
 
