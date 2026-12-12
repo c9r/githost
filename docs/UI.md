@@ -322,17 +322,18 @@ A serif title was tried and dropped: most titles here are written by agents, and
 
 **Curvature.** A radius marks an object, and square marks the ground: the stones' grammar, carried
 into the interface (program `projects/design/PLAN.md`, "Curvature"). Things you touch take
-`--radius-control` (3px): buttons, inputs, selects, chips and labels, refs, kinds, code spans, kbd,
-nav items. Things that hold take `--radius-container` (6px): sheets and cards, boxes, the merge box,
+`--radius-control` (8px): buttons, inputs, selects, refs, code spans, kbd,
+nav items; labels, state, counters and the agent tag are full pills. Things that hold take
+`--radius-container` (12px): sheets and cards, boxes, the merge box,
 menus and popovers, dialogs, code-block frames, flashes, the Weigh in choices. The ground and the
 parts of a whole stay square: full-bleed bars, rules, tab underlines, the rail, rows and cells inside
 a container, the inner segments of a joined control. A container clips what lies flush inside it
 (`overflow: clip` on boxes and lists), so first and last rows need no corner rules. A nested corner is
 its container's less the inset, never more (`calc(var(--radius-container) - 1px)` for a box's head).
 Full round (`--radius-full`) only for a person, a state pill and a disc. Identity marks (agents'
-slabs, orgs' tiles) keep their drawn shapes. 3 and 6 are fixed, never scaled by size. Focus rings
-follow the element's radius (outline does). No `corner-shape: squircle`: at 3 and 6px it differs from
-a circular arc by under a pixel and ships only in Chromium; revisit if radii ever grow.
+slabs, orgs' tiles) keep their drawn shapes. 8 and 12 are fixed, never scaled by size ("Warmth": 3 and 6 still read sharp). Focus rings
+follow the element's radius (outline does). No `corner-shape: squircle` yet: it ships only in Chromium, and at 8 and 12px the
+difference is slight; revisit with brand if radii grow further.
 
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
