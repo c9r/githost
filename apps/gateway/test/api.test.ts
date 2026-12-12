@@ -98,10 +98,16 @@ describe("API", () => {
     // refs/reviews/<n> is internal: the API lists no refs for a repository with only a pull request.
     expect(refs).toEqual([]);
 
-    const v = `/api/repos/r1/reviews/${review.id}/verdicts`;
-    expect((await call("POST", v, { verdict: "approve" }, alice.auth)).status).toBe(403);
-    expect((await call("POST", v, { verdict: "approve" }, rita.auth)).status).toBe(403);
-    expect((await call("POST", `/api/repos/r1/reviews/${review.id}/comments`, { body: "redo it" }, rita.auth)).status).toBe(201);
+    // The old review routes (removed in v0.3.0) answer 404; the pull request routes serve them.
+    expect((await call("GET", "/api/repos/r1/reviews", undefined, rita.auth)).status).toBe(404);
+    expect((await call("POST", `/api/repos/r1/reviews/${review.id}/verdicts`, { verdict: "approve" }, hana.auth)).status).toBe(404);
+    expect((await call("GET", "/api/reviews", undefined, rita.auth)).status).toBe(404);
+
+    const v = `/api/repos/r1/pulls/${review.id}/reviews`;
+    // The author never approves (the store's rule: 422); a reader may not review (403).
+    expect((await call("POST", v, { event: "APPROVE" }, alice.auth)).status).toBe(422);
+    expect((await call("POST", v, { event: "APPROVE" }, rita.auth)).status).toBe(403);
+    expect((await call("POST", `/api/repos/r1/issues/${review.id}/comments`, { body: "redo it" }, rita.auth)).status).toBe(201);
 
     // A human signs in; the cookie works for GET and same-origin JSON POST, not cross-site.
     const s = await call("POST", "/api/session", { name: "hana", token: hana.token }, {});
@@ -109,11 +115,17 @@ describe("API", () => {
     expect(s.headers.get("set-cookie")).toMatch(/githost_session=.*HttpOnly/);
     const cookie = { cookie: `githost_session=${s.json.session}` };
     expect((await call("GET", "/api/me", undefined, cookie)).json.kind).toBe("human");
-    expect((await call("POST", v, { verdict: "reject" }, { ...cookie, origin: "http://evil" })).status).toBe(403);
-    const rej = await call("POST", v, { verdict: "reject", body: "no" }, cookie);
-    expect(rej.status).toBe(201);
-    expect(rej.json.review.state).toBe("rejected");
-    expect((await call("POST", `/api/repos/r1/reviews/${review.id}/merge`, {}, cookie)).status).toBe(409);
+    expect((await call("POST", v, { event: "REQUEST_CHANGES", body: "no" }, { ...cookie, origin: "http://evil" })).status).toBe(403);
+    const rej = await call("POST", v, { event: "REQUEST_CHANGES", body: "no" }, cookie);
+    expect(rej.status).toBe(200);
+    expect(rej.json.state).toBe("CHANGES_REQUESTED");
+    const pr = (await call("GET", "/api/repos/r1/pulls?state=all", undefined, rita.auth)).json.find((p: { number: number }) => p.number === review.id);
+    expect(pr.review_state).toBe("rejected");
+    // main is protected (the migrated rule: an approval of the head, by the merger): unapproved,
+    // the merge is blocked before any engine call.
+    const m = await call("PUT", `/api/repos/r1/pulls/${review.id}/merge`, {}, cookie);
+    expect(m.status).toBe(405);
+    expect(m.json.merge_blockers.length).toBeGreaterThan(0);
 
     // Events: everything, in order; last=N; cursor; outsiders see none. One event per act, from
     // the pull_request family; a pull request's internal refs/reviews/<n> moves emit no

@@ -202,7 +202,7 @@ export async function run(t) {
   await check("budget: one push to 20 refs/for refs opens 20 reviews within the ceiling; 21 are refused whole; ref-only pushes stay flat", async () => {
     // The audit found 8 + 3 per refs/for ref (11, 14, 17; the 4th review refused past 16);
     // collab-engine's #40 caps a push at 20 and opens them in one call.
-    const open = async () => (await ok("GET", `${A}/reviews?state=open`)).filter((r) => /multi/.test(r.topic ?? "")).length;
+    const open = async () => (await ok("GET", `${A}/pulls?state=open&per_page=100`)).filter((r) => /multi/.test(r.topic ?? "")).length;
     put("multi.txt", "m\n");
     await commit("multi-review");
     const refs = (p, n) => Array.from({ length: n }, (_, i) => `HEAD:refs/for/main%topic=${p}-${i}`);

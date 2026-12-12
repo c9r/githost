@@ -136,9 +136,11 @@ describe("fine-grained tokens on lists and feeds", () => {
     expect([...repos(mine)]).toEqual([`${ORG}/one`]);
     expect((await call("GET", `/api/events?repo=${ORG}/two&last=50`, ro)).json.events).toEqual([]);
     expect([...repos(await call("GET", "/api/agents/fgo/activity?last=200", ro))]).toEqual([`${ORG}/one`]);
-    const reviews = await call("GET", "/api/reviews?state=all&limit=100", ro);
-    expect(reviews.status).toBe(200);
-    expect(reviews.json.reviews.every((x: { repo: string }) => x.repo.toLowerCase() === `${ORG}/one`)).toBe(true);
+    const pulls = await call("GET", "/api/pulls?state=all&limit=100", ro);
+    expect(pulls.status).toBe(200);
+    expect(pulls.json.pulls.every((x: { repo: string }) => x.repo.toLowerCase() === `${ORG}/one`)).toBe(true);
+    // The old cross-repository list was removed in v0.3.0.
+    expect((await call("GET", "/api/reviews?state=all&limit=100", ro)).status).toBe(404);
   });
 });
 
@@ -150,7 +152,10 @@ describe("legacy code-bearing repository reads", () => {
     );
     const issuesOnly = await mint({ metadata: "read", issues: "read" }, [`${ORG}/one`]);
     const R = `/api/repos/${encodeURIComponent(`${ORG}/one`)}`;
-    for (const path of [`${R}/reviews/${review.id}`, `${R}/refs`, `${R}/log`]) {
+    // The old review read (removed in v0.3.0) answers 404 to any credential.
+    expect((await call("GET", `${R}/reviews/${review.id}`, issuesOnly)).status).toBe(404);
+    expect((await call("GET", `${R}/reviews/${review.id}`, owner)).status).toBe(404);
+    for (const path of [`${R}/refs`, `${R}/log`]) {
       const r = await call("GET", path, issuesOnly);
       expect(r.status, `${path}: ${JSON.stringify(r.json)}`).toBe(403);
       expect(r.json.error).toMatch(/contents:read/);
