@@ -330,8 +330,8 @@ export async function collab(t) {
     const log = await ok("GET", `/acceptance/repos/${R}/log`);
     expect(log.some((e) => e.agent === walt.name && e.ref === "refs/heads/main" && e.new === m.json.sha), "log attributes the merge");
     const f = await ok("GET", `/api/repos/${R}/events?types=pull_request,review.merged&limit=1000`, { auth: bearer(rita) });
-    expect(f.events.some((e) => e.type === "pull_request" && e.action === "closed" && e.merged && e.agent === walt.name), "pull_request.closed merged");
-    expect(f.events.some((e) => e.type === "review.merged" && e.review === n), "review.merged too");
+    expect(f.events.some((e) => e.type === "pull_request" && e.action === "closed" && e.merged && e.agent === walt.name && e.number === n), "pull_request.closed merged");
+    expect(!f.events.some((e) => e.type === "review.merged"), "no review.merged alias (docs/API.md, Events)");
     eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: {} })).status, 405, "merge twice");
     // Close and reopen a PR through the issues API.
     await git(work, "fetch", "-q", remote(R, alice), "main");
