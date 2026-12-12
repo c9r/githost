@@ -80,8 +80,8 @@ export async function overlap(t) {
       expect(/src\/geo\.ts/.test(th.subject.title), `title: ${th.subject.title}`);
     }
     // In the feed too, where people see it.
-    const ev = await poll(() => ok("GET", `/api/repos/${R}/events`, as(pia)), (l) => (Array.isArray(l) ? l : l.events ?? []).some((e) => e.type === "collab.overlap"), "collab.overlap in the feed");
-    const e = (Array.isArray(ev) ? ev : ev.events).find((x) => x.type === "collab.overlap");
+    const f = await poll(() => ok("GET", `/api/repos/${R}/events?types=collab.overlap&limit=100`, as(pia)), (r) => r.events.some((e) => e.type === "collab.overlap"), "collab.overlap in the feed");
+    const e = f.events.find((x) => x.type === "collab.overlap");
     expect(JSON.stringify(e).includes("src/geo.ts"), `feed row: ${JSON.stringify(e).slice(0, 300)}`);
   });
 
