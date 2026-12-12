@@ -5,11 +5,13 @@
 //   pnpm selfhost [--host git.example.com] [--account <id>] [--prefix githost]
 //                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
 //                 [--acceptance | --no-acceptance] [--new-claim] [--rotate NAME]... [--dry-run]
+//                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. In order:
 //   1. the instance's settings (githost.config.jsonc: asked for once, then read)
-//   2. the Cloudflare account (wrangler whoami)
+//   2. the Cloudflare account (wrangler whoami), and the version the instance runs: refuses to go
+//      past a required stop it hasn't run (scripts/selfhost/stops.mjs)
 //   3. build what deploys: wire.wasm and the web UI
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/wrangler.production.jsonc, so a binding added there is created next run)
@@ -18,7 +20,8 @@
 //   6. render the instance's wrangler configs; generate the secrets that don't exist yet
 //   7. deploy the gateway and the web UI (Durable Objects and containers deploy with the gateway)
 //   8. migrate: ask the deployed gateway to bring every store's schema up to date
-//   9. print the URL, the first-admin claim link, and what to register with sign-in providers
+//   9. record the version it deployed (in the instance's bucket), print the URL, the first-admin
+//      claim link, and what to register with sign-in providers
 //
 // --dry-run runs all of it against a recording stand-in for wrangler's account commands and a local
 // stand-in registry, and runs `wrangler deploy --dry-run` on the generated configs: everything short
@@ -34,6 +37,7 @@ import { startRegistry } from "./selfhost/dry-registry.mjs";
 import { copyImage, dirtyInputs, imageTag, registry, root } from "./selfhost/images.mjs";
 import { parseJsonc } from "./selfhost/jsonc.mjs";
 import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf } from "./selfhost/render.mjs";
+import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, gitIn } from "./selfhost/stops.mjs";
 import { isNotFound, realWrangler, recordingWrangler } from "./selfhost/wrangler.mjs";
 
 const CF_REGISTRY = "registry.cloudflare.com";
@@ -78,6 +82,7 @@ const { values: flags } = parseArgs({
     template: { type: "string", default: join(root, "apps/gateway/wrangler.production.jsonc") },
     state: { type: "string", default: join(root, ".wrangler/selfhost-dry-run.json") },
     "no-build": { type: "boolean", default: false },
+    deployed: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
   // --no-acceptance turns the acceptance interface back off.
@@ -93,7 +98,8 @@ const fail = (msg) => {
 };
 
 if (flags.help) {
-  say(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 30).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  const lines = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1);
+  say(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(0);
 }
 
@@ -160,18 +166,6 @@ process.on("exit", () => {
 });
 
 try {
-  // ---- 3. Build ----
-
-  if (!flags["no-build"]) {
-    step("Building wire.wasm and the web UI");
-    const { buildWasm, buildWeb, lock, all } = await import("./build.mjs");
-    const unlock = await lock();
-    try {
-      await all([buildWasm(), buildWeb()]);
-    } finally {
-      unlock();
-    }
-  }
   const template = parseJsonc(readFileSync(flags.template, "utf8"), relative(root, flags.template));
   const res = resourcesOf(template);
   const created = [];
@@ -187,6 +181,53 @@ try {
     if (isNotFound(r)) return false;
     fail(`wrangler ${args.join(" ")} failed:\n${r.stderr || r.stdout}`);
   };
+
+  // ---- 2b. Version: what runs now, and whether this checkout may go over it ----
+
+  step("Version");
+  const git = gitIn(root);
+  const target = currentVersion(git);
+  if (!target.commit) fail("this isn't a git checkout of githost: the version it deploys comes from git.");
+  const bucket = rn(res.r2[0]);
+  const gatewayName = rn(template.name);
+  const recordPath = `${bucket}/${RECORD_KEY}`;
+  let deployed = null;
+  if (flags.deployed) {
+    const c = git("rev-parse", "--verify", "--quiet", `${flags.deployed}^{commit}`);
+    if (!c) fail(`--deployed ${flags.deployed}: not a tag or commit in this checkout (\`git fetch --tags\`).`);
+    deployed = { version: flags.deployed, commit: c };
+  } else {
+    const r = await wr.run(["r2", "object", "get", recordPath, "--remote", "--pipe"]);
+    if (r.code === 0) {
+      try {
+        deployed = JSON.parse(r.stdout);
+      } catch {
+        fail(`${recordPath} isn't the record \`pnpm selfhost\` writes:\n${r.stdout.slice(0, 200)}`);
+      }
+    } else if (!isNotFound(r)) fail(`wrangler r2 object get ${recordPath} failed:\n${r.stderr || r.stdout}`);
+  }
+  const instanceExists = !!deployed || (await exists(["secret", "list", "--name", gatewayName, "--format", "json"]));
+  // Tests name their own stops (a dry run only), since this repository's tags are what they are.
+  const stops = dryRun && process.env.GITHOST_SELFHOST_STOPS ? process.env.GITHOST_SELFHOST_STOPS.split(",") : REQUIRED_STOPS;
+  const verdict = checkStops({ deployed, target, exists: instanceExists, stops, git });
+  for (const n of verdict.notes ?? []) say(`  ${n}`);
+  if (!verdict.ok) fail(verdict.message);
+  const short = (v) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
+  say(`  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`);
+  if (git("status", "--porcelain", "--untracked-files=no")) say("  ⚠ uncommitted changes: they deploy too, but the record names only the commit");
+
+  // ---- 3. Build ----
+
+  if (!flags["no-build"]) {
+    step("Building wire.wasm and the web UI");
+    const { buildWasm, buildWeb, lock, all } = await import("./build.mjs");
+    const unlock = await lock();
+    try {
+      await all([buildWasm(), buildWeb()]);
+    } finally {
+      unlock();
+    }
+  }
 
   // ---- 4. Resources ----
 
@@ -402,6 +443,17 @@ try {
   }
 
   // ---- 9. Done ----
+
+  // What this instance now runs, for the next run's check. Written only after a deploy and its
+  // migrations succeed, so a failed run leaves the old record (and the next run retries).
+  const recordDir = mkdtempSync(join(tmpdir(), "githost-selfhost-version-"));
+  try {
+    const f = join(recordDir, "deployed.json");
+    writeFileSync(f, JSON.stringify({ ...target, at: new Date().toISOString() }) + "\n");
+    await must(["r2", "object", "put", recordPath, "--remote", "--file", f, "--content-type", "application/json"]);
+  } finally {
+    rmSync(recordDir, { recursive: true, force: true });
+  }
 
   step(dryRun ? "Dry run complete" : "Done");
   if (created.length) say(`  created: ${created.join(", ")}`);
