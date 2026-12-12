@@ -273,6 +273,11 @@ const many = !within || /(^|\s)repo:/.test(q);
   .sr-for { color: var(--fg-muted); }
   /* Four tabs don't fit a phone: they wrap to a second line rather than scroll out of sight (lead, 2026-12-12). */
   .sr-head :global(.subnav ul) { gap: var(--space-1); border: 0; background: transparent; flex-wrap: wrap; overflow: visible; }
+  @media (max-width: 33.99rem) {
+    /* The library's phone rule gives four tabs equal columns, which cuts "Pull requests": here they wrap at their own width instead. */
+    .sr-head :global(.subnav) { overflow: visible; mask-image: none; }
+    .sr-head :global(.subnav ul) { display: flex; }
+  }
   .sr-head :global(.subnav li + li) { border-left: 0; }
   .sr-head :global(.subnav a) { border: 0; background: transparent; color: var(--fg-muted); font-weight: var(--fw-medium); padding: var(--space-2); min-height: 2rem; box-shadow: inset 0 -2px 0 transparent; }
   .sr-head :global(.subnav a:hover) { color: var(--fg-default); background: transparent; }
