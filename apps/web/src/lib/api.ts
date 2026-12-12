@@ -11,6 +11,12 @@ export type Role = "reader" | "writer" | "admin";
 
 export interface Me { name: string; kind: Kind; admin: boolean }
 export interface Session { session: string; expiresAt: number; me: Me }
+/** Sign-in (gateway src/signin/api.ts). */
+export interface SignInInfo { name?: string; join?: JoinMode; providers: { id: string; name: string }[]; claim: boolean }
+export interface LinkedIdentity { provider: string; providerName: string; enabled: boolean; subject: string; email: string | null; createdAt: number; lastUsedAt: number | null }
+export type JoinMode = "open" | "domains" | "invite";
+export interface SignInInvite { email: string; invitedBy: string; createdAt: number; usedBy: string | null; usedAt: number | null }
+export interface SignInSettings { name: string; join: JoinMode; domains: string[]; verifiedEmail: boolean; claimed: { login: string; at: number } | null; invites: SignInInvite[]; providers: { id: string; name: string }[] }
 
 export interface RepoSummary {
   name: string;
@@ -612,6 +618,14 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     ...collabApi({ call, list, repo, seg, error: (status, message, body) => new ApiError(status, message, body) }),
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
+    signInInfo: () => call<SignInInfo>("GET", "/signin"),
+    identities: () => call<LinkedIdentity[]>("GET", "/me/identities"),
+    unlinkIdentity: (provider: string, subject: string) => call<void>("DELETE", `/me/identities/${seg(provider)}/${seg(subject)}`),
+    signInSettings: () => call<SignInSettings>("GET", "/admin/signin"),
+    setInstanceName: (name: string) => call<unknown>("PUT", "/admin/instance", undefined, { name }),
+    setJoinPolicy: (join: JoinMode, domains: string[], verifiedEmail: boolean) => call<unknown>("PUT", "/admin/signin", undefined, { join, domains, verifiedEmail }),
+    invite: (email: string) => call<unknown>("POST", "/admin/signin/invites", undefined, { email }),
+    uninvite: (email: string) => call<void>("DELETE", `/admin/signin/invites/${seg(email)}`),
     /**
      * Who's signed in. The middleware calls it first on every page, marked as the page view: the
      * gateway charges the person's page-view limit with it (docs/API.md "Rate limits"; 429 past it).
