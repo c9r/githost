@@ -13,6 +13,8 @@ import account0003 from "../../migrations/account/0003-repo-invitations.sql";
 import account0004 from "../../migrations/account/0004-org-invitations.sql";
 import account0005 from "../../migrations/account/0005-owner-type.sql";
 import account0006 from "../../migrations/account/0006-agent-tree.sql";
+import account0007 from "../../migrations/account/0007-retired.sql";
+import { cascadeOf, handPage, moveChildren, type RetireState, retireNotice } from "./retire";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
 import { alarmBy, pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
@@ -67,6 +69,8 @@ export interface AccountInfo {
    * Sticky: verify() refuses every credential and no token can be minted until restore().
    */
   revokedAt: number | null;
+  /** V2-3: when the agent was retired (it's revoked too, for good), or null. */
+  retiredAt: number | null;
 }
 
 /**
@@ -336,6 +340,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 4, name: "org-invitations", sql: account0004 },
   { aspect: "account", version: 5, name: "owner-type", sql: account0005 },
   { aspect: "account", version: 6, name: "agent-tree", sql: account0006 },
+  { aspect: "account", version: 7, name: "retired", sql: account0007 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -401,6 +406,7 @@ export class Account extends DurableObject<Env> {
       baseRole: (r.base_role as Role | null) ?? null,
       bio: (r.bio as string | undefined) ?? "",
       revokedAt: (r.revoked_at as number | null | undefined) ?? null,
+      retiredAt: (r.retired_at as number | null | undefined) ?? null,
     };
   }
 
@@ -445,14 +451,14 @@ export class Account extends DurableObject<Env> {
   }
 
   /** The account, and for an agent where its chain narrowed what it held (V2; at most 100, newest first). */
-  profile(): (AccountInfo & { narrowed?: Narrowed[] }) | null {
+  profile(): (AccountInfo & { narrowed?: Narrowed[]; cascade?: ReturnType<typeof cascadeOf> }) | null {
     const a = this.info();
     if (!a || a.type !== "Bot") return a;
     const narrowed = this.sql
       .exec<{ repo: string; was: Role; now: Role | null; by_login: string; at: number }>("SELECT repo, was, now, by_login, at FROM narrowed ORDER BY at DESC, repo LIMIT 100")
       .toArray()
       .map((r) => ({ repo: r.repo, was: r.was, now: r.now, by: r.by_login, at: r.at }));
-    return { ...a, narrowed };
+    return { ...a, narrowed, ...(a.retiredAt !== null ? { cascade: cascadeOf(this.retireState()) } : {}) };
   }
 
   // ---- repository invitations held (threat review H6; migrations/account/0003) ----
@@ -776,6 +782,8 @@ export class Account extends DurableObject<Env> {
   async restore(by: EventActor = SYSTEM): Promise<AccountInfo | null> {
     const a = this.info();
     if (!a) return null;
+    // A retired agent stays retired: its work and its agents have moved up.
+    if (a.retiredAt !== null) return null;
     if (a.revokedAt !== null) {
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE account SET revoked_at = NULL");
@@ -784,6 +792,104 @@ export class Account extends DurableObject<Env> {
       await this.outbox.flush();
     }
     return this.info();
+  }
+
+  // ---- retiring (V2-3; accounts/retire.ts) ----
+
+  /** The retirement's progress, or null. */
+  private retireState(): RetireState | null {
+    const r = this.sql.exec<{ retire: string | null }>("SELECT retire FROM account LIMIT 1").toArray()[0];
+    return r?.retire ? (JSON.parse(r.retire) as RetireState) : null;
+  }
+
+  /** What GET /users/:agent shows of a retirement: when, and the cascade while it runs. */
+  retirement(): { retiredAt: number; cascade: ReturnType<typeof cascadeOf> } | null {
+    const a = this.info();
+    return a?.retiredAt ? { retiredAt: a.retiredAt, cascade: cascadeOf(this.retireState()) } : null;
+  }
+
+  /**
+   * Retire this agent (POST /api/v3/users/:agent/retire), if `who` may: its creator, anyone in
+   * its chain, its owner, a site administrator, or (`orgOwner`, which the caller checked) an
+   * owner of the org that owns it. A caller who might be that org's owner gets `{check: org}` and
+   * asks again. Revokes it at once (verify refuses every credential from here), marks it
+   * retired_at for good, and starts moving what it held on this DO's alarm. Again: no change.
+   */
+  async retire(
+    by: EventActor,
+    who: { id: number | null; siteAdmin: boolean; orgOwner: boolean },
+  ): Promise<{ missing: true } | { denied: true } | { check: string } | { account: AccountInfo; already: boolean; cascade: ReturnType<typeof cascadeOf> }> {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return { missing: true };
+    const near = who.id !== null && (a.creator?.id === who.id || a.chain.some((l) => l.id === who.id) || a.ownerId === who.id);
+    if (!near && !who.siteAdmin && !who.orgOwner) {
+      if (a.ownerType === "Organization" && a.owner && who.id !== null) return { check: a.owner };
+      return { denied: true };
+    }
+    if (a.retiredAt !== null) return { account: a, already: true, cascade: cascadeOf(this.retireState()) };
+    const now = Date.now();
+    // What it held goes to its creator; a root's (an org's agent from before V2) to the person
+    // retiring it; with no person to take it (the administrator token), nothing moves.
+    const to: ChainLink | null = a.chain[0] ?? (who.id !== null && by.type === "User" ? { id: who.id, login: by.login, type: "User" } : null);
+    const state: RetireState = { by, to, started_at: now, phase: to ? "children" : "done", after: "", children: 0, handed: 0, seen: 0 };
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE tokens SET revoked_at = ? WHERE kind = 'p' AND revoked_at IS NULL", now);
+      this.sql.exec("DELETE FROM tokens WHERE kind = 's'");
+      if (a.revokedAt === null) this.sql.exec("UPDATE account SET revoked_at = ?", now);
+      this.sql.exec("UPDATE account SET retired_at = ?, retire = ?", now, JSON.stringify(state));
+      this.accountEvent(a, "retired", by);
+    });
+    await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
+    if (state.phase !== "done") await this.ctx.storage.setAlarm(now + 100);
+    await this.outbox.flush();
+    return { account: this.info()!, already: false, cascade: cascadeOf(state) };
+  }
+
+  /**
+   * One page of a retirement (the alarm's): its children move up (V2-2's reparent), then its open
+   * work is handed back, then its creator gets one notice. Fixed calls per alarm (accounts/retire.ts).
+   */
+  private async retireWork(): Promise<void> {
+    const s = this.retireState();
+    if (!s || s.phase === "done") return;
+    const a = this.info()!;
+    const now = Date.now();
+    try {
+      if (s.phase === "children" && s.after === "" && a.owner && !s.listed) {
+        // Its owner's list shows it revoked (one call, once; the Registry already does).
+        await this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(a.owner.toLowerCase())).markAgent(a.login, true);
+        s.listed = true;
+      }
+      if (s.phase === "children") {
+        const page = await moveChildren(this.env, { id: a.id, login: a.login }, s);
+        s.children += page.moved;
+        if (page.next === null) Object.assign(s, { phase: "work", after: 0 });
+        else s.after = page.next;
+      } else {
+        const page = await handPage(this.env, a, s);
+        s.handed += page.handed;
+        s.seen += page.seen;
+        if (page.next === null) s.phase = "done";
+        else s.after = page.next;
+      }
+    } catch (e) {
+      // A DO or D1 that can't answer now: the next alarm tries the page again.
+      console.error(`retire ${a.login}: ${(e as Error).message}`);
+      await this.ctx.storage.setAlarm(now + 60_000);
+      return;
+    }
+    this.sql.exec("UPDATE account SET retire = ?", JSON.stringify(s));
+    if (s.phase !== "done") {
+      await this.ctx.storage.setAlarm(now + 1000);
+      return;
+    }
+    if (!s.to) return;
+    try {
+      await notifyAccount(this.env, [s.to.login], { title: retireNotice(a.login, s), url: `/${a.login}` }, `agents:${a.login.toLowerCase()}:retired`);
+    } catch (e) {
+      // A courtesy: the items' own events notified them already.
+      console.error(`retire ${a.login}: notice: ${(e as Error).message}`);
+    }
   }
 
   /** PATCH /user: the profile's name and bio. */
@@ -1086,6 +1192,8 @@ export class Account extends DurableObject<Env> {
   async alarm(): Promise<void> {
     await this.backfillOwner();
     await this.backfillTree();
+    // One page of work per alarm: a retirement waits while the walk above still has pages.
+    if (!this.needsOwner() && !this.treeWork()) await this.retireWork();
     await this.outbox.flush();
     const now = Date.now();
     await this.outbox.prune(now);

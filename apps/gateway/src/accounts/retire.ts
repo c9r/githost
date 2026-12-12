@@ -1,0 +1,99 @@
+// Retiring an agent (V2-3; program agents-tree.md "Retiring hands back"). POST
+// /api/v3/users/:agent/retire ends one agent and moves what it held up to its creator:
+// - the agent is revoked at once and marked retired_at, for good; its login is never freed;
+// - its children move up to its creator, with their chains re-stored (V2-2's reparent), and keep
+//   working, each still within its own grant;
+// - its open work, from its own Inbox involvement index, is handed to the creator (pulls/store.ts
+//   handBack): assignments and review requests move, pull requests it authored gain the creator as
+//   assignee, auto-merge it enabled is turned off;
+// - later @mentions of it reach its nearest active ancestor (events/notify.ts).
+// The moving happens on the retired agent's own Account DO alarm, a bounded page per alarm:
+// children: D1 1 + ≤ RETIRE_PAGE Account + Registry 1 + owner list 1 (V2-2);
+// work:     Inbox 1 + ≤ RETIRE_PAGE Repo, and on the last page one notice (1 sendBatch).
+import type { ChainLink } from "../auth/can";
+import { type Env, repoStub } from "../env";
+import type { EventActor } from "../events/emit";
+import { inboxStub } from "../events/notify";
+import type { HandedBack } from "../pulls/store";
+import type { Kind } from "../registry";
+import type { OpenWork } from "../search/involve";
+import { parseRepo } from "./names";
+
+/** Items, or children, one alarm moves. */
+export const RETIRE_PAGE = 8;
+
+/** A retirement's progress, kept on the retired agent's account (account v7 `retire`). */
+export interface RetireState {
+  /** Who retired it. */
+  by: EventActor;
+  /** Who gets its children and its work: its creator (null: a root with nobody above it; nothing moves). */
+  to: ChainLink | null;
+  started_at: number;
+  phase: "children" | "work" | "done";
+  /** The phase's cursor: a child's login, or the Inbox involved row id. */
+  after: string | number;
+  /** Children moved so far. */
+  children: number;
+  /** Items handed back so far (any role moved). */
+  handed: number;
+  /** Items seen so far (open when the index said so). */
+  seen: number;
+  /** Its owner's list shows it revoked. */
+  listed?: boolean;
+}
+
+export const kindOf = (t: string): Kind => (t === "Bot" ? "agent" : "human");
+
+/** What the agent's page shows while a retirement runs (agents-tree.md "A cascade in progress is visible"). */
+export function cascadeOf(s: RetireState | null): { kind: "retire"; started_at: string; remaining: { phase: "children" | "work"; children_moved: number; items_handed: number } } | null {
+  if (!s || s.phase === "done") return null;
+  return { kind: "retire", started_at: new Date(s.started_at).toISOString(), remaining: { phase: s.phase, children_moved: s.children, items_handed: s.handed } };
+}
+
+/**
+ * One page of hand-back: the agent's next open items (≤ RETIRE_PAGE) from its Inbox, each handed to
+ * `to` in its Repo DO. An item whose repository is gone or refuses is counted as seen and passed;
+ * the alarm doesn't stall on it. Returns the page's results and the next cursor (null: done).
+ */
+export async function handPage(env: Env, agent: { login: string }, s: RetireState): Promise<{ handed: number; seen: number; next: number | null }> {
+  if (!s.to) return { handed: 0, seen: 0, next: null };
+  const items: OpenWork[] = await inboxStub(env, agent.login).openWork(agent.login, Number(s.after) || 0, RETIRE_PAGE + 1);
+  const page = items.slice(0, RETIRE_PAGE);
+  let handed = 0;
+  for (const it of page) {
+    const rn = parseRepo(it.repo.full_name);
+    if (!rn) continue;
+    const actor = { repo: rn.handle, name: s.by.login, kind: kindOf(s.by.type), ...(s.by.id ? { id: s.by.id } : {}) };
+    try {
+      const r = (await repoStub(env, rn.full).collab(actor, {
+        op: "handBack",
+        n: it.number,
+        from: { login: agent.login, kind: "agent" },
+        to: { login: s.to.login, kind: kindOf(s.to.type) },
+      })) as { ok: HandedBack } | { error: string; status: number };
+      const v = "ok" in r ? r.ok : undefined;
+      if (!v) console.error(`retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${"error" in r ? r.error : "?"}`);
+      if (v && (v.assigned || v.reviewer || v.authored || v.autoMerge)) handed++;
+    } catch (e) {
+      console.error(`retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${(e as Error).message}`);
+    }
+  }
+  return { handed, seen: page.length, next: items.length > RETIRE_PAGE ? page[page.length - 1].id : null };
+}
+
+/** The notice the creator gets when the hand-back finishes (one thread, by its event id). */
+export function retireNotice(login: string, s: RetireState): string {
+  const work = s.handed === 1 ? "1 open item was" : `${s.handed} open items were`;
+  const kids = s.children ? `; ${s.children === 1 ? "1 agent it made reports" : `${s.children} agents it made report`} to you now` : "";
+  return `${login} was retired: ${work} handed to you${kids}`;
+}
+
+/**
+ * One page of children moving up: the retired agent's direct children (D1 by creator_id, after
+ * the cursor's login, ≤ RETIRE_PAGE) each re-parented to `to`, their chains re-stored down their
+ * own subtrees by V2-2's reparent. SEAM: V2-2 (plat-d1) brings reparent; until it lands, no child
+ * moves (the phase ends at once) and the work phase runs.
+ */
+export async function moveChildren(_env: Env, _agent: { id: number; login: string }, _s: RetireState): Promise<{ moved: number; next: string | null }> {
+  return { moved: 0, next: null };
+}

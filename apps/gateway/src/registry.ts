@@ -10,11 +10,12 @@ import registry0004 from "../migrations/registry/0004-tenants.sql";
 import registry0005 from "../migrations/registry/0005-contract.sql";
 import registry0006 from "../migrations/registry/0006-signin-mirror.sql";
 import registry0007 from "../migrations/registry/0007-creator.sql";
+import registry0008 from "../migrations/registry/0008-retired.sql";
 import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
 export const REGISTRY_MIRROR: readonly MirrorTable[] = [
-  { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at", "creator_id"] },
+  { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at", "creator_id", "retired_at"] },
   { name: "repos", key: ["id"], cols: ["id", "full_name_lc", "owner", "name", "handle", "created_at"] },
   // Direct grants, retired in v0.3.0 (tenants 4b's contract: every reader asks a tenant). Kept as
   // a slot: the prune cursor names a table by its place in this list.
@@ -140,6 +141,8 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   { aspect: "registry", version: 6, name: "signin-mirror", sql: registry0006 },
   // V2: an agent's creator (the authority edge), mirrored.
   { aspect: "registry", version: 7, name: "creator", sql: registry0007 },
+  // V2-3: when an agent was retired, mirrored (mentions of it resolve upward).
+  { aspect: "registry", version: 8, name: "retired", sql: registry0008 },
 ];
 
 /**
@@ -517,6 +520,12 @@ export class Registry extends DurableObject<Env> {
   /** Mark an account's credentials revoked (or live again) for listings. */
   async setRevoked(login: string, revoked: boolean): Promise<Written<boolean>> {
     const changed = this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
+    return changed ? this.written(true) : { value: false, bookmark: null };
+  }
+
+  /** Mark an agent retired (V2-3): revoked for listings, and retired_at for mentions. Never undone. */
+  async setRetired(login: string, at: number): Promise<Written<boolean>> {
+    const changed = this.sql.exec("UPDATE accounts SET revoked = 1, retired_at = coalesce(retired_at, ?) WHERE login_lc = ? AND type = 'Bot'", at, login.toLowerCase()).rowsWritten > 0;
     return changed ? this.written(true) : { value: false, bookmark: null };
   }
 }

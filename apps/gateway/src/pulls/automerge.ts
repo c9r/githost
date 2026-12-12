@@ -55,11 +55,11 @@ export function enableAutoMerge(db: PullDb, a: Actor, n: number, o: { method: Au
 }
 
 /** Disable, saying why; nothing if it wasn't on. `a`: who disabled it (or whose act did). */
-export function disableAutoMerge(db: PullDb, a: Actor, n: number, reason: string, now: number): boolean {
+export function disableAutoMerge(db: PullDb, a: Actor, n: number, reason: string, now: number, extra: Record<string, unknown> = {}): boolean {
   if (!autoMergeOf(db.sql, n)) return false;
   db.sql.exec("UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?", n);
-  record(db, a, mustIssue(db.sql, n), "pull_request", "auto_merge_disabled", { reason }, now, { timeline: false });
-  timeline(db, a, n, "auto_merge_disabled", { reason }, now);
+  record(db, a, mustIssue(db.sql, n), "pull_request", "auto_merge_disabled", { reason, ...extra }, now, { timeline: false });
+  timeline(db, a, n, "auto_merge_disabled", { reason, ...extra }, now);
   // On a queue base, auto-merge is how it entered: turning it off takes it out (gh pr merge --disable-auto).
   dequeue(db, a, n, "MANUAL", now, reason);
   return true;

@@ -134,16 +134,18 @@ export async function tenantsOfLogins(db: D1Database, logins: string[]): Promise
  * primary (the notify consumer: who may read, decided off the request path). Logins lowercased.
  */
 export async function ownersAndAdmins(
-  db: D1Database, owners: string[], people: string[], agents: string[] = [],
-): Promise<{ tenants: Map<string, number>; admins: Set<string>; agentOwners: Map<string, string> }> {
+  db: D1Database, owners: string[], people: string[], agents: string[] = [], mentioned: string[] = [],
+): Promise<{ tenants: Map<string, number>; admins: Set<string>; agentOwners: Map<string, string>; heirs: Map<string, string> }> {
   const o = [...new Set(owners.map((l) => l.toLowerCase()))].slice(0, MAX_TENANT_LOGINS);
   const p = [...new Set(people.map((l) => l.toLowerCase()))].slice(0, MAX_LOGINS);
   const g = [...new Set(agents.map((l) => l.toLowerCase()))].slice(0, MAX_LOGINS);
-  const none = () => ({ tenants: new Map<string, number>(), admins: new Set<string>(), agentOwners: new Map<string, string>() });
-  if (!o.length && !p.length && !g.length) return none();
+  const m = [...new Set(mentioned.map((l) => l.toLowerCase()))].slice(0, MAX_LOGINS);
+  const none = () => ({ tenants: new Map<string, number>(), admins: new Set<string>(), agentOwners: new Map<string, string>(), heirs: new Map<string, string>() });
+  if (!o.length && !p.length && !g.length && !m.length) return none();
   const s = db.withSession("first-primary");
   try {
-    const [t, a, w] = await s.batch([
+    const heirsAt = g.length ? 3 : 2;
+    const res = await s.batch([
       s.prepare("SELECT a.login_lc AS login, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(o)),
       s.prepare("SELECT login_lc AS login FROM accounts WHERE site_admin = 1 AND login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(p)),
       // The owners of the agents among `agents` (involvement search: an agent's items reach its
@@ -151,14 +153,38 @@ export async function ownersAndAdmins(
       ...(g.length
         ? [s.prepare("SELECT login_lc AS login, owner FROM accounts WHERE type = 'Bot' AND owner IS NOT NULL AND login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(g))]
         : []),
+      // V2-3: each mentioned agent that is retired, and its nearest active ancestor (up its
+      // creators, ≤ 8: neither retired nor revoked), in the same batch, only when any is mentioned.
+      ...(m.length
+        ? [
+            s.prepare(
+              `WITH RECURSIVE up(start, id, creator_id, depth, login, retired_at, revoked) AS (
+                 SELECT a.login_lc, a.id, a.creator_id, 0, a.login, a.retired_at, a.revoked FROM accounts a
+                   WHERE a.type = 'Bot' AND a.retired_at IS NOT NULL AND a.login_lc IN (SELECT value FROM json_each(?))
+                 UNION ALL
+                 SELECT up.start, p.id, p.creator_id, up.depth + 1, p.login, p.retired_at, p.revoked FROM accounts p JOIN up ON p.id = up.creator_id
+                   WHERE up.depth < 8 AND (up.retired_at IS NOT NULL OR up.revoked = 1)
+               )
+               SELECT start, login FROM up WHERE depth > 0 AND retired_at IS NULL AND revoked = 0 ORDER BY start, depth`,
+            ).bind(JSON.stringify(m)),
+          ]
+        : []),
     ]);
+    const [t, a] = res;
+    const w = g.length ? res[2] : undefined;
+    const h = m.length ? res[heirsAt] : undefined;
+    const heirs = new Map<string, string>();
+    for (const r of (h?.results ?? []) as { start: string; login: string }[]) if (!heirs.has(r.start)) heirs.set(r.start, r.login);
     return {
       tenants: new Map((t.results as { login: string; tenant: number }[]).map((r) => [r.login, r.tenant])),
       admins: new Set((a.results as { login: string }[]).map((r) => r.login)),
       agentOwners: new Map(((w?.results ?? []) as { login: string; owner: string }[]).map((r) => [r.login, r.owner])),
+      heirs,
     };
   } catch (e) {
     if (/no such table/i.test(String((e as Error)?.message ?? e))) return none();
+    // D1 without accounts 0007 yet (just after an upgrade): mentions resolve once it has it.
+    if (m.length && /no such column/i.test(String((e as Error)?.message ?? e))) return ownersAndAdmins(db, owners, people, agents);
     throw e;
   }
 }

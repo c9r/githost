@@ -306,6 +306,34 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   approve it, as the author and the author's own agents can't.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
+### Retiring an agent
+
+`POST /api/v3/users/:agent/retire` ends one agent for good and moves what it held up to its
+creator. Its creator, anyone in its chain, its owner, an owner of the org that owns it, or a site
+administrator may retire it (a session or a full-access token; anyone else: `403`; not an agent:
+`404`).
+
+- **At once:** every token and session of the agent ends (git and the API answer `401`), and it is
+  marked `retired_at`. It stays retired: `…/restore` answers `404`, and its login is never freed,
+  so its history keeps its name. The answer is `202` with the Agent, `retired_at` and `cascade`;
+  retiring it again answers `200` and changes nothing.
+- **Then, a page at a time** (on the agent's own schedule, typically within seconds), shown on
+  `GET /api/v3/users/:agent` as `cascade: {"kind": "retire", "started_at", "remaining": {"phase",
+  "children_moved", "items_handed"}}` until it's done (`null` after):
+  - the agents it made move up to its creator, with their chains re-stored, and keep working, each
+    within its own grant. To stop them too, revoke them;
+  - its open work, from its own involvement index (`involves:` search), goes to its creator:
+    assignments and review requests move to the creator, and a pull request it authored keeps its
+    author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`,
+    reason `enabler retired`); a pull request already in a merge queue stays there. Each event
+    carries `handed_from`, and the creator is notified of each (reasons `assign`,
+    `review_requested`), even when it's the one retiring the agent. Closed items stay as they were;
+  - the creator gets one notice: "<agent> was retired: N open items were handed to you".
+- **Later @mentions** of a retired agent notify its nearest active ancestor (up its chain, past
+  any retired or revoked ones) instead, with reason `mention` and `retired_mention: {"login"}` on
+  the thread.
+- An org's agent from before V2 has no creator: what it held goes to the person retiring it.
+
 ## Billing (only where the operator turned it on)
 
 On an instance that runs paid plans with Stripe (docs/DEPLOY.md "Billing with Stripe"), an
@@ -1707,6 +1735,7 @@ A thread is deleted 5 months (152 days) after its last update, read or not, as o
 - `GET /api/v3/notifications/count` → `{"unread": n}` (our addition, for the UI shell).
 - `GET /api/v3/notifications/threads/:id`, `PATCH …` → `205` (read), `DELETE …` → `204` (done).
 - `GET|PUT /api/v3/repos/:owner/:repo/notifications`: the same, for one repository.
+- githost's additions on a thread: `actor` (who caused the latest update) and, when a mention of a retired agent reached you as its nearest active ancestor, `retired_mention: {"login"}` (see "Retiring an agent").
 
 Notifications and webhook deliveries are fed by queues, like the cross-repository index (see "Consistency" above). They arrive shortly after the write, not inside it.
 
