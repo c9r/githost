@@ -45,7 +45,7 @@ const short = (x: string) => x.replace(/^refs\/heads\//, "");
                 {top && (
                   <p class="meta-line">
                     <span>{how(top)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && " "}<span class="ref">{short(x)}</span></>)}</> : null}</span>
-                    {next && <><span aria-hidden="true">·</span><span>also {next.role ?? ""} {how(next)}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && ` and ${p.sources.length - 2} more`}</span></>}
+                    {next && <><span aria-hidden="true">·</span><span>also {next.role ? `${next.role}, ` : ""}{how(next)}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && `, and ${p.sources.length - 2} more`}</span></>}
                   </p>
                 )}
               </div>
