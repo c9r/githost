@@ -8,6 +8,7 @@
  * @example <IdentityMark name="builder-7" kind="agent" size={20} />
  */
 import { identityHue } from "../lib/format";
+import { avatarStone } from "../lib/stones";
 export type MarkKind = "agent" | "human" | "admin" | "User" | "Bot" | "Organization" | null | undefined;
 interface Props {
   name: string;
@@ -19,6 +20,12 @@ interface Props {
 const { name, kind, size = 20, class: cls } = Astro.props;
 // Identity, not status: one of eight hues apart from the state colors (lib/format.ts identityHue).
 const tone = identityHue(name);
+const st = avatarStone(name, !(kind === "human" || kind === "User"));
 const shape = kind === "human" || kind === "User" ? "round" : kind === "Organization" ? "org" : "square";
 ---
-<span class:list={["mark", shape, cls]} style={`--size:${size}px;--hue:${tone}`} aria-hidden="true">{name.slice(0, 1)}</span>
+{shape === "org" ? (
+  <span class:list={["mark", shape, cls]} style={`--size:${size}px;--hue:${tone}`} aria-hidden="true">{name.slice(0, 1)}</span>
+) : (
+  /* Brand trial (stones): a round stone for a person, a standing slab for an agent, one of six tones. */
+  <span class:list={["mark", "stone", shape, cls]} style={`--size:${size}px;--stone:var(--stone-${st.tone})`} aria-hidden="true"><svg viewBox="0 0 100 100" focusable="false"><path d={st.d} /></svg><span class="stone-l">{name.slice(0, 1)}</span></span>
+)}
