@@ -1,6 +1,7 @@
 // `/api/v3/repos/:owner/:repo/hooks[...]`: GitHub's repository webhook REST API, gated as
 // `hooks:admin`. Hooks and their delivery log live in the Repo DO (src/hooks/store.ts).
 
+import { hookTargetRefusal } from "./target";
 import { ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
 import { linkNext, perPage } from "../events/paging";
 import type { DeliveryMessage, DeliveryRow, HookConfig, HookRow } from "./store";
@@ -78,7 +79,7 @@ async function body(req: Request): Promise<Record<string, unknown>> {
 
 const unprocessable = (msg: string): never => ghFail(422, `Validation Failed: ${msg}`);
 
-function parseConfig(v: unknown, prev: HookConfig | null): HookConfig {
+function parseConfig(c: V3Ctx, v: unknown, prev: HookConfig | null): HookConfig {
   if (v === undefined && prev) return prev;
   if (!v || typeof v !== "object") return unprocessable("config is required");
   const o = v as Record<string, unknown>;
@@ -90,7 +91,8 @@ function parseConfig(v: unknown, prev: HookConfig | null): HookConfig {
   } catch {
     return unprocessable("config.url is not a URL");
   }
-  if (u.protocol !== "http:" && u.protocol !== "https:") unprocessable("config.url must be http or https");
+  const refused = hookTargetRefusal(u, c.env);
+  if (refused) unprocessable(`config.url ${refused}`);
   const ct = o.content_type ?? prev?.content_type ?? "form";
   if (ct !== "json" && ct !== "form") unprocessable("config.content_type must be json or form");
   const insecure = String(o.insecure_ssl ?? prev?.insecure_ssl ?? "0");
@@ -147,7 +149,7 @@ const table: Route[] = [
     handler: async (c) => {
       const v = await body(c.req);
       if (v.name !== undefined && v.name !== "web") unprocessable("name must be web");
-      const config = parseConfig(v.config, null);
+      const config = parseConfig(c, v.config, null);
       const events = v.events === undefined ? ["push"] : parseEvents(v.events);
       const active = v.active === undefined ? true : v.active === true;
       const h = (await c.repo.createHook(c.full!.full, { name: "web", active, events, config })) as HookRow | { error: string };
@@ -176,7 +178,7 @@ const table: Route[] = [
         const rm = new Set(parseEvents(v.remove_events));
         events = events.filter((e) => !rm.has(e));
       }
-      const u = { events, active: v.active === undefined ? h.active : v.active === true, config: parseConfig(v.config, h.config) };
+      const u = { events, active: v.active === undefined ? h.active : v.active === true, config: parseConfig(c, v.config, h.config) };
       return ghJson(hookOut(c, (await c.repo.updateHook(h.id, u)) as HookRow));
     },
   },
@@ -201,7 +203,7 @@ const table: Route[] = [
     action: "metadata:read",
     handler: async (c) => {
       const h = await hook(c);
-      const config = parseConfig(await body(c.req), h.config);
+      const config = parseConfig(c, await body(c.req), h.config);
       return ghJson(configOut(((await c.repo.updateHook(h.id, { config })) as HookRow).config));
     },
   },
