@@ -20,7 +20,9 @@ export interface Me {
 }
 export interface Session { session: string; expiresAt: number; me: Me }
 /** Sign-in (gateway src/signin/api.ts). */
-export interface SignInInfo { name?: string; join?: JoinMode; providers: { id: string; name: string }[]; claim: boolean }
+export interface SignInInfo { name?: string; join?: JoinMode; providers: { id: string; name: string }[]; claim: boolean; plans?: PublicPlan[] | null }
+/** A plan as the public front page shows it (gateway src/plans/plans-public.ts). */
+export interface PublicPlan { id: string; label: string; price: string | null; description: string | null; limits: { ciMinutes?: number; storage?: number; repositories?: number; agents?: number } }
 export interface LinkedIdentity { provider: string; providerName: string; enabled: boolean; subject: string; email: string | null; createdAt: number; lastUsedAt: number | null }
 export type JoinMode = "open" | "domains" | "invite";
 export interface SignInInvite { email: string; invitedBy: string; createdAt: number; usedBy: string | null; usedAt: number | null }

@@ -36,6 +36,8 @@ export const NOT_EXPORTED: Record<string, string> = {
   _migrations: "recorded in the manifest",
   // When each retention pass is next due (src/retention.ts): losing it costs one early pass.
   _retention: "retention scheduling: the next alarm pass records it again",
+  // What each item's last involvement snapshot carried (search/involve.ts): without it, a restore sends each item at its next event.
+  _involve_sent: "involvement snapshots sent: a restore sends each item again at its next event",
   rate: "rate-limit windows: momentary",
   rate_writes: "rate-limit windows: momentary",
   pack_garbage: "packs awaiting deletion",
@@ -59,7 +61,7 @@ export const NOT_EXPORTED: Record<string, string> = {
   code_garbage: "code search segments awaiting deletion",
 };
 /** Meta keys that belong to the repository a restore lands in, not to the export. */
-const IDENTITY_META = ["key", "name", "full_name", "repo_id", "network", "parent", "parent_id", "fork", "org", "org_id", "org_login", "secrets_key_id", "secrets_pk", "secrets_sk", "state_v", "state_dirty"];
+const IDENTITY_META = ["key", "name", "full_name", "repo_id", "tenant_id", "network", "parent", "parent_id", "fork", "org", "org_id", "org_login", "secrets_key_id", "secrets_pk", "secrets_sk", "state_v", "state_dirty"];
 /** Tables that say who may use the repository: a restore keeps the target's. */
 const ACCESS_TABLES = ["access_meta", "collaborators", "team_grants"];
 
