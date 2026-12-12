@@ -23,7 +23,12 @@ const publicProviders = (env: Env) => providers(env).map((p) => ({ id: p.id, nam
  * GET /api/instance (also /api/signin): no credential needed, one Registry read. The join mode is
  * public (it says whether to ask for an invite); the domain list and invites never are.
  */
-export async function signInInfo(env: Env): Promise<Response> {
+export async function signInInfo(env: Env, req?: Request): Promise<Response> {
+  // It reads the Registry, so callers from outside are limited per address like any anonymous API
+  // call (authorize.ts; the web UI's own calls come through its binding, without CF-Connecting-IP).
+  const ip = req?.headers.get("cf-connecting-ip");
+  if (ip && env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then((r) => r.success, () => true)))
+    return json({ message: "API rate limit exceeded. Wait a minute, then try again." }, 429);
   const s = await registry(env).signinSettings();
   // The claim is open only while unclaimed and with a code long enough to count (flow.ts MIN_CLAIM).
   const claim = (env.ADMIN_CLAIM ?? "").length >= 32 && !s.claimed;
@@ -68,7 +73,7 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
       if (raw.length > MAX_DOMAINS) fail(400, `at most ${MAX_DOMAINS} domains`);
       const domains = [...new Set(raw.map((d) => (typeof d === "string" ? normalizeDomain(d) : null) ?? fail(400, `not a domain: ${String(d)}`)))];
       if (join === "domains" && !domains.length) fail(422, "list at least one domain, or choose another policy");
-      const verifiedEmail = v.verifiedEmail === undefined ? false : typeof v.verifiedEmail === "boolean" ? v.verifiedEmail : fail(400, "verifiedEmail must be true or false");
+      const verifiedEmail = v.verifiedEmail === undefined ? undefined : typeof v.verifiedEmail === "boolean" ? v.verifiedEmail : fail(400, "verifiedEmail must be true or false");
       return json(await registry(env).setSigninPolicy({ join, domains, verifiedEmail }));
     }
     if (parts[2] === "invites" && parts.length === 3 && m === "POST") {

@@ -117,14 +117,15 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
   "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool}`: what the instance
   calls itself, who may join (never the domain list), the enabled providers, and whether the
-  first-admin claim is still open.
+  first-admin claim is still open. Limited per address like any anonymous call.
 - `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
   "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities.
 - `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
 - `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
   "invites": [{"email", "invitedBy", "createdAt", "usedBy", "usedAt"}], "providers"}`.
 - `PUT /api/admin/signin` (admin) `{"join", "domains"?: [...], "verifiedEmail"?: bool}`: the
-  join policy (`verifiedEmail`: under `open`, only accounts with a provider-verified email).
+  join policy (`verifiedEmail`: under `open`, only accounts with a provider-verified email; left
+  out, it keeps its current value).
 - `PUT /api/admin/instance` (admin) `{"name"}`: 1 to 60 characters; default `githost`.
 - `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
   /api/admin/signin/invites/:email` → `204`.

@@ -630,7 +630,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
   }
 
-  if ((parts[0] === "signin" || parts[0] === "instance") && parts.length === 1 && m === "GET") return signInInfo(env);
+  if ((parts[0] === "signin" || parts[0] === "instance") && parts.length === 1 && m === "GET") return signInInfo(env, req);
 
   // Per-repository routes authorize themselves (one round of at most 3 DO calls).
   if (parts[0] === "repos" && parts.length >= 2) return repoRoutes(req, env, url, parts[1], parts.slice(2));
