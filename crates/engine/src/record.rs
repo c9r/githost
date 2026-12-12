@@ -821,7 +821,14 @@ impl Rec<'_> {
     }
 }
 
-/// The lines under a heading "For the owner" (any level, any case, an optional colon), up to the
+/// A heading's text (lowercased, a closing colon dropped) is "For the owner" when it is that, or
+/// starts with it followed by a colon or whitespace: "For the owner (deploy is the owner's call)"
+/// does, "For the owners" doesn't.
+fn owner_heading(title: &str) -> bool {
+    title.strip_prefix(FOR_OWNER_HEADING).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with(char::is_whitespace))
+}
+
+/// The lines under a heading "For the owner" (see owner_heading; any level), up to the
 /// next heading of the same or a higher level: (1-based line, text), list markers dropped, blank
 /// lines and fenced code skipped, ≤ FOR_OWNER_PER_FILE, each ≤ LINE_CHARS.
 fn for_owner_lines(text: &str) -> Vec<(usize, String)> {
@@ -846,7 +853,7 @@ fn for_owner_lines(text: &str) -> Vec<(usize, String)> {
             if under.is_some_and(|u| n <= u) {
                 under = None;
             }
-            if title == FOR_OWNER_HEADING {
+            if owner_heading(&title) {
                 under = Some(n);
             }
             continue;
@@ -893,6 +900,8 @@ mod tests {
         let t = "# S\n\nintro\n\n## For the owner\n\n- Pick a name. @x\n1. Approve spend.\n```\ncode\n```\n### Detail\nstill under\n## Next\nnot this\n# For The Owner:\nlast\n";
         assert_eq!(for_owner_lines(t), vec![(7, "Pick a name. @x".to_string()), (8, "Approve spend.".to_string()), (13, "still under".to_string()), (17, "last".to_string())]);
         assert_eq!(for_owner_lines("# For the owners\nno\n"), vec![]);
+        assert_eq!(for_owner_lines("## For the owner (deploy is the owner's call)\n- Deploy.\n"), vec![(2, "Deploy.".to_string())]);
+        assert_eq!(for_owner_lines("## For the owner: spend\nApprove.\n## For the ownership\nno\n"), vec![(2, "Approve.".to_string())]);
     }
 
     #[test]
