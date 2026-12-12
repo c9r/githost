@@ -414,7 +414,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     rest,
   );
   if (code) return code;
-  if (a === "events" && !b && m === "GET") return events(env, url, readerOf(p, c.auth.subject), c.repo, null);
+  if (a === "events" && !b && m === "GET") return events(env, url, readerOf(p, c.auth.subject), c.repo, null, c.auth.policy?.ownerId ?? undefined);
   if (a === "branches" || a === "rules") {
     const res = await protectionRoutes(m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
@@ -584,7 +584,7 @@ async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
  * other tenants feed it (an agent's activity: its events there, in repositories the reader reads). `wait` long-polls by at most 3 such
  * calls (events/tenant-reads.ts).
  */
-async function events(env: Env, url: URL, reader: Reader, repo: string | null, agent: string | null): Promise<Response> {
+async function events(env: Env, url: URL, reader: Reader, repo: string | null, agent: string | null, repoTenant?: number): Promise<Response> {
   const q = url.searchParams;
   const after = q.get("after");
   const filterRepo = q.get("repo");
@@ -599,7 +599,8 @@ async function events(env: Env, url: URL, reader: Reader, repo: string | null, a
     last: q.get("last") ? intParam(q.get("last"), 0, 1000) || null : null,
   };
   try {
-    const t = fq.repo ? await TenantReads.tenantOfRepo(env, fq.repo) : await TenantReads.homeTenant(env, reader);
+    // A repository's feed is its tenant's, its owner's: the policy's ownerId when the route authorized it, else the directory.
+    const t = fq.repo ? (repoTenant ?? (await TenantReads.tenantOfRepo(env, fq.repo))) : await TenantReads.homeTenant(env, reader);
     return json(await TenantReads.events(env, t, reader, fq));
   } catch (e) {
     if (!(e instanceof TenantReads.CursorGone)) throw e;

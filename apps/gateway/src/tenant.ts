@@ -79,6 +79,9 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
  */
 export const FEED_SLOT = 2 ** 40;
 export const feedBase = (t: number) => (1 + (t % 4095)) * FEED_SLOT;
+/** The deprecated `review.*` feed types: a Tenant neither stores nor serves them. */
+const isReviewAlias = (type: string) => type.startsWith("review.");
+
 // feedBase(t) - 1 is the head of an empty feed, so a cursor from before the first event.
 const sameSlot = (t: number, cursor: number) => cursor === feedBase(t) - 1 || Math.floor(cursor / FEED_SLOT) === 1 + (t % 4095);
 
@@ -277,6 +280,7 @@ export class Tenant extends DurableObject<Env> {
       for (const r of [...(rows.repos ?? []), ...(rows.access ?? []).map((a) => ({ id: a.rid })), ...(rows.team_grants ?? []).map((g) => ({ id: g.rid }))]) this.job("repo", r.id);
       if (rows.org_base?.length) this.job("all", 0);
       for (const f of rows.feed ?? []) {
+        if (isReviewAlias(f.type)) continue;
         feed = true;
         this.sql.exec(
           "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -938,7 +942,8 @@ export class Tenant extends DurableObject<Env> {
       }
     }
     const row = feedRow(ev);
-    if (!row) return 0;
+    // The deprecated review.* aliases aren't kept: each act's pull_request twin is (docs/API.md, Events).
+    if (!row || isReviewAlias(row.type)) return 0;
     const data = JSON.stringify(slimData(row.data));
     const n = this.sql.exec(
       "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
