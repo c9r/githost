@@ -77,6 +77,12 @@ describe("outbox prune", () => {
       expect(p1.events[0].seq).toBeGreaterThan(p1.events[1].seq);
       expect(r.recentEvents(REPO_EVENTS_MAX - 10, 100).events.length).toBe(10);
       expect(r.recentEvents(REPO_EVENTS_MAX, 100).events.length).toBe(0);
+      // Types the list doesn't show are left out before the limit: the newest rows here are
+      // CI statuses, and a page of 2 still has 2 events.
+      for (let i = 0; i < 5; i++) sql.exec("INSERT INTO repo_events (type, actor, at, payload, sent) VALUES ('status', '{}', ?, '{}', 1)", now);
+      const shown = r.recentEvents(0, 2, ["status"]);
+      expect(shown.events.map((e) => e.type)).toEqual(["push", "push"]);
+      expect(shown.top!.seq).toBe(shown.events[0].seq);
       sql.exec("DELETE FROM repo_events WHERE at >= ?", now - REPO_EVENTS_MS);
       expect(r.recentEvents(0, 100)).toEqual({ top: null, events: [] });
     });
