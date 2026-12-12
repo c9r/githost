@@ -136,6 +136,7 @@ export function shots(s) {
       { id: "actions-filtered", title: "Actions: failed runs of CI on one branch", path: `/acceptance/atlas/actions?workflow=ci.yml&status=failure&branch=${encodeURIComponent("agents/builder-7/reverse")}` },
       { id: "actions-empty", title: "Actions: no runs match", path: "/acceptance/atlas/actions?actor=nobody" },
       { id: "run-ok", title: "Workflow run, success, jobs in stages", path: `/acceptance/atlas/actions/runs/${s.ci.runs.ok}` },
+      { id: "commit-checks", title: "A commit's checks: jobs run by githost beside an agent's report and two statuses", path: `/acceptance/atlas/commit/${s.ci.main}` },
       { id: "run-failed", title: "Workflow run, failed, second attempt (re-run failed jobs)", path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}` },
       { id: "run-attempt", title: "Workflow run, its first attempt", path: `/acceptance/atlas/actions/runs/${s.ci.runs.failed}?attempt=1` },
       { id: "run-live", title: "Workflow run in progress (cancel)", path: `/acceptance/atlas/actions/runs/${s.ci.runs.live}` },

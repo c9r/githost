@@ -123,11 +123,13 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
         {strict && <input type="hidden" name="strict" value="on" />}
           <div class="field rq-add">
             <label for="rq-context">Add a required check</label>
-            <input id="rq-context" name="context" type="text" class="mono" autocomplete="off" spellcheck="false" list="rq-jobs" aria-describedby="rq-context-hint" />
+            <div class="rq-addline">
+              <input id="rq-context" name="context" type="text" class="mono" autocomplete="off" spellcheck="false" list="rq-jobs" aria-describedby="rq-context-hint" />
+              <Button type="submit" name="action" value="add">Add</Button>
+            </div>
             <span class="hint" id="rq-context-hint">{unused.length ? <>Workflow jobs here: {unused.map((j, i) => <>{i > 0 && ", "}<span class="mono">{j}</span></>)}. A job's check starts as “githost runs it”.</> : "A workflow job's name starts as “githost runs it”; any other name, as reported."}</span>
             <datalist id="rq-jobs">{unused.map((j) => <option value={j} />)}</datalist>
           </div>
-          <Button type="submit" name="action" value="add">Add</Button>
       </form>
       </div>
     </section>
@@ -156,7 +158,14 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
     align-items: baseline;
     font-size: var(--text-sm);
   }
-  .rq-add { flex: 1 1 14rem; }
+  .rq-add { flex: 1 1 100%; }
+  /* The button beside the input it acts on; the hint under both. */
+  .rq-addline {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .rq-addline input { flex: 1 1 auto; min-width: 0; }
   @media (max-width: 40rem) {
     .rq-row { grid-template-columns: minmax(0, 1fr) auto; }
     .rq-src { grid-column: 1 / -1; grid-row: 2; }
