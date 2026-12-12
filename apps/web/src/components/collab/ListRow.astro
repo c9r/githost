@@ -67,6 +67,13 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-title > a:hover { text-decoration: underline; }
   .lr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); min-height: 24px; }
   .lr-meta :global(a) { display: inline-block; line-height: 24px; }
+  /* Separators (`<span class="sep" aria-hidden="true">·</span>`) are drawn by the item after them,
+     in the gap before it, and clipped when that item starts a line: no wrapped line starts or ends
+     with one (as CommitWho). */
+  .lr-meta:has(> :global(.sep)) { --sep-gap: calc(var(--space-1) * 2 + 0.35em); column-gap: var(--sep-gap); overflow-x: clip; overflow-clip-margin: 3px; }
+  .lr-meta > :global(.sep) { display: none; }
+  .lr-meta > :global(.sep + *) { position: relative; }
+  .lr-meta > :global(.sep + *)::before { content: "·"; position: absolute; right: 100%; width: var(--sep-gap); text-align: center; color: var(--fg-subtle); text-decoration: none; }
   /* A meta-line link (a milestone, a branch) as land-1 sets them in lists: ink at regular weight with a
      hairline underline (the cue that isn't color), clay on hover and focus. Names keep Who's style. */
   .lr-meta > :global(a) { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
