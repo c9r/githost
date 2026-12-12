@@ -3,6 +3,7 @@ import type { Repo } from "./repo";
 import type { Account } from "./accounts/account";
 import type { Index } from "./events/index-do";
 import type { Inbox } from "./events/inbox";
+import type { Tenant } from "./tenant";
 import type { QueueBody } from "./events/emit";
 
 export interface Env {
@@ -12,6 +13,8 @@ export interface Env {
   PACKS: R2Bucket;
   /** The cross-repository index (src/events/index-do.ts), fed by the `index` queue. */
   INDEX: DurableObjectNamespace<Index>;
+  /** One per tenant, a root project (src/tenant.ts): its index and its people's views, by `t<accountId>`. */
+  TENANT: DurableObjectNamespace<Tenant>;
   /** Per-account notification inboxes (src/events/inbox.ts), filled by `notify-deliver`. */
   INBOX: DurableObjectNamespace<Inbox>;
   /** Global read copies (program reads.md; src/mirror.ts): the Registry's, and the index's. */
@@ -121,6 +124,11 @@ export function repoStub(env: Env, fullName: string) {
 
 export function indexStub(env: Env) {
   return env.INDEX.get(env.INDEX.idFromName("index"));
+}
+
+/** A tenant's Durable Object, by the tenant's id (its root account's; the directory's tenants). */
+export function tenantStub(env: Env, tenant: number) {
+  return env.TENANT.get(env.TENANT.idFromName(`t${tenant}`));
 }
 
 /** An account's Durable Object, by login (any case). */

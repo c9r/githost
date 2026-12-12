@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { all, buildNative, buildWasm, buildWeb, lock, stopBuilds } from "./build.mjs";
+import { all, buildNative, buildWasm, buildWeb, lock, staleBinary, stopBuilds } from "./build.mjs";
 import { startFront } from "./front.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -162,9 +162,16 @@ const runnerUrl = ownRunner ? `http://${runnerAddr}` : process.env.RUNNER_URL;
 
 /**
  * Start a native service on `addr`; resolves once it says it is listening. A critical one
- * exiting stops serve; any other is only logged.
+ * exiting stops serve; any other is only logged. A binary built from other sources than this
+ * checkout's (scripts/build.mjs staleBinary) is never started: that rejects, so the engine stops
+ * serve and the runner runs no jobs, and the log says why. Checked here, where serve first talks to
+ * each binary, so GITHOST_PREBUILT copies and a target directory shared with another checkout are
+ * checked too. (In production the gateway starts each Container from an image built from the
+ * deployed commit: there is no other target directory for it to be stale against.)
  */
 function startNative(name, bin, addr, data, { critical, env }) {
+  const stale = staleBinary(`githost-${name}`, bin);
+  if (stale) return Promise.reject(new Error(stale));
   const c = spawn(
     bin,
     // The gateway's /internal door, directly: the engine's bodies come in whole already.

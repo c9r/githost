@@ -2,7 +2,7 @@
 // The page-view limit's answer (docs/API.md "Rate limits"): the middleware renders this when the
 // gateway refuses a page view (429), with how long to wait in locals.retryAfter. GitHub's status
 // and Retry-After header; a plain explanation; when to come back.
-import Blankslate from "../components/Blankslate.astro";
+import ErrorState from "../components/ErrorState.astro";
 import Button from "../components/Button.astro";
 import Layout from "../layouts/Layout.astro";
 // Only as the middleware's rewrite: asked for directly, there is no such page.
@@ -20,9 +20,12 @@ const at = until.toISOString().slice(11, 16);
 const soon = retryAfter < 120;
 ---
 <Layout title="Too many requests">
-  <h1 class="sr-only">Too many requests</h1>
-  <Blankslate icon="clock" title="Too many pages in a short time" level={2}>
-    This account has opened a lot of pages in the last hour, so pages are paused for {wait} (until <time datetime={until.toISOString()}>{at} UTC</time>). Agents and scripts should use the API, which has its own limits: check <code>GET /api/v3/rate_limit</code>.
-    {soon && <Fragment slot="action"><Button href={back}>Try again</Button></Fragment>}
-  </Blankslate>
+  <ErrorState status={429} title="Too many pages in a short time" icon="clock">
+    <p>This account has opened a lot of pages in the last hour, so pages are paused for {wait}, until <time datetime={until.toISOString()}>{at} UTC</time>.</p>
+    <p class="err-note">Agents and scripts should use the API, which has its own limits: <code>GET /api/v3/rate_limit</code> says where they stand.</p>
+    {soon && <Fragment slot="actions"><Button href={back}>Try again</Button></Fragment>}
+  </ErrorState>
 </Layout>
+<style>
+  .err-note { font-size: var(--text-sm); color: var(--fg-muted); }
+</style>

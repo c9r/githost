@@ -6,15 +6,12 @@
  * participating, and one repository.
  */
 import Blankslate from "../../components/Blankslate.astro";
-import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
 import type { IconName } from "../../components/icons";
-import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Pagination from "../../components/Pagination.astro";
-import SubNav from "../../components/SubNav.astro";
 import Time from "../../components/Time.astro";
 import Who from "../../components/Who.astro";
 import Layout from "../../layouts/Layout.astro";
@@ -161,6 +158,9 @@ const empty = {
   participating: { title: "No threads you take part in", text: "Threads you authored, were assigned, mentioned in or asked to review appear here." },
   all: { title: "No notifications", text: "When someone comments on, reviews or mentions you in anything you take part in, it lands here." },
 }[view];
+const unreadIn = new Map<string, number>();
+for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);
+const unreadAll = recent.filter((t) => t.unread).length;
 ---
 <Layout title="Notifications" section={null}>
   <PageHeader title="Notifications" description="Pull requests, issues and runs you take part in, newest first.">
@@ -172,155 +172,332 @@ const empty = {
       </form>
     )}
   </PageHeader>
-  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="note">{note.text}</Flash>}
-  <div class="filters">
-    <SubNav label="Notification filters" items={views} />
-    {repos.length > 0 && <SubNav label="Repository" items={repoItems} />}
-  </div>
-  {notices.length > 0 && (
-    <Box title="Your account" flush level={2}>
-      <ul class="box-rows">
-        {notices.map((t) => (
-          <li class:list={["box-row", "thread", { unread: t.unread }]}>
-            <span class="kind" title="Account notice"><Icon name="alert" /></span>
-            <div class="box-row-main">
-              <a class="title" href={t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
-                {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
-              </a>
-              <div class="box-row-meta meta"><span>Account notice</span><Time at={Date.parse(t.updated_at)} /></div>
-            </div>
-            <div class="box-row-side actions">
-              {t.unread && (
-                <form method="post" action={here()}>
-                  <input type="hidden" name="action" value="read" />
-                  <input type="hidden" name="id" value={t.id} />
-                  <input type="hidden" name="title" value="the account notice" />
-                  <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark the account notice read">Mark as read</Button>
-                </form>
-              )}
-              <form method="post" action={here()}>
-                <input type="hidden" name="action" value="done" />
-                <input type="hidden" name="id" value={t.id} />
-                <input type="hidden" name="title" value="the account notice" />
-                <Button type="submit" size="sm" variant="invisible" icon="check" aria-label="Done with the account notice">Done</Button>
-              </form>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </Box>
-  )}
-  {threads.length === 0 ? (
-    notices.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
-  ) : (
-    <div class="groups">
-      {[...groups].map(([full, list]) => (
-        <Box title={handle(full)} flush level={2}>
-          {/* An org's invitation is the org's own thread (its "repository" is the org). */}
-          {list.every((t) => t.subject.type === "OrganizationInvitation")
-            ? <a slot="actions" class="repo-link" href={`/${encodeURIComponent(full)}`}>Open organization</a>
-            : <a slot="actions" class="repo-link" href={repoPath(handle(full))}>Open repository</a>}
-          <ul class="box-rows">
-            {list.map((t) => (
-              <li class:list={["box-row", "thread", { unread: t.unread }]}>
-                <span class="kind" title={KIND[t.subject.type]}><Icon name={ICON[t.subject.type] ?? "bell"} /></span>
-                <div class="box-row-main">
-                  <a class="title" href={link(t)}>
+  {note && <div class="note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash></div>}
+  <div class="nt">
+    <div class="nt-nav">
+      <nav aria-label="Notification filters" class="nt-views">
+        <ul>
+          {views.map((v) => <li><a href={v.href} aria-current={v.current ? "page" : undefined}><Icon name={v.icon} /><span>{v.label}</span>{v.label === "Unread" && unreadAll > 0 && <span class="nt-count">{unreadAll}</span>}</a></li>)}
+        </ul>
+      </nav>
+      {repos.length > 0 && (
+        <nav aria-labelledby="nt-repos-h" class="nt-repos">
+          <p id="nt-repos-h" class="nt-nav-h">Repositories</p>
+          <ul>
+            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.label !== "Every repository" && (unreadIn.get(repos.find((x) => handle(x) === r.label) ?? "") ?? 0) > 0 && <span class="nt-count">{unreadIn.get(repos.find((x) => handle(x) === r.label)!)}</span>}</a></li>)}
+          </ul>
+        </nav>
+      )}
+    </div>
+    <div class="nt-main">
+      {notices.length > 0 && (
+        <section class="nt-group" aria-labelledby="g-account">
+          <div class="nt-group-head">
+            <h2 id="g-account">Your account</h2>
+            <span class="nt-group-n">{notices.length}</span>
+          </div>
+          <ul class="nt-rows">
+            {notices.map((t) => (
+              <li class:list={["thread", { unread: t.unread }]}>
+                <span class="nt-kind" title="Account notice"><Icon name="alert" /></span>
+                <div class="nt-body">
+                  <a class="title" href={t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
                     {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
                   </a>
-                  <div class="box-row-meta meta">
-                    <span>{KIND[t.subject.type]}{numberOf(t) ? ` #${numberOf(t)}` : ""}</span>
-                    <Label size="sm" variant={PARTICIPATING.has(t.reason) ? "accent" : "default"}>{REASON[t.reason] ?? t.reason}</Label>
-                    {t.actor && <span class="by">by <Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
-                    <Time at={Date.parse(t.updated_at)} />
-                  </div>
+                  <p class="meta">
+                    <span>Account notice</span>
+                    <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
+                  </p>
                 </div>
-                <div class="box-row-side actions">
+                <div class="actions">
                   {t.unread && (
                     <form method="post" action={here()}>
                       <input type="hidden" name="action" value="read" />
                       <input type="hidden" name="id" value={t.id} />
-                      <input type="hidden" name="title" value={t.subject.title} />
-                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark “${t.subject.title}” read`}>Mark as read</Button>
+                      <input type="hidden" name="title" value="the account notice" />
+                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark the account notice read">Mark as read</Button>
                     </form>
                   )}
                   <form method="post" action={here()}>
                     <input type="hidden" name="action" value="done" />
                     <input type="hidden" name="id" value={t.id} />
-                    <input type="hidden" name="title" value={t.subject.title} />
-                    <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${t.subject.title}”`}>Done</Button>
+                    <input type="hidden" name="title" value="the account notice" />
+                    <Button type="submit" size="sm" variant="invisible" icon="check" aria-label="Done with the account notice">Done</Button>
                   </form>
                 </div>
               </li>
             ))}
           </ul>
-        </Box>
-      ))}
+        </section>
+      )}
+      {threads.length === 0 ? (
+        notices.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>
+      ) : (
+        <div class="groups">
+          {[...groups].map(([full, list]) => (
+            <section class="nt-group" aria-labelledby={`g-${handle(full).replace(/[^\w-]/g, "-")}`}>
+              <div class="nt-group-head">
+                {/* An org's invitation is the org's own thread (its "repository" is the org). */}
+                <h2 id={`g-${handle(full).replace(/[^\w-]/g, "-")}`}><a href={list.every((t) => t.subject.type === "OrganizationInvitation") ? `/${encodeURIComponent(full)}` : repoPath(handle(full))}>{handle(full)}</a></h2>
+                <span class="nt-group-n">{list.length}</span>
+              </div>
+              <ul class="nt-rows">
+                {list.map((t) => (
+                  <li class:list={["thread", { unread: t.unread }]}>
+                    <span class="nt-kind" title={KIND[t.subject.type]}>
+                      <Icon name={ICON[t.subject.type] ?? "bell"} />
+                    </span>
+                    <div class="nt-body">
+                      <a class="title" href={link(t)}>
+                        {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
+                      </a>
+                      <p class="meta">
+                        <span>{KIND[t.subject.type]}{numberOf(t) ? ` #${numberOf(t)}` : ""}</span>
+                        <span class="nt-dot">{REASON[t.reason] ?? t.reason}</span>
+                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
+                        <span class="nt-dot"><Time at={Date.parse(t.updated_at)} /></span>
+                      </p>
+                    </div>
+                    <div class="actions">
+                      {t.unread && (
+                        <form method="post" action={here()}>
+                          <input type="hidden" name="action" value="read" />
+                          <input type="hidden" name="id" value={t.id} />
+                          <input type="hidden" name="title" value={t.subject.title} />
+                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark “${t.subject.title}” read`}>Mark as read</Button>
+                        </form>
+                      )}
+                      <form method="post" action={here()}>
+                        <input type="hidden" name="action" value="done" />
+                        <input type="hidden" name="id" value={t.id} />
+                        <input type="hidden" name="title" value={t.subject.title} />
+                        <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${t.subject.title}”`}>Done</Button>
+                      </form>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+      {(older || newer) && <Pagination label="Notification pages" newest={page > 2 ? here({ page: null }) : undefined} newer={newer} older={older} />}
     </div>
-  )}
-  {(older || newer) && <Pagination label="Notification pages" newest={page > 2 ? here({ page: null }) : undefined} newer={newer} older={older} />}
+  </div>
 </Layout>
 <style>
   .note {
-    margin-bottom: var(--space-3);
-  }
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-4);
     margin-bottom: var(--space-4);
   }
+  .nt {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    gap: var(--space-6);
+    align-items: start;
+  }
+  /* The views and repositories: a quiet side list, the current one on the selected fill. */
+  .nt-nav {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    position: sticky;
+    top: var(--space-4);
+  }
+  .nt-nav ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nt-nav a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 2rem;
+    padding: 0 var(--space-2);
+    color: var(--fg-default);
+    font-size: var(--text-sm);
+    text-decoration: none;
+  }
+  .nt-nav a > span:first-of-type {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nt-nav a :global(svg) {
+    color: var(--fg-muted);
+  }
+  .nt-nav a:hover {
+    background: var(--bg-hover);
+  }
+  .nt-nav a[aria-current="page"] {
+    background: var(--bg-selected);
+    font-weight: var(--fw-medium);
+  }
+  .nt-nav-h {
+    margin: 0 0 var(--space-1);
+    padding: 0 var(--space-2);
+    font-size: var(--text-meta);
+    font-weight: var(--fw-semibold);
+    color: var(--fg-muted);
+  }
+  .nt-count {
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+    font-weight: var(--fw-normal);
+  }
+  .nt-main,
   .groups {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
   }
-  .kind {
-    color: var(--fg-muted);
-    padding-top: 2px;
+  .nt-group {
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
   }
-  .thread.unread .kind {
+  .nt-group-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--card-pad);
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border-default);
+  }
+  .nt-group-head h2 {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: var(--fw-semibold);
+  }
+  .nt-group-n {
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+  }
+  .nt-rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .thread {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
+    align-items: start;
+    padding: var(--space-3) var(--card-pad);
+  }
+  .thread + .thread {
+    border-top: 1px solid var(--border-muted);
+  }
+  /* Unread: a clay bar at the row's edge and a clay icon; the title keeps its row weight. */
+  .thread.unread::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    background: var(--border-current);
+  }
+  .nt-kind {
+    color: var(--fg-subtle);
+    padding-top: 3px;
+  }
+  .thread.unread .nt-kind {
     color: var(--fg-accent);
   }
-  .title {
-    color: var(--fg-default);
-    overflow-wrap: anywhere;
+  .nt-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
-  .thread.unread .title {
-    font-weight: 600;
+  .title {
+    font-size: var(--text-body);
+    font-weight: var(--fw-medium);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+  }
+  .thread:not(.unread) .title {
+    font-weight: var(--fw-normal);
+  }
+  .title:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
   }
   .meta {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
-    margin-top: var(--space-1);
+    gap: 0 var(--space-2);
+    min-height: 24px;
+    margin: 0;
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .meta :global(.who a) {
+    line-height: 24px;
+  }
+  .nt-dot::before {
+    content: "·";
+    margin-right: var(--space-2);
+    color: var(--fg-subtle);
   }
   .by {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
   }
   .actions {
     display: flex;
     gap: var(--space-1);
   }
-  /* Narrow: Read and Done go on a row under the meta, so the title and meta keep the width. */
-  @media (max-width: 599.98px) {
-    .thread {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      column-gap: var(--space-3);
-      row-gap: var(--space-2);
-    }
-    .thread .actions {
-      grid-column: 2;
-    }
+  .actions :global(.btn-invisible) {
+    color: var(--fg-muted);
+  }
+  .actions :global(.btn-invisible:is(:hover, :focus-visible)) {
+    color: var(--fg-default);
   }
   .actions form,
   form[slot="actions"] {
     margin: 0;
   }
-  .repo-link {
-    font-size: var(--text-sm);
+  @media (max-width: 47.99rem) {
+    .nt {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-4);
+    }
+    .nt-nav {
+      position: static;
+      gap: var(--space-2);
+    }
+    .nt-nav ul {
+      flex-direction: row;
+      overflow-x: auto;
+      gap: var(--space-1);
+    }
+    .nt-nav a {
+      white-space: nowrap;
+      border: 1px solid var(--border-default);
+      background: var(--bg-canvas);
+      padding: 0 var(--space-3);
+    }
+    .nt-nav-h {
+      display: none;
+    }
+  }
+  /* Narrow: Read and Done go on a row under the meta, so the title and meta keep the width. */
+  @media (max-width: 599.98px) {
+    .thread {
+      grid-template-columns: 1.25rem minmax(0, 1fr);
+      padding: var(--space-3) var(--space-4);
+    }
+    .thread .actions {
+      grid-column: 2;
+    }
   }
 </style>
