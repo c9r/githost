@@ -79,7 +79,7 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/repos/{r}": 6, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
   "GET /api/repos/{r}/events": 6, // authorize ≤3 (its policy names the tenant) + ≤3 Tenant probes (wait=)
   "GET /api/repos/{r}/log": 4,
-  // The record summary (src/repo/record.ts): authorize ≤3 + 1 Repo DO read. Computed by the Repo
+  // The record summary (src/repo/record.ts), the root's page or a project's (`?project=`): authorize ≤3 + 1 Repo DO read. Computed by the Repo
   // DO's alarm after ref updates (engine 1 + D1 ≤1 there), never on a read.
   "GET /api/repos/{r}/record": 4,
   "GET /api/v3/notifications": 2,
@@ -771,12 +771,13 @@ export async function budgetChecks(h: Helpers) {
         `/api/repos/${encodeURIComponent(big)}`,
         `/api/repos/${encodeURIComponent(big)}/events?limit=100`,
         `/api/repos/${name}/record`,
+        `/api/repos/${name}/record?project=projects/x`,
         `/api/repos/${encodeURIComponent(big)}/record`,
       ]) {
         const g = await call("GET", path, admin);
-        // A repository without .githost/ has no record (404), at the same cost as one with.
+        // A repository without .githost/ has no record (404), nor projects, at the same cost as one with.
         expect(
-          g.status === 200 || (path.endsWith("/record") && g.status === 404),
+          g.status === 200 || (/\/record(\?|$)/.test(path) && g.status === 404),
           `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`,
         );
       }

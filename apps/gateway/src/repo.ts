@@ -1660,13 +1660,14 @@ export class Repo extends DurableObject<Env> {
   }
 
   /**
-   * GET /api/repos/:repo/record (repo/record.ts): the stored summary, its for_you lines for this
-   * viewer. DO SQL only; a summary older than the refs is left as it is while its compute is due.
+   * GET /api/repos/:repo/record[?project=] (repo/record.ts): a page of the stored record, its
+   * for_you lines for this viewer. DO SQL only; a record older than the refs is left as it is while
+   * its compute is due.
    */
-  async recordSummary(viewer: {
-    login: string | null;
-    owner: boolean;
-  }): Promise<record.RecordSummary | null> {
+  async recordSummary(
+    viewer: { login: string | null; owner: boolean },
+    project = "",
+  ): Promise<record.RecordSummary | null | "no-project"> {
     record.recordFirst(this.sql);
     if (record.recordStale(this.sql))
       await retainBy(
@@ -1674,7 +1675,7 @@ export class Repo extends DurableObject<Env> {
         "record",
         Date.now() + record.RECORD_DELAY_MS,
       );
-    return record.readRecord(this.sql, viewer);
+    return record.readRecord(this.sql, viewer, project);
   }
 
   /** What this repository keeps only for a while (src/retention.ts, docs/RETENTION.md): one bounded page of each, when due. */
