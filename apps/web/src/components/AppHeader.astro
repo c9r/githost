@@ -9,15 +9,19 @@
  * count; absent means no dot).
  */
 import { avatarMenu, createMenu, SECTIONS, type SectionKey } from "../lib/nav";
-import { dashboardPath, notificationsPath, searchPath } from "../lib/format";
+import { dashboardPath, notificationsPath, repoSearchPath, searchPath } from "../lib/format";
 import Icon from "./Icon.astro";
 import IdentityMark from "./IdentityMark.astro";
 import Menu from "./Menu.astro";
 interface Props {
   /** The current section, marked aria-current in the navigation. */
   section?: SectionKey | null;
+  /** On a repository's pages: search scopes to it (a chip in the field, removable). */
+  repo?: { name: string; full: string } | null;
 }
-const { section = null } = Astro.props;
+const { section = null, repo = null } = Astro.props;
+/** The scope chip's words: the repository's own name. */
+const scopeName = repo ? repo.full.split("/").at(-1)! : "";
 const me = Astro.locals.me;
 const unread = Astro.locals.unread ?? 0;
 const create = me ? createMenu(me) : [];
@@ -59,13 +63,20 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
     )}
     {me && (
       <div class="app-header-tools">
-        <form class="search" role="search" aria-label="Site" method="get" action={searchPath()}>
+        <form class:list={["search", { scoped: !!repo }]} role="search" aria-label="Site" method="get" action={searchPath()} style={repo ? `--scope-ch:${Math.min(scopeName.length, 14)}` : undefined}>
           <label for="global-search" class="sr-only">Search</label>
           <Icon name="search" class="search-icon" />
-          <input id="global-search" name="q" type="search" value={q} placeholder="Search or jump to…" autocomplete="off" aria-keyshortcuts="/" />
+          {repo && (
+            <label class="search-scope" title={`Searching ${repo.full}: uncheck to search all of githost`}>
+              <input type="checkbox" name="repo" value={repo.full} checked aria-label={`Search only in ${repo.full}`} />
+              <span class="search-scope-name">{scopeName}</span>
+              <Icon name="x" size={12} />
+            </label>
+          )}
+          <input id="global-search" name="q" type="search" value={q} placeholder={repo ? `Search ${scopeName}` : "Search or jump to…"} data-global="Search or jump to…" data-scoped={repo ? `Search ${scopeName}` : undefined} autocomplete="off" aria-keyshortcuts="/" />
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </form>
-        <a class="icon-btn search-link" href={searchPath()} aria-label="Search"><Icon name="search" /></a>
+        <a class="icon-btn search-link" href={repo ? repoSearchPath(repo.name) : searchPath()} aria-label={repo ? `Search ${repo.full}` : "Search"}><Icon name="search" /></a>
         <Menu label="Create new…" icon="plus" caret align="end" class="create-menu">
           {create.length > 0 ? (
             <ul class="menu-list">
@@ -100,3 +111,22 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
     )}
   </div>
 </header>
+<script>
+  // The scope chip is a checkbox (it works without this); here, the placeholder follows it, and
+  // Backspace in an empty field removes the scope, as in GitHub's field.
+  for (const cb of document.querySelectorAll<HTMLInputElement>(".search-scope input")) {
+    const field = cb.form?.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!field) continue;
+    const sync = () => {
+      field.placeholder = (cb.checked ? field.dataset.scoped : field.dataset.global) ?? field.placeholder;
+      cb.form?.classList.toggle("scoped", cb.checked);
+    };
+    cb.addEventListener("change", sync);
+    field.addEventListener("keydown", (e) => {
+      if (e.key === "Backspace" && !field.value && cb.checked) {
+        cb.checked = false;
+        sync();
+      }
+    });
+  }
+</script>
