@@ -208,6 +208,13 @@ describe("tenant index: org facts (who reads a repository, as can() says)", () =
     expect(await T.readers("acme2/proj", ["sam", "zed"], ["sam"])).toEqual(["sam"]);
   });
 
+  it("readersOf adds up a repository's readers over a batch's events, never keeps the last event's alone", async () => {
+    // Two events of one repository in a notify batch: olive asked by the first, mia by the second.
+    await T.ingest([orgEv("organization", "member_added", member("mia", "member")), orgEv("organization", "edited", { default_repository_permission: "read", changes: {} })]);
+    const r = (await T.stub().readersOf([{ repo: "acme2/proj", logins: ["olive"] }, { repo: "acme2/proj", logins: ["mia", "zed"] }])) as Record<string, string[]>;
+    expect(r["acme2/proj"].sort()).toEqual(["mia", "olive"]);
+  });
+
   it("readersOf expands @org/team mentions to members who read, only for an actor in the org", async () => {
     await T.ingest([
       orgEv("team", "created", { team: team(9, "Docs") }),
