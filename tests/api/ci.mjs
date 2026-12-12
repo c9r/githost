@@ -876,7 +876,8 @@ export async function ciChecks(t) {
     await api("GET", `/actions/runs/${big.runId}/logs`, rita, undefined, 422); // > LOG_ZIP_JOBS jobs: read per job
     // The Actions pages over it, as a signed-in human reader: the gateway's and the web Worker's counts.
     const hu = await ok("POST", "/api/users", { body: { login: `ci-hu-${stamp}` } });
-    await ok("PUT", `/api/repos/${R}/grants/${hu.name}`, { body: { role: "read" } });
+    const inv = (await ok("PUT", `/api/repos/${R}/grants/${hu.name}`, { body: { role: "read" } })).invitation;
+    await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, { auth: `Bearer ${hu.token}` });
     const { session } = await ok("POST", "/api/session", { auth: null, body: { name: hu.name, token: hu.token } });
     for (const page of [`/acceptance/${R}/actions`, `/acceptance/${R}/actions/runs/${big.runId}`, `/acceptance/${R}/actions/jobs/${ids[0]}`]) {
       const r = await call("GET", page, { auth: null, headers: { cookie: `githost_session=${session}` } });
@@ -1766,7 +1767,8 @@ export async function ciChecks(t) {
       eq(anns.find((a) => a.annotation_level === "warning")?.path, ".github", "no file: .github");
       // The Files tab, as a signed-in reader: under new line 3 of src/calc.txt, escaped.
       const hu = await ok("POST", "/api/users", { body: { login: `ci-ann-${stamp}` } });
-      await ok("PUT", `/api/repos/${E}/grants/${hu.name}`, { body: { role: "read" } });
+      const inv = (await ok("PUT", `/api/repos/${E}/grants/${hu.name}`, { body: { role: "read" } })).invitation;
+      await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, { auth: `Bearer ${hu.token}` });
       const { session } = await ok("POST", "/api/session", { auth: null, body: { name: hu.name, token: hu.token } });
       const page = `/acceptance/${E}/pull/${pr.number}/files`;
       const r = await call("GET", page, { auth: null, headers: { cookie: `githost_session=${session}` } });
