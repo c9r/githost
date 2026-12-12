@@ -7,7 +7,8 @@
 import { parseRepo } from "../accounts/names";
 import { type Env } from "../env";
 import type { Action, Role } from "./actions";
-import { ACCEPTANCE_ORG, authenticate } from "./authorize";
+import { ACCEPTANCE_ORG, type Authenticated, authenticate, readerOf } from "./authorize";
+import type { RepoRow as MetaRepoRow, Search as MetaSearchInput } from "../search/meta";
 import { can, type RepoPolicy, type Subject } from "./can";
 import { tenantStub } from "../env";
 import { homeOf, homeTenant } from "../events/tenant-reads";
@@ -69,4 +70,27 @@ export async function readableEach(
     }
   }
   return { subject, repos, next: rows.length === limit ? rows[rows.length - 1].name : null };
+}
+
+/**
+ * Repository search over the caller's home Tenant (step 4, search facts): every repository the
+ * caller holds a role on is there, its own and those fed to it, so one call answers with an exact
+ * best match and total. `anonymous` without a credential; `admin` for a site administrator, who
+ * searches the directory instead (every repository's facts, while the directory has them). `known`:
+ * the caller already authenticated in this request (repo:'s authorizeAll), so it isn't asked twice.
+ */
+export async function searchHome(
+  env: Env,
+  req: Request,
+  s: MetaSearchInput,
+  known?: Authenticated,
+): Promise<{ anonymous: true } | { admin: true } | { total: number; rows: (MetaRepoRow & { score: number })[] }> {
+  const auth = known ?? (await authenticate(env, req));
+  const p = auth.principal;
+  if (!p || auth.subject.type === "Anonymous") return { anonymous: true };
+  if (p.admin) return { admin: true };
+  const reader = readerOf(p, auth.subject);
+  const t = await homeTenant(env, reader);
+  if (t === null) return { total: 0, rows: [] };
+  return tenantStub(env, t).searchRepos(reader, s);
 }
