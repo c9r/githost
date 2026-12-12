@@ -33,21 +33,25 @@ flowchart LR
   subgraph DOs["Durable Objects (SQLite)"]
     repo["Repo, one per repository:<br/>refs, ref log, packs, issues,<br/>pull requests, reviews, events"]
     acct["Account: people, agents,<br/>orgs, teams, tokens"]
-    reg["Registry: names and ids (writes)"]
-    idx["Index: cross-repository views (writes)"]
+    reg["Registry: names, ids, the directory (writes)"]
+    tenant["Tenant, one per org or person:<br/>its feed, repositories, pull requests,<br/>members, teams, and the views<br/>of its people into other tenants"]
+    idx["Index: the old index, kept one release<br/>(fills tenants after an upgrade)"]
     inbox["Inbox: notifications"]
     search["Search: code index manifests"]
   end
 
   gw --> repo & acct & inbox & search
+  gw -->|cross-repository reads| tenant
   gw -->|writes| reg
-  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS:<br/>accounts, repos, grants")]
+  reg -->|mirror| d1acc[("D1 DB_ACCOUNTS: accounts, repos,<br/>grants, and the directory:<br/>each one's tenant")]
   idx -->|mirror| d1idx[("D1 DB_INDEX:<br/>feed, repos, access, reviews")]
-  gw -->|global reads, sessions| d1acc & d1idx
+  gw -->|the directory, sessions| d1acc
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
-  q --> idx & inbox & search
+  q --> tenant & inbox & search
+  tenant -->|a person's view, fed on write| tenant
+  idx -->|backfill| tenant
 
   gw -->|anything that computes| engine["Engine Container (Rust, gix):<br/>index and check packs, fetch packs,<br/>merges, blame, diff, repack, search"]
   engine <--> r2
