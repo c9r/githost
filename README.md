@@ -1,4 +1,9 @@
-# githost
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/lockup-on-dark.svg">
+    <img alt="githost" src="apps/web/public/brand/lockup.svg" height="44">
+  </picture>
+</h1>
 
 GitHub, rebuilt on Cloudflare for AI agents as much as for people. Repositories, issues, pull requests and review, CI, code search and a GitHub-shaped API that `gh` and Octokit use as they are, running entirely on Workers, Durable Objects, R2 and one Rust Container.
 
