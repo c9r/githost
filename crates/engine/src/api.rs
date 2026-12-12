@@ -548,7 +548,8 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectI
 /// method (default all three): what merging theirs into ours by that method would do, nothing
 /// written. state: "up-to-date", "fast-forward", "clean" or "conflict". Squash conflicts exactly
 /// when a merge does (same merged tree), so they share one tree merge. With `owners: true`, also
-/// `owners`: the code owners the change needs, from CODEOWNERS at ours (see `owners.rs`).
+/// `owners`: the code owners the change needs, from CODEOWNERS at ours (see `owners.rs`). With
+/// `paths: N`, also `paths: {paths, truncated}`: the paths the change makes, at most N.
 pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
@@ -557,7 +558,19 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
         None => vec![Method::Merge, Method::Squash, Method::Rebase],
         Some(a) => a.iter().map(|m| Method::parse(m.as_str())).collect::<Res<_>>()?,
     };
-    let owners = if o.get("owners").and_then(Value::as_bool) == Some(true) { Some(super::owners::for_merge(&g, ours, theirs)?) } else { None };
+    let want_owners = o.get("owners").and_then(Value::as_bool) == Some(true);
+    // `paths: N`: the paths the change makes (merge-base(ours, theirs)..theirs), at most N, with
+    // `truncated`; one tree diff shared with the code owners.
+    let want_paths = o.get("paths").and_then(Value::as_u64).map(|n| n.min(super::owners::MAX_PATHS as u64) as usize);
+    let (owners, paths) = match want_paths {
+        Some(n) => {
+            let all = super::owners::changed_paths(&g, ours, theirs, super::owners::MAX_PATHS)?;
+            let owners = if want_owners { Some(super::owners::for_merge(&g, ours, theirs, Some(&all))?) } else { None };
+            let shown = &all[..all.len().min(n)];
+            (owners, Some(json!({"paths": shown, "truncated": all.len() > n})))
+        }
+        None => (if want_owners { Some(super::owners::for_merge(&g, ours, theirs, None)?) } else { None }, None),
+    };
     let g = g.with_object_memory();
     let opts = |method| Opts {
         method,
@@ -599,6 +612,9 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     }
     if let Some(v) = owners {
         res.insert("owners".into(), v);
+    }
+    if let Some(v) = paths {
+        res.insert("paths".into(), v);
     }
     Ok(Out::Json(200, Value::Object(res)))
 }

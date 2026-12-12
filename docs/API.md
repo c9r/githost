@@ -844,6 +844,15 @@ paths are unknown and nothing is recorded for it, never a wrong list. Paths add 
 pushes, up to **1,000**. They go when the branch is deleted, when its pull request is merged or
 closed, or after **30 days** without a push.
 
+**Measured against the pull request's base.** Once a branch has an open pull request, its paths are
+what the pull request changes: the paths from the merge base of its base and its head to its head,
+up to **1,000** in path order. The pull request's code owners pass measures them each time its head
+moves (in the same engine call, so it costs nothing more), and they replace the branch's paths,
+seconds after the push. A branch cut from `stable` with a pull request into `stable` stops counting
+`stable`'s own divergence from the default branch, so a third branch that changes only that
+divergence overlaps `stable` but not it. Branches stacked with no pull request between them are
+still measured against the default branch.
+
 A branch and the base of its open pull request are one line of work, not an overlap: a branch cut
 from `stable` carries `stable`'s changes, so the two are never reported to each other (at push, in
 events, by `GET …/overlaps?ref=`, or on the pull request page), whichever way round. Other branches
