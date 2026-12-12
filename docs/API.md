@@ -61,6 +61,37 @@ access to whatever its account can reach. (`POST /acceptance/agents` is the same
 agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first human with
 `admin: true`, then sign in as them.
 
+`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this (docs/BACKUP.md): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
+
+### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
+Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
+"siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
+
+### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
+The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
+backup: a backup must not miss an account the copy lags behind. One call a page.
+
+### `GET /api/admin/accounts/:login` (admin)
+One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
+"siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",
+"createdAt", "identities"}`. `identities`: a person's linked sign-in identities, `[{"provider",
+"issuer", "subject", "email", "createdAt", "lastUsedAt"}]` (empty for agents and organizations).
+Never a token, session or secret.
+
+### `POST /api/admin/accounts/:login/identities` (admin)
+`{"provider", "issuer", "subject", "email"?, "createdAt"?, "lastUsedAt"?}` → `201 {"status":
+"linked"}`, or `200 {"status": "already"}`. Links a sign-in identity to a person as a backup
+recorded it, with its times (milliseconds), so they sign in through their provider as before.
+`404` if no person has that login; `409` if the identity signs in as another account, or the person
+already has as many identities as allowed.
+
+### `POST /api/admin/pitr` (admin)
+`{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
+"name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
+recovery of one Durable Object to a moment in the last 30 days, or to a bookmark (an earlier
+answer's `undo` reverses it). `422` when Cloudflare refuses the moment; in local development
+always, since workerd keeps no history. docs/BACKUP.md, "On a bad day".
+
 ### `POST /api/users` (admin)
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
@@ -128,7 +159,8 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
   out, it keeps its current value).
 - `PUT /api/admin/instance` (admin) `{"name"}`: 1 to 60 characters; default `githost`.
 - `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
-  /api/admin/signin/invites/:email` → `204`.
+  /api/admin/signin/invites/:email` → `204`. A restore also gives `"invitedBy"`, `"createdAt"`,
+  `"usedBy"` and `"usedAt"`, as `GET /api/admin/signin` listed them.
 
 ## Organizations and teams
 
@@ -1579,22 +1611,22 @@ Errors: 403 (not yours to make, the author rule, a missing role), 409 (already d
 
 ## Rate limits
 
-`/api/v3` and `/api/graphql` are rate limited as GitHub's are, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own. Git (`info/refs`, `git-upload-pack`, `git-receive-pack`), the acceptance endpoints and the UI's `/api/*` routes are never limited. Neither is browsing, which has its own page-view limit (below). The browser's own calls (islands, with the session cookie) count as API calls.
+Every authenticated request is rate limited as GitHub's API is, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own: `/api/v3`, `/api/graphql`, the legacy `/api/*` routes, and git (`info/refs`, `git-upload-pack`, `git-receive-pack`), each request 1 against `core`. Anonymous requests count against their IP's limit. So do credentials that don't verify, and a token whose login no account could have is refused before anything looks it up. Git's refusals are plain text, which git prints. The acceptance endpoints are never limited. Browsing has its own page-view limit (below): the web UI's reads aren't charged as API calls, but its writes (every form post) are, toward the secondary limit too. The browser's own calls (islands, with the session cookie, such as a running job's log) count as API calls, never as page views.
 
 **Limits.**
 
 | Resource | Who | Limit |
 |---|---|---|
-| `core` (every `/api/v3` request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
+| `core` (every `/api/v3`, legacy `/api/*` and git request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
 | `graphql` (points) | the same | 5,000 points an hour |
 | `core` | a job's `GITHUB_TOKEN` (calls from workflow steps; docs/CI.md) | 1,000 an hour, per job |
 | `core` | anonymous, per IP | 60 a minute (see below) |
-| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3`; GraphQL mutations) | 80 a minute and 500 an hour |
+| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 | none | the administrator token (`$ACCEPTANCE_TOKEN`) | exempt |
 
 The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted.
 
-**Headers** on every `/api/v3` answer, and on every `/api/graphql` answer past parsing and planning:
+**Headers** on every `/api/v3` answer, on legacy `/api/*` and git answers that checked a credential, and on every `/api/graphql` answer past parsing and planning:
 
 - `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Used`;
 - `X-RateLimit-Reset` (epoch seconds);

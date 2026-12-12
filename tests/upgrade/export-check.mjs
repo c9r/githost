@@ -1,10 +1,11 @@
 // Export and restore (docs/BACKUP.md), on the upgrade test's seeded state (tests/upgrade/run.mjs):
 // export the seeded repository `upa` with scripts/backup.mjs, verify the files, restore them into a
-// new repository on the same instance, back up the whole instance, and restore into a second, empty
-// instance; then read each copy as the original was read (snapshot.mjs) and compare. Returns
-// problems as readable lines.
+// new repository on the same instance, back up the whole instance (accounts too), and restore the
+// backup onto a second, empty instance; then read each copy as the original was read (snapshot.mjs)
+// and compare, and compare the accounts. Returns problems as readable lines.
 import { join } from "node:path";
-import { backupAll, client, exportRepo, restoreRepo, verifyExport } from "../../scripts/backup.mjs";
+import { readFileSync } from "node:fs";
+import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo, verifyExport } from "../../scripts/backup.mjs";
 import { compare, snapshot } from "./snapshot.mjs";
 
 /** The seed's grants on upa (seed.mjs): a restore keeps the target's access, so they're granted again. */
@@ -27,7 +28,18 @@ function asOriginal(snap, name) {
   return JSON.parse(JSON.stringify(snap.repos.upa).replace(new RegExp(`\\b${name}\\b`, "g"), "upa"));
 }
 
+/** Lists of accounts come in account-id order, and another instance has its own ids: order by login. */
+function byLogin(snap) {
+  const out = JSON.parse(JSON.stringify(snap));
+  // Matched by login, not by the instance's ids (which DIFFERS ignores anyway).
+  for (const k of ["collaborators", "assignees"])
+    if (Array.isArray(out[k])) out[k] = out[k].map(({ id, node_id, ...rest }) => rest).sort((a, b) => String(a.login).localeCompare(String(b.login)));
+  return out;
+}
+
 function differences(want, got) {
+  want = byLogin(want);
+  got = byLogin(got);
   return compare({ repos: { upa: want } }, { repos: { upa: got } }).filter((d) => !DIFFERS.some((re) => re.test(d.split(":")[0])));
 }
 
@@ -54,6 +66,17 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
   const same = await snapshot({ base, admin, manifest: aimed(manifest, "upa-copy"), work: join(work, "snap-copy") });
   for (const d of differences(want, asOriginal(same, "upa-copy"))) problems.push(`restored on the same instance: ${d}`);
 
+  // Sign-in as a backup carries it: a person with a linked identity (no secret), the instance's
+  // name and join policy, and invites, one used up by that person's identity.
+  await c.json("POST", "/api/users", { body: { login: "upid" } });
+  await c.json("PUT", "/api/admin/instance", { body: { name: "Upgrade test" } });
+  await c.json("PUT", "/api/admin/signin", { body: { join: "domains", domains: ["example.com"], verifiedEmail: true } });
+  await c.json("POST", "/api/admin/signin/invites", { body: { email: "upid@example.com" } });
+  await c.json("POST", "/api/admin/signin/invites", { body: { email: "later@example.com" } });
+  await c.json("POST", "/api/admin/accounts/upid/identities", {
+    body: { provider: "oidc", issuer: "https://id.example.com", subject: "u-1", email: "upid@example.com", createdAt: 1_700_000_000_000, lastUsedAt: 1_700_000_100_000 },
+  });
+
   // The instance backup: every repository, one bounded request at a time, each export whole.
   const all = join(work, "backup");
   const b = await backupAll(c, all);
@@ -63,24 +86,47 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
     else for (const p of await verifyExport(join(all, ...name.split("/")))) problems.push(`backup of ${name}: ${p}`);
   }
 
-  // A second, empty instance: the people and agents exist there by login, with tokens of their own.
+  if (!b.accounts) problems.push("backup: no accounts exported");
+
+  // A second, empty instance: the whole backup restored onto it, accounts first. Nobody there has
+  // a credential until an administrator gives one, so each principal gets a new token (rotation).
   const other = await serveEmpty();
   try {
     const o = client(other.base, admin);
+    const r = await restoreAll(o, all);
+    for (const f of r.failed) problems.push(`restore-all: ${JSON.stringify(f)}`);
+    for (const name of b.done) if (!r.done.includes(name)) problems.push(`restore-all: ${name} not restored`);
+
+    // The accounts, as exported again from there: the same, but for ids and creation times.
+    const lines = (f) => readFileSync(f, "utf8").split("\n").filter(Boolean).slice(1).map((l) => JSON.parse(l));
+    await exportAccounts(o, join(work, "accounts-other.jsonl"));
+    const strip = (a) => JSON.stringify({ ...a, id: undefined, createdAt: undefined });
+    const theirs = new Map(lines(join(work, "accounts-other.jsonl")).map((a) => [a.login, a]));
+    for (const a of lines(join(all, "accounts.jsonl")))
+      if (!theirs.has(a.login)) problems.push(`accounts: ${a.login} not restored`);
+      else if (strip(a) !== strip(theirs.get(a.login))) problems.push(`accounts: ${a.login} differs:\n    was   ${strip(a)}\n    is    ${strip(theirs.get(a.login))}`);
+
+    const head = (f) => JSON.parse(readFileSync(f, "utf8").split("\n")[0]).signin;
+    const [was, is] = [head(join(all, "accounts.jsonl")), head(join(work, "accounts-other.jsonl"))];
+    if (!was?.invites?.some((i) => i.usedBy === "upid")) problems.push(`sign-in: the export's invites lack the used one (${JSON.stringify(was)})`);
+    if (JSON.stringify(was) !== JSON.stringify(is)) problems.push(`sign-in settings differ:\n    was   ${JSON.stringify(was)}\n    is    ${JSON.stringify(is)}`);
+    if (!lines(join(work, "accounts-other.jsonl")).find((a) => a.login === "upid")?.identities?.length) problems.push("sign-in: upid's identity not restored");
+
     const principals = {};
     for (const [name, p] of Object.entries(manifest.principals)) {
       if (p.revoked) {
-        principals[name] = { ...p, token: "ghp_none" }; // never made there: its token is refused, as it was here
+        principals[name] = { ...p, token: "ghp_none" }; // revoked there too: no token works, as here
         continue;
       }
-      const made = await o.json("POST", "/api/principals", { body: { name, kind: p.kind === "human" ? "human" : "agent", ...(p.admin ? { admin: true } : {}), ...(p.owner ? { owner: p.owner } : {}) } });
+      const t = await o.json("POST", `/api/principals/${encodeURIComponent(name)}/token`);
       // Reads that used a fine-grained token use the account's own token there.
-      principals[name] = { ...p, token: made.token, oldToken: "ghp_none", ...(p.fineGrained ? { fineGrained: { ...p.fineGrained, token: made.token } } : {}) };
+      principals[name] = { ...p, token: t.token, oldToken: "ghp_none", ...(p.fineGrained ? { fineGrained: { ...p.fineGrained, token: t.token } } : {}) };
     }
-    await restoreRepo(o, dir, "upa");
-    await grant(o, "upa");
     const there = await snapshot({ base: other.base, admin, manifest: aimed(manifest, "upa", principals), work: join(work, "snap-other") });
     for (const d of differences(want, there.repos.upa)) problems.push(`restored on another instance: ${d}`);
+    // An org repository's team grant came back by slug (regrant).
+    const svc = await o.json("GET", "/api/orgs/uporg/teams/core/repos");
+    if (!svc.some((x) => x.repo.toLowerCase() === "uporg/svc")) problems.push(`restored on another instance: team core has no grant on uporg/svc (${JSON.stringify(svc)})`);
   } finally {
     await other.stop();
   }
