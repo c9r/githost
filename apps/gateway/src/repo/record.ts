@@ -603,7 +603,7 @@ export function readRecord(
   const b = below(page, "project");
   const activity = sql
     .exec<{ body: string }>(
-      `SELECT body, max(at) AS at FROM record_activity WHERE project = ? OR (${b.where}) GROUP BY sha ORDER BY at DESC LIMIT ?`,
+      `SELECT body, max(at) AS at FROM record_activity WHERE project = ? OR (${b.where}) GROUP BY sha ORDER BY at DESC, min(rowid) LIMIT ?`,
       page,
       ...b.args,
       PAGE_ACTIVITY,
