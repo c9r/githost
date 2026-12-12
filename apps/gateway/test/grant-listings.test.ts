@@ -56,8 +56,12 @@ describe("an agent's grant shapes its listings", () => {
     const lead = await tokenFor("gl-lead");
     await ok("POST", "/api/v3/user/agents", { login: "gl-kid", grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["gl-ines/app"] } }, lead);
     const kid = await tokenFor("gl-kid");
-    // Roles on both, docs first: once app is listed, docs has reached the index too.
-    for (const a of ["gl-lead", "gl-kid"]) for (const n of ["docs", "app"]) await grant(`gl-ines/${n}`, a, "pull", ines, ines);
+    // An empty grant (a fail-closed restore's: no repositories) lists nothing.
+    const made = (await ok("POST", "/api/principals", { name: "gl-empty", kind: "agent", owner: "gl-ines", restore: { creator: "gl-ines", grant: "empty" } })) as J;
+    expect(made.restore).toEqual({ creator: "ok", grant: "empty" });
+    const empty = await tokenFor("gl-empty");
+    // Roles on both, docs first and gl-empty's before the others': once the others list app, those reached the index too.
+    for (const a of ["gl-empty", "gl-lead", "gl-kid"]) for (const n of ["docs", "app"]) await grant(`gl-ines/${n}`, a, "pull", ines, ines);
 
     // Its creator, with no grant, lists both: the control.
     await until(async () => names((await ok("GET", "/api/v3/user/repos", undefined, lead)) as J[]), (l) => l.length === 2, "gl-lead lists both");
@@ -69,6 +73,10 @@ describe("an agent's grant shapes its listings", () => {
     expect(found.total_count).toBe(1);
     const leadFound = (await ok("GET", `/api/v3/search/repositories?q=${encodeURIComponent("gl notes")}`, undefined, lead)) as J;
     expect(names(leadFound.items as J[])).toEqual(["gl-ines/app", "gl-ines/docs"]);
+    expect(names((await ok("GET", "/api/v3/user/repos", undefined, empty)) as J[])).toEqual([]);
+    expect(names((await ok("GET", "/api/repos", undefined, empty)) as J[]).filter((n) => n.startsWith("gl-ines/"))).toEqual([]);
+    const none = (await ok("GET", `/api/v3/search/repositories?q=${encodeURIComponent("gl notes")}`, undefined, empty)) as J;
+    expect([names(none.items as J[]), none.total_count]).toEqual([[], 0]);
     // Outside its grant, the repository isn't there, as before.
     expect((await call("GET", "/api/v3/repos/gl-ines/docs", undefined, kid)).status).toBe(404);
   });
