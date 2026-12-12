@@ -136,5 +136,24 @@ export async function run(t) {
     eq([mine.user.agent_owner, "agent_owner" in theirs.user], [tm1.name, false], "issue comments list");
     eq((await ok("GET", `${V}/pulls/${pr.number}/comments`, as(own))).find((x) => x.id === lc.id).user.agent_owner, tm1.name, "review comments list");
     eq((await ok("GET", `${V}/pulls/${pr.number}/reviews`, as(own))).find((x) => x.id === rv.id).user.agent_owner, tm1.name, "reviews list");
+    // An issue the bot opens names its owner too: as posted, read back, and in search results.
+    const is = await ok("POST", `${V}/issues`, { ...as(bot), body: { title: `bot opened ${R}` } });
+    eq([is.user.login, is.user.type, is.user.agent_owner], [botLogin, "Bot", tm1.name], "issue as posted");
+    eq((await ok("GET", `${V}/issues/${is.number}`, as(own))).user.agent_owner, tm1.name, "issue read back");
+    const found = await ok("GET", `/api/v3/search/issues?q=${encodeURIComponent(`repo:${org}/conv opened ${R}`)}`, as(own));
+    const hit = found.items.find((x) => x.number === is.number);
+    eq([hit?.user.type, hit?.user.agent_owner], ["Bot", tm1.name], "search item");
+    eq("agent_owner" in (await ok("GET", `${V}/pulls/${pr.number}`, as(own))).user, false, "a person's pull request: none");
+    // A pull request the bot opens by pushing to refs/for: the push path's actor carries the owner too.
+    const work = join(tmp, "cv");
+    await git(work, "checkout", "-q", "-b", "bot-change", "main");
+    writeFileSync(join(work, "b.txt"), "from the bot\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "bot change");
+    const u = new URL(made.url);
+    await git(work, "push", "-q", `http://${botLogin}:${encodeURIComponent(bot.token)}@127.0.0.1:${u.port}${u.pathname}`, "HEAD:refs/for/main%topic=bot-change");
+    const pulls = await ok("GET", `${V}/pulls?state=open&per_page=100`, as(own));
+    const bp = pulls.find((x) => x.user.login === botLogin);
+    eq([bp?.user.type, bp?.user.agent_owner], ["Bot", tm1.name], "pull request opened through refs/for");
   });
 }

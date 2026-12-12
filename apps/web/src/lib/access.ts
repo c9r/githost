@@ -47,7 +47,7 @@ function highest(o: unknown, fallback: string | null): Permission {
 }
 
 export async function listCollaborators(api: Api, repo: string): Promise<Collaborator[]> {
-  const list = (await api.v3<Json[]>(`${base(repo)}/collaborators?per_page=100`)) ?? [];
+  const list = (await api.v3<Json[]>(`${base(repo)}/collaborators?affiliation=direct&per_page=100`)) ?? [];
   return list.map((c) => ({
     login: str(c.login) ?? "?",
     type: c.type === "Bot" ? "Bot" : "User",

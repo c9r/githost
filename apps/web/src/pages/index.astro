@@ -13,7 +13,8 @@ import Who from "../components/Who.astro";
 import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
-import type { EventPage, GitEvent, IndexedReview, Kind, ReviewDetail } from "../lib/api";
+import type { EventPage, GitEvent, IndexedReview, Kind } from "../lib/api";
+import type { Pull } from "../lib/collab";
 import { agentPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { tally } from "../lib/feed";
 import { SEEN_COOKIE, flash } from "../lib/page";
@@ -34,16 +35,18 @@ const checked = new Map(
       pending
         .filter((r) => r.mergeable === "unknown" || !r.size)
         .slice(0, CHECK)
-        .map((r) => api.review(r.repo, String(r.id)).then((d) => [`${r.repo}/${r.id}`, d] as const).catch(() => null)),
+        .map((r) => api.pull(r.repo, r.id).then((d) => [`${r.repo}/${r.id}`, d] as const).catch(() => null)),
     )
-  ).filter((x): x is readonly [string, ReviewDetail] => x !== null),
+  ).filter((x): x is readonly [string, Pull] => x !== null),
 );
 type Row = IndexedReview;
 const rows: Row[] = pending.map((r) => {
   const d = checked.get(`${r.repo}/${r.id}`);
-  if (!d || d.head !== r.head) return r;
-  const size = { files: d.files.length, additions: d.files.reduce((n, f) => n + f.additions, 0), deletions: d.files.reduce((n, f) => n + f.deletions, 0) };
-  return { ...r, mergeable: d.mergeable, conflicts: d.conflicts, size };
+  if (!d || d.head.sha !== r.head) return r;
+  // The pull request's own answer, in the index row's terms (its `mergeable` is GitHub's boolean).
+  const mergeable = d.conflicts?.length || d.mergeable === false ? "conflict" : d.mergeable ? "clean" : "unknown";
+  const size = d.changed_files === null ? r.size : { files: d.changed_files, additions: d.additions ?? 0, deletions: d.deletions ?? 0 };
+  return { ...r, mergeable, conflicts: d.conflicts, size };
 });
 const roleOf = new Map(pending.map((r) => [r.repo, r.role]));
 

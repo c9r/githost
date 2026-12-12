@@ -1,4 +1,3 @@
-import { provenanceJson } from "./provenance/shape";
 import { RateLimited } from "./auth/meter";
 import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
@@ -12,7 +11,7 @@ import { importRoutes } from "./imports";
 import { actorOf } from "./events/emit";
 import { setMembership } from "./accounts/orgs";
 import { accountStub, type Env, json, publicOrigin, registry, repoStub, sha256Hex } from "./env";
-import { matchesAny, normalizePattern, validPattern } from "./patterns";
+import { matchesAny } from "./patterns";
 import type { Kind, Principal } from "./registry";
 import type { EventQuery, Reader } from "./events/feed";
 import { type Action, isRole, type Role, ROLES } from "./auth/actions";
@@ -45,7 +44,6 @@ import { orgRoutes } from "./api/orgs";
 import * as BillingStripe from "./billing/billing-stripe";
 import { body, csrf, fail, HttpError, intParam, optStr, parseRole, patterns, str } from "./api/http";
 import { exportRoutes, restoreRoutes } from "./repo/export-routes";
-import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
 import { type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
@@ -54,7 +52,6 @@ import { protectionRoutes } from "./pulls/protection";
 import { accountPage, accountsForWrite, directoryRepoPage, lookupAccounts, registryWrite } from "./registry-client";
 import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
-const HEX40 = /^[0-9a-f]{40}$/;
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
 
@@ -121,23 +118,6 @@ async function state(c: Ctx) {
   return c.state;
 }
 
-/** A ref name, short branch/tag name, or commit id → commit id. */
-async function resolve(c: Ctx, ref: string | null): Promise<{ ref: string; oid: string }> {
-  // Only the refs this name can resolve to (Repo.stateFor), not every ref. A state already read
-  // is every ref (state(c)), except GET reviews/{n}'s, narrowed to its target, which resolves nothing.
-  const s = c.state ?? (await c.stub.stateFor([ref]));
-  if (!ref) {
-    if (!s.head) fail(404, "repository is empty");
-    ref = s.head!;
-  }
-  for (const name of [ref, `refs/heads/${ref}`, `refs/tags/${ref}`]) {
-    const r = s.refs.find((x) => x.name === name);
-    if (r) return { ref: name, oid: r.peeled ?? r.oid };
-  }
-  if (HEX40.test(ref)) return { ref, oid: ref };
-  return fail(404, `unknown ref ${ref}`);
-}
-
 const actor = (c: Ctx) => ({ repo: c.repo, ...c.auth.actor });
 const canWrite = (c: Ctx) => c.auth.can("contents:write").ok;
 /** Refuse with can()'s reason and hint. */
@@ -146,50 +126,12 @@ const need = (c: Ctx, action: Action, ref?: string): void => {
   if (!d.ok) fail(d.status === 401 ? 401 : d.status, d.reason, d.hint ? { hint: d.hint } : {});
 };
 
-/** Verdicts and merges: admins, or writers whose scope covers the target; never the author. */
-function canJudge(c: Ctx, r: ReviewRow): boolean {
-  if (r.author === c.p.name) return false;
-  return c.auth.can("pulls:review", r.target).ok;
-}
-
 interface Commit {
   oid: string;
   parents: string[];
   author: unknown;
   committer: unknown;
   message: string;
-}
-
-async function withPushedBy(c: Ctx, commits: Commit[]) {
-  const rows = await c.stub.provenance(commits.map((x) => x.oid));
-  return commits.map(({ ...x }) => {
-    delete (x as Partial<Commit> & { tree?: string }).tree;
-    const { sessions, ...rest } = x as Commit & { sessions?: string[] };
-    const r = rows[x.oid];
-    return { ...rest, pushedBy: r ? { agent: r.agent, at: r.at, seq: r.seq } : null, provenance: provenanceJson(r, sessions) };
-  });
-}
-
-function reviewOut(r: ReviewRow, extra: Record<string, unknown> = {}) {
-  return { ...r, source: reviewRef(r.id), mergeable: "unknown", conflicts: null, ...extra };
-}
-
-async function mergeability(c: Ctx, r: ReviewRow): Promise<{ mergeable: string; conflicts: string[] | null }> {
-  if (r.state === "merged") return { mergeable: "unknown", conflicts: null };
-  const s = c.state ?? (await c.stub.stateFor([r.target]));
-  const tip = s.refs.find((x) => x.name === r.target)?.oid;
-  if (!tip) return { mergeable: "fast-forward", conflicts: null };
-  try {
-    const m = await engineJson<{ method: string; conflicts: string[] }>(c.env, c.key, "merge", s.packs, {
-      ours: tip,
-      theirs: r.head,
-      dryRun: true,
-    });
-    if (m.method === "conflict") return { mergeable: "conflict", conflicts: m.conflicts };
-    return { mergeable: m.method === "merge" ? "clean" : "fast-forward", conflicts: null };
-  } catch {
-    return { mergeable: "unknown", conflicts: null };
-  }
 }
 
 async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
@@ -230,7 +172,7 @@ export function shownLogRow<T extends { ref: string; reason: string }>(r: T): T 
   return m ? { ...r, ref: `refs/pull/${m[1]}/head`, reason: "pull_request", pull_request: Number(m[1]) } : r;
 }
 
-/** Open or update a pull request; shared by `POST …/reviews` and pushes to `refs/for/*`. */
+/** Open or update a pull request from a push to `refs/for/*`. */
 export async function propose(
   env: Env,
   repo: RepoRef,
@@ -240,14 +182,6 @@ export async function propose(
   const c = { env, repo: repo.handle, key: repo.key, ref: repo, stub: repoStub(env, repo.full) } as Ctx;
   const title = r.title ?? (await commitSubject(c, r.head)) ?? `Pull request for ${r.target.replace(/^refs\/heads\//, "")}`;
   return c.stub.propose({ repo: repo.handle, ...who }, { target: r.target, topic: r.topic, head: r.head, title, description: r.description, reason: r.reason, association: r.association });
-}
-
-/** A pack the engine made (a merge) and already stored in R2 under `key`. */
-type EnginePack = { key: string; objects: number; bytes: number };
-
-/** Record an engine-made pack like a pushed one. It may repeat objects (duplicates = 1). */
-async function storeEnginePack(c: Ctx, pack: EnginePack, commits: string[]): Promise<void> {
-  if (pack.objects) await c.stub.addPack(pack.key, pack.objects, pack.bytes, 1, c.p.name, undefined, commits);
 }
 
 /**
@@ -438,158 +372,7 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     if (res) return res;
   }
 
-  if (a === "reviews") {
-    if (!b && m === "GET") {
-      const st = q.get("state");
-      const before = q.get("before");
-      const rows = await c.stub.listReviews(
-        st ? st.split(",") : null,
-        intParam(q.get("limit"), 50, 500),
-        before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null,
-      );
-      return json(rows.map((r) => reviewOut(r)));
-    }
-    if (!b && m === "POST") {
-      if (!canWrite(c)) fail(403, "writers only");
-      const v = await body(req);
-      const head = await resolve(c, str(v.head, "head", 1000));
-      const target = normalizePattern(str(v.target, "target", 1000));
-      const { review } = await propose(env, c.ref, c.auth.actor, {
-        target,
-        topic: optStr(v.topic, "topic", 200) ?? "",
-        head: head.oid,
-        title: optStr(v.title, "title", 1000),
-        description: optStr(v.description, "description"),
-        reason: "api",
-        association: association(c.auth.subject, c.auth.policy),
-      });
-      return json(reviewOut(review), 201);
-    }
-    const id = Number(b);
-    if (!Number.isInteger(id) || id <= 0) fail(404, "review not found");
-    if (!d && m === "GET") {
-      // Its commits and diff are code.
-      need(c, "contents:read");
-      const r = await c.stub.getReview(id, true);
-      if (!r) fail(404, "review not found");
-      c.state ??= r!.state;
-      const s = await state(c);
-      const rv = r!.review;
-      const tip = s.refs.find((x) => x.name === rv.target)?.oid;
-      const [commits, diff, mg] = await Promise.all([
-        engineJson<Commit[]>(env, repo, "log", s.packs, { start: [rv.head], hide: tip ? [tip] : [], limit: 250 }).then((x) => withPushedBy(c, x)),
-        // The first 100 files and the sums: bounded whatever the review's size (totalFiles says how many).
-        engineJson<{ files: unknown[]; totalFiles: number; additions: number; deletions: number }>(env, repo, "diff", s.packs, { base: tip ?? null, head: rv.head, perPage: 100, stats: true }),
-        mergeability(c, rv),
-      ]);
-      // Remember what this cost to compute, so the cross-repository index can show it.
-      if (rv.state !== "merged" && mg.mergeable !== "unknown")
-        await c.stub.noteCheck(id, {
-          head: rv.head,
-          tip: tip ?? "0".repeat(40),
-          mergeable: mg.mergeable,
-          conflicts: mg.conflicts,
-          size: {
-            files: diff.totalFiles,
-            additions: diff.additions,
-            deletions: diff.deletions,
-          },
-        });
-      return json({ ...reviewOut(rv, mg), commits, files: diff.files, totalFiles: diff.totalFiles, revisions: r!.revisions, comments: r!.comments, verdicts: r!.verdicts });
-    }
-    if (!d && m === "PATCH") {
-      const r = await c.stub.getReview(id);
-      if (!r) fail(404, "review not found");
-      if (r!.review.author !== c.auth.actor.name && !c.auth.can("pulls:triage").ok) fail(403, "only the author, or triage and up");
-      const v = await body(req);
-      return json(reviewOut((await c.stub.patchReview(actor(c), id, optStr(v.title, "title", 1000), optStr(v.description, "description")))!));
-    }
-    if (d === "comments" && m === "POST") {
-      need(c, "pulls:write");
-      const v = await body(req);
-      const text = str(v.body, "body");
-      if (!text.trim()) fail(400, "body is empty");
-      const line = v.line === undefined || v.line === null ? null : Number.isInteger(v.line) ? (v.line as number) : fail(400, "line must be an integer");
-      const revision = v.revision === undefined || v.revision === null ? null : Number.isInteger(v.revision) ? (v.revision as number) : fail(400, "bad revision");
-      const out = await c.stub.comment(actor(c), id, { body: text, path: optStr(v.path, "path", 4096), line, revision });
-      return out ? json(out, 201) : fail(404, "review not found");
-    }
-    if (d === "verdicts" && m === "POST") {
-      const r = await c.stub.getReview(id);
-      if (!r) fail(404, "review not found");
-      if (!canJudge(c, r!.review)) fail(403, r!.review.author === p.name ? "authors cannot judge their own review" : "not permitted for this target");
-      const v = await body(req);
-      if (v.verdict !== "approve" && v.verdict !== "reject") fail(400, "verdict must be approve or reject");
-      const out = await c.stub.verdict(actor(c), id, v.verdict as "approve" | "reject", optStr(v.body, "body") ?? "");
-      if ("error" in out) fail(409, out.error === "merged" ? "review is merged" : "review not found");
-      const ok = out as { verdict: unknown; review: ReviewRow };
-      return json({ verdict: ok.verdict, review: reviewOut(ok.review) }, 201);
-    }
-    if (d === "merge" && m === "POST") return merge(req, c, id);
-  }
   return fail(404, "not found");
-}
-
-async function merge(req: Request, c: Ctx, id: number): Promise<Response> {
-  const v = (req.headers.get("content-length") === "0" ? {} : await body(req).catch(() => ({}))) as Record<string, unknown>;
-  const asked = v.method ?? "merge";
-  if (asked !== "merge" && asked !== "squash" && asked !== "rebase") fail(400, 'method must be "merge", "squash" or "rebase"');
-  if (v.fastForward !== undefined && typeof v.fastForward !== "boolean") fail(400, "fastForward must be a boolean");
-  const r = await c.stub.getReview(id);
-  if (!r) fail(404, "review not found");
-  const rv = r!.review;
-  if (rv.author === c.p.name) fail(403, "authors cannot merge their own review");
-  need(c, "pulls:merge", rv.target);
-  if (rv.state !== "approved") fail(409, `review is ${rv.state}, not approved`);
-  if (!(await c.stub.approvedBy(id, c.p.name))) fail(403, "approve the current revision before merging");
-  const s = c.state ?? (await c.stub.stateFor([rv.target]));
-  const tip = s.refs.find((x) => x.name === rv.target)?.oid ?? null;
-  let merged: string;
-  let method: MergeMethod;
-  if (!tip) {
-    merged = rv.head;
-    method = "fast-forward";
-  } else {
-    const branch = rv.target.replace(/^refs\/heads\//, "");
-    const title = optStr(v.title, "title", 1000);
-    const text = optStr(v.message, "message");
-    // `message` alone is the whole message (as before); `title` replaces the first line.
-    const message =
-      text !== undefined && title === undefined
-        ? text
-        : asked === "merge"
-          ? `${title ?? `Merge pull request #${id}: ${rv.title}`}\n\n${text ?? `Into ${branch}, approved by ${c.p.name}.`}\n`
-          : `${title ?? `${rv.title} (#${id})`}\n\n${text ?? (rv.description || `Review #${id}, approved by ${c.p.name}.`)}\n`;
-    const out = await engineJson<{ method: string; oid: string | null; conflicts: string[]; conflictCommit?: string | null; pack?: EnginePack | null }>(
-      c.env,
-      c.key,
-      "merge",
-      s.packs,
-      {
-        key: `${c.key}/${Date.now()}-${crypto.randomUUID()}.pack`,
-        ours: tip,
-        theirs: rv.head,
-        method: asked,
-        fastForward: v.fastForward ?? true,
-        message,
-        name: c.p.name,
-        email: `${c.p.name}@githost`,
-        // A squash credits the review's author; the merger is the committer.
-        author: { name: rv.author, email: `${rv.author}@githost` },
-      },
-    );
-    if (out.method === "conflict") fail(409, "conflict", { conflicts: out.conflicts, conflictCommit: out.conflictCommit ?? null });
-    if (out.pack) await storeEnginePack(c, out.pack, out.oid ? [out.oid] : []);
-    merged = out.oid!;
-    method = out.method as MergeMethod;
-  }
-  // The base's protection rule (pulls/gate.ts) applies here too, inside the merge transaction.
-  const who = { name: c.p.name, admin: c.p.admin || c.auth.can("members:admin").ok };
-  const res = await c.stub.merge(actor(c), id, { head: rv.head, old: tip ?? "0".repeat(40), merged, method, who });
-  if (res.error === "stale") fail(409, "stale");
-  if (res.error === "blocked") fail(405, `protected branch: ${res.blockers?.[0]?.reason}: ${res.blockers?.[0]?.hint}`, { merge_blockers: res.blockers });
-  if (res.error) fail(409, "review changed; approve the current revision");
-  return json({ mergedOid: merged, method: method === "up-to-date" ? "fast-forward" : method, review: reviewOut(res.review!) });
 }
 
 /**
@@ -978,9 +761,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts[0] === "events" && parts.length === 1 && m === "GET") return events(env, url, reader, null, null);
 
-  // Pull requests across every repository the caller reads. `/api/pulls` is the name; `/api/reviews`
-  // is its deprecated alias (CHANGELOG 0.1.0), with the old `reviews` key and refs/reviews `source`.
-  if ((parts[0] === "pulls" || parts[0] === "reviews") && parts.length === 1 && m === "GET") {
+  // Pull requests across every repository the caller reads (the Tenant's index; its rows keep the
+  // internal `reviews` key and refs/reviews `source`, renamed here).
+  if (parts[0] === "pulls" && parts.length === 1 && m === "GET") {
     const q = url.searchParams;
     const st = q.get("state");
     const order = q.get("order") ?? "recent";
@@ -1000,7 +783,6 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
             limit: intParam(q.get("limit"), 50, 100) || 50,
           })
     ) as { reviews: Record<string, unknown>[]; cursor: string | null };
-    if (parts[0] === "reviews") return json(page);
     const pulls = page.reviews.map((r) =>
       typeof r.source === "string" && r.source.startsWith("refs/reviews/") ? { ...r, source: `refs/pull/${r.id}/head` } : r,
     );
@@ -1035,8 +817,7 @@ function me(p: Principal) {
 }
 
 export async function api(req: Request, env: Env, url: URL): Promise<Response> {
-  const res = await routeOrError(req, env, url);
-  return LEGACY_REVIEWS.test(url.pathname) ? deprecated(res) : res;
+  return routeOrError(req, env, url);
 }
 
 async function routeOrError(req: Request, env: Env, url: URL): Promise<Response> {
@@ -1049,20 +830,4 @@ async function routeOrError(req: Request, env: Env, url: URL): Promise<Response>
     console.error(e);
     return json({ error: "internal error" }, 500);
   }
-}
-
-/**
- * The old names for pull requests: `/api/reviews` and `/api/repos/:repo/reviews…`. Deprecated in
- * 0.1.0 and removed in 0.2.0 (CHANGELOG.md); `/api/v3/…/pulls` and refs/for pushes replace them.
- */
-const LEGACY_REVIEWS = /^\/api\/(?:repos\/[^/]+\/)?reviews(?:\/|$)/;
-/** When the deprecation was announced: RFC 9745's `Deprecation` (a structured-field date). */
-const REVIEWS_DEPRECATED_AT = 1796947200; // 2026-12-11
-
-/** RFC 9745: `Deprecation`, and a `Link` to what replaces it. */
-function deprecated(res: Response): Response {
-  const out = new Response(res.body, res);
-  out.headers.set("Deprecation", `@${REVIEWS_DEPRECATED_AT}`);
-  out.headers.append("Link", '</docs/API.md#pull-requests>; rel="deprecation"; type="text/markdown"');
-  return out;
 }

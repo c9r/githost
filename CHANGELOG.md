@@ -11,7 +11,35 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-Nothing yet.
+### Removed
+
+The old review names, deprecated in v0.1.0 and still served through v0.2.0, are gone. Each has a
+pull request twin (`…/pulls…` is `/api/repos/:repo/pulls…` or `/api/v3/repos/:owner/:repo/pulls…`):
+
+| Removed | Use |
+|---|---|
+| `GET /api/reviews` | `GET /api/pulls` (same rows, under `pulls`, `source` `refs/pull/<n>/head`) |
+| `GET /api/repos/:repo/reviews` | `GET …/pulls` |
+| `POST /api/repos/:repo/reviews` | `POST …/pulls` from a branch, or a push to `refs/for/<branch>` |
+| `GET /api/repos/:repo/reviews/:id` | `GET …/pulls/:n`, `…/pulls/:n/commits`, `…/pulls/:n/files`, `…/pulls/:n/reviews`, `…/issues/:n/comments` |
+| `PATCH /api/repos/:repo/reviews/:id` | `PATCH …/pulls/:n` (`body` for `description`) |
+| `POST …/reviews/:id/comments` | `POST …/issues/:n/comments`, or `POST …/pulls/:n/comments` on a line |
+| `POST …/reviews/:id/verdicts` | `POST …/pulls/:n/reviews` with `event` `APPROVE` or `REQUEST_CHANGES` |
+| `POST …/reviews/:id/merge` | `PUT …/pulls/:n/merge` (the branch's protection rule decides; see docs/API.md, "Branch protection") |
+| `review.opened` | `pull_request` `opened` |
+| `review.updated`, `review.suggestions_applied` | `pull_request` `synchronize` |
+| `review.commented` | `pull_request_review_comment` (on a line) or `issue_comment` |
+| `review.verdict` | `pull_request_review` `submitted` |
+| `review.merged` | `pull_request` `closed` with `merged: true` and `merge_method` |
+
+- `/api/reviews` and `/api/repos/:repo/reviews…` answer `404` (and no longer carry
+  `Deprecation`). Use `GET /api/pulls` and `/api/repos/:repo/pulls…` (or `/api/v3/…/pulls…`).
+  docs/API.md no longer documents them.
+- The `review.*` feed events: none is recorded, and `types=review.*` matches nothing. Webhooks
+  and `/api/v3` events never carried them.
+- Self-hosters: nothing to migrate for this removal, and no schema change. `refs/reviews/<n>`
+  stays the server's internal name for a pull request's head (never advertised), and the
+  acceptance log's rows are unchanged.
 
 ## v0.2.0 (2026-12-12, 782f837b)
 
@@ -20,6 +48,7 @@ Nothing yet.
 - **Migrations:** the `Index` class is deleted (`exports`: `"state": "deleted"`; local migration tag `v9`), and the `githost-index` D1 database is no longer bound. Cloudflare won't roll back across a class deletion, so this release can't be rolled back to v0.1.0 (docs/UPGRADING.md, "Durable Object classes").
 - **API:** `POST /api/admin/mirror/sync` answers `{"pending", "accounts": {…}}`; the `index` member is gone.
 - **API:** repository search (`/search/repositories`) answers from the caller's own Tenant: every repository they hold a role on, with an exact `total_count` and best match (it used to stop at 500 readable repositories). `repo:` still reaches public repositories. A site administrator searches every repository's facts as before. **Migrations:** Tenant migration 5 adds descriptions and a search index to each Tenant, and fills descriptions from the accounts database within minutes of the upgrade. No action needed.
+- **Behavior — API:** `GET /api/v3/repos/:owner/:repo/collaborators` lists everyone who holds a role on the repository, from every source (owner, org, teams, direct grants), with our `sources` saying which, by default (`affiliation=all`, as on GitHub); `affiliation=direct` lists direct grants alone, as before; `affiliation=outside`, direct grants to non-members. An organization's members and the repository's writers see everyone; anyone else signed in who reads it sees direct grants (`X-Githost-People: trimmed`); anonymous callers get 401. Site administrators are listed only for a role they hold on the repository. **Migrations:** Tenant migration 6 keeps each grant's exact role (`maintain`, `triage`); a grant made before it reports `write` or `read` until it's next changed. No action needed.
 - **Behavior — API and UI:** `GET /api/agents` (the Agents page) lists who works in your space: anyone with a role, from any source (teams, org, ownership, not only direct grants), on your repositories; the owners of what you read elsewhere; and your own agents, always. `?org=<org>` lists an org's people and agents for its members. It no longer lists who else is on another space's repository: ask that repository (`GET /api/v3/repos/:owner/:repo/collaborators`). A site administrator's list names every principal without their repositories; opening one (`/api/agents/:name`) shows them. Pages hold at most 100 (500 for a site administrator).
 
 ## v0.1.1 (2026-12-12, da299d10)
@@ -82,8 +111,8 @@ They keep working, unchanged, through 0.1.x. Move off them now.
 | Deprecated | Use instead |
 |---|---|
 | `GET /api/reviews` | `GET /api/pulls` |
-| `/api/repos/:repo/reviews` and everything under it | `/api/repos/:repo/pulls/…` (GitHub's shapes), or a push to `refs/for/<branch>`; the mapping is in docs/API.md, "The review API" |
-| `review.opened`, `review.updated`, `review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied` feed events | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`; the mapping is in docs/API.md, "Events" |
+| `/api/repos/:repo/reviews` and everything under it | `/api/repos/:repo/pulls/…` (GitHub's shapes), or a push to `refs/for/<branch>`; the mapping is under Unreleased, above |
+| `review.opened`, `review.updated`, `review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied` feed events | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`; the mapping is under Unreleased, above |
 
 - The deprecated endpoints answer with `Deprecation: @1796947200` and a `Link` with
   `rel="deprecation"` (RFC 9745), so clients can find their own uses.
@@ -91,12 +120,3 @@ They keep working, unchanged, through 0.1.x. Move off them now.
   `types=` names them. Webhooks and `/api/v3` events never carried them, so nothing changes there.
 - Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
   they were and are shown with the new names.
-
-## v0.3.0 (planned)
-
-The old review names were kept through v0.2.0 and go in a later release.
-
-### Removed
-
-- `/api/reviews` and `/api/repos/:repo/reviews…` (404).
-- The `review.*` feed events: no longer recorded; `types=review.*` matches nothing.
