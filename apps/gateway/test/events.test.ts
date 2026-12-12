@@ -254,7 +254,16 @@ describe("queues", () => {
       (r) => r.json.events.length === 1,
       "the index has the event",
     );
-    expect(f.json.events[0].body.length).toBe(130_000);
+    // Fetched back whole, then slimmed for the feed (FEED_TEXT): the whole body is the
+    // repository's own events' (GET /repos/:o/:r/events, from the Repo DO).
+    expect(f.json.events[0].body).toBe(`${big.slice(0, 279)}…`);
+    const v3 = await call("GET", "/api/v3/repos/acceptance/trunc/events?per_page=100");
+    expect(v3.status).toBe(200);
+    // The review.* alias is left out (CHANGELOG 0.1.0); its issue_comment twin carries the body.
+    const list = v3.json as { type: string; payload: { body?: string; comment?: { body?: string } } }[];
+    expect(list.filter((x) => x.type.startsWith("Review")).map((x) => x.type)).toEqual([]);
+    const whole = list.find((x) => (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"));
+    expect((whole?.payload.comment?.body ?? whole?.payload.body)?.length).toBe(130_000);
     // Twelve truncated events in one batch: 8 fetched back, 4 retried later.
     const ms = Array.from({ length: 12 }, (_, i) =>
       fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "review.commented", action: null, repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
@@ -303,6 +312,14 @@ describe("index: rows keyed by repository id", () => {
   const state = (rid: number, v: number, title: string, head: string) =>
     ({ type: "githost.state", v, repo: { id: rid, full_name: "acme/reused", visibility: "private" }, summary: { head, refs: 1, updatedAt: 1, lastPush: null, openReviews: 1 }, reviews: [{ kind: "pull", id: 1, state: "open", updated_at: Date.now(), data: { title } }] }) as unknown as QueueBody;
   const ix = () => indexStub(env as unknown as Env);
+  /** Runs the Index's alarm until its mirror outbox is empty (the alarm stays set for retention). */
+  const settle = async () => {
+    for (let i = 0; i < 100; i++) {
+      { const s = await ix().mirrorStatus(); if (s.pending === 0 && !s.pruning) return; }
+      await runDurableObjectAlarm(ix() as unknown as DurableObjectStub);
+    }
+    throw new Error("the Index mirror never drained");
+  };
   const who = (name: string) => ({ name, admin: false });
   const view = async (name: string) => ({
     marks: (await IR.events(env, who(name), { after: 0, limit: 100, repo: "acme/reused" })).events.map((e) => (e as unknown as { mark: string }).mark),
@@ -336,7 +353,7 @@ describe("index: rows keyed by repository id", () => {
     const n = 60;
     await ix().ingest([
       legacy(1, "repository", "created", { collaborators: [{ login: "lee", role: "write", refs: null }] }),
-      ...Array.from({ length: n }, (_, i) => legacy(2 + i, "issues", "opened", { mark: i < 3 ? `m${i}`.padEnd(600_000, "x") : `m${i}` })),
+      ...Array.from({ length: n }, (_, i) => legacy(2 + i, "issues", "opened", { mark: `m${i}` })),
       { type: "githost.state", v: 1, repo: { id: 110, full_name: R, visibility: "private" }, summary: null, reviews: [{ kind: "pull", id: 7, state: "open", updated_at: 1, data: { title: "legacy pr" } }] } as unknown as QueueBody,
     ]);
     const seenBy = async () => ({
@@ -349,10 +366,13 @@ describe("index: rows keyed by repository id", () => {
     await runInDurableObject(ix() as unknown as DurableObjectStub, (_o, state) => {
       for (const t of ["access", "team_grants", "review_index", "feed"]) state.storage.sql.exec(`UPDATE ${t} SET rid = NULL WHERE repo = ?`, R);
       state.storage.sql.exec("DELETE FROM ix_meta");
+      // Rows from before the feed was slimmed can be large: three of 600 KB.
+      const fat = "x".repeat(600_000);
+      state.storage.sql.exec("UPDATE feed SET data = json_set(data, '$.mark', json_extract(data, '$.mark') || ?) WHERE repo = ? AND repo_seq IN (2, 3, 4)", fat, R);
     });
     // DB_INDEX hides rows without an id (it reads `rid` as it is) until the backfill gives them one.
     await ix().remirror(R);
-    while (await runDurableObjectAlarm(ix()));
+    await settle();
     expect(await seenBy()).toEqual({ events: 0, reviews: 0, listed: false });
     const { Index, BACKFILL_ROWS } = await import("../src/events/index-do");
     expect(BACKFILL_ROWS).toBe(2000);
@@ -368,7 +388,7 @@ describe("index: rows keyed by repository id", () => {
     });
     // The backfill's updates reach DB_INDEX through the mirror like any write.
     await ix().remirror(R);
-    while (await runDurableObjectAlarm(ix()));
+    await settle();
     expect(await seenBy()).toEqual({ events: n, reviews: 1, listed: true });
   });
 });

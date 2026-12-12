@@ -5,7 +5,8 @@
 // (`setOrgIdentity` once, then `emit`; its envelopes have `repo: null` and `organization`). After the transaction, `Outbox.flush()` sends what is unsent to the
 // `events` queue with one `sendBatch` (at most 100 messages, under 256 KB), marks it sent, and
 // an alarm retries anything left. Delivery is at least once: every consumer is idempotent on `id`.
-// The outbox isn't a record: sent events go after 7 days (`pruneOutbox`, from the alarm).
+// The outbox isn't a record: sent events go after 7 days (`pruneOutbox`, from the alarm), except
+// that a repository keeps its newest REPO_EVENTS_MAX for up to 90 days (GET /repos/:o/:r/events).
 
 import { prunePrefix, retain, retainBy } from "../retention";
 
@@ -229,6 +230,36 @@ export function storedEvent(sql: SqlStorage, seq: number): RepoEvent | null {
   return repo && r ? (envelope({ repo }, r) as RepoEvent) : null;
 }
 
+/** How far back GitHub's repository events API reaches, and how many it returns at most. */
+export const REPO_EVENTS_MS = 90 * 86_400_000;
+export const REPO_EVENTS_MAX = 300;
+
+/**
+ * A page of the repository's own recent events, newest first, payloads whole (GET
+ * /repos/:o/:r/events reads them here, as GitHub: the newest REPO_EVENTS_MAX, none older than
+ * REPO_EVENTS_MS). `offset` + `limit` stay inside REPO_EVENTS_MAX, so a page reads at most that
+ * many rows by the primary key. Our own markers (`githost.*`) aren't events, nor the `skip`
+ * types (the feed's NOT_IN_FEED). `top`, the newest event, fixes every page's ETag.
+ */
+export function recentEvents(sql: SqlStorage, offset: number, limit: number, now: number, skip: readonly string[] = []): { top: { seq: number; at: number } | null; events: RepoEvent[] } {
+  const repo = repoIdentity(sql);
+  // Types the caller doesn't list are left out here, so a page's LIMIT counts only what it shows.
+  const not = skip.length ? ` AND type NOT IN (${skip.map(() => "?").join(", ")})` : "";
+  const top = sql.exec<{ seq: number; at: number }>(`SELECT seq, at FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%'${not} ORDER BY seq DESC LIMIT 1`, now - REPO_EVENTS_MS, ...skip).toArray()[0] ?? null;
+  if (!repo || !top || offset >= REPO_EVENTS_MAX) return { top, events: [] };
+  const events = sql
+    .exec<Row>(
+      `SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%'${not} ORDER BY seq DESC LIMIT ? OFFSET ?`,
+      now - REPO_EVENTS_MS,
+      ...skip,
+      Math.max(0, Math.min(limit, REPO_EVENTS_MAX - offset)),
+      offset,
+    )
+    .toArray()
+    .map((r) => envelope({ repo }, r) as RepoEvent);
+  return { top, events };
+}
+
 /** Fit an envelope in one queue message: past the cap the payload is `{truncated: true}`. */
 function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
   if (byteSize(ev) <= MAX_MESSAGE) return ev;
@@ -250,15 +281,26 @@ export const PRUNE_PAGE = 2_000;
  * repo/export.ts). The highest seq deleted is kept in meta `events_pruned_through`, so a reader
  * whose cursor falls behind it knows it missed events (issues/search.ts). Returns when to come
  * back: `now` while more are due, the time the oldest kept sent event comes due, or null.
+ *
+ * `keepNewest` (a repository: REPO_EVENTS_MAX): the newest that many stay past 7 days, as GET
+ * /repos/:o/:r/events lists them, and a second pass deletes any sent event older than
+ * REPO_EVENTS_MS (90 days) all the same, the newest still excepted. Kept rows are counted by
+ * seq, so our own `githost.*` markers count among them: a repository with many lists a few
+ * fewer than REPO_EVENTS_MAX events (accepted; markers are rare).
  */
-export function pruneOutbox(sql: SqlStorage, now: number): number | null {
+export function pruneOutbox(sql: SqlStorage, now: number, keepNewest = 0): number | null {
   const top = sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events").one().s ?? 0;
-  const { through, next } = prunePrefix(sql, {
-    table: "repo_events", key: "seq", time: "at", where: "sent = 1", keepAbove: top,
+  const week = prunePrefix(sql, {
+    table: "repo_events", key: "seq", time: "at", where: "sent = 1", keepAbove: keepNewest ? Math.min(top, top - keepNewest + 1) : top,
     cutoff: now - OUTBOX_KEEP_MS, keepMs: OUTBOX_KEEP_MS, page: PRUNE_PAGE, now,
   });
+  const old = keepNewest
+    ? prunePrefix(sql, { table: "repo_events", key: "seq", time: "at", where: "sent = 1", keepAbove: top, cutoff: now - REPO_EVENTS_MS, keepMs: REPO_EVENTS_MS, page: PRUNE_PAGE, now })
+    : { through: 0, next: null };
+  const through = Math.max(week.through, old.through);
   if (through > prunedThrough(sql)) setMeta(sql, "events_pruned_through", String(through));
-  return next;
+  const due = [week.next, old.next].filter((t): t is number => t !== null);
+  return due.length ? Math.min(...due) : null;
 }
 
 /** The highest event seq the outbox has deleted (0 for none): a cursor below it has a gap. */
@@ -270,6 +312,8 @@ export interface OutboxHost {
   sql: SqlStorage;
   queue: Queue | undefined;
   storage: DurableObjectStorage;
+  /** Sent events kept past the 7 days, newest first (a repository: REPO_EVENTS_MAX; pruneOutbox). */
+  keepNewest?: number;
   /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
   state(): { summary: unknown; reviews: StateMessage["reviews"]; registry?: RepoFacts; clear: (sent: number[]) => boolean } | null;
 }
@@ -310,7 +354,7 @@ export class Outbox {
 
   /** One prune pass (pruneOutbox) if it's due, from the DO's alarm (src/retention.ts). */
   prune(now = Date.now()): Promise<void> {
-    return retain(this.h.storage, "outbox", now, (t) => pruneOutbox(this.h.sql, t));
+    return retain(this.h.storage, "outbox", now, (t) => pruneOutbox(this.h.sql, t, this.h.keepNewest));
   }
 
   /** Send one batch. True if unsent events remain. */
