@@ -41,7 +41,7 @@ const s: { icon: IconName; tone: string; word: string } =
     <p class="lr-title"><a href={href}>{title}</a><slot name="labels" /></p>
     <p class="lr-meta"><slot name="meta" /></p>
   </div>
-  <p class:list={["lr-why", whyTone && `lr-why-${whyTone}`, whyMine && "lr-why-mine"]}>{Astro.slots.has("why") && <>{whyIcon && <Icon name={whyIcon} size={16} />}<span><slot name="why" /></span></>}</p>
+  <p class:list={["lr-why", "ink-links", whyTone && `lr-why-${whyTone}`, whyMine && "lr-why-mine"]}>{Astro.slots.has("why") && <>{whyIcon && <Icon name={whyIcon} size={16} />}<span><slot name="why" /></span></>}</p>
   <div class="lr-side"><slot name="side" /></div>
 </li>
 <style>
@@ -74,7 +74,6 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-why-merger > :global(svg), .lr-why-ok > :global(svg) { color: var(--fg-success); }
   .lr-why-bad > :global(svg) { color: var(--fg-danger); }
   .lr-why-mine { font-weight: var(--fw-medium); }
-  .lr-why :global(a) { color: var(--fg-accent); }
   .lr-side { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); padding-right: var(--card-pad); }
   .lr-why { grid-column: 3; }
   .lr-side { grid-column: 4; }
