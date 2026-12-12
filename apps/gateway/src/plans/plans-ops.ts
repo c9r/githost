@@ -300,6 +300,7 @@ function usageView(env: object, sql: SqlStorage, account: string, agents: number
   const { name, plan, grace } = currentPlan(env, sql, account);
   const period = periodOf(now);
   const m = PlansSql.selectMinutes(sql, lc(account), period);
+  const row = PlansSql.selectAccount(sql, lc(account));
   const [y, mo] = period.split("-").map(Number);
   const l = plan.limits;
   return {
@@ -310,14 +311,16 @@ function usageView(env: object, sql: SqlStorage, account: string, agents: number
     periodEnd: periodEnd(period),
     ciMinutes: { used: m.ci, included: l.ciMinutes ?? null, refusedAt: l.ciMinutes === undefined ? null : refusedAt(l.ciMinutes, grace) },
     storage: {
-      bytes: PlansSql.selectAccount(sql, lc(account))?.storage_bytes ?? 0,
+      bytes: row?.storage_bytes ?? 0,
       included: l.storage ?? null,
       refusedAt: l.storage === undefined ? null : refusedAt(l.storage, grace),
     },
     repositories: { included: l.repositories ?? null },
     agents: { count: agents, included: l.agents ?? null },
     warnings: warningsOf(env, sql, account, now),
-    ...(operator ? { engineMinutes: m.engine } : {}),
+    ...(operator
+      ? { engineMinutes: m.engine, assignment: row?.plan ? { plan: row.plan, source: row.source, reason: row.reason, changedAt: row.changed_at } : null }
+      : {}),
   };
 }
 
