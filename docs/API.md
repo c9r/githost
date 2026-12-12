@@ -2470,7 +2470,9 @@ collaborate on, private ones included. It answers from your own tenant in 2 subr
 credential and that tenant), with an exact `total_count` and best match, however many
 repositories you read. `repo:` (at most 5) must name repositories you can read (422 otherwise),
 public ones you hold no role on included; that adds 1 + named repositories + owners for the
-access check and one query of the accounts database for the public ones. A site administrator
+access check and one query of the accounts database for the public ones. Best match is
+approximate when `repo:` names repositories you hold no role on (their scores come from another
+index); `sort=updated` is exact. A site administrator
 searches every repository's facts in the accounts database (3 subrequests); to reach a private
 repository you hold no role on, name it with `repo:`.
 

@@ -155,7 +155,8 @@ async function commitDetails(env: SearchEnv, rows: { oid: string; key: string; p
  * every repository they hold a role on, own and fed): one call, an exact best match and total. A
  * site administrator searches the directory (DB_ACCOUNTS repos_fts). With repo: (≤ 5, each
  * authorized), the named repositories the home doesn't hold (public ones read without a role)
- * come from the directory, merged by score, then name.
+ * come from the directory, merged in the order the query asked for, then by id (best match
+ * across the two is approximate: their scores come from different indexes).
  */
 async function repositories(
   req: Request, env: SearchEnv, url: URL, parsed: MetaQuery, o: { sort: string | null; order: "asc" | "desc"; offset: number; per: number; page: number },
@@ -180,7 +181,11 @@ async function repositories(
     const missing = names.filter((n) => !home.rows.some((x) => x.repo.toLowerCase() === n.toLowerCase()));
     const dir = missing.length ? await searchRepos(env, { ...base, readable: missing, offset: 0, limit: MAX_REPO_QUALIFIERS }) : { total: 0, rows: [] };
     const seen = new Set(home.rows.map((x) => x.repo.toLowerCase()));
-    const all = [...home.rows, ...dir.rows.filter((x) => !seen.has(x.repo.toLowerCase()))].sort((x, y) => y.score - x.score || (x.repo < y.repo ? -1 : 1));
+    // The order the query asked for, as each side ordered its own rows, then the id.
+    const asc = o.order === "asc" ? 1 : -1;
+    const recency = o.sort === "updated" || !parsed.match;
+    const key = (x: (typeof home.rows)[number]) => asc * (recency ? (x.pushed_at ?? x.created_at) : x.score);
+    const all = [...home.rows, ...dir.rows.filter((x) => !seen.has(x.repo.toLowerCase()))].sort((x, y) => key(x) - key(y) || (x.id ?? 0) - (y.id ?? 0));
     r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
   }
   const more = false;

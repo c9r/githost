@@ -25,6 +25,8 @@ export const META_SCHEMA = `
 `;
 
 export interface RepoRow {
+  /** The repository's id (the merge's tie-break). */
+  id?: number;
   repo: string;
   owner: string;
   name: string;
