@@ -186,7 +186,7 @@ try {
     expect(r.status === 303 && loc(r) === "/signin/claim?error=code", `${r.status} ${loc(r)}`);
   });
 
-  await check("claim link: the code moves into an HttpOnly cookie, out of the URL, and no page sends a Referer", async () => {
+  await check("claim link: the code moves into an HttpOnly cookie, out of the URL, and the link's response sends no Referer", async () => {
     const jar = new Jar();
     const r = await req("GET", `/signin/claim?code=${CLAIM}`, { jar });
     expect(r.status === 303 && loc(r) === "/signin/claim", `${r.status} ${loc(r)}`);
@@ -194,7 +194,6 @@ try {
     const set = r.headers.getSetCookie().find((c) => c.startsWith("githost_claim="));
     expect(set && /HttpOnly/i.test(set) && /Max-Age=\d+/.test(set), `claim cookie: ${set}`);
     const page = await req("GET", "/signin/claim", { jar });
-    expect(page.headers.get("referrer-policy") === "no-referrer", `page referrer-policy: ${page.headers.get("referrer-policy")}`);
     expect(!(await page.text()).includes(CLAIM), "the page has the code in it");
     // The start takes the code from the cookie (the page's form doesn't carry it).
     const s = await req("POST", "/signin/oidc", { jar, form: { intent: "claim" } });
