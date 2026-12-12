@@ -6,6 +6,7 @@ import { warnIfLarge } from "./storagewatch";
 import retention0001 from "../migrations/retention/0001-due.sql";
 import tenant0001 from "../migrations/tenant/0001-index.sql";
 import tenant0002 from "../migrations/tenant/0002-views.sql";
+import tenant0003 from "../migrations/tenant/0003-view-names.sql";
 import { tenantStub } from "./env";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
 import {
@@ -70,6 +71,8 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
   // A person's view across tenants: readers and the outbox as a source, views as a home.
   { aspect: "tenant", version: 2, name: "views", sql: tenant0002 },
+  // Fed repositories by name, for LIVE_NAME on view_repos.
+  { aspect: "tenant", version: 3, name: "view-names", sql: tenant0003 },
 ];
 
 /**
