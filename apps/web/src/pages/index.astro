@@ -71,11 +71,13 @@ const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor
 const seen = Astro.cookies.get(SEEN_COOKIE)?.value;
 const empty: EventPage = { events: [], cursor: "" };
 const feed = await (seen ? api.events({ after: seen, limit: 500 }) : api.events({ last: 200 })).catch(() => empty);
+/** A merge queue's temporary branch (gh-readonly-queue/…): the queue's moves, not anyone's pushes. */
+const queueRef = (ref: string) => ref.startsWith("refs/heads/gh-readonly-queue/");
 const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
 for (const e of feed.events) {
   // The merge queue's temporary branches move on the enqueuer's behalf, not as their pushes;
   // the landing itself (the base moving) still counts.
-  if (e.type === "ref.updated" && e.ref.startsWith("refs/heads/gh-readonly-queue/")) continue;
+  if (e.type === "ref.updated" && queueRef(e.ref)) continue;
   if (e.agent === me?.name || !tally(e)) continue;
   const g = byAgent.get(e.agent) ?? { kind: e.kind, events: [] };
   g.events.push(e);
@@ -117,7 +119,7 @@ const summary = [...byAgent].map(([agent, g]) => {
 }).sort((a, b) => b.last - a.last);
 const back = "/";
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
-const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name).length;
+const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name && !queueRef(e.ref)).length;
 const motion = blocked.length + onAuthor.length;
 // The lede says the page in one sentence: what happened, what wants you.
 const lede = [
