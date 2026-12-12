@@ -29,11 +29,12 @@ const whole = !after && !page.next && !page.trimmed;
   <PageHeader title="People">
     <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : "Everyone with a role here"}, and where it comes from.</Fragment>
   </PageHeader>
-  {page.trimmed && <p class="pp-trimmed">Members of {owner} and its teams are listed for members only.</p>}
   {page.shown === 0 ? (
     <Blankslate icon="people" title={after ? "No one further" : "No one yet"}>{after ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
   ) : (
-    <PeopleSheet owner={owner} groups={page.groups} counted={whole} />
+    <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
+      {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are shown to members only.</p>}
+    </PeopleSheet>
   )}
   {(after || page.next) && (
     <nav class="pagination pager" aria-label="People pages">
@@ -42,6 +43,3 @@ const whole = !after && !page.next && !page.trimmed;
     </nav>
   )}
 </Layout>
-<style>
-  .pp-trimmed { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); color: var(--fg-muted); }
-</style>
