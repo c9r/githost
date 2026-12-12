@@ -238,17 +238,20 @@ export const REPO_EVENTS_MAX = 300;
  * A page of the repository's own recent events, newest first, payloads whole (GET
  * /repos/:o/:r/events reads them here, as GitHub: the newest REPO_EVENTS_MAX, none older than
  * REPO_EVENTS_MS). `offset` + `limit` stay inside REPO_EVENTS_MAX, so a page reads at most that
- * many rows by the primary key. Our own markers (`githost.*`) aren't events. `top`, the newest
- * event, fixes every page's ETag.
+ * many rows by the primary key. Our own markers (`githost.*`) aren't events, nor the `skip`
+ * types (the feed's NOT_IN_FEED). `top`, the newest event, fixes every page's ETag.
  */
-export function recentEvents(sql: SqlStorage, offset: number, limit: number, now: number): { top: { seq: number; at: number } | null; events: RepoEvent[] } {
+export function recentEvents(sql: SqlStorage, offset: number, limit: number, now: number, skip: readonly string[] = []): { top: { seq: number; at: number } | null; events: RepoEvent[] } {
   const repo = repoIdentity(sql);
-  const top = sql.exec<{ seq: number; at: number }>("SELECT seq, at FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%' ORDER BY seq DESC LIMIT 1", now - REPO_EVENTS_MS).toArray()[0] ?? null;
+  // Types the caller doesn't list are left out here, so a page's LIMIT counts only what it shows.
+  const not = skip.length ? ` AND type NOT IN (${skip.map(() => "?").join(", ")})` : "";
+  const top = sql.exec<{ seq: number; at: number }>(`SELECT seq, at FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%'${not} ORDER BY seq DESC LIMIT 1`, now - REPO_EVENTS_MS, ...skip).toArray()[0] ?? null;
   if (!repo || !top || offset >= REPO_EVENTS_MAX) return { top, events: [] };
   const events = sql
     .exec<Row>(
-      "SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%' ORDER BY seq DESC LIMIT ? OFFSET ?",
+      `SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%'${not} ORDER BY seq DESC LIMIT ? OFFSET ?`,
       now - REPO_EVENTS_MS,
+      ...skip,
       Math.max(0, Math.min(limit, REPO_EVENTS_MAX - offset)),
       offset,
     )
