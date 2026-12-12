@@ -13,7 +13,7 @@ import { tenantStub } from "../env";
 import { ownersAndAdmins } from "../registry-client";
 import { ACCEPTANCE_TENANT } from "../tenant";
 import { handleOf, type NotifySpec, type QueueBody, type RepoEvent } from "./emit";
-import type { Readers } from "./index-do";
+import type { Readers } from "./feed";
 import type { Delivery } from "./inbox";
 
 type Participant = NotifySpec["participants"][number];
@@ -25,7 +25,7 @@ export const NOTIFY_EVENTS = 10;
 /** Tenants per invocation (one readersOf each). */
 export const NOTIFY_TENANTS = 6;
 
-/** Retries while the Index catches up on a repository's earlier events (then it delivers anyway). */
+/** Retries while the repository's Tenant catches up on a repository's earlier events (then it delivers anyway). */
 const CATCH_UP_TRIES = 8;
 
 export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
@@ -35,8 +35,8 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody>, env: Env): 
   const first = all.slice(0, NOTIFY_EVENTS);
   if (!first.length || !env.NOTIFY_DELIVER) return;
   // The router sends each event to the index and here at once: who may read the repository is
-  // only known once the Index has applied the events before this one (a new repository's grants).
-  // `@org/team` participants (reason team_mention) are teams, not logins: the Index expands them to
+  // only known once the Tenant has applied the events before this one (a new repository's grants).
+  // `@org/team` participants (reason team_mention) are teams, not logins: the Tenant expands them to
   // their members in the same call, so a mention costs no subrequest of its own.
   const isTeam = (p: Participant) => p.reason === "team_mention" && p.login.includes("/");
   // Each event's tenant (carried, or its owner's), and which participants are site admins: one batch.

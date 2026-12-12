@@ -179,7 +179,7 @@ export function fineGrainedWrite(t: TokenLimits, optIn?: FineGrainedOptIn): stri
   return 'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token';
 }
 
-/** A token's repository list as the Index names repositories (lowercased handles), or null: no limit. */
+/** A token's repository list as the Tenants name repositories (lowercased handles), or null: no limit. */
 export function tokenHandles(t: TokenLimits | null): string[] | null {
   if (!t || t.repositories === "all") return null;
   return t.repositories.flatMap((x) => {

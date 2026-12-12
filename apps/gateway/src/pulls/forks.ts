@@ -12,7 +12,7 @@ import { adopt } from "../forks/adopt";
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import { tenantOfRepo } from "../events/tenant-reads";
-import type { Readers } from "../events/index-do";
+import type { Readers } from "../events/feed";
 import type { Kind } from "../registry";
 import type { RepoEvent } from "../events/emit";
 import { parseRepo, storageKey } from "../accounts/names";
@@ -35,7 +35,7 @@ export interface ForkPush {
 
 /**
  * Pull requests one fork branch keeps in step (the push event lists at most these). Re-syncing
- * costs the fork's state (1) and whether the pull requests' authors still read it (the Index, 1)
+ * costs the fork's state (1) and whether the pull requests' authors still read it (the fork's tenant, 1 + 1 directory query)
  * once, then 3 per pull request (base, engine, base): 3 keep one consumer invocation at 15
  * subrequests (of BUDGET's 16) even when the push also moved the default branch (commit refs, 3).
  */

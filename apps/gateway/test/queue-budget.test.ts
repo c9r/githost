@@ -20,7 +20,7 @@ import type { Delivery } from "../src/events/inbox";
 /** Each consumer's ceiling, and why it can't grow. */
 const CEILINGS: Record<string, { max: number; why: string }> = {
   [Q.events]: { max: ROUTES.length, why: "one sendBatch per downstream queue" },
-  [Q.index]: { max: 13, why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 1 Index ingest + 6 Tenant ingests (the rest retried) + 1 Registry grants" },
+  [Q.index]: { max: 12, why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 6 Tenant ingests (the rest retried) + 1 Registry grants" },
   [Q.notify]: { max: 12, why: "1 directory batch (tenants, site admins) + ≤ 6 Tenant readersOf (other tenants' events retried) + ⌈10 events × 50 recipients / 100⌉ sendBatches" },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: { max: 6, why: "1 Repo DO hookTargets per repository, 5 events per invocation + 1 sendBatch" },

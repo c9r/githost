@@ -2,8 +2,8 @@
 // administrators' POST /api/v3/search/reindex. Commits and issues are per repository, for the
 // repositories `repo:` names (src/search/scoped.ts): Account DO 1 (verify) + ≤5 Repo DO (access
 // and the query, one call each) + for commits engine 1 (display data from git) = ≤7.
-// Repositories: Account DO 1 + Index 1 (readable repositories) + DB_ACCOUNTS 1 (repos_fts,
-// src/search/repos.ts) = 3; with repo: the readable check is authorizeAll's instead of the Index's.
+// Repositories: Account DO 1 + the caller's Tenant 1 (readable repositories) + DB_ACCOUNTS 1 (repos_fts,
+// src/search/repos.ts) = 3; with repo: the readable check is authorizeAll's instead of the Tenant's.
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import { invalid, intParam, links } from "./api";
