@@ -76,6 +76,8 @@ const PAGES = (s) => [
   { id: "front", path: "/", auth: false },
   { id: "pull", path: `/acceptance/atlas/pull/${s.pulls.diacritics}` },
   { id: "pull-files", path: `/acceptance/atlas/pull/${s.pulls.diacritics}/files` },
+  // A required gate githost ran itself (app_id 15368) beside a reported check: ready to merge.
+  { id: "pull-satisfied", path: `/acceptance/atlas/pull/${s.pulls.satisfied}` },
   { id: "code", path: "/acceptance/atlas" },
   // Who works here, and for whom: every source, grouped (the code page's "Access" → Everyone with access).
   { id: "people", path: "/acceptance/atlas/people" },
