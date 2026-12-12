@@ -134,8 +134,11 @@ export const QUEUE_CEILINGS = {
   "pull_request.opened": 3,
   "pull_request.reopened": 3,
   "pull_request.synchronize": 3,
-  // push: commit refs (closing keywords); a fork's branch with outgoing pull requests re-syncs them within this.
-  "push": 4,
+  // push: commit refs (closing keywords, 3), and a fork's branch with outgoing pull requests
+  // re-syncs them: its state 1, its readers 1 (pulls/forks.ts), 3 per pull request. test:api
+  // measures 8 (a default branch with one outgoing pull request); the code's bound is 15
+  // (FORK_PULLS_FOLLOWED 3), the ceiling.
+  "push": 15,
   // A deleted repository (pulls/forks.ts forkDeleted): one Repo DO call per outgoing pull request
   // and per incoming fork, FORK_LINKS_ON_DELETE (5) each: 10 by construction. test:api measures 5
   // (one of each kind, three repositories); the ceiling is the code's bound, not driven.

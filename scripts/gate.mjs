@@ -78,6 +78,10 @@ const SUITES = [
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.mjs runs `astro build` into the same apps/web/dist): after unit.
   { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")), after: "unit" },
+  // `pnpm selfhost --dry-run` (tests/selfhost/run.mjs): provisioning against a recording stand-in
+  // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI
+  // from apps/web/dist, which unit's astro build rewrites: after unit.
+  { name: "selfhost", cmd: [node, "tests/selfhost/run.mjs", "--no-build"], after: "unit" },
 ];
 
 // What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
