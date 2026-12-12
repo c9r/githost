@@ -30,7 +30,7 @@ const file = (p: string) => p.split("/").pop() ?? p;
         {head.map((f) => (
           <li>
             <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
-            <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> · <Time at={Date.parse(f.last.date)} /></div>
+            <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> {f.last && <> · <Time at={Date.parse(f.last.date)} /></>}</div>
           </li>
         ))}
       </ul>
@@ -41,7 +41,7 @@ const file = (p: string) => p.split("/").pop() ?? p;
             {rest.map((f) => (
               <li>
                 <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
-                <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> · <Time at={Date.parse(f.last.date)} /></div>
+                <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> {f.last && <> · <Time at={Date.parse(f.last.date)} /></>}</div>
               </li>
             ))}
           </ul>
