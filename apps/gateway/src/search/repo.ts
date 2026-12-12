@@ -128,7 +128,7 @@ const MERGED = "(coalesce(r.state, '') = 'merged')";
 const UPDATED = "max(i.updated_at, coalesce(r.updated_at, 0))";
 const COMMENTS = "(SELECT count(*) FROM comments c WHERE c.review = i.number AND c.path IS NULL)";
 /** An issue row's columns (FROM issues i LEFT JOIN reviews r). */
-const ROW_COLS = `i.number, i.pull, i.title, i.body, i.author, i.author_kind, i.author_id, i.author_owner, ${STATE} AS state, i.state_reason, ${MERGED} AS merged, coalesce(r.draft, 0) AS draft,
+const ROW_COLS = `i.number, i.pull, i.title, i.body, i.author, i.author_kind, coalesce(i.author_id, r.author_id) AS author_id, coalesce(i.author_owner, r.author_owner) AS author_owner, ${STATE} AS state, i.state_reason, ${MERGED} AS merged, coalesce(r.draft, 0) AS draft,
   ${COMMENTS} AS comments, i.created_at, ${UPDATED} AS updated_at, i.closed_at, (CASE WHEN ${MERGED} THEN i.closed_at END) AS merged_at`;
 const COLS: Record<string, string> = {
   created_at: "i.created_at",
