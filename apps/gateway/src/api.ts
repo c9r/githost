@@ -394,10 +394,22 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const s = await state(c);
     // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here;
     // refs/reviews/<n> is the same head under its internal name, which clients never see.
+    // A branch whose tip is a pull request's head (open, closed or merged) names it as `pull`, so
+    // "Compare & pull request" isn't offered for work already proposed (lib/propose.ts).
+    const pullAt = new Map<string, number>();
+    for (const r of s.refs) {
+      const n = /^refs\/pull\/(\d+)\/head$/.exec(r.name)?.[1];
+      if (n) pullAt.set(r.oid, Math.max(Number(n), pullAt.get(r.oid) ?? 0));
+    }
     return json(
       s.refs
         .filter((r) => !r.name.startsWith("refs/pull/") && !r.name.startsWith("refs/reviews/"))
-        .map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected), viewerCanPush: c.auth.can("contents:write", r.name).ok })),
+        .map((r) => ({
+          ...r,
+          ...(r.name.startsWith("refs/heads/") && pullAt.has(r.oid) ? { pull: pullAt.get(r.oid) } : {}),
+          protected: matchesAny(r.name, c.auth.policy!.protected),
+          viewerCanPush: c.auth.can("contents:write", r.name).ok,
+        })),
     );
   }
   if (a === "log" && !b && m === "GET") {
