@@ -21,7 +21,7 @@ import { invitationShape, inviteOrAdd } from "./v3-invitations";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
 import { hideRemoved, tenantOfRepo } from "../events/tenant-reads";
-import { ACCEPTANCE_TENANT, type PeopleSource } from "../tenant";
+import { ACCEPTANCE_TENANT, bySourceRole, type PeopleSource } from "../tenant";
 
 const R = "/repos/:owner/:repo";
 
@@ -172,10 +172,10 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     if (l <= after || (through !== null && l > through)) continue;
     const m = merged.get(l);
     if (m) {
-      m.sources = [{ kind: "direct" }, ...m.sources];
+      m.sources = bySourceRole([{ kind: "direct", role_name: d.role }, ...m.sources]);
       if (rank(d.role) > rank(m.role)) m.role = d.role;
       m.refs = d.refs;
-    } else merged.set(l, { role: d.role, sources: [{ kind: "direct" }], refs: d.refs });
+    } else merged.set(l, { role: d.role, sources: [{ kind: "direct", role_name: d.role }], refs: d.refs });
   }
   const logins = [...merged.keys()].sort();
   if (aff === "direct" && logins.length > 500) logins.length = 500;
