@@ -110,6 +110,8 @@ const exactRole = (r: unknown): ExactRole | null => {
 };
 /** The exact role of a three-level one (a grant recorded before v6, a base role). */
 const fromLegacy = (r: string | null): ExactRole | null => (r === "admin" ? "admin" : r === "writer" ? "write" : r === "reader" ? "read" : null);
+/** Sources highest role first (the highest is role_name's), in walk order among equals. */
+export const bySourceRole = <T extends { role_name: ExactRole }>(xs: T[]) => [...xs].sort((a, b) => EXACT.indexOf(b.role_name) - EXACT.indexOf(a.role_name));
 const maxExact = (a: ExactRole | null, b: ExactRole | null) => (!a ? b : !b ? a : EXACT.indexOf(a) >= EXACT.indexOf(b) ? a : b);
 const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
 const roleOf = (rank: number) => (rank >= 3 ? "admin" : rank === 2 ? "writer" : rank === 1 ? "reader" : null);
@@ -164,7 +166,7 @@ const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
 const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
 
 /** Where a role on a repository comes from (`sources` in GET /repos/:o/:r/collaborators; ours). */
-export type PeopleSource = { kind: "direct" | "team" | "org" | "owner" | "admin"; team?: string };
+export type PeopleSource = { kind: "direct" | "team" | "org" | "owner" | "admin"; team?: string; role_name: ExactRole };
 export interface PeopleRow {
   /** Lowercased. */
   login: string;
@@ -978,8 +980,9 @@ export class Tenant extends DurableObject<Env> {
     for (const login of page) {
       let role: ExactRole | null = null;
       const src: PeopleSource[] = [];
-      const add = (s: PeopleSource, r: ExactRole | null) => {
-        src.push(s);
+      const add = (s: Omit<PeopleSource, "role_name">, r: ExactRole | null) => {
+        if (!r) return;
+        src.push({ ...s, role_name: r });
         role = maxExact(role, r);
       };
       if (mode === "outside") {
@@ -1001,7 +1004,7 @@ export class Tenant extends DurableObject<Env> {
       ))
         add({ kind: "team", ...(t.slug ? { team: t.slug } : {}) }, exactRole(t.exact) ?? fromLegacy(t.role));
       if (admins && this.sql.exec("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", login).toArray().length) add({ kind: "admin" }, "admin");
-      if (role) rows.push({ login, role, sources: src, refs: null });
+      if (role) rows.push({ login, role, sources: bySourceRole(src), refs: null });
     }
     // Complete through the page's last login when more remain, else to the end.
     return { rows, through: logins.length > n ? page[page.length - 1] : bound };
