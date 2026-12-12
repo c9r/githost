@@ -48,7 +48,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <AppHeader section={repo ? "repos" : current} />
+    <AppHeader section={repo ? "repos" : current} repo={repo ? { name: repo.name, full: repo.detail?.full_name ?? (repo.name.includes("/") ? repo.name : `acceptance/${repo.name}`) } : null} />
     <main id="main" tabindex="-1">
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>

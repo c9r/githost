@@ -179,7 +179,9 @@ try {
     // screenshot holds a display-sleep assertion that keeps the owner's display awake. Pages taller
     // than the viewport are strips, one frame per window-height, stitched.
     const fullShot = async (page, path) => {
-      await page.addStyleTag({ content: "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }" });
+      // No caret: a page that focuses an input on load (sign-in, search) blinks it, and then no two
+      // frames agree. The focus ring still shows.
+      await page.addStyleTag({ content: "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } * { caret-color: transparent !important; }" });
       writeFileSync(path, await fullPng(page));
     };
     for (const theme of THEMES) for (const width of WIDTHS) {

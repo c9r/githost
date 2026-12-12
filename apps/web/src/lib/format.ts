@@ -42,6 +42,20 @@ export function relative(ms: number, now = Date.now()): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/** relative(), in words ("10 days ago", "3 hours ago"): beside a written-out date, where "10 d ago" looks clipped. */
+export function relativeWords(ms: number, now = Date.now()): string {
+  const s = Math.round((now - ms) / 1000);
+  if (s < 45) return "just now";
+  const n = (k: number, unit: string) => `${k} ${unit}${k === 1 ? "" : "s"} ago`;
+  const m = Math.round(s / 60);
+  if (m < 60) return n(m, "minute");
+  const h = Math.round(m / 60);
+  if (h < 24) return n(h, "hour");
+  const d = Math.round(h / 24);
+  if (d < 30) return n(d, "day");
+  return `on ${longDate(ms)}`;
+}
+
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined) return "";
   if (n < 1024) return `${n} B`;
@@ -124,6 +138,16 @@ export const settingsPath = (section?: "profile" | "sign-in" | "tokens" | "agent
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";
 /** Search (search stream); `q` is the query. */
+/** A repository's own search (`/:owner/:repo/search`), with a query and a kind. */
+export function repoSearchPath(repo: string, q?: string, type?: string): string {
+  const p = new URLSearchParams();
+  if (q) p.set("q", q);
+  if (type) p.set("type", type);
+  const s = p.toString();
+  return `${repoPath(repo)}/search${s ? `?${s}` : ""}`;
+}
+/** The page handle for an API full name: acceptance's repositories go by their bare name. */
+export const repoHandle = (fullName: string) => (fullName.toLowerCase().startsWith(`${ACCEPTANCE}/`) ? fullName.slice(ACCEPTANCE.length + 1) : fullName);
 export function searchPath(q?: string, type?: string): string {
   const p = new URLSearchParams();
   if (q) p.set("q", q);
