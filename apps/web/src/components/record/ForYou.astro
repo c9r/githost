@@ -1,0 +1,61 @@
+---
+/**
+ * For you on the Record home: the record's lines addressed to the viewer, each linking to its
+ * line; only drawn with rows (the page says "Nothing is waiting on you." itself). Drawn twice by the page (first on phones, in the sidebar on wider screens), so `id`
+ * keeps each heading's id unique.
+ */
+import Time from "../Time.astro";
+import { blobPath } from "../../lib/format";
+import { plain, shortRef, type RecordForYou } from "../../lib/record";
+
+interface Props {
+  repo: string;
+  rows: RecordForYou[];
+  id: string;
+  class?: string;
+}
+const { repo, rows, id, class: cls } = Astro.props;
+const head = rows.slice(0, 5);
+const rest = rows.slice(5);
+const file = (p: string) => p.split("/").pop() ?? p;
+---
+<section class:list={["panel panel-pad stack for-you", cls]} aria-labelledby={id}>
+  <div>
+    <h2 id={id}>For you</h2>
+    <p class="small muted lede">Lines in the record addressed to you.</p>
+  </div>
+  {(
+    <>
+      <ul class="fy-list">
+        {head.map((f) => (
+          <li>
+            <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
+            <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> · <Time at={Date.parse(f.last.date)} /></div>
+          </li>
+        ))}
+      </ul>
+      {rest.length > 0 && (
+        <details class="more">
+          <summary class="small">{rest.length} more</summary>
+          <ul class="fy-list">
+            {rest.map((f) => (
+              <li>
+                <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>
+                <div class="small muted">{f.project && <>{f.project} · </>}<span title={f.path}>{file(f.path)}</span> · <Time at={Date.parse(f.last.date)} /></div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  )}
+</section>
+<style>
+  .for-you h2 { margin: 0; }
+  .lede { margin: var(--space-1) 0 0; }
+  .fy-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+  .fy-list li { overflow-wrap: anywhere; }
+  .fy-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
+  .more > .fy-list { margin-top: var(--space-3); }
+</style>

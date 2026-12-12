@@ -119,6 +119,9 @@ export const REPO_TABS: readonly RepoTab[] = [
 export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: number | null })[] {
   return REPO_TABS.filter((t) => (typeof t.enabled === "function" ? t.enabled(ctx) : t.enabled)).map((t) => ({
     ...t,
+    // In a record repository the code tab browses notes as much as code (brand home-copy): Files.
+    label: t.key === "code" && ctx.record ? "Files" : t.label,
+    icon: t.key === "code" && ctx.record ? ("file-directory-fill" as const) : t.icon,
     url: t.href(ctx.name),
     n: t.count?.(ctx) ?? null,
   }));
