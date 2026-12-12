@@ -118,8 +118,8 @@ describe("GET /repos/:o/:r/collaborators at scale (one Tenant call)", () => {
     console.log(`people-scale: page 1 ${first.ms} ms, deep ${deep.ms} ms, outside ${outside.ms} ms, ${seen.length} people in ${Math.ceil(seen.length / 100)} pages, worst ${worst} ms`);
     expect(first.r!.rows.length).toBe(100);
     // m0001 is on team t01, which writes repository 1; the org's base role reads.
-    expect(first.r!.rows.find((x) => x.login === "m0001")).toEqual({ login: "m0001", role: "write", sources: [{ kind: "org" }, { kind: "team", team: "t01" }], refs: null });
-    expect(first.r!.rows[0]).toEqual({ login: "boss", role: "admin", sources: [{ kind: "org" }], refs: null });
+    expect(first.r!.rows.find((x) => x.login === "m0001")).toEqual({ login: "m0001", role: "write", sources: [{ kind: "team", team: "t01", role_name: "write" }, { kind: "org", role_name: "read" }], refs: null });
+    expect(first.r!.rows[0]).toEqual({ login: "boss", role: "admin", sources: [{ kind: "org", role_name: "admin" }], refs: null });
     expect(seen.length).toBe(1_001);
     expect(new Set(seen).size).toBe(1_001);
     // Outside collaborators: direct grants to non-members (x… on repository 38).
