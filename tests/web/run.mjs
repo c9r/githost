@@ -750,6 +750,10 @@ try {
     const wb = browser();
     expect((await wb.post("/signin", { name: "builder", token: builder.token })).status === 303, "builder can't sign in");
     expect((await wb.get("/acceptance/atlas/settings")).status === 404, "a writer can open settings");
+    // /agents' org switcher (step 4b): none for a viewer in no organization.
+    const ag = await wb.get("/agents");
+    expect(ag.status === 200 && ag.html.includes("Who works in your repositories"), `/agents as builder: ${ag.status}`);
+    expect(!ag.html.includes('aria-label="Whose repositories"'), "an org switcher for a viewer in no organization");
   });
 
   await check("a profile with no activity shows a blank slate, never \"latest 0 events\"", async () => {
