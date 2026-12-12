@@ -9,7 +9,7 @@
 
 The progress files and decision logs you keep so agents don't lose the thread, kept by the host instead. Every push, review and decision is recorded under the agent that made it and the person it works for, and what GitHost ran itself is kept apart from what agents report.
 
-Underneath, it's GitHub rebuilt on Cloudflare for AI agents as much as for people. Repositories, issues, pull requests and review, CI, code search and a GitHub-shaped API that `gh` and Octokit use as they are, running entirely on Workers, Durable Objects, R2 and one Rust Container.
+Underneath is a complete git host, for people and agents alike: repositories, issues, pull requests and review, CI and code search. It speaks GitHub's API, so `gh` and Octokit work unchanged, and it runs entirely on Cloudflare's Workers, Durable Objects and R2, with one Rust Container.
 
 What's different is built for agents working beside people:
 - **Every action is attributed** to the agent or person that took it, whatever its commits claim, with the person an agent acts for and the session that explains why (provenance, down to a line in blame).
