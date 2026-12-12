@@ -59,6 +59,11 @@ export const NOT_EXPORTED: Record<string, string> = {
   commit_walk: "search index: the commit walk starts again",
   code_index: "code search manifest: its segments are rebuilt from git (BACKUP.md)",
   code_garbage: "code search segments awaiting deletion",
+  // Overlap and watches (src/overlap/store.ts): derived from pushes.
+  branch_paths: "derived: rebuilt from the next push of each branch",
+  branch_paths_pending: "derived: rebuilt from the next push of each branch",
+  overlap_seen: "derived: overlap notices already sent; at worst one is sent again",
+  watch_pages: "watch notices in flight: a restore must not send them again",
 };
 /** Meta keys that belong to the repository a restore lands in, not to the export. */
 const IDENTITY_META = ["key", "name", "full_name", "repo_id", "tenant_id", "network", "parent", "parent_id", "fork", "org", "org_id", "org_login", "secrets_key_id", "secrets_pk", "secrets_sk", "state_v", "state_dirty"];

@@ -54,7 +54,7 @@ const data = await load(Astro, () =>
   Promise.all([api.repo(name), api.pullPage(name, n), api.issuePage(name, n), api.triageLists(name, n)]),
 );
 if (data instanceof Response) return data;
-const [repo, { pull, reviews, reviewComments }, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
+const [repo, { pull, reviews, reviewComments, overlaps }, { issue, comments, events }, { labels, milestones, assignees: people }] = data;
 const can = abilities(me, repo, pull, reviews.items);
 const note = flash(Astro.url);
 const head = pull.head.sha;
@@ -162,7 +162,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} protectedBase={protectedBase} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} canApprove={!!me && viewerCan(repo, "actions:write")} />}

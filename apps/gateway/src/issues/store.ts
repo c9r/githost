@@ -1,5 +1,6 @@
 // Issue storage in the Repo DO: synchronous functions run inside the DO's transaction (one per
 // request), so each change and its event commit together. Tables: ./schema.ts.
+import { forgetPull } from "../overlap/store";
 import { withdrawReview } from "../repo/decisions";
 import { type Ref, closingReferences, isLocal, references } from "./refs";
 import type { Kind } from "../registry";
@@ -492,6 +493,8 @@ export function setState(
     db.sql.exec("UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?", state === "closed" ? "closed" : "open", now, issue.number);
     // Closing ends auto-merge (pulls/automerge.ts; the pulls route records why first).
     if (state === "closed") db.sql.exec("UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL WHERE id = ?", issue.number);
+    // A closed pull request is no longer active work: its overlap rows go (overlap/store.ts).
+    if (state === "closed") forgetPull(db.sql, issue.number);
   }
   // Closing withdraws its open decisions (repo/decisions.ts), each with a taken_back event.
   if (state === "closed") withdrawReview(db, a, issue.number, null, now);
