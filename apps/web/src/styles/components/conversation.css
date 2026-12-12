@@ -1,0 +1,20 @@
+/* ---- The conversation's column (pull request and issue pages): one rail down the gutter, from
+   the description to the last word, carrying each author's mark (Comment) and each event's icon
+   (EventRow), which position themselves above it. After the conversation, the rest of the column
+   keeps its gutter (.gutter-item: a 2rem mark, then the thing), and the rail ends where the
+   last gutter item, the viewer's own mark beside what they're about to write, begins: what they
+   write isn't on it yet. No rail on a phone, where the gutter goes. */
+.conv-col { position: relative; min-width: 0; }
+.conv-col::before { content: ""; position: absolute; left: calc(1rem - 1px); top: var(--space-5); bottom: var(--space-6); width: 2px; background: var(--border-default); }
+.conv { position: relative; display: flex; flex-direction: column; gap: var(--space-4); }
+.conv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.gutter-item > * { position: relative; }
+.gutter-item:last-child { position: relative; }
+.gutter-item:last-child::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--space-6)); bottom: 0; width: 2rem; background: var(--bg-page); }
+.gutter-mark { padding-top: var(--space-3); }
+@media (max-width: 47.99rem) {
+  .conv-col::before, .gutter-item:last-child::before { display: none; }
+  .gutter-item { grid-template-columns: minmax(0, 1fr); }
+  .gutter-item > .gutter-mark { display: none; }
+}
