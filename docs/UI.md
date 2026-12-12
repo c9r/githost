@@ -369,6 +369,15 @@ the pattern statically (the gate runs it); a rule whose baseline never shows say
 a large avatar beside a block, an empty state), aligns by its own geometry; whoever designs it decides
 and writes why. The gate's baseline rule (below) catches regressions at 0.5px.
 
+**Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
+icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
+centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a
+stack, 0 when rows are ruled), `--gap-section` (between sections); `--pad-inline` is the one inset
+they share. Components own no outer margin: the parent stack spaces them. Control anatomy (a
+button's or chip's own padding) and drawn data marks keep their values with the reason written
+beside them, `/* spacing: … */`. `node tests/ui/spacing.ts` lists every padding, margin, gap and
+radius off the levels (`--summary` for counts; `--strict` fails on any).
+
 **Diffs and syntax.** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg` (three distinguishable
 backgrounds in both themes; dark diffs lighter than before). `--syntax-comment|keyword|string|constant|
 function|type|tag|deleted` for the engine's token classes (`t-c t-k t-s t-n t-a t-f t-t t-g t-i t-d
