@@ -32,7 +32,8 @@ describe("/-/setup/migrate", () => {
     for (let i = 0; r.status === 200 && (r.json as { pending: number }).pending > 0 && i < 20; i++)
       r = await call(T, "POST", "/-/setup/migrate", auth(T.SETUP_TOKEN));
     expect(r.status).toBe(200);
-    expect(r.json).toMatchObject({ pending: 0, accounts: { pending: 0 }, index: { pending: 0 } });
+    expect(r.json).toMatchObject({ pending: 0, accounts: { pending: 0 } });
+    expect(r.json).not.toHaveProperty("index"); // the Index went in v0.2.0
     expect((await call(T, "GET", "/-/setup/migrate", auth(T.SETUP_TOKEN))).status).toBe(404);
   });
 });
