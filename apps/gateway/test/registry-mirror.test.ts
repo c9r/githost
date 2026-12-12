@@ -13,7 +13,10 @@ const post = (path: string, body: unknown) => SELF.fetch(`http://h${path}`, { me
 const d1Rows = async (t: string, order: string) => (await e.DB_ACCOUNTS.prepare(`SELECT * FROM ${t} ORDER BY ${order}`).all()).results;
 const doRows = (t: string, cols: readonly string[], order: string) =>
   runInDurableObject(reg(), (_i, state) => state.storage.sql.exec(`SELECT ${cols.join(", ")} FROM ${t} ORDER BY ${order}`).toArray());
-const ORDER: Record<string, string> = { accounts: "id", repos: "id", grants: "repo, agent", repo_facts: "id", tenants: "id", account_tenants: "id", repo_tenants: "id" };
+const ORDER: Record<string, string> = { accounts: "id", repos: "id", repo_facts: "id", tenants: "id", account_tenants: "id", repo_tenants: "id" };
+// The tables still mirrored (grants retired in v0.3.0, its slot kept).
+const LIVE = REGISTRY_MIRROR.filter((t) => !t.retired);
+const tenantRowOf = (handle: string) => e.DB_ACCOUNTS.prepare("SELECT t.tenant FROM repo_tenants t JOIN repos r ON r.id = t.id WHERE r.handle = ?").bind(handle).first("tenant");
 
 describe("Registry → DB_ACCOUNTS", () => {
   it("a write is in D1 when it returns, and its response carries the bookmark", async () => {
@@ -25,7 +28,7 @@ describe("Registry → DB_ACCOUNTS", () => {
     const r = await post("/acceptance/repos", { name: "mir-r", writers: ["mir-a"], readers: [] });
     expect(r.status).toBe(201);
     await r.text();
-    expect((await e.DB_ACCOUNTS.prepare("SELECT agent, role FROM grants WHERE repo = 'mir-r'").all()).results).toEqual([{ agent: "mir-a", role: "writer" }]);
+    expect(await tenantRowOf("mir-r")).toBe(1); // acceptance's
     // A read sent with that bookmark reads from it on (locally: the primary, always).
     const g = await SELF.fetch("http://h/api/agents?limit=500", { headers: { ...ADMIN, "x-githost-bookmark": r.headers.get("x-githost-bookmark")! } });
     expect(g.status).toBe(200);
@@ -43,42 +46,44 @@ describe("Registry → DB_ACCOUNTS", () => {
   });
 
   it("D1 matches the DO, table by table", async () => {
-    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+    for (const t of LIVE) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
   });
 
   it("a failed mirror stays in the outbox, and the alarm delivers it", async () => {
-    await e.DB_ACCOUNTS.exec("ALTER TABLE grants RENAME TO grants_away");
+    await e.DB_ACCOUNTS.exec("ALTER TABLE repo_tenants RENAME TO repo_tenants_away");
     const r = await post("/acceptance/repos", { name: "mir-fail", writers: ["mir-a"], readers: [] });
     expect(r.status).toBe(201); // the DO is the truth: the write stands
     await r.text();
     expect(r.headers.get("x-githost-bookmark")).toBeNull();
     expect(await runInDurableObject(reg(), (_i, state) => state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM mirror_outbox").one().n)).toBeGreaterThan(0);
-    await e.DB_ACCOUNTS.exec("ALTER TABLE grants_away RENAME TO grants");
+    await e.DB_ACCOUNTS.exec("ALTER TABLE repo_tenants_away RENAME TO repo_tenants");
     await runDurableObjectAlarm(reg());
     expect(await runInDurableObject(reg(), (_i, state) => state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM mirror_outbox").one().n)).toBe(0);
-    expect(await e.DB_ACCOUNTS.prepare("SELECT agent FROM grants WHERE repo = 'mir-fail'").first("agent")).toBe("mir-a");
+    expect(await tenantRowOf("mir-fail")).toBe(1);
   });
 
   it("remirror rebuilds a wiped D1 from the DO", async () => {
-    for (const t of REGISTRY_MIRROR) await e.DB_ACCOUNTS.prepare(`DELETE FROM ${t.name}`).run();
+    for (const t of LIVE) await e.DB_ACCOUNTS.prepare(`DELETE FROM ${t.name}`).run();
     expect(await d1Rows("accounts", "id")).toEqual([]);
     expect((await reg().remirror()).queued).toBeGreaterThan(0);
     while (await runDurableObjectAlarm(reg()));
-    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+    for (const t of LIVE) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
   });
 
   it("remirror({ prune }) deletes from D1 what the DO doesn't have (a DO recovered to an earlier moment)", async () => {
-    // As after a point-in-time recovery: the DO lost a grant and an account, with no outbox entry
+    // As after a point-in-time recovery: the DO lost a tenant row and an account, with no outbox entry
     // (the change never happened, as far as it knows), and D1 holds rows made after that moment:
     // more than one prune page of them.
     await runInDurableObject(reg(), (_i, state) => {
-      state.storage.sql.exec("DELETE FROM grants WHERE repo = 'mir-fail'");
+      state.storage.sql.exec("DELETE FROM repo_tenants WHERE id = (SELECT id FROM repos WHERE handle = 'mir-fail')");
       state.storage.sql.exec("DELETE FROM accounts WHERE login_lc = 'mir-lag'");
       state.storage.sql.exec("DELETE FROM mirror_outbox");
     });
-    const later = Array.from({ length: 1200 }, (_, i) => [`later-${i}`, "mir-a", "reader"]);
-    await e.DB_ACCOUNTS.prepare("INSERT INTO grants (repo, agent, role) SELECT value->>0, value->>1, value->>2 FROM json_each(?)").bind(JSON.stringify(later)).run();
-    expect(await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM grants WHERE repo = 'mir-fail' OR repo LIKE 'later-%'").first("n")).toBe(1201);
+    const failId = (await e.DB_ACCOUNTS.prepare("SELECT id FROM repos WHERE handle = 'mir-fail'").first<number>("id"))!;
+    const later = Array.from({ length: 1200 }, (_, i) => [900_000 + i, 1]);
+    await e.DB_ACCOUNTS.prepare("INSERT INTO repo_tenants (id, tenant) SELECT value->>0, value->>1 FROM json_each(?)").bind(JSON.stringify(later)).run();
+    const stale = () => e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM repo_tenants WHERE id = ? OR id >= 900000").bind(failId).first("n");
+    expect(await stale()).toBe(1201);
 
     const { queued } = await reg().remirror({ prune: true });
     expect(queued).toBeGreaterThan(0);
@@ -87,9 +92,9 @@ describe("Registry → DB_ACCOUNTS", () => {
     const st = await reg().mirrorStatus();
     expect(st).toMatchObject({ pending: 0, pruning: false });
     expect(st.done_at).toBeGreaterThan(0);
-    expect(await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM grants WHERE repo = 'mir-fail' OR repo LIKE 'later-%'").first("n")).toBe(0);
+    expect(await stale()).toBe(0);
     expect(await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM accounts WHERE login_lc = 'mir-lag'").first("n")).toBe(0);
-    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+    for (const t of LIVE) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
   });
 
   it("POST /internal/mirror/sync (after a deploy or upgrade) migrates D1 and drains, until nothing is pending", async () => {
@@ -100,7 +105,8 @@ describe("Registry → DB_ACCOUNTS", () => {
     await runInDurableObject(reg(), (_i, state) => {
       state.storage.sql.exec("DELETE FROM _migrations WHERE aspect = 'd1:accounts'");
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'accounts', json_array(id) FROM accounts");
-      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'grants', json_array(repo, agent) FROM grants");
+      // A key of the retired grants, as left from before v0.3.0's contract: dropped, not sent.
+      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) VALUES ('grants', json_array('mir-r', 'mir-a'))");
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'repos', json_array(id) FROM repos");
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'repo_facts', json_array(id) FROM repo_facts");
       for (const t of ["tenants", "account_tenants", "repo_tenants"]) state.storage.sql.exec(`INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT '${t}', json_array(id) FROM ${t}`);
@@ -114,7 +120,10 @@ describe("Registry → DB_ACCOUNTS", () => {
       body = await r.json();
     }
     expect(body).toMatchObject({ pending: 0, accounts: { pending: 0 } });
-    for (const t of REGISTRY_MIRROR) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
+    // The contract dropped the DO's copy of direct grants and their seqs, and D1's.
+    expect(await runInDurableObject(reg(), (_i, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name IN ('grants', 'grant_seq')").toArray())).toEqual([]);
+    expect(await e.DB_ACCOUNTS.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'grants'").first()).toBeNull();
+    for (const t of LIVE) expect(await d1Rows(t.name, ORDER[t.name])).toEqual(await doRows(t.name, t.cols, ORDER[t.name]));
   });
 
   it("POST /api/admin/mirror/sync is the same call for site administrators (production's door), and no one else's", async () => {
