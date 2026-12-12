@@ -72,7 +72,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
     </p>
     {waitLine && w && w.kind !== "nobody" && (
       <NextBand tone={w.kind} mine={mine} icon={w.kind === "author" ? (checksFailing(pull) ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
-        {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>It's yours to merge.</strong> : mineKind === "reviewers" ? <><strong>Your view is wanted.</strong>{others.length > 0 && ` ${names(others)} ${others.length === 1 ? "is" : "are"} asked too.`}</> : mineKind === "checks" ? <><strong>It's yours:</strong> required checks are failing.</> : <><strong>It's yours:</strong> the review comments are waiting on you.</>}</span> : <span>{waitLine}.</span>}
+        {wanted ? <span>{waitLine}. <strong>Your view is wanted.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>It's yours to merge.</strong> : mineKind === "reviewers" ? <><strong>Your view is wanted.</strong>{others.length > 0 && ` ${names(others)} ${others.length === 1 ? "is" : "are"} asked too.`}</> : mineKind === "checks" ? <><strong>It's yours:</strong> required checks are failing.</> : <><strong>It's yours:</strong> there are new review comments.</>}</span> : <span>{waitLine}.</span>}
         {mine && <a slot="action" class="btn btn-sm" href={w.kind === "merger" ? "#merge" : "#review"}>{w.kind === "merger" ? "Go to merge" : "Weigh in"}</a>}
       </NextBand>
     )}
