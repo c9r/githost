@@ -217,6 +217,30 @@ try {
     expect(b.cookie && !b.cookie.includes(ada.token), "session cookie set, and it isn't the long-lived token");
   });
 
+  // A merge queue (docs/API.md "Merge queue"): repository mq, main requiring the queue and a "ci"
+  // check; pull request #1 in the queue (its group's check never posted, so it stays), #2 not yet.
+  const mqRemote = (await api("POST", "/acceptance/repos", { body: { name: "mq", writers: ["builder"], readers: ["critic"] } })).url.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
+  const mw = join(tmp, "mq");
+  await git(tmp, "init", "-q", "-b", "main", mw);
+  writeFileSync(join(mw, "README.md"), "# mq\n");
+  await git(mw, "add", ".");
+  await git(mw, "commit", "-qm", "Initial commit");
+  await git(mw, "push", "-q", mqRemote, "main");
+  const MQV = "/api/v3/repos/acceptance/mq";
+  const mqRule = { required_status_checks: { strict: true, contexts: ["ci"] }, required_pull_request_reviews: null, enforce_admins: true, restrictions: null, merge_queue: { check_response_timeout_minutes: 60, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "MERGE" } };
+  await api("PUT", "/api/repos/mq/branches/main/protection", { body: mqRule });
+  const mqPulls = [];
+  for (const f of ["a", "b"]) {
+    await git(mw, "checkout", "-q", "-B", `add-${f}`, "main");
+    writeFileSync(join(mw, `${f}.txt`), `${f}\n`);
+    await git(mw, "add", ".");
+    await git(mw, "commit", "-qm", `Add ${f}.txt`);
+    await git(mw, "push", "-q", mqRemote, `add-${f}`);
+    const p = await api("POST", "/api/repos/mq/pulls", { auth: asBuilder, body: { title: `Queue: add ${f}.txt`, head: `add-${f}`, base: "main" } });
+    await api("POST", `${MQV}/statuses/${p.head.sha}`, { auth: asBuilder, body: { state: "success", context: "ci" } });
+    mqPulls.push(p);
+  }
+  await api("PUT", `${MQV}/pulls/${mqPulls[0].number}/queue`, { auth: asBuilder, body: {} });
   const pages = [
     // The Overview asks for a view ("Weigh in", to the pull request's review); it doesn't press a one-click verdict.
     ["/", ["Overview", "Describe the parser", "Weigh in"]],
@@ -256,6 +280,10 @@ try {
     ["/acceptance/atlas/releases/tag/v1.0.0", ["Atlas 1.0", "atlas-linux.tar.gz", "2.0 KB", "Source code (zip)", "<strong>Quote-aware</strong>", "Initial commit"]],
     ["/acceptance/atlas/releases/tag/nightly/2026-12-10", ["nightly/2026-12-10", "No release notes."]],
     ["/acceptance/atlas/releases/tag/v2.0.0", ["Atlas 2 (draft)", "Draft"]],
+    ["/acceptance/mq/queue/main", ["Merge queue for main", "1 in line", "Queue: add a.txt", "Lands by merge commit"]],
+    [`/acceptance/mq/pull/${mqPulls[0].number}`, ["in line for main", "Merge group", "Remove from queue", "View the main queue"]],
+    [`/acceptance/mq/pull/${mqPulls[1].number}`, ["Ready for the merge queue", "Merge when ready"]],
+    ["/acceptance/mq/pulls", ["View the main queue"]],
     ["/acceptance/atlas/tags", ["Tags", "v1.0.0", "Atlas 1.0", "nightly/2026-12-10", "Atlas 1.1 RC (pre-release)"]],
   ];
   await check("releases: every release's html_url opens its page; notes are sanitized; downloads work", async () => {
@@ -805,6 +833,40 @@ try {
     expect(last.agent === "ada" && last.ref === "refs/heads/main" && last.new === d.mergedOid, `log ${JSON.stringify(last)}`);
     const shown = await b.get(r.location);
     expect(shown.html.includes("Merged") && shown.html.includes("data-focus-on-load"), "outcome not shown");
+  });
+
+  await check("merge queue: Merge when ready and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean", async () => {
+    const [q1, q2] = mqPulls.map((p) => `/acceptance/mq/pull/${p.number}`);
+    let r = await b.post(q2, { action: "enqueue" });
+    expect(outcome(r).get("done") === "Added to the main merge queue, 2nd in line.", `enqueue reads "${outcome(r).get("done")}" (${r.location})`);
+    let page = await b.get(r.location);
+    expect(page.html.includes("in line for main") && page.html.includes("Remove from queue"), "queued state not shown");
+    let list = await b.get("/acceptance/mq/queue/main");
+    expect(list.html.includes("2 in line") && list.html.indexOf("Queue: add a.txt") < list.html.indexOf("Queue: add b.txt"), "queue page order");
+    for (const [path, html] of [[q2, page.html], ["/acceptance/mq/queue/main", list.html]]) {
+      const v = await audit(path, html);
+      expect(v.length === 0, v.join("\n    "));
+    }
+    // A reader: no controls, the reason instead.
+    const rb = browser();
+    expect((await rb.post("/signin", { name: "critic", token: critic.token })).status === 303, "critic signs in");
+    const seen = await rb.get(q1);
+    expect(!seen.html.includes('value="dequeue"') && /only who queued it/i.test(seen.html), "a reader is offered Remove from queue, or not told why");
+    // Out again, by hand: the timeline says so.
+    r = await b.post(q2, { action: "dequeue", queued: "1" });
+    expect(outcome(r).get("done") === "Removed from the merge queue.", `dequeue reads "${outcome(r).get("done")}"`);
+    page = await b.get(q2);
+    expect(page.html.includes("removed this from the merge queue") && page.html.includes("Merge when ready"), "the removal isn't in the timeline, or Merge when ready isn't offered again");
+    const v2 = await audit(q2, page.html);
+    expect(v2.length === 0, v2.join("\n    "));
+    // #1's merge group passes: it lands, and the queue page is empty.
+    const g = await until(() => api("GET", `${MQV}/merge-queue?branch=main`), (q) => q.entries[0]?.merge_group, "merge group built");
+    await api("POST", `${MQV}/statuses/${g.entries[0].merge_group.head_sha}`, { auth: asBuilder, body: { state: "success", context: "ci" } });
+    await until(() => api("GET", `${MQV}/pulls/${mqPulls[0].number}`), (p) => p.merged, "#1 lands");
+    list = await b.get("/acceptance/mq/queue/main");
+    expect(list.html.includes("Nothing is queued for main") && list.html.includes("gh pr merge --auto"), "empty queue page");
+    const v3 = await audit("/acceptance/mq/queue/main", list.html);
+    expect(v3.length === 0, v3.join("\n    "));
   });
 
   await check("a conflicting review shows its conflicts and refuses to merge", async () => {

@@ -117,6 +117,18 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
       const how = method === "squash" ? ", squashed into one commit" : method === "rebase" ? ", rebased" : "";
       return { done: `Merged${into ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.` };
     }
+    case "enqueue": {
+      // "Merge when ready" (a merge queue base): auto-merge on; the pull request joins the queue
+      // as soon as it's ready, which may be at once.
+      const p = await api.mergeWhenReady(repo, n);
+      const base = p.base.ref;
+      return { done: p.merge_queue_entry ? `Added to the ${base} merge queue, ${ordinal(p.merge_queue_entry.position)} in line.` : `It joins the ${base} merge queue once it's ready.`, anchor: "merge" };
+    }
+    case "dequeue": {
+      const queued = String(form.get("queued") ?? "") === "1";
+      await api.dequeue(repo, n, queued);
+      return { done: queued ? "Removed from the merge queue." : "It won't join the merge queue.", anchor: "merge" };
+    }
     case "line-comment": {
       if (!body) throw new ApiError(422, "A comment needs some text.");
       const path = String(form.get("path") ?? "");
@@ -169,3 +181,6 @@ export function after(here: string, r: { done?: string; failed?: string; anchor?
   const sep = here.includes("?") ? "&" : "?";
   return `${here}${sep}${q}${r.anchor && !r.failed ? `#${r.anchor}` : ""}`;
 }
+
+/** 1st, 2nd, 3rd, 4th… */
+export const ordinal = (k: number) => `${k}${k % 100 >= 11 && k % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][k % 10] ?? "th"}`;

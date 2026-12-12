@@ -296,3 +296,6 @@ export function treeApiPath(repo: string, ref: string, path = ""): string {
 export function rawPath(repo: string, ref: string, path: string): string {
   return `/api/repos/${seg(repo)}/raw?${new URLSearchParams({ ref, path })}`;
 }
+
+/** A branch's merge queue page (GitHub's /<owner>/<repo>/queue/<branch>). */
+export const queuePath = (repo: string, branch: string) => `${repoPath(repo)}/queue/${branch.split("/").map((s) => encodeURIComponent(s)).join("/")}`;
