@@ -15,7 +15,7 @@ fetch starts with a wasted round trip (a 401), even with `name:token` in the URL
 up front instead, for this host only:
 
 ```sh
-git config --global http.$GH/.extraHeader "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64)"
+git config --global http.$GH/.extraHeader "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')"
 ```
 
 Every push and fetch is then one request shorter. Remove it with
