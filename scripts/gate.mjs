@@ -292,8 +292,11 @@ function finish() {
     for (const r of failed) {
       if (!existsSync(r.log)) continue;
       const lines = readFileSync(r.log, "utf8").split("\n");
-      console.log(`::group::${r.name}: last ${Math.min(lines.length, 200)} of ${lines.length} log lines`);
-      console.log(lines.slice(-200).join("\n"));
+      // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
+      const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
+      console.log(`::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`);
+      if (fails.length) console.log(`${fails.join("\n")}\n----`);
+      console.log(lines.slice(-150).join("\n"));
       console.log("::endgroup::");
       console.log(`::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`);
     }
