@@ -5,13 +5,37 @@
 //   there now when they aren't; nothing is half-written;
 // - after a git push the commit still works (the engine answers until the mirror catches up), and
 //   the mirror catches up;
-// - readers and outsiders are refused; concurrent commits to different files all land.
-export async function run(t) {
+// - readers and outsiders are refused; concurrent commits to different files all land;
+// - the record summary (GET /api/repos/:repo/record) shows such a commit with its agent as author.
+import { writeFileSync } from "node:fs";
+
+type Principal = { name: string; token: string };
+type Res = { status: number; json: any; text: string; headers: Headers };
+type CallOpts = { auth?: string | null; body?: unknown; raw?: unknown; headers?: Record<string, string> };
+/** What tests/api/run.mjs hands each part. */
+export type Helpers = {
+  check(name: string, fn: () => Promise<void>): Promise<void>;
+  expect(c: unknown, msg: string): void;
+  eq(a: unknown, b: unknown, what: string): void;
+  ok(method: string, path: string, opts?: CallOpts): Promise<any>;
+  call(method: string, path: string, opts?: CallOpts): Promise<Res>;
+  git(cwd: string, ...args: string[]): Promise<string>;
+  sh(cmd: string, args: string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }>;
+  tmp: string;
+  mk(name: string): Promise<Principal>;
+  bearer(a: Principal): string;
+  remote(repo: string, a: Principal): string;
+  R: string;
+};
+/** One edit as POST /files takes it. */
+type Edit = { path: string; content?: string; content_base64?: string; delete?: true; mode?: string; base?: string | null };
+
+export async function run(t: Helpers): Promise<void> {
   const { check, expect, eq, ok, git, sh, tmp, mk, bearer, remote, R: base } = t;
   // Every write here is counted: authorize ≤ 3, the branch's state 1, commitFiles 1 (the DO's own
   // R2 put and ≤ 1 engine call are the DO's), whatever the repository's size or history.
-  const counts = [];
-  const call = async (method, path, opts) => {
+  const counts: [string, string, number][] = [];
+  const call = async (method: string, path: string, opts?: CallOpts): Promise<Res> => {
     const r = await t.call(method, path, opts);
     if (method !== "GET" && /\/(files|contents\/)/.test(path)) counts.push([method, path, Number(r.headers.get("x-githost-subrequests"))]);
     return r;
@@ -23,24 +47,22 @@ export async function run(t) {
   const out = await mk("fo");
   await ok("POST", "/api/repos", { body: { name: R, writers: [w.name, w2.name], readers: [rd.name] } });
   const V = `/api/v3/repos/acceptance/${R}`;
-  const as = (a) => ({ auth: bearer(a) });
+  const as = (a: Principal) => ({ auth: bearer(a) });
   const dir = `${tmp}/files-${base}`;
   await sh("git", ["init", "-q", "-b", "main", dir]);
-  const sha = async (rev) => git(dir, "rev-parse", rev);
-  const show = async (rev) => git(dir, "show", rev);
+  const sha = async (rev: string) => git(dir, "rev-parse", rev);
   const fetchMain = async () => {
     await git(dir, "fetch", "-q", remote(R, w), "+refs/heads/main:refs/remotes/o/main");
     return sha("refs/remotes/o/main");
   };
   const mirror = async () => ok("GET", `/api/admin/repos/${R}/tree-mirror`);
-  const blobAt = async (rev, path) => {
+  const blobAt = async (rev: string, path: string): Promise<string | null> => {
     const r = await sh("git", ["rev-parse", "--verify", "-q", `${rev}:${path}`], dir);
     return r.code ? null : r.stdout.trim();
   };
 
   // A first commit by git: a README, a script, an issues/ directory.
   await sh("mkdir", ["-p", `${dir}/issues`, `${dir}/docs/deep`]);
-  const { writeFileSync } = await import("node:fs");
   writeFileSync(`${dir}/README.md`, "hello\n");
   writeFileSync(`${dir}/docs/deep/notes.md`, "notes\n");
   for (let i = 0; i < 30; i++) writeFileSync(`${dir}/issues/${i}.md`, `---\nstate: todo\nrank: ${i}\n---\nIssue ${i}\n`);
@@ -173,7 +195,7 @@ export async function run(t) {
       [{ path: "issues", content: "x" }, "directory as file"],
       [{ path: "nope.md", delete: true }, "delete of a missing file"],
       [{ path: "x", content: "x", mode: "120000" }, "symlink mode"],
-    ]) {
+    ] as [Edit, string][]) {
       const r = await call("POST", `${V}/files`, { ...as(w), body: { expect: before, edits: [edit] } });
       eq(r.status, 422, `${what} (${r.text})`);
     }
@@ -202,8 +224,41 @@ export async function run(t) {
     const end = await fetchMain();
     eq(Number(await git(dir, "rev-list", "--count", `${now}..${end}`)), 9, "9 commits, each once");
     const log = await ok("GET", `/acceptance/repos/${R}/log`);
-    const tail = log.slice(-9);
+    const tail: { old: string; new: string }[] = log.slice(-9);
     expect(tail.every((e, i) => i === 0 || e.old === tail[i - 1].new), "the log is one chain");
+  });
+
+  await check("files: the record summary shows a /files commit with its agent as author", async () => {
+    // A program repository: .githost/ on the default branch gives it a record (docs/API.md "Record").
+    const R2 = `files-rec-${base}`;
+    await ok("POST", "/api/repos", { body: { name: R2, writers: [w.name], readers: [] } });
+    const d2 = `${tmp}/files-rec-${base}`;
+    await sh("git", ["init", "-q", "-b", "main", d2]);
+    await sh("mkdir", ["-p", `${d2}/.githost`]);
+    writeFileSync(`${d2}/.githost/config`, "status: STATUS.md\n");
+    writeFileSync(`${d2}/STATUS.md`, "# Status\n\nStarting.\n");
+    await git(d2, "add", "-A");
+    await git(d2, "commit", "-q", "-m", "seed");
+    await git(d2, "push", "-q", remote(R2, w), "main");
+    const seed = await git(d2, "rev-parse", "HEAD");
+    const r = await call("POST", `/api/v3/repos/acceptance/${R2}/files`, {
+      ...as(w),
+      body: { expect: seed, message: "Status: the board is wired", edits: [{ path: "STATUS.md", content: "# Status\n\nThe board is wired.\n" }] },
+    });
+    eq(r.status, 201, `commit (${r.text})`);
+    const made = r.json.commit.sha;
+    const t0 = Date.now();
+    let rec: any;
+    for (;;) {
+      rec = (await call("GET", `/api/repos/${R2}/record`)).json ?? {};
+      if (!rec.pending && rec.built_from === made) break;
+      if (Date.now() - t0 > 30_000) throw new Error(`record not computed for ${made}: ${JSON.stringify(rec).slice(0, 300)}`);
+      await new Promise((res) => setTimeout(res, 200));
+    }
+    const row = (rec.activity as { sha: string; subject: string; author: { login: string | null; kind: string } }[]).find((a) => a.sha === made);
+    expect(row, `activity has ${made}: ${JSON.stringify(rec.activity)}`);
+    eq([row!.subject, row!.author.login, row!.author.kind], ["Status: the board is wired", w.name, "agent"], "activity row");
+    eq(rec.status?.last?.author?.login, w.name, "the status file's last author");
   });
 
   await check("files: every write made at most 5 subrequests", async () => {
