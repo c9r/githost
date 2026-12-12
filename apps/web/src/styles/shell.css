@@ -581,7 +581,7 @@ summary::-webkit-details-marker {
 }
 .repo-title {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 0 var(--space-1);
   margin: 0;
@@ -592,6 +592,7 @@ summary::-webkit-details-marker {
   overflow-wrap: anywhere;
 }
 .repo-icon {
+  align-self: center;
   color: var(--fg-muted);
   margin-right: var(--space-1);
   flex-shrink: 0;
