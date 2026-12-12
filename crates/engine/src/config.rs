@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 /// Keys that hold one nested level of keys.
 const NESTED: [&str; 3] = ["projects", "board", "builtins"];
 /// Known top-level keys that take a string or a list.
-const PLACES: [&str; 4] = ["status", "plan", "issues", "branch"];
+const PLACES: [&str; 5] = ["status", "plan", "issues", "decisions", "branch"];
 
 pub fn parse(text: &str) -> Value {
     match parse_inner(text) {
