@@ -72,6 +72,9 @@ const SUITES = [
   { name: "signin", cmd: [node, "tests/signin/run.mjs", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) || touches(["tests/signin/"]) ? {} : { PROGRAM_BROWSER: "" }) },
   // The real GitHub CLI (pinned; tests/gh/fetch-gh.mjs fetches it once per machine) against its own serve.
   { name: "gh", cmd: [node, "tests/gh/run.mjs", "--serve"], prebuilt: true },
+  // Billing (plans and Stripe on) against Stripe's official stripe-mock (pinned; tests/billing/fetch-pinned.mjs
+  // fetches it once per machine), with webhook fixtures signed as Stripe signs them, on its own serve.
+  { name: "billing", cmd: [node, "tests/billing/run.mjs", "--serve"], prebuilt: true },
   // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the
   // layout checks (overflow, things on their line) there, and every page scripts/ui-pages.mjs lists loads and fits. Diff images go
   // beside the logs (the suite's TMPDIR is removed). It runs only when the change touches what it

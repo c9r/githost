@@ -42,6 +42,7 @@ import {
 } from "./accounts/names";
 import { parseToken } from "./accounts/tokens";
 import { orgRoutes } from "./api/orgs";
+import * as BillingStripe from "./billing/billing-stripe";
 import { body, csrf, fail, HttpError, intParam, optStr, parseRole, patterns, str } from "./api/http";
 import { exportRoutes, restoreRoutes } from "./repo/export-routes";
 import { type Actor, type MergeMethod, type ReviewRow, reviewRef } from "./repo";
@@ -674,8 +675,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!auth.account) fail(401, "authentication required");
     return json(await accountStub(env, auth.account!.login).memberships());
   }
-  // `plans: true` only on a host with plans (the UI shows its Plan settings then); absent otherwise.
-  if (parts[0] === "me" && parts.length === 1 && m === "GET") return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0, ...(plansOn(env) ? { plans: true } : {}) });
+  // `plans: true` only on a host with plans (the UI shows its Plan settings then), and
+  // `billing: true` only where Stripe is configured too (the UI offers upgrades); absent otherwise.
+  if (parts[0] === "me" && parts.length === 1 && m === "GET")
+    return json({ ...me(p), login: p.name, type: auth.account?.type ?? "User", id: auth.account?.id ?? 0, ...(plansOn(env) ? { plans: true } : {}), ...(BillingStripe.stripeConfig(env) ? { billing: true } : {}) });
 
   // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
   // fine-grained token. Repeat until "pending" is 0 (docs/DEPLOY.md).
