@@ -13,7 +13,7 @@ const post = (path: string, body: unknown) => SELF.fetch(`http://h${path}`, { me
 const d1Rows = async (t: string, order: string) => (await e.DB_ACCOUNTS.prepare(`SELECT * FROM ${t} ORDER BY ${order}`).all()).results;
 const doRows = (t: string, cols: readonly string[], order: string) =>
   runInDurableObject(reg(), (_i, state) => state.storage.sql.exec(`SELECT ${cols.join(", ")} FROM ${t} ORDER BY ${order}`).toArray());
-const ORDER: Record<string, string> = { accounts: "id", repos: "id", grants: "repo, agent" };
+const ORDER: Record<string, string> = { accounts: "id", repos: "id", grants: "repo, agent", repo_facts: "id" };
 
 describe("Registry → DB_ACCOUNTS", () => {
   it("a write is in D1 when it returns, and its response carries the bookmark", async () => {
@@ -95,13 +95,14 @@ describe("Registry → DB_ACCOUNTS", () => {
   it("POST /internal/mirror/sync (after a deploy or upgrade) migrates D1 and drains, until nothing is pending", async () => {
     // As after the first deploy of the mirror: D1 is new (no tables), and the DO's rows are all
     // queued (the seed); nothing has woken the DO since, and reads never do.
-    const names = (await e.DB_ACCOUNTS.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").all<{ type: string; name: string }>()).results;
+    const names = (await e.DB_ACCOUNTS.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT GLOB '*_fts_*'").all<{ type: string; name: string }>()).results;
     for (const n of names) await e.DB_ACCOUNTS.exec(`DROP ${n.type.toUpperCase()} ${n.name}`);
     await runInDurableObject(reg(), (_i, state) => {
       state.storage.sql.exec("DELETE FROM _migrations WHERE aspect = 'd1:accounts'");
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'accounts', json_array(id) FROM accounts");
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'grants', json_array(repo, agent) FROM grants");
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'repos', json_array(id) FROM repos");
+      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'repo_facts', json_array(id) FROM repo_facts");
     });
     const sync = () => SELF.fetch("http://h/internal/mirror/sync", { method: "POST", headers: { "x-githost-secret": "s" } });
     expect((await SELF.fetch("http://h/internal/mirror/sync", { method: "POST" })).status).toBe(403);
@@ -139,7 +140,7 @@ describe("Registry → DB_ACCOUNTS", () => {
 
   it("reads before the writer has ever started find nothing, not an error", async () => {
     // A fresh database: drop what migrations made, as if the Registry hadn't woken yet.
-    const names = (await e.DB_ACCOUNTS.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'").all<{ type: string; name: string }>()).results;
+    const names = (await e.DB_ACCOUNTS.prepare("SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT GLOB '*_fts_*'").all<{ type: string; name: string }>()).results;
     for (const n of names) await e.DB_ACCOUNTS.exec(`DROP ${n.type.toUpperCase()} ${n.name}`);
     const g = await SELF.fetch("http://h/api/agents", { headers: ADMIN });
     expect(g.status).toBe(200);

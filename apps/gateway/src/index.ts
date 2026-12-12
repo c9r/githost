@@ -1,4 +1,5 @@
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
+import { prewarm } from "./prewarm";
 import { ACCEPTANCE_ORG, invalidLogin, parseRepo, type RepoName, repoName, repoRef, validAcceptanceLogin, validRepoName } from "./accounts/names";
 import { createAccount, createRepo } from "./accounts/create";
 import { credential } from "./auth/credentials";
@@ -134,7 +135,11 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
   }
 
   const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
-  if (rest === "info/refs") return infoRefs(env, ref, service, wantsV2(req));
+  if (rest === "info/refs") {
+    // A push is coming: start the engine while git builds its pack (prewarm.ts).
+    if (write) prewarm(env, ref.key, auth.subject);
+    return infoRefs(env, ref, service, wantsV2(req));
+  }
   if (write) return receivePack(env, ref, req, auth);
   return uploadPack(env, ref, req);
 }

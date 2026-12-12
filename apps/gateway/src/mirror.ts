@@ -73,6 +73,9 @@ function seed(sql: SqlStorage, tables: readonly MirrorTable[], only?: RemirrorFi
   let n = 0;
   for (const t of tables) {
     if (only && only.table !== t.name) continue;
+    // A table a later migration makes (mirror/2 runs before it on a fresh DO): that migration
+    // queues its own rows (e.g. migrations/registry/0002-repo-facts.sql).
+    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", t.name).toArray().length) continue;
     n += sql.exec(
       `INSERT OR REPLACE INTO mirror_outbox (tbl, k) SELECT '${t.name}', json_array(${t.key.join(", ")}) FROM ${t.name} ${only ? `WHERE ${only.where}` : ""}`,
       ...(only?.args ?? []),

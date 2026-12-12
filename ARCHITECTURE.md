@@ -87,9 +87,9 @@ Every queue handler runs under the same 16-subrequest counter as fetch, always e
 ## Push (receive-pack)
 
 1. The gateway tees the request body. It parses the command list from one branch (wire, wasm) and pipes the other, untouched, to the engine: `POST /repos/<repo>/receive-pack`, with headers `x-githost-key`, `-skip` (command bytes), `-packs` and `-tips`. The pack never passes through JS chunk by chunk.
-2. The engine spools the pack to disk and indexes it into a staging directory (`<repo>/staging/<key>`), which no fetch reads. It checks the pack: every object the pack references must exist, and so must every new tip. Every accepted pack passed this check, so the check never walks older history. It counts `duplicates`, the objects the live store already holds. A pack made only of duplicates is dropped (`stored: false`). Otherwise the engine writes it to R2 as one object, through the gateway's `/internal/packs` routes, and keeps it staged. It returns `{stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`. A pack that fails is deleted, and the client gets `unpack <error>`.
+2. The engine spools the pack to disk and indexes it into a staging directory (`<repo>/staging/<key>`), which no fetch reads. It checks the pack: every object the pack references must exist, and so must every new tip. Every accepted pack passed this check, so the check never walks older history. It counts `duplicates`, the objects the live store already holds. The R2 put doesn't wait for the check. When the body declares its length and the pack fits one put (64 MiB), the engine streams the pack's bytes to R2 through the gateway's `/internal/packs` routes as they arrive, while it indexes them. Otherwise it uploads the staged file while it checks it. A pack made only of duplicates, or one that fails, has its R2 object deleted (`DELETE /internal/packs/<key>`) and isn't stored (`stored: false`). Otherwise the pack stays staged. It returns `{stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`. A pack that fails is deleted, and the client gets `unpack <error>`.
 3. The gateway checks the ref names (and that branches point to commits), then runs the CAS in the Repo DO. The pack row is inserted in the same transaction, and only if at least one update succeeds (or a review is opened for the push). The DO marks the pack `duplicates >= 1` if any pack was recorded after the snapshot the engine checked against (`known`), because two concurrent pushes may carry the same objects.
-4. The gateway then tells the engine `POST /repos/<repo>/commit`, which moves the pack into the live cache, or `/discard`, which deletes it. On discard the gateway also deletes the R2 object. A pack whose ref updates were all refused is never visible to a fetch.
+4. The engine is told nothing more. Its staged pack becomes live when a later request's pack list (`x-githost-packs`) names the key: `ensure_packs` moves it into the cache instead of fetching it from R2. A staged pack no list names is swept after an hour (each receive sweeps), which covers refused pushes. If every update was refused, the gateway deletes the R2 object. A pack whose ref updates were all refused is never visible to a fetch: no pack list ever names it.
 5. The response is report-status, over side-band when the client negotiated it.
 
 Advertised capabilities: `report-status delete-refs no-thin atomic ofs-delta side-band-64k quiet push-options`. Because of `no-thin`, every pack is self-contained given the packs before it.
@@ -102,9 +102,9 @@ Histories over the 100 MB request cap arrive as imports:
 2. The agent sends parts of at most 64 MiB, one R2 call each.
 3. `…/complete` finishes the upload, and the engine's `POST /repos/<repo>/import` reads the object through `GET /internal/imports/…`.
 4. The engine parses a v2/v3 bundle header if there is one, then runs the same staged receive as a push: index, connectivity check, pack to R2.
-5. The gateway applies ref policy, then the CAS with the pack (atomic), then commits or discards. It deletes the uploaded object.
+5. The gateway applies ref policy, then the CAS with the pack (atomic). The engine adopts the staged pack as a push's (Push, step 4); a refused pack's R2 object is deleted. It deletes the uploaded object.
 
-Completion makes about 8 subrequests, whatever the size.
+Completion makes about 7 subrequests, whatever the size.
 
 ## Pack storage (`src/packstore.ts`)
 
@@ -138,10 +138,10 @@ Per path:
 
 | Path | Subrequests |
 |---|---|
-| `info/refs` | Registry 1 + Repo 1 |
+| `info/refs` | Registry 1 + Repo 1 (+ engine 1 for `git-receive-pack`: prewarm, at most once a minute per repository per isolate) |
 | Streamed clone | Registry 1 + Repo 1 + one R2 `get` per pack, at most 8 (`MAX_STREAM_PACKS`); past that the engine serves the clone |
 | Engine fetch | Registry 1 + Repo 1 + engine 1 |
-| Push | Registry 1 + Repo 2 + engine 2 (+ 1 R2 batch delete if refused) (+ 1 search queue send if the default branch moved) |
+| Push | Registry 1 + Repo 2 + engine 1 (+ 1 R2 batch delete if refused) (+ 1 search queue send if the default branch moved) |
 | Code search | Registry 2 + Search 1 + engine 1 |
 | Search queue consumer | per repository, at most 2 per batch: Search 2 + Repo 1 + engine 1 + R2 delete 1 |
 
@@ -158,9 +158,9 @@ Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/ref
 The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_SECRET`. Locally that is a loopback port that `serve.mjs` passes in with `--var`. In production it is the `ENGINE` Container binding (`src/container.ts`, `wrangler.production.jsonc`): one container per repository, started by the `Engine` Durable Object with `ctx.container`. It serves the same HTTP interface, and `engineFetch` in `src/budget.ts` picks the binding when it exists. The container has no internet access; its `--gateway` is `http://gateway.internal`, which `interceptOutboundHttp` routes to the `EngineEgress` entrypoint, serving `/internal/packs` with the Worker's R2 binding. See `docs/DEPLOY.md`. The engine holds no authority: its disk cache (`<state>/engine/<repo>/objects/pack`, plus `keys/` markers and `staging/`) can be rebuilt from R2 at any time.
 
 - `GET /health`
+- `POST /repos/<repo>/warm` → 204: prewarm on intent (`src/prewarm.ts`). Reading a repository (`GET /api/repos/<r>`, which every repository page makes, and `GET /api/v3/repos/<o>/<r>`) or `GET info/refs?service=git-receive-pack`, by a signed-in caller, sends it under `waitUntil`, at most once a minute per repository per isolate. In production, the Engine DO starts the sleeping container on any request, so a person's push or page finds it running. The container sleeps after 30 minutes idle (`IDLE_MS`).
 - `POST /repos/<repo>/receive-pack` with headers `x-githost-key`, `x-githost-skip`, `x-githost-packs` and `x-githost-tips`, and the raw receive-pack body → `{error, stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`
 - `POST /repos/<repo>/repack` with `{packs, merge, key}` → `{key, objects, bytes}`, the merged pack stored in R2
-- `POST /repos/<repo>/commit` and `/discard` with header `x-githost-key`: publish or drop a staged pack
 - `POST /repos/<repo>/upload-pack` with header `x-githost-packs: key,...` and the client's request body → the upload-pack response, streamed
 - `POST /engine/code/<action>` with `{repo, packs, ...}` in the body (the repo goes in the body because names may become `owner/name`; `engineFetch` routes it to the repo's container by the `x-githost-repo` header). See "Engine: code reads".
 

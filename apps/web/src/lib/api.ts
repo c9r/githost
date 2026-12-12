@@ -1,6 +1,7 @@
 // Typed client for the gateway's JSON API (docs/API.md). The UI reads and writes only through
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
+import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import { env } from "cloudflare:workers";
 import type { Budget } from "../../../gateway/src/budget";
 import { collabApi, type ListPage, type Pull } from "./collab";
@@ -487,7 +488,7 @@ const repoSeg = (r: string) => r.split("/").map(seg).join("/");
  * A client acting as whoever holds `session` (or nobody). Each call is a subrequest of this
  * Worker invocation, counted against `budget` (one per request; see middleware.ts).
  */
-export function api(session?: string | null, budget?: Budget) {
+export function api(session?: string | null, budget?: Budget, bookmarks?: Bookmarks) {
   async function call<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json", extra: Record<string, string> = {}): Promise<T> {
     return (await send<T>(method, path, query, body, accept, extra)).data;
   }
@@ -496,6 +497,8 @@ export function api(session?: string | null, budget?: Budget) {
     const headers = new Headers({ accept, ...extra });
     if (session) headers.set("authorization", `Bearer ${session}`);
     if (body !== undefined) headers.set("content-type", "application/json");
+    const bm = bookmarks?.header();
+    if (bm) headers.set(BOOKMARK_HEADER, bm);
     const req = new Request(`http://gateway/api${path}${qs(query)}`, {
       method,
       headers,
@@ -507,6 +510,7 @@ export function api(session?: string | null, budget?: Budget) {
     } catch (e) {
       throw new ApiError(502, `the API is unreachable (${(e as Error).message})`);
     }
+    bookmarks?.saw(method, res);
     if (res.status === 204) return { data: undefined as T, headers: res.headers };
     const text = await res.text();
     let data: unknown = null;

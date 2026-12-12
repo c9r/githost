@@ -58,7 +58,7 @@ export const CEILINGS = {
   "GET /api/me/orgs": 2,
   "GET /api/orgs/{org}/teams/{t}/repos": 3,
   "GET /api/repos": 2,
-  "GET /api/repos/{r}": 5,
+  "GET /api/repos/{r}": 6, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
   "GET /api/repos/{r}/events": 6, // authorize ≤3 + ≤3 DB_INDEX probes (wait=)
   "GET /api/repos/{r}/log": 4,
   "GET /api/v3/notifications": 2,
