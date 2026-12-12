@@ -208,7 +208,7 @@ async function callback(req: Request, env: Env, url: URL, origin: string, secret
   if (intent === "link") {
     const a = await authenticate(env, req);
     if (!a.viaCookie || !a.account || a.account.login !== flow.l) return redirect(errorPage("link", "session"), [done]);
-    const r = await registry(env).signinLink(a.account.login, ext);
+    const r = await registryWrite(env, (g) => g.signinLink(a.account!.login, ext));
     return redirect(r === "other" ? errorPage("link", "linked_other") : r === "full" ? errorPage("link", "linked_full") : `/settings/sign-in?linked=${id}`, [done]);
   }
 
