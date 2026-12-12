@@ -4,6 +4,7 @@
 //   POST   /api/v3/user/agents                           {login, name?} → 201 Agent
 //   DELETE /api/v3/user/agents/:login                    revoke (sticky) → 204
 //   POST   /api/v3/user/agents/:login/restore            undo a revocation → Agent
+//   POST   /api/v3/users/:login/retire                   retire it for good, handing back → 202 Agent
 //   PATCH  /api/v3/user/agents/:login                    {rate_limit: {core?, graphql?} | null} → {login, rate_limit}
 //   …and the same under /api/v3/orgs/:org/agents for the org's owners (members may list).
 // An agent's tokens are /api/v3/users/:agent/tokens (api/tokens.ts), which its owner manages.
@@ -246,6 +247,40 @@ async function revokeAgent(c: V3Ctx): Promise<Response> {
   return new Response(null, { status: 204 });
 }
 
+/**
+ * POST /api/v3/users/:agent/retire (V2-3; accounts/retire.ts): by its creator, anyone in its
+ * chain, its owner, an owner of the org that owns it, or a site administrator. Revokes it at once
+ * and for good; its children and open work move up to its creator on its own alarm, a bounded
+ * page at a time, which `cascade` shows. 202 when it starts, 200 when it was already retired.
+ * Subrequests: the agent's Account 1 (+ the org's ownerView 1 and the Account again, for an org
+ * owner not in its chain) + Registry 1: at most 4.
+ */
+async function retireAgent(c: V3Ctx): Promise<Response> {
+  fullCredential(c);
+  const login = c.params.login;
+  if (!validLogin(login)) ghFail(404, "Not Found");
+  const stub = accountStub(c.env, login);
+  const who = { id: c.auth?.account?.id ?? null, siteAdmin: c.subject.siteAdmin, orgOwner: false };
+  let r = await stub.retire(by(c), who);
+  if ("check" in r) {
+    const view = await accountStub(c.env, r.check).ownerView(c.subject.login || null);
+    const owner = view?.type === "Organization" && view.membership?.role === "owner";
+    r = owner ? await stub.retire(by(c), { ...who, orgOwner: true }) : { denied: true };
+  }
+  if ("missing" in r) return ghFail(404, "Not Found");
+  if ("denied" in r) return ghFail(403, "only its creator, someone above it in its chain, its owner, or an owner of the org that owns it may retire an agent");
+  if ("check" in r) return ghFail(403, "Forbidden");
+  const a = r.account;
+  if (!r.already) await registryWrite(c.env, (x) => x.setRetired(a.login, a.retiredAt!));
+  const owner: Owner = { login: a.owner ?? "", type: a.ownerType === "Organization" ? "Organization" : "User" };
+  const body = {
+    ...agentShape(c.origin, owner, { login: a.login, id: a.id, name: a.name, createdAt: a.createdAt, revoked: true, creator: a.creator?.login ?? null }),
+    retired_at: iso(a.retiredAt),
+    cascade: r.cascade,
+  };
+  return ghJson(body, r.already ? 200 : 202);
+}
+
 async function restoreAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
@@ -310,6 +345,7 @@ export const agentRoutes: Route[] = [
   { method: "POST", pattern: "/user/agents/:login/restore", action: "user", handler: wrap(restoreAgent) },
   { method: "PATCH", pattern: "/user/agents/:login", action: "user", handler: wrap(setAgentLimit) },
   { method: "PATCH", pattern: "/admin/users/:login/rate_limit", action: "user", handler: wrap(adminSetLimit) },
+  { method: "POST", pattern: "/users/:login/retire", action: "user", handler: wrap(retireAgent) },
   { method: "GET", pattern: "/orgs/:org/agents", action: "user", handler: wrap(listAgents) },
   { method: "POST", pattern: "/orgs/:org/agents", action: "user", handler: wrap(createAgent) },
   { method: "DELETE", pattern: "/orgs/:org/agents/:login", action: "user", handler: wrap(revokeAgent) },
