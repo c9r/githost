@@ -1360,9 +1360,9 @@ try {
     // The signed-out steps of a provider sign-in, as a stranger sees them (no providers here, so
     // the claim page offers none; its worst case is the same calls).
     const anon = browser();
-    for (const [path, status] of [["/signin/claim?code=x", 200], ["/signin/username?provider=github&login=ada", 200], ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403]]) {
+    for (const [path, status] of [["/signin/claim", 200], ["/signin/username?provider=github&login=ada", 200], ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403]]) {
       const r = await anon.get(path);
-      expect(r.status === status || (path.startsWith("/signin/claim") && r.status === 410), `${path}: ${r.status}`);
+      expect(r.status === status || (path === "/signin/claim" && r.status === 410), `${path}: ${r.status}`);
       const v = await audit(path, r.html);
       expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
     }
