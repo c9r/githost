@@ -331,7 +331,8 @@ export interface Principal {
   name: string;
   kind: Kind;
   createdAt: number;
-  repos: { name: string; role: Role }[];
+  /** Repositories shared with the viewer; absent from a site administrator's list (open one for theirs). */
+  repos?: { name: string; role: Role }[];
   revoked?: boolean;
   admin?: boolean;
 }

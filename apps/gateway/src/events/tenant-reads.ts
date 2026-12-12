@@ -7,6 +7,7 @@
 import { type Env, tenantStub } from "../env";
 import { query } from "../d1";
 import { tenantsOfLogins } from "../registry-client";
+import type { PrincipalItem } from "../registry";
 import type { Subject } from "../auth/can";
 import { ACCEPTANCE_TENANT, CursorGone } from "../tenant";
 import type { EventQuery, OutEvent, Reader } from "./feed";
@@ -88,4 +89,69 @@ export async function hideRemoved(env: Env, login: string, owner: string, rid: n
   const t = owner.toLowerCase() === "acceptance" ? ACCEPTANCE_TENANT : m?.get(owner.toLowerCase());
   if (home === undefined || t === undefined || home === t) return;
   await tenantStub(env, home).hide(home, login, t, rid, Date.now());
+}
+
+type PrincipalRow = { name: string; kind: string; created_at: number; admin: number; revoked: number };
+const PRINCIPAL_COLS = "a.name, a.kind, a.created_at, a.admin, a.revoked";
+const principalItem = (a: PrincipalRow, repos?: { name: string; role: string }[]): PrincipalItem => ({
+  name: a.name,
+  kind: a.kind,
+  admin: !!a.admin,
+  revoked: !!a.revoked,
+  createdAt: a.created_at,
+  ...(repos ? { repos: repos as PrincipalItem["repos"] } : {}),
+});
+
+/**
+ * `GET /api/agents[?org=]` and `/api/agents/:name` (step 4b): the principals `p` works with, one
+ * page by login (lowercased cursor), with the repositories shared with `p` (Tenant.principals).
+ * A site administrator's list is the directory's: every principal by name, without repositories;
+ * one principal (`only`) has theirs, from their home. Everyone else's is one tenant's: `p`'s home,
+ * or with `org` the org's (null when `p` isn't its member), plus every site administrator.
+ * Subrequests: ≤ 2 D1 queries and one Tenant call (≤ 1 query more for a home the credential
+ * doesn't carry).
+ */
+export async function principalsPage(
+  env: Env,
+  p: Reader,
+  after: string,
+  limit: number,
+  only: string | null = null,
+  org: string | null = null,
+): Promise<{ items: PrincipalItem[]; next: string | null } | null> {
+  const lim = Math.max(1, Math.min(limit, 100));
+  const cursor = after.toLowerCase();
+  if (p.admin && org === null && only === null) {
+    const lim = Math.max(1, Math.min(limit, 500));
+    const rows = await query<PrincipalRow[]>(env, "accounts", {
+      sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) > ? ORDER BY lower(a.name) LIMIT ?`,
+      params: [cursor, lim],
+    });
+    return { items: rows.map((a) => principalItem(a)), next: rows.length === lim ? rows[rows.length - 1].name.toLowerCase() : null };
+  }
+  if (p.admin && org === null && only !== null) {
+    const [a] = await query<(PrincipalRow & { tenant: number | null })[]>(env, "accounts", {
+      sql: `SELECT ${PRINCIPAL_COLS}, t.tenant FROM agents a JOIN accounts ac ON ac.login = a.name LEFT JOIN account_tenants t ON t.id = ac.id WHERE lower(a.name) = ?`,
+      params: [only.toLowerCase()],
+    });
+    if (!a) return { items: [], next: null };
+    const repos = a.tenant === null ? [] : await tenantStub(env, a.tenant).repoPage({ name: a.name, admin: false }, "", 100);
+    return { items: [principalItem(a, repos.map((r) => ({ name: r.name, role: r.role })))], next: null };
+  }
+  const t = org !== null ? await tenantOfLogin(env, org) : await homeTenant(env, p);
+  if (t === null) return org !== null ? null : { items: [], next: null };
+  const res = await tenantStub(env, t).principals(p, cursor, lim, only, org);
+  if (!res) return null;
+  const byLogin = new Map(res.items.map((x) => [x.login, x.repos]));
+  // Site administrators act everywhere, so everyone sees them: those in this page's range.
+  const rows = await query<PrincipalRow[]>(env, "accounts", {
+    sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) IN (SELECT value FROM json_each(?))
+            OR (a.admin = 1 AND lower(a.name) > ?${only !== null ? " AND lower(a.name) = ?" : res.next !== null ? " AND lower(a.name) <= ?" : ""})`,
+    params: [JSON.stringify([...byLogin.keys()]), cursor, ...(only !== null ? [only.toLowerCase()] : res.next !== null ? [res.next] : [])],
+  });
+  const items = rows
+    .map((a) => principalItem(a, byLogin.get(a.name.toLowerCase()) ?? []))
+    .sort((x, y) => (x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1));
+  if (items.length > lim) return { items: items.slice(0, lim), next: items[lim - 1].name.toLowerCase() };
+  return { items, next: res.next };
 }

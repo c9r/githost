@@ -494,5 +494,6 @@ export interface PrincipalItem {
   admin: boolean;
   revoked: boolean;
   createdAt: number;
-  repos: { name: string; role: Role }[];
+  /** Repositories shared with the caller (GET /api/agents); absent from a site administrator's list. */
+  repos?: { name: string; role: Role }[];
 }

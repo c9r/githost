@@ -55,7 +55,7 @@ for (const e of feed.events) {
   if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
 }
 const everywhere = !!p.admin || p.kind === "admin";
-const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: profileTabPath(name, t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? p.repos.length : null }));
+const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: profileTabPath(name, t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? (p.repos ?? []).length : null }));
 const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin: "Administers" };
 const creds = `${profileTabPath(name)}#credentials`;
@@ -63,7 +63,7 @@ const creds = `${profileTabPath(name)}#credentials`;
 <ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? undefined} owner={account?.owner && account.owner !== "acceptance" ? account.owner : undefined} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
-    <dt>Repositories</dt><dd>{everywhere ? "all" : p.repos.length}</dd>
+    <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>
   </Fragment>
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="profile-flash">{note.text}</Flash>}
   {newToken && (
@@ -129,12 +129,12 @@ const creds = `${profileTabPath(name)}#credentials`;
     <section aria-labelledby="repos-h" class="stack-sm">
       <h2 id="repos-h" class="sr-only">Repositories</h2>
       {everywhere && <Flash title="All repositories.">{name} is an administrator: they can read and change every repository. The ones listed are where they also hold a grant.</Flash>}
-      {p.repos.length === 0 ? (
+      {(p.repos ?? []).length === 0 ? (
         everywhere ? null : <Blankslate icon="repo" title="No repositories you can see">{name} has no access to a repository you can read.</Blankslate>
       ) : (
         <Box flush>
           <ul class="box-rows">
-            {p.repos.map((r) => (
+            {(p.repos ?? []).map((r) => (
               <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main"><a href={repoPath(r.name)}>{r.name}</a></span><span class="box-row-side pf-role">{ROLE[r.role] ?? r.role}</span></li>
             ))}
           </ul>

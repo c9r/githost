@@ -51,7 +51,7 @@ import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
-import { accountPage, accountsForWrite, directoryRepoPage, lookupAccounts, principals, registryWrite } from "./registry-client";
+import { accountPage, accountsForWrite, directoryRepoPage, lookupAccounts, registryWrite } from "./registry-client";
 import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -998,12 +998,20 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "agents" && m === "GET") {
     if (parts.length === 1) {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await principals(env, p, url.searchParams.get("after") ?? "", limit), limit);
+      const pg = await TenantReads.principalsPage(env, reader, url.searchParams.get("after") ?? "", limit, null, url.searchParams.get("org"));
+      if (!pg) return fail(404, "not found");
+      const res = json(pg.items);
+      if (pg.next !== null) {
+        const next = new URL(url);
+        next.searchParams.set("after", pg.next);
+        res.headers.set("link", `<${next.pathname}${next.search}>; rel="next"`);
+      }
+      return res;
     }
     // Activity is the feed filtered by agent: visibility comes from the repositories, so an
     // unknown or invisible name just has no events.
     if (parts[2] === "activity" && parts.length === 3) return events(env, url, reader, null, parts[1]);
-    const [one] = await principals(env, p, "", 1, parts[1]);
+    const one = (await TenantReads.principalsPage(env, reader, "", 1, parts[1]))?.items[0];
     if (!one) fail(404, "not found");
     if (parts.length === 2) return json(one);
   }
