@@ -151,8 +151,8 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           <ul class="activity">
             {log.slice(0, 5).map((l) => (
               <li>
-                <Who name={l.agent} kind={l.kind} /> <span class="muted">{verb[describeUpdate(l.old, l.new)]}</span> <Ref name={l.ref} max={20} />
-                <div class="small muted"><Time at={l.at} />{l.reason !== "push" && <> · by {l.reason}</>}</div>
+                <Who name={l.agent} kind={l.kind} /> <span class="muted">{l.pull_request ? (describeUpdate(l.old, l.new) === "created" ? "opened" : "pushed to") : verb[describeUpdate(l.old, l.new)]}</span> <Ref name={l.ref} max={20} href={l.pull_request ? pullPath(name, l.pull_request) : undefined} />
+                <div class="small muted"><Time at={l.at} />{l.reason !== "push" && !l.pull_request && <> · by {l.reason}</>}</div>
               </li>
             ))}
           </ul>

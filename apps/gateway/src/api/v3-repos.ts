@@ -318,7 +318,8 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   // The newest event fixes every page: a client that has it gets 304.
   const cond = await conditional(c, top ? String(top.seq) : "none", top ? top.at : null);
   if (cond.notModified) return cond.notModified;
-  // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed), whole.
+  // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed;
+  // recentEvents leaves the review.* alias out), whole.
   const rows: OutEvent[] = [];
   for (const ev of events.slice(0, p.perPage)) {
     const row = feedRow(ev);

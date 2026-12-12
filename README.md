@@ -56,12 +56,13 @@ flowchart LR
 
 Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
 
-- [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, review, events, scope)
+- [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, pull requests, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
 - [docs/API.md](docs/API.md): the JSON API
 - [docs/SELFHOST.md](docs/SELFHOST.md): running your own githost on your Cloudflare account (`pnpm selfhost`)
 - [docs/DEPLOY.md](docs/DEPLOY.md): what a deployment consists of, its limits and costs
 - [docs/RETENTION.md](docs/RETENTION.md): how long githost keeps things
+- [CHANGELOG.md](CHANGELOG.md): what changed, and what's deprecated and when it goes
 
 Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
 
