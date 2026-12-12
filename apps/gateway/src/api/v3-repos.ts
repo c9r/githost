@@ -8,7 +8,7 @@ import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
 import { accountStub, repoStub } from "../env";
-import { feedRow, NOT_IN_FEED, type OutEvent, REVIEW_ALIASES } from "../events/index-do";
+import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/index-do";
 import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
@@ -314,12 +314,12 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const from = (p.page - 1) * p.perPage;
   if (from >= REPO_EVENTS_MAX) return pageResponse(c, p, [], false);
-  const { top, events } = (await c.repo.recentEvents(from, p.perPage + 1, [...NOT_IN_FEED, ...REVIEW_ALIASES])) as ReturnType<typeof recentEvents>;
+  const { top, events } = (await c.repo.recentEvents(from, p.perPage + 1, [...NOT_IN_FEED])) as ReturnType<typeof recentEvents>;
   // The newest event fixes every page: a client that has it gets 304.
   const cond = await conditional(c, top ? String(top.seq) : "none", top ? top.at : null);
   if (cond.notModified) return cond.notModified;
-  // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed; the
-  // review.* alias is left out, its pull_request twin shown), whole.
+  // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed;
+  // recentEvents leaves the review.* alias out), whole.
   const rows: OutEvent[] = [];
   for (const ev of events.slice(0, p.perPage)) {
     const row = feedRow(ev);
