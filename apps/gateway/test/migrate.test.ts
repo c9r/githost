@@ -6,7 +6,6 @@ import { appliedMigrations, applyAspectMigrations, checkMigrations, type Migrati
 import type { Repo } from "../src/repo";
 import { ACCOUNT_MIGRATIONS } from "../src/accounts/account";
 import { INBOX_MIGRATIONS } from "../src/events/inbox";
-import { INDEX_MIGRATIONS } from "../src/events/index-do";
 import { REGISTRY_MIGRATIONS } from "../src/registry";
 import { R2_LAYOUT, r2Layout } from "../src/layout";
 import { REPO_MIGRATIONS } from "../src/repo/schema";
@@ -69,7 +68,6 @@ describe("DO schema migrations", () => {
     { name: "Repo", list: REPO_MIGRATIONS, stub: () => repoStub(env, "migrate/old") },
     { name: "Account", list: ACCOUNT_MIGRATIONS, stub: () => env.ACCOUNT.get(env.ACCOUNT.idFromName("migrate-old")) },
     { name: "Registry", list: REGISTRY_MIGRATIONS, stub: () => env.REGISTRY.get(env.REGISTRY.idFromName("migrate-old")) },
-    { name: "Index", list: INDEX_MIGRATIONS, stub: () => env.INDEX.get(env.INDEX.idFromName("migrate-old")) },
     { name: "Inbox", list: INBOX_MIGRATIONS, stub: () => env.INBOX.get(env.INBOX.idFromName("migrate-old")) },
     { name: "Tenant", list: TENANT_MIGRATIONS, stub: () => env.TENANT.get(env.TENANT.idFromName("migrate-old")) },
     { name: "Search", list: SEARCH_MIGRATIONS, stub: () => env.SEARCH.get(env.SEARCH.idFromName("migrate-old")) },

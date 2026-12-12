@@ -9,9 +9,15 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Secrets:** secrets added, removed or to rotate.
 - **Config:** new or changed settings in `githost.config.jsonc` or the generated wrangler config.
 
-## Unreleased
+## Unreleased (v0.2.0)
 
-Everything on `main` so far. There's no tag yet, so deploy `main`.
+- **Action — required stop: run v0.1.0 first.** This release deletes the `Index` Durable Object class and its data. v0.1.0 moved everything the Index held into each org's and person's Tenant, and its post-deploy sync reported `pending` until that was done. `pnpm selfhost` refuses to deploy this release on an instance that hasn't run v0.1.0. If you deploy by hand, deploy v0.1.0, call `POST /api/admin/mirror/sync` until `pending` is 0, and only then deploy this.
+- **Migrations:** the `Index` class is deleted (`exports`: `"state": "deleted"`; local migration tag `v9`), and the `githost-index` D1 database is no longer bound. Cloudflare won't roll back across a class deletion, so this release can't be rolled back to v0.1.0 (docs/UPGRADING.md, "Durable Object classes"). Once you're running it, you may delete the database: `wrangler d1 delete <prefix>-index`.
+- **API:** `POST /api/admin/mirror/sync` answers `{"pending", "accounts": {…}}`; the `index` member is gone.
+
+## v0.1.0
+
+The first release, and a required stop (docs/UPGRADING.md, "Required stops").
 
 - **`pnpm selfhost`** provisions, deploys and upgrades an instance on your own Cloudflare account, and `pnpm selfhost --dry-run` shows what it would do without an account. See docs/SELFHOST.md.
 - **Migrations:** every Durable Object's schema is now a versioned, append-only list of migrations, applied when each object starts (docs/UPGRADING.md). Instances deployed before this upgrade in place. No action needed.
