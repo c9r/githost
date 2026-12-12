@@ -528,9 +528,6 @@ summary::-webkit-details-marker {
   gap: var(--space-1);
   flex-wrap: wrap;
 }
-.repo-actions {
-  margin-left: auto;
-}
 .clone-panel {
   padding: var(--space-1) var(--space-4) var(--space-2);
   width: 22rem;
@@ -546,6 +543,15 @@ summary::-webkit-details-marker {
 }
 .clone-panel .hint code {
   overflow-wrap: anywhere;
+}
+.clone-panel .hint,
+.clone-dl {
+  margin: 0;
+}
+.clone-dl {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-muted);
+  font-size: var(--text-sm);
 }
 .repo-tabs {
   margin-bottom: -1px;
