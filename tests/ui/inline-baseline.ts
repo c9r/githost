@@ -51,11 +51,13 @@ export function scan(): Flag[] {
           found = true;
           const flat = body.replace(/\/\*[\s\S]*?\*\//g, "");
           if (INLINE.test(flat) && CLIPS.test(flat) && !/baseline:/.test(body) && !/baseline:/.test(prelude)) {
-            const start = offset + at + prelude.length - prelude.trimStart().length;
+            // The selector is what follows the last comment (a comment with a `;` in it splits the prelude).
+            const sel = prelude.slice(prelude.lastIndexOf("*/") + 1).replace(/^\//, "");
+            const start = offset + at + prelude.length - sel.trimStart().length;
             flags.push({
               file: relative(ROOT, path),
               line: text.slice(0, start).split("\n").length,
-              selector: prelude.replace(/\/\*[\s\S]*?\*\//g, "").trim().replace(/\s+/g, " ").slice(-80),
+              selector: sel.replace(/\/\*[\s\S]*?\*\//g, "").trim().replace(/\s+/g, " ").slice(-80),
             });
           }
           return " ".repeat(all.length);
