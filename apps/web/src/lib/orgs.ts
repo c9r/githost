@@ -89,9 +89,13 @@ export type BaseRole = "none" | "read" | "write" | "admin";
 export async function setBaseRole(api: Api, org: string, role: BaseRole): Promise<void> {
   await api.v3send("PATCH", o(org), { default_repository_permission: role });
 }
-/** Add a member, or change one's role (people and agents join at once: no invitations). */
-export async function setMembership(api: Api, org: string, login: string, role: "member" | "owner"): Promise<void> {
-  await api.v3send("PUT", `${o(org)}/memberships/${s(login)}`, { role: role === "owner" ? "admin" : "member" });
+/**
+ * Add a member, or change one's role. "invited": they have an invitation to accept first (GitHub's
+ * `state: "pending"`); "added": a member now (agents the org or you own, and role changes).
+ */
+export async function setMembership(api: Api, org: string, login: string, role: "member" | "owner"): Promise<"added" | "invited"> {
+  const r = await api.v3send<{ state?: string } | null>("PUT", `${o(org)}/memberships/${s(login)}`, { role: role === "owner" ? "admin" : "member" });
+  return r?.state === "pending" ? "invited" : "added";
 }
 export async function removeMember(api: Api, org: string, login: string): Promise<void> {
   await api.v3send("DELETE", `${o(org)}/memberships/${s(login)}`);

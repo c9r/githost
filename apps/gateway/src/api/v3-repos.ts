@@ -17,6 +17,7 @@ import type { Collaborator } from "../repo/access";
 import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
+import { invitationShape, inviteOrAdd } from "./v3-invitations";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
 import * as IndexReads from "../events/index-reads";
@@ -193,8 +194,9 @@ async function collaboratorPermission(c: V3Ctx): Promise<Response> {
 
 /**
  * `PUT /repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` (admins).
- * Added at once, no invitation: 201 with GitHub's invitation shape (`accepted: true`) when new,
- * 204 when changed. Ours: `ref_patterns`, the refs their writes are limited to. 2 calls.
+ * GitHub's answer: 201 with the invitation they must accept (threat review H6), or 204 when added
+ * or changed at once (api/v3-invitations.ts says who is). Ours: `ref_patterns`, the refs their
+ * writes are limited to. At most 5 calls.
  */
 async function putCollaborator(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
@@ -205,24 +207,9 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
   if (!validLogin(c.params.username)) ghFail(404, "Not Found");
   const [a] = await accountsForWrite(c.env, [c.params.username]);
   if (!a || a.type === "Organization") ghFail(404, "Not Found");
-  const prev = await c.repo.setCollaborator({ login: a!.login, type: a!.type as Collaborator["type"], role, refs, id: a!.id }, actor(c));
-  if (prev) return noContent();
-  return ghJson(
-    {
-      id: c.policy!.id * 1_000_000 + a!.id,
-      repository: { id: c.policy!.id, name: c.full!.name, full_name: c.full!.full, url: `${c.origin}/api/v3/repos/${c.full!.full}` },
-      invitee: userOf(c, a!),
-      inviter: simpleUser(c.origin, { id: c.subject.id || undefined, login: c.subject.login, type: c.subject.type === "Bot" ? "Bot" : "User" }),
-      permissions: TO_GITHUB[role],
-      created_at: iso(Date.now()),
-      expired: false,
-      // Ours: added at once, nothing to accept.
-      accepted: true,
-      url: `${c.origin}/api/v3/repos/${c.full!.full}/collaborators/${a!.login}`,
-      html_url: repoHtmlUrl(c.origin, c.full!),
-    },
-    201,
-  );
+  const out = await inviteOrAdd(c, a!, { role, refs }, actor(c));
+  if ("added" in out) return noContent();
+  return ghJson(invitationShape(c.origin, { id: c.policy!.id, full: c.full!.full, owner: c.full!.owner, name: c.full!.name }, out.invitation, a!), 201);
 }
 
 /** `DELETE /repos/:owner/:repo/collaborators/:username` (admins): 204 whether or not they were one. 1 call. */
