@@ -69,9 +69,16 @@ export function headingOf(md: string, fallback: string): string {
   return (h ?? lines[0] ?? fallback).replace(/^#{1,6}\s+/, "").slice(0, 160);
 }
 
+/** A rendered document's first heading, as Markdown, for headingOf. */
+function htmlHeading(html: string): string {
+  const m = /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i.exec(html);
+  const text = (m?.[1] ?? "").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+  return text ? `# ${text}` : "";
+}
+
 /** The status line a project row shows: its STATUS.md's first line of prose under any heading. */
 export function statusLineOf(md: string): string | null {
-  const line = md.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#") && !/^[-=]{3,}$/.test(l) && !l.startsWith("<!--"));
+  const line = md.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#") && !/^[-=]{3,}$/.test(l) && !l.startsWith("<!--") && !/^[*_].*[*_]$/.test(l));
   return line ? line.replace(/^[-*>]\s+/, "").slice(0, 200) : null;
 }
 
@@ -105,7 +112,8 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
     api.tree(repo, { path: "projects" }).catch(() => null),
     api.blob(repo, { path: "STATUS.md" }).catch(() => api.blob(repo, { path: "README.md" }).catch(() => null)),
   ]);
-  const ref = summary.default ?? "main";
+  const short = (n: string) => n.replace(/^refs\/heads\//, "");
+  const ref = short(summary.default ?? "main");
   const built_from = recent[0]?.oid ?? "";
   const details: CommitDetail[] = await Promise.all(recent.slice(0, DETAILED).map((c) => api.commit(repo, c.oid).catch(() => null))).then((d) =>
     d.filter((x): x is CommitDetail => !!x),
@@ -129,7 +137,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
   }
 
   const branchRows = summary.branches.filter((b) => !b.default);
-  const branches: RecordBranch[] = branchRows.map((b) => ({ name: b.name, sha: b.oid, ahead: b.ahead ?? 0, behind: b.behind ?? 0, capped: b.countsCapped, last: tipOf(b) }));
+  const branches: RecordBranch[] = branchRows.map((b) => ({ name: short(b.name), sha: b.oid, ahead: b.ahead ?? 0, behind: b.behind ?? 0, capped: b.countsCapped, last: tipOf(b) }));
   const branchOf = new Map(branches.filter((b) => b.name.startsWith("project/")).map((b) => [b.name.slice("project/".length), b]));
 
   // Projects: folders under projects/, joined with their project/<name> branches; newest change first.
@@ -157,7 +165,10 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
 
   // Recent notes: their headings need their text; read the newest few.
   const notePaths = [...changedMd.entries()].slice(0, NOTES);
-  const noteText = await Promise.all(notePaths.map(([path]) => api.blob(repo, { path }).then((b) => b.content ?? "").catch(() => "")));
+  // The engine's rendering gives the heading even where a large file's raw text isn't returned.
+  const noteText = await Promise.all(
+    notePaths.map(([path]) => api.readme(repo, { path }).then((r) => (r ? htmlHeading(r.html) : "")).catch(() => "")),
+  );
   const notes: RecordNote[] = notePaths.map(([path, last], i) => ({ path, project: projectOf(path), heading: headingOf(noteText[i], path.split("/").pop() ?? path), last }));
 
   const statusLast = details.find((d) => d.files.some((f) => f.path === rootStatus?.path));
