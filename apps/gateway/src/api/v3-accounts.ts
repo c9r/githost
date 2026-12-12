@@ -10,6 +10,7 @@ import { ensureAcceptanceOrg } from "../accounts/create";
 import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { tokenHandles } from "../auth/can";
+import { grantIds } from "../auth/authorize";
 import { accountStub, type Env } from "../env";
 import type { RepoListItem } from "../events/feed";
 import type { AccountRef, Principal } from "../registry";
@@ -133,7 +134,7 @@ async function repoList(c: V3Ctx, p: Principal | null, owner?: AccountInfo, view
   const skip = after ? 0 : (pg.page - 1) * pg.perPage;
   if (skip > 1000) ghFail(422, "follow the Link header's next to page further");
   // A fine-grained token's repository list narrows it (the Tenant DO filters, in the same query).
-  const reader = { name: p?.name ?? "", admin: p?.admin ?? false, repos: tokenHandles(c.subject.token), home: homeOf(c.subject) };
+  const reader = { name: p?.name ?? "", admin: p?.admin ?? false, repos: tokenHandles(c.subject.token), grant: grantIds(c.subject), home: homeOf(c.subject) };
   // The owner's tenant (its repositories), or the caller's home (theirs, and what's fed to it).
   const t = owner ? await tenantOfAccount(c.env, owner) : await homeTenant(c.env, reader);
   const rows: Row[] =

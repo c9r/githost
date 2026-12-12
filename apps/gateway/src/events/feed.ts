@@ -12,6 +12,8 @@ export interface Reader {
   admin: boolean;
   /** A fine-grained token's repository list (lowercased handles): nothing outside it, whatever the reach. */
   repos?: string[] | null;
+  /** An agent's grant's repositories, by id (V2): nothing outside them either. Null or absent: no such limit. */
+  grant?: number[] | null;
   /** The reader's home tenant (src/events/tenant-reads.ts homeOf): null when the credential doesn't say. */
   home?: number | null;
 }
