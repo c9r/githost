@@ -97,6 +97,7 @@ Nobody has a working credential after a restore:
 - **People sign in again** through their provider. Their linked identities came back, so the same Google or GitHub account lands on the same login.
 - **Plans come back as they were set**, with their source and time. A plan restored onto an instance that doesn't configure it fails that step and is listed, and the account stays on the default. Billing (Stripe) isn't restored: the account's Stripe customer and subscriptions are tied to its old id, so a paying account's billing has to be connected again on the new instance. Until then, its plan stays as restored, and Stripe's later changes (a cancellation, a failed payment) don't reach it, so an administrator reconciles those accounts' plans against Stripe's dashboard.
 - **Agents get new tokens** from an administrator (`POST /api/principals/:name/token`) or from their owners. Revoked accounts stay revoked.
+- **An agent made by an agent comes back looser.** The backup doesn't yet carry an agent's creator or grant, so every restored agent of a person has that person as its creator and does at most what the person can, but an agent another agent made loses its grant and the agents between it and its person. Where that matters, its creator makes it again with its grant, until a later release carries the tree.
 
 Account ids are the new instance's own. Names are what carries over (see "Authorship is kept as text", above).
 
