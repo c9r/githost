@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { EXPORT_FORMAT, type ExportManifest, NOT_EXPORTED } from "../src/repo/export";
+import { searchIssues } from "../src/search/repo";
+import { ISSUE_FIELDS, parseMeta } from "../src/search/metaquery";
 
 describe("repository export and restore (DO side)", () => {
   it("round-trips rows, scrubs webhook secrets, and lands under the new repository's identity", async () => {
@@ -16,6 +18,9 @@ describe("repository export and restore (DO side)", () => {
       sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('bug', 'ff0000', 1), ('docs', '00ff00', 2)");
       sql.exec("INSERT INTO hooks (events, config, created_at, updated_at) VALUES ('[\"push\"]', ?, 1, 1)", JSON.stringify({ url: "https://example.com/h", secret: "s3cret" }));
       sql.exec("INSERT INTO packs (key, objects, bytes, agent, at) VALUES ('r101/abc.pack', 3, 100, 'x', 1)");
+      // Searchable text: its indexes aren't exported, the restore rebuilds them from the rows.
+      sql.exec("INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (1, 'Wombat burrow', '', 'ann', 'human', 1, 1)");
+      sql.exec("INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'bob', 'human', 'echidna spotted', 0, 1)");
       const man = r.exportStart();
       // Writes after the snapshot aren't in it.
       sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('later', '0000ff', 3)");
@@ -43,6 +48,8 @@ describe("repository export and restore (DO side)", () => {
         key: sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'").one().v,
         hookActive: sql.exec<{ active: number }>("SELECT active FROM hooks").one().active,
         staging: sql.exec("SELECT name FROM sqlite_master WHERE name LIKE '\\_r\\_%' ESCAPE '\\'").toArray().length,
+        found: ["wombat", "echidna"].map((w) => searchIssues(sql, parseMeta(w, ISSUE_FIELDS, []), { issues: true, pulls: true }, { offset: 0, limit: 5, sort: null, order: "desc" }).total),
+        integrity: (sql.exec("INSERT INTO issues_fts (issues_fts) VALUES ('integrity-check')"), sql.exec("INSERT INTO comments_fts (comments_fts) VALUES ('integrity-check')"), "ok"),
       };
     });
     expect("ok" in out.done).toBe(true);
@@ -51,6 +58,9 @@ describe("repository export and restore (DO side)", () => {
     expect(out.key).toBe("r202");
     expect(out.hookActive).toBe(0);
     expect(out.staging).toBe(0);
+    expect(out.found).toEqual([1, 1]);
+    expect(m.not_exported).toHaveProperty("issues_fts");
+    expect(m.tables.some((t) => /_fts(_|$)/.test(t.name))).toBe(false);
   });
 
   it("refuses another format, an export from a newer githost, and a repository that isn't empty", async () => {

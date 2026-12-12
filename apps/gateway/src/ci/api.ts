@@ -151,6 +151,8 @@ const optTime = (v: unknown, field: string): number | null => {
  * answers as GitHub does. Subrequests: the runner 1, the Repo DO 1.
  */
 async function send(c: CiCtx, d: Dispatch): Promise<void> {
+  // The repository has its most dispatches in flight: this one waits for the alarm (one call).
+  if (d.held) return void (await op(c, "dispatchFailed", { id: d.dispatchId, error: d.held }));
   const error = await trySend(c.env, d);
   if (error === null) await op(c, "dispatchSent", { id: d.dispatchId });
   else await op(c, "dispatchFailed", { id: d.dispatchId, error });

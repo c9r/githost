@@ -12,6 +12,9 @@ export interface Range {
 export interface MetaQuery {
   /** FTS5 MATCH expression, or null when the query is qualifiers only. */
   match: string | null;
+  /** The free-text words, unquoted, and the columns `in:` picked (null: all). */
+  words: string[];
+  cols: string[] | null;
   /** From repo:, or null. Names without owner; an impossible name for another owner. */
   repos: string[] | null;
   /** From org:/user:, lowercased, or null. */
@@ -27,6 +30,8 @@ export interface MetaQuery {
   labels: string[];
   is: string[];
   no: string[];
+  /** draft:true|false (pull requests), or null. */
+  draft: boolean | null;
   /** Number ranges (comments:), by column. */
   nums: Record<string, Range>;
   /** Qualifiers or values we couldn't read, for a 422. */
@@ -84,7 +89,7 @@ const quote = (t: string) => `"${t.replace(/"/g, '""')}"`;
  * `inColumns` the ones `in:` may pick.
  */
 export function parseMeta(q: string, fields: Record<string, string>, inColumns: string[]): MetaQuery {
-  const out: MetaQuery = { match: null, repos: null, owners: null, eq: {}, ranges: {}, merge: null, people: [], labels: [], is: [], no: [], nums: {}, invalid: [] };
+  const out: MetaQuery = { match: null, words: [], cols: null, repos: null, owners: null, eq: {}, ranges: {}, merge: null, people: [], labels: [], is: [], no: [], draft: null, nums: {}, invalid: [] };
   const words: string[] = [];
   let cols: string[] | null = null;
   for (const raw of terms(q)) {
@@ -103,9 +108,9 @@ export function parseMeta(q: string, fields: Record<string, string>, inColumns: 
       const pick = val.toLowerCase().split(",").filter((c) => inColumns.includes(c));
       if (!pick.length) out.invalid.push(raw);
       else cols = [...(cols ?? []), ...pick];
-    } else if (key === "merge") {
+    } else if (key === "merge" || (key === "draft" && fields.draft)) {
       if (val !== "true" && val !== "false") out.invalid.push(raw);
-      else out.merge = val === "true";
+      else out[key] = val === "true";
     } else {
       const [kind, col] = fields[key!].split(":");
       if (kind === "people") out.people.push({ roles: col === "*" ? null : [col], login: val.toLowerCase() });
@@ -127,6 +132,8 @@ export function parseMeta(q: string, fields: Record<string, string>, inColumns: 
       } else (out.eq[col] ??= []).push(val.toLowerCase());
     }
   }
+  out.words = words;
+  out.cols = cols ? [...new Set(cols as string[])] : null;
   if (words.length) {
     const scope = cols ? `{${[...new Set(cols)].join(" ")}} : ` : "";
     out.match = words.map((w) => `${scope}${quote(w)}*`).join(" AND ");
@@ -160,6 +167,8 @@ export const ISSUE_FIELDS: Record<string, string> = {
   mentions: "people:mention",
   commenter: "people:commenter",
   involves: "people:*",
+  "review-requested": "people:review_requested",
+  draft: "draft:",
   label: "label:",
   is: "is:is",
   state: "is:state",
