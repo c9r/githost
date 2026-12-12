@@ -1485,7 +1485,7 @@ try {
   await check("settings: your agents (create, revoke: sticky, minting refused; restore) and an editable profile; axe-clean", async () => {
     const page = "/settings/agents";
     const r = await b.get(page);
-    expect(r.status === 200 && r.html.includes("Your agents"), `${page}: ${r.status}`);
+    expect(r.status === 200 && r.html.includes("Agents you started"), `${page}: ${r.status}`);
     let v = await audit(page, r.html);
     expect(v.length === 0, v.join("\n    "));
     const made = await b.post(page, { action: "create", login: "ada-helper", name: "Helper" });
