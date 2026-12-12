@@ -790,6 +790,10 @@ try {
     await api("POST", "/acceptance/repos", { body: { name: "invited", writers: [], readers: [] } });
     await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada", { body: { permission: "push" } });
     await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada-bot", { body: { permission: "pull" } });
+    const access = await b.get("/acceptance/invited/settings/access");
+    expect(access.status === 200 && access.html.includes('id="invited-h"') && access.html.includes("Cancel ada-bot&#39;s invitation") || access.html.includes("Cancel ada-bot's invitation"), `Access doesn't list the pending invitations (${access.status})`);
+    const av = await audit("/acceptance/invited/settings/access", access.html);
+    expect(av.length === 0, av.join("\n    "));
     const page = await b.get("/acceptance/invited/invitations");
     expect(page.status === 200, `/acceptance/invited/invitations: ${page.status}`);
     expect(/invited <strong>you<\/strong> to write to <strong>invited<\/strong>/.test(page.html), "ada's own invitation isn't worded 'invited you to write to invited'");
