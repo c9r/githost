@@ -1,0 +1,56 @@
+---
+/**
+ * Latest changes on the Record home: the record summary's activity, grouped by project (else the
+ * branch), then by author, keeping the order of each group's newest row. Who is the commit author.
+ */
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import { commitPath } from "../../lib/format";
+import { shortRef, whoName, type RecordActivity } from "../../lib/record";
+
+interface Props {
+  repo: string;
+  rows: RecordActivity[];
+}
+const { repo, rows } = Astro.props;
+const place = (branch: string) => {
+  const b = shortRef(branch);
+  return b.startsWith("project/") ? b.slice("project/".length) : b;
+};
+const groups = new Map<string, Map<string, RecordActivity[]>>();
+for (const r of rows) {
+  const g = groups.get(place(r.branch)) ?? new Map<string, RecordActivity[]>();
+  const k = whoName(r.author);
+  g.set(k, [...(g.get(k) ?? []), r]);
+  groups.set(place(r.branch), g);
+}
+---
+<ul class="changes">
+  {[...groups].map(([where, people]) => (
+    <li class="change-group">
+      <h3 class="change-where">{where}</h3>
+      <ul class="change-people">
+        {[...people].map(([, mine]) => (
+          <li class="change-person">
+            <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? null : mine[0].author.kind} forWhom={mine[0].author.owner} link={false} size={16} />
+            <ul class="change-rows">
+              {mine.map((r) => (
+                <li>
+                  <a href={commitPath(repo, r.sha)}>{r.subject || r.sha.slice(0, 7)}</a>
+                  <span class="small muted"> · <Time at={Date.parse(r.date)} />{r.merge && " · merge"}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </li>
+  ))}
+</ul>
+<style>
+  .changes, .change-people, .change-rows { list-style: none; margin: 0; padding: 0; }
+  .changes { display: grid; gap: var(--space-4); }
+  .change-where { font-size: var(--text-body, 1rem); margin: 0 0 var(--space-2); }
+  .change-people { display: grid; gap: var(--space-3); }
+  .change-rows { margin: var(--space-1) 0 0 calc(16px + var(--space-2)); display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+</style>
