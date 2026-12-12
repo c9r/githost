@@ -48,6 +48,7 @@ export const CEILINGS = {
   "[owner]/[repo]/reviews/[id].astro": 2,
   "[owner]/[repo]/reviews/index.astro": 2,
   "[owner]/[repo]/runs/[id].ts": 3,
+  "[owner]/[repo]/invitations.astro": 3, // the caller's pending repository invitations (one call); answering is one more, then a redirect
   "[owner]/[repo]/search.astro": 5, // the repository, the header's open pull request count, one search
   "[owner]/[repo]/settings/access.astro": 8,
   "[owner]/[repo]/settings/branches.astro": 4,
@@ -61,6 +62,7 @@ export const CEILINGS = {
   "notifications/index.astro": 5, // 4, +1 the account notices (GET /api/v3/user/notices) only on hosts with plans
   "orgs/[org]/agents.astro": 4, // the org (who you are in it) and its agents, plus the shell's fixed calls
   "orgs/[org]/people.astro": 5,
+  "orgs/[org]/invitation.astro": 3, // the caller's pending memberships (one call); answering is one more, then a redirect
   "orgs/[org]/settings.astro": 8, // 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans
   "orgs/[org]/teams/index.astro": 4,
   "orgs/index.astro": 3,
