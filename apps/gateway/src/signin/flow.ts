@@ -9,9 +9,10 @@
 //
 // Intents: "signin"; "link" (a signed-in person adds an identity); "claim" (the first
 // administrator, with the setup command's one-time code). Every page these redirect to is the
-// web UI's. Subrequests per request are fixed: start ≤ 2 (discovery when not cached; a session
-// check for "link"), callback ≤ 6 (token, discovery, JWKS or GitHub's user and emails; the
-// Registry; the Account DO), join 3 (Registry, Account create, session).
+// web UI's. Subrequests per request are fixed: start ≤ 3 (the rate limiter; discovery when not
+// cached; a session check for "link"), callback ≤ 6 (token, discovery, JWKS or GitHub's user and
+// emails; the Registry; the Account DO), join ≤ 4 (the rate limiter, then the Registry, Account
+// create and session, or the web UI's "too many" page).
 
 import { validLogin } from "../accounts/names";
 import { SESSION_MS } from "../accounts/tokens";
@@ -134,7 +135,7 @@ async function start(req: Request, env: Env, url: URL, origin: string, secret: s
   }
   // Every instance may have strangers on it: starts are limited per address, like any anonymous
   // caller (the ANON_LIMITER binding, accounts/ratelimit.ts), so nobody can churn flows or guess claims.
-  if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `signin:${clientIp(req)}` })).success) return redirect(errorPage(intent, "busy"));
+  if (!(await allowed(env, `signin:${clientIp(req)}`))) return redirect(errorPage(intent, "busy"));
   let claimHash: string | undefined;
   if (intent === "claim") {
     claimHash = await sha256b64url(f.get("code") ?? "");
@@ -214,10 +215,10 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
   const f = await form(req);
   const login = (f.get("login") ?? "").trim();
   const back = (error: string) => usernameUrl(pending.ext, login, !!pending.claim, error);
-  // Sign-ups are limited per address too (every attempt counts, valid or not), so nobody can mint
-  // accounts in bulk on an open instance. 429, with the username page saying to try again later;
+  // Sign-ups are limited per address too (every attempt counts, valid or not). Each account also
+  // needs an identity not yet linked, so this caps how fast one address can try. 429, with the username page saying to try again later;
   // the pending cookie stays, so resubmitting the form later works.
-  if (env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `signup:${clientIp(req)}` })).success) return busyJoin(env, origin, back("busy"));
+  if (!(await allowed(env, `signup:${clientIp(req)}`))) return busyJoin(env, origin, back("busy"));
   if (!validLogin(login)) return redirect(back("invalid"));
   if (pending.claim && !(await claimCurrent(env, pending.claim))) return redirect(errorPage("claim", "code"), [clearCookie(JOIN_COOKIE, origin)]);
   const r = await registryWrite(env, (g) => g.signinJoin(login, pending.ext, { claim: !!pending.claim }));
@@ -237,6 +238,10 @@ async function join(req: Request, env: Env, url: URL, origin: string, secret: st
 
 const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "local";
 
+/** Under the per-address limit (ANON_LIMITER)? A limiter that fails lets the request through, as authorize.ts does. */
+const allowed = (env: Env, key: string): Promise<boolean> =>
+  env.ANON_LIMITER ? env.ANON_LIMITER.limit({ key }).then((r) => r.success, () => true) : Promise.resolve(true);
+
 /** The username page with its "too many" notice, as a 429 (one WEB call; a plain 429 without the web UI). */
 async function busyJoin(env: Env, origin: string, path: string): Promise<Response> {
   const headers = { "content-type": "text/plain; charset=utf-8", "retry-after": "60", "cache-control": "no-store" };
@@ -254,7 +259,7 @@ const shownAs = (ext: External) => (ext.email ?? ext.emails[0] ?? ext.suggest).s
 /** The refusal page, naming the address refused (someone with several accounts knows which to switch). */
 function refusedUrl(reason: string, ext: External): string {
   const q = new URLSearchParams({ reason, provider: ext.provider });
-  const as = reason === "email_unverified" ? ext.suggest : shownAs(ext);
+  const as = reason === "email_unverified" ? ext.suggest.slice(0, 254) : shownAs(ext);
   if (as) q.set("as", as);
   return `/signin/refused?${q}`;
 }

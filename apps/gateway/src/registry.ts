@@ -364,7 +364,7 @@ export class Registry extends DurableObject<Env> {
     return SignInOps.setName(this.sql, name);
   }
 
-  setSigninPolicy(p: SignIn.Policy): SignIn.Settings {
+  setSigninPolicy(p: SignInOps.PolicyChange): SignIn.Settings {
     return this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p));
   }
 

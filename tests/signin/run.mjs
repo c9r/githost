@@ -366,7 +366,17 @@ try {
     await api("PUT", "/api/admin/signin", { join: "open", domains: [], verifiedEmail: true });
     const f = await signIn("oidc", "una");
     refused(f.to, "email_unverified", "oidc");
-    await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
+    // Leaving verifiedEmail out of a change keeps it (an older script can't switch it off by accident).
+    await api("PUT", "/api/admin/signin", { join: "open", domains: [] });
+    expect((await api("GET", "/api/admin/signin")).body.verifiedEmail === true, "verifiedEmail dropped when omitted");
+    await api("PUT", "/api/admin/signin", { join: "invite", domains: [], verifiedEmail: false });
+  });
+
+  await check("the pages show who you signed in as only when it looks like an address or a username", async () => {
+    const shown = await (await req("GET", "/signin/refused?reason=domain&provider=github&as=eve%40elsewhere.test")).text();
+    expect(shown.includes("eve@elsewhere.test"), "an address isn't shown");
+    const crafted = await (await req("GET", "/signin/refused?reason=domain&provider=github&as=Your+account+is+suspended")).text();
+    expect(!crafted.includes("Your account is suspended"), "a crafted sentence is shown");
   });
 
   await check("Google: a company address on a personal account (no hd) isn't verified for the domain", async () => {

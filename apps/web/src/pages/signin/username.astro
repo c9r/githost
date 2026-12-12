@@ -2,6 +2,7 @@
 // A new person's first sign-in: choose a username. The provider's answer waits in a signed,
 // short-lived cookie the gateway set (src/signin/flow.ts); the form posts to /signin/join there.
 import Layout from "../../layouts/Layout.astro";
+import { shownAs } from "../../lib/signin";
 import type { SignInInfo } from "../../lib/api";
 
 const q = Astro.url.searchParams;
@@ -9,7 +10,7 @@ const login = (q.get("login") ?? "").slice(0, 39);
 const claim = q.get("claim") === "1";
 const info: SignInInfo = await Astro.locals.api.signInInfo().catch(() => ({ providers: [], claim: false }));
 const via = info.providers.find((p) => p.id === q.get("provider"))?.name ?? "your provider";
-const as = (q.get("as") ?? "").slice(0, 254);
+const as = shownAs(q.get("as"));
 const ERRORS: Record<string, string> = {
   taken: "That username is taken. Choose another.",
   busy: "Too many sign-ups from here. Wait a minute, then send this form again.",

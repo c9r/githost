@@ -22,3 +22,12 @@ export const SIGNIN_ERRORS: Record<string, string> = {
 export const errorText = (code: string | null): string | null => (code ? (SIGNIN_ERRORS[code] ?? "Signing in didn't work. Start again.") : null);
 
 export { safeNext } from "../../../gateway/src/signin/next";
+
+/**
+ * Who the provider said this was, from the page's `as` parameter: shown only when it's shaped like
+ * an email address or a username, so a crafted link can't put sentences on this instance's pages.
+ */
+export function shownAs(v: string | null): string {
+  const s = (v ?? "").slice(0, 254);
+  return /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,189}$/.test(s) || /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(s) ? s : "";
+}
