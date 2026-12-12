@@ -1107,7 +1107,7 @@ try {
   await check("a person goes from a branch their agent pushed to an open pull request: the prompt, compare's form, the new PR; readers get no form", async () => {
     // ada's own agent pushes a branch for her; the prompt offers it to ada (on_behalf_of), never to the reader.
     const scout = await api("POST", "/api/principals", { body: { name: "ada-scout", kind: "agent", owner: "ada" } });
-    const { url: purl } = await api("POST", "/acceptance/repos", { body: { name: "propose", writers: ["ada-scout"], readers: ["critic"] } });
+    const { url: purl } = await api("POST", "/acceptance/repos", { body: { name: "propose", writers: ["ada-scout", "ada"], readers: ["critic"] } });
     const premote = purl.replace("://", `://ada-scout:${encodeURIComponent(scout.token)}@`);
     const pw = join(tmp, "propose");
     await git(tmp, "init", "-q", "-b", "main", pw);

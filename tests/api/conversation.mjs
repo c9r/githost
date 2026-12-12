@@ -119,6 +119,9 @@ export async function run(t) {
     // Invited (tm1 owns it, not the inviter or the org); tm1 accepts for it.
     const inv = await ok("PUT", `${V}/collaborators/${botLogin}`, { ...as(own), body: { permission: "push" } });
     await ok("PATCH", `/api/v3/users/${botLogin}/repository_invitations/${inv.id}`, as(tm1));
+    // tm1 writes too: an agent does at most what its person can (V2), and the bot pushes below.
+    const inv1 = await ok("PUT", `${V}/collaborators/${tm1.name}`, { ...as(own), body: { permission: "push" } });
+    if (inv1?.id) await ok("PATCH", `/api/v3/user/repository_invitations/${inv1.id}`, as(tm1));
     const minted = await ok("POST", `/api/v3/users/${botLogin}/tokens`, {
       ...as(tm1),
       body: { name: "cv", permissions: { contents: "write", pull_requests: "write", issues: "write", metadata: "read" }, repositories: [`${org}/conv`], expires_at: null },
