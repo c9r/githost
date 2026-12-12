@@ -41,36 +41,29 @@
   letter-spacing: -0.01em;
 }
 /* The identity's lockup: lockup-small (F8: the stones' gap drawn open for small sizes), the mark 20px
-   high (brand-lead), 18px on phones; the dark drawing in dark. The drawing's height is 1.817 × the mark
+   high (brand-lead), 18px on phones (in the drawer); the dark drawing in dark. The drawing's height is 1.817 × the mark
    (id-symbol). Its viewBox keeps the g's descender, so a centered box puts the word's baseline below the
    nav's: it is lifted onto that baseline (measured with Red Hat Text beside it: 4.5px at 20px, 3.5px at
    18px). No settle: the brand's motion waits for an arrival to tie it to. */
-.brand-lockup, .brand-mark { display: block; line-height: 0; }
+.brand-lockup { display: block; line-height: 0; }
 .brand-lockup, .brand-lockup svg { height: calc(20px * 1.817); }
 .brand-lockup { translate: 0 -4.5px; }
 @media (max-width: 47.99rem) {
   .brand-lockup, .brand-lockup svg { height: calc(18px * 1.817); }
   .brand-lockup { translate: 0 -3.5px; }
 }
-/* The phone's mark alone, beside the section's name: 18px, mark-small (the README: below 24px). Its
-   viewBox is the mark's own square, so centered is right. */
-.brand-mark, .brand-mark svg { height: calc(18px / 0.627); }
-.brand-lockup svg, .brand-mark svg { width: auto; display: block; }
-.brand .on-dark, .brand-mark { display: none; }
+.brand-lockup svg { width: auto; display: block; }
+.brand .on-dark { display: none; }
 @media (prefers-color-scheme: dark) {
   .brand-lockup.on-light { display: none; }
   .brand-lockup.on-dark { display: block; }
 }
-/* Narrow, beside the current section: the mark alone (the word gives way, as before), with no rule
-   between them (the owner; land-4 drops the rule on main, and this stays harmless after it). */
+/* Phones, signed in: no brand in the bar (the owner, via lead). The bar is the menu, the section's
+   name, then the controls; home and the brand are the drawer's first item. Signed out there is no
+   drawer, so the brand stays. No rule between the menu and the name. */
 .app-header-inner > .section-title { border-left: 0; }
 @media (max-width: 47.99rem) {
-  .app-header-inner:has(.section-title) > .brand .brand-lockup { display: none; }
-  .app-header-inner:has(.section-title) > .brand .brand-mark.on-light { display: block; }
-}
-@media (max-width: 47.99rem) and (prefers-color-scheme: dark) {
-  .app-header-inner:has(.section-title) > .brand .brand-mark.on-light { display: none; }
-  .app-header-inner:has(.section-title) > .brand .brand-mark.on-dark { display: block; }
+  .app-header-inner:has(> .drawer) > .brand { display: none; }
 }
 
 /* Sections, inline beside the brand at lg and up. */
