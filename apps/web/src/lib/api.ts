@@ -58,6 +58,8 @@ export type Decision = {
 /** GitHub's repository permissions for the viewer (platform; optional until it ships). */
 export interface RepoPermissions { admin: boolean; maintain: boolean; push: boolean; triage: boolean; pull: boolean }
 export interface RepoDetail {
+  /** Has `.githost/config` on the default branch, so a record (the Record tab). Absent until the platform sends it. */
+  record?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
   name: string;
