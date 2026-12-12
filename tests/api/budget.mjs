@@ -118,7 +118,7 @@ export const CEILINGS = {
   "GET /api/v3/users/{u}/repos": 4,
   "GET /api/v3/users/{u}/tokens": 2,
   // 4, plus a push's discovery prewarming the engine (src/prewarm.ts) the first time in a while.
-  "GET {git}/info/refs": 5,
+  "GET {git}/info/refs": 4,
   "PATCH /api/orgs/{org}": 3,
   "PATCH /api/repos/{r}": 4,
   "PATCH /api/v3/notifications/threads/{id}": 2,
@@ -149,7 +149,7 @@ export const CEILINGS = {
   "POST /api/v3/user/repos": 4,
   "POST /api/v3/user/tokens": 2,
   "POST /api/v3/users/{u}/tokens": 4,
-  "POST {git}/git-receive-pack": 6,
+  "POST {git}/git-receive-pack": 5,
   "PUT /api/orgs/{org}/members/{u}": 9,
   // A restore (scripts/backup.mjs), administrators only, measured at the org of 100 members and the
   // repository of 100 collaborators: the Registry read, then the org's DO and the member's
