@@ -117,7 +117,9 @@ export function shots(s) {
       { id: "run-done", title: "Workflow run, after a re-run was asked for", path: `/acceptance/atlas/actions/runs/${s.ci.runs.ok}?done=${encodeURIComponent("Re-running every job. A new attempt has started.")}` },
       { id: "job-failed", title: "Job log, a failed step open", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.failed}` },
       { id: "job-ok", title: "Job log, success", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.ok}` },
-      { id: "job-live", title: "Job log, live (tailing)", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.live}` },
+      // "Jump to latest" shows while the page is scrolled up from the tail, so a strip shot adds and
+      // removes it as it scrolls: the page's height would depend on timing.
+      { id: "job-live", title: "Job log, live (tailing)", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.live}`, hide: [".jump-latest"] },
       { id: "job-cancelled", title: "Job log, cancelled, with a warning", path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.cancelled}` },
       { id: "commit-checks", title: "A commit with checks (jobs, an agent's check run, a status)", path: `/acceptance/atlas/commit/${s.ci.main}` },
     ] : []),

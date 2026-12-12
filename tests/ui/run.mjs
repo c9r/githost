@@ -232,7 +232,7 @@ try {
         try {
           const res = await page.goto(BASE + p.path, { waitUntil: "load" });
           if (res?.status() !== (p.status ?? 200)) { visual.push(`${name}: ${p.path} answered ${res?.status()}, expected ${p.status ?? 200}`); continue; }
-          await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
+          await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask, hide: p.hide });
           if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
           if (RULE) {
             if (RULE !== "baseline") { const o = await page.evaluate(overflowRule); if (o) overflows.push(overflowed(p, theme, width, o)); }
@@ -265,7 +265,7 @@ try {
             if (!r.ok) {
               const first = r.why;
               await page.goto(BASE + p.path, { waitUntil: "load" });
-              await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask });
+              await normalize(page, { now: Date.parse(SEED_NOW), mask: p.mask, hide: p.hide });
               if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
               const again = pack(await fullShot(page));
               if (!(await normalized(page))) throw new Error(`${name}: the page lost its normalization before it was captured (it reloaded?)`);

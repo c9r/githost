@@ -11,10 +11,11 @@ export const MAX_DIFF_PIXELS = 0;
 
 /**
  * Freeze what the seed can't: every <time> reads as it would at the seed's "now" (Time.astro's
- * relative(), copied), not at the wall clock's; `mask` selectors are painted over in a flat color.
+ * relative(), copied), not at the wall clock's; `mask` selectors are painted over in a flat color;
+ * `hide` selectors take no space (what only a scroll position shows, which a strip shot changes).
  * Also hides the caret and scrollbars, stops animations and transitions, and turns off font smoothing.
  */
-export async function normalize(page, { now, mask = [] }) {
+export async function normalize(page, { now, mask = [], hide = [] }) {
   // Islands first: one that hydrates after this would re-render its rows from the wall clock (raw
   // relative times, unmasked ids) under a mark that says the page is normalized. client:visible
   // islands wait to be seen, so each is scrolled to in turn; Astro drops `ssr` once it has hydrated.
@@ -30,7 +31,7 @@ export async function normalize(page, { now, mask = [] }) {
     window.scrollTo(0, 0);
     await frame(); await frame();
   });
-  await page.evaluate(({ now, mask }) => {
+  await page.evaluate(({ now, mask, hide }) => {
     const relative = (ms) => {
       const s = Math.round((now - ms) / 1000);
       if (s < 45) return "just now";
@@ -70,11 +71,12 @@ export async function normalize(page, { now, mask = [] }) {
     // (notebook gate.md). Shots are for machines; review pages with scripts/ui-shots.mjs.
     style.textContent = `*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; -webkit-font-smoothing: none !important; }
       html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }
-      ${mask.length ? `${mask.join(", ")} { visibility: hidden !important; }` : ""}`;
+      ${mask.length ? `${mask.join(", ")} { visibility: hidden !important; }` : ""}
+      ${hide.length ? `${hide.join(", ")} { display: none !important; }` : ""}`;
     document.head.append(style);
     // A mark that this document was normalized: a page that reloads itself afterwards loses it.
     document.documentElement.dataset.uiNormalized = String(now);
-  }, { now, mask });
+  }, { now, mask, hide });
   await page.evaluate(() => document.fonts.ready);
   // Content still being drawn on the client (a Markdown diagram) says so with aria-busy: wait, bounded.
   await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 15000 }).catch(() => {});
