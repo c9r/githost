@@ -14,6 +14,7 @@ import Who from "../Who.astro";
 import Unset from "./Unset.astro";
 import ForYou from "./ForYou.astro";
 import Changes from "./Changes.astro";
+import ProjectRow from "./ProjectRow.astro";
 import type { Readme } from "../../lib/api";
 import { blobPath, branchesPath, commitPath, comparePath, treePath } from "../../lib/format";
 import { isByline, plain, shortRef, whoName, type Record } from "../../lib/record";
@@ -33,7 +34,9 @@ const ref = shortRef(record.ref ?? "main");
 const at = (c: { date: string }) => Date.parse(c.date);
 // A long status is shown to a reading height: projects and notes stay within reach, on a phone too.
 const long = (record.status?.markdown.length ?? 0) > 1400;
-const projectOfBranch = (b: string) => (shortRef(b).startsWith("project/") ? shortRef(b).slice("project/".length) : null);
+// Where a change was: its project, and the default branch is the root project, named for the repository.
+const rootName = name.split("/").pop() ?? name;
+const projectOfBranch = (b: string) => (shortRef(b) === ref ? rootName : shortRef(b).startsWith("project/") ? shortRef(b).slice("project/".length) : null);
 const ahead = (n: number, capped: boolean) => (capped ? "1000+" : String(n));
 // Who's doing what: each author's newest commit, and where it was.
 const seen = new Set<string>();
@@ -61,7 +64,6 @@ const moreBranches = record.branches_total - record.branches.length;
       {places.status ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Where it stands</h2>
-          {record.computed_at && <span class="small muted">Updated <Time at={record.computed_at} /></span>}
         </div>
         {!record.status ? (
           <Blankslate icon="file" title="No status yet" level={3}>{places.status} appears here once it's written, with who last changed it.</Blankslate>
@@ -83,31 +85,17 @@ const moreBranches = record.branches_total - record.branches.length;
         <p class="muted small lede">Work in progress, one branch per project.</p>
         {projects.length === 0 ? (
           <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder in {places.projects.join(", ")} appears here as a project, with its <code>project/&lt;name&gt;</code> branch and who's working in it.</Blankslate>
-        ) : (
+        ) : (<>
           <ul class="box box-rows projects" aria-labelledby="projects-h">
-            {projects.slice(0, 8).map((p) => { const last = p.last ?? p.branch?.last ?? null; const line = [p.branch?.status_line, p.status_line].find((l) => l && !isByline(l)) ?? null; return (
-              <li class="box-row project">
-                <div class="p-head">
-                  <a class="p-name" href={treePath(name, ref, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
-                  <span class="people">{p.authors.map((a) => <Who name={whoName(a)} kind={a.kind === "unknown" ? null : a.kind} forWhom={a.owner} link={false} />)}</span>
-                </div>
-                {line && <p class="p-status clamp">{plain(line)}</p>}
-                {p.plan && <p class="p-plan small"><span class="muted">Plan:</span> <a href={blobPath(name, ref, p.plan.path)}>{plain(p.plan.heading)}</a></p>}
-                <p class="small muted p-last">
-                  {p.branch ? (
-                    <>
-                      <a href={comparePath(name, ref, p.branch.name)}>{shortRef(p.branch.name).slice("project/".length)}</a>, {p.branch.ahead > 0 || p.branch.capped ? `${ahead(p.branch.ahead, p.branch.capped)} ahead of ${ref}` : `even with ${ref}`}
-                      {" · "}
-                    </>
-                  ) : null}
-                  {last?.subject && <a class="subject" href={commitPath(name, last.sha)}>{last.subject}</a>}
-                  {last && <>{last.subject && " · "}<Time at={at(last)} /></>}
-                </p>
-              </li>
-            );})}
-            {moreProjects > 0 && <li class="box-row small muted">and {moreProjects} more {moreProjects === 1 ? "project" : "projects"}</li>}
+            {projects.slice(0, 8).map((p) => <ProjectRow repo={name} base={ref} project={p} />)}
           </ul>
-        )}
+          {moreProjects > 0 && (
+            <details class="more">
+              <summary class="small">{moreProjects} more {moreProjects === 1 ? "project" : "projects"}</summary>
+              <ul class="box box-rows projects more-body">{projects.slice(8).map((p) => <ProjectRow repo={name} base={ref} project={p} />)}</ul>
+            </details>
+          )}
+        </>)}
       </section>) : <Unset key="projects" example="projects/" what="Projects: a folder of folders, one per project" />}
 
       {record.activity.length > 0 && (
@@ -115,11 +103,11 @@ const moreBranches = record.branches_total - record.branches.length;
           <h2 id="changes-h">Latest changes</h2>
           <p class="muted small lede">What changed lately, by project and who wrote it, newest first.</p>
           <div class="box box-pad">
-            <Changes repo={name} rows={changes} />
+            <Changes repo={name} rows={changes} base={ref} root={rootName} />
             {moreChanges.length > 0 && (
               <details class="more">
                 <summary class="small">{moreChanges.length} more</summary>
-                <div class="more-body"><Changes repo={name} rows={moreChanges} /></div>
+                <div class="more-body"><Changes repo={name} rows={moreChanges} base={ref} root={rootName} /></div>
               </details>
             )}
           </div>
