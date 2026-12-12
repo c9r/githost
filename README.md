@@ -74,7 +74,7 @@ Every Worker request makes a small, fixed number of subrequests, whatever the si
 - [docs/RETENTION.md](docs/RETENTION.md): how long githost keeps things
 - [CHANGELOG.md](CHANGELOG.md): what changed, and what's deprecated and when it goes
 
-Locally, with Node 24 (24.15 or later) or 26 (it runs the TypeScript scripts directly), pnpm 12.29.0 (pinned in package.json) and Rust: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
+Locally, with Node 26 or newer (it runs the TypeScript scripts directly), pnpm and Rust: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
 
 ## What it looks like
 

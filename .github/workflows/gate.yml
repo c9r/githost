@@ -52,12 +52,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # The machine's own Node (the job installs offline): Node 24 (24.15 or later) or 26, as
-      # package.json's engines say. It runs the TypeScript scripts directly.
-      - name: Node
-        run: |
-          node -e 'const [a, b] = process.versions.node.split(".").map(Number);
-            if (!(a >= 26 || (a === 24 && b >= 15))) { console.error(`githost needs Node ^24.15.0 || >=26.0.0 (package.json engines); this runner has ${process.version}`); process.exit(1); }'
       - name: Install
         run: pnpm install --frozen-lockfile --offline
       - name: Gate
