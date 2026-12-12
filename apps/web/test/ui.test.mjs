@@ -72,7 +72,7 @@ const PAGES = [
   ["/acceptance/atlas/issues/new", "New issue"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
-  ["/acceptance/nope", "Not found"],
+  ["/acceptance/nope", "Nothing here"],
 ];
 
 const chromePath = findChrome();
