@@ -2,11 +2,20 @@
 import type { Comment, DiffFile } from "../lib/api";
 import { parsePatch } from "../lib/diff";
 import { plural } from "../lib/format";
-import Badge from "./Badge.astro";
+import FileTree from "./FileTree.astro";
+import Label from "./Label.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
-interface Props { files: DiffFile[]; comments?: Comment[]; idPrefix?: string }
-const { files, comments = [], idPrefix = "f" } = Astro.props;
+interface Props {
+  files: DiffFile[];
+  comments?: Comment[];
+  idPrefix?: string;
+  /** The files beside a FileTree, as on a pull request's Files changed (compare). */
+  tree?: boolean;
+  /** With `tree`: the count when the files are the first of more. */
+  total?: number;
+}
+const { files, comments = [], idPrefix = "f", tree = false, total } = Astro.props;
 const adds = files.reduce((s, f) => s + f.additions, 0);
 const dels = files.reduce((s, f) => s + f.deletions, 0);
 const notesFor = (path: string, line: number | null) => (line === null ? [] : comments.filter((c) => c.path === path && c.line === line));
@@ -20,10 +29,14 @@ const tokens = (f: DiffFile, i: number, text: string) => {
   return t && t.map((x) => x[1]).join("") === text ? t : null;
 };
 const status = { added: "added", modified: "modified", deleted: "deleted", renamed: "renamed", copied: "copied" } as const;
+// Five blocks, GitHub's diffstat: green for added, red for removed, grey for the rest.
+const blocks = (f: DiffFile) => { const t = f.additions + f.deletions; if (!t) return Array(5).fill("n"); const a = Math.round((f.additions / t) * 5); return [...Array(a).fill("a"), ...Array(5 - a).fill("d")]; };
 ---
-<div class="stack">
-  <p class="muted small">{plural(files.length, "file")} changed, <span class="adds">{adds}<span class="sr-only"> lines added</span></span> <span aria-hidden="true">+</span> / <span class="dels">{dels}<span class="sr-only"> lines removed</span></span> <span aria-hidden="true">−</span></p>
-  {files.length > 1 && (
+<div class:list={[tree && "diff-tree"]}>
+  {tree && <FileTree files={files.map((f) => ({ path: f.path, status: f.status, additions: f.additions, deletions: f.deletions }))} idPrefix={idPrefix} total={total} />}
+  <div class:list={[tree ? "diff-files" : "stack"]}>
+  {!tree && <p class="muted small">{plural(files.length, "file")} changed, <span class="adds">{adds}<span class="sr-only"> lines added</span></span> <span aria-hidden="true">+</span> / <span class="dels">{dels}<span class="sr-only"> lines removed</span></span> <span aria-hidden="true">−</span></p>}
+  {!tree && files.length > 1 && (
     <nav aria-label="Changed files" class="small">
       <ul class="filelist">
         {files.map((f, i) => {
@@ -36,9 +49,9 @@ const status = { added: "added", modified: "modified", deleted: "deleted", renam
   {files.map((f, i) => (
     <section class="file" id={`${idPrefix}${i}`} aria-labelledby={`${idPrefix}${i}-h`}>
       <header>
-        <h3 id={`${idPrefix}${i}-h`}>{f.oldPath && f.oldPath !== f.path ? `${f.oldPath} → ${f.path}` : f.path}</h3>
-        <Badge value={f.status === "added" ? "clean" : f.status === "deleted" ? "rejected" : "unknown"} label={status[f.status]} plain />
-        <span class="small"><span class="adds">+{f.additions}</span> <span class="dels">−{f.deletions}</span></span>
+        <h3 id={`${idPrefix}${i}-h`} class="fd-path">{f.oldPath && f.oldPath !== f.path && <span class="fd-dir">{f.oldPath} → </span>}{split(f.path)[0] && <span class="fd-dir">{split(f.path)[0]}</span>}<span class="fd-name">{split(f.path)[1]}</span></h3>
+        <Label size="sm">{status[f.status]}</Label>
+        <span class="fd-stat"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span><span class="fd-bar" aria-hidden="true">{blocks(f).map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>
       </header>
       {fileNotes(f.path).map((c) => <div class="panel-pad small"><Who name={c.author} kind={c.authorKind} /> <span class="muted"><Time at={c.at} /></span><p class="prose">{c.body}</p></div>)}
       <div class="body" {...(f.binary || f.patch === null ? {} : { tabindex: "0", role: "region", "aria-label": `Diff of ${f.path}, scrollable` })}>
@@ -70,8 +83,12 @@ const status = { added: "added", modified: "modified", deleted: "deleted", renam
       </div>
     </section>
   ))}
+  </div>
 </div>
 <style>
+  .diff-tree { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+  @media (min-width: 64rem) { .diff-tree { grid-template-columns: 17rem minmax(0, 1fr); } }
+  .diff-files { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   .filelist { list-style: none; margin: 0; padding: 0; }
   .filelist li { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
   /* A 24px target (WCAG 2.2 2.5.8): the row is the link's height, the type unchanged. */

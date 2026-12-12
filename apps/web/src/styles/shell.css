@@ -560,8 +560,33 @@ main:focus {
   /* Focused only programmatically (skip link); the content itself is the cue. */
   outline: none;
 }
+/* The Code tab's views (Files, Branches, Tags…) sit under the repository tabs as a second, quieter
+   level: plain links on the page, the current one a sand pill. A bordered button group there read
+   as a toolbar of actions and outweighed the page's own title. */
 .code-nav {
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.subnav.code-nav ul {
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  gap: var(--space-1);
+}
+.subnav.code-nav li + li {
+  border-left: 0;
+}
+.subnav.code-nav a {
+  min-height: var(--control-sm, 1.75rem);
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font-weight: var(--fw-regular, 400);
+}
+.subnav.code-nav a:hover {
+  color: var(--fg-default);
+}
+.subnav.code-nav a[aria-current="page"] {
+  color: var(--fg-default);
+  font-weight: var(--fw-medium);
 }
 
 .breadcrumbs ol {

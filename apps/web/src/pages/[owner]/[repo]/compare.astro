@@ -12,6 +12,7 @@ import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
 import Oid from "../../../components/Oid.astro";
 import Ref from "../../../components/Ref.astro";
+import PageHeader from "../../../components/PageHeader.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { Compare } from "../../../lib/api";
 import { ApiError, overCap } from "../../../lib/api";
@@ -101,21 +102,26 @@ const picker = (id: string, label: string, value: string) => ({
 });
 ---
 <Layout title={`Compare · ${name}`} repo={{ name, tab: "code", code: "compare" }}>
-  <div class="pagehead"><h1>Compare</h1><span class="sub">what a branch, tag or commit adds to another, and a pull request to propose it</span></div>
   <div class="stack-lg">
-    <form method="get" class="row comparepick" action={comparePath(name)}>
-      {[picker("base", "Base", base), picker("head", "Compare", head)].map((p) => (
-        <span class="row">
-          <label for={p.id}>{p.label}</label>
-          <select id={p.id} name={p.id} required class="mono">
-            {!p.value && <option value="" selected>Choose a branch or tag</option>}
-            {p.other && <option value={p.other} selected>{p.other}</option>}
-            {branches.length > 0 && <optgroup label="Branches">{branches.map((b) => <option value={b} selected={!p.other && b === p.value}>{b}</option>)}</optgroup>}
-            {tags.length > 0 && <optgroup label="Tags">{tags.map((t) => <option value={t} selected={!p.other && !branches.includes(t) && t === p.value}>{t}</option>)}</optgroup>}
-          </select>
-        </span>
+    <PageHeader title="Compare changes"><Fragment slot="description">What a branch, tag or commit adds to another. Between two branches, propose it as a pull request.</Fragment></PageHeader>
+    {/* One quiet row: base ← compare, read as a sentence; stacked at full width on a phone. */}
+    <form method="get" class="pick" action={comparePath(name)}>
+      <Icon name="git-compare" class="pick-icon" />
+      {[picker("base", "base", base), picker("head", "compare", head)].map((p, i) => (
+        <>
+          {i === 1 && <Icon name="arrow-left" class="pick-arrow" />}
+          <span class="pick-one">
+            <label for={p.id}>{p.label}</label>
+            <select id={p.id} name={p.id} required class="mono">
+              {!p.value && <option value="" selected>Choose a branch or tag</option>}
+              {p.other && <option value={p.other} selected>{p.other}</option>}
+              {branches.length > 0 && <optgroup label="Branches">{branches.map((b) => <option value={b} selected={!p.other && b === p.value}>{b}</option>)}</optgroup>}
+              {tags.length > 0 && <optgroup label="Tags">{tags.map((t) => <option value={t} selected={!p.other && !branches.includes(t) && t === p.value}>{t}</option>)}</optgroup>}
+            </select>
+          </span>
+        </>
       ))}
-      <button class="btn" type="submit">Compare</button>
+      <Button type="submit" size="sm">Compare</Button>
     </form>
     {error && <Flash variant="danger" title="Can't compare.">{error}</Flash>}
     {tooFar && (
@@ -123,11 +129,28 @@ const picker = (id: string, label: string, value: string) => ({
         Follow each side on its own: <a href={commitsPath(name, { ref: base })}>the history of {refName(base)}</a> and <a href={commitsPath(name, { ref: head })}>the history of {refName(head)}</a>, or compare commits closer together.
       </Flash>
     )}
-    {!cmp && !error && !tooFar && <p class="empty">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
+    {!cmp && !error && !tooFar && <p class="muted">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
+    {cmp && (
+      <section class="where panel" aria-labelledby="sum-h">
+        <h2 id="sum-h" class:list={["where-say", `where-${cmp.status}`]}><span class="where-ic" aria-hidden="true"><Icon name={cmp.status === "identical" ? "check" : cmp.status === "behind" ? "arrow-left" : "git-compare"} /></span>{say}</h2>
+        {propose === "nothing" && cmp.status !== "identical" && <p class="where-more">Nothing to propose: a pull request needs commits on <Ref name={head} /> that <Ref name={base} /> doesn't have.</p>}
+        {propose === "not-branches" && <p class="where-more">Pull requests are between branches: choose a branch on each side to propose one.</p>}
+        {propose === "no-access" && <p class="where-more">Opening a pull request takes write access to {name}.</p>}
+        {cmp.status !== "identical" && <dl class="sum">
+          <div><dt>Ahead</dt><dd class="num">{plural(cmp.aheadBy, "commit")}</dd></div>
+          <div><dt>Behind</dt><dd class="num">{plural(cmp.behindBy, "commit")}</dd></div>
+          <div><dt>Merge base</dt><dd class="ink-links">{cmp.mergeBase ? <Oid oid={cmp.mergeBase} href={commitPath(name, cmp.mergeBase)} /> : <span class="muted">none: no common history</span>}</dd></div>
+          <div><dt>Download {refName(head)}</dt><dd class="ink-links"><a href={archivePath(name, head, "tar.gz")}>tar.gz</a> <a href={archivePath(name, head, "zip")}>zip</a></dd></div>
+        </dl>}
+      </section>
+    )}
     {propose === "form" && (
       <section class="box propose" aria-labelledby="propose-h">
-        <div class="box-header"><h2 id="propose-h" class="box-title">Open a pull request</h2><span class="propose-what small muted"><Icon name="git-pull-request" /> <Ref name={base} /> ← <Ref name={head} />{counts && <> · {counts}</>}</span></div>
-        <form method="post" class="box-body stack" action={comparePath(name, base, head)}>
+        <div class="propose-head">
+          <h2 id="propose-h">Open a pull request</h2>
+          <p class="propose-what"><Icon name="git-pull-request" /><span>Merge <Ref name={head} /> into <Ref name={base} />{counts && <span class="muted"> · {counts}</span>}</span></p>
+        </div>
+        <form method="post" class="propose-body stack" action={comparePath(name, base, head)}>
           {refused && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
           <div class="field">
             <label for="pr-title">Title</label>
@@ -138,61 +161,85 @@ const picker = (id: string, label: string, value: string) => ({
             <textarea id="pr-body" name="body" rows="8" aria-describedby="pr-body-hint">{defaults.body}</textarea>
             <span class="hint" id="pr-body-hint">Markdown. Say what changes and why; mention someone with @name to ask for their view; "Fixes #12" closes that issue on merge.</span>
           </div>
-          <div class="btn-group propose-actions">
+          <div class="propose-actions">
             <input type="hidden" name="base" value={refName(base)} />
             <input type="hidden" name="head" value={refName(head)} />
-            <Button type="submit" variant="primary">Create pull request</Button>
-            <Button type="submit" name="draft" value="1">Create draft pull request</Button>
+            <Button type="submit" name="draft" value="1">Create draft</Button>
+            <Button type="submit" variant="primary" icon="git-pull-request">Create pull request</Button>
           </div>
         </form>
       </section>
     )}
     {refused && propose !== "form" && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
     {propose === "existing" && existing && (
-      <p class="propose-line panel panel-pad"><Icon name="git-pull-request" /><span class="grow"><a href={pullPath(name, existing.number)}>#{existing.number} {existing.title}</a> is already open for <Ref name={head} /></span><Button size="sm" href={pullPath(name, existing.number)}>View pull request</Button></p>
+      <section class="box open-already" aria-labelledby="open-h">
+        <span class="oa-ic" aria-hidden="true"><Icon name="git-pull-request" /></span>
+        <div class="oa-main">
+          <h2 id="open-h" class="oa-t">Already open for <Ref name={head} /></h2>
+          <p class="oa-what"><a href={pullPath(name, existing.number)}>{existing.title}</a> <span class="muted">#{existing.number}</span></p>
+        </div>
+        <Button size="sm" href={pullPath(name, existing.number)}>View pull request</Button>
+      </section>
     )}
-    {propose === "nothing" && <p class="propose-line muted"><span>Nothing to propose: a pull request needs commits on <Ref name={head} /> that <Ref name={base} /> doesn't have.</span></p>}
-    {propose === "not-branches" && <p class="propose-line muted">Pull requests are between branches: choose a branch on each side to propose one.</p>}
-    {propose === "no-access" && <p class="propose-line muted">Opening a pull request takes write access to {name}.</p>}
-    {cmp && (
-      <>
-        <section class="stack" aria-labelledby="sum-h">
-          <h2 id="sum-h" class="sr-only">Summary</h2>
-          <p><strong>{say}</strong></p>
-          <dl class="facts panel panel-pad">
-            <dt>Merge base</dt><dd>{cmp.mergeBase ? <Oid oid={cmp.mergeBase} href={commitPath(name, cmp.mergeBase)} /> : <span class="muted">none: no common history</span>}</dd>
-            <dt>Download</dt><dd class="row"><a href={archivePath(name, head, "tar.gz")}>{refName(head)}.tar.gz</a> <a href={archivePath(name, head, "zip")}>{refName(head)}.zip</a></dd>
-          </dl>
-        </section>
-        {proposes && (
-          <section class="stack" aria-labelledby="commits-h">
-            <h2 id="commits-h">Commits <span class="muted small">{cmp.totalCommits > cmp.commits.length ? `the first ${cmp.commits.length} of ${cmp.totalCommits}` : ""}</span></h2>
-            <CommitTable repo={name} commits={cmp.commits} caption={`Commits in ${refName(head)} not in ${refName(base)}, oldest first`} />
-          </section>
-        )}
-        {cmp.files && cmp.files.length > 0 && (
-          <section class="stack" aria-labelledby="files-h">
-            <h2 id="files-h">Changes <span class="muted small">from the merge base{cmp.filesTruncated ? `: the first ${cmp.files.length} of ${cmp.totalFiles} files` : ""}</span></h2>
-            <Diff files={cmp.files} />
-          </section>
-        )}
-      </>
+    {cmp && proposes && (
+      <section class="stack" aria-labelledby="commits-h">
+        <h2 id="commits-h" class="sec-h">Commits <span class="sec-n">{cmp.totalCommits > cmp.commits.length ? `the first ${cmp.commits.length} of ${cmp.totalCommits}` : cmp.totalCommits}</span></h2>
+        <CommitTable repo={name} commits={cmp.commits} caption={`Commits in ${refName(head)} not in ${refName(base)}, oldest first`} />
+      </section>
+    )}
+    {cmp?.files && cmp.files.length > 0 && (
+      <section class="stack" aria-labelledby="files-h">
+        <h2 id="files-h" class="sec-h">Changes <span class="sec-n">from the merge base{cmp.filesTruncated ? `: the first ${cmp.files.length} of ${cmp.totalFiles} files` : ""}</span></h2>
+        <Diff files={cmp.files} tree total={cmp.totalFiles ?? cmp.files.length} />
+      </section>
     )}
   </div>
 </Layout>
 <style>
-  .comparepick select { width: auto; min-width: 12rem; max-width: 100%; }
-  /* On a phone, Base and Compare stack, each label above a full-width select, so the two match. */
+  /* The pickers: one quiet row on the inset surface, read as "base ← compare". */
+  .pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); background: var(--bg-inset); border: 1px solid var(--border-muted); border-radius: var(--radius-card); }
+  .pick :global(.pick-icon) { color: var(--fg-muted); }
+  .pick :global(.pick-arrow) { color: var(--fg-subtle); }
+  .pick-one { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .pick-one label { font-size: var(--text-meta); color: var(--fg-muted); font-weight: var(--fw-normal); margin: 0; }
+  .pick select { width: auto; min-width: 11rem; max-width: 22rem; min-height: 28px; padding-block: 2px; font-size: var(--text-meta); background-color: var(--bg-canvas); }
   @media (max-width: 47.99rem) {
-    .comparepick { flex-direction: column; align-items: stretch; }
-    .comparepick > span { flex-direction: column; align-items: stretch; gap: var(--space-1); }
-    .comparepick select { width: 100%; min-width: 0; }
-    .comparepick > .btn { align-self: flex-start; }
+    .pick { flex-direction: column; align-items: stretch; padding: var(--space-3); }
+    .pick :global(.pick-icon), .pick :global(.pick-arrow) { display: none; }
+    .pick-one { flex-direction: column; align-items: stretch; gap: var(--space-1); }
+    .pick select { max-width: none; width: 100%; min-height: 36px; }
   }
-  .propose { box-shadow: var(--shadow-sm); }
-  .propose .field { max-width: 48rem; }
-  .propose-what { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; }
-  .propose-actions { flex-wrap: wrap; gap: var(--space-2); }
-  .propose-line { margin-bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
-  .propose-line .grow { flex: 1 1 16rem; }
+  /* Where they stand: one sentence that leads, then the facts in a row (as on a run's page). */
+  .where { padding: var(--space-4) var(--card-pad, var(--space-4)); display: flex; flex-direction: column; gap: var(--space-3); }
+  .where-say { display: flex; align-items: center; gap: var(--space-3); margin: 0; font-size: var(--text-md); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+  .where-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
+  .where-ahead .where-ic, .where-diverged .where-ic { background: var(--bg-accent-subtle); color: var(--fg-accent); }
+  .where-identical .where-ic { background: var(--bg-success-subtle); color: var(--fg-success); }
+  .where-more { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); padding-left: calc(2rem + var(--space-3)); }
+  .sum { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-7, 3rem); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  .sum > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .sum dt { font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .sum dd { margin: 0; display: flex; align-items: center; gap: var(--space-3); min-height: 24px; font-size: var(--text-sm); }
+  .sum .num { font-variant-numeric: tabular-nums; }
+  .ink-links :global(a) { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .ink-links :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
+  /* The proposal: a sheet whose head says what merges into what; the act at its foot, right. */
+  .propose { box-shadow: var(--shadow-card); overflow: clip; }
+  .propose-head { padding: var(--space-4) var(--card-pad, var(--space-4)) var(--space-3); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-1); }
+  .propose-head h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); }
+  .propose-what { margin: 0; display: flex; align-items: center; gap: var(--space-2); color: var(--fg-default); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .propose-what :global(svg) { color: var(--fg-success); flex: none; }
+  .propose-body { padding: var(--space-4) var(--card-pad, var(--space-4)); }
+  .propose .field { max-width: none; }
+  .propose-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--border-muted); }
+  /* Already open: the pull request this would be, said once, with the way to it. */
+  .open-already { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--card-pad, var(--space-4)); }
+  .oa-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-success-subtle); color: var(--fg-success); }
+  .oa-main { flex: 1 1 16rem; min-width: 0; }
+  .oa-t { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-normal); color: var(--fg-muted); }
+  .oa-what { margin: 0; font-size: var(--text-md); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+  .oa-what a { color: var(--fg-default); text-decoration: none; }
+  .oa-what a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .sec-h { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); }
+  .sec-n { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); margin-left: var(--space-2); }
 </style>

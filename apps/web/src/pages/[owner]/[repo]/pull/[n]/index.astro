@@ -90,10 +90,14 @@ type Item =
   | { k: "e"; at: number; e: (typeof events.items)[number] }
   | { k: "r"; at: number; r: PullReview }
   | { k: "t"; at: number; t: (typeof ts)[number] };
+const mergedAs = new Set(events.items.filter((e) => e.event === "merged" && e.commit_id).map((e) => e.commit_id!));
 const timeline: Item[] = [
   ...comments.items.map((c) => ({ k: "c" as const, at: ms(c.created_at), c })),
   // A merge is recorded as `merged` then `closed`; the merge alone tells it.
-  ...events.items.filter((e, i, all) => !["opened", "submitted", "created"].includes(e.event) && !(e.event === "closed" && all[i - 1]?.event === "merged")).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
+  // One merge is said once, by the Merged card that ends the timeline (who, into, as). The API sends
+  // it as GitHub does: merged, closed and referenced, all with the merge commit, in no promised
+  // order; none of them gets a row of its own.
+  ...events.items.filter((e) => !["opened", "submitted", "created"].includes(e.event) && !(pull.merged && (e.event === "merged" || ((e.event === "closed" || e.event === "referenced") && mergedAs.has(e.commit_id ?? ""))))).map((e) => ({ k: "e" as const, at: ms(e.created_at), e })),
   ...reviews.items.filter((r) => r.state !== "COMMENTED" || r.body || byReview.has(r.id)).map((r) => ({ k: "r" as const, at: ms(r.submitted_at), r })),
   ...loose.map((t) => ({ k: "t" as const, at: ms(t.root.created_at), t })),
 ].sort((a, b) => a.at - b.at);
@@ -131,17 +135,17 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
     <Sidebar place="top" repo={name} issue={pull} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} pull />
 
     <div class="cols">
-      <div class="stack-lg main-col">
+      <div class="stack-lg conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={pull.user} forWhom={owners.get(pull.user.login)} at={pull.created_at} verb="opened this" body={pull.body} reactions={issue.reactions} target={`issue:${pull.number}`} canReact={can.can_comment.ok} isAuthor />
-          <ol class="tl">
+          <ol class="conv-list">
             {timeline.map((it) =>
               it.k === "c" ? (
                 <li><Comment id={`issuecomment-${it.c.id}`} user={it.c.user} forWhom={owners.get(it.c.user.login)} at={it.c.created_at} body={it.c.body} reactions={it.c.reactions} target={`comment:${it.c.id}`} canReact={can.can_comment.ok} isAuthor={it.c.user.login === pull.user.login} /></li>
               ) : it.k === "r" ? (
                 <li>
-                  <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} empty="No summary." variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"}>
+                  <Comment id={`pullrequestreview-${it.r.id}`} user={it.r.user} forWhom={owners.get(it.r.user.login)} at={it.r.submitted_at} verb={`${verb(it.r)}${it.r.commit_id ? ` at ${short(it.r.commit_id)}` : ""}`} body={it.r.body} empty="" variant={it.r.state === "APPROVED" ? "success" : it.r.state === "CHANGES_REQUESTED" ? "danger" : "default"}>
                     {(byReview.get(it.r.id) ?? []).map((t) => <ReviewThread thread={t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} />)}
                   </Comment>
                 </li>
@@ -195,18 +199,18 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           {latest.size === 0 && requested.length === 0 && commenters.length === 0 ? <p class="muted small">No reviews yet</p> : (
             <ul class="side-list">
               {[...latest.values()].map((r) => (
-                <li class="reviewer"><Who name={r.user.login} kind={kindOf(r.user)} showKind />
+                <li class="side-pair"><Who name={r.user.login} kind={kindOf(r.user)} showKind />
                   {r.state === "APPROVED" ? (r.commit_id === head ? <StateLabel state="approved" size="sm" /> : <StateLabel state="pending" label="approved earlier head" size="sm" />) : <StateLabel state="rejected" label="changes requested" size="sm" />}
                 </li>
               ))}
-              {commenters.map((u) => <li class="reviewer"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel kind="review" state="commented" size="sm" /></li>)}
-              {requested.map((u) => <li class="reviewer"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
+              {commenters.map((u) => <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel kind="review" state="commented" size="sm" /></li>)}
+              {requested.map((u) => <li class="side-pair"><Who name={u.login} kind={kindOf(u)} showKind /><StateLabel state="pending" label="review requested" size="sm" /></li>)}
             </ul>
           )}
         </section>
         <section class="side-sec" aria-labelledby="side-people">
-          <h2 id="side-people" class="side-h">In this conversation <span class="side-n">{participants.length}</span></h2>
-          <ul class="people">
+          <h2 id="side-people" class="side-h">In this conversation <span class="count-quiet">{participants.length}</span></h2>
+          <ul class="people-list">
             {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "person"}{u.login === pull.user.login ? " · author" : ""}</span></li>)}
           </ul>
         </section>
@@ -215,27 +219,13 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   </div>
 </Layout>
 <style>
-  /* The conversation: one rail down the gutter, from the description to the last word, carrying
-     each author's mark and each event's icon. */
-  .conv { position: relative; display: flex; flex-direction: column; gap: var(--space-4); }
-  .main-col { position: relative; }
-  .main-col::before { content: ""; position: absolute; left: calc(1rem - 1px); top: var(--space-5); bottom: var(--space-6); width: 2px; background: var(--border-default); }
-  /* The rail ends at the merge station: what the viewer writes next isn't on it yet. */
-  .gutter-item:last-child { position: relative; }
-  .gutter-item:last-child::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--space-6)); bottom: 0; width: 2rem; background: var(--bg-page); }
-  .gutter-item > * { position: relative; }
-  .tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
-  @media (max-width: 47.99rem) { .main-col::before, .gutter-item:last-child::before { display: none; } }
-  .main-col { min-width: 0; }
-  /* The rest of the page keeps the conversation's gutter: the merge station's state on the rail,
-     the viewer's own mark beside what they are about to write. */
-  .gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-  .gutter-mark { padding-top: var(--space-3); }
+  /* The merge station sits in the conversation's gutter (styles/components/conversation.css): its
+     state on the rail, the panel beside it. */
   .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-sm); color: var(--fg-on-emphasis); background: var(--bg-neutral); }
   .station-icon.tone-success { background: var(--bg-success-emphasis); }
   .station-icon.tone-danger { background: var(--bg-danger-emphasis); }
   .station-icon.tone-done { background: var(--bg-done-emphasis); }
-  .station-icon.tone-attention { background: light-dark(#b0700f, #b07a24); }
+  .station-icon.tone-attention { background: var(--bg-attention-emphasis); }
   .station-card { border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
   .station-card :global(> *) { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
   .station-card :global(> * + *) { border-top: 1px solid var(--border-muted); }
@@ -244,19 +234,12 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .station-card:has(:global(.mb-ok)) { --station-tone: var(--fg-success); }
   .station-card:has(:global(.mb-bad)), .station-card:has(:global(.merge-box.closed)) { --station-tone: var(--fg-danger); }
   .station-card:has(:global(.merge-box.merged)) { --station-tone: var(--fg-done); }
-  .station-act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--card-pad); background: var(--bg-subtle); }
-  .act-text { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
   /* Checks inside the station read as more of its requirements: an icon and a word, no pills. */
   .station-card :global(.checks .state-sm) { background: none; border: 0; padding: 0; min-height: 0; font-size: var(--text-meta); }
   .station-card :global(.checks-roll .state-sm) { display: none; }
   @media (max-width: 47.99rem) {
-    .gutter-item { grid-template-columns: minmax(0, 1fr); }
-    .gutter-item > .gutter-mark, .gutter-item > .station-icon { display: none; }
+    .gutter-item > .station-icon { display: none; }
   }
-  .side-sec { padding: var(--space-4) var(--card-pad); border-bottom: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
-  .side-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0; }
-  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
-  .side-n { font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); }
   .ds-row { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .ds-add { color: var(--fg-success); }
   .ds-del { color: var(--fg-danger); }
@@ -266,13 +249,6 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .ds-b.ds-del { background: var(--bg-danger-emphasis); }
   .ds-meta { font-size: var(--text-meta); color: var(--fg-muted); }
   .ds-meta a { color: inherit; }
-  .people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
-  .people li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-  .people-kind { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; flex-shrink: 0; }
-  .people-who { display: flex; flex-direction: column; gap: 0; min-width: 0; }
-  .people-for { font-size: var(--text-meta); color: var(--fg-muted); padding-left: calc(24px + var(--space-2)); line-height: 1.3; }
   .sessions li { display: flex; flex-direction: column; gap: 2px; }
   .session-by { font-size: var(--text-meta); color: var(--fg-subtle); padding-left: calc(16px + var(--space-1)); }
-  .reviewer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1); align-items: center; }
-  .side-sec p { margin: 0; }
 </style>

@@ -1,0 +1,16 @@
+/* ---- Disc sizes and tones. The shape is components.css's .disc (1.75rem, a 14px icon; --tone is
+   the ink, --tint the fill). lg is a row's lead: 2rem with a 16px icon. Tones are the tokens'
+   roles. */
+.disc.lg {
+  width: 2rem;
+  height: 2rem;
+}
+.disc.lg .octicon {
+  width: 16px;
+  height: 16px;
+}
+.disc.tone-success { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
+.disc.tone-danger { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
+.disc.tone-attention { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); }
+.disc.tone-done { --tone: var(--fg-done); --tint: var(--bg-done-subtle); }
+.disc.tone-accent { --tone: var(--fg-accent); --tint: var(--bg-accent-subtle); }

@@ -49,7 +49,7 @@ const note = flash(Astro.url);
           <dt>Login</dt><dd class="mono">{login}</dd>
           {!FEATURES.profileWrite && <><dt>Name</dt><dd>{name ?? <span class="muted">not set</span>}</dd></>}
           <dt>Kind</dt><dd><Label>{kind}</Label></dd>
-          {owner && <><dt>Owned by</dt><dd><a href={orgPath(owner)}>{owner}</a></dd></>}
+          {owner && <><dt>Works with</dt><dd><a href={orgPath(owner)}>{owner}</a></dd></>}
           {since && <><dt>Since</dt><dd><Time at={since} format="long" /></dd></>}
         </dl>
       </div>
