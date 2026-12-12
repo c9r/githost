@@ -1,6 +1,7 @@
 // can(): MODEL.md §2, pure. Every inheritance source, agent limits, tokens and protection.
 import { describe, expect, it } from "vitest";
 import { association, can, type ProtectionSummary, type RepoPolicy, roleOf, type Subject } from "../src/auth/can";
+import { type Action, ACTIONS } from "../src/auth/actions";
 
 const user = (login: string, extra: Partial<Subject> = {}): Subject => ({
   id: 1, login, type: "User", siteAdmin: false, owner: null, orgs: {}, token: null, ...extra,
@@ -75,12 +76,30 @@ describe("can", () => {
     const rita = bot("rita", "acme");
     expect(can(rita, scoped, "contents:read")).toEqual({ ok: true, role: "read" });
     expect(can(rita, scoped, "issues:write").ok).toBe(true); // readers open issues
-    expect(can(rita, scoped, "contents:write")).toMatchObject({ ok: false, status: 403, reason: "forbidden: read-only access" });
+    expect(can(rita, scoped, "contents:write")).toMatchObject({ ok: false, status: 403, reason: "pushing to this repository needs the write role (you have read)", hint: "open a review or ask an admin for write access", readOnly: true });
     expect(can(rita, scoped, "issues:triage")).toMatchObject({ ok: false, status: 403 });
     const m = orgRepo({ collaborators: { mia: { role: "maintain", refs: null } } });
     expect(can(user("mia"), m, "settings:write").ok).toBe(true);
     expect(can(user("mia"), m, "members:admin")).toMatchObject({ ok: false, status: 403 });
     expect(can(user("mia"), m, "hooks:admin").ok).toBe(false);
+  });
+  it("says in plain words what was tried and the role it needs, never an action's internal name", () => {
+    const w = orgRepo({ collaborators: { wes: { role: "write", refs: null } } });
+    // gh repo edit --default-branch as a writer (PATCH /repos/:o/:r: members:admin).
+    const d = can(user("wes"), w, "members:admin");
+    expect(d).toEqual({ ok: false, status: 403, reason: "administering this repository (its settings, access or deletion) needs the admin role (you have write)" });
+    expect(can(user("wes"), w, "settings:write")).toMatchObject({ reason: "changing this repository's settings or branch protection needs the maintain role (you have write)" });
+    // Every row has a phrase, and no refusal for a missing role names an action.
+    for (const [action, rule] of Object.entries(ACTIONS)) {
+      expect(rule.does.length, action).toBeGreaterThan(0);
+      for (const role of ["read", "triage", "write", "maintain"] as const) {
+        const r = can(user("pat"), orgRepo({ collaborators: { pat: { role, refs: null } } }), action as Action);
+        if (!r.ok && r.status === 403) {
+          expect(r.reason, `${action} as ${role}`).toBe(`${rule.does} needs the ${rule.min} role (you have ${role})`);
+          expect(r.reason).not.toMatch(/[a-z]+:[a-z]+/);
+        }
+      }
+    }
   });
   it("limits agents to their ref patterns; refs/for is open to writers, refs/reviews to nobody", () => {
     expect(can(alice, scoped, "contents:write").ok).toBe(true); // coarse
