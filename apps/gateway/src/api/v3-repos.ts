@@ -138,12 +138,13 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
  * `permissions`, `role_name`, a Bot's `agent_owner`, and ours: `sources` (where the role comes
  * from: owner, org, team, direct, admin) and `ref_patterns` (a direct grant's).
  * - `direct` (the settings page's): the Repo DO's grants, exactly as they stand, ≤ 500; role_name is the grant's.
- * - `all` (the default): everyone who holds a role, from every source; role_name is the highest.
+ * - `all` (the default): everyone who holds a role, from every source (site administrators aren't
+ *   listed for their instance-wide reach); role_name is the highest.
  *   Direct grants from the Repo DO, the rest from the repository's tenant, which has a change
  *   seconds after it's made.
  * - `outside`: direct grants to people who aren't members of the owning org, from the tenant.
- * Anyone who reads the repository may list them (GitHub asks for push: who works here, and for
- * whom, is part of the record). Pages follow `after` (the last login) in the Link's next; `page`
+ Signed-in readers may list them (GitHub asks for push: who works here, and for whom, is part of
+ * the record), trimmed to direct grants unless they're the org's members or writers (below). Pages follow `after` (the last login) in the Link's next; `page`
  * alone reaches the first 400. Fixed calls: authorize, the Repo DO and the tenant in parallel (a
  * Bot owner's tenant needs the directory first), and the directory for the page's accounts.
  */
@@ -152,7 +153,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   const aff = raw === "all" || raw === "direct" || raw === "outside" ? raw : ghFail(422, "affiliation must be outside, direct or all");
   // Org membership is the org's to show (GET /orgs/:org/members): who holds a role through the org
   // or a team is listed to the org's members, the repository's writers and site administrators;
-  // anyone else who reads it sees direct grants, owners and site administrators. No extra call: the
+  // anyone else who reads it sees direct grants and owners. No extra call: the
   // caller's standing came with authorize().
   if (c.subject.type === "Anonymous") ghFail(401, "Requires authentication");
   const pol = c.policy!;
@@ -170,8 +171,8 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   const [info, got] = await Promise.all([
     aff === "outside" ? null : c.repo.accessInfo(),
     // Trimmed, only direct grants show (the owner is an org, never listed): the Repo DO has them all,
-    // so pages are full and there's one call fewer. The built-in org's site administrators are the tenant's.
-    aff === "direct" || (trimmed && c.full!.owner.toLowerCase() !== ACCEPTANCE_ORG) ? null : tenant().then((t) => (t ? tenantStub(c.env, t).people(pol.id, aff === "all" ? "others" : "outside", after, n) : null)),
+    // so pages are full and there's one call fewer.
+    aff === "direct" || trimmed ? null : tenant().then((t) => (t ? tenantStub(c.env, t).people(pol.id, aff === "all" ? "others" : "outside", after, n) : null)),
   ]);
   const merged = new Map<string, { role: Role; sources: PeopleSource[]; refs: string[] | null }>();
   for (const x of got?.rows ?? []) merged.set(x.login, { role: x.role, sources: x.sources, refs: x.refs });
@@ -189,7 +190,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   }
   if (trimmed)
     for (const [l, x] of merged) {
-      const seen = x.sources.filter((src) => src.kind === "direct" || src.kind === "owner" || src.kind === "admin");
+      const seen = x.sources.filter((src) => src.kind === "direct" || src.kind === "owner");
       if (!seen.length) merged.delete(l);
       // The role these sources give (they're highest first), so a hidden team's grant doesn't show through.
       else Object.assign(x, { sources: seen, role: seen[0].role_name });
