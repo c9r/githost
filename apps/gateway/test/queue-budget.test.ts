@@ -20,7 +20,7 @@ import type { Delivery } from "../src/events/inbox";
 /** Each consumer's ceiling, and why it can't grow. */
 const CEILINGS: Record<string, { max: number; why: string }> = {
   [Q.events]: { max: ROUTES.length, why: "one sendBatch per downstream queue" },
-  [Q.index]: { max: 10, why: "8 truncated payloads fetched back + 1 Index ingest + 1 Registry grants" },
+  [Q.index]: { max: 13, why: "4 truncated payloads fetched back + 1 directory query (tenants not carried) + 1 Index ingest + 6 Tenant ingests (the rest retried) + 1 Registry grants" },
   [Q.notify]: { max: 6, why: "1 Index readersOf + ⌈10 events × 50 recipients / 100⌉ sendBatches" },
   [Q.notifyDeliver]: { max: 10, why: "1 Inbox call each, 10 per invocation" },
   [Q.hooks]: { max: 6, why: "1 Repo DO hookTargets per repository, 5 events per invocation + 1 sendBatch" },
@@ -74,11 +74,13 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     hold(Q.events, await count(Q.events, Array.from({ length: N }, (_, i) => ev(i))));
   });
 
-  it("index: 100 events, many truncated, the rest granting collaborators", async () => {
+  it("index: 100 events in 100 tenants, many truncated, some without a tenant, the rest granting collaborators", async () => {
     const bodies = Array.from({ length: N }, (_, i) =>
       i < 20
         ? ev(i, { type: "issues", action: "opened", payload: { truncated: true } })
-        : ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [{ login: `qa-c${i}`, role: "write", refs: null }] } }),
+        : i < 40
+          ? ev(i, { seq: 1, type: "repository", action: "created", payload: { collaborators: [] } })
+          : ev(i, { seq: 1, type: "repository", action: "created", repo: { id: 900_000 + i, full_name: `qa-org/r${i}`, visibility: "public", tenant: 700_000 + i }, payload: { collaborators: [{ login: `qa-c${i}`, role: "write", refs: null }] } }),
     );
     hold(Q.index, await count(Q.index, bodies));
   });
