@@ -8,7 +8,7 @@ import type { Authenticated } from "../auth/authorize";
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import { invalid, intParam, links } from "./api";
-import { user } from "../issues/http";
+import { authorUser, user } from "../issues/http";
 import type { EngineCommit, Search as MetaSearch } from "./meta";
 import { searchRepos } from "./repos";
 import { COMMIT_FIELDS, ISSUE_FIELDS, type MetaQuery, parseMeta, REPO_FIELDS } from "./metaquery";
@@ -258,7 +258,7 @@ function issueItem(origin: string, x: IssueRow & { repo: string }, repository: R
     id: x.number,
     number: x.number,
     title: x.title,
-    user: user(ctx, x.author, null),
+    user: authorUser(ctx, x.author, x.author_kind, { id: x.author_id, owner: x.author_owner }),
     labels: x.labels.map((l) => ({ name: l.name, color: l.color, url: `${api}/labels/${encodeURIComponent(l.name)}`, default: false })),
     state: x.state,
     state_reason: x.state_reason,
