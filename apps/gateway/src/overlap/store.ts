@@ -340,33 +340,47 @@ function announce(sql: SqlStorage, emit: Emit, repo: string, ref: string, p: Pus
     );
     const pr = prOf(sql, ref);
     const otherPr = prOf(sql, other);
-    // Agents only: people see it in the feed and on the pull request page (githost-product).
-    const agents = [...new Set(shared.filter((s) => s.agent_kind === "agent").map((s) => s.agent))].slice(0, 10);
+    const first = shared[0];
+    const lead = `${first.path}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}`;
+    const body = { paths: shared.slice(0, EVENT_PATHS).map((s) => s.path), paths_total: shared.length };
+    const pusher = { agent: p.name, agent_kind: p.kind, author: p.owner ?? p.name };
+    // One event (one fact, one feed row), told to each side in its own words and thread (its own
+    // ref's overlaps): the pusher about the other branch, the other branch's agents about the push.
+    // Agents only: people see it in the feed and on the pull request page.
+    const mine = { type: "Commit" as const, title: `${lead} also changed by ${whoOf(first)} on ${whereOf(other, otherPr)}`, url: overlapsUrl(repo, ref) };
+    const theirs = { type: "Commit" as const, title: `${lead} also changed by ${whoOf(pusher)} on ${whereOf(ref, pr)}`, url: overlapsUrl(repo, other) };
+    const agents = [...new Set(shared.filter((s) => s.agent_kind === "agent" && s.agent !== p.name).map((s) => s.agent))].slice(0, 10);
     const participants = [
       ...(p.kind === "agent" ? [{ login: p.name, reason: "subscribed" as const, self: true }] : []),
-      ...agents.filter((x) => x !== p.name).map((login) => ({ login, reason: "subscribed" as const })),
+      ...agents.map((login) => ({ login, reason: "subscribed" as const, subject: theirs })),
     ];
-    const first = shared[0];
-    const title = `${first.path}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}: also changed on ${first.agent}'s ${otherPr && pullOfRef(other) ? `pull request #${otherPr}` : branchName(other)}`;
     emit(
       p,
       "collab.overlap",
       {
         ref,
         other_ref: other,
-        paths: shared.slice(0, EVENT_PATHS).map((s) => s.path),
-        paths_total: shared.length,
+        ...body,
         pr,
         other_pr: otherPr,
         other: { agent: first.agent, agent_kind: first.agent_kind, author: first.author },
-        ...(participants.length
-          ? { notify: { subject: { type: "Commit", title, url: `/api/v3/repos/${repo}/overlaps?ref=${encodeURIComponent(ref)}` }, participants } }
-          : {}),
+        ...(participants.length ? { notify: { subject: mine, participants } } : {}),
       },
       now,
     );
   }
 }
+
+/** A ref as a person types it: a branch's name, else the whole ref (refs/pull/<n>/head). */
+export const shortRef = (ref: string) => (ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref);
+/** A query value with its slashes kept: ?ref=agents/intern-bot/tiles. */
+const q = (v: string) => encodeURIComponent(v).replace(/%2F/g, "/");
+/** The API's overlaps for a ref (a notification's subject): the agents' way in. */
+const overlapsUrl = (repo: string, ref: string) => `/api/v3/repos/${repo}/overlaps?ref=${q(shortRef(ref))}`;
+/** "builder-7 for ines", or a person's (or an ownerless agent's) bare name. */
+const whoOf = (h: { agent: string; agent_kind: string; author: string | null }) => (h.agent_kind === "agent" && h.author && h.author !== h.agent ? `${h.agent} for ${h.author}` : h.agent);
+/** "fix/diacritics (pull request #11)", "pull request #12", or a branch alone. */
+const whereOf = (ref: string, pr: number | null) => (pullOfRef(ref) !== null ? `pull request #${pullOfRef(ref)}` : `${branchName(ref)}${pr ? ` (pull request #${pr})` : ""}`);
 
 type WatchRow = { id: number; ref: string; before: string; oid: string; paths: string; actor: string; after: string; page: number; at: number };
 
@@ -430,27 +444,29 @@ export function ago(at: number, now: number): string {
   return `${d} day${d === 1 ? "" : "s"} ago`;
 }
 
-/** Where a ref's work is, in words: "builder-7's fix/diacritics (for alice; pull request #11, pushed 2 h ago)". */
-export function workOf(h: Pick<Hit, "ref" | "agent" | "agent_kind" | "author" | "pr" | "last_push_at">, now: number): string {
+/** One overlap in a `remote:` line's words: "src/geocode.ts is also changed by builder-7 for ines on fix/diacritics, pushed just now". */
+export function workOf(h: Pick<Hit, "path" | "ref" | "agent" | "agent_kind" | "author" | "last_push_at">, now: number): string {
   const n = pullOfRef(h.ref);
-  const where = n !== null ? `pull request #${n}` : branchName(h.ref);
-  const notes = [
-    ...(h.agent_kind === "agent" && h.author && h.author !== h.agent ? [`for ${h.author}`] : []),
-  ].join("");
-  const tail = [...(n === null && h.pr ? [`pull request #${h.pr}`] : []), `pushed ${ago(h.last_push_at, now)}`].join(", ");
-  return `${h.agent}'s ${where} (${notes ? `${notes}; ` : ""}${tail})`;
+  return `${h.path} is also changed by ${whoOf(h)} on ${n !== null ? `pull request #${n}` : branchName(h.ref)}, pushed ${ago(h.last_push_at, now)}`;
 }
 
 /**
- * The `remote:` lines for one pushed ref: up to REMOTE_LINES overlaps, then a line with the rest
- * and the link (GET …/overlaps?ref=). Informational: never "conflict".
+ * The `remote:` lines for one pushed ref: up to REMOTE_LINES overlaps, newest other push first,
+ * then a line with the rest and a link a person can open from the terminal: the newest other
+ * work's pull request (its files), else that branch compared with the default branch (`base`).
+ * `site` is the repository's page (https://host/owner/repo). Informational: never "conflict".
  */
-export function remoteLines(o: PushOverlap, link: string, now: number): string[] {
-  const lines = o.shown.map((h) => `${h.path} is also changed on ${workOf(h, now)}`);
+export function remoteLines(o: PushOverlap, site: string, base: string | null, now: number): string[] {
+  const lines = o.shown.map((h) => workOf(h, now));
   const files = o.files - new Set(o.shown.map((h) => h.path)).size;
-  const refs = o.refs;
-  const others = `${refs} other ${refs === 1 ? "branch" : "branches"}`;
-  lines.push(files > 0 ? `…and ${files} more ${files === 1 ? "file" : "files"} with ${others}: ${link}` : `Overlaps of ${branchName(o.ref)} with ${others}: ${link}`);
+  const top = o.shown[0];
+  const pr = top ? (pullOfRef(top.ref) ?? top.pr) : null;
+  const branch = top ? branchName(top.ref) : "";
+  const [what, url] = pr
+    ? [`pull request #${pr}`, `${site}/pull/${pr}/files`]
+    : [base ? `${branch} compared with ${base}` : branch, `${site}/compare?${base ? `base=${q(base)}&` : ""}head=${q(branch)}`];
+  const more = files > 0 ? `…and ${files} more ${files === 1 ? "file" : "files"}. ` : "";
+  lines.push(o.refs > 1 ? `${more}${o.refs} other branches change them; the newest is ${what}: ${url}` : `${more}See ${what}: ${url}`);
   return lines;
 }
 

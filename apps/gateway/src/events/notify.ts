@@ -131,7 +131,7 @@ export async function notifyConsumer(batch: MessageBatch<QueueBody | InvolveMess
     // Notifications: people first, with their own reasons; then each mentioned team's members who aren't yet.
     if ("notify" in ev && ev.notify) {
       for (const p of ev.notify.participants)
-        if (!isTeam(p) && !(p.login === ev.actor.login && !p.self) && ok.has(p.login)) add(p.login, { reason: p.reason });
+        if (!isTeam(p) && !(p.login === ev.actor.login && !p.self) && ok.has(p.login)) add(p.login, { reason: p.reason, ...(p.subject ? { subject: p.subject } : {}) });
       for (const p of ev.notify.participants)
         if (isTeam(p)) for (const login of teamsOf[repo]?.[p.login.toLowerCase()] ?? []) if (login !== ev.actor.login.toLowerCase()) add(login, { reason: "team_mention" });
     }
