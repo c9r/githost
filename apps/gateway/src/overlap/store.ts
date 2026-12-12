@@ -225,6 +225,49 @@ export function watchMerge(sql: SqlStorage, p: Pusher, n: number, ref: string, b
     );
 }
 
+/**
+ * Pull request `n`'s paths as its code owners pass measured them, merge-base(base, head)..head
+ * (pulls/consumer.ts; ≤ REF_PATHS, path order): they replace its head ref's rows, so a branch is
+ * measured against the base its pull request states, not the default branch. Rows kept keep
+ * their pusher; new ones take an existing row's, else the author's. ≤ 4 statements, each bounded
+ * by REF_PATHS rows.
+ */
+export function measure(sql: SqlStorage, n: number, paths: readonly string[], now: number): void {
+  const r = sql
+    .exec<{ head_ref: string | null; head_repo: string | null; author: string; author_kind: string }>("SELECT head_ref, head_repo, author, author_kind FROM reviews WHERE id = ?", n)
+    .toArray()[0];
+  if (!r) return;
+  const own = r.head_ref && !r.head_repo ? r.head_ref : `refs/pull/${n}/head`;
+  const list = JSON.stringify(paths.slice(0, REF_PATHS));
+  const like = sql
+    .exec<{ agent: string; agent_kind: string; author: string; last_push_at: number }>("SELECT agent, agent_kind, author, last_push_at FROM branch_paths WHERE ref = ? LIMIT 1", own)
+    .toArray()[0] ?? { agent: r.author, agent_kind: r.author_kind, author: r.author, last_push_at: now };
+  sql.exec("DELETE FROM branch_paths WHERE ref = ? AND path NOT IN (SELECT value FROM json_each(?))", own, list);
+  sql.exec(
+    `INSERT INTO branch_paths (ref, path, author, agent, agent_kind, pr, last_push_at)
+     SELECT ?, value, ?, ?, ?, ?, ? FROM json_each(?) WHERE value NOT IN (SELECT path FROM branch_paths WHERE ref = ?)`,
+    own,
+    like.author,
+    like.agent,
+    like.agent_kind,
+    pullOfRef(own),
+    like.last_push_at,
+    list,
+    own,
+  );
+}
+
+/**
+ * The head `ref`'s open pull request was measured against its base at (measure, above), or null.
+ * A push folded after that pass, for the same commit, adds nothing the pass left out (its paths
+ * may be measured against the default branch). One or two indexed reads.
+ */
+function measuredAt(sql: SqlStorage, ref: string): string | null {
+  const n = prOf(sql, ref);
+  if (n === null) return null;
+  return sql.exec<{ m: string | null }>("SELECT json_extract(checked, '$.measured') AS m FROM reviews WHERE id = ?", n).toArray()[0]?.m ?? null;
+}
+
 /** Pull request `n` was merged or closed: its own rows, and its branch's (a branch in this repository). */
 export function forgetPull(sql: SqlStorage, n: number): void {
   forgetRef(sql, `refs/pull/${n}/head`);
@@ -290,7 +333,7 @@ export function step(sql: SqlStorage, emit: Emit, repo: string, now: number): nu
   for (const row of rows) {
     sql.exec("DELETE FROM branch_paths_pending WHERE seq = ?", row.seq);
     const p = JSON.parse(row.actor) as Pusher;
-    const paths = row.paths ? (JSON.parse(row.paths) as string[]) : null;
+    let paths = row.paths ? (JSON.parse(row.paths) as string[]) : null;
     if (row.default_branch) {
       const watched = (paths ?? []).filter((x) => (WATCHED as readonly string[]).includes(x));
       if (watched.length)
@@ -298,6 +341,16 @@ export function step(sql: SqlStorage, emit: Emit, repo: string, now: number): nu
       continue;
     }
     if (!live(sql, row.ref)) continue;
+    if (paths?.length && measuredAt(sql, row.ref) === row.oid) {
+      // Its pull request's pass already measured this commit against its base: keep to those paths.
+      const kept = new Set(
+        sql
+          .exec<{ path: string }>("SELECT path FROM branch_paths WHERE ref = ? AND path IN (SELECT value FROM json_each(?))", row.ref, JSON.stringify(paths))
+          .toArray()
+          .map((x) => x.path),
+      );
+      paths = paths.filter((x) => kept.has(x));
+    }
     fold(sql, row.ref, p, paths, JSON.parse(row.reverted) as string[], row.at);
     if (paths?.length) announce(sql, emit, repo, row.ref, p, paths, now);
   }
