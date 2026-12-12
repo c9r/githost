@@ -175,7 +175,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
     if (path.startsWith("/internal/") && !env.ENGINE) return internal(req, env, url);
     // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
-    if (isSignInFlow(req.method, path)) return signInFlow(req, env, url);
+    if (isSignInFlow(req.method, path, url.searchParams)) return signInFlow(req, env, url);
     const m = GIT_PATH.exec(path);
     const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
     if (m && repo) return git(req, env, url, repo, m[3]);

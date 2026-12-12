@@ -3,6 +3,13 @@ import { type Env, timingSafeEqual } from "../env";
 import { isJobToken } from "./jobtoken";
 
 export const SESSION_COOKIE = "githost_session";
+/**
+ * Over https the session cookie is `__Host-githost_session`: the prefix makes browsers insist on
+ * Secure, Path=/ and no Domain, so no other host (a sibling subdomain included) can set or shadow
+ * it. Plain http (local development) can't carry the prefix and keeps the plain name. Both are read.
+ */
+export const HOST_SESSION_COOKIE = "__Host-githost_session";
+export const sessionCookieName = (https: boolean) => (https ? HOST_SESSION_COOKIE : SESSION_COOKIE);
 
 export type Credential =
   /** `$ACCEPTANCE_TOKEN`: the built-in site admin. */
@@ -52,6 +59,6 @@ export function credential(req: Request, env: Env): Credential | null | "invalid
     return { kind: "basic", login: d.slice(0, i), token: password };
   }
   if (h) return "invalid";
-  const c = cookie(req, SESSION_COOKIE);
+  const c = cookie(req, HOST_SESSION_COOKIE) ?? cookie(req, SESSION_COOKIE);
   return c ? { kind: "cookie", token: c } : null;
 }

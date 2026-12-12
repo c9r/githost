@@ -186,6 +186,21 @@ try {
     expect(r.status === 303 && loc(r) === "/signin/claim?error=code", `${r.status} ${loc(r)}`);
   });
 
+  await check("claim link: the code moves into an HttpOnly cookie, out of the URL, and no page sends a Referer", async () => {
+    const jar = new Jar();
+    const r = await req("GET", `/signin/claim?code=${CLAIM}`, { jar });
+    expect(r.status === 303 && loc(r) === "/signin/claim", `${r.status} ${loc(r)}`);
+    expect(r.headers.get("referrer-policy") === "no-referrer", `link referrer-policy: ${r.headers.get("referrer-policy")}`);
+    const set = r.headers.getSetCookie().find((c) => c.startsWith("githost_claim="));
+    expect(set && /HttpOnly/i.test(set) && /Max-Age=\d+/.test(set), `claim cookie: ${set}`);
+    const page = await req("GET", "/signin/claim", { jar });
+    expect(page.headers.get("referrer-policy") === "no-referrer", `page referrer-policy: ${page.headers.get("referrer-policy")}`);
+    expect(!(await page.text()).includes(CLAIM), "the page has the code in it");
+    // The start takes the code from the cookie (the page's form doesn't carry it).
+    const s = await req("POST", "/signin/oidc", { jar, form: { intent: "claim" } });
+    expect(s.status === 303 && !loc(s).startsWith("/signin/claim"), `start from the cookie: ${s.status} ${loc(s)}`);
+  });
+
   if (process.env.PROGRAM_BROWSER) await browserFlows();
   else {
     console.log("SKIP real-browser flows: $PROGRAM_BROWSER is not set; claiming over HTTP instead");
@@ -384,6 +399,14 @@ try {
     const f = await signIn("google", "mallory");
     refused(f.to, "email_unverified", "google");
     await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
+  });
+
+  await check("the session cookie is read under its https name too (__Host-githost_session)", async () => {
+    const f = await signIn("github", "bob");
+    const v = f.jar.m.get("githost_session");
+    expect(v, "no session cookie");
+    const res = await fetch(`${BASE}/api/me`, { headers: { cookie: `__Host-githost_session=${v}` } });
+    expect(res.status === 200, `__Host- session: ${res.status}`);
   });
 
   await check("agents keep their tokens: git-style Basic and Bearer", async () => {

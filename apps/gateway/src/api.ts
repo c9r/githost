@@ -15,7 +15,7 @@ import type { Kind, Principal } from "./registry";
 import type { EventQuery, Reader } from "./events/index-do";
 import { type Action, isRole, type Role, ROLES } from "./auth/actions";
 import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole, readerOf } from "./auth/authorize";
-import { SESSION_COOKIE } from "./auth/credentials";
+import { HOST_SESSION_COOKIE, SESSION_COOKIE, sessionCookieName } from "./auth/credentials";
 import { signInInfo, signInRoutes } from "./signin/api";
 import type { AccountInfo } from "./accounts/account";
 import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
@@ -619,14 +619,16 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         status: 201,
         headers: {
           "content-type": "application/json",
-          "set-cookie": `${SESSION_COOKIE}=${out!.session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}${secure}`,
+          "set-cookie": `${sessionCookieName(!!secure)}=${out!.session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}${secure}`,
         },
       });
     }
     if (m === "DELETE") {
       const a = await authenticate(env, req);
       if (a.session && a.account) await accountStub(env, a.account.login).endSession(await sha256Hex(a.session));
-      return new Response(null, { status: 204, headers: { "set-cookie": `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` } });
+      const h = new Headers({ "set-cookie": `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` });
+      if (url.protocol === "https:") h.append("set-cookie", `${HOST_SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure`);
+      return new Response(null, { status: 204, headers: h });
     }
   }
 
