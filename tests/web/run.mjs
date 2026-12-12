@@ -250,7 +250,7 @@ try {
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
     ["/agents", ["builder", "critic"]],
-    ["/agents/builder", [" opened</span>"]],
+    ["/agents/builder", ['opened <a class="fe-title"']],
     ["/activity", ["builder"]],
     ["/acceptance/atlas", ["main", "builder", "README.md", 'id="user-content-atlas"', "CSV toolkit", "Recent activity", "Switch branches or tags", "data-bpick", "id=\"clone-url\"", "Download this tree", "class=\"repo-owner\" href=\"/acceptance\">acceptance<"]],
     ["/acceptance", ["Repositories", "href=\"/acceptance/atlas\""]],
@@ -261,7 +261,7 @@ try {
     ["/acceptance/atlas/settings/access", ["builder", "critic"]],
     ["/acceptance/atlas/settings/branches", ["Branch protection", "refs/heads/main"]],
     ["/agents/builder?tab=repositories", ["atlas"]],
-    ["/agents/builder?tab=activity", ["opened", ">pull request #"]],
+    ["/agents/builder?tab=activity", ['opened <a class="fe-title"']],
     ["/-/ui", ["Component library", "Yes, revoke access", "migration-planner-for-legacy-billing-v2", "agents/…/billing-regions", "not planned", "changes requested", "kind=\"issue\"", "class=\"markdown", "footnote-definition", "id=\"ui-clone\"", "id=\"ui-diff0\""]],
     ["/acceptance/atlas/commits", ["Initial commit", "Builder Bot"]],
     [`/acceptance/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
@@ -515,22 +515,27 @@ try {
       if ((await api("GET", "/api/v3/search/index/critic/atlas-fork")).indexed) break;
       expect(Date.now() - t < 60_000, "critic/atlas-fork never indexed");
     }
-    const both = "/search?q=toolkit+repo%3Aatlas+repo%3Acritic%2Fatlas-fork&type=code";
-    const forks = "/search?q=toolkit+repo%3Aatlas+repo%3Acritic%2Fatlas-fork+fork%3Aonly&type=code";
-    const unscoped = "/search?q=toolkit&type=code";
-    for (const path of ["/search", both, forks, unscoped, "/search?q=%2F%5B%2F+repo%3Aatlas&type=code"]) {
+    // Code is searched on a repository's page (repo: implied); the query may name more repositories.
+    const one = "/acceptance/atlas/search?q=toolkit&type=code";
+    const both = "/acceptance/atlas/search?q=toolkit+repo%3Acritic%2Fatlas-fork&type=code";
+    const forks = "/acceptance/atlas/search?q=toolkit+repo%3Acritic%2Fatlas-fork+fork%3Aonly&type=code";
+    const moved = "/search?q=toolkit&type=code";
+    for (const path of ["/search", one, both, forks, moved, "/acceptance/atlas/search?q=%2F%5B%2F&type=code"]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes("Search"), `${path}: heading`);
-      if (path === both) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      if (path === one) expect(/<mark[^>]*>toolkit<\/mark>/i.test(r.html) && r.html.includes('aria-label="Matches in README.md"'), `${path}: README.md with highlight, labelled by its path`);
       if (path === both) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labelled by repository`);
       if (path === forks) expect(!r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: only the fork`);
-      if (path === unscoped) expect(/<p class="scope-hint[^"]*"[^>]*>[^<]*repo:owner\/name/.test(r.html) && !r.html.includes("t search that."), `${path}: the scope hint as plain text`);
+      if (path === moved) expect(r.html.includes("searched per repository") && r.html.includes('/search?q=toolkit&amp;type=code"'), `${path}: code is per repository, with links to repositories' search`);
       // The regex parser's message keeps its lines, so its caret points at the query.
       if (path.includes("%5B")) expect(/<pre class="query-error[^>]*>[^<]*\n[^<]*\^/.test(r.html), `${path}: query error in a <pre>`);
       const v = await audit(path, r.html);
       expect(v.length === 0, v.join("\n    "));
     }
+    // The header's scope chip posts repo= to /search: straight to that repository's search.
+    const chip = await b.get("/search?repo=acceptance%2Fatlas&q=toolkit");
+    expect(chip.status === 303 && chip.location === "/acceptance/atlas/search?q=toolkit", `scope chip: ${chip.status} ${chip.location}`);
   });
 
   await check("search: Repositories, Commits and Issues tabs show results, axe-clean", async () => {
@@ -557,12 +562,14 @@ try {
     }
     for (const [path, texts] of [
       ["/search?q=atlas&type=repositories", ["acceptance/atlas", 'aria-current="page"', "Repositories"]],
-      ["/search?q=Initial+repo%3Aatlas&type=commits", ["Initial commit", "acceptance/atlas"]],
-      ["/search?q=Initial&type=commits", ["Commit search needs a repository", "repo:owner/name"]],
-      ["/search?q=nothing-matches-this+repo%3Aatlas&type=commits", ["No commits matched"]],
-      ["/search?q=merge%3Amaybe&type=commits", ["t search that.", "merge:"]],
-      ["/search?q=zq-web-issue+repo%3Aatlas&type=issues", ["Searchable zq-web-issue", "acceptance/atlas", 'aria-current="page"']],
-      ["/search?q=is%3Asometimes&type=issues", ["t search that."]],
+      ["/acceptance/atlas/search?q=Initial&type=commits", ["Initial commit", 'aria-current="page"']],
+      ["/acceptance/atlas/search?q=nothing-matches-this&type=commits", ["No commits matched"]],
+      ["/acceptance/atlas/search?q=merge%3Amaybe&type=commits", ["t search that.", "merge:"]],
+      ["/acceptance/atlas/search?q=zq-web-issue&type=issues", ["Searchable zq-web-issue", 'aria-current="page"']],
+      ["/acceptance/atlas/search?q=is%3Asometimes&type=issues", ["t search that."]],
+      ["/search?q=zq-web-issue+repo%3Aatlas&type=issues", ["Searchable zq-web-issue", "acceptance/atlas", "Involving you"]],
+      ["/search?type=issues", ["Involving you", "involve you or your agents"]],
+      ["/search?q=Initial&type=commits", ["Commits are searched per repository"]],
     ]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
@@ -719,7 +726,7 @@ try {
   await check("Danger zone: an admin sees it on General, an acceptance repository can't be deleted, a writer sees no settings", async () => {
     const g = await b.get("/acceptance/atlas/settings");
     const zone = g.html.split('id="danger"')[1]?.split("</section>")[0] ?? "";
-    expect(zone.includes("Danger zone") && zone.includes("box-danger"), "no Danger zone box for an admin");
+    expect(zone.includes("Danger zone") && zone.includes("set-sheet danger"), "no Danger zone box for an admin");
     expect(zone.includes("be deleted: the acceptance battery owns them") && !zone.includes("confirm=delete"), "an acceptance repository offers delete");
     const c = await b.get("/acceptance/atlas/settings?confirm=delete");
     expect(!c.html.includes('name="verify"'), "the delete form renders for an acceptance repository");
@@ -762,7 +769,7 @@ try {
     await api("PUT", "/api/orgs/guild/members/ada-bot", { auth: `Bearer ${ada.token}`, body: { role: "member" } });
     const people = await b.get("/orgs/guild/people");
     expect(people.status === 200, `/orgs/guild/people: ${people.status}`);
-    expect(people.html.includes("ada-bot") && /ada<\/a>[\s\S]{0,400}owner/.test(people.html), "a member doesn't see the members, or the owner isn't marked");
+    expect(people.html.includes("ada-bot") && /ada<\/a>[\s\S]{0,400}[Oo]wner/.test(people.html), "a member doesn't see the members, or the owner isn't marked");
     const v = await audit("/orgs/guild/people", people.html);
     expect(v.length === 0, v.join("\n    "));
     const home = await b.get("/");
@@ -1514,7 +1521,7 @@ try {
     const add = await b.post(page, { action: "add", login: "ada-bot", permission: "push", patterns: "refs/heads/bot/*" });
     expect(add.status === 303 && add.location.includes("done="), `add: ${add.status} ${add.location ?? /Not yet\.[\s\S]{0,200}/.exec(add.html.replace(/<[^>]+>/g, " "))?.[0]}`);
     const list = await b.get(page);
-    const rowOf = (html) => html.split("<tr").find((r) => r.includes(">ada-bot<"))?.split("</tr>")[0] ?? "";
+    const rowOf = (html) => html.split("<li class=\"ac-row").find((r) => r.includes(">ada-bot<"))?.split("</li>")[0] ?? "";
     const row = rowOf(list.html);
     expect(row.includes("Write") && row.includes("limited to") && row.includes("refs/heads/bot/*"), `ada-bot isn't listed as Write, limited to refs/heads/bot/*: ${row.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 300)}`);
     const edit = await b.get(`${page}?edit=ada-bot`);

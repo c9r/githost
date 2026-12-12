@@ -1,44 +1,248 @@
 ---
-import PageHeader from "../../components/PageHeader.astro";
-import Badge from "../../components/Badge.astro";
+// Everyone who shares a repository with the viewer: agents first (the page's subject), then
+// people. A row says who it is and what it may touch, in words ("Writes atlas, ledger · Reads
+// …"), so a person sees at a glance which agents can change what.
+import IdentityMark from "../../components/IdentityMark.astro";
 import Label from "../../components/Label.astro";
-import Who from "../../components/Who.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
-import { repoPath } from "../../lib/format";
+import type { EventPage, GitEvent, Principal } from "../../lib/api";
+import { ownersIn, refWords } from "../../lib/feedrows";
+import { shown } from "../../lib/feed";
+import { agentPath, describeUpdate, orgPath, plural, repoPath } from "../../lib/format";
 
-const people = await Astro.locals.api.agents();
-const agents = people.filter((p) => p.kind === "agent").sort((a, b) => a.name.localeCompare(b.name));
+const { api } = Astro.locals;
+// One fixed call more than the list itself: the latest events say whom each agent acts for and
+// what it did last, for whoever acted lately (an older agent's row has neither).
+const [people, recent] = await Promise.all([
+  api.agents(),
+  api.events({ last: 200 }).catch((): EventPage => ({ events: [], cursor: "" })),
+]);
+const owners = ownersIn(recent.events);
+const lastBy = new Map<string, GitEvent>();
+for (const e of recent.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
+/** What an identity did last, in a few words ("pushed to main", "opened #15"), and where. */
+function lastAct(e: GitEvent): string {
+  switch (e.type) {
+    case "ref.updated": {
+      const r = refWords(e.ref);
+      return r.kind === "pull" ? `revised #${r.name}` : r.kind === "tag" ? `tagged ${r.name}` : describeUpdate(e.old, e.new) === "created" ? `created ${r.name}` : describeUpdate(e.old, e.new) === "deleted" ? `deleted ${r.name}` : `pushed to ${r.name}`;
+    }
+    case "pull_request":
+      return e.action === "opened" ? `opened #${e.number}` : e.action === "synchronize" ? `revised #${e.number}` : e.action === "closed" && e.merged ? `merged #${e.number}` : `${e.action} #${e.number}`;
+    case "pull_request_review":
+      return e.state === "APPROVED" ? `approved #${e.number}` : e.state === "CHANGES_REQUESTED" ? `requested changes on #${e.number}` : `reviewed #${e.number}`;
+    case "pull_request_review_comment":
+    case "issue_comment":
+      return `commented on #${e.number}`;
+    default: return "acted";
+  }
+}
+const agents = people.filter((p) => p.kind === "agent").sort((a, b) => Number(!!a.revoked) - Number(!!b.revoked) || a.name.localeCompare(b.name));
 const humans = people.filter((p) => p.kind !== "agent").sort((a, b) => a.name.localeCompare(b.name));
 const groups = [
-  { id: "agents", title: "Agents", list: agents },
-  { id: "people", title: "People", list: humans },
+  { id: "agents", title: "Agents", list: agents, none: "No agent shares a repository with you." },
+  { id: "people", title: "People", list: humans, none: "No one else shares a repository with you." },
 ];
+/** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
+const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
+const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: p.repos.filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
+const active = agents.filter((a) => !a.revoked).length;
 ---
 <Layout title="Agents" section="agents">
-  <PageHeader title="Agents and people"><Fragment slot="description">Identities that share a repository with you</Fragment></PageHeader>
-  <div class="stack-lg">
+  <PageHeader title="Agents and people">
+    <Fragment slot="description">{`${plural(agents.length, "agent")}${agents.length > active ? ` (${agents.length - active} revoked)` : ""} and ${plural(humans.length, "person", "people")} share a repository with you.`}</Fragment>
+  </PageHeader>
+  <div class="ag">
     {groups.map((g) => (
-      <section aria-labelledby={`${g.id}-h`} class="stack">
-        <h2 id={`${g.id}-h`}>{g.title} <span class="count">{g.list.length}</span></h2>
-        {g.list.length === 0 ? <p class="empty">None.</p> : (
-          <div class="table-wrap cards">
-            <table class="data">
-              <thead><tr><th scope="col">Name</th><th scope="col">Repositories</th></tr></thead>
-              <tbody>
-                {g.list.map((p) => (
-                  <tr>
-                    <th scope="row"><Who name={p.name} kind={p.kind} />{p.revoked && <> <Label variant="danger" size="sm">revoked</Label></>}{p.admin && <> <span class="kind">admin</span></>}</th>
-                    <td><ul class="inline">{p.repos.map((r) => <li><a href={repoPath(r.name)}>{r.name}</a> <Badge value={r.role} plain /></li>)}</ul></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <section aria-labelledby={`${g.id}-h`} class="ag-sec">
+        <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}</span></h2>
+        {g.list.length === 0 ? <p class="ag-empty">{g.none}</p> : (
+          <ul class="ag-sheet">
+            {g.list.map((p) => (
+              <li class:list={["ag-row", { revoked: p.revoked }]}>
+                <IdentityMark name={p.name} kind={p.kind} size={32} />
+                <div class="ag-body">
+                  <p class="ag-who">
+                    <a class="ag-name" href={agentPath(p.name)}>{p.name}</a>{p.kind === "agent" && <span class="sr-only"> (agent)</span>}
+                    {owners.get(p.name) && <span class="ag-for">for <a href={orgPath(owners.get(p.name)!)}>{owners.get(p.name)}</a></span>}
+                    {p.admin && <Label size="sm">administrator</Label>}
+                    {p.revoked && <Label size="sm" variant="danger">revoked</Label>}
+                  </p>
+                  <p class="ag-access">
+                    {p.admin ? <span>Can read and change every repository</span>
+                      : p.revoked ? <span>No token works until it's restored</span>
+                      : access(p).length === 0 ? <span>No repository you can see</span>
+                      : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
+                  </p>
+                </div>
+                <span class="ag-side">
+                  {lastBy.get(p.name) && <span class="ag-last">{lastAct(lastBy.get(p.name)!)} in <a href={repoPath(lastBy.get(p.name)!.repo)}>{lastBy.get(p.name)!.repo}</a> <Time at={lastBy.get(p.name)!.at} format="words" /></span>}
+                  <span class="ag-since">joined <Time at={p.createdAt} format="long" /></span>
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
     ))}
   </div>
 </Layout>
 <style>
-  .inline { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; }
+  .ag {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+  .ag-sec {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .ag-h {
+    margin: 0;
+    font-size: var(--text-lg);
+  }
+  .ag-n {
+    font-size: var(--text-sm);
+    font-weight: var(--fw-normal);
+    color: var(--fg-subtle);
+    margin-left: var(--space-1);
+  }
+  .ag-sheet {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .ag-row {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-4);
+    align-items: start;
+    padding: var(--space-4) var(--card-pad);
+  }
+  .ag-row + .ag-row {
+    border-top: 1px solid var(--border-muted);
+  }
+  .ag-row p {
+    margin: 0;
+  }
+  .ag-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ag-who {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    font-size: var(--text-body);
+  }
+  .ag-name {
+    font-weight: var(--fw-medium);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .ag-name:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  .ag-access {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .ag-access a {
+    display: inline-block;
+    line-height: 24px;
+    color: var(--fg-default);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: var(--border-default);
+    text-underline-offset: 0.15em;
+  }
+  .ag-access a:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration-color: currentColor;
+  }
+  .ag-dot::before {
+    content: "·";
+    margin-right: var(--space-2);
+    color: var(--fg-subtle);
+  }
+  .ag-for {
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .ag-for a {
+    color: var(--fg-default);
+    text-decoration: underline;
+    text-decoration-color: var(--border-default);
+  }
+  .ag-for a:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration-color: currentColor;
+  }
+  /* What it did last, and when it joined: right-aligned, last activity first. */
+  .ag-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    padding-top: 0.15rem;
+    text-align: right;
+  }
+  .ag-last {
+    font-size: var(--text-meta);
+    color: var(--fg-default);
+    white-space: nowrap;
+  }
+  .ag-last a {
+    color: var(--fg-default);
+    text-decoration: underline;
+    text-decoration-color: var(--border-default);
+    line-height: 24px;
+  }
+  .ag-last :global(time) {
+    color: var(--fg-muted);
+  }
+  .ag-since {
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+    white-space: nowrap;
+  }
+  .revoked :global(.mark) {
+    opacity: 0.55;
+  }
+  .ag-empty {
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    border: 1px dashed var(--border-default);
+    color: var(--fg-muted);
+    font-size: var(--text-sm);
+  }
+  @media (max-width: 33.99rem) {
+    .ag-row {
+      grid-template-columns: 2rem minmax(0, 1fr);
+      padding: var(--space-3) var(--space-4);
+    }
+    .ag-side {
+      grid-column: 2;
+      align-items: flex-start;
+      text-align: left;
+      padding-top: 0;
+    }
+    .ag-last {
+      white-space: normal;
+    }
+  }
 </style>
