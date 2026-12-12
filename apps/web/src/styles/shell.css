@@ -142,8 +142,15 @@ summary::-webkit-details-marker {
 }
 .icon-btn .caret,
 .btn .caret {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+/* Every dropdown trigger: its caret 12px in from the right edge and 8px from the label, as a
+   select's chevron (components.css). */
+.has-caret {
+  gap: var(--space-2);
+  padding-right: var(--space-3);
 }
 
 /* Search: a field at md and up; an icon link below. */
