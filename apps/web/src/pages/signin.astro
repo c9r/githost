@@ -4,7 +4,7 @@
 import Layout from "../layouts/Layout.astro";
 import { ApiError, type SignInInfo } from "../lib/api";
 import { errorText, safeNext } from "../lib/signin";
-import { SESSION_COOKIE } from "../middleware";
+import { sessionCookieName } from "../middleware";
 
 const next = safeNext(Astro.url.searchParams.get("next"));
 let error: string | null = errorText(Astro.url.searchParams.get("error"));
@@ -21,7 +21,7 @@ if (Astro.request.method === "POST") {
   } else {
     try {
       const s = await Astro.locals.api.signIn(name, token);
-      Astro.cookies.set(SESSION_COOKIE, s.session, {
+      Astro.cookies.set(sessionCookieName(Astro.url.protocol === "https:"), s.session, {
         path: "/",
         httpOnly: true,
         sameSite: "lax",
