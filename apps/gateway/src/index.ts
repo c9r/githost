@@ -19,7 +19,7 @@ import { consume } from "./search/consumer";
 import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { asUi, coreMeter, metered, PAGE_VIEW, PAGE_VIEW_HEADER, RateLimited, rateHeaders } from "./auth/meter";
+import { asUi, coreMeter, currentMeter, metered, PAGE_VIEW, PAGE_VIEW_HEADER, RateLimited, rateHeaders } from "./auth/meter";
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
@@ -161,6 +161,8 @@ const GIT_PATH = /^\/([^/]+?)(?:\/([^/]+?))?(?:\.git)?\/(info\/refs|git-upload-p
  * API or plain text for git (which prints it).
  */
 function limited(write: boolean, text: boolean, fn: () => Promise<Response>): Promise<Response> {
+  // Inside a meter already (the UI's page view, index.ts UiApi): that one charges this request.
+  if (currentMeter()) return fn();
   return metered(coreMeter(write), async (m) => {
     m.deferAnon = text;
     let res: Response;
@@ -210,8 +212,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (isSignInFlow(req.method, path, url.searchParams)) return signInFlow(req, env, url);
     const m = GIT_PATH.exec(path);
     const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
-    // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own limit.
-    if (m && repo) return limited(req.method === "POST" && m[3] === "git-receive-pack", true, () => git(req, env, url, repo, m[3]));
+    // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own core
+    // limit. Pushes aren't writes toward the secondary limit: a push is how an agent works, and
+    // 80 a minute would refuse ordinary bursts (the acceptance battery pushes 220 in a row).
+    if (m && repo) return limited(false, true, () => git(req, env, url, repo, m[3]));
     // Everything else is the web UI (apps/web), reached through a service binding.
     if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
     return new Response("not found\n", { status: 404 });

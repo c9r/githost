@@ -130,7 +130,8 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
       return;
     }
     const job = p.cred !== null && p.cred !== "invalid" && p.cred.kind === "job";
-    const ok = p.anon ? await p.anon : !job && p.ip ? await limitIp(env, p.ip) : true;
+    // Only a credential that didn't verify: an account that verified without a rate (exempt) isn't charged.
+    const ok = p.anon ? await p.anon : !v && !job && p.cred !== null && p.ip ? await limitIp(env, p.ip) : true;
     m.rate = anonymous(limitsOf(env), m.meter.resource, ok);
     m.who = { kind: "anonymous" };
   }
