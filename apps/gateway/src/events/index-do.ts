@@ -111,13 +111,6 @@ function outEvent(r: EventRow): OutEvent {
 export const NOT_IN_FEED = new Set(["repository", "member", "create", "delete", "workflow_job", "check_run", "check_suite", "status"]);
 
 /**
- * The deprecated `review.*` alias of the pull_request family (CHANGELOG 0.1.0, gone in 0.2.0).
- * Recorded beside it, so one act would show twice: the feed serves them only when `types` names
- * them, and GitHub-shaped lists (v3 repository events) leave them out.
- */
-export const REVIEW_ALIASES = ["review.opened", "review.updated", "review.commented", "review.verdict", "review.merged", "review.suggestions_applied"] as const;
-
-/**
  * How the feed (`/api/events`, `/api/repos/:r/events`) shows an envelope: `push` is today's
  * `ref.updated`; every other type keeps its name, with `action`, the payload's fields and
  * `notify` flattened into the data, as collab's events read before the outbox.
