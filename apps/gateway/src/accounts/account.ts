@@ -9,6 +9,9 @@ import { type Caps, charge, chargeLate, ensureRateTables, limitsOf, type Meter, 
 import { mintToken, SESSION_MS, type TokenKind } from "./tokens";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import account0002 from "../../migrations/account/0002-tokens-ended.sql";
+import account0003 from "../../migrations/account/0003-repo-invitations.sql";
+import account0004 from "../../migrations/account/0004-org-invitations.sql";
+import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
 import { pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
 import { warnIfLarge } from "../storagewatch";
@@ -41,6 +44,59 @@ export interface AccountInfo {
    * Sticky: verify() refuses every credential and no token can be minted until restore().
    */
   revokedAt: number | null;
+}
+
+/**
+ * The most pending repository invitations an account holds, its own and its agents' (threat review
+ * H6): each repository makes at most 50 a day, but anyone can make many repositories. Past it, inviting is 422.
+ */
+export const MAX_HELD_INVITATIONS = 100;
+
+export type OrgInviteOutcome = { added: "member" | "owner" } | { invitation: OrgInvitation; renewed: boolean } | { limited: true };
+
+/** An organization's invitation, in its DO. */
+export interface OrgInvitation {
+  id: number;
+  login: string;
+  type: string;
+  accountId: number;
+  owner: string | null;
+  role: "member" | "owner";
+  inviter: string;
+  inviterId: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+/** An organization invitation as its invitee (or an agent's owner) holds it. */
+export interface OrgInvitationHeld {
+  id: number;
+  org: string;
+  orgId: number;
+  invitee: { id: number; login: string; type: string };
+  owner: string | null;
+  role: "member" | "owner";
+  inviter: string;
+  inviterId: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+/** A repository invitation as its invitee holds it (GET /user/repository_invitations). */
+export interface RepoInvitationHeld {
+  id: number;
+  /** The repository's handle (owner/name), as when it was made. */
+  repo: string;
+  repoId: number;
+  /** Whom it invites: this account, or one of its agents. */
+  invitee: { id: number; login: string; type: string };
+  /** An agent invitee's owner (login), who holds a copy; null for people. */
+  owner: string | null;
+  role: Role;
+  inviter: string;
+  inviterId: number | null;
+  createdAt: number;
+  expiresAt: number;
 }
 
 /** An agent in its owner's list (GET /user/agents, /orgs/:org/agents). */
@@ -235,6 +291,8 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
   { aspect: "account", version: 2, name: "tokens-ended", sql: account0002 },
   { aspect: "plans", version: 1, name: "plans", sql: plans0001 },
+  { aspect: "account", version: 3, name: "repo-invitations", sql: account0003 },
+  { aspect: "account", version: 4, name: "org-invitations", sql: account0004 },
 ];
 
 /** How long a revoked or expired personal access token is kept after it ended (docs/RETENTION.md). */
@@ -317,6 +375,151 @@ export class Account extends DurableObject<Env> {
 
   profile(): AccountInfo | null {
     return this.info();
+  }
+
+  // ---- repository invitations held (threat review H6; migrations/account/0003) ----
+
+  /** Hold invitation `inv` (this account's, or one of its agents'), replacing any earlier one to its repository for that invitee. */
+  holdRepoInvitation(inv: RepoInvitationHeld): boolean {
+    // Expired copies are deleted here, not just hidden (repoInvitations leaves them out until then).
+    this.sql.exec("DELETE FROM repo_invitations_in WHERE expires_at <= ?", Date.now());
+    const replaces = this.sql.exec("SELECT 1 FROM repo_invitations_in WHERE id = ? OR (repo_lc = ? AND invitee_id = ?)", inv.id, inv.repo.toLowerCase(), inv.invitee.id).toArray().length > 0;
+    if (!replaces && this.heldCount() >= MAX_HELD_INVITATIONS) return false;
+    this.sql.exec(
+      "INSERT OR REPLACE INTO repo_invitations_in (id, repo_lc, repo, repo_id, invitee, invitee_id, invitee_type, owner, role, inviter, inviter_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      inv.id, inv.repo.toLowerCase(), inv.repo, inv.repoId, inv.invitee.login, inv.invitee.id, inv.invitee.type, inv.owner, inv.role, inv.inviter, inv.inviterId, inv.createdAt, inv.expiresAt,
+    );
+    return true;
+  }
+
+  /** The invitations held, its own and its agents', newest first (≤ 100), or just invitation `id`. Expired ones are left out. */
+  repoInvitations(id?: number): RepoInvitationHeld[] {
+    const rows = this.sql
+      .exec<Row>(`SELECT * FROM repo_invitations_in WHERE expires_at > ?${id === undefined ? "" : " AND id = ?"} ORDER BY created_at DESC, id DESC LIMIT 100`, Date.now(), ...(id === undefined ? [] : [id]))
+      .toArray();
+    return rows.map((r) => ({
+      id: r.id as number,
+      repo: r.repo as string,
+      repoId: r.repo_id as number,
+      invitee: { id: r.invitee_id as number, login: r.invitee as string, type: r.invitee_type as string },
+      owner: (r.owner as string | null) ?? null,
+      role: r.role as Role,
+      inviter: r.inviter as string,
+      inviterId: (r.inviter_id as number | null) ?? null,
+      createdAt: r.created_at as number,
+      expiresAt: r.expires_at as number,
+    }));
+  }
+
+  /** Let go of invitation `id` (accepted, declined or cancelled). */
+  dropRepoInvitation(id: number): void {
+    this.sql.exec("DELETE FROM repo_invitations_in WHERE id = ?", id);
+  }
+
+  /** Invitations held, repository and organization, unexpired. */
+  private heldCount(): number {
+    const now = Date.now();
+    return (
+      this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM repo_invitations_in WHERE expires_at > ?", now).one().n +
+      this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM org_invitations_in WHERE expires_at > ?", now).one().n
+    );
+  }
+
+  // ---- organization invitations (threat review H6; migrations/account/0004) ----
+
+  /**
+   * The org invites `c` (its DO): a member already is changed at once (`added`: their previous
+   * role); a pending invitation is renewed (same id, new week, not counted again); else a new one,
+   * at most INVITATIONS_PER_DAY a day.
+   */
+  inviteMember(
+    c: { login: string; type: string; id: number; owner: string | null; role: "member" | "owner" },
+    by: EventActor,
+    newId: number,
+  ): Promise<OrgInviteOutcome> {
+    return this.change<OrgInviteOutcome>(by, () => {
+      const now = Date.now();
+      const lc = c.login.toLowerCase();
+      this.sql.exec("DELETE FROM org_invitations WHERE expires_at <= ?", now);
+      this.sql.exec("DELETE FROM org_invitations_made WHERE at <= ?", now - 86_400_000);
+      const was = this.sql.exec<{ role: "member" | "owner" }>("SELECT role FROM members WHERE login_lc = ?", lc).toArray()[0]?.role;
+      if (was) return { out: { added: was }, events: this.upsertMembers([{ login: c.login, role: c.role }]) };
+      const prev = this.sql.exec<{ id: number }>("SELECT id FROM org_invitations WHERE login_lc = ?", lc).toArray()[0];
+      if (!prev && this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM org_invitations_made").one().n >= INVITATIONS_PER_DAY) return { out: { limited: true as const }, events: [] };
+      const id = prev?.id ?? newId;
+      this.sql.exec(
+        "INSERT OR REPLACE INTO org_invitations (id, login_lc, login, type, account_id, owner, role, inviter, inviter_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        id, lc, c.login, c.type, c.id, c.owner, c.role, by.login, by.id ?? null, now, now + INVITATION_TTL_MS,
+      );
+      if (!prev) this.sql.exec("INSERT INTO org_invitations_made (at) VALUES (?)", now);
+      return { out: { invitation: this.orgInvitationRow(id)!, renewed: !!prev }, events: [] };
+    });
+  }
+
+  private orgInvitationRow(id: number): OrgInvitation | null {
+    const r = this.sql.exec<Row>("SELECT * FROM org_invitations WHERE id = ?", id).toArray()[0];
+    return r ? { id: r.id as number, login: r.login as string, type: r.type as string, accountId: r.account_id as number, owner: (r.owner as string | null) ?? null, role: r.role as "member" | "owner", inviter: r.inviter as string, inviterId: (r.inviter_id as number | null) ?? null, createdAt: r.created_at as number, expiresAt: r.expires_at as number } : null;
+  }
+
+  /** The org's pending invitations, oldest first (≤ 350: 50 a day for 7 days), or `login`'s. */
+  orgInvitations(login?: string): OrgInvitation[] {
+    const ids = this.sql
+      .exec<{ id: number }>(`SELECT id FROM org_invitations WHERE expires_at > ?${login ? " AND login_lc = ?" : ""} ORDER BY created_at, id LIMIT 500`, Date.now(), ...(login ? [login.toLowerCase()] : []))
+      .toArray();
+    return ids.map((r) => this.orgInvitationRow(r.id)!);
+  }
+
+  /** Drop an org invitation (cancelled or declined; `accountId`: only that invitee's). The dropped one, or null. */
+  removeOrgInvitation(id: number, accountId?: number): OrgInvitation | null {
+    const inv = this.orgInvitationRow(id);
+    if (!inv || (accountId !== undefined && inv.accountId !== accountId)) return null;
+    this.sql.exec("DELETE FROM org_invitations WHERE id = ?", id);
+    return inv;
+  }
+
+  /** The invitee accepts: a member, with its `member_added` event. Null if not theirs or expired. */
+  acceptOrgInvitation(id: number, accountId: number, by: EventActor): Promise<OrgInvitation | null> {
+    return this.change(by, () => {
+      const inv = this.removeOrgInvitation(id, accountId);
+      if (!inv || inv.expiresAt <= Date.now()) return { out: null, events: [] };
+      // The joiner is the actor (accepting is theirs); the payload keeps who invited them.
+      const inviter = { login: inv.inviter, id: inv.inviterId };
+      return { out: inv, events: this.upsertMembers([{ login: inv.login, role: inv.role }]).map((e) => ({ ...e, payload: { ...e.payload, inviter } })) };
+    });
+  }
+
+  /** Hold org invitation `inv` (this account's or one of its agents'); false past MAX_HELD_INVITATIONS. */
+  holdOrgInvitation(inv: OrgInvitationHeld): boolean {
+    this.sql.exec("DELETE FROM org_invitations_in WHERE expires_at <= ?", Date.now());
+    const replaces = this.sql.exec("SELECT 1 FROM org_invitations_in WHERE id = ? OR (org_lc = ? AND invitee_id = ?)", inv.id, inv.org.toLowerCase(), inv.invitee.id).toArray().length > 0;
+    if (!replaces && this.heldCount() >= MAX_HELD_INVITATIONS) return false;
+    this.sql.exec(
+      "INSERT OR REPLACE INTO org_invitations_in (id, org_lc, org, org_id, invitee, invitee_id, invitee_type, owner, role, inviter, inviter_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      inv.id, inv.org.toLowerCase(), inv.org, inv.orgId, inv.invitee.login, inv.invitee.id, inv.invitee.type, inv.owner, inv.role, inv.inviter, inv.inviterId, inv.createdAt, inv.expiresAt,
+    );
+    return true;
+  }
+
+  /** Org invitations held, its own and its agents', newest first (≤ 100); or those to `org`. */
+  heldOrgInvitations(org?: string): OrgInvitationHeld[] {
+    return this.sql
+      .exec<Row>(`SELECT * FROM org_invitations_in WHERE expires_at > ?${org ? " AND org_lc = ?" : ""} ORDER BY created_at DESC, id DESC LIMIT 100`, Date.now(), ...(org ? [org.toLowerCase()] : []))
+      .toArray()
+      .map((r) => ({
+        id: r.id as number, org: r.org as string, orgId: r.org_id as number,
+        invitee: { id: r.invitee_id as number, login: r.invitee as string, type: r.invitee_type as string },
+        owner: (r.owner as string | null) ?? null, role: r.role as "member" | "owner",
+        inviter: r.inviter as string, inviterId: (r.inviter_id as number | null) ?? null,
+        createdAt: r.created_at as number, expiresAt: r.expires_at as number,
+      }));
+  }
+
+  /** Let go of org invitation `id`; with `joined`, this account (the invitee) is now a member with that role. */
+  dropOrgInvitation(id: number, joined?: { org: string; role: "member" | "owner" }): void {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM org_invitations_in WHERE id = ?", id);
+      if (joined) this.recordMembership(joined.org, joined.role);
+    });
   }
 
   // ---- credentials ----

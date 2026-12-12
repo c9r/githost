@@ -314,7 +314,7 @@ export interface AccountNotice {
 export interface NotificationThread {
   id: string;
   repository: { id: number; full_name: string; name: string; owner: { login: string }; private: boolean };
-  subject: { title: string; url: string | null; latest_comment_url: string | null; type: "Issue" | "PullRequest" | "Commit" | "Release" | "CheckSuite" | "Discussion" };
+  subject: { title: string; url: string | null; latest_comment_url: string | null; type: "Issue" | "PullRequest" | "Commit" | "Release" | "CheckSuite" | "Discussion" | "RepositoryInvitation" | "OrganizationInvitation" };
   reason: string;
   unread: boolean;
   updated_at: string;

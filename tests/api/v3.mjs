@@ -144,6 +144,7 @@ export async function v3Checks(t) {
   await check("v3: setup an org with members, a team and repositories", async () => {
     await ok("POST", "/api/orgs", { auth: `Bearer ${uma.token}`, body: { login: org, baseRole: "read" } });
     await ok("PUT", `/api/orgs/${org}/members/${mo.name}`, { auth: `Bearer ${uma.token}`, body: { role: "member" } });
+    await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, { auth: `Bearer ${mo.token}`, body: { state: "active" } });
     await ok("POST", `/api/orgs/${org}/teams`, { auth: `Bearer ${uma.token}`, body: { name: "Core" } });
     for (const name of ["a1", "a2", "a3"]) await ok("POST", "/api/repos", { auth: `Bearer ${uma.token}`, body: { owner: org, name } });
     await ok("POST", "/api/repos", { auth: `Bearer ${uma.token}`, body: { owner: uma.name, name: "own" } });
@@ -242,7 +243,8 @@ export async function v3Checks(t) {
     // Memberships: owners add at once (no invitations); members can't; the role reads as GitHub's.
     eq(await status(asMo.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" })), 403, "member adds");
     const m = (await asUma.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" })).data;
-    eq([m.state, m.role, m.user.login, m.organization.login], ["active", "member", olga.name, org], "membership");
+    eq([m.state, m.role, m.user.login, m.organization.login], ["pending", "member", olga.name, org], "membership: an invitation");
+    eq((await asOlga.rest.orgs.updateMembershipForAuthenticatedUser({ org, state: "active" })).data.state, "active", "accepted");
     eq((await asMo.rest.orgs.checkMembershipForUser({ org, username: olga.name })).status, 204, "is a member");
     eq((await asOlga.rest.orgs.getMembershipForUser({ org, username: uma.name })).data.role, "admin", "owner reads as admin");
     // Teams: create, add a member, grant a repository; the member reads it through the team.
@@ -280,9 +282,48 @@ export async function v3Checks(t) {
 
   await check("v3: collaborators: add (with ref patterns), list, check, permission, remove", async () => {
     const own = { owner: uma.name, repo: "own" };
+    // Threat review H6: a person is invited, and has nothing until they accept.
     const added = await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] });
-    eq([added.status, added.data.accepted, added.data.permissions, added.data.invitee.login], [201, true, "push", mo.name], "added at once");
-    eq((await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] })).status, 204, "again: 204");
+    eq([added.status, added.data.permissions, added.data.invitee.login, added.data.inviter.login, added.data.expired], [201, "write", mo.name, uma.name, false], "invited");
+    eq(await status(asMo.rest.repos.get(own)), 404, "nothing before accepting");
+    const again = await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] });
+    eq([again.status, again.data.id], [201, added.data.id], "again: the same invitation");
+    eq((await asUma.rest.repos.listInvitations(own)).data.map((i) => [i.id, i.invitee.login]), [[added.data.id, mo.name]], "the repository's invitations");
+    eq(await status(asMo.rest.repos.listInvitations(own)), 404, "the invitee doesn't list the repository's");
+    const mine = (await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data;
+    eq(mine.map((i) => [i.id, i.repository.full_name, i.permissions]), [[added.data.id, `${uma.name}/own`, "write"]], "the invitee's invitations");
+    eq((await asOlga.rest.repos.listInvitationsForAuthenticatedUser()).data, [], "nobody else's");
+    eq(await status(asOlga.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: added.data.id })), 404, "someone else can't accept it");
+    const inbox = (await asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true })).data;
+    expect(inbox.some((n) => n.subject.type === "RepositoryInvitation" && n.reason === "invitation" && n.repository.full_name === `${uma.name}/own`), `no invitation notification in ${JSON.stringify(inbox.map((n) => [n.subject.type, n.reason]))}`);
+    // A fine-grained token can't accept: it's the invitee's own act.
+    const fine = await ok("POST", "/api/v3/user/tokens", { auth: `Bearer ${mo.token}`, body: { name: "fine", repositories: [`${org}/a1`], permissions: { contents: "read" } } });
+    eq(await status(kit(fine.token).rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: added.data.id })), 403, "a fine-grained token can't accept");
+    eq((await asMo.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: added.data.id })).status, 204, "accepted");
+    eq((await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data, [], "accepted: no longer pending");
+    eq(await status(asMo.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: added.data.id })), 404, "accepted once");
+    eq((await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] })).status, 204, "a collaborator: changed at once, 204");
+    // Declined and cancelled invitations grant nothing.
+    const o1 = await asUma.rest.repos.addCollaborator({ ...own, username: olga.name, permission: "pull" });
+    eq(o1.status, 201, "olga invited");
+    eq((await asOlga.rest.repos.declineInvitationForAuthenticatedUser({ invitation_id: o1.data.id })).status, 204, "declined");
+    eq(await status(asOlga.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: o1.data.id })), 404, "declined: gone");
+    const o2 = await asUma.rest.repos.addCollaborator({ ...own, username: olga.name, permission: "pull" });
+    eq((await asUma.rest.repos.deleteInvitation({ ...own, invitation_id: o2.data.id })).status, 204, "cancelled");
+    eq((await asOlga.rest.repos.listInvitationsForAuthenticatedUser()).data, [], "cancelled: gone from the invitee's");
+    eq(await status(asOlga.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: o2.data.id })), 404, "cancelled: can't accept");
+    eq(await status(asOlga.rest.repos.get(own)), 404, "olga has nothing");
+    // Someone else's agent: its owner sees the invitation among their own, and answers for it.
+    const moBot = `v3-mobot-${stamp}`;
+    eq((await asMo.request("POST /user/agents", { login: moBot })).status, 201, "mo's agent");
+    const ib = await asUma.rest.repos.addCollaborator({ ...own, username: moBot, permission: "pull" });
+    eq(ib.status, 201, "mo's agent is invited, not added");
+    const forMo = (await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data;
+    eq(forMo.map((i) => [i.id, i.invitee.login]), [[ib.data.id, moBot]], "its owner lists it, with the invitee");
+    eq(await status(asOlga.request("GET /users/{username}/repository_invitations", { username: moBot })), 404, "nobody else reads an agent's");
+    eq((await asMo.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: ib.data.id })).status, 204, "its owner accepts for it");
+    eq((await asUma.rest.repos.getCollaboratorPermissionLevel({ ...own, username: moBot })).data.permission, "read", "the agent reads now");
+    eq((await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data, [], "and it's gone from the owner's list");
     const list = (await asUma.rest.repos.listCollaborators(own)).data;
     const m = list.find((x) => x.login === mo.name);
     eq([m?.role_name, m?.permissions.push, m?.ref_patterns], ["write", true, ["refs/heads/feature/*"]], "listed");
@@ -295,6 +336,33 @@ export async function v3Checks(t) {
     eq(await status(asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "owner" })), 422, "bad permission");
     eq((await asUma.rest.repos.removeCollaborator({ ...own, username: mo.name })).status, 204, "removed");
     eq(await status(asMo.rest.repos.get(own)), 404, "gone with it");
+  });
+
+  await check("v3: org invitations: pending until accepted; listed, declined, cancelled; an org's agent joins at once", async () => {
+    const io = `v3-io-${stamp}`;
+    await ok("POST", "/api/orgs", { auth: `Bearer ${uma.token}`, body: { login: io } });
+    const m = await asUma.rest.orgs.setMembershipForUser({ org: io, username: olga.name, role: "member" });
+    eq([m.data.state, m.data.role], ["pending", "member"], "invited");
+    eq(await status(asUma.rest.orgs.checkMembershipForUser({ org: io, username: olga.name })), 404, "not a member yet");
+    eq((await asUma.request("GET /orgs/{org}/invitations", { org: io })).data.map((i) => [i.login, i.role]), [[olga.name, "direct_member"]], "the org's invitations");
+    eq(await status(asMo.request("GET /orgs/{org}/invitations", { org: io })), 404, "others don't see them");
+    eq((await asOlga.rest.orgs.getMembershipForAuthenticatedUser({ org: io })).data.state, "pending", "the invitee's: pending");
+    eq((await asOlga.rest.orgs.listMembershipsForAuthenticatedUser({ state: "pending" })).data.map((x) => x.organization.login).filter((l) => l === io), [io], "listed pending");
+    eq(await status(asMo.rest.orgs.updateMembershipForAuthenticatedUser({ org: io, state: "active" })), 404, "someone else can't accept it");
+    eq((await asOlga.rest.orgs.updateMembershipForAuthenticatedUser({ org: io, state: "active" })).data.state, "active", "accepted");
+    eq((await asUma.rest.orgs.checkMembershipForUser({ org: io, username: olga.name })).status, 204, "a member now");
+    // Declined; cancelled.
+    eq((await asUma.rest.orgs.setMembershipForUser({ org: io, username: mo.name })).data.state, "pending", "mo invited");
+    eq((await asMo.request("DELETE /user/memberships/orgs/{org}", { org: io })).status, 204, "declined");
+    eq(await status(asMo.rest.orgs.updateMembershipForAuthenticatedUser({ org: io, state: "active" })), 404, "declined: gone");
+    await asUma.rest.orgs.setMembershipForUser({ org: io, username: mo.name });
+    const [pend] = (await asUma.request("GET /orgs/{org}/invitations", { org: io })).data;
+    eq((await asUma.request("DELETE /orgs/{org}/invitations/{invitation_id}", { org: io, invitation_id: pend.id })).status, 204, "cancelled");
+    eq(await status(asMo.rest.orgs.getMembershipForAuthenticatedUser({ org: io })), 404, "cancelled: gone");
+    // The org's own agent joins at once.
+    const bot = `v3-iob-${stamp}`;
+    await ok("POST", `/api/v3/orgs/${io}/agents`, { auth: `Bearer ${uma.token}`, body: { login: bot } });
+    eq((await asUma.rest.orgs.setMembershipForUser({ org: io, username: bot })).data.state, "active", "the org's agent: at once");
   });
 
   await check("v3: PATCH and DELETE a repository; its teams; its events, newest first with Link", async () => {
@@ -375,7 +443,8 @@ export async function v3Checks(t) {
 
   await check("v3 (octokit): paginate gives the same list at per_page 1 and 100 on every platform list; Link has prev, next, first, last", async () => {
     await asUma.rest.teams.addOrUpdateMembershipForUserInOrg({ org, team_slug: "ops", username: mo.name });
-    await asUma.rest.repos.addCollaborator({ owner: org, repo: "a1", username: alice.name, permission: "pull" });
+    const inv = await asUma.rest.repos.addCollaborator({ owner: org, repo: "a1", username: alice.name, permission: "pull" });
+    await asAlice.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: inv.data.id });
     const lists = [
       ["repos.listForOrg", asMo.rest.repos.listForOrg, { org }],
       ["repos.listForUser", asMo.rest.repos.listForUser, { username: org }],
@@ -406,6 +475,7 @@ export async function v3Checks(t) {
   await check("v3 (octokit): membership and team-repo removals; tokens through octokit.request", async () => {
     // An org membership removed by DELETE /memberships (orgs.removeMember is the members form).
     await asUma.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" });
+    await asOlga.rest.orgs.updateMembershipForAuthenticatedUser({ org, state: "active" });
     eq((await asUma.rest.orgs.removeMembershipForUser({ org, username: olga.name })).status, 204, "membership removed");
     eq(await status(asMo.rest.orgs.checkMembershipForUser({ org, username: olga.name })), 404, "no longer a member");
     // A team's repository grant removed.

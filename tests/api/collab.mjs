@@ -555,7 +555,10 @@ export async function collab(t) {
     const ned = await ok("POST", "/api/users", { body: { login: `cned-${R}` } });
     const org = `corg-${R}`;
     await ok("POST", "/api/orgs", { auth: bearer(uma), body: { login: org, baseRole: "write" } });
-    for (const m of [mo, ned]) await ok("PUT", `/api/orgs/${org}/members/${m.name}`, { auth: bearer(uma), body: { role: "member" } });
+    for (const m of [mo, ned]) {
+      await ok("PUT", `/api/orgs/${org}/members/${m.name}`, { auth: bearer(uma), body: { role: "member" } });
+      await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, { auth: bearer(m), body: { state: "active" } });
+    }
     await ok("POST", `/api/orgs/${org}/teams`, { auth: bearer(uma), body: { name: "Core" } });
     await ok("PUT", `/api/orgs/${org}/teams/core/members/${mo.name}`, { auth: bearer(uma) });
     await ok("POST", "/api/repos", { auth: bearer(uma), body: { owner: org, name: "svc" } });

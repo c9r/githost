@@ -260,9 +260,25 @@ export class Registry extends DurableObject<Env> {
     grants: { login: string; role: string }[],
     /** The most repositories the owner may have (its plan, src/plans); none when absent. */
     max?: number,
-  ): Promise<Written<{ id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" | "limit" }>> {
+    ownedBy?: { logins: string[]; ownerless: boolean },
+  ): Promise<Written<{ id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" | "limit" } | { error: "not owned"; logins: string[] }>> {
     const [o] = this.accounts([owner]);
     if (!o) return { value: { error: "no owner" }, bookmark: null };
+    // Threat review H6: `ownedBy` given, the grants may name only agents those accounts own (the
+    // creator and the owner); anyone else is invited once the repository exists.
+    // By login: the accounts row keeps the owner's login, not its id (the direct add of PUT
+    // collaborator compares ids, from the agent's Account DO, which keeps both).
+    if (ownedBy) {
+      const own = new Set(ownedBy.logins.map((l) => l.toLowerCase()));
+      const by = new Map(this.accounts(grants.map((g) => g.login)).map((a) => [a.login.toLowerCase(), a]));
+      const bad = grants.filter((g) => {
+        const a = by.get(g.login.toLowerCase());
+        // An agent with no owner (only administrators make them, POST /api/principals) is the site's: its keeper, a site admin, may add it.
+        if (a?.type === "Bot" && !a.owner) return !ownedBy.ownerless;
+        return !a || a.type !== "Bot" || !a.owner || !own.has(a.owner.toLowerCase());
+      });
+      if (bad.length) return { value: { error: "not owned", logins: bad.map((g) => g.login) }, bookmark: null };
+    }
     const full = `${o.login}/${name}`.toLowerCase();
     if (this.sql.exec("SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?", full, handle).toArray().length) return { value: { error: "exists" }, bookmark: null };
     // Counted here, where repositories are created: exact, whatever happened before plans were on.
