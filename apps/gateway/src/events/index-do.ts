@@ -10,8 +10,17 @@ import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
 import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
 import { warnIfLarge } from "../storagewatch";
+import { tenantStub } from "../env";
+import { tenantsOfLogins } from "../registry-client";
+import type { AbsorbRows } from "../tenant";
+import { FEED_KEEP_MS, FEED_PRUNE_PAGE, MAX_TEAMS, TEAM_MEMBERS, feedRow, legacyRole, slimData, type Readers, type RepoSummaryRow } from "./feed";
 
 /**
+ * The old cross-repository index, kept for one release (v0.1.0; deleted in v0.2.0, docs/UPGRADING.md):
+ * since step 4's expand nothing reads or writes it. What it still does is fill the Tenant DOs from
+ * its rows (`tenantBackfill`, driven by `sync()` after a deploy and by its alarm), and keep its
+ * tables for a rollback. What follows is what it was.
+ *
  * The cross-repository index (MODEL.md §5, `index` consumer): a singleton DO
  * (`idFromName("index")`) fed only by the `index` queue, so no request path writes it. It holds
  * what cross-repository views read, each one call, cursor-paginated with a page cap, filtered
@@ -32,161 +41,6 @@ import { warnIfLarge } from "../storagewatch";
  * Rows from before the id columns get theirs from a bounded alarm backfill (`backfill()`);
  * until it's done, reads take a row's id from its handle (`ridOf`, `feedRid`).
  */
-
-/** Who is asking: today's principal (name, admin). */
-export interface Reader {
-  name: string;
-  admin: boolean;
-  /** A fine-grained token's repository list (lowercased handles): nothing outside it, whatever the reach. */
-  repos?: string[] | null;
-}
-
-export interface RepoSummaryRow {
-  head: string | null;
-  refs: number;
-  updatedAt: number | null;
-  lastPush: { agent: string; ref: string; at: number } | null;
-  openReviews: number;
-  /** The repository's description (PATCH /repos/:o/:r); the index doesn't keep it. */
-  description?: string | null;
-}
-
-export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {
-  name: string;
-  /** The Registry's id (null until an event carrying it reached the index). */
-  id: number | null;
-  role: string;
-  createdAt: number;
-  defaultBranch: string | null;
-  lastPush: RepoSummaryRow["lastPush"];
-};
-
-/** A review as the index holds it: the row, the latest verdict per reviewer on the current
- * revision, and the last known mergeability and size (null until something computed them). */
-export type IndexedReview = ReviewRow & {
-  verdicts: { by: string; byKind: string; verdict: "approve" | "reject"; revision: number; at: number }[];
-  commentCount: number;
-  mergeable: string;
-  conflicts: string[] | null;
-  size: { files: number; additions: number; deletions: number } | null;
-  /** The head's checks (pulls/checks.ts): null when nothing reported and nothing is required. */
-  checks?: HeadChecks;
-};
-
-export interface EventQuery {
-  after: number;
-  limit: number;
-  repo?: string | null;
-  agent?: string | null;
-  types?: string[] | null;
-  /** The newest `last` matching events (oldest first) instead of paging from `after`. */
-  last?: number | null;
-  /** Long-poll: seconds to hold the request if nothing matches yet. */
-  wait?: number;
-}
-
-export interface OutEvent {
-  id: number;
-  cursor: string;
-  at: number;
-  repo: string;
-  agent: string;
-  /** The actor's account id (null on rows from before it was kept). */
-  agent_id?: number | null;
-  kind: string;
-  type: string;
-  [k: string]: unknown;
-}
-
-type EventRow = { seq: number; repo: string; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string };
-
-function outEvent(r: EventRow): OutEvent {
-  return { ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, agent_id: r.agent_id ?? null, kind: r.kind, type: r.type };
-}
-
-/**
- * Types the feed leaves out: access changes, duplicates of `push`, and CI's per-job and per-check
- * churn (webhooks get those; the feed keeps `workflow_run`).
- */
-export const NOT_IN_FEED = new Set(["repository", "member", "create", "delete", "workflow_job", "check_run", "check_suite", "status"]);
-
-/**
- * How the feed (`/api/events`, `/api/repos/:r/events`) shows an envelope: `push` is today's
- * `ref.updated`; every other type keeps its name, with `action`, the payload's fields and
- * `notify` flattened into the data, as collab's events read before the outbox.
- */
-export function feedRow(ev: RepoEvent): { type: string; data: Record<string, unknown> } | null {
-  if (NOT_IN_FEED.has(ev.type)) return null;
-  const p = ev.payload as Record<string, unknown>;
-  if (ev.type === "push") {
-    // Ours (provenance): for whom, and the push's sessions (option, trailers ≤20).
-    const pv = p.provenance as { on_behalf_of?: unknown; session?: unknown; sessions?: unknown; sessions_truncated?: unknown } | undefined;
-    const prov = pv ? { on_behalf_of: pv.on_behalf_of ?? null, session: pv.session ?? null, sessions: pv.sessions ?? [], ...(pv.sessions_truncated ? { sessions_truncated: true } : {}) } : {};
-    return { type: "ref.updated", data: { ref: p.ref, old: p.before, new: p.after, reason: p.reason ?? "push", ...prov } };
-  }
-  let payload = p;
-  if (ev.type === "workflow_run") {
-    const r = (p.workflow_run ?? {}) as Record<string, unknown>;
-    payload = { workflow_run: { id: r.id, name: r.name, head_branch: r.head_branch, head_sha: r.head_sha, status: r.status, conclusion: r.conclusion } };
-  }
-  return { type: ev.type, data: { ...(ev.action ? { action: ev.action } : {}), ...payload, ...(ev.notify ? { notify: ev.notify } : {}) } };
-}
-
-/** A feed row's text fields are cut to this many characters (the full payload is the repository's). */
-export const FEED_TEXT = 280;
-/** What a nested object keeps in a feed row: who or what it is, not its content. */
-const IDENTITY = new Set(["id", "number", "login", "name", "full_name", "tag_name", "title", "state", "merged", "status", "conclusion", "url", "reason", "type", "sha", "ref", "head_branch", "head_sha", "at"]);
-/** Participants a feed row's `notify` keeps (the inbox has them all). */
-export const FEED_PARTICIPANTS = 20;
-/** Items a feed row's list keeps: the first FEED_LIST - 1 and the last. */
-export const FEED_LIST = 5;
-
-const cut = (v: unknown): unknown => (typeof v === "string" && v.length > FEED_TEXT ? v.slice(0, FEED_TEXT - 1) + "…" : v);
-/** An object's identity fields, in its own key order; `depth` more levels of objects so reduced. */
-const identity = (o: unknown, depth = 1): unknown => {
-  if (o === null || typeof o !== "object" || Array.isArray(o)) return cut(o);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-    if (v === null || Array.isArray(v)) continue;
-    if (typeof v !== "object") {
-      if (IDENTITY.has(k)) out[k] = cut(v);
-    } else if (depth > 0) {
-      const inner = identity(v, depth - 1) as Record<string, unknown>;
-      if (Object.keys(inner).length) out[k] = inner;
-    }
-  }
-  return out;
-};
-const ends = <T>(a: T[]): T[] => (a.length > FEED_LIST ? [...a.slice(0, FEED_LIST - 1), a[a.length - 1]] : a);
-
-/**
- * A feed row's data, slim (~300 B; the storage audit, program reads.md): the global feed says who
- * did what where, and the repository keeps the payload (GET /repos/:o/:r/events reads the Repo
- * DO). Top-level scalars stay (text cut to FEED_TEXT), nested objects keep their identity fields
- * (and their objects', one level down), lists FEED_LIST items so reduced (the first ones and the
- * last), and `notify` its first FEED_PARTICIPANTS participants and its subject's identity.
- */
-export function slimData(data: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(data)) {
-    if (k === "notify") {
-      const n = v as { participants?: { login?: unknown; reason?: unknown }[]; subject?: unknown } | null;
-      out.notify = {
-        participants: (n?.participants ?? []).slice(0, FEED_PARTICIPANTS).map((p) => ({ login: p.login, reason: p.reason })),
-        ...(n?.subject && typeof n.subject === "object" ? { subject: identity(n.subject) } : {}),
-      };
-    } else if (Array.isArray(v)) out[k] = ends(v).map((x) => identity(x));
-    else out[k] = identity(v);
-  }
-  return out;
-}
-
-/** Collaborator roles (GitHub's, or the old ones) as the index and `/api/*` name them. */
-export function legacyRole(r: string | null): "reader" | "writer" | "admin" | null {
-  if (!r) return null;
-  if (r === "admin") return "admin";
-  return r === "read" || r === "pull" || r === "triage" || r === "reader" ? "reader" : "writer";
-}
 
 /** A handle's owner, lowercased: `owner/name`, or the acceptance org for a bare name. */
 export const OWNER_OF = (col: string) => `CASE WHEN instr(${col}, '/') > 0 THEN lower(substr(${col}, 1, instr(${col}, '/') - 1)) ELSE 'acceptance' END`;
@@ -213,6 +67,34 @@ const BACKFILL: { table: string; rid: string; bytes: string }[] = [
   { table: "feed", rid: "(SELECT x.id FROM repos x WHERE x.repo = feed.repo AND feed.repo_seq > x.gone_seq)", bytes: "length(repo) + length(data)" },
 ];
 export const BACKFILL_ROWS = 2000;
+
+/**
+ * The backfill into Tenant DOs (program reads.md "Tenants", step 2): every table's rows, in rowid
+ * order, each to its tenant's DO, found by its owner's login in the directory. Rows without a
+ * repository id (from before ids, or a deleted repository's) aren't any tenant's, nor feed rows
+ * past the window. Account rows go by the account's own login (a Bot's tenant is its owner's).
+ */
+const TENANT_BACKFILL: { table: keyof AbsorbRows; cols: string; where: string; owner: string }[] = [
+  { table: "accounts", cols: "login, id, type, bot_owner, seq", where: "1", owner: "login" },
+  { table: "org_members", cols: "org, login, role, seq", where: "1", owner: "org" },
+  { table: "org_base", cols: "org, base, seq", where: "1", owner: "org" },
+  { table: "teams", cols: "org, tid, slug, deleted, seq", where: "1", owner: "org" },
+  { table: "team_members", cols: "org, tid, login, present, seq", where: "1", owner: "org" },
+  {
+    table: "repos",
+    cols: "id, repo, created_at, visibility, head, refs, updated_at, last_push, open_reviews, state_v, seen_seq",
+    where: "id IS NOT NULL AND created_at IS NOT NULL",
+    owner: "owner",
+  },
+  { table: "access", cols: "rid, repo, login, role, refs, seq", where: "rid IS NOT NULL", owner: OWNER_OF("repo") },
+  { table: "team_grants", cols: "rid, repo, tid, role, seq", where: "rid IS NOT NULL", owner: OWNER_OF("repo") },
+  { table: "review_index", cols: "rid, repo, kind, number, state, updated_at, data, v", where: "rid IS NOT NULL", owner: OWNER_OF("repo") },
+  { table: "feed", cols: "rid, repo, repo_seq, type, agent, agent_id, kind, at, data", where: "rid IS NOT NULL AND at >= ?", owner: OWNER_OF("repo") },
+];
+/** Rows one backfill page reads, its bytes, and the tenants it writes (one DO call each). */
+export const TENANT_BACKFILL_ROWS = 200;
+export const TENANT_BACKFILL_BYTES = 512 * 1024;
+export const TENANT_BACKFILL_TENANTS = 8;
 export const BACKFILL_BYTES = 1 << 20;
 /** Legacy role → rank (0: none). */
 export const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
@@ -240,12 +122,6 @@ export const rankArgs = (name: string) => [name, ...Array(4).fill(name.toLowerCa
 
 const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
 
-/** Teams one event may mention, and members one team mention reaches (the notify consumer caps recipients at 50 anyway). */
-export const MAX_TEAMS = 10;
-export const TEAM_MEMBERS = 50;
-
-/** `readersOf`'s answer: readers by repository, `behind` repositories, and expanded team mentions. */
-export type Readers = Record<string, string[]> & { behind?: string[]; teams?: Record<string, Record<string, string[]>> };
 
 /**
  * The index schema from before versions began (githost 1e8d7149), frozen: version 1 of
@@ -385,10 +261,6 @@ export const INDEX_MIGRATIONS: readonly Migration[] = [
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
 ];
 
-/** How long the feed keeps an event, and the index a closed review (the storage audit, program reads.md). */
-export const FEED_KEEP_MS = 90 * 86_400_000;
-/** Rows one retention pass deletes (their mirror deletes are one drain page). */
-export const FEED_PRUNE_PAGE = 500;
 
 export class Index extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -410,6 +282,11 @@ export class Index extends DurableObject<Env> {
       this.setMetaRow("retention_started", "1");
       void ctx.storage.setAlarm(Date.now());
     }
+    // The backfill into Tenant DOs: started once, driven by the alarm until it's done.
+    if (this.meta("tenant_bf") === null) {
+      this.setMetaRow("tenant_bf", JSON.stringify({ i: 0, after: 0 }));
+      void ctx.storage.setAlarm(Date.now());
+    }
     this.done = this.meta("rid_backfill") === "done";
     if (!this.done) {
       if (this.backfillLeft()) void ctx.storage.setAlarm(Date.now());
@@ -426,7 +303,18 @@ export class Index extends DurableObject<Env> {
   async sync(): Promise<MirrorStatus> {
     await migrateD1(this.sql, this.env.DB_INDEX, "index");
     await this.mirror.flush();
-    return this.mirror.status();
+    // The Tenants are filled from here (nothing else writes this DO since step 4's expand): one
+    // backfill page per call, and pending until it's done, so an upgrade is ready only once
+    // every tenant has its rows (reads come from them).
+    let left = false;
+    try {
+      left = (await this.tenantBackfill()).left;
+    } catch (e) {
+      console.error("tenant backfill (sync): retrying", e);
+      left = true;
+    }
+    const st = this.mirror.status();
+    return { ...st, pending: st.pending + (left ? 1 : 0) };
   }
 
   // ---- the rid backfill: bounded, one alarm at a time ----
@@ -482,6 +370,89 @@ export class Index extends DurableObject<Env> {
     return { left: !this.done };
   }
 
+  /**
+   * One page of the backfill into Tenant DOs: at most TENANT_BACKFILL_ROWS rows (and
+   * TENANT_BACKFILL_BYTES) of the current table past its cursor, one directory query for their
+   * owners' tenants, and one absorb() per tenant, at most TENANT_BACKFILL_TENANTS (the page ends
+   * before the row that would need one more). The cursor moves only once every call succeeded, so
+   * a failure repeats the page (absorb is idempotent). Bounded: 1 + TENANT_BACKFILL_TENANTS
+   * subrequests of this DO's own per page.
+   */
+  async tenantBackfill(): Promise<{ left: boolean }> {
+    // Tables with nothing left are passed in the same call (local SQL only); the page is the first with rows.
+    let cur: { i: number; after: number };
+    let spec: (typeof TENANT_BACKFILL)[number];
+    let rows: Record<string, SqlStorageValue>[];
+    for (;;) {
+      const raw = this.meta("tenant_bf");
+      if (raw === null || raw === "done") return { left: false };
+      cur = JSON.parse(raw) as { i: number; after: number };
+      const s = TENANT_BACKFILL[cur.i];
+      if (!s) {
+        this.setMetaRow("tenant_bf", "done");
+        return { left: false };
+      }
+      spec = s;
+      const args: unknown[] = [cur.after];
+      if (spec.table === "feed") args.push(Date.now() - FEED_KEEP_MS);
+      rows = this.sql
+        .exec<Record<string, SqlStorageValue>>(
+          `SELECT rowid AS _k, ${spec.owner} AS _o, length(CAST(json_array(${spec.cols}) AS TEXT)) AS _n, ${spec.cols} FROM ${spec.table}
+           WHERE rowid > ? AND ${spec.where} ORDER BY rowid LIMIT ?`,
+          ...args,
+          TENANT_BACKFILL_ROWS,
+        )
+        .toArray();
+      if (rows.length) break;
+      if (!this.nextTable(cur.i).left) return { left: false };
+    }
+    const tenants = await tenantsOfLogins(this.env.DB_ACCOUNTS, rows.map((r) => String(r._o)));
+    // The directory isn't in DB_ACCOUNTS yet (the Registry migrates it after a deploy): come back.
+    if (tenants === null) return { left: true };
+    const groups = new Map<number, Record<string, unknown>[]>();
+    let last = cur.after;
+    let bytes = 0;
+    let full = rows.length === TENANT_BACKFILL_ROWS;
+    for (const r of rows) {
+      const k = Number(r._k);
+      const t = tenants.get(String(r._o).toLowerCase());
+      if (t !== undefined && !groups.has(t) && groups.size >= TENANT_BACKFILL_TENANTS) {
+        full = true;
+        break;
+      }
+      bytes += Number(r._n);
+      if (bytes > TENANT_BACKFILL_BYTES && last > cur.after) {
+        full = true;
+        break;
+      }
+      last = k;
+      if (t === undefined) continue; // an owner the directory no longer has: no tenant to give it to
+      // The tenant's row: the table's own columns, without the cursor's, the owner's or the org's.
+      const row: Record<string, SqlStorageValue> = {};
+      for (const [c, v] of Object.entries(r)) if (!c.startsWith("_") && c !== "org") row[c] = v;
+      let list = groups.get(t);
+      if (!list) groups.set(t, (list = []));
+      list.push(row);
+    }
+    await Promise.all([...groups].map(([t, list]) => tenantStub(this.env, t).absorb(t, { [spec.table]: list } as unknown as AbsorbRows)));
+    if (!full) return this.nextTable(cur.i);
+    this.setMetaRow("tenant_bf", JSON.stringify({ i: cur.i, after: last }));
+    return { left: true };
+  }
+
+  /** The tenant backfill's next table, or done after the last. */
+  private nextTable(i: number): { left: boolean } {
+    const left = i + 1 < TENANT_BACKFILL.length;
+    this.setMetaRow("tenant_bf", left ? JSON.stringify({ i: i + 1, after: 0 }) : "done");
+    return { left };
+  }
+
+  /** The backfill into Tenant DOs from the start (after a Tenant DO was lost, say): the alarm drives it. */
+  async restartTenantBackfill(): Promise<void> {
+    this.setMetaRow("tenant_bf", JSON.stringify({ i: 0, after: 0 }));
+    await this.ctx.storage.setAlarm(Date.now());
+  }
+
   async alarm(): Promise<void> {
     // The mirror first: it re-arms itself while it has work; the backfill's re-arm comes after.
     await this.mirror.alarm();
@@ -491,7 +462,14 @@ export class Index extends DurableObject<Env> {
       pruneByTime(this.sql, { table: "review_index", time: "updated_at", where: "state IN ('closed', 'merged')", cutoff: n - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now: n }),
     );
     this.mirror.d1SizeCheck("DB_INDEX");
-    if (this.backfill().left) {
+    let tenantsLeft = false;
+    try {
+      tenantsLeft = (await this.tenantBackfill()).left;
+    } catch (e) {
+      console.error("tenant backfill: retrying", e);
+      tenantsLeft = true;
+    }
+    if (this.backfill().left || tenantsLeft) {
       const at = await this.ctx.storage.getAlarm();
       if (at === null || at > Date.now() + 1000) await this.ctx.storage.setAlarm(Date.now() + 1000);
     }
@@ -813,7 +791,9 @@ export class Index extends DurableObject<Env> {
         }
       }
       const pub = this.sql.exec<{ v: string }>("SELECT visibility AS v FROM repos WHERE repo = ?", it.repo).toArray()[0]?.v === "public";
-      out[it.repo] = this.readable(it.repo, pub, it.logins.slice(0, 500));
+      // Several events of one repository in a batch: their readers add up (reading is the
+      // repository's, not the event's), never the last event's alone.
+      out[it.repo] = [...new Set([...(out[it.repo] ?? []), ...this.readable(it.repo, pub, it.logins.slice(0, 500))])];
       const ts = (it.teams ?? []).slice(0, MAX_TEAMS);
       if (!ts.length || !it.actor) continue;
       const actor = it.actor.toLowerCase();

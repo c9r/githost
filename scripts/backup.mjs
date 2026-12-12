@@ -366,8 +366,9 @@ export async function backupAll(c, dir) {
       log(`accounts: FAILED ${e.message}`);
     }
   } else log("accounts: skipped (not an administrator's token)");
-  // GET /api/repos: every repository, for an administrator; a full page links the next (Link: rel="next").
-  for (let path = "/api/repos?limit=500"; path; ) {
+  // Every repository for an administrator (GET /api/admin/repos, the directory's), else the
+  // caller's own (GET /api/repos); a full page links the next (Link: rel="next").
+  for (let path = admin.status === 200 ? "/api/admin/repos?limit=500" : "/api/repos?limit=500"; path; ) {
     const r = await c.req("GET", path);
     const repos = await r.json();
     for (const repo of repos) {

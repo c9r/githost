@@ -335,7 +335,11 @@ export function record(
   const participants = new Map<string, Reason>();
   participants.set(issue.author, "author");
   for (const r of db.sql.exec<{ login: string }>("SELECT login FROM issue_assignees WHERE issue = ?", issue.number)) participants.set(r.login, "assign");
-  for (const m of peopleMentions(opts.text)) participants.set(m, "mention");
+  for (const m of peopleMentions(opts.text)) {
+    participants.set(m, "mention");
+    // Kept for involvement (search/involve.ts): everyone an item ever mentioned.
+    db.sql.exec("INSERT OR IGNORE INTO issue_mentions (issue, login) VALUES (?, ?)", issue.number, m);
+  }
   if (opts.reason) for (const [k] of participants) if (participants.get(k) === "author") participants.set(k, opts.reason);
   for (const [login, reason] of opts.also ?? []) participants.set(login, reason);
   participants.delete(a.name);
@@ -594,7 +598,6 @@ export function addComment(db: Db, a: Actor, n: number, body: string, now: numbe
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   touch(db.sql, n, now);
-  if (issue.pull) db.emit(a, "review.commented", { review: n, comment: id, body, path: null, line: null }, now);
   record(db, a, issue, "issue_comment", "created", { comment: id, body }, now, { timeline: false, text: body, reason: "comment" });
   crossReference(db, a, issue, body, now);
   return id;

@@ -67,6 +67,12 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
 "siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
 
+### `GET /api/admin/repos?after=<name>&limit=500` (admin)
+Every repository on the instance, by name, from the directory (what `pnpm backup` pages through):
+rows shaped as `GET /api/repos`'s, with `role` `admin`, `updatedAt` the last push, and `refs`,
+`openReviews` and `lastPush` empty (each org's or person's own list has them), and `Link:
+rel="next"` when the page is full. One D1 query.
+
 ### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
 The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
 backup: a backup must not miss an account the copy lags behind. One call a page.
@@ -107,7 +113,7 @@ always, since workerd keeps no history. docs/BACKUP.md, "On a bad day".
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
 ### `POST /api/admin/mirror/sync` (admin)
-→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}, "index": {…the same}}`. The call to make after every
+→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}, "index": {…the same}}`. `index`'s `pending` also counts the backfill of each org's and person's store (Tenant) from the old index, one page a call. The call to make after every
 deploy (docs/DEPLOY.md): it wakes each D1 writer, applies its migrations and copies one bounded
 batch of its rows to the read copy. Repeat until `pending` is 0; until then reads may see a
 partial copy. Site administrators with a session or a full-access token; fine-grained tokens
@@ -157,9 +163,12 @@ People sign in with GitHub, Google or the instance's OIDC provider through brows
 which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
 
 - `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
-  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool}`: what the instance
-  calls itself, who may join (never the domain list), the enabled providers, and whether the
-  first-admin claim is still open. Limited per address like any anonymous call.
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans"}`: what the
+  instance calls itself, who may join (never the domain list), the enabled providers, whether the
+  first-admin claim is still open, and its plans as the public front page shows them: `null` unless
+  the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
+  {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
+  unlimited; Stripe ids never appear). Limited per address like any anonymous call.
 - `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
   "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities.
 - `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
@@ -272,11 +281,13 @@ second or two.
 ## Repositories
 
 ### `GET /api/repos?after=<name>&limit=500`
-Repositories the caller can read (all, for admins), by name:
+Repositories the caller holds a role on, by name:
 `[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
 "updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
 `refs` doesn't count pull request heads; `openReviews` counts pull requests open or approved
-(the field keeps its old name).
+(the field keeps its old name). Repositories you hold a role on, across your orgs; site
+administrators and the administrator token get the built-in `acceptance` org's. Every repository
+on the instance is `GET /api/admin/repos`.
 
 Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
 rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
@@ -780,7 +791,8 @@ first; `url` is the status's `target_url`, or the check run's page as an origin-
 only on push or review.
 
 ### `GET /api/pulls?state=open,approved&order=recent|waiting&limit=50&after=<cursor>&repo=<name>`
-Pull requests across every repository the caller can read →
+Pull requests the caller holds a role on, across their orgs; with `repo=`, that repository's
+(any public repository's are readable by anyone) →
 `{"pulls": [row], "cursor": string|null}`. A row is `{"id" (the number), "title",
 "description", "source": "refs/pull/<n>/head", "target": "refs/heads/<branch>", "topic",
 "author", "authorKind", "state": "open"|"approved"|"rejected"|"merged"|"closed", "head",
@@ -882,7 +894,7 @@ and `message` (or a default) the body. Defaults: `Merge pull request #<id>: <tit
 `409 {"error": "conflict", "conflicts": [path], "conflictCommit": oid|null}` (review stays
 approved; `conflictCommit` is the head commit whose replay conflicted, for rebase);
 `409 {"error": "stale"}` if the target moved during the merge (retry).
-`review.merged` carries the same `method`. `mergeable` on a review is for `method: "merge"`; a
+The `pull_request` `closed` event carries it as `merge_method`. `mergeable` on a review is for `method: "merge"`; a
 rebase can conflict where a merge doesn't.
 
 ## Issues and pull requests (GitHub's v3 shapes)
@@ -1360,7 +1372,10 @@ for what happened after its cursor when it is ready.
 → `{"events": [event], "cursor"}`. Oldest first. Omit `after` to start from the beginning;
 pass the returned `cursor` next time (it is opaque, and returned even when `events` is
 empty). With `wait` (max 30), if there is nothing new the request is held until an event
-arrives or `wait` seconds pass (the wait happens inside the index, as one call). `repo` and `types` filter. `limit` is at most 1000. `last=N` (max 1000) instead returns the
+arrives or `wait` seconds pass (at most 3 probes of the feed). `repo` and `types` filter.
+Without `repo=`, `/api/events` and `/api/pulls` (and `/api/reviews`) cover what the caller holds
+a role on, across their orgs; with `repo=`, any public repository's are readable by anyone. There
+is no instance-wide feed. `limit` is at most 1000. `last=N` (max 1000) instead returns the
 newest N matching events, oldest first, with the cursor at the head, so a UI can open on recent
 activity and then poll `after=cursor` (ignores `wait`).
 
@@ -1372,7 +1387,11 @@ keep 5 items (the first four and the last), and `notify` keeps 20 participants a
 the repository's: `GET /api/v3/repos/:owner/:repo/events` has its newest 300 events of the last
 90 days, as GitHub's event list. An `after` older than the window gets `410`
 `{message, cursor, documentation_url}`: some events after it have expired. Read the current
-state, then follow the feed from the returned `cursor`.
+state, then follow the feed from the returned `cursor`. A cursor is a position in one feed:
+the caller's own (without `repo=`) or the repository owner's (with it). A cursor from another
+feed gets the same `410`, as does one stored before the feeds moved from one index to one per
+org or person (ARCHITECTURE.md, "Tenant"). Site administrators and the administrator
+token read the built-in `acceptance` org's feed.
 
 Every `GET` works with only the `githost_session` cookie, so browsers can load the feed and
 `raw` links directly.
@@ -1393,20 +1412,20 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 base branch. A refs/for push produces `pull_request` (`opened`, or `synchronize` with
 `revision`) and no `ref.updated`: the head lives at `refs/pull/<n>/head`.
 
-**Deprecated: `review.*`** (until 0.2.0; CHANGELOG.md). The old names for the same acts are
-still recorded, but the feed leaves them out unless `types` names them, and webhooks and
-`/api/v3` events never carry them. Each has a replacement in the pull request family:
+**Removed: `review.*`.** The old names for these acts (`review.opened`, `review.updated`,
+`review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied`) are gone
+from the feed, even when `types` names them; webhooks and `/api/v3` events never carried them.
+Use their pull request twins:
 
-| deprecated | fields | use |
-|---|---|---|
-| `review.opened` | `review`, `title`, `target`, `head` | `pull_request` `opened` |
-| `review.updated` | `review`, `head`, `revision` | `pull_request` `synchronize` |
-| `review.commented` | `review`, `comment`, `body`, `path`, `line` | `pull_request_review_comment` (on a line) or `issue_comment` |
-| `review.verdict` | `review`, `verdict`, `body` | `pull_request_review` `submitted` |
-| `review.merged` | `review`, `mergedOid`, `method`, `target` | `pull_request` `closed` with `merged: true` |
-| `review.suggestions_applied` | `review`, `comments`, `head` | `pull_request` `synchronize` |
+| removed | use |
+|---|---|
+| `review.opened` | `pull_request` `opened` |
+| `review.updated`, `review.suggestions_applied` | `pull_request` `synchronize` |
+| `review.commented` | `pull_request_review_comment` (on a line) or `issue_comment` |
+| `review.verdict` | `pull_request_review` `submitted` |
+| `review.merged` | `pull_request` `closed` with `merged: true`, `merge_method` |
 
-`review` is the pull request's number. A release that creates its tag produces `ref.updated` (reason
+`number` is the pull request's number. A release that creates its tag produces `ref.updated` (reason
 `release`) too. Webhooks (`…/hooks`, `events: ["release"]` or `["fork"]`) get the same payloads plus
 `repository` and `sender`.
 
@@ -1516,8 +1535,10 @@ at `/<owner>/<name>.git`.
   11 subrequests: authorize() on the fork and on the parent, both states, one engine call.
 
 **Consistency.** Cross-repository views (`/api/events`, `/api/repos/:repo/events`, activity,
-`/api/repos`, `/api/pulls`) read the index, which Cloudflare Queues feed after a write
-returns (Repo DO outbox → `events` → router → `index`). They are eventually consistent: a
+`/api/repos`, `/api/pulls`) read one Tenant (the org's or person's index), which Cloudflare
+Queues feed after a write returns (Repo DO outbox → `events` → router → `index`); a repository
+of another org that you hold a role on reaches your own Tenant one step later. Losing a role
+hides that repository from you in the same request. They are eventually consistent: a
 write shows up there typically within tens of milliseconds locally (median 26 ms, max 50 ms
 in `tests/api`), never before the write itself returned. A client that must see its own
 write polls, or long-polls the feed with `wait`. Per-repository reads (`refs`, `log`,
@@ -2194,7 +2215,10 @@ Every named repository must exist and be readable by you, or the answer is 422 (
 a repository's existence or contents. Each `repo:` is one call to that repository, which checks
 your access and runs the query in the same call: a search costs your credential check, ≤5
 repository calls and, for code and commits, one engine call, **7 subrequests at most**.
-Repository search (`/search/repositories`) stays across everything you can read.
+Repository search (`/search/repositories`) stays across everything you can read. So does
+**your own involvement**: an issue search with no `repo:` whose person qualifiers all name you
+(`@me` or your login) or an agent you own is answered from your own inbox (see
+`/search/issues` below), e.g. `involves:@me is:open`.
 
 Code search reads the **default branch**, as indexed after its last push or merge there
 (usually within a few seconds; see `search/index` below).
@@ -2393,6 +2417,25 @@ the repository itself. 2 subrequests for one repository (credential check, the r
 for five. A change is searchable as soon as it's written: the repository indexes its own issues
 and comments in the same write. After an upgrade, a repository indexes what it already had in
 the background, a page at a time; until it's done, answers from it say `incomplete_results: true`.
+
+**Your involvement, across repositories.** Without `repo:`, `/search/issues` answers for the
+items that involve you or an agent you own: at least one of `author:`, `assignee:`, `mentions:`,
+`commenter:`, `review-requested:` or `involves:`, each with `@me`, your login, or the login of
+an agent you own (someone else's login is 422, as is no person at all). Also: `is:`, `type:`,
+`state:`, `draft:`, `label:`, `no:label|assignee`, `comments:`, the date qualifiers, and words,
+which match **titles** only (bodies and comments are searched with `repo:`). Items come from
+repositories you can still read, with `body: null` (open the item for it). They're kept in your
+own inbox, updated when an item changes in a way the search can see (its title, state, labels,
+assignees, draft or people): you're involved once you author it, are
+assigned, are asked to review, comment, or are mentioned, and so are the owners of agents who
+are. `mentions:` counts mentions in the description and in comments. When an item has more than 50 people, the first
+50 get its updates. After an upgrade, each repository sends its open items in the background, a
+page at a time, at its next activity; closed items enter at their next change. A new comment
+alone doesn't send the item again, so `sort=updated`, `updated:`, `comments:` and `sort=comments`
+are accurate to the hour: they move when something else changes, or once an hour of activity has
+passed. 3 subrequests
+(credential check, your readable repositories, your inbox), 4 when you name an agent;
+past 500 readable repositories, `incomplete_results: true`.
 
 ### `POST /api/v3/search/reindex?after=<name>` (administrators)
 

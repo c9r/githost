@@ -26,6 +26,7 @@ export { Repo } from "./repo";
 export { Account } from "./accounts/account";
 export { Index } from "./events/index-do";
 export { Inbox } from "./events/inbox";
+export { Tenant } from "./tenant";
 import { notifyConsumer, notifyDeliverConsumer } from "./events/notify";
 import { deliveryConsumer, hooksConsumer } from "./hooks/deliver";
 import { indexConsumer, Q, router } from "./events/queue";
@@ -235,6 +236,7 @@ export const BINDINGS: Record<string, BindingKind> = {
   ACCOUNT: "durable-object",
   INDEX: "durable-object",
   INBOX: "durable-object",
+  TENANT: "durable-object",
   ENGINE: "durable-object",
   RUNNER: "durable-object",
   SEARCH: "durable-object",

@@ -9,6 +9,7 @@
 // that a repository keeps its newest REPO_EVENTS_MAX for up to 90 days (GET /repos/:o/:r/events).
 
 import { prunePrefix, retain, retainBy } from "../retention";
+import { type Involved, itemOf } from "../search/involve";
 
 /** GitHub's account type, plus `kind` (ours: agent, human or admin) for today's feed. */
 export interface EventActor {
@@ -34,6 +35,8 @@ export interface RepoRef {
   id: number;
   full_name: string;
   visibility: "private" | "public";
+  /** Its tenant's id (program reads.md "Tenants"): the owner's root account. Absent from DOs made before tenants; consumers then ask the directory. */
+  tenant?: number;
 }
 
 /** The envelope every queue carries (MODEL.md §5). */
@@ -47,6 +50,8 @@ export interface RepoEvent {
   at: string;
   payload: Record<string, unknown>;
   notify?: NotifySpec;
+  /** The issue or pull request's snapshot as the event is sent, for involvement search (search/involve.ts); beside notify, never in payload. */
+  involved?: Involved;
 }
 
 /** What a Repo DO emits; the outbox fills in seq, id, repo and time. */
@@ -89,6 +94,8 @@ export interface RepoFacts {
 export interface OrgRef {
   id: number;
   login: string;
+  /** The account's tenant: its own id, or a Bot's owner's. Absent from DOs made before tenants. */
+  tenant?: number;
 }
 
 /**
@@ -148,16 +155,19 @@ export function setRepoIdentity(sql: SqlStorage, r: Partial<RepoRef> & { full_na
   setMeta(sql, "full_name", r.full_name);
   if (r.id !== undefined) setMeta(sql, "repo_id", String(r.id));
   if (r.visibility) setMeta(sql, "visibility", r.visibility);
+  if (r.tenant) setMeta(sql, "tenant_id", String(r.tenant));
 }
 
 export function repoIdentity(sql: SqlStorage): RepoRef | null {
   const named = getMeta(sql, "full_name") ?? getMeta(sql, "name");
   if (!named) return null;
   const full_name = named.includes("/") ? named : `acceptance/${named}`;
+  const tenant = Number(getMeta(sql, "tenant_id") ?? 0);
   return {
     id: Number(getMeta(sql, "repo_id") ?? 0),
     full_name,
     visibility: (getMeta(sql, "visibility") as RepoRef["visibility"]) ?? "private",
+    ...(tenant ? { tenant } : {}),
   };
 }
 
@@ -168,11 +178,14 @@ export const handleOf = (fullName: string): string => (fullName.toLowerCase().st
 export function setOrgIdentity(sql: SqlStorage, o: OrgRef): void {
   setMeta(sql, "org_id", String(o.id));
   setMeta(sql, "org_login", o.login);
+  if (o.tenant) setMeta(sql, "org_tenant", String(o.tenant));
 }
 
 export function orgIdentity(sql: SqlStorage): OrgRef | null {
   const login = getMeta(sql, "org_login");
-  return login ? { id: Number(getMeta(sql, "org_id") ?? 0), login } : null;
+  if (!login) return null;
+  const tenant = Number(getMeta(sql, "org_tenant") ?? 0);
+  return { id: Number(getMeta(sql, "org_id") ?? 0), login, ...(tenant ? { tenant } : {}) };
 }
 
 /** Where this DO's events come from: a repository, or an organization. */
@@ -266,6 +279,12 @@ export function recentEvents(sql: SqlStorage, offset: number, limit: number, now
 /** Fit an envelope in one queue message: past the cap the payload is `{truncated: true}`. */
 function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
   if (byteSize(ev) <= MAX_MESSAGE) return ev;
+  // The snapshot goes first (the item's next event carries a new one), then the payload, then notify.
+  if ("involved" in ev && ev.involved) {
+    const { involved: _i, ...rest } = ev;
+    if (byteSize(rest) <= MAX_MESSAGE) return rest;
+    ev = rest;
+  }
   const small = { ...ev, payload: { truncated: true } } as RepoEvent | OrgEvent;
   if ("notify" in small && small.notify && byteSize(small) > MAX_MESSAGE) delete small.notify;
   return small;
@@ -319,6 +338,10 @@ export interface OutboxHost {
   keepNewest?: number;
   /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
   state(): { summary: unknown; reviews: StateMessage["reviews"]; registry?: RepoFacts; clear: (sent: number[]) => boolean } | null;
+  /** Snapshots of the issues and pull requests a batch's events are about, those to send (Repo DOs; search/involve.ts). */
+  involved?(numbers: number[]): Involved[];
+  /** The snapshots a batch carried, once it's sent. */
+  involvedSent?(items: Involved[]): void;
 }
 
 /**
@@ -374,13 +397,25 @@ export class Outbox {
     const bodies: QueueBody[] = [];
     let bytes = 0;
     let sentThrough = 0;
+    // An issue or pull request's snapshot, as it is now, on the batch's first event about it, and
+    // only if the index would see a change (search/involve.ts involveChanged).
+    const items = new Map<number, Involved>();
+    const attached: Involved[] = [];
+    if (this.h.involved && "repo" in src) {
+      const nums = [...new Set(rows.map((r) => (r.notify ? itemOf({ type: r.type, notify: JSON.parse(r.notify) }) : null)).filter((n): n is number => n !== null))];
+      for (const it of this.h.involved(nums)) items.set(it.number, it);
+    }
     for (const r of rows) {
-      const ev = fit(envelope(src, r));
+      const base = envelope(src, r);
+      const num = "notify" in base ? itemOf(base) : null;
+      const it = num !== null ? items.get(num) : undefined;
+      const ev = fit(it ? { ...(base as RepoEvent), involved: it } : base);
       const n = byteSize(ev);
       if (bytes + n > MAX_BATCH_BYTES) break;
       bodies.push(ev);
       bytes += n;
       sentThrough = r.seq;
+      if (it && "involved" in ev && ev.involved) (attached.push(it), items.delete(it.number));
     }
     const more = sentThrough !== (rows[rows.length - 1]?.seq ?? 0) || rows.length === MAX_BATCH_MESSAGES - 1;
     let st: ReturnType<OutboxHost["state"]> = null;
@@ -416,6 +451,7 @@ export class Outbox {
       await this.h.storage.setAlarm(Date.now() + 2000);
       return false;
     }
+    if (attached.length) this.h.involvedSent?.(attached);
     if (sentThrough) {
       sql.exec("UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?", sentThrough);
       // The alarm comes back when these are due to go, unless a prune pass is due sooner.

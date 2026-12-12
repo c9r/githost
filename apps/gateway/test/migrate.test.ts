@@ -11,6 +11,7 @@ import { REGISTRY_MIGRATIONS } from "../src/registry";
 import { R2_LAYOUT, r2Layout } from "../src/layout";
 import { REPO_MIGRATIONS } from "../src/repo/schema";
 import { SEARCH_MIGRATIONS } from "../src/search/do";
+import { TENANT_MIGRATIONS } from "../src/tenant";
 import demo1 from "./fixtures/migrations/demo/0001-initial.sql";
 import demo2 from "./fixtures/migrations/demo/0002-note.sql";
 
@@ -70,6 +71,7 @@ describe("DO schema migrations", () => {
     { name: "Registry", list: REGISTRY_MIGRATIONS, stub: () => env.REGISTRY.get(env.REGISTRY.idFromName("migrate-old")) },
     { name: "Index", list: INDEX_MIGRATIONS, stub: () => env.INDEX.get(env.INDEX.idFromName("migrate-old")) },
     { name: "Inbox", list: INBOX_MIGRATIONS, stub: () => env.INBOX.get(env.INBOX.idFromName("migrate-old")) },
+    { name: "Tenant", list: TENANT_MIGRATIONS, stub: () => env.TENANT.get(env.TENANT.idFromName("migrate-old")) },
     { name: "Search", list: SEARCH_MIGRATIONS, stub: () => env.SEARCH.get(env.SEARCH.idFromName("migrate-old")) },
     { name: "Repo with a new aspect", list: [...REPO_MIGRATIONS, PLAIN], stub: () => repoStub(env, "migrate/plain"), apply: true },
   ];
