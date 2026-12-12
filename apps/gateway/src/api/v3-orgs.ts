@@ -20,7 +20,7 @@ import { repoShape, simpleUser } from "./shapes";
 import { descriptionOf } from "./v3-repos";
 import { ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
-import * as IndexReads from "../events/index-reads";
+import { tenantStub } from "../env";
 
 /** The caller as the events name them. */
 const by = (c: V3Ctx): EventActor => actorOf(c.actor.name, c.actor.kind, c.subject.id);
@@ -240,7 +240,8 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
     return rn ? [{ rn, role: r.role }] : [];
   });
   const more = rows.length > skip + pg.perPage;
-  const facts = new Map((await IndexReads.reposByName(c.env, page.map((x) => x.rn.handle))).map((f) => [f.name.toLowerCase(), f]));
+  // The org's own tenant (its id) has its repositories' facts.
+  const facts = new Map((page.length ? await tenantStub(c.env, v.org.id).reposByName(page.map((x) => x.rn.handle)) : []).map((f) => [f.name.toLowerCase(), f]));
   const items = page.map(({ rn, role }) => {
     const f = facts.get(rn.handle.toLowerCase());
     // The name as created (the grant keeps it as typed).
