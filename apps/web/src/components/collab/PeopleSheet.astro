@@ -1,0 +1,64 @@
+---
+/**
+ * A repository's people on one sheet, grouped Admin / Write / Read (lib/people.ts), one row a
+ * principal, people and agents mixed (the stone tells them apart). A row: who, for whom, and the
+ * exact role at its side; under it a MetaLine with where the highest role comes from ("write via
+ * team geo"), and the next source when there is one. Empty groups aren't drawn; a group's count
+ * shows when `counted` (the whole list is on this page).
+ *
+ * @example <PeopleSheet org="acme" groups={page.groups} counted={!page.next} />
+ */
+import IdentityMark from "../IdentityMark.astro";
+import Who from "../Who.astro";
+import { teamPath } from "../../lib/format";
+import type { ExactRole, PeopleGroup, Person, PersonSource } from "../../lib/people";
+interface Props {
+  /** The repository's owner: an organization's teams and membership are named by it. */
+  owner: string;
+  groups: PeopleGroup[];
+  /** The groups hold everyone (no other page): their counts are totals. */
+  counted: boolean;
+  /** Prefix for the group heads' ids (two sheets on one page). */
+  id?: string;
+}
+const { owner, groups, counted, id = "people" } = Astro.props;
+const ROLE: Record<ExactRole, string> = { admin: "Admin", maintain: "Maintain", write: "Write", triage: "Triage", read: "Read" };
+/** How a source gives its role, after the role's word: "via team geo", "as a member of acme". */
+const how = (s: PersonSource, role: ExactRole) =>
+  s.kind === "team" ? "via team" : s.kind === "org" ? (role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "admin" ? "as a site administrator" : "added directly";
+const roleOfSource = (p: Person, s: PersonSource) => s.role ?? p.role;
+---
+<div class="sheet people">
+  {groups.map((g) => (
+    <section class="sheet-group" aria-labelledby={`${id}-${g.key}`}>
+      <h2 id={`${id}-${g.key}`} class="sheet-group-h">{g.title}{counted && <span class="count-quiet">{g.people.length}</span>}</h2>
+      <ul class="sheet-rows">
+        {g.people.map((p) => {
+          const [top, next] = p.sources;
+          const r = top ? roleOfSource(p, top) : p.role;
+          return (
+            <li class="item-row" data-login={p.login}>
+              <IdentityMark name={p.login} kind={p.type} size={32} />
+              <div class="item-main">
+                <p class="pp-who"><Who name={p.login} kind={p.type} size={20} forWhom={p.owner} /></p>
+                {top && (
+                  <p class="meta-line">
+                    <span>{r} {how(top, r)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && " "}<span class="ref">{x}</span></>)}</> : null}</span>
+                    {next && <><span aria-hidden="true">·</span><span>also {roleOfSource(p, next)} {how(next, roleOfSource(p, next))}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && ` and ${p.sources.length - 2} more`}</span></>}
+                  </p>
+                )}
+              </div>
+              <span class="pp-role">{ROLE[p.role]}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  ))}
+</div>
+<style>
+  .people .sheet-group-h .count-quiet { font-size: var(--text-meta); }
+  .pp-who { font-size: var(--text-body); font-weight: var(--fw-medium); }
+  .pp-who :global(.who > a) { color: var(--fg-default); }
+  .pp-role { align-self: center; font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
+</style>
