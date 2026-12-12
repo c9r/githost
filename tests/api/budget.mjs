@@ -21,18 +21,18 @@ const HEADER = "x-githost-subrequests";
  * plat-accounts' measured counts (apps/gateway/test/accounts-budget.test.ts), listed ahead of #29.
  */
 export const CEILINGS = {
-  "DELETE /api/orgs/{org}/members/{u}": 4,
+  "DELETE /api/orgs/{org}/members/{u}": 6, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
   "DELETE /api/principals/{n}/token": 3, // + the owner's agents list, for an agent a person or org owns (accounts-budget.test.ts)
   "DELETE /api/repos/{r}": 6,
   "DELETE /api/v3/notifications/threads/{id}": 2,
   "DELETE /api/v3/orgs/{org}/agents/{a}": 6,
-  "DELETE /api/v3/orgs/{org}/members/{u}": 5,
-  "DELETE /api/v3/orgs/{org}/memberships/{u}": 5,
+  "DELETE /api/v3/orgs/{org}/members/{u}": 7, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
+  "DELETE /api/v3/orgs/{org}/memberships/{u}": 7, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
   "DELETE /api/v3/orgs/{org}/teams/{t}": 4,
   "DELETE /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
   "DELETE /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
   "DELETE /api/v3/repos/{o}/{r}": 5,
-  "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 4,
+  "DELETE /api/v3/repos/{o}/{r}/collaborators/{u}": 6, // + hideRemoved: the person's home from the directory, and the hide there (src/events/tenant-reads.ts)
   // Delegation (api/decisions.ts): authorize ≤3 + 1 Repo DO call. The DO's own Account DO call
   // (≤1, a new principal's id) is reported in x-githost-do-subrequests and held in delegation.mjs.
   "GET /api/v3/repos/{o}/{r}/decisions": 4,
@@ -51,15 +51,16 @@ export const CEILINGS = {
   "GET /api/agents": 2,
   "GET /api/agents/{n}": 2,
   "GET /api/agents/{n}/activity": 2,
-  // The feed (events/index-reads.ts): authenticate + one DB_INDEX batch; `wait=` long-polls by
-  // at most 3 such probes (reads.md decision 3), whatever the wait: 1 + 3.
-  "GET /api/events": 4,
+  // The feed (one Tenant DO, src/events/tenant-reads.ts): authenticate, + with `repo=` the
+  // repository's tenant from the directory, + one probe; `wait=` long-polls by at most 3 probes
+  // (reads.md decision 3), whatever the wait: 1 + 1 + 3.
+  "GET /api/events": 5,
   "GET /api/me": 2, // verify; a token that doesn't verify is charged to its IP too (H4 4a: +1 ANON_LIMITER call)
   "GET /api/me/orgs": 2,
   "GET /api/orgs/{org}/teams/{t}/repos": 3,
   "GET /api/repos": 2,
   "GET /api/repos/{r}": 6, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
-  "GET /api/repos/{r}/events": 6, // authorize ≤3 + ≤3 DB_INDEX probes (wait=)
+  "GET /api/repos/{r}/events": 6, // authorize ≤3 (its policy names the tenant) + ≤3 Tenant probes (wait=)
   "GET /api/repos/{r}/log": 4,
   "GET /api/v3/notifications": 2,
   "GET /api/v3/notifications/count": 2,
