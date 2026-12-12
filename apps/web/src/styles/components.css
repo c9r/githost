@@ -349,11 +349,12 @@ h2 .counter {
 .underline-nav li {
   scroll-snap-align: start;
 }
-/* When the tabs overflow (narrow screens), the hidden side fades out so it reads as "more this way";
+/* When the tabs overflow (narrow screens), the hidden side fades out so it reads as "more this way"
+   (clear for its last 1rem, so a word's tail there doesn't read as a word);
    the Layout script sets data-more and scrolls the current tab into view. */
-.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 3rem), transparent); }
-.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 3rem), transparent); }
-.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent); }
+.underline-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 3.5rem), transparent calc(100% - 1rem)); }
+.underline-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 3.5rem), transparent calc(100% - 1rem)); }
+.underline-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent 1rem, #000 3.5rem, #000 calc(100% - 3.5rem), transparent calc(100% - 1rem)); }
 .underline-nav ul {
   list-style: none;
   margin: 0;
