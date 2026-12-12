@@ -40,13 +40,20 @@
 .brand-name {
   letter-spacing: -0.01em;
 }
-/* The identity's lockup: the mark 20px high (brand-lead), the whole lockup scaled as one, in the 56px header, the word drawn to it (F2b); the dark
-   drawing in dark. No settle here: the brand's motion waits for an arrival to tie it to.
-   The drawings carry room above and below the stones (the word's ascender and the g's descender), so
-   the boxes are sized from the stones: they fill 0.550 of lockup.svg's height and 0.627 of mark-small's. */
+/* The identity's lockup: lockup-small (F8: the stones' gap drawn open for small sizes), the mark 20px
+   high (brand-lead), 18px on phones; the dark drawing in dark. The drawing's height is 1.817 × the mark
+   (id-symbol). Its viewBox keeps the g's descender, so a centered box puts the word's baseline below the
+   nav's: it is lifted onto that baseline (measured with Red Hat Text beside it: 4.5px at 20px, 3.5px at
+   18px). No settle: the brand's motion waits for an arrival to tie it to. */
 .brand-lockup, .brand-mark { display: block; line-height: 0; }
-.brand-lockup, .brand-lockup svg { height: calc(20px / 0.550); }
-/* The phone's mark alone, beside the section's name: 18px, mark-small's size (the README: below 24px), so the name keeps its room. */
+.brand-lockup, .brand-lockup svg { height: calc(20px * 1.817); }
+.brand-lockup { translate: 0 -4.5px; }
+@media (max-width: 47.99rem) {
+  .brand-lockup, .brand-lockup svg { height: calc(18px * 1.817); }
+  .brand-lockup { translate: 0 -3.5px; }
+}
+/* The phone's mark alone, beside the section's name: 18px, mark-small (the README: below 24px). Its
+   viewBox is the mark's own square, so centered is right. */
 .brand-mark, .brand-mark svg { height: calc(18px / 0.627); }
 .brand-lockup svg, .brand-mark svg { width: auto; display: block; }
 .brand .on-dark, .brand-mark { display: none; }
