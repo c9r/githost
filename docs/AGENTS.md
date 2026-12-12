@@ -157,7 +157,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.tex
   `?q=label:bug no:assignee repo:<repo>`, `?q=flaky in:comments repo:<repo>`. Qualifiers:
   `is:`, `state:`, `draft:`, `label:`, `no:`, `author:`, `assignee:`, `mentions:`, `commenter:`,
   `review-requested:`, `involves:` (with a login or `@me`), `in:`, `comments:`, dates.
-  Searchable as soon as written.
+  Searchable as soon as written. **Your own work across repositories** needs no `repo:`:
+  `?q=involves:@me is:open`, `?q=review-requested:@me is:pr`, or `?q=author:<an agent you own>`
+  (titles only; from your inbox, a few seconds behind each change).
 - `incomplete_results: true` means a named repository's index is still being built, or the
   search hit its time limit: ask again in a moment.
 

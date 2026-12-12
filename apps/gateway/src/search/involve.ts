@@ -1,0 +1,187 @@
+// Involvement search (projects/platform/notebooks/search.md, S3): the issues and pull requests a
+// person is involved in, across repositories, from that person's own Inbox DO, with no global
+// table. The Repo DO's outbox puts a snapshot of the item (`involved`) on each issue and pull
+// request event (events/emit.ts); the notify consumer sends it to everyone the item involves and
+// to the owners of the agents among them (events/notify.ts); each Inbox DO keeps one row per item
+// (migrations/inbox/0003-involve.sql) and answers author:, assignee:, mentions:, commenter:,
+// review-requested:, involves:, is:, label:, draft: and title words for its principal.
+import type { RepoRef } from "../events/emit";
+import type { MetaQuery } from "./metaquery";
+import { type IssueRow, issueRows, type Page } from "./repo";
+
+/** At most this many people of each list go in a snapshot (it rides in every delivery). */
+export const PEOPLE_MAX = 50;
+/** Open items one backfill pass sends (one sendBatch, well under 256 KB). */
+export const BACKFILL_PAGE = 10;
+export const ALL = Number.MAX_SAFE_INTEGER;
+
+/** An issue or pull request as involvement search keeps it: search's row without the body, and its people. */
+export type Involved = Omit<IssueRow, "body" | "score"> & {
+  /** Requested reviewers (people, not teams), commenters, and everyone it ever mentioned. */
+  reviewers: string[];
+  commenters: string[];
+  mentions: string[];
+};
+
+/** The backfill's message to the notify queue: an open item's snapshot, with no event behind it. */
+export const INVOLVE = "githost.involve";
+export interface InvolveMessage {
+  type: typeof INVOLVE;
+  /** Unique per send (the Inbox ignores a delivery it has seen). */
+  id: string;
+  repo: RepoRef;
+  at: string;
+  subject: { type: "Issue" | "PullRequest"; number: number; title: string; url: string };
+  involved: Involved;
+}
+
+/** The backfill's messages for `items` of `repo`. */
+export function involveMessages(repo: RepoRef, handle: string, items: Involved[], now: number): InvolveMessage[] {
+  return items.map((it) => ({
+    type: INVOLVE,
+    id: `${repo.id || repo.full_name}:involve:${it.number}:${it.updated_at}`,
+    repo,
+    at: new Date(now).toISOString(),
+    subject: { type: it.pull ? "PullRequest" : "Issue", number: it.number, title: it.title, url: `/api/v3/repos/${handle}/${it.pull ? "pulls" : "issues"}/${it.number}` },
+    involved: it,
+  }));
+}
+
+/** Snapshots of items `numbers`, as they are now (the Repo DO's SQL). */
+export function involvedOf(sql: SqlStorage, numbers: number[]): Involved[] {
+  return issueRows(sql, numbers).map(({ body: _b, score: _s, ...r }) => {
+    const list = (q: string) => sql.exec<{ login: string }>(q, r.number, PEOPLE_MAX).toArray().map((x) => x.login);
+    return {
+      ...r,
+      reviewers: list("SELECT login FROM pull_reviewers WHERE pull = ? AND kind != 'team' ORDER BY login LIMIT ?"),
+      commenters: list("SELECT DISTINCT author AS login FROM comments WHERE review = ? ORDER BY author LIMIT ?"),
+      mentions: list("SELECT login FROM issue_mentions WHERE issue = ? ORDER BY login LIMIT ?"),
+    };
+  });
+}
+
+/** The issue or pull request an event is about, if any (it carries a snapshot). */
+export function itemOf(ev: { type: string; notify?: { subject: { type: string; number?: number } } | null }): number | null {
+  const s = ev.notify?.subject;
+  return s && (s.type === "Issue" || s.type === "PullRequest") && typeof s.number === "number" ? s.number : null;
+}
+
+/** Everyone `item` involves, once each (any case), its author first. */
+export function peopleOf(item: Involved): string[] {
+  const seen = new Map<string, string>();
+  for (const l of [item.author, ...item.assignees, ...item.reviewers, ...item.commenters, ...item.mentions]) if (l && !seen.has(l.toLowerCase())) seen.set(l.toLowerCase(), l);
+  return [...seen.values()];
+}
+
+/**
+ * One backfill page (the alarm's, change 3 of the plan): the next open items above the cursor, to
+ * send to their people's Inbox DOs; closed ones enter at their next event. Returns the snapshots
+ * and the cursor to store once they're sent (ALL when no open item is left).
+ */
+export function involveBackfill(sql: SqlStorage): { items: Involved[]; through: number } | null {
+  const at = Number(sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'involve_backfill_through'").toArray()[0]?.v ?? ALL);
+  if (at >= ALL) return null;
+  const open = sql
+    .exec<{ number: number }>(
+      `SELECT i.number FROM issues i LEFT JOIN reviews r ON r.id = i.number AND i.pull = 1
+       WHERE i.number > ? AND i.state = 'open' AND coalesce(r.state, 'open') NOT IN ('merged', 'closed') ORDER BY i.number LIMIT ?`,
+      at, BACKFILL_PAGE,
+    )
+    .toArray()
+    .map((r) => r.number);
+  return { items: involvedOf(sql, open), through: open.length < BACKFILL_PAGE ? ALL : open[open.length - 1] };
+}
+
+// ---- the Inbox DO's side ----
+
+type Raw = Omit<Involved, "labels" | "assignees" | "reviewers" | "commenters" | "mentions"> & {
+  repo_name: string; labels: string; assignees: string; reviewers: string; commenters: string; mentions: string;
+};
+
+/** Keep `item` of `repo` (newer or as new as the row held; an older snapshot is ignored). True if kept. */
+export function keepInvolved(sql: SqlStorage, repo: RepoRef & { handle: string }, item: Involved): boolean {
+  const old = sql.exec<{ id: number; updated_at: number; repo_id: number }>("SELECT id, updated_at, repo_id FROM involved WHERE repo_name = ? AND number = ?", repo.handle, item.number).toArray()[0];
+  // A repository made again under the name is another one: its rows replace the old one's as they come.
+  if (old && old.repo_id === repo.id && old.updated_at > item.updated_at) return false;
+  const j = JSON.stringify;
+  if (old) sql.exec("DELETE FROM involved_fts WHERE rowid = ?", old.id);
+  const id = sql
+    .exec<{ id: number }>(
+      `INSERT INTO involved (repo_name, repo_id, repo, number, pull, title, author, state, state_reason, merged, draft, labels, assignees, reviewers, commenters, mentions,
+                             comments, created_at, updated_at, closed_at, merged_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (repo_name, number) DO UPDATE SET repo_id = excluded.repo_id, repo = excluded.repo, pull = excluded.pull, title = excluded.title,
+         author = excluded.author, state = excluded.state, state_reason = excluded.state_reason, merged = excluded.merged, draft = excluded.draft,
+         labels = excluded.labels, assignees = excluded.assignees, reviewers = excluded.reviewers, commenters = excluded.commenters, mentions = excluded.mentions,
+         comments = excluded.comments, created_at = excluded.created_at, updated_at = excluded.updated_at, closed_at = excluded.closed_at, merged_at = excluded.merged_at
+       RETURNING id`,
+      repo.handle, repo.id, j({ id: repo.id, full_name: repo.full_name, visibility: repo.visibility }), item.number, item.pull, item.title, item.author,
+      item.state, item.state_reason, item.merged, item.draft, j(item.labels), j(item.assignees), j(item.reviewers), j(item.commenters), j(item.mentions),
+      item.comments, item.created_at, item.updated_at, item.closed_at, item.merged_at,
+    )
+    .one().id;
+  sql.exec("INSERT INTO involved_fts (rowid, title) VALUES (?, ?)", id, item.title);
+  return true;
+}
+
+const LISTS: Record<string, string> = { assignee: "assignees", review_requested: "reviewers", commenter: "commenters", mention: "mentions" };
+
+function personSql(role: string | null, login: string, args: unknown[]): string {
+  const parts: string[] = [];
+  if (role === null || role === "author") (parts.push("v.author = ?"), args.push(login));
+  for (const [r, col] of Object.entries(LISTS))
+    if (role === null || role === r) (parts.push(`EXISTS (SELECT 1 FROM json_each(v.${col}) WHERE lower(value) = lower(?))`), args.push(login));
+  return parts.length === 1 ? parts[0] : `(${parts.join(" OR ")})`;
+}
+
+/**
+ * A page of the principal's involvement matching `q` (people already resolved to logins), in the
+ * repositories `readable` names (handles), and the total. Title words only: bodies and comments
+ * aren't kept here (a repo: search reads them).
+ */
+export function searchInvolved(
+  sql: SqlStorage, q: MetaQuery, readable: string[], kinds: { issues: boolean; pulls: boolean }, p: Page,
+): { total: number; rows: (Involved & { repo: string; repo_ref: RepoRef })[] } {
+  const w: string[] = ["v.repo_name IN (SELECT value FROM json_each(?))"];
+  const args: unknown[] = [JSON.stringify(readable)];
+  if (!kinds.issues) w.push("v.pull = 1");
+  if (!kinds.pulls) w.push("v.pull = 0");
+  let join = "";
+  if (q.words.length) {
+    if (q.cols && !q.cols.includes("title")) w.push("0");
+    else {
+      join = "JOIN involved_fts f ON f.rowid = v.id AND involved_fts MATCH ?";
+      args.unshift(q.words.map((x) => `"${x.replace(/"/g, '""')}"*`).join(" AND "));
+    }
+  }
+  for (const person of q.people) w.push(personSql(person.roles?.[0] ?? null, person.login, args));
+  for (const l of q.labels) (w.push("EXISTS (SELECT 1 FROM json_each(v.labels) WHERE lower(value->>'name') = lower(?))"), args.push(l));
+  const IS: Record<string, string> = {
+    issue: "v.pull = 0", pr: "v.pull = 1", open: "v.state = 'open'", closed: "v.state = 'closed'",
+    merged: "v.merged = 1", unmerged: "(v.pull = 1 AND v.merged = 0 AND v.state = 'closed')", draft: "v.draft = 1",
+  };
+  for (const v of q.is) w.push(IS[v] ?? "1");
+  for (const v of q.no) w.push(v === "label" ? "json_array_length(v.labels) = 0" : "json_array_length(v.assignees) = 0");
+  if (q.draft !== null && q.draft !== undefined) w.push(q.draft ? "v.draft = 1" : "(v.pull = 1 AND v.draft = 0)");
+  const COLS: Record<string, string> = { created_at: "v.created_at", updated_at: "v.updated_at", closed_at: "v.closed_at", merged_at: "v.merged_at", comments: "v.comments" };
+  for (const [col, r] of [...Object.entries(q.ranges), ...Object.entries(q.nums)]) {
+    const c = COLS[col] ?? "NULL";
+    if (r.lo !== null) (w.push(`${c} >= ?`), args.push(r.lo));
+    if (r.hi !== null) (w.push(`${c} < ?`), args.push(r.hi));
+  }
+  const from = `FROM involved v ${join} WHERE ${w.join(" AND ")}`;
+  const total = sql.exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...args).one().n;
+  const dir = p.order === "asc" ? "ASC" : "DESC";
+  const SORT: Record<string, string> = { created: "v.created_at", updated: "v.updated_at", comments: "v.comments" };
+  const order = p.sort && SORT[p.sort] ? `${SORT[p.sort]} ${dir}` : join ? `f.rank ${p.order === "asc" ? "DESC" : "ASC"}, v.updated_at DESC` : `v.updated_at ${dir}`;
+  const rows = sql.exec<Raw & { repo: string }>(`SELECT v.* ${from} ORDER BY ${order}, v.id DESC LIMIT ? OFFSET ?`, ...args, p.limit, p.offset).toArray();
+  return {
+    total,
+    rows: rows.map((r) => ({
+      ...r,
+      repo: r.repo_name,
+      repo_ref: JSON.parse(r.repo) as RepoRef,
+      labels: JSON.parse(r.labels), assignees: JSON.parse(r.assignees), reviewers: JSON.parse(r.reviewers), commenters: JSON.parse(r.commenters), mentions: JSON.parse(r.mentions),
+    })),
+  };
+}
