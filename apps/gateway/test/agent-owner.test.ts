@@ -58,4 +58,16 @@ describe("agent_owner", () => {
     await runDurableObjectAlarm(stub);
     expect((await ok("GET", "/api/v3/users/ao-pbot")).agent_owner).toEqual({ login: "ao-pat", type: "User" });
   });
+
+  it("an agent whose owner is gone looks once, records that it did, and shows type null", async () => {
+    const ina = await user("ao-quin");
+    await ok("POST", "/api/v3/user/agents", { login: "ao-qbot" }, ina);
+    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("ao-qbot"));
+    // As an older agent whose owner (id known) has since gone: no type, and none to find.
+    await runInDurableObject(stub, (_i, state: DurableObjectState) => state.storage.sql.exec("UPDATE account SET owner = 'ao-gone', owner_type = NULL"));
+    await runDurableObjectAlarm(stub);
+    const kept = await runInDurableObject(stub, (_i, state: DurableObjectState) => state.storage.sql.exec<{ t: string | null }>("SELECT owner_type AS t FROM account").one().t);
+    expect(kept).toBe("");
+    expect((await ok("GET", "/api/v3/users/ao-qbot")).agent_owner).toEqual({ login: "ao-gone", type: null });
+  });
 });
