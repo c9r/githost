@@ -10,6 +10,7 @@ import { engineFetch } from "../budget";
 import { codeJson } from "../code/engine";
 import { type Env, json, publicOrigin, repoStub } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
+import { ghRefusal } from "../plans/plans-refusal";
 import { PART } from "../packstore";
 import type { Kind } from "../registry";
 import type { Actor, RefRow, Update } from "../repo";
@@ -357,6 +358,11 @@ async function reserve(c: V3Ctx, id: number, size: number, uploadId: string | nu
   if (out === "no release") return ghError(404, "Not Found");
   if (out === "exists") return ghError(422, "Validation Failed", { errors: [{ resource: "ReleaseAsset", field: "name", code: "already_exists" }] });
   if (out === "full") return ghError(422, "a release holds at most 1000 assets");
+  if ("refused" in out && out.refused) {
+    // Plans: no room in the owner's storage (M6), refused before anything is stored.
+    const g = ghRefusal(out.refused, publicOrigin(c.env, c.url));
+    return ghError(403, g.message, g.extra);
+  }
   return out;
 }
 
@@ -395,7 +401,7 @@ async function startMultipart(c: V3Ctx): Promise<Response> {
   const key = assetKey(c.repo.key, id, r.asset.id);
   const up = await c.env.PACKS.createMultipartUpload(key, { httpMetadata: { contentType: r.asset.contentType } });
   const again = await c.stub.reserveAsset(actorOf(c), id, { name: r.asset.name, label: r.asset.label, contentType: r.asset.contentType, size, uploadId: up.uploadId });
-  if (typeof again === "string") return ghError(409, "the asset changed; retry");
+  if (typeof again === "string" || "refused" in again) return ghError(409, "the asset changed; retry");
   const b = base(c);
   return json(
     {

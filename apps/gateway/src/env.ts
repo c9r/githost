@@ -100,6 +100,14 @@ export interface Env {
   AUTH_OIDC_NAME?: string;
   /** Secret: the setup command's one-time code for claiming the instance as its first administrator. */
   ADMIN_CLAIM?: string;
+  /** Billing (docs/DEPLOY.md "Billing with Stripe"), off unless both secrets and PLANS are set. Secret: Stripe's API key. */
+  STRIPE_SECRET_KEY?: string;
+  /** Secret: the webhook endpoint's signing secret (whsec_…). */
+  STRIPE_WEBHOOK_SECRET?: string;
+  /** Optional: a customer portal configuration id (bpc_…); default: the Stripe account's default. */
+  STRIPE_PORTAL_CONFIGURATION?: string;
+  /** Tests only: where the Stripe API is (stripe-mock); default https://api.stripe.com. */
+  STRIPE_API_BASE?: string;
 }
 
 export function registry(env: Env) {

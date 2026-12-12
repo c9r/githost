@@ -26,6 +26,7 @@ Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, an
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Set only with `pnpm selfhost --acceptance`. Without it, those three routes answer 404.
 - `SETUP_TOKEN`: new on every `pnpm selfhost` run, and good for 30 minutes from it (its value starts with its expiry time). It is good only for `/-/setup/*` (`src/setup/migrate.ts`), which the command calls after deploying to migrate every store. Without it, or with a wrong or expired token, that route answers 404.
 - `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in ([SIGNIN.md](SIGNIN.md)).
+- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`: billing, only if you run paid plans ("Billing with Stripe" below). These come from Stripe, so you put them yourself; `pnpm selfhost` leaves secrets the Worker already has alone. Without them there is no billing.
 - `JOB_TOKEN_KEYS`: keys that sign CI jobs' `GITHUB_TOKEN`s, as JSON `[{"kid": "k1", "key": "<base64 of 32 random bytes>"}]`. The first key signs and every key verifies, so to rotate: put the new key first, deploy, wait a day (tokens live at most 24 h), then drop the old one. Without it, jobs get no token.
 
 `wrangler.production.jsonc` is a template. Its route (`git.example.com`), `PUBLIC_ORIGIN`, resource names and D1 ids are placeholders. `pnpm selfhost` renders the instance's own config from it as `wrangler.selfhost.jsonc`, with its hostname, `<prefix>-*` names, D1 ids and digest-pinned images.
@@ -92,7 +93,7 @@ githost is one product. A host with no `PLANS` var has no plans, no limits and n
 }
 ```
 
-- **Limits are in units people can predict.** `ciMinutes` counts CI minutes a calendar month (UTC): each job's own run time, rounded up to a minute per job, as GitHub counts Actions minutes. `storage` is bytes of live packs. `repositories` and `agents` are counts (exact, no grace). A missing limit is no limit. A malformed `PLANS` fails every request rather than silently running without limits.
+- **Limits are in units people can predict.** `ciMinutes` counts CI minutes a calendar month (UTC): each job's own run time, rounded up to a minute per job, as GitHub counts Actions minutes. `storage` is bytes of everything kept for the account's repositories: live packs, release assets, CI artifacts and caches (not CI logs, which retention bounds). Uploads are checked when they're reserved, as pushes are. `repositories` and `agents` are counts (exact, no grace). A missing limit is no limit. A malformed `PLANS` fails every request rather than silently running without limits.
 - **A plan's numbers are where warnings start, not a wall.** At 80% and 100% the account is told: in its inbox once each (once a month for CI minutes; for storage once per crossing, so storage that falls well below and rises again is told again), on its Plan page, in its repositories' headers (for their administrators), and in a `remote:` line on every push while it's over 80%. Refusing starts only past the number times `grace` (default 1.1, so 110%). A CI job that's already running always finishes.
 - **Pushes are never charged or refused for time,** only for storage. What a push costs the operator in engine time (the engine runs until it has been idle `ENGINE_IDLE_MS`) is recorded per account as **engine minutes**, an operator's figure (pushes only, not the whole engine bill: fetches, merges, repacks and prewarming aren't in it): `GET /api/v3/admin/accounts/<login>/plan` shows it to site administrators, and nobody else sees it. It's how an operator spots the rare repository that keeps an engine up around the clock. The fair-use answer is to talk to that account, not to throttle it. Engine minutes are recorded only with plans on: recording them on every instance would add an Account DO call to every push.
 - **`price`** is free text for people (the Plan page, a pricing page). **`stripePrice`** names the Stripe price that buys the plan (billing's Checkout).
@@ -169,3 +170,59 @@ What [SELFHOST.md](SELFHOST.md)'s command does, as wrangler commands, for anyone
 8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.mjs` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
 
 After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.mjs`) assumes away. See "Request bodies" above. The rest of the first-deploy checklist is in SELFHOST.md, "What only a real deploy can prove".
+
+## Billing with Stripe (optional)
+
+githost has no billing unless you turn it on. Self-hosters normally never do. If you run paid plans on your own instance, with your own Stripe account, three things together turn it on:
+
+1. A `PLANS` var in which at least one plan has a `stripePrice`. Plans and their limits are described with the plans configuration. Each plan is a name, a `label`, an optional `description`, optional limits, and for a paid plan the Stripe price id of its recurring price. `default` names the plan every account has until it pays, and falls back to after a subscription ends.
+2. The `STRIPE_SECRET_KEY` secret: your account's secret key, or better a restricted key with write access to Customers, Checkout Sessions, Customer portal and Subscriptions.
+3. The `STRIPE_WEBHOOK_SECRET` secret: the signing secret (`whsec_…`) of the webhook endpoint below.
+
+If any of the three is missing, every `/api/billing/*` route answers 404 and the billing pages don't show. If `PLANS` is set without the Stripe secrets, plans and their limits still apply, with nothing to buy.
+
+### What it does
+
+- **Upgrading:** an account owner (a person for themselves, or an org's owner for the org) chooses a paid plan in the Billing box under their plan (Settings → Plan, or the org's settings). githost creates a Stripe customer for the account, records it in the account's Durable Object, and redirects to a Stripe Checkout Session in subscription mode for the plan's price. The session's `client_reference_id`, its metadata and the subscription's metadata name the account (`githost_account`, `githost_account_id`). Success and cancel both return to that page.
+- **Managing:** "Manage billing" opens a Stripe customer portal session for the account's recorded customer. There the owner changes plan, updates the card, sees invoices, or cancels.
+- **Webhooks:** `POST /api/billing/webhook` verifies `Stripe-Signature` (HMAC-SHA256, five minutes' tolerance) before reading anything else. It finds the account from githost's metadata, which is only a pointer. It checks the event's customer against the one the account recorded, and records the event id. Then it answers 200 straight away, with one Durable Object call. The account's own queue then applies the event, one at a time: it re-reads the subscription from Stripe, checks that the customer is again the account's, and sets the plan the subscription's current state entitles. So repeated, late and out-of-order deliveries all end at Stripe's current state.
+- **Downgrades:** `active`, `trialing` and `past_due` keep the paid plan (`past_due` means Stripe is still retrying the card). `unpaid`, `canceled`, `incomplete_expired` and `paused` fall back to the default plan. Nothing is deleted. Over a limit, the exceeded resource becomes read-only until usage is back under it or the plan rises.
+- **Deleting an account** must first cancel its subscriptions in Stripe (the Account DO's `billingCancelForDeletion`, which uses `DELETE /v1/subscriptions/:id`), and stop if that fails. githost has no account deletion yet. Whatever adds it calls this first.
+
+The API version githost is written against is `2026-11-18.endive`. githost sends it on every call, and the webhook endpoint should use the same version.
+
+### Turning it on
+
+In Stripe's Dashboard, first in test mode, then the same again in live mode:
+
+1. **Products and prices:** one product per paid plan, each with a recurring price. Put each price id (`price_…`) in that plan's `stripePrice`.
+2. **Customer portal** (Settings → Billing → Customer portal): save a configuration that lets customers cancel (at period end is the kind choice), update payment methods and see invoices. To let them switch plans, add your plans' products and prices under "Subscriptions → customers can switch plans". To use a configuration other than the default, set its id (`bpc_…`) as the `STRIPE_PORTAL_CONFIGURATION` var.
+3. **Webhook endpoint** (Developers → Webhooks → Add destination): snapshot events, API version `2026-11-18.endive`, URL `https://<your origin>/api/billing/webhook`, and these events:
+   `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`, `invoice.payment_failed`.
+   Or, with the API: `curl https://api.stripe.com/v1/webhook_endpoints -u "$STRIPE_SECRET_KEY:" -d url=https://<your origin>/api/billing/webhook -d api_version=2026-11-18.endive -d "enabled_events[]=checkout.session.completed" -d "enabled_events[]=customer.subscription.created" …` (one `enabled_events[]` per event). The response's `secret` is the signing secret.
+4. **Secrets and plans:**
+   `npx wrangler secret put STRIPE_SECRET_KEY -c wrangler.selfhost.jsonc`
+   `npx wrangler secret put STRIPE_WEBHOOK_SECRET -c wrangler.selfhost.jsonc`
+   (in `apps/gateway`, after a first `pnpm selfhost`), and `PLANS` in the gateway's `vars` ("Plans and limits" above). Then run `pnpm selfhost` again.
+
+### Checking it against Stripe's test mode (one command)
+
+With a test-mode secret key (Developers → API keys, test mode), on a machine with this checkout installed:
+
+```
+STRIPE_TEST_KEY=sk_test_… node scripts/stripe-check.mjs
+```
+
+The script starts githost locally with billing on. It runs the pinned Stripe CLI's `stripe listen` (downloaded and verified on the first run), which forwards your test account's events to that githost. Then it goes through the whole round:
+
+- it makes a test price (lookup key `githost_check_paid`, $1 a month, test mode);
+- it signs a person up and starts Checkout, then checks the session Stripe holds;
+- it subscribes the recorded customer with Stripe's test card;
+- it waits for Stripe's real, signed webhooks to move the account to the paid plan;
+- it opens the customer portal;
+- it cancels in Stripe and waits for the account to fall back to free;
+- it deletes the test customer.
+
+`--interactive` prints the Checkout URL so you can pay in a browser with `4242 4242 4242 4242`. The script refuses live keys, and nothing it does is billed. The portal step needs the test-mode portal configuration saved once (step 2 above).
+
+Without an account, `node tests/billing/run.mjs --serve` runs the same flows against Stripe's official `stripe-mock`. That covers more cases (replays, reordering, bad signatures, wrong customers, Stripe being unreachable), with webhook fixtures signed as Stripe signs them.

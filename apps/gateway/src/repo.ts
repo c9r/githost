@@ -215,6 +215,9 @@ export function quietRefs(updates: { ref: string }[], head: string | null): Set<
   return quiet;
 }
 
+/** Plans (M6): how long an upload in progress counts toward storage (the CI cache's own stale window). */
+const STALE_RESERVATION_MS = 6 * 3600_000;
+
 export class Repo extends DurableObject<Env> {
   // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
 
@@ -623,12 +626,37 @@ export class Repo extends DurableObject<Env> {
     return true;
   }
 
+  /**
+   * Everything kept for this repository, as plans count it (one figure per account, M6; the
+   * retention windows are PRODUCT.md's "How long githost keeps things"): live packs, uploaded
+   * release assets, ready CI artifacts and cache entries, and uploads still in progress (at their
+   * declared size, so concurrent reservations count) for STALE_RESERVATION_MS. An upload abandoned
+   * longer than that no longer counts. Not counted: CI logs, generated download archives (a cache),
+   * records kept forever or archived to R2, packs awaiting collection, and unfinished imports
+   * (staged outside `packs`). One read: four sums over this repository's own rows, only with
+   * plans, when the repository flushes or its alarm runs.
+   */
+  private storedBytes(): number {
+    const fresh = Date.now() - STALE_RESERVATION_MS;
+    return (
+      this.sql
+        .exec<{ b: number | null }>(
+          "SELECT (SELECT COALESCE(SUM(bytes), 0) FROM packs)" +
+            " + (SELECT COALESCE(SUM(size), 0) FROM release_assets WHERE state = 'uploaded' OR updated_at > ?)" +
+            " + (SELECT COALESCE(SUM(size), 0) FROM ci_artifacts WHERE status = 'ready' OR (status = 'uploading' AND created_at > ?))" +
+            " + (SELECT COALESCE(SUM(size), 0) FROM ci_caches WHERE status = 'ready' OR (status = 'uploading' AND created_at > ?)) AS b",
+          fresh, fresh, fresh,
+        )
+        .one().b ?? 0
+    );
+  }
+
   private async reportStorage(): Promise<void> {
     if (!plansOn(this.env)) return;
     const m = readMeta(this.sql);
     const key = this.meta("key");
     if (!m || !key || this.meta("plans_deleting")) return;
-    const bytes = this.sql.exec<{ b: number | null }>("SELECT SUM(bytes) AS b FROM packs").one().b ?? 0;
+    const bytes = this.storedBytes();
     if (this.meta("plans_bytes") === String(bytes)) return;
     const seq = Number(this.meta("plans_seq") ?? 0) + 1;
     this.setMeta("plans_seq", String(seq));
@@ -2378,11 +2406,20 @@ export class Repo extends DurableObject<Env> {
     return out;
   }
 
-  reserveAsset(a: Actor, release: number, asset: { name: string; label: string | null; contentType: string; size: number; uploadId: string | null }) {
+  async reserveAsset(a: Actor, release: number, asset: { name: string; label: string | null; contentType: string; size: number; uploadId: string | null }) {
     const r = this.rel.get({ id: release }, true);
     if (!r) return "no release" as const;
+    // Plans: room for it in the owner's storage (M6), asked when it's first reserved (not again
+    // when a multipart upload records its id); then reported, so the reservation counts at once.
+    const m = plansOn(this.env) && asset.uploadId === null ? readMeta(this.sql) : null;
+    if (m) {
+      const refused = await accountStub(this.env, m.owner).storageRoom(asset.size, "release asset");
+      if (refused) return { refused };
+    }
     const out = this.rel.reserveAsset(release, asset, a.name, a.kind, Date.now());
-    return typeof out === "string" ? out : { asset: out, tag: r.tag, draft: !!r.draft };
+    if (typeof out === "string") return out;
+    if (m) await this.reportStorage();
+    return { asset: out, tag: r.tag, draft: !!r.draft };
   }
 
   /** An upload finished (GitHub has no event for assets; the release's JSON lists them). */
@@ -2398,8 +2435,10 @@ export class Repo extends DurableObject<Env> {
     return this.rel.patchAsset(id, name, label, Date.now());
   }
 
-  deleteAsset(id: number) {
-    return this.rel.deleteAsset(id);
+  async deleteAsset(id: number) {
+    const out = this.rel.deleteAsset(id);
+    await this.reportStorage();
+    return out;
   }
 
   downloadAsset(w: { id: number } | { tag: string; name: string }, drafts: boolean) {

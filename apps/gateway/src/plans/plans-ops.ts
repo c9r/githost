@@ -6,7 +6,9 @@
 // projects/managed/notebooks/costs.md):
 // - CI minutes: each job's run time, rounded up to a minute per job, as GitHub counts them,
 //   charged by the repository's DO when the run ends. The runner's idle tail is the operator's.
-// - storage: each repository's live pack bytes, as its Repo DO reports them (absolute, ordered).
+// - storage: everything kept for each repository, as its Repo DO reports it (absolute, ordered):
+//   live packs, release assets, CI artifacts and caches (reservations included). Logs are not
+//   counted: retention bounds them.
 // A plan's number is where warnings start (80%, 100%); refusing starts at the number times the
 // grace factor. A CI job already running always finishes.
 //
@@ -89,7 +91,7 @@ function storageWarning(m: Meter, label: string): Warning {
     ...m,
     message:
       `storage ${formatBytes(m.used)} of ${formatBytes(m.included)} (${pct(m.used, m.included)}%) on the ${label} plan. ` +
-      `Over ${formatBytes(m.refusedAt)}, pushes are refused. Free space or upgrade.`,
+      `Over ${formatBytes(m.refusedAt)}, pushes and uploads are refused. Free space or upgrade.`,
   };
 }
 
@@ -121,15 +123,19 @@ function warningsOf(env: object, sql: SqlStorage, account: string, now: number):
 function freeSpace(sql: SqlStorage, account: string): string {
   const big = PlansSql.selectLargest(sql, lc(account), 3);
   const list = big.length ? ` (largest: ${big.map((r) => `${r.name} ${formatBytes(r.bytes)}`).join(", ")})` : "";
-  return `free space by deleting repositories you no longer need${list}, or upgrade`;
+  return `free space by deleting repositories, releases, artifacts or caches you no longer need${list}, or upgrade`;
 }
 
-function storageRefusalOf(sql: SqlStorage, account: string, name: string, plan: Plan, m: Meter, adding = 0): Refusal {
+/** What a storage refusal is about: a push, or an upload (a release asset, a CI artifact or cache entry). */
+export type StorageUse = "push" | "release asset" | "artifact" | "cache entry";
+
+function storageRefusalOf(sql: SqlStorage, account: string, name: string, plan: Plan, m: Meter, adding = 0, use: StorageUse = "push"): Refusal {
+  const it = use === "push" ? "push" : `${use} upload`;
   const message = adding
-    ? `This push would add ${formatBytes(adding)} to ${account}'s ${formatBytes(m.used)} of storage, past ${formatBytes(m.refusedAt)}, ` +
-      `where the ${plan.label} plan (${formatBytes(m.included)}) refuses pushes. To push it, ${freeSpace(sql, account)}. Nothing of this push was kept.`
+    ? `This ${it} would add ${formatBytes(adding)} to ${account}'s ${formatBytes(m.used)} of storage, past ${formatBytes(m.refusedAt)}, ` +
+      `where the ${plan.label} plan (${formatBytes(m.included)}) refuses new storage. To store it, ${freeSpace(sql, account)}. Nothing of it was kept.`
     : `${account}'s storage is ${formatBytes(m.used)} of the ${formatBytes(m.included)} the ${plan.label} plan includes (${pct(m.used, m.included)}%), ` +
-      `past ${formatBytes(m.refusedAt)}, so pushes are refused. To push again, ${freeSpace(sql, account)}. ` +
+      `past ${formatBytes(m.refusedAt)}, so pushes and uploads are refused. To push again, ${freeSpace(sql, account)}. ` +
       `Nothing stored has been removed; clones, fetches and the API keep working.`;
   return { code: "storage_limit", account, plan: name, planLabel: plan.label, used: m.used, included: m.included, refusedAt: m.refusedAt, message };
 }
@@ -176,11 +182,22 @@ function pushCheck(env: object, sql: SqlStorage, account: string): Refusal | nul
 }
 
 /** The storage refusal for a pack of `bytes` that doesn't fit what admitPush left. */
-function storageRefusal(env: object, sql: SqlStorage, account: string, bytes: number): Refusal {
+function storageRefusal(env: object, sql: SqlStorage, account: string, bytes: number, use: StorageUse = "push"): Refusal {
   const { name, plan, grace } = currentPlan(env, sql, account);
   const included = plan.limits.storage ?? 0;
   const m = storageMeter(env, sql, account) ?? { used: 0, included, refusedAt: refusedAt(included, grace) };
-  return storageRefusalOf(sql, account, name, plan, m, bytes);
+  return storageRefusalOf(sql, account, name, plan, m, bytes, use);
+}
+
+/**
+ * May an upload of `bytes` (a release asset, a CI artifact or cache entry) be stored? null when
+ * it fits under where refusing starts (or storage is unlimited). Like a push, soft under
+ * concurrency by at most one reservation each: the reservation counts once its repository reports.
+ */
+function storageRoom(env: object, sql: SqlStorage, account: string, bytes: number, use: StorageUse): Refusal | null {
+  const s = storageMeter(env, sql, account);
+  if (!s || s.used + bytes <= s.refusedAt) return null;
+  return storageRefusal(env, sql, account, bytes, use);
 }
 
 // ---- CI ----
@@ -310,6 +327,7 @@ export {
   admitPush,
   pushCheck,
   storageRefusal,
+  storageRoom,
   admitCompute,
   chargeCompute,
   setRepoStorage,
