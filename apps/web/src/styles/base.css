@@ -134,7 +134,7 @@ kbd {
   text-align: center;
   color: var(--fg-muted);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--bg-canvas);
 }
 hr {
@@ -162,7 +162,7 @@ hr {
   padding: var(--space-2) var(--space-3);
   background: var(--bg-accent-emphasis);
   color: var(--fg-on-emphasis);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   font-weight: var(--fw-semibold);
 }
 .skip:focus {

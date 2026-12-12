@@ -325,11 +325,28 @@ everything read. Bold everywhere was what made pages heavy; hierarchy comes from
 A serif title was tried and dropped: most titles here are written by agents, and a serif reads as
 "written by a person, to be read".
 
-**Corners.** A border already draws an edge, so everything bordered is square: cards, panels, Boxes,
-inputs, buttons, code, labels, small state chips, focus rings (`--radius-md`, `--radius-lg`,
-`--radius-card` are 0). Shapes that mean something keep them: pills (the PR's state, counters) are
-`--radius-full`; discs and people's marks are round; small filled chips with no border (kbd keys, the
-agent tag, agent tiles, refs) take `--radius-sm` 2px, because a hard 0 looks chipped at 12–20px.
+**Curvature.** A radius marks an object, and square marks the ground: the stones' grammar, carried
+into the interface (program `projects/design/PLAN.md`, "Curvature"). Things you touch take
+`--radius-control` (3px): buttons, inputs, selects, chips and labels, refs, kinds, code spans, kbd,
+nav items. Things that hold take `--radius-container` (6px): sheets and cards, boxes, the merge box,
+menus and popovers, dialogs, code-block frames, flashes, the Weigh in choices. The ground and the
+parts of a whole stay square: full-bleed bars, rules, tab underlines, the rail, rows and cells inside
+a container, the inner segments of a joined control. A container clips what lies flush inside it
+(`overflow: clip` on boxes and lists), so first and last rows need no corner rules. A nested corner is
+its container's less the inset, never more (`calc(var(--radius-container) - 1px)` for a box's head).
+Full round (`--radius-full`) only for a person, a state pill and a disc. Identity marks (agents'
+slabs, orgs' tiles) keep their drawn shapes. 3 and 6 are fixed, never scaled by size. Focus rings
+follow the element's radius (outline does). No `corner-shape: squircle`: at 3 and 6px it differs from
+a circular arc by under a pixel and ships only in Chromium; revisit if radii ever grow.
+
+**Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
+icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
+centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a
+stack, 0 when rows are ruled), `--gap-section` (between sections); `--pad-inline` is the one inset
+they share. Components own no outer margin: the parent stack spaces them. Control anatomy (a
+button's or chip's own padding) and drawn data marks keep their values with the reason written
+beside them, `/* spacing: … */`. `node tests/ui/spacing.mjs` lists every padding, margin, gap and
+radius off the levels (`--summary` for counts; `--strict` fails on any).
 
 **Baselines (a guideline).** A line of text reads as one line when everything inline in it sits on
 the text's baseline; a chip, an avatar's letter or a label lifted half a pixel breaks it into pieces.

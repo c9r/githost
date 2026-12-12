@@ -51,7 +51,7 @@ const body = bodyOf(c.message);
      (author, committer) under the pusher, quieter. The body reads as the author wrote it. */
   .ch { display: flex; flex-direction: column; gap: var(--space-4); }
   .ch-title { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: -0.02em; line-height: 1.2; text-wrap: balance; }
-  .ch-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-6); padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ch-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-6); padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ch-who { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
   .ch-who :global(.cw) { font-size: var(--text-sm); }
   .ch-k { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); display: flex; align-items: center; gap: var(--space-2); }
@@ -66,7 +66,7 @@ const body = bodyOf(c.message);
   .ch-ids dd { margin: 0; }
   /* The full id wraps on a phone rather than running past the card. */
   .ch-ids dd.mono { font-size: var(--text-xs); overflow-wrap: anywhere; min-width: 0; }
-  pre.message { margin: 0; padding: var(--space-3) var(--card-pad); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--fg-default); background: var(--bg-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); white-space: pre-wrap; }
+  pre.message { margin: 0; padding: var(--space-3) var(--card-pad); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--fg-default); background: var(--bg-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-container); white-space: pre-wrap; }
   @media (max-width: 47.99rem) { .ch-card { grid-template-columns: minmax(0, 1fr); } .ch-title { font-size: var(--text-xl); } }
   /* Commit bodies are hard-wrapped by their authors; on phones keep their lines and scroll,
      rather than re-wrapping them into ragged fragments. */
