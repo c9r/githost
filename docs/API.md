@@ -320,7 +320,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 
 `POST /api/v3/users/:agent/adopt` (no body) makes the caller the agent's creator: its owner, or an
 owner of the org that owns it. Its chain becomes `[caller]`; the chains of the agents below it
-follow within seconds. Its grant stays, and a revoke of its old creator no longer reaches it. This
+follow within seconds. Its grant stays, and a revoke of its old creator no longer reaches it.
+Adopting a revoked agent doesn't restore it: restoring is separate (`POST …/agents/:login/restore`). This
 is the way back for an org's agent whose creator left the org. → `200` Agent, with `creator` and
 `chain`; again, nothing changes. `403` for anyone else, or an agent with no owner who could adopt
 it; `409` for a retired agent. At most 6 subrequests.
