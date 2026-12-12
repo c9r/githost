@@ -93,3 +93,14 @@ export function exceeds(child: AgentGrant, parent: AgentGrant | null, names: (id
     return `expires_at must be no later than the creator's grant (${new Date(parent.expiresAt).toISOString()})`;
   return null;
 }
+
+/** An agent's grant as the API shows it: repositories by owner/name (null: everything its roles allow). */
+export function grantJson(g: AgentGrant | null, names: Map<number, string>) {
+  if (!g) return null;
+  return {
+    permissions: g.permissions,
+    repositories: g.repositories === "all" ? "all" : g.repositories.map((id) => names.get(id) ?? `#${id}`),
+    refs: g.refs ?? null,
+    expires_at: g.expiresAt == null ? null : new Date(g.expiresAt).toISOString(),
+  };
+}
