@@ -228,7 +228,7 @@ export async function graphqlChecks(t) {
     await same("check runs", view.check_runs, `/commits/${heads.feat}/check-runs?per_page=100`);
     await same("status", view.status, `/commits/${heads.feat}/status?per_page=100`);
     const lone = await ok("GET", v3(`/pulls/${feat}`), { auth: bearer(rita) });
-    eq([view.pull.body.head.sha, view.pull.body.mergeable, view.pull.body.comments, view.required_checks], [lone.head.sha, lone.mergeable, lone.comments, ["build"]], "view pull, required contexts");
+    eq([view.pull.body.head.sha, view.pull.body.mergeable, view.pull.body.comments, view.required_checks.map((x) => x.context)], [lone.head.sha, lone.mergeable, lone.comments, ["build"]], "view pull, required contexts");
     // Past 100 comments: comments(last: 1) from the view's tail, first: 100 from its head, no more calls.
     for (let i = 20; i < 105; i++) await ok("POST", v3(`/issues/${feat}/comments`), { auth: bearer(bob), body: { body: `p${i}` } });
     const ends = await gql(rita, `query PullRequestCommentEnds($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { last: comments(last: 1) { totalCount nodes { body } } last50: comments(last: 50) { nodes { body } pageInfo { hasPreviousPage } } first: comments(first: 100) { nodes { body } pageInfo { hasNextPage } } } } }`, { ...V, pr_number: feat });

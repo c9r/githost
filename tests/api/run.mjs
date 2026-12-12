@@ -15,6 +15,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { startFakeRunner } from "./fake-runner.mjs";
+import { witnessedChecks } from "./witnessed.mjs";
 import { ciChecks } from "./ci.mjs";
 import { collab } from "./collab.mjs";
 import { pullsEngine } from "./pulls-engine.mjs";
@@ -820,6 +821,7 @@ async function main() {
 
 
   if (part("ci")) await ciChecks({ BASE, call, ok, check, expect, eq, git, sh, remote, basic, bearer, tmp, mk, runner, R });
+  if (part("ci")) await witnessedChecks({ BASE, call, ok, check, expect, eq, git, remote, bearer, tmp, mk, runner, R });
   if (part("v3")) await v3Checks({ BASE, call, ok, check, expect, eq, tmp, mk, R, TOKEN, until });
   if (part("acceptance")) await acceptanceChecks({ BASE, TOKEN, call, check, expect, eq, git, sh, tmp, R });
   if (part("budget")) await budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, until, git, tmp, R });

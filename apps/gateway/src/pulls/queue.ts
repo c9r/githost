@@ -24,7 +24,7 @@ import { actorOf, emit as emitRaw } from "../events/emit";
 import { mustIssue, record, refuse, timeline } from "../issues/store";
 import { ZERO_ID } from "../wire";
 import { gate, ruleFor, type Blocker } from "./gate";
-import type { QueueConfig } from "./protection";
+import { runnerContexts, type QueueConfig } from "./protection";
 import type { MergeMethod, PullDb } from "./store";
 
 /** Most entries one base's queue holds (and so the most rows any step reads). */
@@ -84,9 +84,9 @@ export type QueueStep = { op: "build" | "land"; number: number; gen: number; bas
 const branch = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
 /** The merge queue configured for `base`, with the rule's required checks, or null. */
-export function queueOf(sql: SqlStorage, base: string): { config: QueueConfig; contexts: string[] } | null {
+export function queueOf(sql: SqlStorage, base: string): { config: QueueConfig; contexts: string[]; runner: ReadonlySet<string> } | null {
   const r = ruleFor(sql, base)?.rule;
-  return r?.mergeQueue ? { config: r.mergeQueue, contexts: r.checks?.contexts ?? [] } : null;
+  return r?.mergeQueue ? { config: r.mergeQueue, contexts: r.checks?.contexts ?? [], runner: runnerContexts(r.checks) } : null;
 }
 
 const COLS = "pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at, gen, attempts, group_base, group_head, group_ref, group_commit, checks_at, step_at";
@@ -271,7 +271,18 @@ export function schedule(sql: SqlStorage, base: string, now: number): void {
 
 /** The required checks at an entry's group head: success, failure, or pending. */
 /** One required check on a group's head: its state, and where it ran (a check run, a status's target). */
-export type GroupCheck = { name: string; state: "success" | "failure" | "pending" | "missing"; check_run_id: number | null; workflow: boolean; url: string | null };
+export type GroupCheck = {
+  name: string;
+  /** reported: the rule wants githost's runner (app_id 15368) and only a report of it exists, which doesn't count. */
+  state: "success" | "failure" | "pending" | "missing" | "reported";
+  check_run_id: number | null;
+  workflow: boolean;
+  url: string | null;
+  /** The source the rule wants: 15368 (githost's runner) or null (any). */
+  app_id: number | null;
+  /** Who reported it, for a `reported` check. */
+  reported_by: string | null;
+};
 
 /** An entry as the queue's list shows it (Repo.mergeQueue): its pull request and its group's checks. */
 export type ListedEntry = Entry & {
@@ -280,44 +291,51 @@ export type ListedEntry = Entry & {
   checks: { state: "success" | "failure" | "pending"; contexts: GroupCheck[] } | null;
 };
 
-const PASS = ["success", "neutral", "skipped"];
-
 /**
  * The group head's required checks, or null before the group is built: per context, the latest
  * check run (this attempt's, for a workflow's) and the latest status, as requiredChecksState
- * reads them. Two indexed reads per required context.
+ * reads them, honoring each context's source (`runner`: githost's runner only). At most three
+ * indexed reads per required context.
  */
-export function groupChecks(sql: SqlStorage, e: Entry, contexts: string[]): ListedEntry["checks"] {
+export function groupChecks(sql: SqlStorage, e: Entry, contexts: string[], runner: ReadonlySet<string> = new Set()): ListedEntry["checks"] {
   if (!e.group_head) return null;
   ensureCi(sql);
-  const out: GroupCheck[] = contexts.map((name) => {
-    const c = sql
-      .exec<{ id: number; status: string; conclusion: string | null; run_id: number | null; details_url: string | null }>(
-        `SELECT c.id, c.status, c.conclusion, c.run_id, c.details_url FROM ci_checks c WHERE c.head_sha = ? AND c.name = ?
-         AND (c.kind = 'check' OR c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)) ORDER BY c.id DESC LIMIT 1`,
-        e.group_head,
-        name,
-      )
-      .toArray()[0];
-    const st = sql.exec<{ state: string; target_url: string | null }>("SELECT state, target_url FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", e.group_head, name).toArray()[0];
-    const state: GroupCheck["state"] =
-      (c && c.status === "completed" && PASS.includes(c.conclusion ?? "")) || st?.state === "success"
-        ? "success"
-        : !c && !st
-          ? "missing"
-          : (c && c.status !== "completed") || st?.state === "pending"
-            ? "pending"
-            : "failure";
-    return { name, state, check_run_id: c?.id ?? null, workflow: !!c?.run_id, url: c ? (c.run_id ? null : c.details_url) : (st?.target_url ?? null) };
+  const out: GroupCheck[] = requiredChecksState(sql, e.group_head, contexts, runner).checks.map((x) => {
+    const at = x.satisfied_by ?? latestOf(sql, e.group_head!, x.context, runner.has(x.context));
+    return {
+      name: x.context,
+      state: x.state,
+      check_run_id: at?.type === "check_run" ? at.id : null,
+      workflow: !!at?.run_id,
+      url: at?.url ?? null,
+      app_id: x.app_id,
+      reported_by: x.reported_by?.login ?? null,
+    };
   });
   const state = out.some((x) => x.state === "failure") ? "failure" : out.every((x) => x.state === "success") ? "success" : "pending";
   return { state, contexts: out };
 }
 
-export function groupVerdict(sql: SqlStorage, e: Entry, contexts: string[]): "success" | "failure" | "pending" {
+/** Where an unsatisfied context's newest answer is (for its link): a job's check run when the rule wants the runner, else the newest check run or status. */
+function latestOf(sql: SqlStorage, sha: string, name: string, runnerOnly: boolean): { type: "check_run" | "status"; id: number; run_id: number | null; url: string | null } | null {
+  const c = sql
+    .exec<{ id: number; run_id: number | null; details_url: string | null }>(
+      `SELECT c.id, c.run_id, c.details_url FROM ci_checks c WHERE c.head_sha = ? AND c.name = ?
+       AND (${runnerOnly ? "c.kind = 'job' AND" : "c.kind = 'check' OR"} c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)) ORDER BY c.id DESC LIMIT 1`,
+      sha,
+      name,
+    )
+    .toArray()[0];
+  if (c) return { type: "check_run", id: c.id, run_id: c.run_id, url: c.run_id ? null : c.details_url };
+  if (runnerOnly) return null;
+  const st = sql.exec<{ id: number; target_url: string | null }>("SELECT id, target_url FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", sha, name).toArray()[0];
+  return st ? { type: "status", id: st.id, run_id: null, url: st.target_url } : null;
+}
+
+export function groupVerdict(sql: SqlStorage, e: Entry, contexts: string[], runner: ReadonlySet<string> = new Set()): "success" | "failure" | "pending" {
   if (!e.group_head) return "pending";
   if (!contexts.length) return "success";
-  const s = requiredChecksState(sql, e.group_head, contexts);
+  const s = requiredChecksState(sql, e.group_head, contexts, runner);
   return s.failing.length ? "failure" : s.state === "success" ? "success" : "pending";
 }
 
@@ -338,7 +356,7 @@ export function queueChecksChanged(sql: SqlStorage, sha: string, now: number): v
 function settleChecks(sql: SqlStorage, e: Entry, now: number): void {
   const q = queueOf(sql, e.base);
   if (!q) return;
-  const v = groupVerdict(sql, e, q.contexts);
+  const v = groupVerdict(sql, e, q.contexts, q.runner);
   if (v === "success") {
     sql.exec("UPDATE queue_entries SET state = 'mergeable' WHERE pull = ? AND gen = ?", e.pull, e.gen);
     schedule(sql, e.base, now);
@@ -361,7 +379,7 @@ export function tick(db: PullDb, base: string, now: number): void {
       : rows.find((x) => x.state === "failed" || (x.state === "awaiting_checks" && x.checks_at !== null && x.checks_at + q.config.timeout * 60_000 <= now));
     if (!e) break;
     if (!q) remove(db, null, e, "QUEUE_CLEARED", now, `${branch(base)} no longer has a merge queue`);
-    else if (e.state === "failed") remove(db, null, e, "CI_FAILURE", now, failingDetail(db.sql, e, q.contexts));
+    else if (e.state === "failed") remove(db, null, e, "CI_FAILURE", now, failingDetail(db.sql, e, q.contexts, q.runner));
     else remove(db, null, e, "CI_TIMEOUT", now, `required checks didn't finish within ${q.config.timeout} minutes`);
   }
   // A step not heard back from (its event lost, or dead-lettered after its retries): send it again.
@@ -374,9 +392,9 @@ export function tick(db: PullDb, base: string, now: number): void {
   schedule(db.sql, base, now);
 }
 
-function failingDetail(sql: SqlStorage, e: Entry, contexts: string[]): string | null {
+function failingDetail(sql: SqlStorage, e: Entry, contexts: string[], runner: ReadonlySet<string>): string | null {
   if (!e.group_head || !contexts.length) return null;
-  const f = requiredChecksState(sql, e.group_head, contexts).failing;
+  const f = requiredChecksState(sql, e.group_head, contexts, runner).failing;
   return f.length ? `required checks failed at ${e.group_head.slice(0, 7)}: ${f.join(", ")}` : null;
 }
 
@@ -548,7 +566,7 @@ export function land(
   // The rest of the rule, for the enqueuer, at landing: the group's checks stand in for the
   // head's, and the group was built, so strict, conflicts and the queue's own blocker don't apply.
   const g = gate(db.sql, n, { name: e.enqueuer, admin: e.admin === 1 }, e.group_base);
-  const left = (g?.blockers ?? []).filter((b) => !["merge_queue", "strict", "required_status_checks", "conflict"].includes(b.rule));
+  const left = (g?.blockers ?? []).filter((b) => !["merge_queue", "strict", "required_status_checks", "required_check_source", "conflict"].includes(b.rule));
   if (left.length) return fail("BRANCH_PROTECTIONS", left.map((b) => b.hint).join("; "));
   // Out of the queue first: the base's move then finds the next entry built on it (baseMoved).
   db.sql.exec("DELETE FROM queue_entries WHERE pull = ?", n);
