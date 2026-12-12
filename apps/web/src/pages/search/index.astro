@@ -1,7 +1,8 @@
 ---
 // Search across githost: repositories you can read (/api/v3/search/repositories, global), and the
 // issues and pull requests that involve you or your agents (/api/v3/search/issues with
-// involves:@me, global per person). Code, commits and issue text are searched per repository
+// involves:@me; issue search needs repo:, at most 5, so without one it covers your five most
+// recently active repositories, and says so). Code, commits and issue text are searched per repository
 // (/:owner/:repo/search, repo: required): a query that looks like code, or an old ?type=code
 // link, says so and links to your repositories with the query carried over. `?repo=` (the header's
 // scope chip) goes straight to that repository's search.
@@ -29,7 +30,11 @@ const type = KINDS.some((k) => k.key === asked) ? asked : "repositories";
 const pageNo = Math.max(1, Math.min(50, Number.parseInt(sp.get("page") ?? "1", 10) || 1));
 const pageHref = (n: number) => (n > 1 ? `${searchPath(q, type)}&page=${n}` : searchPath(q, type));
 /** Whether a query names whose work it's about (then it isn't narrowed to yours). */
-const PERSON = /(^|\s)-?(involves|author|assignee|mentions|commenter|review-requested|repo|org):/;
+const PERSON = /(^|\s)-?(involves|author|assignee|mentions|commenter|review-requested|org):/;
+/** Whether a query names its repositories (then it isn't narrowed to your recent ones). */
+const REPO = /(^|\s)repo:/;
+/** How many repositories issue search takes at once (the API's limit). */
+const MAX_REPOS = 5;
 /** Whether a query reads like code: a code qualifier, or punctuation words rarely carry. */
 const CODE = /(^|\s)(path|language|extension|filename|symbol):|[(){};=<>]|::|=>|\w\.\w+\(|^\/.+\/$/;
 const codeLike = !moved && type === "repositories" && !!q && CODE.test(q);
@@ -39,9 +44,19 @@ let issues: SearchPage<SearchIssue> | null = null;
 let error: string | null = null;
 let scopeHint: string | null = null;
 const api = Astro.locals.api;
+/** Involving you, unless the query names repositories: your most recently active ones. */
+const narrow = type === "issues" && !REPO.test(q);
+// Your repositories by their latest push (the Repositories list's order): the scope of Involving
+// you, and the links of a line that sends code to repositories. One call, only when needed.
+const recent: RepoSummary[] = narrow || moved || codeLike
+  ? (await api.repos().catch((): RepoSummary[] => [])).sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt)).slice(0, MAX_REPOS)
+  : [];
+const within = narrow ? recent : [];
 // Involving you with nothing typed: what's open and yours, latest first.
-const apiQ = type === "issues" ? (q && PERSON.test(q) ? q : `involves:@me ${q || "is:open"}`.trim()) : q;
-if (!moved && (q || type === "issues")) {
+const who = q && PERSON.test(q) ? q : `involves:@me ${q || "is:open"}`.trim();
+const apiQ = type === "issues" ? [...within.map((r) => `repo:${r.name}`), who].join(" ") : q;
+const skip = moved || (narrow && within.length === 0);
+if (!skip && (q || type === "issues")) {
   const page = { q: apiQ, page: pageNo, per_page: PER_PAGE, ...(type === "issues" && !q ? { sort: "updated" } : {}) };
   const r = await load(Astro, async () => {
     if (type === "issues") issues = await api.searchIssues(page);
@@ -58,11 +73,7 @@ if (!moved && (q || type === "issues")) {
   });
   if (r instanceof Response) return r;
 }
-// Your repositories by their latest push (the Repositories list's order), only when a line links to them.
-const recent: RepoSummary[] = scopeHint || moved || codeLike
-  ? (await api.repos().catch((): RepoSummary[] => [])).sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt)).slice(0, 3)
-  : [];
-const there = (kind: string) => recent.map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
+const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
 const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there(type === "issues" ? "issues" : "code")];
 ---
 <Layout title={q ? `${q} · Search` : "Search"}>
@@ -87,11 +98,15 @@ const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href
     {(moved || codeLike) && (
       <p slot="lines" class="sr-line" role="status">
         {moved === "commits" ? "Commits" : "Code and commits"} are searched per repository.
-        {recent.length > 0 && <> Search {q ? <>for <span class="mono">{q}</span> </> : null}{there(moved ?? "code").map((l, i) => <>{i > 0 && " · "}<a href={l.href}>{l.label.replace(/^in /, "")}</a></>)}.</>}
+        {recent.length > 0 && <> Search {q ? <>for <span class="mono">{q}</span> in </> : null}{there(moved ?? "code").map((l, i) => <>{i > 0 && " · "}<a href={l.href}>{l.label.replace(/^in /, "")}</a></>)}.</>}
       </p>
     )}
-    {type === "issues" && !q && !error && (
-      <p slot="lines" class="sr-line">Open issues and pull requests that involve you or your agents, latest first.</p>
+    {narrow && (
+      <p slot="lines" class="sr-line">
+        {within.length === 0
+          ? "Involving you searches your repositories, and you have none yet."
+          : <>{!q && "Open issues and pull requests that involve you or your agents, latest first. "}In your {within.length === 1 ? "most recently active repository" : `${within.length} most recently active repositories`}: {within.map((r, i) => <>{i > 0 && " · "}<a href={repoSearchPath(r.name, q || undefined, "issues")}>{repoHandle(r.name)}</a></>)}. Add <span class="mono">repo:owner/name</span> for others.</>}
+      </p>
     )}
   </SearchView>
 </Layout>
