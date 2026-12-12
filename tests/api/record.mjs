@@ -130,4 +130,14 @@ export async function run(t) {
     eq(r.branches.map((b) => b.name).sort(), ["main", "project/alpha"], "the deleted branch is gone");
     eq(r.projects[1].branch.behind, 1, "alpha's branch is behind now");
   });
+
+  await check("record: an answered ask leaves for_you", async () => {
+    await git(work, "checkout", "-q", "project/alpha");
+    put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is reviewed.\n\nThis is the owner's call.\n");
+    const a2 = await commit("alpha: reviewed", bot);
+    await git(work, "push", "-q", remote(R, sync), "project/alpha");
+    await poll(() => rec(), (v) => v.projects?.[1]?.branch?.sha === a2, "after the answer");
+    eq((await rec(bearer(kim))).for_you, [], "kim's ask is settled");
+    eq((await rec()).for_you.map((f) => f.text), ["This is the owner's call."], "the owner's stays: its line is still there");
+  });
 }

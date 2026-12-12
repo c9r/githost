@@ -5,7 +5,8 @@
 // src/record.rs) from the alarm after ref updates, coalesced: the first update arms the pass
 // RECORD_DELAY_MS ahead and later ones ride along, so a burst of pushes costs one compute and the
 // summary trails a push by seconds. A compute is 1 engine call + ≤1 D1 query (the authors'
-// accounts), whatever the repository's size; a read is DO SQL only.
+// accounts), whatever the repository's size, on an alarm turn of its own (repo.ts alarm()); a read
+// is DO SQL only.
 //
 // Authors are commit authors, never the pusher (on a mirror the pusher is the sync identity).
 // An author's login is a claim read from the email, as on GitHub: display only, never access.
@@ -72,6 +73,8 @@ type Raw = {
   branches_total: number;
   activity: (RawCommit & { branch: string })[];
   for_you: (Omit<ForYou, "last"> & { last: RawCommit })[];
+  /** Asks a scanned commit removed, which the branch's tip no longer has: their rows go. */
+  for_you_gone?: { path: string; branch: string; text: string }[];
 };
 
 /** Every author email in an answer. */
@@ -201,14 +204,22 @@ export async function computeRecord(
     // Oldest first, so the newest line gets the highest seq.
     for (const f of [...for_you].reverse())
       sql.exec(
-        "INSERT OR IGNORE INTO record_for_you (sha, path, line, logins, phrase, body) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO record_for_you (sha, path, line, branch, text, logins, phrase, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         f.last.sha,
         f.path,
         f.line,
+        f.branch,
+        f.text,
         ` ${f.logins.join(" ")} `,
         f.phrase,
         JSON.stringify(f),
       );
+    // Settled asks: the line was removed on its branch. Removed on the default branch, it goes
+    // wherever it was found (an ask written on project/x and merged is answered on main).
+    const head = st.head?.replace(/^refs\/heads\//, "") ?? null;
+    for (const g of raw.for_you_gone ?? [])
+      if (g.branch === head) sql.exec("DELETE FROM record_for_you WHERE path = ? AND text = ?", g.path, g.text);
+      else sql.exec("DELETE FROM record_for_you WHERE path = ? AND branch = ? AND text = ?", g.path, g.branch, g.text);
     sql.exec("DELETE FROM record_for_you WHERE seq <= (SELECT seq FROM record_for_you ORDER BY seq DESC LIMIT 1 OFFSET ?)", FOR_YOU_KEEP);
   });
   return recordGen(sql) !== gen;
