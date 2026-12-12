@@ -791,7 +791,7 @@ try {
     await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada", { body: { permission: "push" } });
     await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada-bot", { body: { permission: "pull" } });
     const access = await b.get("/acceptance/invited/settings/access");
-    expect(access.status === 200 && access.html.includes('id="invited-h"') && access.html.includes("Cancel ada-bot&#39;s invitation") || access.html.includes("Cancel ada-bot's invitation"), `Access doesn't list the pending invitations (${access.status})`);
+    expect(access.status === 200 && access.html.includes('id="invited-h"') && /Cancel ada-bot(&#39;|')s invitation/.test(access.html), `Access doesn't list the pending invitations (${access.status})`);
     const av = await audit("/acceptance/invited/settings/access", access.html);
     expect(av.length === 0, av.join("\n    "));
     const page = await b.get("/acceptance/invited/invitations");
