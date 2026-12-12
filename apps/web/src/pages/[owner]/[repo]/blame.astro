@@ -144,13 +144,15 @@ const seen = new Set<string>();
 </Layout>
 <style>
   /* Who wrote this file: each pusher (and whom they act for) with their share of its lines. */
-  .by-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
+  .by-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-5); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }
   .by-k { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-muted); }
-  .by-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
-  .by-list li { display: inline-grid; grid-template-columns: auto auto; grid-template-rows: auto 3px; column-gap: var(--space-2); row-gap: 3px; align-items: center; font-size: var(--text-sm); }
+  .by-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-5); }
+  .by-list li { display: inline-flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); row-gap: 3px; font-size: var(--text-sm); }
+  /* The label, the name, "for ines" and the count share one text baseline; the mark centers on the line. */
+  .by-list li > :global(.mark) { align-self: center; }
   .by-name { font-weight: var(--fw-medium); }
   .by-for, .by-n { color: var(--fg-muted); font-weight: var(--fw-normal); white-space: pre; }
-  .by-bar { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: linear-gradient(to right, oklch(0.62 0.09 var(--hue)) var(--w), var(--border-muted) var(--w)); }
+  .by-bar { flex-basis: 100%; height: 3px; border-radius: 2px; background: linear-gradient(to right, oklch(0.62 0.09 var(--hue)) var(--w), var(--border-muted) var(--w)); }
 
   table.blame .bl-subj { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   table.blame .bl-subj:hover { color: var(--fg-accent); text-decoration: underline; }
