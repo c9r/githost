@@ -218,6 +218,12 @@ export const MAX_AUTHORIZE_REPOS = 5;
 export interface Want {
   action: Action;
   ref?: string;
+  /**
+   * The request writes, with checks the caller makes later (/api's handlers): on cached facts it
+   * asks fresh unless they already make the caller an admin, so a role given within the minute
+   * isn't refused by a later can(). One more call, on writes only.
+   */
+  write?: boolean;
 }
 
 /** Who is asking about `repo`, and what they may do there. */
@@ -254,7 +260,7 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[], wa
   if (!want || !v || !login) return out;
   // A refusal on cached owner facts is asked again, fresh, once: a member added within the
   // cache's minute isn't refused. Only refusals pay for it.
-  const again = repos.map((_, i) => answers[i].cached && !out[i].can(want.action, want.ref).ok);
+  const again = repos.map((_, i) => answers[i].cached && (!out[i].can(want.action, want.ref).ok || (!!want.write && out[i].role() !== "admin")));
   if (!again.some(Boolean)) return out;
   const fresh = await Promise.all(repos.map((r, i) => (again[i] ? repoStub(env, r.full).access(login, true) : null)));
   return out.map((a, i) => (fresh[i] ? build(fresh[i]) : a));
