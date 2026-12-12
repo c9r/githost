@@ -46,7 +46,8 @@ export function recentPushes(
   const seen = new Set<string>();
   const out: RecentPush[] = [];
   for (const l of log) {
-    if (!l.ref.startsWith("refs/heads/") || seen.has(l.ref)) continue;
+    // The merge queue's group branches are the queue's work, not the enqueuer's push to propose.
+    if (!l.ref.startsWith("refs/heads/") || l.ref.startsWith("refs/heads/gh-readonly-queue/") || seen.has(l.ref)) continue;
     seen.add(l.ref); // only a branch's latest update counts: someone else's later push takes it
     if (now - l.at > RECENT_MS) continue;
     const mine = l.agent === viewer;
