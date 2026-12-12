@@ -5,6 +5,7 @@
  */
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import IdentityMark from "../IdentityMark.astro";
 import { commitPath } from "../../lib/format";
 import { shortRef, whoName, type RecordActivity } from "../../lib/record";
 
@@ -39,7 +40,9 @@ const merged = (rows: RecordActivity[]) =>
       <ul class="change-people">
         {[...people].map(([, mine]) => (
           <li class="change-person">
-            <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? null : mine[0].author.kind} forWhom={mine[0].author.owner} link={false} size={16} />
+            <IdentityMark name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} size={20} />
+            <div class="change-body">
+            <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? null : mine[0].author.kind} forWhom={mine[0].author.owner} link={false} mark={false} />
             <ul class="change-rows">
               {mine.filter((r) => !r.merge).map((r) => (
                 <li>
@@ -54,6 +57,7 @@ const merged = (rows: RecordActivity[]) =>
                 </li>
               )}
             </ul>
+            </div>
           </li>
         ))}
       </ul>
@@ -65,5 +69,8 @@ const merged = (rows: RecordActivity[]) =>
   .changes { display: grid; gap: var(--space-4); }
   .change-where { font-size: var(--text-body, 1rem); margin: 0 0 var(--space-2); }
   .change-people { display: grid; gap: var(--space-3); }
-  .change-rows { margin: var(--space-1) 0 0 calc(16px + var(--space-2)); display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+  /* The mark is a gutter: the name, then its changes hanging under it. */
+  .change-person { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
+  .change-body { min-width: 0; }
+  .change-rows { margin: var(--space-1) 0 0; display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
 </style>
