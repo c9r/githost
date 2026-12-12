@@ -200,6 +200,25 @@ type Raw = {
   branches_total: number;
   activity: (RawCommit & { branch: string })[];
   for_you: (Omit<ForYou, "last"> & { last: RawCommit | null })[];
+  /** The issue index's part (record/issues.rs); null without an `issues:` key. */
+  issues?: RawIssues | null;
+};
+type RawIssueFile = {
+  path: string;
+  project: string;
+  title?: string;
+  front?: Record<string, string | string[]>;
+  deleted?: true;
+  changed_keys?: string[];
+};
+type RawIssues = {
+  mode: "diff" | "page";
+  sig: string;
+  built_from: string;
+  at: number;
+  files: RawIssueFile[];
+  next?: string | null;
+  truncated?: boolean;
 };
 
 /** Every author email in an answer. */
@@ -442,10 +461,12 @@ export async function computeRecord(
   const tips: Tips = st.refs
     .filter((r) => r.name.startsWith("refs/heads/"))
     .map((r) => [r.name, r.oid]);
+  const ask = issuesAsk(sql, tips, st.head);
   const raw = tips.length
     ? await codeJson<Raw>(env, st.key, "record", st.packs, {
         head: st.head,
         tips,
+        issues: ask,
       })
     : ({ githost: false } as Raw);
   if (!raw.githost) {
@@ -458,6 +479,7 @@ export async function computeRecord(
       );
       sql.exec("DELETE FROM record_projects");
       sql.exec("DELETE FROM record_activity");
+      clearIssues(sql);
     });
     return recordGen(sql) !== gen;
   }
@@ -495,8 +517,152 @@ export async function computeRecord(
           JSON.stringify(c),
         );
     }
+    applyIssues(sql, ask, raw.issues ?? null);
   });
   return recordGen(sql) !== gen;
+}
+
+// ---- the issue index (migrations/record/0003-issues.sql; crates/engine/src/record/issues.rs) ----
+
+/** A rebuild page after the summary: the alarm comes back this soon for the next. */
+export const ISSUES_PAGE_DELAY_MS = 50;
+
+function metaGet(sql: SqlStorage, k: string): string | null {
+  return (
+    sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]
+      ?.v ?? null
+  );
+}
+function metaSet(sql: SqlStorage, k: string, v: string | null): void {
+  if (v === null) sql.exec("DELETE FROM meta WHERE k = ?", k);
+  else
+    sql.exec(
+      "INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+      k,
+      v,
+    );
+}
+function clearIssues(sql: SqlStorage): void {
+  sql.exec("DELETE FROM record_issues");
+  sql.exec("DELETE FROM record_issues_next");
+  for (const k of [
+    "issues_from",
+    "issues_sig",
+    "issues_cursor",
+    "issues_build",
+  ])
+    metaSet(sql, k, null);
+}
+
+type IssuesAsk = { from?: string; sig?: string; cursor?: string };
+
+/**
+ * What to ask the engine for: the next page while a rebuild of this tip runs (a moved tip starts
+ * it over), else a diff from the index's tip (the engine rebuilds when the places changed).
+ */
+function issuesAsk(
+  sql: SqlStorage,
+  tips: Tips,
+  head: string | null,
+): IssuesAsk {
+  // No summary yet (a first compute, or after a restore, whose meta came back without the derived
+  // tables): whatever meta says, the index is rebuilt.
+  if (!sql.exec("SELECT 1 FROM record_summary WHERE id = 1").toArray().length)
+    return {};
+  const cursor = metaGet(sql, "issues_cursor");
+  const build = metaGet(sql, "issues_build");
+  const tip = tips.find((t) => t[0] === head)?.[1] ?? null;
+  if (cursor && build && build === tip) return { cursor };
+  if (cursor) return {};
+  const from = metaGet(sql, "issues_from");
+  const sig = metaGet(sql, "issues_sig");
+  return from && sig ? { from, sig } : {};
+}
+
+/** Folds the engine's answer into the index (inside the compute's transaction). */
+function applyIssues(
+  sql: SqlStorage,
+  ask: IssuesAsk,
+  i: RawIssues | null,
+): void {
+  if (!i) {
+    clearIssues(sql);
+    return;
+  }
+  const put = (table: string, f: RawIssueFile) =>
+    sql.exec(
+      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      f.path,
+      f.project,
+      f.title ?? f.path,
+      JSON.stringify(f.front ?? {}),
+      i.at,
+      i.built_from,
+      f.changed_keys ? JSON.stringify(f.changed_keys) : null,
+    );
+  if (i.mode === "diff") {
+    for (const f of i.files) {
+      if (f.deleted)
+        sql.exec("DELETE FROM record_issues WHERE path = ?", f.path);
+      else put("record_issues", f);
+    }
+    metaSet(sql, "issues_from", i.built_from);
+    metaSet(sql, "issues_sig", i.sig);
+    return;
+  }
+  // A rebuild's page: the first starts the staging table over.
+  if (!ask.cursor) sql.exec("DELETE FROM record_issues_next");
+  for (const f of i.files) put("record_issues_next", f);
+  if (i.next) {
+    metaSet(sql, "issues_cursor", i.next);
+    metaSet(sql, "issues_build", i.built_from);
+    return;
+  }
+  sql.exec("DELETE FROM record_issues");
+  sql.exec("INSERT INTO record_issues SELECT * FROM record_issues_next");
+  sql.exec("DELETE FROM record_issues_next");
+  metaSet(sql, "issues_cursor", null);
+  metaSet(sql, "issues_build", null);
+  metaSet(sql, "issues_from", i.built_from);
+  metaSet(sql, "issues_sig", i.sig);
+}
+
+/** True while a rebuild of the index has pages to go (the alarm comes back for them). */
+export function issuesBuilding(sql: SqlStorage): boolean {
+  return metaGet(sql, "issues_cursor") !== null;
+}
+
+/**
+ * One page of a rebuild, without the summary (`summary: false`): engine 1, no D1. True while more
+ * pages remain. A tip that moved since the rebuild began leaves it to the next full compute.
+ */
+export async function issuesPage(
+  env: Env,
+  sql: SqlStorage,
+  transaction: <T>(fn: () => T) => T,
+  st: {
+    key: string;
+    packs: string[];
+    head: string | null;
+    refs: { name: string; oid: string }[];
+  },
+): Promise<boolean> {
+  const tips: Tips = st.refs
+    .filter((r) => r.name.startsWith("refs/heads/"))
+    .map((r) => [r.name, r.oid]);
+  const ask = issuesAsk(sql, tips, st.head);
+  if (!ask.cursor) return false;
+  const raw = await codeJson<{ githost?: boolean; issues?: RawIssues | null }>(
+    env,
+    st.key,
+    "record",
+    st.packs,
+    { head: st.head, tips, issues: ask, summary: false },
+  );
+  transaction(() =>
+    applyIssues(sql, ask, raw.githost ? (raw.issues ?? null) : null),
+  );
+  return issuesBuilding(sql);
 }
 
 /** Whether the repository has a record (its last compute found .githost/): GET /api/repos/:repo's `record`. */
@@ -635,5 +801,156 @@ export function readRecord(
     branches_total: 0,
     branches_truncated: false,
     activity,
+  };
+}
+
+// ---- the board (docs/API.md "The board") ----
+
+/** Cards a column shows, at most ("n more" past it). */
+export const BOARD_CARDS = 50;
+
+export type Card = {
+  path: string;
+  project: string;
+  title: string;
+  column: string | null;
+  rank: string | null;
+  assignees: string[];
+  labels: string[];
+  /** When the index last saw the file change (ISO 8601). */
+  updated: string;
+};
+export type Board = {
+  /** The page's project ("" for the root); the board rolls up its issues and those of the projects below it. */
+  project: string;
+  /** `board:` in .githost/config: the front-matter keys it groups and orders by, and the columns it lists first. */
+  column: string;
+  order: string;
+  /** The issue index is being rebuilt: the cards are its last complete build. */
+  pending: boolean;
+  /** The commit the index was built from. */
+  built_from: string | null;
+  /** Listed columns first (even empty), then other values in use; "No state" (value null) leads when any issue has none. */
+  columns: { value: string | null; count: number; cards: Card[] }[];
+};
+
+const KEY = /^[A-Za-z0-9_-]{1,64}$/;
+
+function strings(v: unknown): string[] {
+  return typeof v === "string"
+    ? [v]
+    : Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === "string")
+      : [];
+}
+
+/**
+ * A project's board, from the issue index in one query: each column's first BOARD_CARDS cards by
+ * rank (a fractional-index string, compared as a string), unranked after them newest first, and
+ * its count. Null: no record; "no-project"; "no-board": no `board:` (or `issues:`) in the config.
+ */
+export function readBoard(
+  sql: SqlStorage,
+  page = "",
+): Board | null | "no-project" | "no-board" {
+  const row = sql
+    .exec<{ githost: number; config: string | null }>(
+      "SELECT githost, config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  if (!row?.githost) return null;
+  if (
+    page !== "" &&
+    !sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
+      .length
+  )
+    return "no-project";
+  const parsed = JSON.parse(row.config ?? "{}") as Parsed;
+  const b = parsed.error
+    ? undefined
+    : (parsed.keys?.board as Record<string, unknown> | undefined);
+  const column = typeof b?.column === "string" ? b.column : null;
+  const order = typeof b?.order === "string" ? b.order : null;
+  if (
+    !column ||
+    !order ||
+    !KEY.test(column) ||
+    !KEY.test(order) ||
+    !listOf(parsed, "issues").length
+  )
+    return "no-board";
+  const listed = strings(b?.columns);
+  const range = below(page, "project");
+  const rows = sql
+    .exec<{
+      path: string;
+      project: string;
+      title: string;
+      front: string;
+      at: number;
+      col: string | null;
+      rnk: string | null;
+      total: number;
+    }>(
+      `WITH b AS (
+         SELECT path, project, title, front, at,
+           COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS col,
+           COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS rnk
+         FROM record_issues WHERE project = ? OR (${range.where})
+       ), n AS (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY rnk IS NULL, rnk, at DESC, path) AS rn, COUNT(*) OVER (PARTITION BY col) AS total FROM b
+       )
+       SELECT path, project, title, front, at, col, rnk, total FROM n WHERE rn <= ? ORDER BY rn`,
+      `$."${column}"`,
+      `$."${column}"`,
+      `$."${order}"`,
+      `$."${order}"`,
+      page,
+      ...range.args,
+      BOARD_CARDS,
+    )
+    .toArray();
+  const byValue = new Map<
+    string | null,
+    { value: string | null; count: number; cards: Card[] }
+  >();
+  const col = (v: string | null) => {
+    let c = byValue.get(v);
+    if (!c) byValue.set(v, (c = { value: v, count: 0, cards: [] }));
+    return c;
+  };
+  for (const r of rows) {
+    // A list where a value belongs reads as its first item (the query's col and rnk), as a card sits in one column.
+    const front = JSON.parse(r.front) as Record<string, unknown>;
+    const value = r.col === null ? null : String(r.col);
+    const rank = r.rnk === null ? null : String(r.rnk);
+    const c = col(value);
+    c.count = r.total;
+    c.cards.push({
+      path: r.path,
+      project: r.project,
+      title: r.title,
+      column: value,
+      rank,
+      assignees: strings(front.assignees),
+      labels: strings(front.labels),
+      updated: new Date(r.at).toISOString(),
+    });
+  }
+  const columns: Board["columns"] = [];
+  if (byValue.has(null)) columns.push(byValue.get(null)!);
+  for (const v of listed)
+    columns.push(byValue.get(v) ?? { value: v, count: 0, cards: [] });
+  const others = [...byValue.keys()]
+    .filter((v): v is string => v !== null && !listed.includes(v))
+    .sort();
+  for (const v of others) columns.push(byValue.get(v)!);
+  return {
+    project: page,
+    column,
+    order,
+    pending: issuesBuilding(sql),
+    built_from: metaGet(sql, "issues_from"),
+    columns,
   };
 }
