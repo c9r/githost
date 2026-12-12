@@ -138,9 +138,12 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
 
   const ref = repoRef(repoName(auth.policy!.owner, auth.policy!.name), auth.policy!.id);
   if (rest === "info/refs") {
-    // A push is coming: start the engine while git builds its pack (prewarm.ts).
-    if (write) prewarm(env, ref.key, auth.subject);
-    return infoRefs(env, ref, service, wantsV2(req), publicOrigin(env, url));
+    const res = await infoRefs(env, ref, service, wantsV2(req), publicOrigin(env, url));
+    // A push is coming: start the engine while git builds its pack (prewarm.ts). Not for a push
+    // the owner's plan refused at discovery: that would start a container for nothing, again on
+    // every retry. Its DO calls take milliseconds; git's pack takes far longer.
+    if (write && res.ok) prewarm(env, ref.key, auth.subject);
+    return res;
   }
   if (write) return receivePack(env, ref, req, auth, publicOrigin(env, url));
   return uploadPack(env, ref, req);
