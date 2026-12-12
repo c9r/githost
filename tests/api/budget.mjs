@@ -22,7 +22,7 @@ const HEADER = "x-githost-subrequests";
  */
 export const CEILINGS = {
   "DELETE /api/orgs/{org}/members/{u}": 4,
-  "DELETE /api/principals/{n}/token": 2,
+  "DELETE /api/principals/{n}/token": 3, // + the owner's agents list, for an agent a person or org owns (accounts-budget.test.ts)
   "DELETE /api/repos/{r}": 6,
   "DELETE /api/v3/notifications/threads/{id}": 2,
   "DELETE /api/v3/orgs/{org}/agents/{a}": 6,
@@ -123,7 +123,7 @@ export const CEILINGS = {
   "POST /api/orgs": 8,
   "POST /api/orgs/{org}/teams": 3,
   "POST /api/principals": 3,
-  "POST /api/principals/{n}/token": 4,
+  "POST /api/principals/{n}/token": 5, // + the owner's agents list, as DELETE
   "POST /api/repos": 4,
   "POST /api/session": 1,
   "POST /api/users": 3,

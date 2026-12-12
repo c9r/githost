@@ -735,9 +735,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (m === "DELETE") {
       if (!p.admin) fail(403, "administrators only");
       const stub = accountStub(env, name);
-      if (!(await stub.revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id)))) fail(404, "not found");
+      const r = await stub.revokeAll(actorOf(auth.actor.name, auth.actor.kind, auth.subject.id));
+      if (!r) fail(404, "not found");
       // The owner's list says so too, as when the owner revokes it (api/agents.ts revokeAgent).
-      const owner = (await stub.profile())?.owner;
+      const owner = r ? r.owner : null;
       await Promise.all([registryWrite(env, (r) => r.setRevoked(name, true)), owner && owner.toLowerCase() !== ACCEPTANCE_ORG ? accountStub(env, owner).markAgent(name, true) : null]);
       return new Response(null, { status: 204 });
     }
