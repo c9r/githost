@@ -87,6 +87,20 @@ describe("org facts, cached in the Repo DO", () => {
     expect(w.status, JSON.stringify(w.json)).toBe(200);
   });
 
+  it("search (subjectHere): a member added seconds ago can search the org's repository", async () => {
+    const owner = await user("of-sowner");
+    const reader = await user("of-sreader");
+    await call("POST", "/api/orgs", { login: "of-sorg" }, owner.auth);
+    await call("POST", "/api/repos", { owner: "of-sorg", name: "notes", visibility: "private" }, owner.auth);
+    await call("PATCH", "/api/orgs/of-sorg", { baseRole: "read" }, owner.auth);
+    expect((await call("POST", "/api/v3/repos/of-sorg/notes/issues", { title: "Wombat burrow" }, owner.auth)).status).toBe(201);
+    const search = () => call("GET", "/api/v3/search/issues?q=wombat+repo:of-sorg/notes", undefined, reader.auth);
+    expect((await search()).status).toBe(422);
+    expect((await call("PUT", "/api/orgs/of-sorg/members/of-sreader", { role: "member" }, owner.auth)).status).toBe(200);
+    const r = await search();
+    expect([r.status, r.json?.total_count]).toEqual([200, 1]);
+  });
+
   it("concurrent misses share one call to the owner", async () => {
     await call("POST", "/api/repos", { name: "of-hot" });
     await runInDurableObject(repoStub(env, "acceptance/of-hot"), async (r: Repo) => {
