@@ -63,6 +63,7 @@ const idp = await startMockIdp({
     nonce: { sub: "00u-nonce", email: "n@acme.test", nonce: "wrong" },
     stale: { sub: "00u-stale", email: "s@acme.test", expired: true },
     forged: { sub: "00u-forged", email: "f@acme.test", badSig: true },
+    zed: { sub: "00u-zed", login: "zed", githubId: 506, email: "zed@acme.test" },
   },
 });
 
@@ -382,6 +383,22 @@ try {
     expect(r.status === 200, `basic: ${r.status}`);
     const s = await api("GET", "/api/me/identities", undefined, `Bearer ${a.body.token}`);
     expect(s.status === 403, `an agent has no identities: ${s.status}`);
+  });
+  // Last: it uses up this address's sign-up allowance for the next minute.
+  await check("sign-ups are limited per address: past the limit, 429 with the username page saying so", async () => {
+    await api("PUT", "/api/admin/signin", { join: "open", domains: [] });
+    const f = await signIn("github", "zed");
+    await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
+    expect(f.to.startsWith("/signin/username"), `not a new person: ${f.to}`);
+    let r;
+    for (let i = 0; i < 70; i++) {
+      r = await req("POST", "/signin/join", { jar: f.jar, form: { login: "-nope" } });
+      if (r.status === 429) break;
+      expect(r.status === 303, `attempt ${i}: ${r.status}`);
+    }
+    expect(r.status === 429, `never limited: ${r.status}`);
+    expect(r.headers.get("retry-after") === "60", `retry-after: ${r.headers.get("retry-after")}`);
+    expect((await r.text()).includes("Too many sign-ups from here"), "the page doesn't say why");
   });
 } finally {
   stop();
