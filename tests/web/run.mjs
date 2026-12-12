@@ -210,7 +210,7 @@ try {
     const r = await b.get("/");
     expect(r.status === 200, `got ${r.status} ${r.location ?? ""}`);
     expect(/<h1 id="hero-title"[ >]/.test(r.html) && /Access per agent, not per person/.test(r.html), "no hero or access section");
-    expect(/Room to try\.<br>A record to trust\./.test(r.html), "no sign-off");
+    expect(/Room to try\.<br\s*\/?>A record to trust\./.test(r.html), "no sign-off");
     expect(/href="\/signin"/.test(r.html), "no sign-in link");
     // The test host enables no sign-in provider, so nobody can join: no "Get started".
     expect(!/Get started/.test(r.html) && /by invitation/.test(r.html), "offered joining without a provider");
