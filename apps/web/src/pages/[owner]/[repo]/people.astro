@@ -21,13 +21,15 @@ const owner = name.includes("/") ? name.split("/")[0]! : "acceptance";
 const after = Astro.url.searchParams.get("after");
 const page = await load(Astro, () => loadPeople(Astro.locals.api, name, after));
 if (page instanceof Response) return page;
-// Totals only when everyone is on this page: a count past it would cost a read that grows with the org.
-const whole = !after && !page.next;
+// Totals only when everyone is on this page (a count past it would cost a read that grows with the
+// org), and never for a trimmed list: the people it leaves out aren't counted.
+const whole = !after && !page.next && !page.trimmed;
 ---
 <Layout title={`People · ${name}`} repo={{ name, tab: "code" }}>
   <PageHeader title="People">
     <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : "Everyone with a role here"}, and where it comes from.</Fragment>
   </PageHeader>
+  {page.trimmed && <p class="pp-trimmed">Members of {owner} and its teams are listed for members only.</p>}
   {page.shown === 0 ? (
     <Blankslate icon="people" title={after ? "No one further" : "No one yet"}>{after ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
   ) : (
@@ -40,3 +42,6 @@ const whole = !after && !page.next;
     </nav>
   )}
 </Layout>
+<style>
+  .pp-trimmed { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-sm); color: var(--fg-muted); }
+</style>
