@@ -53,7 +53,8 @@ const recent: RepoSummary[] = narrow || moved || codeLike
   : [];
 const within = narrow ? recent : [];
 // Involving you with nothing typed: what's open and yours, latest first.
-const who = q && PERSON.test(q) ? q : `involves:@me ${q || "is:open"}`.trim();
+// A query that names people or repositories is searched as typed.
+const who = q && (PERSON.test(q) || REPO.test(q)) ? q : `involves:@me ${q || "is:open"}`.trim();
 const apiQ = type === "issues" ? [...within.map((r) => `repo:${r.name}`), who].join(" ") : q;
 const skip = moved || (narrow && within.length === 0);
 if (!skip && (q || type === "issues")) {
