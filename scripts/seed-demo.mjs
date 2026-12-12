@@ -229,6 +229,19 @@ git(A, "checkout", "-q", "fix/diacritics");
 const gated = await api("POST", "/api/repos/atlas/pulls", { title: "Raise the tile cache for the release", head: "perf/tile-cache", base: "release", body: "Cache misses double at zoom 14; 8192 entries covers a city." }, builder.token);
 await clock(90);
 await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "gate", head_sha: gated.head.sha, status: "completed", conclusion: "failure", details_url: "https://ci.example/atlas/gate/1", output: { title: "Gate failed", summary: "tile memory budget exceeded" } }, builder.token);
+// A branch whose rule says githost runs its gate (app_id 15368), and a pull request into it whose
+// green "gate" only its author's agent reported: blocked by required_check_source.
+await clock(89);
+git(A, "checkout", "-q", "-B", "stable", "main"); git(A, "push", "-q", "origin", "stable");
+await api("PUT", "/api/v3/repos/acceptance/atlas/branches/stable/protection", { required_status_checks: { strict: false, checks: [{ context: "gate", app_id: 15368 }, { context: "license-scan", app_id: null }] }, required_pull_request_reviews: { required_approving_review_count: 1 }, enforce_admins: true, restrictions: null });
+git(A, "remote", "set-url", "origin", url("atlas", builder));
+git(A, "checkout", "-q", "-B", "perf/prefetch", "stable");
+commit(A, builder, "Prefetch the next zoom level's tiles", { "src/prefetch.ts": "export const PREFETCH = 1;\n" }, ago(89));
+git(A, "push", "-q", "origin", "HEAD:refs/heads/perf/prefetch");
+git(A, "checkout", "-q", "fix/diacritics");
+const reported = await api("POST", "/api/repos/atlas/pulls", { title: "Prefetch tiles one zoom level ahead", head: "perf/prefetch", base: "stable", body: "Panning stalls at the edge of the cache; prefetching one level hides it." }, builder.token);
+await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "gate", head_sha: reported.head.sha, status: "completed", conclusion: "success", output: { title: "All green", summary: "builder-7 ran the gate locally" } }, builder.token);
+await api("POST", "/api/v3/repos/acceptance/atlas/check-runs", { name: "license-scan", head_sha: reported.head.sha, status: "completed", conclusion: "success", output: { title: "Every package declares a license", summary: "" } }, builder.token);
 // A revoked agent, with history that stays attributed.
 await clock(90);
 const intern = await mk("intern-bot");
@@ -347,5 +360,5 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
     await new Promise((ok) => setTimeout(ok, 250));
   }
 }
-writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number }, merged: { oid: merged.sha, method: merged.merge_method } }, null, 2));
+writeFileSync(join(WORK, "seed.json"), JSON.stringify({ human: human.name, token: human.token, reviews: byTopic, issues: { diacritics: i1.number, ttl: i2.number, docs: i3.number, health: i4.number, w3w: i5.number, fixed: i6.number }, pulls: { diacritics: pr.number, gated: gated.number, reported: reported.number }, merged: { oid: merged.sha, method: merged.merge_method } }, null, 2));
 console.log("SEEDED", human.name, human.token);
