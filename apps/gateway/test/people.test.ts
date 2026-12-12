@@ -133,6 +133,30 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect((await list({})).status).toBe(401);
   });
 
+  it("trimmed, an outsider pages full pages of direct grants, however many members the org has", async () => {
+    const own = await user("pp-qown");
+    const out = await user("pp-qout");
+    await ok("POST", "/api/orgs", { login: "pp-qorg" }, own.h);
+    await ok("PATCH", "/api/orgs/pp-qorg", { baseRole: "read" }, own.h);
+    await ok("POST", "/api/repos", { owner: "pp-qorg", name: "big", visibility: "public" }, own.h);
+    // Members (more than a page), all reading it through the base role, sorting before the grants.
+    for (const m of ["pp-qa1", "pp-qa2", "pp-qa3"]) {
+      const u = await user(m);
+      await ok("PUT", `/api/orgs/pp-qorg/members/${m}`, { role: "member" }, own.h);
+      await ok("PATCH", "/api/v3/user/memberships/orgs/pp-qorg", { state: "active" }, u.h);
+    }
+    for (const g of ["pp-qz1", "pp-qz2", "pp-qz3"]) await collaborator("pp-qorg/big", own.h, g, "pull", (await user(g)).h);
+    const pages: string[][] = [];
+    let next: string | null = "/api/v3/repos/pp-qorg/big/collaborators?per_page=2";
+    for (let i = 0; next && i < 10; i++) {
+      const pg = await call("GET", next.replace(/^https?:\/\/[^/]+/, ""), undefined, out.h);
+      expect([pg.status, pg.people]).toEqual([200, "trimmed"]);
+      pages.push(pg.json.map((p) => p.login));
+      next = /<([^>]*)>; rel="next"/.exec(pg.link ?? "")?.[1] ?? null;
+    }
+    expect(pages).toEqual([["pp-qz1", "pp-qz2"], ["pp-qz3"]]);
+  });
+
   it("a person's public repository: its owner and direct collaborators, listed to anyone who reads it", async () => {
     const eve = await user("pp-eve");
     const fay = await user("pp-fay");
