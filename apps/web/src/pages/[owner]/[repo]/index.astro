@@ -135,8 +135,9 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
         )}
       </section>
       <section class="panel panel-pad stack" aria-labelledby="access-h">
-        <div class="section-head"><h2 id="access-h">Who has access</h2><a class="small" href={peoplePath(name)}>See all</a></div>
-        {sortedGrants.length === 0 ? <p class="muted">Only administrators.</p> : (
+        {/* The repository's own grants only; owners, org members and teams are on People (githost-product: say what this lists). */}
+        <div class="section-head"><h2 id="access-h">Added directly</h2><a class="small" href={peoplePath(name)}>Everyone with access</a></div>
+        {sortedGrants.length === 0 ? <p class="muted">No one is added directly.</p> : (
           <ul class="grants access">
             {sortedGrants.map((g) => (
               <li>
@@ -162,7 +163,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   .grants,
   .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
   .facts .ref + .ref { margin-left: 0.3rem; }
-  /* Who has access: a long name gives way (ellipsis, the full name in its title), never the role. */
+  /* Added directly: a long name gives way (ellipsis, the full name in its title), never the role. */
   .grant { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
   .grant > :global(.who) { flex: 0 1 auto; min-width: 0; }
   .grant > :global(.who > a) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
