@@ -352,7 +352,12 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const refs = v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
     const [acct] = await accountsForWrite(env, [b]);
     if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
-    await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c));
+    // Threat review H6, as on /api/v3: an invitation they accept, unless they may be added at once.
+    const ic = { env, subject: c.auth.subject, policy: c.auth.policy, repo: c.stub, full: c.ref, origin: publicOrigin(env, url) };
+    // Loaded here, not at the top: v3-invitations imports the v3 router, which imports this module's peers.
+    const { invitationShape, inviteOrAdd } = await import("./api/v3-invitations");
+    const out = await inviteOrAdd(ic, acct!, { role, refs }, actor(c));
+    if ("invitation" in out) return json({ name: acct!.login, role: null, permission: null, refs: null, invitation: invitationShape(ic.origin, { id: c.ref.id, full: c.ref.full, owner: c.ref.owner, name: c.ref.name }, out.invitation, acct!) }, 201);
     return json({ name: acct!.login, role: legacyRole(role), permission: role, refs });
   }
   if (a === "teams" && b && !d && (m === "PUT" || m === "DELETE")) {
@@ -893,7 +898,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const visibility = v.visibility === undefined ? "private" : v.visibility === "private" || v.visibility === "public" ? v.visibility : fail(400, "visibility must be private or public");
       if (visibility === "public" && owner.toLowerCase() === ACCEPTANCE_ORG) fail(422, "acceptance repositories are always private");
       const prot = v.protected === undefined ? [] : patterns(v.protected, "protected");
-      const r = await createRepo(env, owner, name, { grants: [...grants.values()], visibility: visibility as "private" | "public", protected: prot });
+      // Threat review H6: grants are added at once, so they may name only agents the creator or the
+      // owner owns (checked in the Registry's write); others are invited once it exists. A site
+      // admin's repository in the acceptance org is POST /acceptance/repos (docs/API.md), whose
+      // grants are direct like that endpoint's.
+      const acceptancePath = !!p.admin && owner.toLowerCase() === ACCEPTANCE_ORG;
+      const r = await createRepo(env, owner, name, { grants: [...grants.values()], visibility: visibility as "private" | "public", protected: prot, ownedBy: acceptancePath ? undefined : { logins: [p.name, owner], ownerless: !!p.admin } });
+      if (typeof r === "object" && "notOwned" in r)
+        fail(422, `${r.notOwned.join(", ")} can't be added when the repository is made: only agents you or ${owner} own can. Invite them once it exists (PUT /api/v3/repos/${owner}/${name}/collaborators/:username).`);
       if (r === "exists") fail(409, "repo exists");
       if (r === "no owner") fail(422, `no account ${owner}`);
       if (typeof r === "object" && "refused" in r) fail(403, gitLine(r.refused, publicOrigin(env, url)));

@@ -34,7 +34,10 @@ describe("memberships, team repositories, deletion", () => {
     const mem = await user("acc-mem");
     expect((await call("POST", "/api/orgs", { login: "acc-org" }, owner.auth)).status).toBe(201);
     expect((await call("GET", "/api/me/orgs", undefined, owner.auth)).json).toEqual([{ org: "acc-org", role: "owner" }]);
-    expect((await call("PUT", "/api/orgs/acc-org/members/acc-mem", { role: "member" }, owner.auth)).status).toBe(200);
+    // Invited (threat review H6): a member once they accept.
+    expect((await call("PUT", "/api/orgs/acc-org/members/acc-mem", { role: "member" }, owner.auth)).status).toBe(201);
+    expect((await call("GET", "/api/me/orgs", undefined, mem.auth)).json).toEqual([]);
+    expect((await call("PATCH", "/api/v3/user/memberships/orgs/acc-org", { state: "active" }, mem.auth)).status).toBe(200);
     expect((await call("GET", "/api/me/orgs", undefined, mem.auth)).json).toEqual([{ org: "acc-org", role: "member" }]);
     expect((await call("DELETE", "/api/orgs/acc-org/members/acc-mem", undefined, owner.auth)).status).toBe(204);
     expect((await call("GET", "/api/me/orgs", undefined, mem.auth)).json).toEqual([]);
@@ -42,9 +45,11 @@ describe("memberships, team repositories, deletion", () => {
 
   it("an org's membership, team and base-role changes are events from its Account DO, in GitHub's shapes", async () => {
     const owner = await user("acc-eowner");
-    await user("acc-emem");
+    const emem = await user("acc-emem");
     expect((await call("POST", "/api/orgs", { login: "acc-eorg" }, owner.auth)).status).toBe(201);
-    expect((await call("PUT", "/api/orgs/acc-eorg/members/acc-emem", { role: "member" }, owner.auth)).status).toBe(200);
+    expect((await call("PUT", "/api/orgs/acc-eorg/members/acc-emem", { role: "member" }, owner.auth)).status).toBe(201);
+    // Joining is the invitee's own act: its event names them.
+    expect((await call("PATCH", "/api/v3/user/memberships/orgs/acc-eorg", { state: "active" }, emem.auth)).status).toBe(200);
     // Unchanged: no event.
     expect((await call("PUT", "/api/orgs/acc-eorg/members/acc-emem", { role: "member" }, owner.auth)).status).toBe(200);
     expect((await call("POST", "/api/orgs/acc-eorg/teams", { name: "Ops" }, owner.auth)).status).toBe(201);
@@ -64,7 +69,7 @@ describe("memberships, team repositories, deletion", () => {
     expect(rows.map(({ type, action, payload }) => ({ type, action, payload }))).toEqual([
       { type: "account", action: "created", payload: { account: { id: expect.any(Number), login: "acc-eorg", type: "Organization" }, site_admin: false } },
       { type: "organization", action: "member_added", payload: m("acc-eowner", "admin") },
-      { type: "organization", action: "member_added", payload: m("acc-emem", "member") },
+      { type: "organization", action: "member_added", payload: { ...m("acc-emem", "member"), inviter: { login: "acc-eowner", id: expect.any(Number) } } },
       { type: "team", action: "created", payload: { team } },
       { type: "membership", action: "added", payload: { scope: "team", member: { login: "acc-emem" }, team } },
       { type: "organization", action: "edited", payload: { default_repository_permission: "write", changes: { default_repository_permission: { from: "read" } } } },
@@ -72,7 +77,8 @@ describe("memberships, team repositories, deletion", () => {
       { type: "organization", action: "member_removed", payload: m("acc-emem", "member") },
       { type: "team", action: "deleted", payload: { team } },
     ]);
-    expect(rows.slice(1).every((r) => r.actor === "acc-eowner" && r.sent === 1)).toBe(true);
+    expect(rows.slice(1).map((r) => r.actor)).toEqual(["acc-eowner", "acc-emem", ...Array(6).fill("acc-eowner")]);
+    expect(rows.every((r) => r.sent === 1)).toBe(true);
     expect(rows[0]).toMatchObject({ actor: "admin", sent: 1 });
   });
 
@@ -93,7 +99,10 @@ describe("memberships, team repositories, deletion", () => {
     const m1 = await user("acc-rm1");
     const m2 = await user("acc-rm2");
     expect((await call("POST", "/api/orgs", { login: "acc-rorg", baseRole: "none" }, owner.auth)).status).toBe(201);
-    for (const m of ["acc-rm1", "acc-rm2"]) expect((await call("PUT", `/api/orgs/acc-rorg/members/${m}`, { role: "member" }, owner.auth)).status).toBe(200);
+    for (const m of [m1, m2]) {
+      expect((await call("PUT", `/api/orgs/acc-rorg/members/${m.login}`, { role: "member" }, owner.auth)).status).toBe(201);
+      expect((await call("PATCH", "/api/v3/user/memberships/orgs/acc-rorg", { state: "active" }, m.auth)).status).toBe(200);
+    }
     expect((await call("POST", "/api/repos", { owner: "acc-rorg", name: "vault" }, owner.auth)).status).toBe(201);
     expect((await call("POST", "/api/orgs/acc-rorg/teams", { name: "devs" }, owner.auth)).status).toBe(201);
     expect((await call("PUT", "/api/orgs/acc-rorg/teams/devs/members/acc-rm1", undefined, owner.auth)).status).toBe(200);
@@ -116,7 +125,11 @@ describe("memberships, team repositories, deletion", () => {
   it("deletes a repository: 404 at once, its name free, and a new one of that name starts empty", async () => {
     const owner = await user("acc-downer");
     const other = await user("acc-dother");
-    expect((await call("POST", "/api/repos", { owner: "acc-downer", name: "gone", collaborators: [{ login: "acc-dother", role: "write" }] }, owner.auth)).status).toBe(201);
+    expect((await call("POST", "/api/repos", { owner: "acc-downer", name: "gone" }, owner.auth)).status).toBe(201);
+    // Invited, and accepting (threat review H6).
+    const inv = await call("PUT", "/api/repos/acc-downer%2Fgone/grants/acc-dother", { role: "write" }, owner.auth);
+    expect(inv.status, JSON.stringify(inv.json)).toBe(201);
+    expect((await call("PATCH", `/api/v3/user/repository_invitations/${inv.json.invitation.id}`, undefined, other.auth)).status).toBe(204);
     expect((await call("GET", "/api/repos/acc-downer%2Fgone", undefined, other.auth)).status).toBe(200);
     expect((await call("DELETE", "/api/repos/acc-downer%2Fgone", undefined, other.auth)).status).toBe(403);
     expect((await call("DELETE", "/api/repos/acc-downer%2Fgone", undefined, owner.auth)).status).toBe(204);
@@ -212,8 +225,12 @@ describe("memberships, team repositories, deletion", () => {
 describe("authorizeAs (auto-merge acting for its enabler, no request)", () => {
   it("grants the account recorded by id; the same login under another id is anonymous", async () => {
     await user("aas-owner");
-    await user("aas-writer");
-    expect((await call("POST", "/api/repos", { owner: "aas-owner", name: "am", collaborators: [{ login: "aas-writer", role: "write" }] })).status).toBe(201);
+    const writer = await user("aas-writer");
+    expect((await call("POST", "/api/repos", { owner: "aas-owner", name: "am" })).status).toBe(201);
+    // Invited, and accepting (threat review H6).
+    const inv = await call("PUT", "/api/repos/aas-owner%2Fam/grants/aas-writer", { role: "write" });
+    expect(inv.status, JSON.stringify(inv.json)).toBe(201);
+    expect((await call("PATCH", `/api/v3/user/repository_invitations/${inv.json.invitation.id}`, undefined, writer.auth)).status).toBe(204);
     const rn = parseRepo("aas-owner/am")!;
     const id = (await accountStub(env, "aas-writer").profile())!.id;
     const as = (who: { login: string; id: number | null }) => authorizeAs(env, who, rn);
