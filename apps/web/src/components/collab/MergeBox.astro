@@ -141,7 +141,7 @@ const hd = q ?? { tone, headline, sub };
 {pull.merged ? (
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
-    <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref">{pull.base.ref}</span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
+    <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -182,7 +182,7 @@ const hd = q ?? { tone, headline, sub };
           <span class="mb-row-d">
             {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
             {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
-            {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref">{pull.base.ref}</span> needs one</> : ""}.</>}
+            {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> needs one</> : ""}.</>}
             {needMore && <>{needMore.hint}.</>}
           </span>
         </div>
@@ -204,9 +204,9 @@ const hd = q ?? { tone, headline, sub };
       })}
       {pull.draft && <li class="wait"><span class="disc" aria-hidden="true"><Icon name="git-pull-request-draft" /></span><div class="mb-row"><span class="mb-row-t">Draft</span><span class="mb-row-d">This is a draft pull request.</span></div></li>}
       {conflict ? (
-        <li class="bad"><span class="disc" aria-hidden="true"><Icon name="alert" /></span><div class="mb-row"><span class="mb-row-t">Conflicts</span><span class="mb-row-d">Has conflicts with <span class="ref">{pull.base.ref}</span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}.</span></div></li>
+        <li class="bad"><span class="disc" aria-hidden="true"><Icon name="alert" /></span><div class="mb-row"><span class="mb-row-t">Conflicts</span><span class="mb-row-d">Has conflicts with <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.conflicts?.length ? <> in <span class="mono">{pull.conflicts.join(", ")}</span></> : ""}.</span></div></li>
       ) : clean ? (
-        <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref">{pull.base.ref}</span>.</span></div></li>
+        <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>.</span></div></li>
       ) : null}
       {/* Informational, the same kind of fact as a conflict (what else touches this before it
           lands): a neutral disc, never a state color. One MetaLine per group, its paths below. */}

@@ -37,7 +37,7 @@ const path = (u: string) => new URL(u, Astro.url).pathname;
       <span class="rel-meta">
         {r.draft && <Label size="sm">Draft</Label>}
         {r.prerelease && <Label size="sm">Pre-release</Label>}
-        <span class="ref"><Icon name="tag" /> {r.tag_name}</span>
+        <span class="ref"><Icon name="tag" /><span class="ref-t">{r.tag_name}</span></span>
         <Who name={r.author.login} kind={r.author.kind ?? r.author.type} size={16} />
         {r.published_at ? <span>released <Time at={Date.parse(r.published_at)} /></span> : <span>drafted <Time at={Date.parse(r.created_at)} /></span>}
         {commit && <span><Icon name="git-commit" /> <Oid oid={commit.oid} href={commitPath(name, commit.oid)} /> <span class="muted">{subject(commit.message)}</span></span>}
