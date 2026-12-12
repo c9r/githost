@@ -77,18 +77,23 @@ export const merges: { title: string; note: string; pull: Pull; reviews: PullRev
   {
     title: "Also changing these files", note: "neutral: another branch changes some of the same files (V3 overlap); informational, never a blocker",
     pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }), reviews: [review(rhea, "APPROVED")], can: yes,
-    overlaps: [overlap("intern-bot", "ines", "agents/intern-bot/tiles", null, 47 * 60_000, ["src/geocode.ts"])],
+    // Getters: the times are taken when the page renders, on its clock (as the page's own samples).
+    get overlaps() {
+      return [overlap("intern-bot", "ines", "agents/intern-bot/tiles", null, 47 * 60_000, ["src/geocode.ts"])];
+    },
   },
   {
     title: "Also changing these files, many", note: "at most 3 groups, then “and N more”; at most 3 paths, then +N",
     pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }), reviews: [review(rhea, "APPROVED")], can: yes,
-    overlaps: [
+    get overlaps() {
+      return [
       overlap("planner", "ines", "docs/geocoding", 14, 20 * 60_000, ["docs/api.md", "src/geocode.ts", "src/index.ts", "src/places.ts", "test/geocode.test.ts"]),
       overlap("intern-bot", "ines", "agents/intern-bot/tiles", null, 47 * 60_000, ["src/geocode.ts"]),
       overlap("rhea", null, null, 12, 3 * H, ["src/index.ts", "README.md"]),
       overlap("builder-9", "sam", "fix/unicode-names", null, 26 * H, ["src/geocode.ts"]),
       overlap("scout", "ines", "spike/fts", null, 30 * H, ["src/index.ts"]),
-    ],
+      ];
+    },
   },
   {
     title: "Merged", note: "done", pull: pull({ state: "closed", merged: true, merged_at: iso(H), merged_by: rhea, merge_commit_sha: sha("5e6f"), review_state: "merged" }), reviews: [], can: no("Merged."),

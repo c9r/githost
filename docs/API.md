@@ -842,7 +842,7 @@ The second pusher always learns at push. The first learns from the event below. 
 the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
 
 **Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
-- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push.
+- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides.
 - `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
 
 Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
