@@ -773,6 +773,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
     return namePage(url, await registry(env).exportAccounts(url.searchParams.get("after") ?? "", limit), limit);
   }
+  // Every repository on the instance, by name: the directory's (the instance backup pages it). One D1 query.
+  if (parts[0] === "admin" && parts[1] === "repos" && parts.length === 2 && m === "GET") {
+    if (!p.admin) fail(403, "administrators only");
+    const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+    return namePage(url, await directoryRepoPage(env, url.searchParams.get("after") ?? "", limit, reader.repos ?? null), limit);
+  }
   if (parts[0] === "admin" && parts[1] === "accounts" && m === "GET") {
     if (!p.admin) fail(403, "administrators only");
     if (parts.length === 2) {
@@ -903,8 +909,6 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (m === "GET") {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
       const after = url.searchParams.get("after") ?? "";
-      // An administrator's list is every repository: the directory's (the instance backup pages it).
-      if (reader.admin) return namePage(url, await directoryRepoPage(env, after, limit, reader.repos ?? null), limit);
       const t = await TenantReads.homeTenant(env, reader);
       return namePage(url, t === null ? [] : await tenantStub(env, t).repoPage(reader, after, limit), limit);
     }
