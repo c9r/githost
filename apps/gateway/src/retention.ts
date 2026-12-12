@@ -57,11 +57,12 @@ export async function retainBy(storage: DurableObjectStorage, name: string, at: 
  * One page of a table's oldest rows, deleted while each is past `cutoff`. Rows are walked in
  * `key` order (the table's rowid or an indexed column) and the page stops at the first row
  * still inside the window, so it reads at most `page + 1` rows. `where` narrows the rows that
- * may go (unsent events stay). Returns the last key deleted (0 for none) and when to come back.
+ * may go (unsent events stay). `before(through)` runs ahead of the deletes. Returns the last key
+ * deleted (0 for none) and when to come back.
  */
 export function prunePrefix(
   sql: SqlStorage,
-  o: { table: string; key: string; time: string; where?: string; args?: unknown[]; keepAbove?: number; cutoff: number; keepMs: number; page: number; now: number },
+  o: { table: string; key: string; time: string; where?: string; args?: unknown[]; keepAbove?: number; cutoff: number; keepMs: number; page: number; now: number; before?: (through: number) => void },
 ): { through: number; next: number | null } {
   const where = o.where ? ` WHERE ${o.where}` : "";
   const args = o.args ?? [];
@@ -75,6 +76,9 @@ export function prunePrefix(
     through = r.k;
     n++;
   }
+  // `before` writes what the deletes imply (a mirrored "gone through" mark) ahead of them, so a
+  // copy that receives writes in order is never behind its own deletes.
+  if (through) o.before?.(through);
   if (through) sql.exec(`DELETE FROM ${o.table} WHERE ${o.key} <= ?${o.where ? ` AND ${o.where}` : ""}`, through, ...args);
   if (n === o.page) return { through, next: o.now };
   const rest = rows[n];

@@ -8,7 +8,8 @@ import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
 import { accountStub, repoStub } from "../env";
-import type { OutEvent } from "../events/index-do";
+import { feedRow, NOT_IN_FEED, type OutEvent, REVIEW_ALIASES } from "../events/index-do";
+import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
 import type { Actor } from "../repo";
@@ -303,29 +304,32 @@ function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
   };
 }
 
-/** As GitHub: the newest 300 events at most. */
-const MAX_EVENTS = 300;
-
-/** `GET /repos/:owner/:repo/events`: newest first (metadata:read). Index 1 + Registry 1. */
+/**
+ * `GET /repos/:owner/:repo/events`: newest first, payloads whole, as GitHub: the newest
+ * REPO_EVENTS_MAX, none older than 90 days (metadata:read). They're the repository's own
+ * (the Repo DO's events, events/emit.ts recentEvents); the global feed keeps only a slim row.
+ * Repo DO 1 (+ D1 1 for rows without an actor id).
+ */
 async function repoEvents(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const from = (p.page - 1) * p.perPage;
-  if (from >= MAX_EVENTS) return pageResponse(c, p, [], false);
-  const n = Math.min(p.page * p.perPage + 1, MAX_EVENTS);
-  // The router checked metadata:read on this repository, so its rows are read as an admin.
-  const res = await IndexReads.events(c.env, { name: "", admin: true }, { after: 0, limit: n, repo: c.full!.handle, last: n });
-  // RPC typing turns OutEvent's index signature into never: cast back to the DO's own type.
-  const newest = [...((res as unknown as { events: OutEvent[] }).events)].reverse();
-  const slice = newest.slice(from, from + p.perPage);
-  // The newest event fixes every page: a client that has it gets 304 before the Registry call.
-  const top = newest[0];
-  const cond = await conditional(c, top ? String(top.id) : "none", top ? Number(top.at) : null);
+  if (from >= REPO_EVENTS_MAX) return pageResponse(c, p, [], false);
+  const { top, events } = (await c.repo.recentEvents(from, p.perPage + 1, [...NOT_IN_FEED, ...REVIEW_ALIASES])) as ReturnType<typeof recentEvents>;
+  // The newest event fixes every page: a client that has it gets 304.
+  const cond = await conditional(c, top ? String(top.seq) : "none", top ? top.at : null);
   if (cond.notModified) return cond.notModified;
-  // Rows carry the actor's id since it was kept; older ones ask the Registry, once per page.
-  const logins = [...new Set(slice.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()))];
+  // As the feed shows them (feedRow: `push` is ref.updated; access changes aren't listed; the
+  // review.* alias is left out, its pull_request twin shown), whole.
+  const rows: OutEvent[] = [];
+  for (const ev of events.slice(0, p.perPage)) {
+    const row = feedRow(ev);
+    if (!row) continue;
+    rows.push({ ...row.data, id: ev.seq, cursor: String(ev.seq), at: Date.parse(ev.at), repo: c.full!.handle, agent: ev.actor.login, agent_id: ev.actor.id || null, kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"), type: row.type } as OutEvent);
+  }
+  const logins = [...new Set(rows.filter((e) => !e.agent_id).map((e) => e.agent.toLowerCase()))];
   const actors = new Map((logins.length ? await lookupAccounts(c.env, logins) : []).map((a) => [a.login.toLowerCase(), a]));
-  const more = newest.length > from + p.perPage && from + p.perPage < MAX_EVENTS;
-  const out = pageResponse(c, p, slice.map((e) => eventShape(c, e, actors)), more);
+  const more = events.length > p.perPage && from + p.perPage < REPO_EVENTS_MAX;
+  const out = pageResponse(c, p, rows.map((e) => eventShape(c, e, actors)), more);
   for (const [k, v] of Object.entries(cond.headers)) out.headers.set(k, v);
   return out;
 }

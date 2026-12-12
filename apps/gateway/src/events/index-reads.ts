@@ -209,7 +209,7 @@ export async function reviewPage(
 }
 
 /** One probe of the feed: the matching rows, and the feed's head (the cursor when nothing matched). */
-function eventQueries(p: Reader, q: EventQuery): [Query<EventRow[]>, Query<{ s: number | null }[]>] {
+function eventQueries(p: Reader, q: EventQuery): [Query<EventRow[]>, Query<{ s: number | null; gone: number | null }[]>] {
   const key = "feed.rid";
   const sc = scope(p, key, true);
   const where = ["seq > ?", sc.sql];
@@ -235,12 +235,25 @@ function eventQueries(p: Reader, q: EventQuery): [Query<EventRow[]>, Query<{ s: 
   args.push(q.last ?? q.limit);
   return [
     { sql: `SELECT seq, repo, type, agent, agent_id, kind, at, data FROM feed WHERE ${where.join(" AND ")} ORDER BY seq ${q.last ? "DESC" : ""} LIMIT ?`, params: args },
-    { sql: "SELECT MAX(seq) AS s FROM feed", params: [] },
+    // The head, and where the 90-day window starts (feed_window: the highest seq deleted).
+    { sql: "SELECT (SELECT MAX(seq) FROM feed) AS s, (SELECT through FROM feed_window WHERE id = 1) AS gone", params: [] },
   ];
+}
+
+/**
+ * A cursor older than the feed's window (FEED_KEEP_MS, 90 days): events after it have been
+ * deleted, so a client resuming from it would miss them silently. The answer is 410 with where the
+ * window starts (api.ts), so the client knows to resync.
+ */
+export class CursorGone extends Error {
+  constructor(readonly through: number) {
+    super("cursor older than the feed's window");
+  }
 }
 
 async function probe(env: object, p: Reader, q: EventQuery): Promise<{ events: OutEvent[]; cursor: string }> {
   const [rows, [head]] = await batch(env, "index", eventQueries(p, q));
+  if (q.after > 0 && head?.gone && q.after < head.gone) throw new CursorGone(head.gone);
   if (q.last) rows.reverse();
   // With `last`, or no match, the cursor is the head: everything up to it has been considered,
   // so filtered readers never rescan.
