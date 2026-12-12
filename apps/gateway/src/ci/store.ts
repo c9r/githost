@@ -26,7 +26,7 @@ import { readCheckArchive, retentionDays, setRetentionDays } from "./retention";
 import { headChecksChanged } from "../pulls/store";
 import { approveRun, askRunApproval } from "../repo/decisions";
 import { b64, newKeyPair, sealOpen, unb64 } from "./sealed";
-import { type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, closeSteps, repository as repoObject, checkSuite, job, run, status as statusShape, steps, workflow } from "./shape";
+import { RUNNER_APP_ID, type Base, type CheckRow, type RunRow, type StatusRow, type SuiteRow, type WorkflowRow, baseFor, checkRun, closeSteps, repository as repoObject, checkSuite, job, run, status as statusShape, steps, workflow } from "./shape";
 
 /** A run whose runner sends nothing for this long is failed by the watchdog (alarm). */
 export const STALL_MS = 10 * 60_000;
@@ -1585,46 +1585,112 @@ const secretShape = (s: { name: string; created_at: number; updated_at: number }
   updated_at: new Date(s.updated_at).toISOString().replace(/\.\d{3}Z$/, "Z"),
 });
 
+/** Where a required check's answer came from: a check run (a job's, githost's runner; or one posted through the API) or a commit status. */
+export type CheckSource = { type: "check_run" | "status"; id: number; app_id: number | null; login: string; run_id: number | null; url: string | null };
+
+/** One required context at a sha: the source it wants, its state, what satisfied it, and a report that didn't count. */
+export type RequiredCheck = {
+  context: string;
+  /** 15368: githost's runner only (a workflow job's check run); null: any source. */
+  app_id: number | null;
+  state: "success" | "pending" | "failure" | "missing" | "reported";
+  satisfied_by: CheckSource | null;
+  /** The rule wants githost's runner and no job ran this context: the newest report of it, which doesn't count. */
+  reported_by: CheckSource | null;
+};
+
+const PASSING = ["success", "neutral", "skipped"];
+
+type ReqCheck = { id: number; kind: string; status: string; conclusion: string | null; creator: string; run_id: number | null; details_url: string | null };
+type ReqStatus = { id: number; state: string; creator: string; target_url: string | null };
+const fromCheck = (c: ReqCheck): CheckSource => ({
+  type: "check_run",
+  id: c.id,
+  app_id: c.kind === "job" ? RUNNER_APP_ID : null,
+  login: c.creator,
+  run_id: c.run_id,
+  url: c.kind === "job" ? null : c.details_url,
+});
+const fromStatus = (s: ReqStatus): CheckSource => ({ type: "status", id: s.id, app_id: null, login: s.creator, run_id: null, url: s.target_url });
+
 /**
  * Required checks for branch protection (collab), inside the Repo DO, no subrequests: for each
  * context, the newest check run of that name on `sha` (any suite) passes when it completed as
  * success, neutral or skipped; else the newest commit status of that context passes when it is
  * `success`. A context with neither is missing (pending); one whose newest says otherwise and
  * is finished is failing.
+ *
+ * A context in `runner` (its rule's app_id is 15368) counts only a workflow job's check run, the
+ * witnessed kind githost's runner made: check runs posted through the API and statuses are
+ * ignored, and a context with only such a report is `reported` (not missing: someone said it,
+ * and it doesn't count). At most three indexed reads per context.
  */
 export function requiredChecksState(
   sql: SqlStorage,
   sha: string,
   contexts: string[],
-): { state: "success" | "pending" | "failure"; missing: string[]; failing: string[] } {
+  runner: ReadonlySet<string> = new Set(),
+): { state: "success" | "pending" | "failure"; missing: string[]; failing: string[]; pending: string[]; reported: string[]; checks: RequiredCheck[] } {
   ensureSchema(sql);
   const missing: string[] = [];
   const failing: string[] = [];
-  let pending = false;
+  const pending: string[] = [];
+  const reported: string[] = [];
+  const checks: RequiredCheck[] = [];
+  const cols = "c.id, c.kind, c.status, c.conclusion, c.creator, c.run_id, c.details_url";
+  const current = "c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)";
   for (const ctx of contexts) {
-    const c = sql
-      .exec<{ status: string; conclusion: string | null }>(
-        `SELECT c.status, c.conclusion FROM ci_checks c WHERE c.head_sha = ? AND c.name = ?
-         AND (c.kind = 'check' OR c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)) ORDER BY c.id DESC LIMIT 1`,
-        sha,
-        ctx,
-      )
-      .toArray()[0];
-    const s = sql.exec<{ state: string }>("SELECT state FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", sha, ctx).toArray()[0];
-    const checkPass = c && c.status === "completed" && ["success", "neutral", "skipped"].includes(c.conclusion ?? "");
-    if (checkPass || s?.state === "success") continue;
+    const wantsRunner = runner.has(ctx);
+    const newestStatus = () =>
+      sql.exec<ReqStatus>("SELECT id, state, creator, target_url FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", sha, ctx).toArray()[0];
+    let c: ReqCheck | undefined;
+    let s: ReqStatus | undefined;
+    let report: CheckSource | null = null;
+    if (wantsRunner) {
+      c = sql.exec<ReqCheck>(`SELECT ${cols} FROM ci_checks c WHERE c.head_sha = ? AND c.name = ? AND c.kind = 'job' AND ${current} ORDER BY c.id DESC LIMIT 1`, sha, ctx).toArray()[0];
+      if (!c) {
+        const r = sql.exec<ReqCheck>(`SELECT ${cols} FROM ci_checks c WHERE c.head_sha = ? AND c.name = ? AND c.kind = 'check' ORDER BY c.id DESC LIMIT 1`, sha, ctx).toArray()[0];
+        const st = r ? undefined : newestStatus();
+        report = r ? fromCheck(r) : st ? fromStatus(st) : null;
+      }
+    } else {
+      c = sql.exec<ReqCheck>(`SELECT ${cols} FROM ci_checks c WHERE c.head_sha = ? AND c.name = ? AND (c.kind = 'check' OR ${current}) ORDER BY c.id DESC LIMIT 1`, sha, ctx).toArray()[0];
+      s = newestStatus();
+    }
+    const one = (state: RequiredCheck["state"], satisfied_by: CheckSource | null = null) =>
+      checks.push({ context: ctx, app_id: wantsRunner ? RUNNER_APP_ID : null, state, satisfied_by, reported_by: report });
+    const checkPass = c && c.status === "completed" && PASSING.includes(c.conclusion ?? "");
+    if (checkPass) {
+      one("success", fromCheck(c!));
+      continue;
+    }
+    if (s?.state === "success") {
+      one("success", fromStatus(s));
+      continue;
+    }
     if (!c && !s) {
-      missing.push(ctx);
+      if (report) {
+        reported.push(ctx);
+        one("reported");
+      } else {
+        missing.push(ctx);
+        one("missing");
+      }
       continue;
     }
     const checkFail = c && c.status === "completed";
     const statusFail = s && (s.state === "failure" || s.state === "error");
     // Still running (a check in progress or a pending status) is pending, not failing.
-    if ((c && c.status !== "completed") || s?.state === "pending") pending = true;
-    else if (checkFail || statusFail) failing.push(ctx);
+    if ((c && c.status !== "completed") || s?.state === "pending") {
+      pending.push(ctx);
+      one("pending");
+    } else if (checkFail || statusFail) {
+      failing.push(ctx);
+      one("failure");
+    } else one("pending");
   }
-  const state = failing.length ? "failure" : missing.length || pending ? "pending" : "success";
-  return { state, missing, failing };
+  const state = failing.length ? "failure" : missing.length || pending.length || reported.length ? "pending" : "success";
+  return { state, missing, failing, pending, reported, checks };
 }
 
 /** No `permissions:` anywhere: GitHub's restricted default. */

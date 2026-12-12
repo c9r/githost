@@ -17,7 +17,7 @@ import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { pruneCiEvents } from "./ci/events";
 import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, pruneCacheRows, retentionDays } from "./ci/retention";
-import { CiStore, bumpCiVersion, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
+import { CiStore, bumpCiVersion, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady, requiredChecksState, type RequiredCheck } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
 import * as exp from "./repo/export";
@@ -30,7 +30,7 @@ import * as automerge from "./pulls/automerge";
 import * as queue from "./pulls/queue";
 import { type Blocker, type Gate, gate, type Methods, ruleFor, type Who } from "./pulls/gate";
 import type { HeadChecks } from "./pulls/checks";
-import { MAX_RULES, listRules, protectionSummary, pruneRules, putRule, type Rule, type StoredRule } from "./pulls/protection";
+import { MAX_RULES, listRules, protectionSummary, pruneRules, putRule, runnerContexts, type Rule, type StoredRule } from "./pulls/protection";
 import {
   type AccessInfo,
   accessInfo,
@@ -1968,7 +1968,7 @@ export class Repo extends DurableObject<Env> {
       comments?: { perPage: number };
       /** The head commit's latest check runs and combined status, from CI's store on this sql (GET …/pulls/:n/view); `repo`: owner/name as CI's routes name it. */
       checks?: { perPage: number; repo: string };
-      /** The base branch's required status check contexts (gate.ts's rule lookup). */
+      /** The base branch's required checks at the head: each context's wanted source and what satisfied it. */
       required?: boolean;
       /** Other work changing this pull request's files (overlap/store.ts; the page's "Also changing these files"). */
       overlaps?: boolean;
@@ -1995,8 +1995,13 @@ export class Repo extends DurableObject<Env> {
             status: ci.combinedStatus(d.pull.head, include.checks.perPage, 0),
           }
         : {}),
-      ...(include.required ? { required: ruleFor(this.sql, d.pull.target)?.rule.checks?.contexts ?? [] } : {}),
+      ...(include.required ? { required: this.requiredAt(d.pull.target, d.pull.head) } : {}),
     };
+  }
+  /** The base's required checks at `head`: each context, the source its rule wants (app_id), and what satisfied it. */
+  private requiredAt(target: string, head: string): RequiredCheck[] {
+    const rc = ruleFor(this.sql, target)?.rule.checks;
+    return rc?.contexts.length ? requiredChecksState(this.sql, head, rc.contexts, runnerContexts(rc)).checks : [];
   }
   /**
    * pullView's comments: the first page and, past it, the last two pages (on their own, at least the last
@@ -2156,7 +2161,7 @@ export class Repo extends DurableObject<Env> {
     // of this DO (at most MAX_ENTRIES), for the queue page.
     const entries = queue.entriesOf(this.sql, b).map((e, i) => {
       const p = pulls.pullRow(this.sql, e.pull);
-      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind, authorId: p.authorId ?? null, owner: p.authorOwner ?? null, ownerType: p.authorOwnerType ?? null } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts) : null };
+      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind, authorId: p.authorId ?? null, owner: p.authorOwner ?? null, ownerType: p.authorOwnerType ?? null } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts, config.runner) : null };
     });
     return { base: b, config, entries };
   }

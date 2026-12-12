@@ -6,6 +6,7 @@
 // approvals dismissed, and the merger one of the approvers.
 // Bounded: one Repo DO call per request; at most MAX_RULES rules per repository.
 import type { ProtectionSummary } from "../auth/can";
+import { RUNNER_APP_ID } from "../ci/shape";
 import { mostSpecific, normalizePattern, validPattern } from "../patterns";
 import { type CollabCtx, ApiError, body, dispatch, fail, iso, reply, type Route, user } from "../issues/http";
 // Types only: api/v3.ts imports this module for its route table.
@@ -25,9 +26,24 @@ export interface Reviews {
   mergerApproval: boolean;
 }
 
+/**
+ * A required check with app_id RUNNER_APP_ID (15368, GitHub Actions'; `integration_id` in a
+ * ruleset) counts only a check run githost's runner made for a workflow job: the witnessed kind,
+ * which only the runner can change. A check run or status posted through the API doesn't.
+ */
+export { RUNNER_APP_ID };
+
+export interface RequiredChecks {
+  strict: boolean;
+  /** Every required context, from `contexts` and `checks`. */
+  contexts: string[];
+  /** The contexts githost's runner must produce (app_id 15368); the rest accept any source. Absent on older rules. */
+  runner?: string[];
+}
+
 export interface Rule {
   reviews: Reviews | null;
-  checks: { strict: boolean; contexts: string[] } | null;
+  checks: RequiredChecks | null;
   enforceAdmins: boolean;
   linearHistory: boolean;
   forcePushes: boolean;
@@ -205,6 +221,37 @@ export function queueParams(q: QueueConfig) {
   };
 }
 
+/**
+ * One `{context, app_id}` (or a ruleset's `{context, integration_id}`): `app_id` null, absent or
+ * -1 (GitHub's "any app") means any source; 15368 means githost's runner. githost has no other
+ * apps: an agent's report is told apart by naming a context only that agent posts.
+ */
+function requiredCheck(x: Record<string, unknown> | null, field: string): { context: string; runner: boolean } {
+  const ctx = x?.context;
+  if (typeof ctx !== "string" || ctx.length === 0 || ctx.length > 255) fail(422, `${field}.context must be a string`);
+  const id = x!.app_id ?? x!.integration_id;
+  if (id === undefined || id === null || id === -1) return { context: ctx as string, runner: false };
+  if (id === RUNNER_APP_ID) return { context: ctx as string, runner: true };
+  return fail(422, `${field}.app_id must be ${RUNNER_APP_ID} (githost's runner) or null (any source); githost has no other apps`);
+}
+
+/** A rule's required checks from the legacy `contexts` (any source) and `checks` (each with its source; it wins for a context in both). */
+export function requiredChecks(strict: boolean, contexts: string[], checks: { context: string; runner: boolean }[]): RequiredChecks {
+  const all = [...new Set([...contexts, ...checks.map((c) => c.context)])];
+  if (all.length > 50) fail(422, "at most 50 required checks");
+  const runner = [...new Set(checks.filter((c) => c.runner).map((c) => c.context))];
+  return { strict, contexts: all, ...(runner.length ? { runner } : {}) };
+}
+
+/** The contexts of `checks` githost's runner must produce. */
+export const runnerContexts = (checks: RequiredChecks | null | undefined): ReadonlySet<string> => new Set(checks?.runner ?? []);
+
+/** Each required context with the app it must come from (GitHub's `checks`): 15368 or null. */
+export const requiredList = (checks: RequiredChecks): { context: string; app_id: number | null }[] => {
+  const runner = runnerContexts(checks);
+  return checks.contexts.map((context) => ({ context, app_id: runner.has(context) ? RUNNER_APP_ID : null }));
+};
+
 /** `PUT .../protection`'s body (GitHub's fields; absent means null or false). */
 export function parseRule(v: Record<string, unknown>): Rule {
   const rv = obj(v.required_pull_request_reviews, "required_pull_request_reviews");
@@ -234,15 +281,9 @@ export function parseRule(v: Record<string, unknown>): Rule {
   }
   let checks: Rule["checks"] = null;
   if (sc) {
-    const fromChecks = Array.isArray(sc.checks)
-      ? sc.checks.map((x, i) => {
-          const ctx = obj(x, `checks[${i}]`)?.context;
-          return typeof ctx === "string" && ctx.length > 0 && ctx.length <= 255 ? ctx : fail(422, `checks[${i}].context must be a string`);
-        })
-      : [];
-    const contexts = [...new Set([...names(sc.contexts, "contexts"), ...fromChecks])];
-    if (contexts.length > 50) fail(422, "at most 50 required checks");
-    checks = { strict: bool(sc.strict, "strict"), contexts };
+    if (sc.checks !== undefined && sc.checks !== null && !Array.isArray(sc.checks)) fail(422, "checks must be a list of {context, app_id}");
+    const fromChecks = Array.isArray(sc.checks) ? sc.checks.map((x, i) => requiredCheck(obj(x, `checks[${i}]`), `checks[${i}]`)) : [];
+    checks = requiredChecks(bool(sc.strict, "strict"), names(sc.contexts, "contexts"), fromChecks);
   }
   return {
     reviews,
@@ -273,7 +314,7 @@ export function protectionJson(c: Pick<CollabCtx, "origin" | "apiBase">, branch:
         url: `${url}/required_status_checks`,
         strict: r.checks.strict,
         contexts: r.checks.contexts,
-        checks: r.checks.contexts.map((context) => ({ context, app_id: null })),
+        checks: requiredList(r.checks),
         contexts_url: `${url}/required_status_checks/contexts`,
       },
     }),
@@ -331,7 +372,7 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
       type: "required_status_checks",
       parameters: {
         strict_required_status_checks_policy: r.checks.strict,
-        required_status_checks: r.checks.contexts.map((context) => ({ context })),
+        required_status_checks: requiredList(r.checks).map(({ context, app_id }) => (app_id === null ? { context } : { context, integration_id: app_id })),
       },
       ...src,
     });

@@ -7,12 +7,12 @@ import { legacyVerdictCounts, reviewCheck } from "../repo/decisions";
 import { requiredChecksState } from "../ci/store";
 import { readMeta } from "../repo/access";
 import { ZERO_ID } from "../wire";
-import { effectiveRule, listRules, type Rule, type StoredRule } from "./protection";
+import { effectiveRule, listRules, runnerContexts, type Rule, type StoredRule } from "./protection";
 import { unresolvedThreads } from "./threads";
 import { codeOwnerReview } from "./owners";
 
 export type Blocker = {
-  /** The setting that blocks: draft, conflict, lock_branch, required_pull_request_reviews, require_code_owner_reviews, required_conversation_resolution, required_status_checks, strict, require_merger_approval, merge_queue. */
+  /** The setting that blocks: draft, conflict, lock_branch, required_pull_request_reviews, require_code_owner_reviews, required_conversation_resolution, required_status_checks, required_check_source, strict, require_merger_approval, merge_queue. */
   rule: string;
   /** Short: what the viewer's `reasons` show. */
   reason: string;
@@ -198,12 +198,25 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   }
 
   if (rule?.checks?.contexts.length) {
-    const c = requiredChecksState(sql, r.head, rule.checks.contexts);
+    const c = requiredChecksState(sql, r.head, rule.checks.contexts, runnerContexts(rule.checks));
     if (c.failing.length)
       add({ rule: "required_status_checks", reason: "checks failing", hint: `required checks failed at ${short(r.head)}: ${c.failing.join(", ")}; fix and push`, scope: "pull" });
-    else if (c.state === "pending") {
-      const waiting = c.missing.length ? c.missing : rule.checks.contexts;
+    else if (c.missing.length || c.pending.length) {
+      const waiting = [...c.missing, ...c.pending];
       add({ rule: "required_status_checks", reason: "checks pending", hint: `waiting for required checks at ${short(r.head)}: ${waiting.join(", ")}`, scope: "pull" });
+    }
+    // The rule wants githost's runner (app_id 15368) and only a report of the context exists:
+    // someone posted it through the API. It's shown, and it doesn't count.
+    if (!c.failing.length && c.reported.length) {
+      const rep = c.checks.filter((x) => x.state === "reported");
+      const names = rep.map((x) => x.context).join(", ");
+      const who = [...new Set(rep.map((x) => x.reported_by!.login))].join(", ");
+      add({
+        rule: "required_check_source",
+        reason: "reported, not run by githost",
+        hint: `${names} must be run by githost at ${short(r.head)}: ${who} reported it; a reported result doesn't count for ${rep.length === 1 ? "this check" : "these checks"}. Push, and the workflow runs it`,
+        scope: "pull",
+      });
     }
   }
   // Strict: the head must contain the base's tip (its merge would be a fast-forward).
