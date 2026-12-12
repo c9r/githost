@@ -237,9 +237,9 @@ async function getUserByLogin(c: V3Ctx): Promise<Response> {
 async function agentTree(c: V3Ctx, a: AccountInfo & { narrowed?: Narrowed[]; cascade?: unknown }) {
   const s = c.subject;
   const chain = (a.chain ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
-  // V2-3: a retired agent says so, and while what it held moves up, how far that has got.
-  const retired = a.retiredAt ? { retired_at: iso(a.retiredAt), cascade: a.cascade ?? null } : {};
-  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain, ...retired };
+  // V2-3: a retired agent says so. A cascade (V2-3's move up, or V2-2's revoke) shows how far it has got while it runs.
+  const retired = a.retiredAt ? { retired_at: iso(a.retiredAt) } : {};
+  const out = { creator: a.creator ? { login: a.creator.login, id: a.creator.id } : null, chain, ...retired, cascade: a.cascade ?? null };
   const near = s.type !== "Anonymous" && (s.siteAdmin || s.id === a.id || s.id === a.ownerId || chain.some((l) => l.id === s.id));
   if (!near) return out;
   const names = a.grant && a.grant.repositories !== "all" ? await repoNames(c.env, a.grant.repositories) : new Map<number, string>();
