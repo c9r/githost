@@ -128,3 +128,41 @@ describe("a revoke reaches everything below", () => {
     expect(await me(a)).toBe(401);
   });
 });
+
+describe("adoption", () => {
+  it("an org owner adopts the org's agent: it moves under them, and its old creator's revoke no longer reaches it", async () => {
+    const own = await user("ad-own");
+    const m = await user("ad-m");
+    const q = await user("ad-q");
+    await ok("POST", "/api/orgs", { login: "ad-org" }, own);
+    for (const [login, auth] of [["ad-m", m], ["ad-q", q]] as const) {
+      await ok("PUT", `/api/orgs/ad-org/members/${login}`, { role: "member" }, own);
+      await ok("PATCH", "/api/v3/user/memberships/orgs/ad-org", { state: "active" }, auth);
+    }
+    // ad-m makes the org's agent (as an owner, then back to member).
+    await ok("PUT", "/api/orgs/ad-org/members/ad-m", { role: "owner" }, own);
+    const made = (await ok("POST", "/api/v3/orgs/ad-org/agents", { login: "ad-shared" }, m)) as J;
+    expect((made.chain as J[]).map((l) => l.login)).toEqual(["ad-m"]);
+    await ok("PUT", "/api/orgs/ad-org/members/ad-m", { role: "member" }, own);
+    const shared = await tokenFor("ad-shared");
+
+    // Only its owner, or an org owner, may adopt it.
+    const refused = await call("POST", "/api/v3/users/ad-shared/adopt", undefined, q);
+    expect(refused.status).toBe(403);
+    expect(JSON.stringify(refused.json)).toContain("an owner of the org");
+    const adopted = (await ok("POST", "/api/v3/users/ad-shared/adopt", undefined, own)) as J;
+    expect(adopted.creator).toBe("ad-own");
+    expect((adopted.chain as J[]).map((l) => l.login)).toEqual(["ad-own"]);
+    const seen = (await ok("GET", "/api/v3/users/ad-shared", undefined, own)) as J;
+    expect((seen.chain as J[]).map((l) => l.login)).toEqual(["ad-own"]);
+    const listed = (await ok("GET", "/api/v3/orgs/ad-org/agents", undefined, own)) as J[];
+    expect(listed.find((x) => x.login === "ad-shared")?.creator).toBe("ad-own");
+    // Again: nothing changes.
+    expect(((await ok("POST", "/api/v3/users/ad-shared/adopt", undefined, own)) as J).creator).toBe("ad-own");
+
+    // Revoking its old creator no longer reaches it; it's ad-own's now.
+    expect((await call("DELETE", "/api/principals/ad-m/token")).status).toBe(204);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await me(shared)).toBe(200);
+  });
+});

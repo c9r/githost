@@ -283,6 +283,41 @@ async function retireAgent(c: V3Ctx): Promise<Response> {
   return ghJson(body, r.already ? 200 : 202);
 }
 
+/**
+ * POST /api/v3/users/:agent/adopt (V2-2, program agents-tree.md "Adoption"): its owner, or an
+ * owner of the org that owns it, becomes its creator; its chain is re-stored (its own agents'
+ * follow on its alarm) and it moves from its old creator's children to the adopter's. Its grant
+ * stays: an adopter is a person, so any grant lies within theirs. The way back for an org's agent
+ * whose creator left the org. Subrequests: authentication 1 + the agent's Account 1 (+ the org's
+ * ownerView 1) + reparent 1 + Registry 1 + the owner's list 1: at most 6.
+ */
+async function adoptAgent(c: V3Ctx): Promise<Response> {
+  fullCredential(c);
+  const me = c.auth?.account ?? null;
+  if (!me || me.type !== "User") ghFail(403, "a person adopts an agent: its owner, or an owner of the org that owns it");
+  const login = c.params.login;
+  if (!validLogin(login)) ghFail(404, "Not Found");
+  const stub = accountStub(c.env, login);
+  const a = await stub.profile();
+  if (!a || a.type !== "Bot") ghFail(404, "Not Found");
+  if (a!.retiredAt !== null) ghFail(409, "a retired agent can't be adopted; its agents moved up to its creator");
+  const ownerLc = (a!.owner ?? "").toLowerCase();
+  if (!ownerLc || ownerLc === ACCEPTANCE_ORG) ghFail(403, "this agent has no owner who could adopt it");
+  let may = a!.ownerType !== "Organization" && ownerLc === me!.login.toLowerCase();
+  if (!may && a!.ownerType === "Organization") {
+    const view = await accountStub(c.env, a!.owner!).ownerView(me!.login);
+    may = view?.type === "Organization" && view.membership?.role === "owner";
+  }
+  if (!may) ghFail(403, "only its owner, or an owner of the org that owns it, may adopt an agent");
+  const owner: Owner = { login: a!.owner!, type: a!.ownerType === "Organization" ? "Organization" : "User", ...(a!.ownerId ? { id: a!.ownerId } : {}) };
+  const shape = (creator: string) => agentShape(c.origin, owner, { login: a!.login, id: a!.id, name: a!.name, createdAt: a!.createdAt, revoked: a!.revokedAt !== null, creator });
+  if (a!.creator?.id === me!.id && a!.chain?.length === 1) return ghJson(shape(me!.login));
+  const to = { id: me!.id, login: me!.login, type: "User" as const };
+  if (!(await stub.reparent(to, []))) ghFail(404, "Not Found");
+  await Promise.all([registryWrite(c.env, (r) => r.setCreator([a!.login], me!.id)), accountStub(c.env, a!.owner!).setAgentsCreator([a!.login], me!.login)]);
+  return ghJson({ ...shape(me!.login), chain: [to] });
+}
+
 async function restoreAgent(c: V3Ctx): Promise<Response> {
   fullCredential(c);
   const owner = await ownerOf(c, true);
@@ -348,6 +383,7 @@ export const agentRoutes: Route[] = [
   { method: "PATCH", pattern: "/user/agents/:login", action: "user", handler: wrap(setAgentLimit) },
   { method: "PATCH", pattern: "/admin/users/:login/rate_limit", action: "user", handler: wrap(adminSetLimit) },
   { method: "POST", pattern: "/users/:login/retire", action: "user", handler: wrap(retireAgent) },
+  { method: "POST", pattern: "/users/:login/adopt", action: "user", handler: wrap(adoptAgent) },
   { method: "GET", pattern: "/orgs/:org/agents", action: "user", handler: wrap(listAgents) },
   { method: "POST", pattern: "/orgs/:org/agents", action: "user", handler: wrap(createAgent) },
   { method: "DELETE", pattern: "/orgs/:org/agents/:login", action: "user", handler: wrap(revokeAgent) },
