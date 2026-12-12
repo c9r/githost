@@ -20,6 +20,7 @@ import access0002 from "../../migrations/access/0002-invitations.sql";
 import ci0004 from "../../migrations/ci/0004-archive.sql";
 import search0001 from "../../migrations/search/0001-repo.sql";
 import search0002 from "../../migrations/search/0002-involve.sql";
+import collab0002 from "../../migrations/collab/0002-issue-author.sql";
 import ci0005 from "../../migrations/ci/0005-in-flight.sql";
 import queue0001 from "../../migrations/queue/0001-merge-queue.sql";
 import plans0001 from "../../migrations/plans/repo/0001-ci-charges.sql";
@@ -177,4 +178,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "plans", version: 1, name: "ci-charges", sql: plans0001 },
   { aspect: "access", version: 2, name: "invitations", sql: access0002 },
   { aspect: "search", version: 2, name: "involve", sql: search0002 },
+  { aspect: "collab", version: 2, name: "issue-author", sql: collab0002 },
 ];
