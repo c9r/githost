@@ -63,6 +63,7 @@ const undecided = rows.filter((r) => r.mergeable !== "conflict" && !ready.includ
 const awaiting = undecided.filter((r) => !onAuthorsMove(r));
 const onAuthor = undecided.filter(onAuthorsMove);
 const truncated = page.cursor !== null;
+const motion = blocked.length + onAuthor.length;
 // An empty "Ready for review" doesn't hold the second place above groups that have rows: it
 // becomes one muted line after them. With nothing open at all it stays, with how to open one.
 const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor.length === 0);
@@ -115,7 +116,6 @@ const summary = [...byAgent].map(([agent, g]) => {
 const back = "/";
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name).length;
-const motion = blocked.length + onAuthor.length;
 // The lede says the page in one sentence: what happened, what wants you.
 const lede = [
   summary.length ? `${plural(summary.length, "agent")} worked ${seen ? "since you last looked" : "lately"}${pushes ? `, ${plural(pushes, "push", "pushes")}` : ""}` : seen ? "Nothing new since you last looked" : "No activity yet",
@@ -132,10 +132,10 @@ const lede = [
   <div class="ov-grid">
     <div class="ov-main">
       <section aria-labelledby="since-h" class="ov-sec">
-        <div class="ov-sec-head">
+        <div class="sec-head">
           <h2 id="since-h">{seen ? "Since you last looked" : "What the agents did"}</h2>
-          <div class="ov-sec-acts">
-            <a class="ov-more" href="/activity">Full activity</a>
+          <div class="sec-acts">
+            <a class="see-all" href="/activity">Full activity</a>
             {feed.cursor && byAgent.size > 0 && (
               <form method="post" action="/seen">
                 <input type="hidden" name="cursor" value={feed.cursor} />
@@ -144,17 +144,17 @@ const lede = [
             )}
           </div>
         </div>
-        {summary.length === 0 ? <p class="ov-empty">{seen ? "Nothing new since you last looked." : "No activity yet."}</p> : (
-          <ul class="ov-sheet ov-agents">
+        {summary.length === 0 ? <p class="blankslate inline">{seen ? "Nothing new since you last looked." : "No activity yet."}</p> : (
+          <ul class="sheet">
             {summary.map((a) => (
-              <li class="event ov-agent">
+              <li class="event item-row roomy ov-agent">
                 <span class="ov-agent-mark"><IdentityMark name={a.agent} kind={a.kind as Kind} size={32} /></span>
-                <div class="ov-agent-main">
-                  <p class="ov-agent-who"><a class="ov-agent-name" href={agentPath(a.agent)}>{a.agent}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.owner && <span class="ov-for">for <a href={`/${a.owner}`}>{a.owner}</a></span>}</p>
-                  <p class="what">{a.what} <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></p>
+                <div class="item-main">
+                  <p class="ov-agent-who"><a class="ov-agent-name" href={agentPath(a.agent)}>{a.agent}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.owner && <span class="ov-for ink-links">for <a href={`/${a.owner}`}>{a.owner}</a></span>}</p>
+                  <p class="what ink-links">{a.what} <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></p>
                   {(a.latest || a.session) && (
                     <p class="ov-agent-latest">
-                      {a.latest && <span class="ov-latest">{"pushed" in a.latest ? "Last pushed to" : "Latest"} <a class:list={{ mono: "pushed" in a.latest }} href={a.latest.href}>{a.latest.text}</a></span>}
+                      {a.latest && <span class="ov-latest ink-links">{"pushed" in a.latest ? "Last pushed to" : "Latest"} <a class:list={{ mono: "pushed" in a.latest }} href={a.latest.href}>{a.latest.text}</a></span>}
                       {a.session && <Session url={a.session} />}
                     </p>
                   )}
@@ -168,21 +168,21 @@ const lede = [
 
       {motion > 0 && (
         <section aria-labelledby="motion-h" class="ov-sec">
-          <div class="ov-sec-head"><h2 id="motion-h">In motion <span class="ov-n">{motion}</span></h2></div>
-          <div class="ov-sheet">
+          <div class="sec-head"><h2 id="motion-h">In motion</h2></div>
+          <div class="sheet">
             {blocked.length > 0 && (
-              <section aria-labelledby="blocked-h" class="ov-group">
-                <h3 id="blocked-h" class="ov-group-h">Has conflicts <span class="ov-n">{blocked.length}</span></h3>
-                <ul class="ov-rows">
+              <section aria-labelledby="blocked-h" class="sheet-group">
+                <h3 id="blocked-h" class="sheet-group-h">Has conflicts</h3>
+                <ul class="sheet-rows">
                   {blocked.map((r) => (
-                    <li class="ov-row">
-                      <span class="ov-disc tone-bad" aria-hidden="true"><Icon name="x" size={16} /></span>
-                      <div class="ov-row-main">
-                        <a class="ov-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="ov-meta"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
-                        <p class="ov-why">Conflicts in <span class="mono">{r.conflicts?.length ? r.conflicts.join(", ") : "files not listed"}</span></p>
+                    <li class="item-row">
+                      <span class="disc lg tone-danger" aria-hidden="true"><Icon name="x" size={16} /></span>
+                      <div class="item-main">
+                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
+                        <p class="ov-why ink-links">Conflicts in <span class="mono">{r.conflicts?.length ? r.conflicts.join(", ") : "files not listed"}</span></p>
                       </div>
-                      <form method="post" action={reviewPath(r.repo, r.id)} class="ov-act">
+                      <form method="post" action={reviewPath(r.repo, r.id)} class="item-act">
                         <input type="hidden" name="action" value="comment" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
                         <input type="hidden" name="body" value={rebaseNote(r)} />
                         <button class="btn btn-sm" type="submit" title={rebaseNote(r)}>Ask to rebase<span class="sr-only"> {r.title}</span></button>
@@ -193,20 +193,20 @@ const lede = [
               </section>
             )}
             {onAuthor.length > 0 && (
-              <section aria-labelledby="author-h" class="ov-group">
-                <h3 id="author-h" class="ov-group-h">Being revised <span class="ov-n">{onAuthor.length}</span></h3>
-                <ul class="ov-rows">
+              <section aria-labelledby="author-h" class="sheet-group">
+                <h3 id="author-h" class="sheet-group-h">Being revised</h3>
+                <ul class="sheet-rows">
                   {onAuthor.map((r) => (
-                    <li class="ov-row">
-                      <span class:list={["ov-disc", failingRequired(r).length > 0 ? "tone-bad" : "tone-wait"]} aria-hidden="true"><Icon name={failingRequired(r).length > 0 ? "x-circle" : "pencil"} size={16} /></span>
-                      <div class="ov-row-main">
-                        <a class="ov-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="ov-meta"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
-                        <p class="ov-why">{failingRequired(r).length > 0
+                    <li class="item-row">
+                      <span class:list={["disc lg", failingRequired(r).length > 0 ? "tone-danger" : "tone-attention"]} aria-hidden="true"><Icon name={failingRequired(r).length > 0 ? "x-circle" : "pencil"} size={16} /></span>
+                      <div class="item-main">
+                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
+                        <p class="ov-why ink-links">{failingRequired(r).length > 0
                           ? <>Has {failingRequired(r).length === 1 ? "a required check" : "required checks"} failing: {failingRequired(r).slice(0, 2).map((c, i) => <>{i > 0 && ", "}<a href={c.url ?? `${reviewPath(r.repo, r.id)}#checks`}>{c.name}</a></>)}{failingRequired(r).length > 2 && ` and ${failingRequired(r).length - 2} more`}</>
                           : r.state === "rejected" ? "Has changes requested" : "Has new review comments since the last push"}</p>
                       </div>
-                      <div class="ov-act">{failingRequired(r).length > 0
+                      <div class="item-act">{failingRequired(r).length > 0
                         ? <a class="btn btn-sm" href={failingRequired(r).length === 1 ? (failingRequired(r)[0].url ?? `${reviewPath(r.repo, r.id)}#checks`) : `${reviewPath(r.repo, r.id)}#checks`}>{failingRequired(r).length === 1 ? "View check" : "View checks"}<span class="sr-only"> {r.title}</span></a>
                         : <a class="btn btn-sm" href={`${reviewPath(r.repo, r.id)}#comments`}>View comments<span class="sr-only"> {r.title}</span></a>}</div>
                     </li>
@@ -221,16 +221,16 @@ const lede = [
 
     <aside class="ov-side" aria-label="For you">
       <section aria-labelledby="await-h" class="ov-sec">
-        <div class="ov-sec-head"><h2 id="await-h">Your view is wanted <span class="ov-n">{awaiting.length}</span></h2><a class="ov-more" href={pullsPath()}>All pull requests</a></div>
+        <div class="sec-head"><h2 id="await-h">Your view is wanted</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
         {awaiting.length === 0 ? (
-          <p class="ov-empty">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "Nothing waits on your view; the open pull requests are in motion."}</p>
+          <p class="blankslate inline">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "Nothing waits on your view; the open pull requests are in motion."}</p>
         ) : (
-          <ul class="ov-cards">
+          <ul class="sheet-stack">
             {awaiting.map((r) => { const sz = size(r); return (
-              <li class="ov-card">
-                <a class="ov-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                <p class="ov-meta"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>· <Time at={r.updatedAt} /></span></p>
-                <p class="ov-meta">into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
+              <li class="sheet padded ov-card">
+                <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>· <Time at={r.updatedAt} /></span></p>
+                <p class="meta-line">into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <div class="signals">
                   <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
                   {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
@@ -247,14 +247,14 @@ const lede = [
 
       {ready.length > 0 && (
         <section aria-labelledby="ready-h" class="ov-sec">
-          <div class="ov-sec-head"><h2 id="ready-h">Yours to merge <span class="ov-n">{ready.length}</span></h2></div>
-          <p class="ov-sub">You approved these and nothing else stands in the way.</p>
-          <ul class="ov-cards">
+          <div class="sec-head"><h2 id="ready-h">Yours to merge</h2></div>
+          <p class="sec-sub">You approved these and nothing else stands in the way.</p>
+          <ul class="sheet-stack">
             {ready.map((r) => { const sz = size(r); return (
-              <li class="ov-card ov-card-ready">
-                <a class="ov-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                <p class="ov-meta"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /></p>
-                <p class="ov-meta">into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
+              <li class="sheet padded tone-success ov-card">
+                <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /></p>
+                <p class="meta-line">into <span class="ref">{refName(r.target)}</span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <form method="post" action={reviewPath(r.repo, r.id)} class="ov-card-act">
                   <input type="hidden" name="action" value="merge" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
                   <button class="btn btn-sm btn-merge merge" type="submit">Merge<span class="sr-only"> {r.title}</span></button>
@@ -269,9 +269,11 @@ const lede = [
 </Layout>
 <style>
   /* The page leads with one sentence, then two columns: on the left what the agents did and what
-     they're in the middle of; on the right what wants the person: their view, then their merges. */
+     they're in the middle of; on the right what wants the person: their view, then their merges.
+     Sheets, rows, meta lines, discs and section heads are the library's (styles/components/);
+     what's here is this page's own layout and its agent rows. */
   .ov-head { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-6); }
-  .ov-head h1 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: -0.024em; line-height: 1.2; }
+  .ov-head h1 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.2; }
   .ov-lede { margin: 0; font-size: var(--text-md); color: var(--fg-muted); }
   .flash { margin-bottom: var(--space-5); }
   .ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: var(--space-6) var(--space-8, 2.5rem); align-items: start; }
@@ -279,62 +281,22 @@ const lede = [
   .ov-side { position: sticky; top: var(--space-4); }
   @media (max-width: 63.99rem) { .ov-grid { grid-template-columns: minmax(0, 1fr); } .ov-side { position: static; order: -1; } }
   .ov-sec { display: flex; flex-direction: column; gap: var(--space-3); }
-  .ov-sec-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-  .ov-sec-head h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); letter-spacing: -0.012em; }
-  /* A section's "see all" link: one quiet style wherever it sits, ink at UI size, clay on hover. */
-  .ov-more { font-size: var(--text-sm); color: var(--fg-muted); text-decoration: none; min-height: 24px; display: inline-flex; align-items: center; }
-  .ov-more:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .ov-sec-acts { display: flex; align-items: center; gap: var(--space-3); }
-  .ov-sec-acts form { margin: 0; }
-  .ov-n { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-subtle); margin-left: var(--space-1); letter-spacing: 0; }
-  .ov-sub { margin: calc(-1 * var(--space-2)) 0 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  .ov-empty { margin: 0; padding: var(--space-4) var(--card-pad); border: 1px dashed var(--border-default); color: var(--fg-muted); font-size: var(--text-sm); }
-  .ov-sheet { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   /* What each agent did: its mark, its name and whom it acts for, what it did, the latest thing
      and the session behind it. The agents are the page's subject, so they read at body size. */
-  .ov-agent { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); padding: var(--space-4) var(--card-pad); border-top: 1px solid var(--border-muted); align-items: start; }
-  .ov-agent:first-child { border-top: 0; }
-  .ov-agent-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .ov-agent-main p { margin: 0; }
   .ov-agent-who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; font-size: var(--text-body); }
   .ov-agent-name { font-weight: var(--fw-medium); color: var(--fg-default); overflow-wrap: anywhere; }
   .ov-for { font-size: var(--text-sm); color: var(--fg-muted); }
   .ov-agent .what { font-size: var(--text-sm); color: var(--fg-default); }
-  .ov-agent-latest { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-4); font-size: var(--text-meta); color: var(--fg-muted); margin-top: var(--space-1) !important; }
+  .ov-agent-latest { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-4); font-size: var(--text-meta); color: var(--fg-muted); margin-top: var(--space-1); }
   .ov-latest { min-width: 0; overflow-wrap: anywhere; }
   .ov-latest a { margin-left: var(--space-1); }
   .ov-agent .when { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; padding-top: 0.2rem; }
-  /* In motion: grouped rows in one sheet, each with a state disc, its title in ink, and why. */
-  .ov-group + .ov-group { border-top: 1px solid var(--border-default); }
-  .ov-group-h { margin: 0; padding: var(--space-3) var(--card-pad) 0; font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); }
-  .ov-rows { list-style: none; margin: 0; padding: 0 0 var(--space-1); }
-  .ov-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); align-items: start; padding: var(--space-3) var(--card-pad); }
-  .ov-row + .ov-row { border-top: 1px solid var(--border-muted); }
-  .ov-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .ov-row-main p, .ov-card p { margin: 0; }
-  .ov-disc { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); }
-  .ov-disc.tone-bad { background: var(--bg-danger-subtle); color: var(--fg-danger); }
-  .ov-disc.tone-wait { background: var(--bg-attention-subtle); color: var(--fg-attention); }
-  .ov-title { font-size: var(--text-body); font-weight: var(--fw-medium); color: var(--fg-default); line-height: 1.4; overflow-wrap: anywhere; text-decoration: none; }
-  .ov-title:hover { text-decoration: underline; }
-  .ov-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); }
-  /* Names and repositories in a meta line are links: a 24px row keeps them comfortable targets. */
-  .ov-meta { min-height: 24px; }
-  .ov-meta a, .ov-meta :global(.who a) { display: inline-block; line-height: 24px; }
   .ov-why { font-size: var(--text-sm); color: var(--fg-default); }
-  /* Links in a line of words (who it's for, what an agent did, latest, meta, why): ink at regular
-     weight with a hairline underline (ink on muted is under 3:1, so color alone can't mark them),
-     clay on hover and focus. The list rule in base.css, here for lines that aren't .muted/.small. */
-  .ov-for a, .ov-agent .what a, .ov-latest a, .ov-meta a, .ov-why a { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--border-default); text-underline-offset: 0.15em; }
-  .ov-for a:is(:hover, :focus-visible), .ov-agent .what a:is(:hover, :focus-visible), .ov-latest a:is(:hover, :focus-visible), .ov-meta a:is(:hover, :focus-visible), .ov-why a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
-  .ov-act { margin: 0; align-self: center; }
-  @media (max-width: 33.99rem) { .ov-row { grid-template-columns: 2rem minmax(0, 1fr); } .ov-act { grid-column: 2; justify-self: start; } }
   /* For you: each pull request a card of its own, its act at the foot. */
-  .ov-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-  .ov-card { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ov-card { display: flex; flex-direction: column; gap: var(--space-1); }
+  .ov-card p { margin: 0; }
   .ov-card .signals { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; margin-top: var(--space-1); }
   .ov-card-act { align-self: flex-start; margin: var(--space-2) 0 0; }
-  .ov-card-ready { border-color: color-mix(in oklab, var(--fg-success) 35%, var(--border-default)); }
   .adds { color: var(--fg-success); }
   .dels { color: var(--fg-danger); }
 </style>

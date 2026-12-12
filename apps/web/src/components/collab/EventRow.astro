@@ -37,7 +37,7 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
 {known && (
   <li class="ev" id={`event-${e.id}`}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
-    <p class="ev-text">
+    <p class="ev-text ink-links">
       {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} /> : <span>Someone</span>}{" "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}

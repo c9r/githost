@@ -18,6 +18,7 @@ import AppHeader from "../components/AppHeader.astro";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
 import SubNav from "../components/SubNav.astro";
+import Mermaid from "../components/Mermaid.astro";
 import { CODE_VIEWS, type SectionKey } from "../lib/nav";
 
 interface Props {
@@ -159,5 +160,6 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         });
       }
     </script>
+    <Mermaid />
   </body>
 </html>

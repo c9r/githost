@@ -47,7 +47,7 @@ const kindWord = kind === "human" || kind === "User" ? "Person" : kind === "Orga
         <div class="profile-names">
           <h1 class="profile-login">{name ?? login}</h1>
           {name && name !== login && <p class="profile-sub mono">{login}</p>}
-          {owner && <p class="profile-owner">for <a href={orgPath(owner)}>{owner}</a></p>}
+          {owner && <p class="profile-owner">Works with <a href={orgPath(owner)}>{owner}</a></p>}
         </div>
       </div>
       <p class="profile-labels">

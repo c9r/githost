@@ -23,7 +23,8 @@
     "ui:shots": "node scripts/ui-shots.mjs --shoot",
     "test:ui": "node tests/ui/run.mjs --serve --all-pages",
     "ui:rule": "node tests/ui/run.mjs --serve --rule all",
-    "ui:baselines": "node tests/ui/run.mjs --serve --update"
+    "ui:baselines": "node tests/ui/run.mjs --serve --update",
+    "ui:same": "node scripts/ui-same.mjs"
   },
   "devDependencies": {
     "@octokit/plugin-throttling": "^11.0.5",
