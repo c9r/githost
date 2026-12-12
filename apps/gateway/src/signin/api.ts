@@ -13,6 +13,7 @@
 
 import type { Authenticated } from "../auth/authorize";
 import { type Env, json, registry } from "../env";
+import { registryWrite, signinIdentities, signinSettings } from "../registry-client";
 import { body, fail, str } from "../api/http";
 import { MAX_DOMAINS, normalizeDomain, normalizeEmail, normalizeName } from "./signin-ops";
 import { issuerOf, providers } from "./providers";
@@ -30,7 +31,8 @@ export async function signInInfo(env: Env, req?: Request): Promise<Response> {
   const ip = req?.headers.get("cf-connecting-ip");
   if (ip && env.ANON_LIMITER && !(await env.ANON_LIMITER.limit({ key: `ip:${ip}` }).then((r) => r.success, () => true)))
     return json({ message: "API rate limit exceeded. Wait a minute, then try again." }, 429);
-  const s = await registry(env).signinSettings();
+  // D1's copy (registry-client.ts): the front page's every view, so never the Registry.
+  const s = await signinSettings(env);
   // The claim is open only while unclaimed and with a code long enough to count (flow.ts MIN_CLAIM).
   const claim = (env.ADMIN_CLAIM ?? "").length >= 32 && !s.claimed;
   return json({ name: s.name, join: s.join, providers: publicProviders(env), claim, plans: publicPlans(env) });
@@ -43,13 +45,13 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
     const a = auth.account;
     if (!a || a.type !== "User") fail(403, "only people have linked identities");
     if (parts.length === 2 && m === "GET") {
-      const ids = await registry(env).signinIdentities(a!.login);
+      const ids = await signinIdentities(env, a!.login);
       const on = providers(env);
       const names = new Map(on.map((p) => [p.id as string, p.name]));
       return json(ids.map((i) => ({ ...i, providerName: names.get(i.provider) ?? i.provider, enabled: on.some((p) => p.id === i.provider && issuerOf(p) === i.issuer) })));
     }
     if (parts.length === 4 && m === "DELETE") {
-      const r = await registry(env).signinUnlink(a!.login, { provider: parts[2], subject: parts[3] }, providers(env).map((p) => ({ provider: p.id, issuer: issuerOf(p) })));
+      const r = await registryWrite(env, (g) => g.signinUnlink(a!.login, { provider: parts[2], subject: parts[3] }, providers(env).map((p) => ({ provider: p.id, issuer: issuerOf(p) }))));
       if (r === "missing") fail(404, "no such linked identity");
       if (r === "last") fail(409, "that's your only linked identity: link another before removing it");
       return new Response(null, { status: 204 });
@@ -60,7 +62,7 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
     if (!auth.principal?.admin) fail(403, "administrators only");
     const v = await body(req);
     const name = normalizeName(str(v.name, "name", 1000)) ?? fail(400, "name must be 1 to 60 characters");
-    const s = await registry(env).setInstanceName(name!);
+    const s = await registryWrite(env, (g) => g.setInstanceName(name!));
     return json({ name: s.name });
   }
   if (parts[0] === "admin" && parts[1] === "signin") {
@@ -75,7 +77,7 @@ export async function signInRoutes(req: Request, env: Env, parts: string[], auth
       const domains = [...new Set(raw.map((d) => (typeof d === "string" ? normalizeDomain(d) : null) ?? fail(400, `not a domain: ${String(d)}`)))];
       if (join === "domains" && !domains.length) fail(422, "list at least one domain, or choose another policy");
       const verifiedEmail = v.verifiedEmail === undefined ? undefined : typeof v.verifiedEmail === "boolean" ? v.verifiedEmail : fail(400, "verifiedEmail must be true or false");
-      return json(await registry(env).setSigninPolicy({ join, domains, verifiedEmail }));
+      return json(await registryWrite(env, (g) => g.setSigninPolicy({ join, domains, verifiedEmail })));
     }
     if (parts[2] === "invites" && parts.length === 3 && m === "POST") {
       const v = await body(req);

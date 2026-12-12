@@ -13,7 +13,7 @@ const post = (path: string, body: unknown) => SELF.fetch(`http://h${path}`, { me
 const d1Rows = async (t: string, order: string) => (await e.DB_ACCOUNTS.prepare(`SELECT * FROM ${t} ORDER BY ${order}`).all()).results;
 const doRows = (t: string, cols: readonly string[], order: string) =>
   runInDurableObject(reg(), (_i, state) => state.storage.sql.exec(`SELECT ${cols.join(", ")} FROM ${t} ORDER BY ${order}`).toArray());
-const ORDER: Record<string, string> = { accounts: "id", repos: "id", grants: "repo, agent", repo_facts: "id", tenants: "id", account_tenants: "id", repo_tenants: "id" };
+const ORDER: Record<string, string> = { accounts: "id", repos: "id", grants: "repo, agent", repo_facts: "id", tenants: "id", account_tenants: "id", repo_tenants: "id", SignInSetting: "key", SignInIdentity: "provider, issuer, subject" };
 
 describe("Registry → DB_ACCOUNTS", () => {
   it("a write is in D1 when it returns, and its response carries the bookmark", async () => {
@@ -104,6 +104,8 @@ describe("Registry → DB_ACCOUNTS", () => {
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'repos', json_array(id) FROM repos");
       state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'repo_facts', json_array(id) FROM repo_facts");
       for (const t of ["tenants", "account_tenants", "repo_tenants"]) state.storage.sql.exec(`INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT '${t}', json_array(id) FROM ${t}`);
+      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'SignInSetting', json_array(key) FROM SignInSetting");
+      state.storage.sql.exec("INSERT OR IGNORE INTO mirror_outbox (tbl, k) SELECT 'SignInIdentity', json_array(provider, issuer, subject) FROM SignInIdentity");
     });
     const sync = () => SELF.fetch("http://h/internal/mirror/sync", { method: "POST", headers: { "x-githost-secret": "s" } });
     expect((await SELF.fetch("http://h/internal/mirror/sync", { method: "POST" })).status).toBe(403);
