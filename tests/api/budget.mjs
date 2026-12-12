@@ -108,7 +108,8 @@ export const CEILINGS = {
   "PATCH /api/v3/admin/users/{u}/rate_limit": 2,
   "GET /api/v3/users/{u}/repos": 4,
   "GET /api/v3/users/{u}/tokens": 2,
-  "GET {git}/info/refs": 4,
+  // 4, plus a push's discovery prewarming the engine (src/prewarm.ts) the first time in a while.
+  "GET {git}/info/refs": 5,
   "PATCH /api/orgs/{org}": 3,
   "PATCH /api/repos/{r}": 4,
   "PATCH /api/v3/notifications/threads/{id}": 2,
