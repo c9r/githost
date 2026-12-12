@@ -14,7 +14,8 @@ import { commentJson } from "../issues/shape";
 import type { IssuePatch } from "../issues/store";
 import type { CollabOp } from "../repo";
 import type { Blocker } from "./gate";
-import { type Live, pullJson, reviewCommentJson, reviewJson, stored, threadJson } from "./shape";
+import { type Live, pullJson, queueEntryJson, reviewCommentJson, reviewJson, stored, threadJson } from "./shape";
+import { queueParams } from "./protection";
 import { commitPeople, type Person } from "./people";
 import { viewer } from "./viewer";
 import type { Owners } from "./owners";
@@ -739,6 +740,59 @@ export const pullRoutes: Route[] = [
       if (am && !mine && !c.can("pulls:merge", d.pull.target)) fail(403, "only who enabled auto-merge, the author, or someone who may merge turns it off");
       unwrap(await write(c, { op: "disableAutoMerge", n, reason: "disabled" }));
       return reply(null, 204);
+    },
+  },
+
+  // ---- the merge queue (pulls/queue.ts; GitHub does it only in GraphQL) ----
+  // Enter (enqueuePullRequest): authorize 3, pull 1, Repo DO 1.
+  {
+    method: "PUT",
+    pattern: "/pulls/:number/queue",
+    action: "pulls:write",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const d = await pullOr404(c, n);
+      if (!c.can("pulls:merge", d.pull.target)) fail(403, "not permitted to merge into this branch");
+      const v = c.req.headers.get("content-length") === "0" ? {} : await body(c.req);
+      const expected = optStr(v.expected_head_sha, "expected_head_sha", 40) ?? null;
+      if (v.jump !== undefined && typeof v.jump !== "boolean") fail(422, "jump must be a boolean");
+      const e = unwrap<Parameters<typeof queueEntryJson>[1]>(await c.stub.queueEnqueue(c.actor, n, { expected, jump: v.jump === true, admin: who(c).admin, id: c.actorId }));
+      return reply(queueEntryJson(c, e));
+    },
+  },
+  // Leave (dequeuePullRequest): the enqueuer, the author, or anyone who may merge. Authorize 3, pull 1, Repo DO 1.
+  {
+    method: "DELETE",
+    pattern: "/pulls/:number/queue",
+    action: "pulls:write",
+    async handler(c) {
+      const n = int(c.params.number, "pull request");
+      const d = await pullOr404(c, n);
+      const e = d.queue ?? fail(404, "pull request is not in a merge queue");
+      const lc = c.actor.name.toLowerCase();
+      if (e.enqueuer.toLowerCase() !== lc && d.pull.author.toLowerCase() !== lc && !c.can("pulls:merge", d.pull.target))
+        fail(403, "only who added it, the author, or someone who may merge takes it out of the merge queue");
+      unwrap(await c.stub.queueDequeue(c.actor, n));
+      // The entry as it was (dequeuePullRequest's payload).
+      return reply(queueEntryJson(c, e));
+    },
+  },
+  // A branch's merge queue (Repository.mergeQueue): the default branch's, or `?branch=`. Authorize 3, Repo DO 1.
+  {
+    method: "GET",
+    pattern: "/merge-queue",
+    action: "pulls:read",
+    async handler(c) {
+      const b = c.url.searchParams.get("branch");
+      const q = await c.stub.mergeQueue(b ? (b.startsWith("refs/") ? b : `refs/heads/${b}`) : null);
+      if (!q.base || !q.config) fail(404, `${q.base ? q.base.replace(/^refs\/heads\//, "") : "the default branch"} has no merge queue`);
+      const branchName = q.base!.replace(/^refs\/heads\//, "");
+      return reply({
+        branch: branchName,
+        url: `${c.htmlBase}/queue/${encodeURIComponent(branchName)}`,
+        configuration: { ...queueParams(q.config!.config), required_checks: q.config!.contexts },
+        entries: q.entries.map((e) => queueEntryJson(c, e)),
+      });
     },
   },
 

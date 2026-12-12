@@ -43,10 +43,10 @@ pub struct Shared {
     pub cfg: Arc<Config>,
     pub gw: Arc<dyn Gateway>,
     pub slots: Arc<Slots>,
-    /// Cancel flags of runs in progress, by run id.
-    pub runs: Mutex<HashMap<u64, Arc<AtomicBool>>>,
+    /// Cancel flags of runs in progress, by run id (shared by every dispatch's view).
+    pub runs: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
     /// Runs cancelled before (or while) they registered.
-    pub cancelled: Mutex<HashSet<u64>>,
+    pub cancelled: Arc<Mutex<HashSet<u64>>>,
 }
 
 impl Shared {
@@ -75,6 +75,8 @@ fn oid(s: &str) -> Option<ObjectId> {
 /// Handle one dispatch to completion (blocking). Errors that stop it are logged; runs already
 /// registered get their jobs failed with the reason.
 pub fn handle(sh: &Arc<Shared>, d: Dispatch) {
+    // Everything this dispatch asks of the gateway carries its own token, never another's.
+    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
     if let Err(e) = handle_inner(sh, &d) {
         eprintln!("runner: dispatch {}: {e}", d.dispatch_id);
     }
@@ -87,6 +89,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     let base: Option<ObjectId> = match d.event.as_str() {
         "push" => d.before.as_deref().and_then(oid),
         "pull_request" => d.pr.as_ref().and_then(|p| oid(&p.base_sha)),
+        "merge_group" => d.merge_group.as_ref().and_then(|m| oid(&m.base_sha)),
         _ => None,
     };
     // The workflow files first, read by the gateway's engine: a push without any fetches nothing.
@@ -100,6 +103,14 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     };
     let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| d.workflow.as_ref().is_none_or(|w| w == p)).collect();
     if files.is_empty() {
+        return Ok(());
+    }
+    // No sandbox, and no operator's GITHOST_RUNNER_ALLOW_UNISOLATED: nothing runs, and each
+    // workflow's run says why (fail closed, visibly). Nothing is fetched.
+    if let Some(why) = sh.cfg.sandbox.refusal() {
+        for (path, _) in &files {
+            failed_run(sh, d, path, path, "No sandbox on this runner", &why);
+        }
         return Ok(());
     }
     let parsed: Vec<(String, Result<Workflow, String>)> = files
@@ -171,6 +182,8 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
             let pr_action = d.pr.as_ref().and_then(|p| p.action.clone());
             let git_ref = match d.event.as_str() {
                 "pull_request" => d.pr.as_ref().map(|p| p.base_ref.clone()).unwrap_or_default(),
+                // As on GitHub: a merge group's branch filters match the branch it merges into.
+                "merge_group" => d.merge_group.as_ref().map(|m| m.base_ref.clone()).unwrap_or_default(),
                 _ => d.git_ref.clone(),
             };
             let ch = if filter::needs_paths(&wf.on, &d.event) { changed_files(&store.meta) } else { None };
@@ -248,6 +261,11 @@ fn inputs(wf: &Workflow, d: &Dispatch) -> Result<Value, String> {
 
 /// A run for a workflow that can't run: one "(workflow)" job, failed with the reason.
 fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: &str) {
+    failed_run(sh, d, path, name, "Invalid workflow file", message)
+}
+
+/// A run of one failed job, `job_name`, whose log is `message`: nothing ran.
+fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: &str, message: &str) {
     let req = RegisterReq {
         dispatch_id: d.dispatch_id.clone(),
         repo: d.repo.clone(),
@@ -258,8 +276,9 @@ fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: 
         event: d.event.clone(),
         actor: d.actor.clone(),
         run_id: d.rerun.as_ref().map(|r| r.run_id),
-        jobs: vec![JobEntry { key: "(workflow)".into(), name: "Invalid workflow file".into(), needs: vec![], permissions: None }],
+        jobs: vec![JobEntry { key: "(workflow)".into(), name: job_name.into(), needs: vec![], permissions: None }],
         concurrency: None,
+        title: None,
     };
     let reg = match sh.gw.register(&req) {
         Ok(r) => r,
@@ -325,6 +344,21 @@ fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inp
                         },
                     },
                     "base": {"ref": pr.base_ref, "sha": pr.base_sha},
+                },
+                "repository": repository,
+                "sender": sender,
+            })
+        }
+        "merge_group" => {
+            let m = d.merge_group.clone().unwrap_or_default();
+            json!({
+                "action": "checks_requested",
+                "merge_group": {
+                    "head_sha": d.sha,
+                    "head_ref": d.git_ref,
+                    "base_sha": m.base_sha,
+                    "base_ref": m.base_ref,
+                    "head_commit": head_commit,
                 },
                 "repository": repository,
                 "sender": sender,
@@ -423,6 +457,17 @@ pub fn plan(wf: &Workflow, scope: &Scope) -> Vec<Plan> {
     plans
 }
 
+/// The head commit's subject (its message's first line, ≤ 256 chars), from the github context:
+/// a push's, or a merge group's (the queue's merge commit).
+fn subject(github: &Value) -> Option<String> {
+    let m = github
+        .pointer("/event/head_commit/message")
+        .or_else(|| github.pointer("/event/merge_group/head_commit/message"))?
+        .as_str()?;
+    let line = m.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.chars().take(256).collect())
+}
+
 /// The `vars` context: the repository's variables as of the dispatch.
 fn vars_context(d: &Dispatch) -> Value {
     Value::Object(d.vars.iter().map(|(k, v)| (k.clone(), json!(v))).collect())
@@ -457,6 +502,7 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: 
             .map(|p| JobEntry { key: p.key.clone(), name: p.name.clone(), needs: p.needs.clone(), permissions: Some(crate::workflow::job_permissions(&wf, &wf.jobs[p.job])) })
             .collect(),
         concurrency,
+        title: subject(&github),
     };
     let reg = sh.gw.register(&req)?;
     if reg.cancelled || sh.cancelled.lock().unwrap().contains(&reg.run_id) {

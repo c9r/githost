@@ -66,8 +66,19 @@
   // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/DEPLOY.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
   "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
+  // Global reads (program reads.md): D1 databases scoped by what belongs together, each a read
+  // copy its writer DO mirrors to (src/mirror.ts). Migrations: one directory per database,
+  // applied by the writer DO on first use (src/d1migrate.ts). Local ids are placeholders.
+  "d1_databases": [
+    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "local-accounts" },
+    { "binding": "DB_INDEX", "database_name": "githost-index", "database_id": "local-index" }
+  ],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
-  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  "rules": [
+    { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
+    // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).
+    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }
+  ],
   // Set at dev time with --var (see scripts/serve.mjs); secrets in production.
   "vars": { "ENGINE_URL": "http://127.0.0.1:8788", "RUNNER_URL": "" }
 }

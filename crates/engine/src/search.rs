@@ -870,6 +870,10 @@ pub fn handle(cfg: &Cfg, repo: &str, op: &str, body: &[u8]) -> (u16, Value) {
                 Ok(v) => Ok(v),
             },
         },
+        "commits" => match serde_json::from_slice(body) {
+            Err(e) => return (422, json!({"error": e.to_string()})),
+            Ok(r) => commits(cfg, r),
+        },
         _ => return (404, json!({"error": "not found"})),
     };
     match r {
@@ -879,6 +883,44 @@ pub fn handle(cfg: &Cfg, repo: &str, op: &str, body: &[u8]) -> (u16, Value) {
             (500, json!({"error": e.to_string()}))
         }
     }
+}
+
+/// Commit search's display data: a page's commits, read from several repositories in one call.
+#[derive(serde::Deserialize)]
+pub struct CommitsReq {
+    pub repos: Vec<CommitsRepo>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct CommitsRepo {
+    pub repo: String,
+    #[serde(default)]
+    pub packs: Vec<String>,
+    pub oids: Vec<String>,
+}
+
+/// Repositories and commits one `commits` call reads (the gateway asks for ≤5 and one page).
+const COMMITS_REPOS: usize = 5;
+const COMMITS_OIDS: usize = 100;
+
+/// `POST /repos/<any>/search/commits` `{repos: [{repo, packs, oids}]}` →
+/// `{repos: {<repo>: [commit | null]}}`, each commit as the `commits` code action shapes it
+/// (`api::commit_json`), null for one that isn't there.
+fn commits(cfg: &Cfg, r: CommitsReq) -> Res<Value> {
+    if r.repos.len() > COMMITS_REPOS || r.repos.iter().map(|x| x.oids.len()).sum::<usize>() > COMMITS_OIDS {
+        return Err(format!("at most {COMMITS_REPOS} repositories and {COMMITS_OIDS} commits").into());
+    }
+    let mut out = serde_json::Map::new();
+    for x in &r.repos {
+        if !crate::code::valid_repo(&x.repo) {
+            return Err(format!("bad repository {}", x.repo).into());
+        }
+        ensure_packs(cfg, &x.repo, &x.packs)?;
+        let g = crate::api::open(cfg, &x.repo)?;
+        let list = crate::api::commits(&g, &json!({"oids": x.oids}))?;
+        out.insert(x.repo.clone(), list);
+    }
+    Ok(json!({"repos": out}))
 }
 
 // ---------------------------------------------------------------------------------------------

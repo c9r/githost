@@ -6,9 +6,14 @@ export const isZero = (oid: string | null | undefined) => !oid || /^0+$/.test(oi
 export function refName(ref: string): string {
   if (ref.startsWith("refs/heads/")) return ref.slice(11);
   if (ref.startsWith("refs/tags/")) return `tag ${ref.slice(10)}`;
-  if (ref.startsWith("refs/reviews/")) return `review ${ref.slice(13)}`;
+  // A pull request's head: refs/pull/<n>/head as clients see it, refs/reviews/<n> in older rows.
+  const pr = /^refs\/(?:pull\/(\d+)\/head|reviews\/(\d+))$/.exec(ref);
+  if (pr) return `pull request #${pr[1] ?? pr[2]}`;
   return ref;
 }
+
+/** A ref log reason as a label says it ("by pull request"): `review` is the old name for `pull_request`. */
+export const reasonLabel = (reason: string) => (reason === "review" || reason === "pull_request" ? "pull request" : reason);
 
 export const subject = (message: string) => message.split("\n", 1)[0] ?? "";
 export const bodyOf = (message: string) => message.split("\n").slice(1).join("\n").trim();
@@ -129,7 +134,7 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) => `/orgs
 export const orgSettingsPath = (org: string, q?: Record<string, string>) => `/orgs/${seg(org)}/settings${q ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 /** The signed-in person's settings: `/settings[/profile|tokens|agents]`. */
-export const settingsPath = (section?: "profile" | "tokens" | "agents") => `/settings${section ? `/${section}` : ""}`;
+export const settingsPath = (section?: "profile" | "sign-in" | "tokens" | "agents") => `/settings${section ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";
 /** Search (search stream); `q` is the query. */

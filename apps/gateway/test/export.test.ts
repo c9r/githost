@@ -1,0 +1,76 @@
+// Export and restore, the Repo DO's side (src/repo/export.ts, docs/BACKUP.md). The whole path, through
+// the API and git on seeded state, is tests/upgrade (export-check.mjs).
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { repoStub } from "../src/env";
+import type { Repo } from "../src/repo";
+import { EXPORT_FORMAT, type ExportManifest, NOT_EXPORTED } from "../src/repo/export";
+import { searchIssues } from "../src/search/repo";
+import { ISSUE_FIELDS, parseMeta } from "../src/search/metaquery";
+
+describe("repository export and restore (DO side)", () => {
+  it("round-trips rows, scrubs webhook secrets, and lands under the new repository's identity", async () => {
+    const a = repoStub(env, "exp/a");
+    const b = repoStub(env, "exp/b");
+    const m = await runInDurableObject(a, (r: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r101'), ('full_name', 'exp/a')");
+      sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('bug', 'ff0000', 1), ('docs', '00ff00', 2)");
+      sql.exec("INSERT INTO hooks (events, config, created_at, updated_at) VALUES ('[\"push\"]', ?, 1, 1)", JSON.stringify({ url: "https://example.com/h", secret: "s3cret" }));
+      sql.exec("INSERT INTO packs (key, objects, bytes, agent, at) VALUES ('r101/abc.pack', 3, 100, 'x', 1)");
+      // Searchable text: its indexes aren't exported, the restore rebuilds them from the rows.
+      sql.exec("INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (1, 'Wombat burrow', '', 'ann', 'human', 1, 1)");
+      sql.exec("INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'bob', 'human', 'echidna spotted', 0, 1)");
+      const man = r.exportStart();
+      // Writes after the snapshot aren't in it.
+      sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('later', '0000ff', 3)");
+      return man;
+    });
+    expect(m.format).toBe(EXPORT_FORMAT);
+    expect(m.tables.find((t) => t.name === "labels")?.rows).toBe(2);
+    expect(m.tables.some((t) => t.name in NOT_EXPORTED)).toBe(false);
+    expect(m.packs).toEqual([{ key: "{key}/abc.pack", r2: "r101/abc.pack", bytes: 100, objects: 3 }]);
+    const pages = await runInDurableObject(a, (r: Repo) => m.tables.map((t) => ({ name: t.name, ...r.exportRows(m.id, t.name, 0)! })));
+    const hooks = pages.find((p) => p.name === "hooks")!;
+    expect(hooks.rows[0][hooks.columns.indexOf("config")]).toBe(JSON.stringify({ url: "https://example.com/h" }));
+
+    const out = await runInDurableObject(b, async (r: Repo, s) => {
+      s.storage.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r202'), ('full_name', 'exp/b')");
+      const start = r.restoreStart(m);
+      if (!("ok" in start)) throw new Error(start.error);
+      for (const p of pages) if (p.rows.length) r.restoreRows(start.ok, p.name, p.columns, p.rows);
+      const done = await r.restoreCommit(start.ok);
+      const sql = s.storage.sql;
+      return {
+        done,
+        labels: sql.exec<{ name: string }>("SELECT name FROM labels ORDER BY id").toArray().map((x) => x.name),
+        pack: sql.exec<{ key: string }>("SELECT key FROM packs").one().key,
+        key: sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'key'").one().v,
+        hookActive: sql.exec<{ active: number }>("SELECT active FROM hooks").one().active,
+        staging: sql.exec("SELECT name FROM sqlite_master WHERE name LIKE '\\_r\\_%' ESCAPE '\\'").toArray().length,
+        found: ["wombat", "echidna"].map((w) => searchIssues(sql, parseMeta(w, ISSUE_FIELDS, []), { issues: true, pulls: true }, { offset: 0, limit: 5, sort: null, order: "desc" }).total),
+        integrity: (sql.exec("INSERT INTO issues_fts (issues_fts) VALUES ('integrity-check')"), sql.exec("INSERT INTO comments_fts (comments_fts) VALUES ('integrity-check')"), "ok"),
+      };
+    });
+    expect("ok" in out.done).toBe(true);
+    expect(out.labels).toEqual(["bug", "docs"]);
+    expect(out.pack).toBe("r202/abc.pack");
+    expect(out.key).toBe("r202");
+    expect(out.hookActive).toBe(0);
+    expect(out.staging).toBe(0);
+    expect(out.found).toEqual([1, 1]);
+    expect(m.not_exported).toHaveProperty("issues_fts");
+    expect(m.tables.some((t) => /_fts(_|$)/.test(t.name))).toBe(false);
+  });
+
+  it("refuses another format, an export from a newer githost, and a repository that isn't empty", async () => {
+    const base: ExportManifest = await runInDurableObject(repoStub(env, "exp/c"), (r: Repo) => r.exportStart());
+    await runInDurableObject(repoStub(env, "exp/d"), (r: Repo, s) => {
+      const err = (x: { ok: string } | { error: string }) => ("error" in x ? x.error : "");
+      expect(err(r.restoreStart({ ...base, format: EXPORT_FORMAT + 1 }))).toMatch(/format/);
+      expect(err(r.restoreStart({ ...base, migrations: [...base.migrations, "core/999"] }))).toMatch(/newer githost.*upgrade this instance first/);
+      s.storage.sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", "a".repeat(40));
+      expect(err(r.restoreStart(base))).toMatch(/empty repository/);
+    });
+  });
+});
