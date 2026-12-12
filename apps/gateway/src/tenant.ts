@@ -166,7 +166,7 @@ const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
 const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
 
 /** Where a role on a repository comes from (`sources` in GET /repos/:o/:r/collaborators; ours). */
-export type PeopleSource = { kind: "direct" | "team" | "org" | "owner" | "admin"; team?: string; role_name: ExactRole };
+export type PeopleSource = { kind: "direct" | "team" | "org" | "owner"; team?: string; role_name: ExactRole };
 export interface PeopleRow {
   /** Lowercased. */
   login: string;
@@ -936,7 +936,7 @@ export class Tenant extends DurableObject<Env> {
   /**
    * `GET /repos/:o/:r/collaborators`: who holds a role on repository `rid` here, by lowercased
    * login past `after`, at most `n`, each with the highest role its sources give and the sources.
-   * `others`: every source but direct grants (the Repo DO has those, exactly; the caller merges
+   * `others`: owner, org and teams (site administrators aren't listed: their reach is the instance's, not the repository's) (the Repo DO has those, exactly; the caller merges
    * them, up to `through`). `outside`: direct grants alone, to people who aren't members of the
    * owning org (a person's repository: every direct grant).
    * Each source's next page past the cursor is its own index-ordered query (DO SQLite refuses a
@@ -953,7 +953,6 @@ export class Tenant extends DurableObject<Env> {
     const baseRole = orgOwned ? fromLegacy(this.sql.exec<{ base: string | null }>("SELECT base FROM org_base").toArray()[0]?.base ?? null) : null;
     // The owner, and a Bot owner's person, administer it (RANK_SQL's second and third terms).
     const owners = orgOwned ? [] : [repo.owner, ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : [])];
-    const admins = this.self() === ACCEPTANCE_TENANT;
     const L = n + 1;
     const sources: [string, unknown[]][] = [];
     if (mode === "outside") {
@@ -963,7 +962,6 @@ export class Tenant extends DurableObject<Env> {
       // Members reach it through the base role; with none, only the org's owners do.
       if (orgOwned) sources.push([`SELECT login FROM org_members WHERE ${baseRole ? "role IS NOT NULL" : "role = 'admin'"} AND login > ? ORDER BY 1 LIMIT ?`, []]);
       sources.push(["SELECT DISTINCT tm.login FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0 AND tm.login > ? ORDER BY 1 LIMIT ?", [rid]]);
-      if (admins) sources.push(["SELECT login FROM site_admins WHERE admin = 1 AND login > ? ORDER BY 1 LIMIT ?", []]);
     }
     // The owner isn't an outside collaborator (a repository's creation records it as a grant too).
     const all = new Set(mode === "others" ? owners.filter((l) => l > after) : []);
@@ -1003,7 +1001,6 @@ export class Tenant extends DurableObject<Env> {
         rid, login,
       ))
         add({ kind: "team", ...(t.slug ? { team: t.slug } : {}) }, exactRole(t.exact) ?? fromLegacy(t.role));
-      if (admins && this.sql.exec("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", login).toArray().length) add({ kind: "admin" }, "admin");
       if (role) rows.push({ login, role, sources: bySourceRole(src), refs: null });
     }
     // Complete through the page's last login when more remain, else to the end.
