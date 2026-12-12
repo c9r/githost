@@ -109,11 +109,17 @@ export async function seedCi({ base, admin, human, runner }) {
     }
     return { text: lines.map((l) => `${l}\n`).join(""), steps: shaped, end: t, start: at(startM) };
   }
+  // A run's "Took" is its last update less its start, both as the API gives them: whole seconds,
+  // truncated. Runs start on whole minutes (run() sets the clock just before registering), and the
+  // host's clock runs on in real time from what's set, so a run's last write is set 50 ms past
+  // the whole second of its job's end: any write under 0.95 s reads the same second every seed.
+  // (At the job's own end, 21.4 s, a slow write crossed into 22 s; at 20.8 s a fast one read 20 s.)
+  const settled = (ms) => Math.floor(ms / 1000) * 1000 + 50;
   async function finish(jobId, st, conclusion) {
     await internal("POST", J(jobId), { status: "in_progress", startedAt: iso(st.start), steps: st.steps.map((s) => ({ ...s, status: "in_progress", conclusion: null, completedAt: null })) });
     await internal("POST", L(jobId, 0), undefined, st.text);
     await internal("PUT", L(jobId), undefined, st.text);
-    await clock((T0 - st.end) / 60_000);
+    await clock((T0 - settled(st.end)) / 60_000);
     await internal("POST", J(jobId), { status: "completed", conclusion, completedAt: iso(st.end), steps: st.steps });
   }
   const checkout = { name: "Check out", run: "git fetch --depth 1 origin $GITHUB_SHA && git checkout FETCH_HEAD", lines: ["From http://127.0.0.1/atlas", " * branch            HEAD       -> FETCH_HEAD", "HEAD is now at the pushed commit."], secs: 1 };
@@ -192,11 +198,14 @@ export async function seedCi({ base, admin, human, runner }) {
     const r = await run("docs.yml", "Docs", "main", [{ key: "site", name: "Build the docs site", needs: [] }], 70);
     await internal("POST", J(r.jobIds.site), { status: "in_progress", startedAt: iso(at(70)), steps: [{ number: 1, name: "Build", status: "in_progress", startedAt: iso(at(70)) }] });
     const site = story("Build the docs site", [{ name: "Build", run: "pnpm docs:build", lines: ["Rendering 14 pages…", "##[warning]docs/api.md: heading levels skip from h1 to h3"], secs: 20, conclusion: "cancelled" }], 70);
-    // Cancelled at the build's end, by the seed's clock rather than however long the calls above
-    // took: the run's updated_at, and so its "Took", is the same every seed.
-    await clock((T0 - site.end) / 60_000);
+    // Cancelled by the seed's clock (settled(), above), not however long the calls above took; set
+    // again before each write, since each moves the run's updated_at: "Took" reads 21 s every seed.
+    const stop = (T0 - settled(site.end)) / 60_000;
+    await clock(stop);
     await req("POST", `${V3}/actions/runs/${r.runId}/cancel`, { headers: bearer(human.token) });
+    await clock(stop);
     await internal("PUT", L(r.jobIds.site), undefined, `${site.text}${iso(site.end)} ##[error]The run was cancelled.\n`);
+    await clock(stop);
     await internal("POST", J(r.jobIds.site), { status: "completed", conclusion: "cancelled", completedAt: iso(site.end), steps: site.steps });
     return r;
   });
