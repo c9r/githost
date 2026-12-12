@@ -35,7 +35,7 @@ flowchart LR
     acct["Account: people, agents,<br/>orgs, teams, tokens"]
     reg["Registry: names, ids, the directory (writes)"]
     tenant["Tenant, one per org or person:<br/>its feed, repositories, pull requests,<br/>members, teams, and the views<br/>of its people into other tenants"]
-    idx["Index: the old index (backfills tenants)"]
+    idx["Index: the old index, kept one release<br/>(fills tenants after an upgrade)"]
     inbox["Inbox: notifications"]
     search["Search: code index manifests"]
   end
@@ -49,7 +49,7 @@ flowchart LR
   gw -->|stream stored packs| r2[("R2: packs, archives,<br/>logs, assets, search segments")]
 
   repo -->|outbox| q[["Queues: events → index, notify,<br/>webhooks, CI, search"]]
-  q --> tenant & idx & inbox & search
+  q --> tenant & inbox & search
   tenant -->|a person's view, fed on write| tenant
   idx -->|backfill| tenant
 
