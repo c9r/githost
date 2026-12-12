@@ -14,7 +14,7 @@ const as = (token: string) => ({ authorization: `Bearer ${token}`, "content-type
 async function call<T = Record<string, unknown>>(method: string, path: string, body?: unknown, headers = ADMIN): Promise<T> {
   const r = await SELF.fetch(`http://h${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   expect(r.status, `${method} ${path}: ${r.status}`).toBeLessThan(300);
-  return (await r.json()) as T;
+  return (r.status === 204 ? {} : await r.json()) as T;
 }
 const d1 = (sql: string, ...args: unknown[]) => e.DB_ACCOUNTS.prepare(sql).bind(...args).first<Record<string, unknown>>();
 const idOf = async (login: string) => (await d1("SELECT id FROM accounts WHERE login_lc = ?", login.toLowerCase()))!.id as number;
@@ -25,6 +25,8 @@ describe("tenants in the directory", () => {
   it("people and orgs are tenants of their own; a Bot is its owner's; a repository is its owner's", async () => {
     const ann = await call<{ name: string; token: string }>("POST", "/api/users", { login: "ten-ann" });
     await call("POST", "/api/orgs", { login: "ten-org", owners: ["ten-ann"] });
+    // A site admin's named owners are invited (threat review H6).
+    await call("PATCH", "/api/v3/user/memberships/orgs/ten-org", { state: "active" }, as(ann.token));
     await call("POST", "/api/v3/user/agents", { login: "ten-bot" }, as(ann.token));
     await call("POST", "/api/v3/orgs/ten-org/agents", { login: "ten-obot" }, as(ann.token));
     await call("POST", "/acceptance/agents", { name: "ten-acc" });
@@ -210,8 +212,10 @@ describe("reads from tenants", () => {
     const ann = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-ann" });
     const bob = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-bob" });
     await call("POST", "/api/orgs", { login: "vw-org", owners: ["vw-ann"], baseRole: "read" });
+    await call("PATCH", "/api/v3/user/memberships/orgs/vw-org", { state: "active" }, as(ann.token));
     await call("POST", "/api/repos", { owner: "vw-org", name: "r1" }, as(ann.token));
     await call("PUT", "/api/v3/orgs/vw-org/memberships/vw-bob", { role: "member" }, as(ann.token));
+    await call("PATCH", "/api/v3/user/memberships/orgs/vw-org", { state: "active" }, as(bob.token));
     await repoStub(e, "vw-org/r1").update({ repo: "vw-org/r1", name: "vw-ann", kind: "human" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
     // bob's dashboard is his own tenant: the org's repository and its push, fed there.
     const B = as(bob.token);
@@ -245,8 +249,11 @@ describe("reads from tenants", () => {
     const dee = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-dee" });
     await call("POST", "/api/repos", { owner: "vw-cy", name: "notes" }, as(cy.token));
     const put = await SELF.fetch("http://h/api/v3/repos/vw-cy/notes/collaborators/vw-dee", { method: "PUT", headers: as(cy.token), body: JSON.stringify({ permission: "push" }) });
-    expect(put.status).toBeLessThan(300);
+    expect(put.status).toBe(201);
     const D = as(dee.token);
+    // Invited, and accepting (threat review H6).
+    const inv = (await put.json()) as { id: number };
+    await call("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, undefined, D);
     const listed = await until(() => get("/api/repos", D), (r) => names(r.json).includes("vw-cy/notes"), "dee's repositories list cy's");
     expect((listed.json as unknown as { name: string; role: string }[]).find((r) => r.name === "vw-cy/notes")?.role).toBe("writer");
     // readableRepos() (search's) is dee's home too.
