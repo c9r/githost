@@ -57,7 +57,7 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
   .ct { display: flex; flex-direction: column; gap: var(--space-5); }
   .ct-h { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
   .ct-h :global(svg) { color: var(--fg-subtle); }
-  .ct-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .ct-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ct-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-3) var(--card-pad); }
   .ct-row + .ct-row { border-top: 1px solid var(--border-muted); }
   .ct-row:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
@@ -71,7 +71,7 @@ for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.
   }
   .ct-side { display: flex; align-items: center; gap: var(--space-2); flex: none; }
   /* The id is a tool, not a headline: quiet mono, ink on hover. */
-  .ct-side :global(a.oid) { color: var(--fg-muted); text-decoration: none; font-size: var(--text-meta); padding: 2px var(--space-2); border-radius: var(--radius-sm, 4px); }
+  .ct-side :global(a.oid) { color: var(--fg-muted); text-decoration: none; font-size: var(--text-meta); padding: 2px var(--space-2); border-radius: var(--radius-control); }
   .ct-side :global(a.oid:hover) { color: var(--fg-default); background: var(--bg-hover); }
   .check-mark { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; background: none; border: 0; }
   .check-mark.label-success { color: var(--fg-success); }

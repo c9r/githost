@@ -85,9 +85,9 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
     border-radius: 0;
   }
   .job-log .step + .step { margin-top: -1px; }
-  .job-log .step:first-of-type { border-radius: var(--radius-card) var(--radius-card) 0 0; }
-  .job-log .step:last-of-type { border-radius: 0 0 var(--radius-card) var(--radius-card); }
-  .job-log .step:only-of-type { border-radius: var(--radius-card); }
+  .job-log .step:first-of-type { border-radius: var(--radius-container) var(--radius-container) 0 0; }
+  .job-log .step:last-of-type { border-radius: 0 0 var(--radius-container) var(--radius-container); }
+  .job-log .step:only-of-type { border-radius: var(--radius-container); }
   .job-log summary {
     display: flex;
     align-items: center;
