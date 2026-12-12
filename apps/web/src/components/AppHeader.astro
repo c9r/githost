@@ -3,7 +3,8 @@
  * The global header. Wide (≥ 1012px): brand, the sections inline, search, create, notifications,
  * avatar. Narrow: the sections move into a navigation drawer behind the ☰ button, and search
  * becomes an icon. Every menu is a native <details>: keyboard-operable with no JavaScript.
- * Signed out, only the brand shows.
+ * Signed out, only the brand shows. On phones, signed in, the bar has no brand (the owner): menu,
+ * the section's name, then the controls; home and the brand are the drawer's first item.
  *
  * The unread dot reads `Astro.locals.unread` (set by middleware from platform's notifications
  * count; absent means no dot).
@@ -14,8 +15,6 @@ import Icon from "./Icon.astro";
 // The stones (program project/brand: lockup-small efa5d7f, the marks acc410c; identity/symbol/final/svg), inline so each theme gets its own drawing.
 import lockupPaper from "../assets/brand/lockup-small.svg?raw";
 import lockupInk from "../assets/brand/lockup-small-on-dark.svg?raw";
-import markPaper from "../assets/brand/mark-small.svg?raw";
-import markInk from "../assets/brand/mark-on-dark.svg?raw";
 import IdentityMark from "./IdentityMark.astro";
 import Menu from "./Menu.astro";
 interface Props {
@@ -42,7 +41,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         <summary class="icon-btn" aria-label="Open navigation"><Icon name="three-bars" /></summary>
         <div class="drawer-panel">
           <div class="drawer-head">
-            <a class="brand" href={dashboardPath()} aria-label="githost"><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /></a>
+            <a class="brand" href={dashboardPath()} aria-label="githost, Overview"><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /></a>
             <button type="button" class="icon-btn" data-close-menu hidden aria-label="Close navigation"><Icon name="x" /></button>
           </div>
           <nav aria-label="Main menu">
@@ -55,7 +54,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         </div>
       </details>
     )}
-    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Overview" : "githost"}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /><span class="brand-mark on-light" set:html={markPaper} /><span class="brand-mark on-dark" set:html={markInk} /><span class="brand-name sr-only">githost</span></a>
+    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Overview" : "githost"}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /><span class="brand-name sr-only">githost</span></a>
     {me && current && <span class="section-title">{current.label}</span>}
     {me && (
       <nav class="sections" aria-label="Main">
