@@ -3,6 +3,7 @@ import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
 import { migrateD1 } from "./d1migrate";
 import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "./mirror";
+import { warnIfLarge } from "./storagewatch";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
 export const REGISTRY_MIRROR: readonly MirrorTable[] = [
@@ -110,6 +111,8 @@ export class Registry extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     await this.mirror.alarm();
+    // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts): the split trigger.
+    await warnIfLarge(this.ctx.storage, "the Registry DO");
   }
 
   /**
@@ -140,8 +143,8 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync for the deploy step and
-   * `pnpm selfhost`, POST /internal/mirror/sync on loopback for serve). Reads never wake this DO,
+   * The post-deploy call (src/mirror-sync.ts: POST /api/admin/mirror/sync for a site administrator
+   * after a deploy by hand, POST /internal/mirror/sync on loopback for serve). Reads never wake this DO,
    * so until something does, DB_ACCOUNTS lacks the tables and rows it holds. Applies the D1 migrations and
    * drains one flush's worth of the outbox (bounded); the caller repeats until `pending` is 0.
    */

@@ -1,5 +1,6 @@
 // can(): who may do what to a repository (MODEL.md §2). Pure and synchronous: no I/O. The
 // caller loads the Subject and the RepoPolicy once per request (auth/authorize.ts).
+import { parseRepo } from "../accounts/names";
 import { matchesAny, mostSpecific } from "../patterns";
 import { ACTIONS, type Action, type ActionRule, maxRole, rank, type Role } from "./actions";
 
@@ -90,7 +91,7 @@ export interface CanOpts {
 
 export type Decision =
   | { ok: true; role: Role; bypass?: string }
-  | { ok: false; status: 401 | 403 | 404; reason: string; hint?: string };
+  | { ok: false; status: 401 | 403 | 404; reason: string; hint?: string; readOnly?: true };
 
 const lc = (s: string) => s.toLowerCase();
 
@@ -161,6 +162,30 @@ function tokenCoversRepo(t: TokenLimits, r: RepoPolicy): boolean {
   return t.repositories.some((x) => lc(x) === full);
 }
 
+/** The one account- or org-level write a fine-grained token may make, when the route opts in. */
+export type FineGrainedOptIn = "create-repository";
+
+/**
+ * A fine-grained token on an account- or org-level write: the refusal's message, or null if
+ * allowed. Its repositories and permissions describe repositories, so these writes are refused
+ * unless the route opts in. The one opt-in is GitHub's rule: creating a repository, with every
+ * repository (not a list) and administration: write. The account's own role still decides where.
+ */
+export function fineGrainedWrite(t: TokenLimits, optIn?: FineGrainedOptIn): string | null {
+  if (optIn !== "create-repository") return "fine-grained tokens can't change accounts or organizations; use a session or a full-access token";
+  if (t.repositories === "all" && t.permissions.administration === "write") return null;
+  return 'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token';
+}
+
+/** A token's repository list as the Index names repositories (lowercased handles), or null: no limit. */
+export function tokenHandles(t: TokenLimits | null): string[] | null {
+  if (!t || t.repositories === "all") return null;
+  return t.repositories.flatMap((x) => {
+    const rn = parseRepo(x);
+    return rn ? [lc(rn.handle)] : [];
+  });
+}
+
 const deny = (status: 401 | 403 | 404, reason: string, hint?: string): Decision => (hint ? { ok: false, status, reason, hint } : { ok: false, status, reason });
 
 /** May `s` do `action` on `r` (at `ref`, for actions that name one)? */
@@ -181,8 +206,11 @@ export function can(s: Subject, r: RepoPolicy, action: Action, ref?: string, opt
     }
   }
   if (rank(role) < rank(rule.min)) {
+    // What was tried and the role it needs, in plain words (never the action's internal name).
     const ro = rank(role) < rank("write") && rank(rule.min) >= rank("write");
-    return deny(403, ro ? "forbidden: read-only access" : `${action} needs the ${rule.min} role (you have ${role})`, ro ? "open a pull request or ask an admin for write access" : undefined);
+    const reason = `${rule.does} needs the ${rule.min} role (you have ${role})`;
+    // `readOnly`: git's refusal keeps its old words in front (index.ts), for clients that match them.
+    return ro ? { ok: false, status: 403, reason, hint: "open a pull request or ask an admin for write access", readOnly: true } : deny(403, reason);
   }
   if (!rule.ref) return { ok: true, role };
   // Without a ref this is the coarse check (may the subject do it to some ref?); callers
