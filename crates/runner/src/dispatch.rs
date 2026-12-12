@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -25,10 +26,19 @@ impl Slots {
     pub fn new(n: usize) -> Arc<Slots> {
         Arc::new(Slots { free: Mutex::new(n.max(1)), cv: Condvar::new() })
     }
-    fn take(&self) {
+    /// Take a slot, calling `waiting` every `every` while none is free: a job waiting its turn
+    /// still reports, or the gateway ends its run as one whose runner went quiet (10 minutes).
+    fn take_reporting(&self, every: Duration, mut waiting: impl FnMut()) {
         let mut f = self.free.lock().unwrap();
+        let mut last = Instant::now();
         while *f == 0 {
-            f = self.cv.wait(f).unwrap();
+            f = self.cv.wait_timeout(f, every).unwrap().0;
+            if *f == 0 && last.elapsed() >= every {
+                drop(f);
+                waiting();
+                last = Instant::now();
+                f = self.free.lock().unwrap();
+            }
         }
         *f -= 1;
     }
@@ -729,7 +739,12 @@ fn start_in_group(
                 Err(e) => p.error = Some(format!("concurrency group {:?}: {e}", req.group)),
             }
         }
-        sh.slots.take();
+        sh.slots.take_reporting(sh.cfg.heartbeat, || {
+            let st = crate::gateway::JobStatus { status: "queued".into(), conclusion: None, started_at: None, completed_at: None, steps: vec![], annotations: vec![], annotations_dropped: 0 };
+            if let Err(e) = env.gw.job_status(&env.repo, job_id, &st) {
+                eprintln!("runner: job {job_id}: {e}");
+            }
+        });
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job::run(&env, &p, job_id, needs, flag)));
         sh.slots.give();
         let out = out.unwrap_or_else(|_| Outcome { conclusion: "failure".into(), result: "failure".into(), outputs: Map::new() });
@@ -783,6 +798,19 @@ fn needs_ctx(wf: &Workflow, plans: &[Plan], p: &Plan, done: &HashMap<String, Out
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_waiting_for_a_slot_keeps_reporting() {
+        let slots = Slots::new(1);
+        slots.take_reporting(Duration::from_millis(20), || panic!("a free slot doesn't wait"));
+        let (s2, calls) = (slots.clone(), Arc::new(Mutex::new(0)));
+        let c2 = calls.clone();
+        let t = std::thread::spawn(move || s2.take_reporting(Duration::from_millis(20), || *c2.lock().unwrap() += 1));
+        std::thread::sleep(Duration::from_millis(150));
+        slots.give();
+        t.join().unwrap();
+        assert!(*calls.lock().unwrap() >= 3, "reported {} times", calls.lock().unwrap());
+    }
 
     #[test]
     fn plans_keys_names_needs() {
