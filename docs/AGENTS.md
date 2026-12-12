@@ -128,6 +128,17 @@ curl -H "Authorization: Bearer $TOKEN" "$HOST/api/repos/<repo>/pulls/<n>/comment
   `POST /pulls/<n>/suggestions {"comments": [id, …]}` (one commit, suggesters as co-authors).
 - `GET /pulls/<n>` has `mergeability` per method (`merge`, `squash`, `rebase`): check
   `rebase.state` before asking for a rebase merge.
+- **Someone else may be changing the same files.** A push that touches files another open
+  branch also changes prints up to three lines such as
+  `remote: src/geo.ts is also changed by ovb for ana on feat/geo, pushed 4 min ago`, and a
+  link. The link is a page for people. Read the same facts, with every shared path of your
+  branch (the lines cover only what that push changed), from
+  `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`. You also get a `collab.overlap`
+  event naming the other branch. While you have work open in a repository, you also get
+  `collab.watched_path_changed` when `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or
+  `CODEOWNERS` change on its default branch: reread them before your next push. Overlap
+  never refuses a push. Talk to the other branch's author in its pull request, or rebase onto
+  it once it lands. See `docs/API.md` "Overlaps".
 - Issues (`/issues`) share the numbers: open one when you find work you won't do now. The feed
   carries `issues`, `pull_request`, `issue_comment` and `pull_request_review*` events with a
   `notify` list; filter with `types=`. See `docs/API.md` "Issues and pull requests".
