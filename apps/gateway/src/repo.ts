@@ -140,6 +140,8 @@ export interface Actor {
   owner?: string | null;
   /** That owner's account id (provenance's on_behalf_of), when known. */
   ownerId?: number | null;
+  /** That owner's type, when known: kept with the owner on actor rows (`agent_owner.type`). */
+  ownerType?: "User" | "Bot" | "Organization" | null;
   /** Provenance: the push's validated `-o session=` URL, recorded on its ref_log rows. */
   session?: string | null;
 }
@@ -160,6 +162,7 @@ export type ReviewRow = {
   /** The author's id and a Bot author's owner, kept at write (reviews; pulls/store.ts); null on older rows. */
   authorId?: number | null;
   authorOwner?: string | null;
+  authorOwnerType?: "User" | "Bot" | "Organization" | null;
   state: ReviewState;
   head: string;
   base: string | null;
@@ -2147,7 +2150,7 @@ export class Repo extends DurableObject<Env> {
     // of this DO (at most MAX_ENTRIES), for the queue page.
     const entries = queue.entriesOf(this.sql, b).map((e, i) => {
       const p = pulls.pullRow(this.sql, e.pull);
-      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind, authorId: p.authorId ?? null, owner: p.authorOwner ?? null } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts) : null };
+      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind, authorId: p.authorId ?? null, owner: p.authorOwner ?? null, ownerType: p.authorOwnerType ?? null } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts) : null };
     });
     return { base: b, config, entries };
   }

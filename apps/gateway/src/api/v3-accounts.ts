@@ -25,7 +25,7 @@ export async function profile(env: Env, login: string): Promise<AccountInfo> {
   return (await accountStub(env, login).profile()) ?? ghFail(404, "Not Found");
 }
 
-const userOf = (a: AccountInfo) => ({ id: a.id, login: a.login, type: a.type, siteAdmin: a.siteAdmin, name: a.name || null, createdAt: a.createdAt, owner: a.owner });
+const userOf = (a: AccountInfo) => ({ id: a.id, login: a.login, type: a.type, siteAdmin: a.siteAdmin, name: a.name || null, createdAt: a.createdAt, owner: a.owner, ownerType: a.ownerType });
 
 /** GitHub's organization; members also see `default_repository_permission` and our `viewer_role`. */
 export function orgShape(origin: string, a: AccountInfo, view: { member: boolean; role: string | null }) {
@@ -252,7 +252,7 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   const ids = new Map((slice.length ? await lookupAccounts(c.env, slice.map((m) => m.login)) : []).map((a) => [a.login.toLowerCase(), a]));
   const page = slice.map((m) => {
     const a = ids.get(m.login.toLowerCase());
-    return simpleUser(c.origin, { login: m.login, id: a?.id, type: a?.type === "Bot" ? "Bot" : "User", owner: a?.owner ?? null });
+    return simpleUser(c.origin, { login: m.login, id: a?.id, type: a?.type === "Bot" ? "Bot" : "User", owner: a?.owner ?? null, ownerType: a?.ownerType ?? null });
   });
   return pageResponse(c, p, page, rows.length > end);
 }

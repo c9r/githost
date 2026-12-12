@@ -11,6 +11,7 @@ import retention0001 from "../../migrations/retention/0001-due.sql";
 import account0002 from "../../migrations/account/0002-tokens-ended.sql";
 import account0003 from "../../migrations/account/0003-repo-invitations.sql";
 import account0004 from "../../migrations/account/0004-org-invitations.sql";
+import account0005 from "../../migrations/account/0005-owner-type.sql";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
 import { pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
@@ -47,6 +48,8 @@ export interface AccountInfo {
   owner: string | null;
   /** That owner's account id (provenance's on_behalf_of); null until known (backfilled by the alarm). */
   ownerId: number | null;
+  /** That owner's type (`agent_owner.type`); null until known (backfilled by the alarm with the id). */
+  ownerType: AccountType | null;
   siteAdmin: boolean;
   createdAt: number;
   /** Organizations: the role every member gets on the org's repositories. */
@@ -309,6 +312,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "plans", version: 1, name: "plans", sql: plans0001 },
   { aspect: "account", version: 3, name: "repo-invitations", sql: account0003 },
   { aspect: "account", version: 4, name: "org-invitations", sql: account0004 },
+  { aspect: "account", version: 5, name: "owner-type", sql: account0005 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -349,7 +353,7 @@ export class Account extends DurableObject<Env> {
     applyAspectMigrations(ctx.storage, ACCOUNT_MIGRATIONS);
     this.outbox = new Outbox({ sql: this.sql, queue: env.EVENTS, storage: ctx.storage, state: () => null });
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
-    if (this.needsOwnerId()) ctx.blockConcurrencyWhile(async () => {
+    if (this.needsOwner()) ctx.blockConcurrencyWhile(async () => {
       if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 1000);
     });
   }
@@ -364,6 +368,7 @@ export class Account extends DurableObject<Env> {
       name: r.name as string,
       owner: (r.owner as string | null) ?? null,
       ownerId: (r.owner_id as number | null | undefined) ?? null,
+      ownerType: r.owner ? ((r.owner_type as AccountType | null | undefined) ?? null) : null,
       siteAdmin: !!r.site_admin,
       createdAt: r.created_at as number,
       baseRole: (r.base_role as Role | null) ?? null,
@@ -378,12 +383,12 @@ export class Account extends DurableObject<Env> {
    * list of site admins, for notification recipients) comes from its own outbox; the envelope's
    * `organization` is the account itself, users and bots too.
    */
-  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null; tenant?: number }): Promise<boolean> {
+  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; ownerType?: AccountType | null; siteAdmin?: boolean; baseRole?: Role | null; tenant?: number }): Promise<boolean> {
     if (this.info()) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
-        "INSERT INTO account (id, login, type, name, bio, owner, owner_id, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        a.id, a.login, a.type, a.name ?? "", a.bio ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
+        "INSERT INTO account (id, login, type, name, bio, owner, owner_id, owner_type, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        a.id, a.login, a.type, a.name ?? "", a.bio ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.owner ? (a.ownerType ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
       setOrgIdentity(this.sql, { id: a.id, login: a.login, tenant: a.tenant ?? tenantOf({ id: a.id, type: a.type, ownerId: a.owner ? (a.ownerId ?? null) : null }) });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
@@ -1015,11 +1020,11 @@ export class Account extends DurableObject<Env> {
 
   /**
    * Retries what the outbox couldn't send (it sets the alarm), deletes sent events past 7 days
-   * and tokens 90 days after they ended (a page of each, docs/RETENTION.md), and fills a Bot's owner id when
+   * and tokens 90 days after they ended (a page of each, docs/RETENTION.md), and fills a Bot's owner id and type when
    * it was made before ids were kept: one Registry lookup, once per account, never on a request.
    */
   async alarm(): Promise<void> {
-    await this.backfillOwnerId();
+    await this.backfillOwner();
     await this.outbox.flush();
     const now = Date.now();
     await this.outbox.prune(now);
@@ -1032,17 +1037,17 @@ export class Account extends DurableObject<Env> {
     );
   }
 
-  /** A Bot with an owner login and no owner id (made before provenance). */
-  private needsOwnerId(): string | null {
-    const r = this.sql.exec<{ owner: string | null; owner_id: number | null }>("SELECT owner, owner_id FROM account WHERE type = 'Bot' LIMIT 1").toArray()[0];
-    return r?.owner && r.owner_id === null ? r.owner : null;
+  /** A Bot with an owner login and no owner id (made before provenance) or type (before v0.3.1). */
+  private needsOwner(): string | null {
+    const r = this.sql.exec<{ owner: string | null; owner_id: number | null; owner_type: string | null }>("SELECT owner, owner_id, owner_type FROM account WHERE type = 'Bot' LIMIT 1").toArray()[0];
+    return r?.owner && (r.owner_id === null || r.owner_type === null) ? r.owner : null;
   }
 
-  private async backfillOwnerId(): Promise<void> {
-    const owner = this.needsOwnerId();
+  private async backfillOwner(): Promise<void> {
+    const owner = this.needsOwner();
     if (!owner) return;
     const [o] = await lookupAccounts(this.env, [owner]);
-    if (o) this.sql.exec("UPDATE account SET owner_id = ? WHERE owner_id IS NULL", o.id);
+    if (o) this.sql.exec("UPDATE account SET owner_id = COALESCE(owner_id, ?), owner_type = COALESCE(owner_type, ?)", o.id, o.type);
   }
 
   setBaseRole(role: Role | null, by: EventActor = SYSTEM): Promise<void> {

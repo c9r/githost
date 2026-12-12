@@ -7,9 +7,11 @@ export interface User {
   login: string;
   type: "Bot" | "User" | "Organization";
   site_admin?: boolean;
-  /** A Bot's owner, whom it acts for (platform is adding it to comments and reviews; older rows have none). */
-  agent_owner?: string | null;
+  /** A Bot's owner, whom it acts for; older rows have none, and type null where it wasn't kept. */
+  agent_owner?: AgentOwner | null;
 }
+/** `agent_owner`: a person, an organization, or (later) another agent. */
+export interface AgentOwner { login: string; type: "User" | "Organization" | "Bot" | null }
 export interface Label { id: number; name: string; color: string; description: string | null }
 export interface Milestone {
   number: number;
@@ -206,7 +208,7 @@ export interface CommitProvenance {
 // The built-in acceptance org owns every agent the battery makes: "for acceptance" tells no one anything.
 export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
   new Map<string, string>([
-    ...users.filter((u) => u.type === "Bot" && u.agent_owner).map((u) => [u.login, u.agent_owner!] as [string, string]),
+    ...users.filter((u) => u.type === "Bot" && u.agent_owner).map((u) => [u.login, u.agent_owner!.login] as [string, string]),
     ...(p?.agents ?? []).filter((a) => a.on_behalf_of).map((a) => [a.login, a.on_behalf_of!.login] as [string, string]),
   ].filter(([, o]) => o !== "acceptance"));
 export interface PullReview {

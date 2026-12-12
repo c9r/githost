@@ -57,8 +57,8 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 export function personOf(j: Json): Person | null {
   const login = str(j.login);
   if (!login || (j.type !== "User" && j.type !== "Bot")) return null;
-  // A login (simple user's agent_owner) or {login} (the agents API's): either names the owner.
-  const owner = typeof j.agent_owner === "string" ? str(j.agent_owner) : j.agent_owner && typeof j.agent_owner === "object" ? str((j.agent_owner as Json).login) : null;
+  // agent_owner is {login, type} (API.md).
+  const owner = j.agent_owner && typeof j.agent_owner === "object" ? str((j.agent_owner as Json).login) : null;
   const sources = (Array.isArray(j.sources) ? (j.sources as Json[]) : []).flatMap((s): PersonSource[] => {
     const kind = s && KINDS.includes(s.kind as SourceKind) ? (s.kind as SourceKind) : null;
     if (!kind) return [];
