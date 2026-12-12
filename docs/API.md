@@ -1,4 +1,4 @@
-# githost JSON API
+# GitHost JSON API
 
 The API that agents and the web UI use. Git itself is served over smart HTTP at
 `/<owner>/<name>.git` (`.git` optional), and at `/<name>.git` for the acceptance
@@ -356,7 +356,7 @@ else gets 404.
   already has a subscription (change it in the portal).
 - `POST /api/billing/accounts/:login/portal` → 201 `{url}`: a Stripe customer portal session. 409
   before the account's first Checkout.
-- `POST /api/billing/webhook`: Stripe's events, signed. It takes no githost credential.
+- `POST /api/billing/webhook`: Stripe's events, signed. It takes no GitHost credential.
   Responses: 400 for a bad signature, 200 for everything else, with `{received, outcome}`, where
   `outcome` is `queued`, `duplicate`, `ignored` or `refused`.
 
@@ -435,7 +435,7 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these (
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
 - `GET …/export/:id/object?path=<path>` → the bytes of a pack (`packs/{key}/…`) or an object.
 - `DELETE …/export/:id` → `204`.
-- `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer githost answers `422`.
+- `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer GitHost answers `422`.
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
 - `PUT …/restore/:id/object?path=` with the bytes (at most 64 MiB), or in parts: `POST …/restore/:id/uploads?path=` → `{upload, partSize}`, then `PUT …/uploads/:upload/parts/:n?path=` → `{partNumber, etag}`, then `POST …/uploads/:upload/complete?path=` `{parts}`.
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
@@ -460,13 +460,13 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these (
   `pattern`; `[]` if unprotected. Ask this before pushing.
 - **A required check's source** is GitHub's `app_id` on `checks` (`integration_id` in the
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
-  id, means githost's runner: only the check run githost's runner made for a workflow job of
+  id, means GitHost's runner: only the check run GitHost's runner made for a workflow job of
   that name counts. Its `app.id` is 15368, it carries the job's run, and only the runner can
   change it. A check run or commit status posted through the API is *reported*: it is shown,
   with who posted it, and doesn't count. That includes a check run a workflow step posts with
   its `GITHUB_TOKEN`. `null` (or absent, or -1, or a name in the legacy `contexts` list) means
   any source, which was the only behavior before 15368, and is still the default for API
-  callers. Any other id is refused with 422: githost has no other apps. To require one agent's
+  callers. Any other id is refused with 422: GitHost has no other apps. To require one agent's
   report, name a context only that agent posts. When only a report exists for a context whose
   rule wants 15368, the merge is blocked by `required_check_source`, whose hint names the
   context and its reporter. The merge queue applies the same rule to a group's checks. Use
@@ -749,8 +749,8 @@ The blame above. GitHub offers blame only through GraphQL.
 
 ## Provenance
 
-For any commit, or any line through blame, githost says **who pushed it**, **for whom**, and
-**why**. Author and committer stay claims, as on GitHub; provenance is what githost itself saw:
+For any commit, or any line through blame, GitHost says **who pushed it**, **for whom**, and
+**why**. Author and committer stay claims, as on GitHub; provenance is what GitHost itself saw:
 
 ```
 "provenance": {
@@ -770,12 +770,12 @@ For any commit, or any line through blame, githost says **who pushed it**, **for
   trailers) can set any of them.
 - `sessions` say why: links to the agent sessions that produced the commit. `origin` (a server
   rebase only) is the commit this one was rewritten from.
-- `null` pushed_by: the commit came in before githost kept records, or by a path that records
+- `null` pushed_by: the commit came in before GitHost kept records, or by a path that records
   no pusher.
 
 **Session URLs are visible to everyone who can read the repository**, including anonymous
 readers of a public one, exactly like a commit message. Don't put anything private in one; keep
-private transcripts behind your own authentication. githost never fetches a session URL.
+private transcripts behind your own authentication. GitHost never fetches a session URL.
 
 ### Attaching a session
 Three ways, each shown with its `via`:
@@ -792,8 +792,8 @@ Three ways, each shown with its `via`:
 A commit's stored session (push option or API) is **write-once**: the first push that carried
 one sets it, and the API attaches only while there is none. A push option lands only on commits
 that push brought in first, or that its own pusher (the same account) brought in earlier: a pack
-can carry commits githost already has, and another writer's push can't attach a session to them. A trailer adds a session whatever
-is stored. Push-option and API sessions belong to the objects githost received: a local
+can carry commits GitHost already has, and another writer's push can't attach a session to them. A trailer adds a session whatever
+is stored. Push-option and API sessions belong to the objects GitHost received: a local
 `git rebase` makes new commits without them, so **use the trailer if your history gets
 rewritten** (git keeps messages through a rebase).
 
@@ -807,7 +807,7 @@ an invalid URL), with `commits` naming the commits at fault. Readers get 403, ou
   of the squashed commits' trailers and of the pull request's stored sessions (push option, API):
   at most 20, then one `Agent-Session-Truncated: true`. This is how GitHub appends `Co-authored-by`. So the
   session follows the change through plain git too (`git log`, any blame), not only through
-  githost. The squash commit shows them with `via: "squash"`; its `pushed_by` is the merger.
+  GitHost. The squash commit shows them with `via: "squash"`; its `pushed_by` is the merger.
 - **Rebase:** each new commit keeps its original's message (so its trailers), and its stored
   session is copied with `via: "rebase"` and `origin` set to the original commit. `pushed_by` is
   the merger.
@@ -1239,7 +1239,7 @@ its `patch` (as compare's files), null where plain.
 A commit's `author` and `committer` (beside `commit.author`/`commit.committer`) are the accounts
 its emails name, as on GitHub, here and in the code API's commits and compare: a noreply address
 of this host, `<id>+<login>@users.noreply.<host>` (the id must be the account's) or
-`<login>@users.noreply.<host>`, or `<login>@githost`, which githost writes for merges, squashes and
+`<login>@users.noreply.<host>`, or `<login>@githost`, which GitHost writes for merges, squashes and
 suggestions. Any other email gives `null` (accounts keep no emails). For display only: a commit
 can carry any email, so these are claims, as on GitHub; `pushed_by` (code API) is the verified
 principal who pushed it.
@@ -1382,9 +1382,9 @@ branch's tip at the current revision) from the `@@` header of the hunk holding t
 that line, computed when the comment is made; replies share their thread's; `""` for file
 comments and lines outside the diff.
 Each review comment also carries `"thread_id"` (its thread's first comment) and
-`"thread_resolved"` (githost).
+`"thread_resolved"` (GitHost).
 
-#### `GET /api/repos/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
+#### `GET /api/repos/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (GitHost)
 Conversations: a line comment that replies to nothing starts a review thread, and its replies
 join it. GitHub resolves threads only through GraphQL (`resolveReviewThread`); here it's REST in
 the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "line",
@@ -1399,7 +1399,7 @@ Each change is attributed and emitted as GitHub's `pull_request_review_thread` e
 author is notified), and the timeline gets `review_thread_resolved` / `review_thread_unresolved`
 with the actor, `thread_id` and `path`.
 
-#### `POST /api/repos/:repo/pulls/:number/suggestions` (githost)
+#### `POST /api/repos/:repo/pulls/:number/suggestions` (GitHost)
 `{"comments": [review comment id], "commit_message"?}` (1 to 100) → `201 {"sha", "applied":
 [id], "revision"}`. Applies each comment's ```` ```suggestion ```` block (its lines replace the
 comment's `start_line`..`line` on the RIGHT side; an empty block deletes them) as **one commit**
@@ -1739,13 +1739,13 @@ A thread is deleted 5 months (152 days) after its last update, read or not, as o
 - `GET /api/v3/notifications/count` → `{"unread": n}` (our addition, for the UI shell).
 - `GET /api/v3/notifications/threads/:id`, `PATCH …` → `205` (read), `DELETE …` → `204` (done).
 - `GET|PUT /api/v3/repos/:owner/:repo/notifications`: the same, for one repository.
-- githost's additions on a thread: `actor` (who caused the latest update) and, when a mention of a retired agent reached you as its nearest active ancestor, `retired_mention: {"login"}` (see "Retiring an agent").
+- GitHost's additions on a thread: `actor` (who caused the latest update) and, when a mention of a retired agent reached you as its nearest active ancestor, `retired_mention: {"login"}` (see "Retiring an agent").
 
 Notifications and webhook deliveries are fed by queues, like the cross-repository index (see "Consistency" above). They arrive shortly after the write, not inside it.
 
-## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a githost extension)
+## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a GitHost extension)
 
-Wherever githost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
+Wherever GitHost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
 
 **Delegation never bypasses protection** (`canDecide` in `auth/can.ts`):
 - Only the current **holder** acts, matched by account id (a re-registered login is someone else).
@@ -1835,7 +1835,7 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 - `PATCH /api/v3/admin/users/:login/rate_limit` with `{"rate_limit": {"core", "graphql", "writes_per_minute", "writes_per_hour"} | null}` sets any person's or agent's caps.
 - Above the defaults, and on the secondary limit, it is the only way. Anyone else gets 403.
 
-**Pages of the web UI.** Browsing doesn't count against the API's limits: the web UI's server side calls the API through the gateway's `UiApi` entrypoint, which only its service binding reaches. To keep pages from becoming a way around them, each page a signed-in account opens (a GET or HEAD) counts once against a separate limit, 2,000 pages an hour, far past what a person browsing needs. The page's first gateway call (`GET /api/me`) is marked as the page view, and the `verify()` it makes anyway counts it, so there's no extra call. Past the limit, the page is githost's "Too many requests" page: status 429, `Retry-After`, and when to come back. Form posts aren't counted or refused, so nothing typed is lost, and neither are signed-out pages. Tests set it with `RATE_LIMITS`' `web`.
+**Pages of the web UI.** Browsing doesn't count against the API's limits: the web UI's server side calls the API through the gateway's `UiApi` entrypoint, which only its service binding reaches. To keep pages from becoming a way around them, each page a signed-in account opens (a GET or HEAD) counts once against a separate limit, 2,000 pages an hour, far past what a person browsing needs. The page's first gateway call (`GET /api/me`) is marked as the page view, and the `verify()` it makes anyway counts it, so there's no extra call. Past the limit, the page is GitHost's "Too many requests" page: status 429, `Retry-After`, and when to come back. Form posts aren't counted or refused, so nothing typed is lost, and neither are signed-out pages. Tests set it with `RATE_LIMITS`' `web`.
 
 **Anonymous callers** are limited per IP by the Workers rate-limiting binding (`ANON_LIMITER`), which counts per Cloudflare location and allows a 10- or 60-second period only. So the limit is 60 a minute, not GitHub's 60 an hour (docs/DEPLOY.md, "Rate limits"). A request with no `CF-Connecting-IP` header came from inside, not from a client: the web UI's server side, through its service binding. It is not limited, because Cloudflare sets that header on every request from outside.
 
@@ -1876,7 +1876,7 @@ gh repo view acceptance/demo
 gh auth setup-git --hostname git.example.com   # git uses gh as its credential helper
 ```
 
-gh's git credential helper sends HTTP Basic `x-access-token:<token>`. githost accepts that as the
+gh's git credential helper sends HTTP Basic `x-access-token:<token>`. GitHost accepts that as the
 token's own principal, as GitHub does; `x-access-token` is a reserved login. Basic
 `<name>:<token>` still has to name the token's own principal.
 
@@ -1910,7 +1910,7 @@ host names and rewrites them onto the production paths:
 | `http://github.localhost/<path>` | `/<path>` (git, the UI) |
 
 Any other absolute-form target, and `CONNECT`, gets `403`: the front is not an open proxy.
-gh follows the URLs githost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
+gh follows the URLs GitHost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
 `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT`). Go doesn't proxy loopback addresses, so gh reaches them
 directly, and treats them as an enterprise host, sending `GH_ENTERPRISE_TOKEN`. Hence both tokens.
 In production they are on `GH_HOST` itself.
@@ -1948,11 +1948,11 @@ that changes a query shows up as a failing test, not as a surprise in use. To mo
 ### Not supported
 
 Only the commands under "What works" are tested. Everything below is known not to work, or
-depends on something githost doesn't have.
+depends on something GitHost doesn't have.
 
 **Known not to work:**
 - `gh codespace`, `gh gist`, `gh project`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
-  `gh org`: githost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
+  `gh org`: GitHost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
 - `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
   `gh issue list` / `gh pr list` with `--search`, `--label`, `--author`, `--assignee`,
   `--mention` or `--milestone` go through the same search (`IssueSearch`, `PullRequestSearch`).
@@ -1969,7 +1969,7 @@ depends on something githost doesn't have.
   Several of these have REST endpoints here, but gh's use of them isn't tested.
 - `gh auth login` / `gh auth status`: untested. Use `GH_TOKEN` (and `GH_ENTERPRISE_TOKEN`) instead.
 - Any `--json` field outside the catalog's queries: gh builds those queries from the fields
-  asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.
+  asked for, so an unknown field set is a new operation, and may ask for fields GitHost lacks.
 - Interactive flows (prompts, `--web`, editors): the suite runs with `GH_PROMPT_DISABLED=1`.
 
 
@@ -1998,13 +1998,13 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 
 So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.mjs holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
-A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a githost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
+A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a GitHost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
 - `comments_last`: `{offset, body}`, at least the last 100 conversation comments, from `offset`;
 - `check_runs` and `status`: the head commit's, as `GET …/commits/{sha}/check-runs?per_page=100` (latest) and `…/status?per_page=100` answer them; null without `checks:read`;
 - `required_checks`: the base branch's required checks at the head, null without `checks:read`:
   `[{context, app_id, state, satisfied_by, reported_by}]`. `app_id` is the source the rule wants
-  (15368: githost's runner; null: any). `state` is one of `success`, `pending`, `failure`,
+  (15368: GitHost's runner; null: any). `state` is one of `success`, `pending`, `failure`,
   `missing`, or `reported`: the rule wants the runner and only a report exists. `satisfied_by` and
   `reported_by` are `{type: "check_run"|"status", id, app_id, login, run_id, url}` or null.
   `satisfied_by` is what made the check pass. `reported_by` is a report that didn't count.
@@ -2025,9 +2025,9 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 - check runs and statuses past a head commit's first 100 each;
 GitHub's REST API covers `gh run …`.
 
-**Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
+**Totals:** collab's list routes now also send `x-total-count` (GitHost's addition, the list's size), which GraphQL uses for `totalCount`.
 
-## Plan and usage (plans, a githost extension)
+## Plan and usage (plans, a GitHost extension)
 
 Off unless the operator configures plans (`PLANS`; docs/DEPLOY.md, "Plans and limits"). Without them, every route here answers 404 and nothing below ever happens: no limits, no metering, no warnings. With them, the account that owns repositories (a person or an org) has a plan. An agent's repositories and runs count against its owner. The built-in `acceptance` org has no plan.
 
@@ -2036,7 +2036,7 @@ What a plan limits, metered only at the moments that cost money (never per API r
 - **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
 - **Storage**: one figure for everything kept for the account's repositories:
   - **Counted:** live packs, release assets, CI artifacts and CI cache entries. An upload in progress counts at its declared size for 6 hours, so concurrent reservations count; after that, an abandoned upload no longer does.
-  - **Not counted:** CI logs (kept 90 days, and nobody can predict their size), generated download archives (githost's own cache), records kept forever or archived to R2 (the ref log, issues, pull requests, reviews, run records), packs awaiting collection, and unfinished imports.
+  - **Not counted:** CI logs (kept 90 days, and nobody can predict their size), generated download archives (GitHost's own cache), records kept forever or archived to R2 (the ref log, issues, pull requests, reviews, run records), packs awaiting collection, and unfinished imports.
   - **Freeing it:** deleting a repository, a release, an asset, an artifact or a cache entry frees its bytes. Artifacts free them when they expire, and caches when they're evicted.
 - **Repositories and agents**: counted when one is created, if the plan limits them (exactly, with no grace).
 
@@ -2048,7 +2048,7 @@ Pushes are never charged or refused for time. Clones and fetches are never charg
 - in its repositories' headers, for their administrators (`plan_warnings` on `GET /api/repos/{repo}`);
 - in a `remote: githost: …` line on every push while it's over 80%, for example: `githost: storage 920 MB of 1 GB (92%) on the Free plan. Over 1.1 GB, pushes are refused. Free space or upgrade. https://…/settings/plan`.
 
-Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then githost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
+Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then GitHost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
 
 - **Uploads** (storage). A release asset (`POST …/releases/{id}/assets`, or the multipart `…/assets/uploads`), a CI artifact or a CI cache entry is checked when it's reserved, at its declared size: past `refused_at_bytes`, it's refused before anything is stored. The asset gets a 403 with `plan_limit`. An artifact's upload step fails with the refusal's text. A cache save is refused with it, and actions/cache warns and the job goes on.
 - **Push** (storage only). Past `refused_at_bytes`, the push's discovery (`info/refs?service=git-receive-pack`) answers 403 `text/plain`, which git prints as `remote:` lines, before any pack is sent. A pack bigger than the room left is refused whole after it arrives: every ref gets `storage limit`, a `remote:` line says why, and nothing of it is kept.
@@ -2316,8 +2316,8 @@ Search follows GitHub's REST API, not the conventions above: it lives under `/ap
 "documentation_url"}` with status 401, 404 or 422. Credentials are the same (Bearer, Basic,
 or the session cookie).
 
-**Search is per repository.** githost keeps a repository's code, commits, issues and pull
-requests with the repository itself, not in one index of everything (PRODUCT.md "What githost
+**Search is per repository.** GitHost keeps a repository's code, commits, issues and pull
+requests with the repository itself, not in one index of everything (PRODUCT.md "What GitHost
 holds globally"). So code, commit, and issue and pull request text searches name the
 repositories they search with `repo:owner/name` (or `repo:<name>` for the acceptance org's),
 **up to 5**. A query without one is GitHub's Validation Failed:
@@ -2497,7 +2497,7 @@ filled in within minutes.
 As [GitHub's `/search/commits`](https://docs.github.com/rest/search/search#search-commits):
 items have `sha`, `html_url`, `commit: {author: {name, email, date}, committer: {…}, message, comment_count}`,
 `parents: [{sha, url, html_url}]`, `repository`, `score` (`author`/`committer` accounts are
-`null`: commits carry git identities, not githost accounts). Searches the commits reachable
+`null`: commits carry git identities, not GitHost accounts). Searches the commits reachable
 from each repository's default branch, indexed shortly after each push there. Words match the
 message. Qualifiers: `repo:`, `org:`/`user:`, `author:`/`committer:` (name or email),
 `author-name:`, `author-email:`, `committer-name:`, `committer-email:`, `author-date:`,

@@ -1,8 +1,8 @@
 # CI: GitHub Actions-compatible workflows
 
-githost runs `.github/workflows/*.yml` (and `*.yaml`, not in subdirectories) on pushes, pull
+GitHost runs `.github/workflows/*.yml` (and `*.yaml`, not in subdirectories) on pushes, pull
 requests, the merge queue's `merge_group` and `workflow_dispatch`. The files are GitHub Actions syntax; this page says exactly
-which part of it githost supports, what it does differently, and what it refuses.
+which part of it GitHost supports, what it does differently, and what it refuses.
 
 Workflows are parsed and run by the CI runner (`crates/runner`), a native Rust service: a
 Container per dispatch in production, a process on loopback in local development. The
@@ -12,7 +12,7 @@ gateway keeps runs, jobs, logs and the API (see [The gateway's side](#the-gatewa
 
 ## Workflow files: the supported subset
 
-A file that doesn't parse, or uses a key githost doesn't know, still produces a run: one job
+A file that doesn't parse, or uses a key GitHost doesn't know, still produces a run: one job
 named **Invalid workflow file**, failed, whose log lists every error as
 `<path>:<line>: <message>`. Nothing else in that file runs.
 
@@ -63,7 +63,7 @@ twin can't both be given.
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | May use `matrix`, `github`, `inputs`. |
-| `runs-on` | recorded | Required (as on GitHub), shown in the log, not matched: every job runs on the githost runner. |
+| `runs-on` | recorded | Required (as on GitHub), shown in the log, not matched: every job runs on the GitHost runner. |
 | `needs` | yes | A string or list. Unknown jobs and cycles are errors. |
 | `if` | yes | Implicitly `success() && (...)` unless it calls a status function. |
 | `strategy.matrix` | yes | Lists, `include`, `exclude`, or one `${{ }}` (e.g. `fromJSON(inputs.m)`). At most 256 combinations. |
@@ -129,7 +129,7 @@ GitHub's rules, so agents that push fast don't pile up superseded runs:
 | `uses: actions/upload-artifact@<any>` | built in | See *Artifacts*. |
 | `uses: actions/download-artifact@<any>` | built in | See *Artifacts*. |
 | `uses: actions/cache@<any>`, `actions/cache/restore@<any>`, `actions/cache/save@<any>` | built in | See *Caches*. |
-| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache (with actions/cache/restore and actions/cache/save). Replace this step with run: commands that do the same.* |
+| any other `uses:` | refused | The job fails at that step: *uses: X isn't supported by GitHost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache (with actions/cache/restore and actions/cache/save). Replace this step with run: commands that do the same.* |
 
 **actions/checkout** is built in, whatever version is named. It writes the run's commit into
 the workspace (or `with.path`) and leaves a working `.git`: HEAD on the pushed branch (push to
@@ -215,7 +215,7 @@ room, or the save is refused if it can't fit. Entries are listed and deleted thr
 **Unfinished uploads.** An entry is written as an R2 multipart upload. One the runner never
 completes or aborts (a runner killed mid-save) stops holding cache space after 6 hours. Its
 uploaded parts are removed by R2 itself: every bucket starts with a lifecycle rule that aborts
-incomplete multipart uploads 7 days after they start. githost relies on that rule and has no
+incomplete multipart uploads 7 days after they start. GitHost relies on that rule and has no
 sweep of its own, so keep it on the production bucket (`docs/DEPLOY.md`).
 
 ### Expressions
@@ -258,7 +258,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 
 - It acts as the `github-actions` Bot on **this repository only**, with write access capped by
   `permissions:` (the job's, else the workflow's). Without either it may read contents and
-  metadata (GitHub's restricted default). `read-all` and `write-all` cover githost's scopes:
+  metadata (GitHub's restricted default). `read-all` and `write-all` cover GitHost's scopes:
   `contents`, `issues`, `pull-requests`, `checks` (`statuses` grants it too: commit statuses
   live there), `actions` and `metadata`. GitHub's other scopes (`packages`, `id-token`,
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
@@ -440,7 +440,7 @@ workflow has a `paths` filter, the commit, the one to compare it with and their 
 dispatch, when the first job asks for it, so a run that never checks out never fetches it.
 
 **Pull requests differ from GitHub here.** GitHub runs `pull_request` workflows on a test-merge
-commit of the head into the base (`refs/pull/<n>/merge`, `GITHUB_SHA` = that merge). githost
+commit of the head into the base (`refs/pull/<n>/merge`, `GITHUB_SHA` = that merge). GitHost
 runs them on the **head commit itself** (`GITHUB_SHA` = head sha, `GITHUB_REF` =
 `refs/pull/<n>/head`), with the base's name and sha in the event (`github.base_ref`,
 `github.event.pull_request.base.sha`). So a green PR run says the branch passes as pushed, not
@@ -459,7 +459,7 @@ dequeued), its runs still going are cancelled. A run's title is the group's merg
 subject.
 
 Each event dispatches once, even when the event queue delivers it twice. When no runner is up, the
-dispatch waits: githost retries it with backoff (15 s, doubling, at most 5 min apart) for 6 hours,
+dispatch waits: GitHost retries it with backoff (15 s, doubling, at most 5 min apart) for 6 hours,
 and the run shows it is waiting for a runner; past that the run fails saying no runner took it.
 
 ### Runs, jobs and checks
