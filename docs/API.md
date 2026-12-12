@@ -2446,7 +2446,8 @@ searchable by name as soon as it's created, before anything is pushed; a new des
 found a few seconds after it's saved. `pushed_at` moves in steps of an hour: a repository pushed
 to every minute shows the first push of each hour (the cost of not writing the shared list on
 every push). Repositories from before this release show their description, default branch and
-`pushed_at` from their next event (a push, an edit, an issue).
+`pushed_at` from their next event (a push, an edit, an issue); after an upgrade, descriptions are
+filled in within minutes.
 
 ### `GET /api/v3/search/commits?q=<query>&sort=author-date|committer-date&order=desc`
 
@@ -2464,11 +2465,14 @@ shown, so the index keeps only what a query filters on. `incomplete_results` is 
 the commit walk is behind the default branch. 3 subrequests for one repository (credential
 check, the repository, the engine), 7 for five.
 
-Repository search answers in 3 subrequests: the caller's Account DO and their home Tenant (which
-repositories they read; at most 500, past that `incomplete_results`) and one query of the
-accounts database (the Registry's names and their search facts, mirrored).
-`repo:` (at most 5) must name readable repositories (422 otherwise); the access check then
-costs 1 + named repositories + owners instead of 2.
+It searches every repository you hold a role on: your own, your orgs', and those you
+collaborate on, private ones included. It answers from your own tenant in 2 subrequests (your
+credential and that tenant), with an exact `total_count` and best match, however many
+repositories you read. `repo:` (at most 5) must name repositories you can read (422 otherwise),
+public ones you hold no role on included; that adds 1 + named repositories + owners for the
+access check and one query of the accounts database for the public ones. A site administrator
+searches every repository's facts in the accounts database (3 subrequests); to reach a private
+repository you hold no role on, name it with `repo:`.
 
 ### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
 
