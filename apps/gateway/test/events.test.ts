@@ -547,8 +547,12 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
     const wa = { authorization: `Bearer ${writer.json.token}` };
     expect((await call("POST", "/api/orgs", { login: "org-ev" }, oa)).status).toBe(201);
     expect((await call("PATCH", "/api/orgs/org-ev", { baseRole: "none" }, oa)).status).toBe(200);
-    const r = await call("POST", "/api/repos", { owner: "org-ev", name: "inbox", collaborators: [{ login: "wri-ev", role: "write" }] }, oa);
+    const r = await call("POST", "/api/repos", { owner: "org-ev", name: "inbox" }, oa);
     expect(r.status, JSON.stringify(r.json)).toBe(201);
+    // Invited, and accepting (threat review H6).
+    const inv = await call("PUT", "/api/repos/org-ev%2Finbox/grants/wri-ev", { role: "write" }, oa);
+    expect(inv.status, JSON.stringify(inv.json)).toBe(201);
+    expect((await call("PATCH", `/api/v3/user/repository_invitations/${inv.json.invitation.id}`, undefined, wa)).status).toBe(204);
     const i = await call("POST", "/api/v3/repos/org-ev/inbox/issues", { title: "Owner, please look", body: "@own-ev the release notes need your sign-off" }, wa);
     expect(i.status, JSON.stringify(i.json)).toBe(201);
     const list = await until(
