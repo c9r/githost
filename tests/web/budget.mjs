@@ -52,7 +52,8 @@ export const CEILINGS = {
   "[owner]/[repo]/invitations.astro": 3, // the caller's pending repository invitations (one call); answering is one more, then a redirect
   "[owner]/[repo]/search.astro": 5, // the repository, the header's open pull request count, one search
   "[owner]/[repo]/settings/access.astro": 9, // +1 pending invitations, to those who manage access
-  "[owner]/[repo]/settings/branches.astro": 4,
+  "[owner]/[repo]/settings/branches/index.astro": 4,
+  "[owner]/[repo]/settings/branches/[...pattern].astro": 6, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design)
   "[owner]/[repo]/settings/index.astro": 6,
   "[owner]/[repo]/tree.astro": 6,
   "activity.astro": 3,
