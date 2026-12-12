@@ -213,10 +213,12 @@ export async function run(t) {
     expect(r21.code !== 0, "21 review refs refused");
     eq((await open()) - before, 20, "nothing opened by the refused push");
     await git(w, "reset", "-q", "--hard", "HEAD~1");
-    // Ref updates alone (no pack): 6 for 1 ref and for 50.
+    // Ref updates alone (no pack): at most 6 for 1 ref and for 50 (5 when the Repo DO still has
+    // the pusher's org facts from the last minute, repo.ts access()).
     for (const n of [1, 50]) {
       const r = await tgit({ suffix: " (refs only)" }, w, "push", "-q", url(repo, alice), ...Array.from({ length: n }, (_, i) => `${base}:refs/heads/flat-${n}-${i}`));
-      eq(r.seen.filter(([k]) => k.startsWith("POST")).map(([, c]) => c), [6], `ref-only push of ${n}`);
+      const posts = r.seen.filter(([k]) => k.startsWith("POST")).map(([, c]) => c);
+      expect(posts.length === 1 && posts[0] <= 6, `ref-only push of ${n}: got ${JSON.stringify(posts)}, want [≤6]`);
     }
   });
 

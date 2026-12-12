@@ -125,6 +125,17 @@ export interface IssueEvent {
   source?: { type: string; issue: { number: number; title: string; html_url: string; repository: { full_name: string }; pull_request?: { url: string; merged_at?: string | null }; state?: "open" | "closed"; state_reason?: string | null; closed_at?: string | null } };
 }
 export type WaitingOn = { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
+/** Another branch or pull request changing some of a pull request's files (V3 overlap; …/pulls/:n/page). */
+export interface PullOverlap {
+  ref: string;
+  branch: string | null;
+  pull_request: { number: number; html_url: string } | null;
+  agent: { login: string; type: string };
+  on_behalf_of: { login: string } | null;
+  pushed_at: string;
+  paths: string[];
+}
+
 export interface Pull {
   number: number;
   state: "open" | "closed";
@@ -318,7 +329,9 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
     /** The pull request page's own reads in one call (one subrequest): the pull (as GET pull), its reviews and review comments. */
     pullPage: async (r: string, p: number | string) => {
       const b = await call<Record<string, Part>>("GET", `${repo(r)}/pulls/${n(p)}/page`);
-      return { pull: one<Pull>(b.pull), reviews: many<PullReview>(b.reviews), reviewComments: many<ReviewComment>(b.review_comments) };
+      // Ours (V3): other work changing this pull request's files; absent from an older gateway.
+      const overlaps = b.overlaps?.status === 200 ? (b.overlaps.body as PullOverlap[]) : [];
+      return { pull: one<Pull>(b.pull), reviews: many<PullReview>(b.reviews), reviewComments: many<ReviewComment>(b.review_comments), overlaps };
     },
     updatePull: (r: string, p: number | string, b: { title?: string; body?: string; state?: "open" | "closed" }) =>
       call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),

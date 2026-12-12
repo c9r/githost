@@ -51,7 +51,7 @@ import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { protectionRoutes } from "./pulls/protection";
-import { accountPage, accountsForWrite, directoryRepoPage, lookupAccounts, principals, registryWrite } from "./registry-client";
+import { accountPage, accountsForWrite, directoryRepoPage, lookupAccounts, registryWrite } from "./registry-client";
 import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -101,10 +101,12 @@ interface Ctx {
   state?: Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 }
 
-async function repoCtx(env: Env, req: Request, url: URL, name: string): Promise<Ctx> {
+async function repoCtx(env: Env, req: Request, url: URL, name: string, fresh = false): Promise<Ctx> {
   const rn = parseRepo(name);
   if (!rn) fail(404, "repository not found");
-  const auth = await authorize(env, req, rn!);
+  // Handlers check their own actions later: a write asks the owner fresh (Want.write), and so does
+  // the repository's own GET, which reports the caller's role (Want.fresh).
+  const auth = await authorize(env, req, rn!, { action: "metadata:read", write: req.method !== "GET" && req.method !== "HEAD", fresh });
   if (auth.badCredentials) fail(401, "bad credentials");
   csrf(req, url, auth);
   const d = auth.can("metadata:read");
@@ -288,7 +290,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
 // ---- routes ----
 
 async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: string[]): Promise<Response> {
-  const c = await repoCtx(env, req, url, name);
+  const c = await repoCtx(env, req, url, name, !rest[0] && req.method === "GET");
   const p = c.p;
   // Engine calls name the repository by its storage key.
   const repo = c.key;
@@ -392,10 +394,22 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const s = await state(c);
     // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here;
     // refs/reviews/<n> is the same head under its internal name, which clients never see.
+    // A branch whose tip is a pull request's head (open, closed or merged) names it as `pull`, so
+    // "Compare & pull request" isn't offered for work already proposed (lib/propose.ts).
+    const pullAt = new Map<string, number>();
+    for (const r of s.refs) {
+      const n = /^refs\/pull\/(\d+)\/head$/.exec(r.name)?.[1];
+      if (n) pullAt.set(r.oid, Math.max(Number(n), pullAt.get(r.oid) ?? 0));
+    }
     return json(
       s.refs
         .filter((r) => !r.name.startsWith("refs/pull/") && !r.name.startsWith("refs/reviews/"))
-        .map((r) => ({ ...r, protected: matchesAny(r.name, c.auth.policy!.protected), viewerCanPush: c.auth.can("contents:write", r.name).ok })),
+        .map((r) => ({
+          ...r,
+          ...(r.name.startsWith("refs/heads/") && pullAt.has(r.oid) ? { pull: pullAt.get(r.oid) } : {}),
+          protected: matchesAny(r.name, c.auth.policy!.protected),
+          viewerCanPush: c.auth.can("contents:write", r.name).ok,
+        })),
     );
   }
   if (a === "log" && !b && m === "GET") {
@@ -996,12 +1010,20 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "agents" && m === "GET") {
     if (parts.length === 1) {
       const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
-      return namePage(url, await principals(env, p, url.searchParams.get("after") ?? "", limit), limit);
+      const pg = await TenantReads.principalsPage(env, reader, url.searchParams.get("after") ?? "", limit, null, url.searchParams.get("org"));
+      if (!pg) return fail(404, "not found");
+      const res = json(pg.items);
+      if (pg.next !== null) {
+        const next = new URL(url);
+        next.searchParams.set("after", pg.next);
+        res.headers.set("link", `<${next.pathname}${next.search}>; rel="next"`);
+      }
+      return res;
     }
     // Activity is the feed filtered by agent: visibility comes from the repositories, so an
     // unknown or invisible name just has no events.
     if (parts[2] === "activity" && parts.length === 3) return events(env, url, reader, null, parts[1]);
-    const [one] = await principals(env, p, "", 1, parts[1]);
+    const one = (await TenantReads.principalsPage(env, reader, "", 1, parts[1]))?.items[0];
     if (!one) fail(404, "not found");
     if (parts.length === 2) return json(one);
   }

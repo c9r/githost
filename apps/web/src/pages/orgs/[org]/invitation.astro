@@ -1,0 +1,96 @@
+---
+// An invitation to join an organization (H6, docs/API.md "Organization invitations"), where its
+// notification links: whom it invites, as what, and Accept or Decline. The same centered sheet as a
+// repository's invitation. One call to read (the caller's pending memberships, its agents' too);
+// one to answer (`?invitee=` names the agent when an owner answers for one).
+import AuthSheet from "../../../components/AuthSheet.astro";
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import { ApiError } from "../../../lib/api";
+import { notificationsPath, orgPath } from "../../../lib/format";
+import { flash } from "../../../lib/page";
+
+interface Membership {
+  state: "active" | "pending";
+  role: "admin" | "member";
+  organization: { login: string };
+  user: { login: string; type: string };
+}
+const { api, me } = Astro.locals;
+if (!me) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+const org = Astro.params.org!;
+const here = Astro.url.pathname;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const accept = form.get("action") === "accept";
+  const invitee = String(form.get("invitee") ?? "");
+  const forAgent = invitee && invitee.toLowerCase() !== me.name.toLowerCase();
+  const q = forAgent ? `?${new URLSearchParams({ invitee })}` : "";
+  try {
+    await api.v3send(accept ? "PATCH" : "DELETE", `/user/memberships/orgs/${encodeURIComponent(org)}${q}`, accept ? { state: "active" } : undefined);
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 404 ? "That invitation was withdrawn, has expired, or was already answered." : "Answer from a signed-in session: tokens can't accept invitations." })}`, 303);
+    }
+    throw e;
+  }
+  if (accept) return Astro.redirect(`${orgPath(org)}?${new URLSearchParams({ done: `${forAgent ? `${invitee} is` : "You're"} now a member of ${org}.` })}`, 303);
+  return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done: `Declined ${forAgent ? `${invitee}'s` : "your"} invitation to ${org}.` })}`, 303);
+}
+
+const all = await api.v3<Membership[]>("/user/memberships/orgs?state=pending").catch((): Membership[] => []);
+const mine = all.filter((m) => m.state === "pending" && m.organization.login.toLowerCase() === org.toLowerCase());
+const note = flash(Astro.url);
+const self = (m: Membership) => m.user.login.toLowerCase() === me.name.toLowerCase();
+if (mine.length === 0 && !note) Astro.response.status = 404;
+---
+<AuthSheet title={mine.length ? `Invitation to ${org}` : "No invitation here"} pageTitle={`Invitation · ${org}`}>
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  {mine.length === 0 ? (
+    <>
+      <p>There's no pending invitation to {org} for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</p>
+      <Button href={notificationsPath()} size="lg" block>Back to notifications</Button>
+    </>
+  ) : mine.map((m) => (
+    <form method="post" action={here} class="inv">
+      <input type="hidden" name="invitee" value={m.user.login} />
+      <p class="inv-what">
+        <strong>{self(m) ? "You are" : `${m.user.login} is`}</strong> invited to join <strong>{org}</strong> as {m.role === "admin" ? "an owner" : "a member"}.
+        {!self(m) && <> You can accept for <strong>{m.user.login}</strong>.</>}
+      </p>
+      <p class="auth-note">
+        {m.role === "admin" ? "Owners manage the organization's people, teams, agents and settings." : "Members get the organization's base role on its repositories, and whatever its teams grant."}
+        {" "}Until it's accepted, {self(m) ? "you have" : `${m.user.login} has`} no access. Invitations last 7 days.
+      </p>
+      <div class="inv-actions">
+        <Button type="submit" name="action" value="accept" variant="primary" size="lg" aria-label={self(m) ? undefined : `Accept for ${m.user.login}`}>Accept</Button>
+        <Button type="submit" name="action" value="decline" size="lg" aria-label={self(m) ? undefined : `Decline for ${m.user.login}`}>Decline</Button>
+      </div>
+    </form>
+  ))}
+</AuthSheet>
+<style>
+  .inv {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .inv + .inv {
+    border-top: 1px solid var(--border-muted);
+    padding-top: var(--space-4);
+  }
+  .inv p {
+    margin: 0;
+  }
+  .inv-what strong {
+    font-weight: var(--fw-medium);
+  }
+  .inv-actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .inv-actions > :global(*) {
+    flex: 1;
+  }
+</style>

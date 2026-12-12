@@ -35,18 +35,22 @@ type LogRow = { agent: string; kind: string; ref: string; old: string; new: stri
 export function recentPushes(
   viewer: string | null | undefined,
   log: LogRow[],
-  refs: { name: string; oid: string }[],
+  refs: { name: string; oid: string; pull?: number }[],
   openHeads: Iterable<string>,
   defaultBranch: string | null | undefined,
   now = Date.now(),
 ): { shown: RecentPush[]; more: number } {
   if (!viewer) return { shown: [], more: 0 };
   const tips = new Map(refs.map((r) => [r.name, r.oid]));
+  // A branch whose tip is already some pull request's head (open or merged) was proposed: GitHub
+  // doesn't prompt for it either (the refs listing marks these as `pull`).
+  const atPull = new Set(refs.filter((r) => r.pull != null).map((r) => r.name));
   const proposed = new Set([...openHeads].map((h) => refName(h)));
   const seen = new Set<string>();
   const out: RecentPush[] = [];
   for (const l of log) {
-    if (!l.ref.startsWith("refs/heads/") || seen.has(l.ref)) continue;
+    // The merge queue's group branches are the queue's work, not the enqueuer's push to propose.
+    if (!l.ref.startsWith("refs/heads/") || l.ref.startsWith("refs/heads/gh-readonly-queue/") || seen.has(l.ref)) continue;
     seen.add(l.ref); // only a branch's latest update counts: someone else's later push takes it
     if (now - l.at > RECENT_MS) continue;
     const mine = l.agent === viewer;
@@ -55,7 +59,7 @@ export function recentPushes(
     const branch = refName(l.ref);
     if (isZero(l.new) || tips.get(l.ref) !== l.new) continue;
     if (defaultBranch && refName(defaultBranch) === branch) continue;
-    if (proposed.has(branch)) continue;
+    if (proposed.has(branch) || atPull.has(l.ref)) continue;
     out.push({ branch, at: l.at, agent: l.agent, kind: l.kind, forViewer });
   }
   return { shown: out.slice(0, SHOWN), more: Math.max(0, out.length - SHOWN) };
