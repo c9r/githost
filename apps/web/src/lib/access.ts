@@ -56,9 +56,13 @@ export async function listCollaborators(api: Api, repo: string): Promise<Collabo
   }));
 }
 
-/** Add or change a collaborator. `refPatterns` null: every ref. */
-export async function setCollaborator(api: Api, repo: string, login: string, permission: Permission, refPatterns: string[] | null): Promise<void> {
-  await api.v3send("PUT", `${base(repo)}/collaborators/${seg(login)}`, { permission, ref_patterns: refPatterns });
+/**
+ * Add or change a collaborator. `refPatterns` null: every ref. "invited": they have an invitation
+ * to accept first (GitHub's 201); "added": done at once (204).
+ */
+export async function setCollaborator(api: Api, repo: string, login: string, permission: Permission, refPatterns: string[] | null): Promise<"added" | "invited"> {
+  const r = await api.v3send<{ id?: number } | null>("PUT", `${base(repo)}/collaborators/${seg(login)}`, { permission, ref_patterns: refPatterns });
+  return r && typeof r === "object" && typeof r.id === "number" ? "invited" : "added";
 }
 
 export async function removeCollaborator(api: Api, repo: string, login: string): Promise<void> {
