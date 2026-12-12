@@ -153,6 +153,16 @@ export class Search extends DurableObject {
   }
 
   /**
+   * The search consumer's one call here per index run while search moves into the Repo DO: the
+   * repository's row for repository search, and its old code manifest (to adopt as the base of
+   * its first index in the Repo DO). Goes with the class (projects/platform/notebooks/search.md).
+   */
+  upsertRepoAndManifest(row: RepoRow): Manifest | null {
+    upsertRepo(this.sql, row);
+    return this.manifest(row.repo);
+  }
+
+  /**
    * Where `repo`'s commit walk stands: the tip whose history is fully indexed, and the walk in
    * progress, if any (`walkTip` and its frontier). `legacy`: the row is the earlier walker's
    * (no v = 2), whose index may hold the top of a history without the rest (it paged down from

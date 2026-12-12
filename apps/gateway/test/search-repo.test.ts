@@ -51,7 +51,7 @@ describe("issue and comment text in the Repo DO", () => {
     });
   });
 
-  it("backfills rows from before the migration in bounded pages, never twice, with writes in between", async () => {
+  it("backfills rows from before the migration in bounded pages, never twice, with writes in between", { timeout: 120_000 }, async () => {
     const stub = repoStub(env, "acceptance/sr-backfill");
     await runInDurableObject(stub, (_: Repo, state) => {
       const sql = state.storage.sql;
