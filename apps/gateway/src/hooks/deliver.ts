@@ -11,6 +11,7 @@ import type { Env } from "../env";
 import { repoStub } from "../env";
 import type { QueueBody, RepoEvent } from "../events/emit";
 import { type DeliveryMessage, deliveryGuid } from "./store";
+import { hookTargetRefusal } from "./target";
 
 export const DEFAULT_BACKOFF = [60, 300, 1800, 7200, 21600];
 const TIMEOUT_MS = 10_000;
@@ -95,18 +96,29 @@ export async function deliverOne(env: Env, m: DeliveryMessage, attempt: number, 
   let statusText = "";
   let resHeaders: Record<string, string> = {};
   let resBody: string | null = null;
+  // Saved before the target check, or the operator's setting changed: refused, not retried.
+  let target: URL | null = null;
   try {
-    const res = await send(p.url, { method: "POST", headers, body: sent, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
-    status = res.status;
-    statusText = res.statusText || (res.ok ? "OK" : `HTTP ${res.status}`);
-    resHeaders = Object.fromEntries(res.headers);
-    const text = await res.text();
-    resBody = text.length > RESPONSE_EXCERPT ? text.slice(0, RESPONSE_EXCERPT) : text;
+    target = new URL(p.url);
+  } catch {
+    // refused below
+  }
+  const refused = target ? hookTargetRefusal(target, env) : "is not a URL";
+  try {
+    if (refused) statusText = `refused: the URL ${refused}`;
+    else {
+      const res = await send(p.url, { method: "POST", headers, body: sent, redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS) });
+      status = res.status;
+      statusText = res.statusText || (res.ok ? "OK" : `HTTP ${res.status}`);
+      resHeaders = Object.fromEntries(res.headers);
+      resBody = await excerpt(res);
+    }
   } catch (e) {
-    statusText = (e as Error).name === "TimeoutError" ? "timed out" : `failed to connect: ${(e as Error).message}`;
+    // No error detail: it would tell an open port from a closed one, or name an inside host.
+    statusText = (e as Error).name === "TimeoutError" ? "timed out" : "failed to connect";
   }
   const duration = (Date.now() - t0) / 1000;
-  const retry = status === 0 || status >= 500;
+  const retry = !refused && (status === 0 || status >= 500);
   await stub.recordDelivery({
     guid: m.guid,
     hook_id: m.hook,
@@ -123,6 +135,27 @@ export async function deliverOne(env: Env, m: DeliveryMessage, attempt: number, 
     response: { headers: resHeaders, payload: resBody },
   });
   return retry ? "retry" : "done";
+}
+
+/** At most RESPONSE_EXCERPT characters of the response, reading no more than that from it. */
+async function excerpt(res: Response): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  // UTF-8 is at most 4 bytes a character: this many bytes always hold RESPONSE_EXCERPT of them.
+  while (n < RESPONSE_EXCERPT * 4) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    n += value.byteLength;
+  }
+  await reader.cancel().catch(() => {});
+  const bytes = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) (bytes.set(c, o), (o += c.byteLength));
+  const text = new TextDecoder().decode(bytes);
+  return text.length > RESPONSE_EXCERPT ? text.slice(0, RESPONSE_EXCERPT) : text;
 }
 
 export async function deliveryConsumer(batch: MessageBatch<DeliveryMessage>, env: Env, send?: typeof fetch): Promise<void> {

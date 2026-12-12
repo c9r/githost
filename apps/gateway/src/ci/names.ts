@@ -27,3 +27,5 @@ export function splitRepo(repo: string): { owner: string; name: string } | null 
  */
 export const liveKey = (key: string, jobId: number, seq: number) => `ci/live/${key}/${jobId}/${seq}`;
 export const logKey = (key: string, jobId: number) => `ci/${key}/logs/${jobId}`;
+/** A check run's output.text and steps past 90 days (ci/retention.ts): kept forever, exported. */
+export const checkArchiveKey = (key: string, checkId: number) => `ci/${key}/checks/${checkId}.json`;

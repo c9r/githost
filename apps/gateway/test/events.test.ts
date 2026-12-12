@@ -1,14 +1,16 @@
 // Events, queues, webhooks and notifications (MODEL.md §5) in the Workers runtime.
-import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult, runInDurableObject } from "cloudflare:test";
+import { SELF, createExecutionContext, createMessageBatch, env, getQueueResult, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { indexStub, repoStub } from "../src/env";
+import * as IR from "../src/events/index-reads";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { fitting, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
 import { backoff, DEFAULT_BACKOFF, deliveryConsumer, sign } from "../src/hooks/deliver";
+import { hookTargetRefusal } from "../src/hooks/target";
 import type { DeliveryMessage } from "../src/hooks/store";
 
 const ADMIN = { authorization: "Bearer test-admin" };
@@ -178,6 +180,12 @@ describe("queues", () => {
     expect(sent.search).toEqual([push]);
   });
 
+  it("ci gets pushes, pull requests and merge groups (the merge queue's required checks)", () => {
+    const wants = ROUTES.find((r) => r.binding === "CI_QUEUE")!.wants;
+    const ev = (type: string) => ({ type, payload: {} }) as unknown as QueueBody;
+    expect(["push", "pull_request", "merge_group", "issues", "check_run"].map((t) => wants(ev(t)))).toEqual([true, true, true, false, false]);
+  });
+
   it("collab gets only pushes that name outgoing fork pull requests", () => {
     const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
     const push = (payload: Record<string, unknown>) => ({ type: "push", payload }) as unknown as QueueBody;
@@ -246,7 +254,16 @@ describe("queues", () => {
       (r) => r.json.events.length === 1,
       "the index has the event",
     );
-    expect(f.json.events[0].body.length).toBe(130_000);
+    // Fetched back whole, then slimmed for the feed (FEED_TEXT): the whole body is the
+    // repository's own events' (GET /repos/:o/:r/events, from the Repo DO).
+    expect(f.json.events[0].body).toBe(`${big.slice(0, 279)}…`);
+    const v3 = await call("GET", "/api/v3/repos/acceptance/trunc/events?per_page=100");
+    expect(v3.status).toBe(200);
+    // The review.* alias is left out (CHANGELOG 0.1.0); its issue_comment twin carries the body.
+    const list = v3.json as { type: string; payload: { body?: string; comment?: { body?: string } } }[];
+    expect(list.filter((x) => x.type.startsWith("Review")).map((x) => x.type)).toEqual([]);
+    const whole = list.find((x) => (x.payload.comment?.body ?? x.payload.body)?.startsWith("yyy"));
+    expect((whole?.payload.comment?.body ?? whole?.payload.body)?.length).toBe(130_000);
     // Twelve truncated events in one batch: 8 fetched back, 4 retried later.
     const ms = Array.from({ length: 12 }, (_, i) =>
       fakeMessage<QueueBody>({ ...(f.json.events[0] as object), seq: 1000 + i, id: `x:${i}`, type: "review.commented", action: null, repo: { id: 0, full_name: "trunc", visibility: "private" }, actor: { id: 0, login: "admin", type: "User" }, at: new Date().toISOString(), payload: { truncated: true } } as RepoEvent),
@@ -264,7 +281,7 @@ describe("index: repository deleted", () => {
       actor: { id: 0, login: "o", type: "User" }, at: new Date().toISOString(), payload,
     }) as unknown as QueueBody;
   const state = (v: number, rid = 9) => ({ type: "githost.state", v, repo: { id: rid, full_name: "acme/gone", visibility: "private" }, summary: { head: "main", refs: 1, updatedAt: 1, lastPush: null, openReviews: 0 }, reviews: [] }) as unknown as QueueBody;
-  const names = async (login: string) => ((await indexStub(env as unknown as Env).repoPage({ name: login, admin: false }, "", 100)) as { name: string }[]).map((r) => r.name);
+  const names = async (login: string) => ((await IR.repoPage(env, { name: login, admin: false }, "", 100)) as { name: string }[]).map((r) => r.name);
 
   it("drops the handle's access and summary, ignores late grants, and a recreated repository starts afresh", async () => {
     const ix = indexStub(env as unknown as Env);
@@ -295,11 +312,19 @@ describe("index: rows keyed by repository id", () => {
   const state = (rid: number, v: number, title: string, head: string) =>
     ({ type: "githost.state", v, repo: { id: rid, full_name: "acme/reused", visibility: "private" }, summary: { head, refs: 1, updatedAt: 1, lastPush: null, openReviews: 1 }, reviews: [{ kind: "pull", id: 1, state: "open", updated_at: Date.now(), data: { title } }] }) as unknown as QueueBody;
   const ix = () => indexStub(env as unknown as Env);
+  /** Runs the Index's alarm until its mirror outbox is empty (the alarm stays set for retention). */
+  const settle = async () => {
+    for (let i = 0; i < 100; i++) {
+      { const s = await ix().mirrorStatus(); if (s.pending === 0 && !s.pruning) return; }
+      await runDurableObjectAlarm(ix() as unknown as DurableObjectStub);
+    }
+    throw new Error("the Index mirror never drained");
+  };
   const who = (name: string) => ({ name, admin: false });
   const view = async (name: string) => ({
-    marks: (await ix().events(who(name), { after: 0, limit: 100, repo: "acme/reused" })).events.map((e) => (e as unknown as { mark: string }).mark),
-    reviews: (await ix().reviewPage(who(name), { states: null, repo: "acme/reused", order: "recent", after: null, limit: 10 })).reviews.map((r) => (r as { title: string }).title),
-    listed: ((await ix().repoPage(who(name), "", 100)) as { name: string; defaultBranch: string | null }[]).filter((r) => r.name === "acme/reused").map((r) => r.defaultBranch),
+    marks: (await IR.events(env, who(name), { after: 0, limit: 100, repo: "acme/reused" })).events.map((e) => (e as unknown as { mark: string }).mark),
+    reviews: (await IR.reviewPage(env, who(name), { states: null, repo: "acme/reused", order: "recent", after: null, limit: 10 })).reviews.map((r) => (r as { title: string }).title),
+    listed: ((await IR.repoPage(env, who(name), "", 100)) as { name: string; defaultBranch: string | null }[]).filter((r) => r.name === "acme/reused").map((r) => r.defaultBranch),
   });
 
   it("a repository recreated under a used name (a new id) shares nothing with the old one, even with no deletion seen", async () => {
@@ -328,31 +353,31 @@ describe("index: rows keyed by repository id", () => {
     const n = 60;
     await ix().ingest([
       legacy(1, "repository", "created", { collaborators: [{ login: "lee", role: "write", refs: null }] }),
-      ...Array.from({ length: n }, (_, i) => legacy(2 + i, "issues", "opened", { mark: i < 3 ? `m${i}`.padEnd(600_000, "x") : `m${i}` })),
+      ...Array.from({ length: n }, (_, i) => legacy(2 + i, "issues", "opened", { mark: `m${i}` })),
       { type: "githost.state", v: 1, repo: { id: 110, full_name: R, visibility: "private" }, summary: null, reviews: [{ kind: "pull", id: 7, state: "open", updated_at: 1, data: { title: "legacy pr" } }] } as unknown as QueueBody,
     ]);
     const seenBy = async () => ({
-      events: (await ix().events(who("lee"), { after: 0, limit: 500, repo: R })).events.length,
-      reviews: (await ix().reviewPage(who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 })).reviews.length,
-      listed: ((await ix().repoPage(who("lee"), "", 100)) as { name: string }[]).some((r) => r.name === R),
+      events: (await IR.events(env, who("lee"), { after: 0, limit: 500, repo: R })).events.length,
+      reviews: (await IR.reviewPage(env, who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 })).reviews.length,
+      listed: ((await IR.repoPage(env, who("lee"), "", 100)) as { name: string }[]).some((r) => r.name === R),
     });
     expect(await seenBy()).toEqual({ events: n, reviews: 1, listed: true });
     // As before the id columns: these rows have no rid, and the backfill starts over.
     await runInDurableObject(ix() as unknown as DurableObjectStub, (_o, state) => {
       for (const t of ["access", "team_grants", "review_index", "feed"]) state.storage.sql.exec(`UPDATE ${t} SET rid = NULL WHERE repo = ?`, R);
       state.storage.sql.exec("DELETE FROM ix_meta");
+      // Rows from before the feed was slimmed can be large: three of 600 KB.
+      const fat = "x".repeat(600_000);
+      state.storage.sql.exec("UPDATE feed SET data = json_set(data, '$.mark', json_extract(data, '$.mark') || ?) WHERE repo = ? AND repo_seq IN (2, 3, 4)", fat, R);
     });
-    // A fresh instance reads them through their handle until the backfill is done.
+    // DB_INDEX hides rows without an id (it reads `rid` as it is) until the backfill gives them one.
+    await ix().remirror(R);
+    await settle();
+    expect(await seenBy()).toEqual({ events: 0, reviews: 0, listed: false });
     const { Index, BACKFILL_ROWS } = await import("../src/events/index-do");
     expect(BACKFILL_ROWS).toBe(2000);
     await runInDurableObject(ix() as unknown as DurableObjectStub, async (_o, state) => {
       const fresh = new Index(state as unknown as DurableObjectState, env as unknown as Env);
-      const probe = async () => ({
-        events: (await fresh.events(who("lee"), { after: 0, limit: 500, repo: R })).events.length,
-        reviews: fresh.reviewPage(who("lee"), { states: null, repo: R, order: "recent", after: null, limit: 10 }).reviews.length,
-        listed: fresh.repoPage(who("lee"), "", 100).some((r) => r.name === R),
-      });
-      expect(await probe()).toEqual({ events: n, reviews: 1, listed: true });
       let steps = 0;
       while (fresh.backfill().left) if (++steps > 1000) throw new Error("backfill never ends");
       const nulls = ["access", "review_index", "feed"].map((t) => state.storage.sql.exec<{ c: number }>(`SELECT COUNT(*) AS c FROM ${t} WHERE repo = ? AND rid IS NULL`, R).one().c);
@@ -360,8 +385,11 @@ describe("index: rows keyed by repository id", () => {
       // Three 600 KB rows: no step takes more than 1 MiB of them, so it took at least two more.
       expect(steps).toBeGreaterThanOrEqual(2);
       expect(state.storage.sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM feed WHERE repo = ? AND rid = 110", R).one().c).toBe(n);
-      expect(await probe()).toEqual({ events: n, reviews: 1, listed: true });
     });
+    // The backfill's updates reach DB_INDEX through the mirror like any write.
+    await ix().remirror(R);
+    await settle();
+    expect(await seenBy()).toEqual({ events: n, reviews: 1, listed: true });
   });
 });
 
@@ -381,9 +409,9 @@ describe("index: public repositories in cross-repository views", () => {
   const ann = { name: "ann", admin: false };
   const seen = async (p: typeof zed) => {
     const ix = indexStub(env as unknown as Env);
-    const events = (await ix.events(p, { after: 0, limit: 100, repo: "acme/vis" })).events.length;
-    const reviews = (await ix.reviewPage(p, { states: null, repo: "acme/vis", order: "recent", after: null, limit: 10 })).reviews.length;
-    const listed = ((await ix.repoPage(p, "", 100)) as { name: string }[]).some((r) => r.name === "acme/vis");
+    const events = (await IR.events(env, p, { after: 0, limit: 100, repo: "acme/vis" })).events.length;
+    const reviews = (await IR.reviewPage(env, p, { states: null, repo: "acme/vis", order: "recent", after: null, limit: 10 })).reviews.length;
+    const listed = ((await IR.repoPage(env, p, "", 100)) as { name: string }[]).some((r) => r.name === "acme/vis");
     return { events, reviews, listed };
   };
 
@@ -413,7 +441,7 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
   const team = (id: number, slug: string) => ({ id, slug, name: slug });
   const ix = () => indexStub(env as unknown as Env);
   const readers = async (...logins: string[]) => ((await ix().readersOf([{ repo: "acme2/proj", logins }])) as Record<string, string[]>)["acme2/proj"].sort();
-  const role = async (login: string) => (((await ix().repoPage({ name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === "acme2/proj")?.role ?? null);
+  const role = async (login: string) => (((await IR.repoPage(env, { name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === "acme2/proj")?.role ?? null);
 
   it("owner, base role, teams by id with cascades, and site admins; late events resurrect nothing", async () => {
     await ix().ingest([
@@ -501,12 +529,12 @@ describe("index: org facts (who reads a repository, as can() says)", () => {
     ]);
     const who = async (repo: string, ...logins: string[]) => ((await ix().readersOf([{ repo, logins }])) as Record<string, string[]>)[repo].sort();
     const roleOn = async (login: string, repo: string) =>
-      (((await ix().repoPage({ name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === repo)?.role ?? null);
+      (((await IR.repoPage(env, { name: login, admin: false }, "", 100)) as { name: string; role: string }[]).find((r) => r.name === repo)?.role ?? null);
     // Logins in any case (the Index keeps them lowercased): "Uma" and "UMA" are one User, and repos owned by "Uma-Bot" are its Bot's.
     // A User's Bot: the User reads and administers it, as can() says; outsiders get nothing.
     expect(await who("uma-bot/tools", "uma", "zed")).toEqual(["uma"]);
     expect(await roleOn("uma", "uma-bot/tools")).toBe("admin");
-    expect(((await ix().ownerRepoPage({ name: "Uma", admin: false }, "uma-bot", false, "", 10)) as { role: string | null }[]).map((r) => r.role)).toEqual(["admin"]);
+    expect(((await IR.ownerRepoPage(env, { name: "Uma", admin: false }, "uma-bot", false, "", 10)) as { role: string | null }[]).map((r) => r.role)).toEqual(["admin"]);
     // An organization's Bot (as the acceptance agents are): the org's owners get nothing from it.
     expect(await who("org-bot/tools", "olga", "botorg", "zed")).toEqual([]);
     expect(await roleOn("olga", "org-bot/tools")).toBe(null);
@@ -539,17 +567,86 @@ describe("webhooks", () => {
     const P = "/api/v3/repos/acceptance/hooked/hooks";
     const bad = await call("POST", P, { config: { url: "ftp://x" } });
     expect(bad.status).toBe(422);
-    const c = await call("POST", P, { name: "web", active: false, events: ["push"], config: { url: "http://127.0.0.1:9/hook", content_type: "json", secret: "s3" } });
+    const c = await call("POST", P, { name: "web", active: false, events: ["push"], config: { url: "http://hooks.example.com/hook", content_type: "json", secret: "s3" } });
     expect(c.status).toBe(201);
-    expect(c.json).toMatchObject({ type: "Repository", name: "web", active: false, events: ["push"], config: { url: "http://127.0.0.1:9/hook", content_type: "json", secret: "********" } });
+    expect(c.json).toMatchObject({ type: "Repository", name: "web", active: false, events: ["push"], config: { url: "http://hooks.example.com/hook", content_type: "json", secret: "********" } });
     expect(c.json.deliveries_url).toMatch(/\/api\/v3\/repos\/acceptance\/hooked\/hooks\/\d+\/deliveries$/);
     expect((await call("GET", P, undefined, rita.auth)).status).toBe(404);
     expect((await call("GET", P)).json.length).toBe(1);
     const e = await call("PATCH", `${P}/${c.json.id}`, { add_events: ["pull_request"], remove_events: ["push"] });
     expect(e.json.events).toEqual(["pull_request"]);
-    expect((await call("GET", `${P}/${c.json.id}/config`)).json).toEqual({ content_type: "json", insecure_ssl: "0", url: "http://127.0.0.1:9/hook", secret: "********" });
+    expect((await call("GET", `${P}/${c.json.id}/config`)).json).toEqual({ content_type: "json", insecure_ssl: "0", url: "http://hooks.example.com/hook", secret: "********" });
     expect((await call("DELETE", `${P}/${c.json.id}`)).status).toBe(204);
     expect((await call("GET", `${P}/${c.json.id}`)).status).toBe(404);
+  });
+
+  it("refuses webhook targets inside the operator's network, unless the operator allows them", async () => {
+    const no = {};
+    const ok = (u: string) => hookTargetRefusal(new URL(u), no);
+    for (const u of [
+      "http://127.0.0.1/x", "http://127.1/x", "http://2130706433/x", "http://0x7f000001/x", "http://0177.0.0.1/x", "http://0.0.0.0/x",
+      "http://10.1.2.3/x", "http://172.16.0.1/x", "http://172.31.255.255/x", "http://192.168.1.1/x", "http://169.254.169.254/latest/meta-data",
+      "http://100.64.0.1/x", "http://224.0.0.1/x", "http://[::1]/x", "http://[::]/x", "http://[fd00::1]/x", "http://[fe80::1]/x",
+      "http://[::ffff:127.0.0.1]/x", "http://[::ffff:10.0.0.1]/x", "http://[64:ff9b::a00:1]/x", "http://[2002:a00:1::]/x",
+      "http://localhost:8787/internal/packs/x", "http://LOCALHOST./x", "http://api.localhost/x", "http://printer.local/x", "http://gateway.internal/x", "http://intranet/x",
+    ])
+      expect(ok(u), u).not.toBeNull();
+    for (const u of ["https://hooks.example.com/in", "http://203.0.113.0.example.org/x", "http://8.8.8.8/x", "http://172.32.0.1/x", "http://[2606:4700::1111]/x", "https://hooks.test:8443/a?b=c"])
+      expect(ok(u), u).toBeNull();
+    expect(hookTargetRefusal(new URL("ftp://hooks.example.com/"), no)).toMatch(/http/);
+    // The operator's general setting: private targets allowed (an internal CI server).
+    expect(hookTargetRefusal(new URL("http://10.1.2.3/x"), { WEBHOOK_PRIVATE_TARGETS: "allow" })).toBeNull();
+
+    expect((await call("POST", "/api/repos", { name: "hooktargets", writers: [] })).status).toBe(201);
+    const P = "/api/v3/repos/acceptance/hooktargets/hooks";
+    for (const url of ["http://127.0.0.1:8787/internal/packs/x", "http://[::1]/", "http://169.254.169.254/", "http://localhost/"]) {
+      const r = await call("POST", P, { config: { url, content_type: "json" } });
+      expect([r.status, r.json.message], url).toEqual([422, expect.stringMatching(/^Validation Failed: config\.url /)]);
+    }
+    const h = await call("POST", P, { active: false, config: { url: "https://hooks.example.com/in", content_type: "json" } });
+    expect(h.status).toBe(201);
+    expect((await call("PATCH", `${P}/${h.json.id}/config`, { url: "http://10.0.0.1/" })).status).toBe(422);
+    expect((await call("PATCH", `${P}/${h.json.id}`, { config: { url: "http://192.168.0.1/" } })).status).toBe(422);
+  });
+
+  it("a hook saved with an inside URL isn't delivered; responses are read only as far as the log keeps; errors name nothing", async () => {
+    await call("POST", "/api/repos", { name: "inside", writers: [] });
+    const stub = repoStub(env, "acceptance/inside");
+    await stub.update({ repo: "inside", name: "pusher", kind: "agent" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
+    const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
+    // Saved before this check existed (straight through the DO): refused at delivery, not retried.
+    const inside = (await stub.createHook("acceptance/inside", { name: "web", active: true, events: ["push"], config: { url: "http://127.0.0.1:8788/health", content_type: "json", insecure_ssl: "0", secret: null } })) as { id: number };
+    let sent = 0;
+    let pulled = 0;
+    let mode: "stream" | "throw" = "stream";
+    const send = (async () => {
+      sent++;
+      if (mode === "throw") throw new Error("connect ECONNREFUSED 10.9.8.7:5432");
+      // An endless body: the delivery must stop reading once the log has what it keeps.
+      const body = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(65536).fill(120)); } });
+      return new Response(body, { status: 200 });
+    }) as typeof fetch;
+    const e = { ...(env as unknown as Env), HOOK_BACKOFF: undefined };
+    const msg = (hook: number, guid: string): DeliveryMessage => ({ repo: "acceptance/inside", hook, seq, event: "push", action: null, guid });
+    const m1 = fakeMessage(msg(inside.id, "21111111-2222-5333-8444-555555555555"), 1);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m1]), e, send);
+    expect([sent, m1.acked, m1.retried]).toEqual([0, true, null]);
+    const D = `/api/v3/repos/acceptance/inside/hooks/${inside.id}/deliveries`;
+    expect((await call("GET", D)).json[0]).toMatchObject({ status_code: 0, status: expect.stringMatching(/^refused: the URL is not a public address/) });
+    // The operator allows private targets: delivered; an endless body is cut at the excerpt.
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [fakeMessage(msg(inside.id, "31111111-2222-5333-8444-555555555555"), 1)]), { ...e, WEBHOOK_PRIVATE_TARGETS: "allow" }, send);
+    expect(sent).toBe(1);
+    expect(pulled).toBeLessThan(8);
+    const full = (await call("GET", `${D}/${(await call("GET", D)).json[0].id}`)).json;
+    expect(full.response.payload.length).toBe(4096);
+    // A connection error says only that it failed: not which port or host answered.
+    const pub = (await stub.createHook("acceptance/inside", { name: "web", active: true, events: ["push"], config: { url: "https://hooks.example.com/in", content_type: "json", insecure_ssl: "0", secret: null } })) as { id: number };
+    mode = "throw";
+    const m3 = fakeMessage(msg(pub.id, "41111111-2222-5333-8444-555555555555"), 1);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m3]), e, send);
+    expect(m3.retried).toEqual({ delaySeconds: 60 });
+    const last = (await call("GET", `/api/v3/repos/acceptance/inside/hooks/${pub.id}/deliveries`)).json[0];
+    expect(last.status).toBe("failed to connect");
   });
 
   it("delivers signed, GitHub-shaped requests; retries 5xx with backoff, gives up after five; logs every attempt", async () => {

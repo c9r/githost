@@ -36,5 +36,7 @@ const { tone, icon, mine = false } = Astro.props;
   .next-mine .next-icon { background: var(--fg-accent); color: var(--fg-on-emphasis); }
   .next-line :global(a) { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
   .next-line :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
-  @media (max-width: 33.99rem) { .next { flex-wrap: wrap; } }
+  /* On a phone the sentence wraps beside its disc (a basis, not its whole width, so a long one never
+     leaves the disc alone on a row); only the action drops under it when there's no room. */
+  @media (max-width: 33.99rem) { .next { flex-wrap: wrap; } .next-line { flex: 1 1 12rem; } }
 </style>

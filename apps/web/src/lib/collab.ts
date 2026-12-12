@@ -266,7 +266,7 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
     milestones: (r: string, state = "open") => list<Milestone>(`${repo(r)}/milestones`, { state, per_page: 100 }),
     assignees: (r: string) => list<User>(`${repo(r)}/assignees`, { per_page: 100 }),
 
-    pulls: (r: string, q: { state?: string; sort?: string; direction?: string; base?: string; page?: number; per_page?: number } = {}) =>
+    pulls: (r: string, q: { state?: string; sort?: string; direction?: string; base?: string; head?: string; page?: number; per_page?: number } = {}) =>
       list<Pull>(`${repo(r)}/pulls`, q),
     pull: (r: string, p: number | string) => call<Pull>("GET", `${repo(r)}/pulls/${n(p)}`),
     /** The pull request page's own reads in one call (one subrequest): the pull (as GET pull), its reviews and review comments. */

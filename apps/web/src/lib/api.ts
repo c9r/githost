@@ -1,15 +1,22 @@
 // Typed client for the gateway's JSON API (docs/API.md). The UI reads and writes only through
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
+import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import { env } from "cloudflare:workers";
 import type { Budget } from "../../../gateway/src/budget";
-import { collabApi, type ListPage } from "./collab";
+import { collabApi, type ListPage, type Pull } from "./collab";
 
 export type Kind = "agent" | "human" | "admin";
 export type Role = "reader" | "writer" | "admin";
 
 export interface Me { name: string; kind: Kind; admin: boolean }
 export interface Session { session: string; expiresAt: number; me: Me }
+/** Sign-in (gateway src/signin/api.ts). */
+export interface SignInInfo { name?: string; join?: JoinMode; providers: { id: string; name: string }[]; claim: boolean }
+export interface LinkedIdentity { provider: string; providerName: string; enabled: boolean; subject: string; email: string | null; createdAt: number; lastUsedAt: number | null }
+export type JoinMode = "open" | "domains" | "invite";
+export interface SignInInvite { email: string; invitedBy: string; createdAt: number; usedBy: string | null; usedAt: number | null }
+export interface SignInSettings { name: string; join: JoinMode; domains: string[]; verifiedEmail: boolean; claimed: { login: string; at: number } | null; invites: SignInInvite[]; providers: { id: string; name: string }[] }
 
 export interface RepoSummary {
   name: string;
@@ -70,7 +77,11 @@ export interface LogEntry {
   old: string;
   new: string;
   at: number;
-  reason: "push" | "merge" | "review";
+  /** `pull_request`: a pull request's head moved (`ref` is refs/pull/<n>/head, `pull_request` its number). */
+  reason: "push" | "merge" | "pull_request" | "review" | "release" | "fork" | "suggestion" | "bypass";
+  pull_request?: number;
+  /** Whom the agent acted for (provenance), or null. */
+  on_behalf_of?: { login: string; id: number | null } | null;
 }
 export interface Signature { name: string; email: string; at: number }
 export interface Commit {
@@ -271,7 +282,7 @@ export interface ReviewDetail extends Review {
   comments: Comment[];
   verdicts: Verdict[];
 }
-/** A review in the cross-repository index (`GET /api/reviews`). */
+/** A pull request in the cross-repository index (`GET /api/pulls`). */
 export interface IndexedReview extends Review {
   repo: string;
   role?: Role;
@@ -291,7 +302,7 @@ export interface NotificationThread {
   /** Who caused the latest update (githost's addition; null on threads from before it). */
   actor?: { login: string; type: string } | null;
 }
-export interface ReviewPage { reviews: IndexedReview[]; cursor: string | null }
+export interface ReviewPage { pulls: IndexedReview[]; cursor: string | null }
 export interface Principal {
   name: string;
   kind: Kind;
@@ -302,18 +313,29 @@ export interface Principal {
 }
 
 interface EventBase { id: string | number; cursor: string; at: number; repo: string; agent: string; kind: Kind }
+/** What the feed's pull request rows carry (collab's record(): GitHub's family, flattened). */
+interface ConversationBase { action: string; number: number; title: string; pull: boolean }
 export type GitEvent = EventBase &
   (
     | { type: "ref.updated"; ref: string; old: string; new: string; reason: LogEntry["reason"] }
-    | { type: "review.opened"; review: Review["id"]; title: string; target: string; head: string }
-    | { type: "review.updated"; review: Review["id"]; head: string; revision: number }
-    | { type: "review.commented"; review: Review["id"]; comment: Comment["id"]; body: string; path: string | null; line: number | null }
-    | { type: "review.verdict"; review: Review["id"]; verdict: Verdict["verdict"]; body: string | null }
-    | { type: "review.merged"; review: Review["id"]; mergedOid: string; method: "fast-forward" | "merge"; target: string }
+    | (ConversationBase & {
+        type: "pull_request";
+        revision?: number;
+        merged?: boolean;
+        merge_commit_sha?: string;
+        merge_method?: string;
+        pull_request?: { base?: { ref: string } } | null;
+      })
+    | (ConversationBase & { type: "pull_request_review"; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; body: string | null })
+    | (ConversationBase & { type: "pull_request_review_comment"; path: string | null; line: number | null; body: string | null })
+    | (ConversationBase & { type: "issue_comment"; body: string | null })
   );
 export interface EventPage { events: GitEvent[]; cursor: string }
-/** The feed also carries issue and pull request events (issues, pull_request, …); the UI asks for the types it renders. */
-export const SHOWN_TYPES = "ref.updated,review.opened,review.updated,review.commented,review.verdict,review.merged";
+/**
+ * The types Activity asks for: ref updates and the pull request family (the old `review.*`
+ * names are a deprecated alias the feed serves only on request).
+ */
+export const SHOWN_TYPES = "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
 
 /** `GET /api/v3/search/code` with text matches: GitHub's /search/code shape (docs/API.md). */
 export interface CodeSearch {
@@ -381,7 +403,7 @@ export interface CiJob {
   completed_at: string | null;
   workflow_name: string | null;
   steps: CiStep[];
-  log: { complete: boolean; parts: number; live_url: string };
+  log: { complete: boolean; parts: number; live_url: string; expired_at?: string | null };
 }
 /** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
 export interface CiLivePage { job_id: number; status: CiStatus; complete: boolean; parts: number; next: number; text: string }
@@ -472,7 +494,7 @@ const repoSeg = (r: string) => r.split("/").map(seg).join("/");
  * A client acting as whoever holds `session` (or nobody). Each call is a subrequest of this
  * Worker invocation, counted against `budget` (one per request; see middleware.ts).
  */
-export function api(session?: string | null, budget?: Budget) {
+export function api(session?: string | null, budget?: Budget, bookmarks?: Bookmarks) {
   async function call<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json", extra: Record<string, string> = {}): Promise<T> {
     return (await send<T>(method, path, query, body, accept, extra)).data;
   }
@@ -481,6 +503,8 @@ export function api(session?: string | null, budget?: Budget) {
     const headers = new Headers({ accept, ...extra });
     if (session) headers.set("authorization", `Bearer ${session}`);
     if (body !== undefined) headers.set("content-type", "application/json");
+    const bm = bookmarks?.header();
+    if (bm) headers.set(BOOKMARK_HEADER, bm);
     const req = new Request(`http://gateway/api${path}${qs(query)}`, {
       method,
       headers,
@@ -492,6 +516,7 @@ export function api(session?: string | null, budget?: Budget) {
     } catch (e) {
       throw new ApiError(502, `the API is unreachable (${(e as Error).message})`);
     }
+    bookmarks?.saw(method, res);
     if (res.status === 204) return { data: undefined as T, headers: res.headers };
     const text = await res.text();
     let data: unknown = null;
@@ -589,6 +614,14 @@ export function api(session?: string | null, budget?: Budget) {
     ...collabApi({ call, list, repo, seg, error: (status, message, body) => new ApiError(status, message, body) }),
     signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
+    signInInfo: () => call<SignInInfo>("GET", "/signin"),
+    identities: () => call<LinkedIdentity[]>("GET", "/me/identities"),
+    unlinkIdentity: (provider: string, subject: string) => call<void>("DELETE", `/me/identities/${seg(provider)}/${seg(subject)}`),
+    signInSettings: () => call<SignInSettings>("GET", "/admin/signin"),
+    setInstanceName: (name: string) => call<unknown>("PUT", "/admin/instance", undefined, { name }),
+    setJoinPolicy: (join: JoinMode, domains: string[], verifiedEmail: boolean) => call<unknown>("PUT", "/admin/signin", undefined, { join, domains, verifiedEmail }),
+    invite: (email: string) => call<unknown>("POST", "/admin/signin/invites", undefined, { email }),
+    uninvite: (email: string) => call<void>("DELETE", `/admin/signin/invites/${seg(email)}`),
     /**
      * Who's signed in. The middleware calls it first on every page, marked as the page view: the
      * gateway charges the person's page-view limit with it (docs/API.md "Rate limits"; 429 past it).
@@ -601,6 +634,8 @@ export function api(session?: string | null, budget?: Budget) {
     /** A GitHub-shaped read from /api/v3 (lib/orgs.ts and other adapters own the shapes). */
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** A GitHub-shaped write to /api/v3 (POST, PATCH, PUT, DELETE); the adapters own the shapes. */
+    /** Open a pull request from a branch (GitHub's POST /repos/:o/:r/pulls, as gh and Octokit post it). */
+    createPull: (r: string, b: { title: string; head: string; base: string; body?: string; draft?: boolean }) => call<Pull>("POST", `${v3(r)}/pulls`, undefined, b),
     v3send: <T>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) => call<T>(method, `/v3${path}`, undefined, body),
     /** Open decisions waiting on the viewer in one repository (docs/API.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
@@ -661,9 +696,9 @@ export function api(session?: string | null, budget?: Budget) {
 
     reviews: (r: string, q: { state?: string; limit?: number; before?: string } = {}) =>
       call<Review[]>("GET", `${repo(r)}/reviews`, q),
-    /** Reviews across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
+    /** Pull requests across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
     reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
-      call<ReviewPage>("GET", "/reviews", q),
+      call<ReviewPage>("GET", "/pulls", q),
     compare: (r: string, q: { base: string; head: string; page?: number; hl?: 1 }) => call<Compare>("GET", `${repo(r)}/compare`, q),
     /** History of a file or directory; `next` is the cursor for the following page. */
     history: async (r: string, q: { ref?: string; path: string; limit?: number; cursor?: string }): Promise<HistoryPage> => {

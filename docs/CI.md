@@ -1,7 +1,7 @@
 # CI: GitHub Actions-compatible workflows
 
 githost runs `.github/workflows/*.yml` (and `*.yaml`, not in subdirectories) on pushes, pull
-requests and `workflow_dispatch`. The files are GitHub Actions syntax; this page says exactly
+requests, the merge queue's `merge_group` and `workflow_dispatch`. The files are GitHub Actions syntax; this page says exactly
 which part of it githost supports, what it does differently, and what it refuses.
 
 Workflows are parsed and run by the CI runner (`crates/runner`), a native Rust service: a
@@ -21,7 +21,7 @@ named **Invalid workflow file**, failed, whose log lists every error as
 | Key | Supported | Notes |
 |---|---|---|
 | `name` | yes | Defaults to the file's path. |
-| `on` | push, pull_request, workflow_dispatch | See [Triggers](#triggers). |
+| `on` | push, pull_request, merge_group, workflow_dispatch | See [Triggers](#triggers). |
 | `env` | yes | Strings, numbers and booleans (become strings). May use `${{ }}`. |
 | `defaults.run` | `shell`, `working-directory` | |
 | `jobs` | yes | |
@@ -44,6 +44,9 @@ even by YAML 1.1 tools that make it `true`.
   - Branch deletions don't run workflows.
 - **pull_request**: `types` (default `opened`, `synchronize`, `reopened`), `branches`,
   `branches-ignore` (matched against the **base** branch), `paths`, `paths-ignore`.
+- **merge_group**: `types` (only `checks_requested`, the default), `branches`,
+  `branches-ignore` (matched against the branch the group merges into). No `paths` filters, as
+  on GitHub.
 - **workflow_dispatch**: `inputs` with `description`, `required`, `default`, and `type`
   `string`, `boolean`, `number`, `choice` (with `options`) or `environment`. Missing required
   inputs, values outside a choice's options, and unknown inputs fail the run with a message.
@@ -240,8 +243,8 @@ sweep of its own, so keep it on the production bucket (`docs/DEPLOY.md`).
   wherever expressions are evaluated (GitHub restricts some by key); `secrets` is not
   available to job names.
 
-`github` carries `event_name`, `event` (a GitHub-shaped payload for push, pull_request and
-workflow_dispatch), `sha`, `ref`, `ref_name`, `ref_type`, `head_ref`, `base_ref`,
+`github` carries `event_name`, `event` (a GitHub-shaped payload for push, pull_request,
+merge_group and workflow_dispatch), `sha`, `ref`, `ref_name`, `ref_type`, `head_ref`, `base_ref`,
 `repository`, `repository_owner`, `actor`, `triggering_actor`, `run_id`, `run_number`,
 `run_attempt`, `workflow`, `workflow_ref`, `job`, `workspace`, `token` (the job's
 [GITHUB_TOKEN](#github_token)), `server_url` (where clients reach the host) and `api_url`
@@ -326,11 +329,29 @@ Each job runs in a fresh directory (workspace, HOME, TMPDIR) removed afterwards,
 environment, in its own process group: a timeout or cancel sends SIGTERM to the group, then
 SIGKILL after 2.5 s, and the job's leftover processes are killed when it ends. Resource limits:
 no core files, CPU time per process bounded by the job's timeout, 8 GiB per file, 4096 open
-files (on Linux also address space and process count where configured). Where an OS sandbox
-works (macOS `sandbox-exec`, Linux `bwrap`), jobs write only inside their directory, can't
-read home directories or the runner's data, and reach only loopback; each job log's first
-lines say which isolation it ran under. Production runs each dispatch in its own Container
-with egress only to the gateway.
+files (on Linux also address space and process count where configured). An OS sandbox
+(macOS `sandbox-exec`, Linux `bwrap`) keeps jobs writing only inside their directory, unable
+to read home directories, the runner's data or other jobs' workspaces, or (on Linux) the
+runner's processes, and reaching only loopback; each job log's first lines say which isolation
+it ran under. Production runs each dispatch in its own Container with egress only to the
+gateway.
+
+**A runner without a working sandbox runs no jobs.** Each run fails with a job, *No sandbox on
+this runner*, whose log says why: without one, a job could read other jobs' files and the
+runner's own process. Install bubblewrap (Linux; it needs unprivileged user namespaces). Only
+where every workflow is trusted (one person's machine, never an instance others can sign up to)
+start the runner with `GITHOST_RUNNER_ALLOW_UNISOLATED=1`: then jobs run **without isolation**,
+the runner says so loudly when it starts, and every job's log carries a warning. Agents'
+sessions on macOS can't nest `sandbox-exec`, so a runner started inside one refuses jobs unless
+given that variable.
+
+**What the runner holds.** Never the gateway's `INTERNAL_SECRET` (it refuses to start with
+`GITHOST_INTERNAL_SECRET` set). Each dispatch carries a token for that dispatch alone: the
+gateway takes it only on `/internal/ci/*`, only for that repository, and only for that dispatch's
+own runs, jobs and artifacts, while the dispatch is live (until 15 minutes after its last run
+completes, and never past 24 hours). The runner's own door (`POST /dispatch`, `/cancel`) takes
+`GITHOST_RUNNER_SECRET`, which the gateway derives from `INTERNAL_SECRET`; it opens nothing in the
+gateway. So a job that escaped its sandbox would find only its own dispatch's reach.
 
 ### Differences from GitHub, in short
 
@@ -357,13 +378,14 @@ API reference: [API.md](API.md#actions-checks-and-statuses-ci); for agents: [AGE
 
 ### What starts a run
 
-Pushes and pull requests reach CI as the repository's events, through platform's router and
+Pushes, pull requests and merge groups reach CI as the repository's events, through platform's router and
 the `ci` queue; `workflow_dispatch` comes through the API.
 
 | Event | When | `sha` / `ref` the run sees |
 |---|---|---|
 | `push` | a branch or tag is created or moved (not deleted; not `refs/reviews/*`, `refs/for/*`) | the new tip / that ref |
 | `pull_request` | the PR is `opened`, `synchronize`d (new head) or `reopened` | the PR's **head commit** / `refs/pull/<n>/head` |
+| `merge_group` | the merge queue asks for checks (`checks_requested`) on a group it formed | the group's merge commit / `refs/heads/gh-readonly-queue/<base>/...` |
 | `workflow_dispatch` | `POST …/actions/workflows/<file>/dispatches` | the tip of the `ref` asked for |
 
 The runner reads every workflow file at that commit and runs the ones whose `on:` filters
@@ -384,6 +406,17 @@ runs them on the **head commit itself** (`GITHUB_SHA` = head sha, `GITHUB_REF` =
 `github.event.pull_request.base.sha`). So a green PR run says the branch passes as pushed, not
 merged into the current base. If the base has moved, rebase or merge it in and push to re-run.
 The checks are posted on the head sha, which is what the PR and branch protection read.
+
+**Merge groups run as on GitHub.** The merge queue tests the base, every entry ahead and the
+pull request together, as a merge commit on a temporary `gh-readonly-queue/<base>/...` branch,
+and sends `merge_group` `checks_requested`. Workflows with `on: merge_group` run there
+(`GITHUB_SHA` = that commit, `GITHUB_REF` = that branch, `github.event.merge_group` with
+`head_sha`, `head_ref`, `base_sha`, `base_ref` and `head_commit`), and their checks land on
+that commit, which the queue reads for the base branch's required checks. A workflow that
+gates pull requests with required checks needs `merge_group` in its `on:` too, or the queue
+waits for checks that never come. When the group goes (`destroyed`: merged, invalidated or
+dequeued), its runs still going are cancelled. A run's title is the group's merge commit
+subject.
 
 Each event dispatches once, even when the event queue delivers it twice. When no runner is up, the
 dispatch waits: githost retries it with backoff (15 s, doubling, at most 5 min apart) for 6 hours,
@@ -415,6 +448,15 @@ While a job runs, its log arrives in parts: read them with `…/actions/jobs/<id
 Once the job is done, `…/actions/jobs/<id>/logs` is the whole log, up to 64 MiB, with a line saying
 so if the runner cut it. `…/actions/runs/<id>/logs` is a ZIP of a run's job logs, for runs of up
 to 8 jobs.
+
+A job's log and its annotations are kept 90 days after the job completes, as on GitHub. A
+repository can shorten that with `PUT …/actions/permissions/artifact-and-log-retention`
+`{"days"}`, which also caps new artifacts' `retention-days`. After that the log answers `410`,
+the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title
+and summary, with how many annotations it had (docs/RETENTION.md). Rows for expired artifacts and
+evicted caches go 90 days after they ended. A check run's `output.text`, and a job's `steps` when they're
+over 8 KB, move to R2 90 days after it completes. A `GET` of the job or check run still returns
+them, and lists leave them out.
 
 ### Secrets
 
@@ -459,3 +501,15 @@ starts and no secrets or token go out.
 At most 256 jobs a run, 1000 steps a job, 100 secrets (48 KiB each) a repository, and 1000
 statuses and 1000 check runs a commit. Lists page at 100. Every request does a fixed amount of
 work, whatever the history.
+
+Job timeouts are capped at 360 minutes, as on GitHub: a larger `timeout-minutes` counts as 360.
+
+A push starts runs for its default branch and at most 20 other branches. If it pushes more than 3
+tags, it starts none for tags, as GitHub does. Every ref still updates.
+
+At most 20 dispatches of one repository are in flight at once: the runner took them, and either
+one of their runs hasn't completed yet or they were taken in the last 10 minutes with no run yet.
+Further runs wait as `queued`, and the run shows `waiting: this repository already has 20
+dispatches in progress`. They start as earlier ones finish. They still fail if they wait 6 hours,
+like a run no runner takes. The operator sets the number with `CI_MAX_INFLIGHT_DISPATCHES`
+(`docs/DEPLOY.md`); `0` means no limit.
