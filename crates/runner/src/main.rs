@@ -11,16 +11,19 @@
 //! with GITHOST_INTERNAL_SECRET set): each dispatch carries a token for that dispatch alone, and
 //! every call it makes for the dispatch carries that token.
 //!
-//! Without a working sandbox the runner runs no jobs: each run fails, saying why. Only
-//! GITHOST_RUNNER_ALLOW_UNISOLATED=1, the operator's explicit choice, runs them without one.
+//! Without a working sandbox the runner runs no jobs: each run fails, saying why. Only the
+//! operator's explicit choice runs them without one: GITHOST_RUNNER_ISOLATION=container (the
+//! Container image's: the container is the boundary, and the runner, as root, runs each job as a
+//! user of its own), or GITHOST_RUNNER_ALLOW_UNISOLATED=1 (unisolated).
 //!
 //! Environment: GITHOST_RUNNER_SECRET (required), GITHOST_GATEWAY (default for --gateway),
+//! GITHOST_RUNNER_ISOLATION (container: without a sandbox, the container is the boundary),
 //! GITHOST_RUNNER_ALLOW_UNISOLATED (1: run jobs even without a sandbox, unisolated),
 //! GITHOST_RUNNER_NETWORK (1 lets sandboxed jobs reach beyond loopback),
 //! GITHOST_RUNNER_ALLOW_READ (colon-separated paths sandboxed jobs may read).
 
 use githost_runner::dispatch::{self, Shared, Slots};
-use githost_runner::exec::{Limits, Sandbox};
+use githost_runner::exec::{Fallback, Limits, Sandbox};
 use githost_runner::gateway::{Dispatch, Http};
 use githost_runner::job::Config;
 use std::collections::VecDeque;
@@ -67,10 +70,24 @@ fn main() {
     if let Ok(v) = std::env::var("GITHOST_RUNNER_SANDBOX") {
         eprintln!("runner: GITHOST_RUNNER_SANDBOX={v} is no longer read: a sandbox is always required, unless GITHOST_RUNNER_ALLOW_UNISOLATED=1");
     }
-    let allow_unisolated = std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1");
+    let fallback = match std::env::var("GITHOST_RUNNER_ISOLATION").as_deref() {
+        Ok("container") => Fallback::Container,
+        Ok(v) if !v.is_empty() => {
+            eprintln!("GITHOST_RUNNER_ISOLATION={v} isn't known (the one value is `container`)");
+            std::process::exit(2);
+        }
+        _ if std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1") => Fallback::Unisolated,
+        _ => Fallback::Refuse,
+    };
+    // As root (a container), jobs run as users of their own: they may pass through the data
+    // directory to their own job's, and list or read nothing else of it.
+    if githost_runner::exec::is_root() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o711)).expect("data dir permissions");
+    }
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
     let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
-    let sandbox = match Sandbox::probe(allow_unisolated, &data.join("probe"), vec![data.clone()], allow_read, network) {
+    let sandbox = match Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("runner: {e}");

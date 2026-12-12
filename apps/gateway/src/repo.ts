@@ -88,6 +88,8 @@ export interface Update {
   peeled?: string | null;
   /** Logged as a bypass of branch protection (internal: not in the acceptance log). */
   reason?: "bypass";
+  /** From the engine at receive: whether the new tip has workflow files. Absent: not known. */
+  workflows?: boolean;
 }
 
 /** A pushed pack waiting to be recorded with the ref updates that need it. */
@@ -1289,6 +1291,9 @@ export class Repo extends DurableObject<Env> {
         provenance: prov.pushEventProvenance(a, deleted ? null : this.pushing),
         // Ours: the repository's default branch after this update (search indexes only it).
         default_branch: this.headRef()?.replace(/^refs\/heads\//, "") ?? null,
+        // Ours: false when the new tip has no `.github/workflows/*.yml|*.yaml` (the engine looked
+        // at receive), so CI starts no runner for it (ci/trigger.ts); absent when not known.
+        ...(u.workflows === undefined ? {} : { has_workflows: u.workflows }),
         // Ours: this fork branch's pull requests into the network, so the router hands the push
         // to collab's consumer (pulls/consumer.ts), which re-syncs them. At most
         // FORK_PULLS_FOLLOWED, which keeps that consumer's invocation bounded.
