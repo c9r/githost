@@ -798,7 +798,7 @@ export class Repo extends DurableObject<Env> {
     }
     const m = rs.manifest(this.sql);
     const behind = tip !== null && m?.indexed !== tip;
-    if (behind && req.kind === "code") await this.askSearch("code", full, now);
+    if (behind) await this.askSearch("code", full, now);
     return { ok: true, repo: full, incomplete: behind, manifest: m, empty: tip === null, fork, ...st, rate };
   }
 
