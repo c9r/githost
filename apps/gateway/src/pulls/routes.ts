@@ -235,7 +235,7 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
   // Note the check, then GitHub's mergeable_state and what blocks the merge, from the base's
   // protection rule (pulls/gate.ts, in the Repo DO): draft, dirty, blocked, behind, unstable,
   // clean; and the pull read back, in one Repo DO call.
-  const check = methods ? { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, methods, ...(owners ? { owners } : {}) } : null;
+  const check = methods ? { head: p.head, tip: tip ?? ZERO, mergeable, conflicts, size, commits: log.length, methods, ...(owners ? { owners } : {}) } : null;
   const st = (await c.stub.settlePull(p.id, check, who(c), methods)) ?? fail(404, "pull request not found");
   const g = st.gate;
   return { pull: st.pull, requested: st.requested, version: st.version, live: {
