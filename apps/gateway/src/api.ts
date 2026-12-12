@@ -541,22 +541,31 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null, ...(restore ? { restore: restore.report } : {}) }, 201);
   }
 
-  // A restored agent's grant, once its repositories are back (scripts/backup.mjs): every name must
-  // resolve and the grant must lie within its creator's, or nothing changes (it stays empty: no
-  // access). Administrators only. Calls: the agent's Account, D1, its creator's Account, the set.
+  // A restored agent's grant, once its repositories are back (scripts/backup.mjs): only while the
+  // agent still has the restore's empty grant (no access); any other grant is set for good (narrow
+  // by recreating). Every name must resolve and the grant must lie within its creator's, or nothing
+  // changes. Administrators only. Calls: the agent's Account, D1, its creator's Account, the set.
   if (parts[0] === "admin" && parts[1] === "accounts" && parts[3] === "grant" && parts.length === 4 && m === "PUT") {
     if (!p.admin) fail(403, "administrators only");
     if (auth.subject.token) fail(403, "fine-grained tokens can't set grants; use a session or a full-access token");
     const stub = accountStub(env, parts[2]);
     const a = await stub.profile();
     if (!a || a.type !== "Bot") fail(404, "no such agent");
-    const got = await resolveGrant(env, (await body(req)).grant);
-    const g = typeof got === "string" ? fail(422, got) : got;
+    const SET = "this agent's grant is set; its creator makes a new agent";
+    const was = a!.grant;
+    if (!was || was.repositories === "all" || was.repositories.length || Object.keys(was.permissions).length) fail(409, SET);
+    const v = (await body(req)).grant;
+    if (v === null || v === undefined) fail(422, "grant: required (an agent's grant can't be removed)");
+    const got = await resolveGrant(env, v);
+    const g = typeof got === "string" ? fail(422, got) : got!;
+    if (!g) fail(422, "grant: required (an agent's grant can't be removed)");
     const parent = a!.creator && a!.chain?.[0]?.type === "Bot" ? ((await accountStub(env, a!.creator.login).profile())?.grant ?? null) : null;
-    const excess = g ? exceeds(g.grant, parent, (id) => g.names.get(id) ?? `repository ${id}`) : null;
+    const excess = exceeds(g!.grant, parent, (id) => g!.names.get(id) ?? `repository ${id}`);
     if (excess) fail(422, `the grant exceeds its creator's: ${excess}`);
-    await stub.setGrant(g ? g.grant : null);
-    return json({ login: a!.login, grant: g ? grantJson(g.grant, g.names) : null });
+    const r = await stub.setGrant(g!.grant);
+    if (r === "not agent") fail(404, "no such agent");
+    if (r === "set already") fail(409, SET);
+    return json({ login: a!.login, grant: grantJson(g!.grant, g!.names) });
   }
 
   if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
