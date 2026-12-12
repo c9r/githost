@@ -32,7 +32,15 @@ export async function overlap(t) {
     body: { name: "ov", permissions: { contents: "write", metadata: "read" }, repositories: [`acceptance/${R}`], expires_at: null },
   });
   const bot = { name: botLogin, token: minted.token };
-  await ok("POST", "/api/repos", { body: { name: R, writers: [pia.name, quin.name, botLogin], readers: [] } });
+  // A second agent of ana's (the same-owner rule: both agents hear, ana doesn't).
+  const bot2Login = `ov-bot2-${base}`;
+  await ok("POST", "/api/v3/user/agents", { auth: bearer(ana), body: { login: bot2Login } });
+  const minted2 = await ok("POST", `/api/v3/users/${bot2Login}/tokens`, {
+    auth: bearer(ana),
+    body: { name: "ov2", permissions: { contents: "write", metadata: "read" }, repositories: [`acceptance/${R}`], expires_at: null },
+  });
+  const bot2 = { name: bot2Login, token: minted2.token };
+  await ok("POST", "/api/repos", { body: { name: R, writers: [pia.name, quin.name, botLogin, bot2Login], readers: [] } });
   const V = `/api/v3/repos/acceptance/${R}`;
   const as = (a) => ({ auth: bearer(a) });
 
@@ -146,6 +154,20 @@ export async function overlap(t) {
     expect(rows.every((h) => h.path === "src/geo.ts"), `rows: ${JSON.stringify(rows.map((h) => h.path))}`);
     const byPath = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
     expect(byPath.some((h) => h.ref === `refs/pull/${n}/head` && h.pull_request?.number === n && h.branch === null), "listed by path with its pull request");
+  });
+
+  await check("overlap: two agents of one person: the second hears at push, both are named in the event, the person gets nothing", async () => {
+    const out = await branch("bot2/fix", bot2, ["src/geo.ts"]);
+    // The line names the newest other push to the file; the API lists them all, bot/fix among them.
+    expect(/remote: src\/geo\.ts is also changed on /.test(out), `bot2's push: ${out}`);
+    const rows = await ok("GET", `${V}/overlaps?ref=bot2/fix`, as(pia));
+    expect(rows.some((h) => h.branch === "bot/fix" && h.agent.login === botLogin && h.on_behalf_of?.login === ana.name), `bot2/fix's overlaps: ${JSON.stringify(rows.map((h) => h.branch))}`);
+    const pair = (e) => e.type === "collab.overlap" && [e.ref, e.other_ref].sort().join(" ") === "refs/heads/bot/fix refs/heads/bot2/fix";
+    const f = await poll(() => ok("GET", `/api/repos/${R}/events?types=collab.overlap&limit=100`, as(pia)), (r) => r.events.some(pair), "bot/fix and bot2/fix's collab.overlap");
+    const logins = f.events.find(pair).notify.participants.map((p) => p.login).sort();
+    eq(logins, [botLogin, bot2Login].sort(), "both agents are its participants, and only they");
+    const mine = (await ok("GET", "/api/v3/notifications?all=true", as(ana))).filter((x) => x.repository?.full_name === `acceptance/${R}`);
+    eq(mine.length, 0, `ana's inbox has nothing from ${R}: ${JSON.stringify(mine.map((x) => x.subject.title))}`);
   });
 
   await check("overlap: merging the pull request removes its rows; deleting a branch removes its rows", async () => {
