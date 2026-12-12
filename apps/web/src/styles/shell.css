@@ -40,6 +40,22 @@
 .brand-name {
   letter-spacing: -0.01em;
 }
+/* Brand trial: the identity's lockup, 22px high in the 56px header; the dark drawing in dark. */
+.brand-lockup, .brand-mark { display: block; height: 22px; width: auto; }
+.brand .on-dark, .brand-mark { display: none; }
+@media (prefers-color-scheme: dark) {
+  .brand-lockup.on-light { display: none; }
+  .brand-lockup.on-dark { display: block; }
+}
+/* Narrow, beside the current section: the mark alone (the word gives way, as before). */
+@media (max-width: 47.99rem) {
+  .app-header-inner:has(.section-title) > .brand .brand-lockup { display: none; }
+  .app-header-inner:has(.section-title) > .brand .brand-mark.on-light { display: block; }
+}
+@media (max-width: 47.99rem) and (prefers-color-scheme: dark) {
+  .app-header-inner:has(.section-title) > .brand .brand-mark.on-light { display: none; }
+  .app-header-inner:has(.section-title) > .brand .brand-mark.on-dark { display: block; }
+}
 
 /* Sections, inline beside the brand at lg and up. */
 /* Sections, inline beside the brand at lg and up. Each link is the header's full height with its

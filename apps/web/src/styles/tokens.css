@@ -55,7 +55,8 @@
   /* Inputs, controls and badges' boundaries: ≥ 3:1 against canvas (WCAG 1.4.11). */
   --border-control: light-dark(#8a837a, #7d7266);
   /* The current tab's underline (≥ 3:1; the tab is also bold and aria-current). */
-  --border-current: light-dark(#c2522d, #f08a62);
+  /* Brand trial (stones): clay lives only in the header's mark; the current tab is ink. */
+  --border-current: light-dark(#1d1a17, #ece8e1);
   --border-emphasis: light-dark(#66605a, #a99e91);
 
   /* ---- Roles. Each status color means one thing everywhere (docs/UI.md, "Status"):
@@ -63,19 +64,20 @@
      success = approved / clean, danger = rejected / conflict, done = merged (a warm plum,
      purple as merged is on GitHub but quiet beside the sand),
      attention = pending / unchecked. */
-  --fg-accent: light-dark(#a3401d, #f39a74);
+  /* Brand trial (stones): links and selection take the indigo stone tone (avatar.tone.2), not clay. */
+  --fg-accent: light-dark(#4a5180, #aeb3dc);
   --fg-open: light-dark(#1f7a3d, #6dd08a);
   --fg-success: light-dark(#1f7a3d, #6dd08a);
   --fg-danger: light-dark(#b8302a, #ff8a7e);
   --fg-done: light-dark(#7c3b77, #d9a3d3);
   --fg-attention: light-dark(#8a5200, #e8b05a);
-  --bg-accent-subtle: light-dark(#fbeee6, #3a2419);
+  --bg-accent-subtle: light-dark(#ecedf4, #25263a);
   --bg-success-subtle: light-dark(#e8f3e6, #17291b);
   --bg-danger-subtle: light-dark(#fbeae6, #35191a);
   --bg-done-subtle: light-dark(#f6ebf2, #2e1f2c);
   --bg-attention-subtle: light-dark(#fbf1dc, #2f2412);
-  --bg-accent-emphasis: light-dark(#b4481f, #b24f29);
-  --bg-accent-emphasis-hover: light-dark(#9c3e1a, #b24f29);
+  --bg-accent-emphasis: light-dark(#4a5180, #5b6296);
+  --bg-accent-emphasis-hover: light-dark(#3f456e, #4f5585);
   --bg-open-emphasis: light-dark(#1f7a3d, #237a3e);
   --bg-success-emphasis: light-dark(#1f7a3d, #237a3e);
   --bg-success-emphasis-hover: light-dark(#1a6934, #1e6b36);
@@ -91,10 +93,11 @@
   --bg-attention-emphasis: light-dark(#8f5a0a, #94601a);
   /* The primary action: warm ink in light, warm paper in dark. Calm, unmistakable, not a color
      that also means a state. */
-  --bg-primary: light-dark(#2d2620, #b8532b);
-  --bg-primary-hover: light-dark(#423830, #a84a26);
-  --bg-primary-active: light-dark(#1d1814, #923f20);
-  --fg-on-primary: #fffaf3;
+  /* Brand trial (stones): the primary is the slab stone's ink in light, its paper in dark. */
+  --bg-primary: light-dark(#1d1a17, #ece8e1);
+  --bg-primary-hover: light-dark(#38332e, #d9d4cb);
+  --bg-primary-active: light-dark(#0f0d0b, #c9c3b9);
+  --fg-on-primary: light-dark(#fffaf3, #1d1a17);
 
   /* ---- Diffs: add, delete and hover are three distinguishable backgrounds in both themes. */
   --diff-add-bg: light-dark(#e6f4e3, #17271a);
@@ -104,10 +107,18 @@
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
   --mark-agent: light-dark(#5a5048, #6a5f55);
   --mark-human: light-dark(#a8431f, #c75a30);
+  /* Brand trial (stones): avatar.tone.1–6 and the initial (tokens.md); no green, red, amber, plum. */
+  --stone-1: light-dark(#4d5a66, #aab6c1);
+  --stone-2: light-dark(#4a5180, #aeb3dc);
+  --stone-3: light-dark(#6e5443, #cdb19c);
+  --stone-4: light-dark(#3b3835, #cbc5bd);
+  --stone-5: light-dark(#3f6582, #a3c0d6);
+  --stone-6: light-dark(#665c52, #c4b8aa);
+  --stone-initial: light-dark(#f6f3ec, #1d1a17);
   --mark-org: light-dark(#5b4a8a, #6c5aa3);
 
   /* ---- Focus */
-  --focus-color: light-dark(#a8431f, #f39a74);
+  --focus-color: light-dark(#1d1a17, #ece8e1);
   --focus-width: 2px;
   --focus-offset: 2px;
 
