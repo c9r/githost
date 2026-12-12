@@ -952,13 +952,20 @@ export class Repo extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is then
+    // engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at once. So
+    // the record adds nothing to the other turns' subrequests, whatever else is due.
+    const recordAt = this.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'record'").toArray()[0]?.due ?? null;
+    if (recordAt !== null && recordAt <= Date.now()) {
+      await retain(this.ctx.storage, "record", Date.now(), (t) => this.recordPass(t));
+      await this.ctx.storage.setAlarm(Date.now());
+      return;
+    }
     await ciAlarm(this.ctx.storage, this.env).catch((e) => console.error(`ci watchdog: ${(e as Error).message}`));
     await this.queueAlarm().catch((e) => console.error(`merge queue: ${(e as Error).message}`));
     // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
     await retain(this.ctx.storage, "overlap", Date.now(), (t) => this.ctx.storage.transactionSync(() => ov.step(this.sql, this.overlapEmit, repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "", t)));
     await this.flush();
-    // The record summary (repo/record.ts): engine 1 + D1 ≤ 1, when refs moved since the last.
-    await retain(this.ctx.storage, "record", Date.now(), (t) => this.recordPass(t));
     await this.repack();
     await this.collectPacks();
     await this.sweep();
@@ -966,6 +973,9 @@ export class Repo extends DurableObject<Env> {
     await this.flushCiCharges();
     exp.expireExportState(this.sql, Date.now());
     await this.retention(Date.now());
+    // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
+    const recordNext = this.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'record'").toArray()[0]?.due ?? null;
+    if (recordNext !== null) await this.alarmBy(recordNext);
   }
 
   /** One record compute; due again shortly if refs moved while it ran, else done (null). */

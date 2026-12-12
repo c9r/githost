@@ -19,15 +19,18 @@ CREATE TABLE record_summary (
 );
 
 -- Lines added to *.md files that name a login or say an owner phrase, newest last; the newest
--- FOR_YOU_KEEP are kept. `logins` is " a b " (lower case, space-delimited), matched with instr;
+-- FOR_YOU_KEEP are kept, and a line a later commit on its branch removes goes (by branch, path, text). `logins` is " a b " (lower case, space-delimited), matched with instr;
 -- `phrase` is set for the owner phrases. A line is kept once per (commit, path, line).
 CREATE TABLE record_for_you (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   sha TEXT NOT NULL,
   path TEXT NOT NULL,
   line INTEGER NOT NULL,
+  branch TEXT NOT NULL,
+  text TEXT NOT NULL,
   logins TEXT NOT NULL,
   phrase TEXT,
   body TEXT NOT NULL,
   UNIQUE (sha, path, line)
 );
+CREATE INDEX record_for_you_line ON record_for_you (path, branch);

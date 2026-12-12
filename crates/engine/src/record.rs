@@ -62,8 +62,9 @@ const MATCHES: usize = 100;
 const BLOB_MAX: u64 = 1 << 20;
 /// Branches the record leaves out, as the Activity feed does (the merge queue's working refs).
 const QUEUE: &str = "refs/heads/gh-readonly-queue/";
-/// The phrases a line is for the owner by (lower case; typographic apostrophes are folded).
-const PHRASES: [&str; 4] = ["waiting on the owner", "owner's call", "for the owner", "reserved"];
+/// The phrases that ask the owner (design-director's list, exactly; lower case, typographic
+/// apostrophes folded). Not "reserved" or "the owner's decision": here those describe, not ask.
+const PHRASES: [&str; 5] = ["owner's call", "needs the owner", "waiting on the owner", "for the owner to decide", "reserved for the owner"];
 
 pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let pairs = |k: &str| -> Vec<(String, ObjectId)> {
@@ -149,7 +150,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             "capped": capped, "last": r.commit(*tip)?}));
     }
     let prev: HashMap<String, ObjectId> = pairs("prev").into_iter().collect();
-    let for_you = r.for_you(&tips, head, head_name.as_deref().unwrap_or(""), &prev, &places)?;
+    let (for_you, for_you_gone) = r.for_you(&tips, head, head_name.as_deref().unwrap_or(""), &prev, &places)?;
     let activity = r.activity(&tips, head_name.as_deref(), &walk.on_default)?;
     let mut notes = Vec::new();
     for (path, id) in walk.notes {
@@ -158,7 +159,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let config = json!({"tree": githost_tree.to_string(), "parsed": parsed, "status": status_paths, "projects": dirs});
     Ok(json!({"githost": true, "config": config, "built_from": head.to_string(), "ref": head_name, "status": status,
         "projects": if dirs.is_some() { json!(projects) } else { Value::Null }, "notes": notes,
-        "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you}))
+        "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you, "for_you_gone": for_you_gone}))
 }
 
 /// Where the record's files are (.githost/config), with folders' slashes trimmed.
@@ -552,11 +553,14 @@ impl Rec<'_> {
     }
 
     /// Lines added to *.md files since the last summary, on every branch, that name a login
-    /// (`@login`) or say one of PHRASES. A branch's new commits are those since its previous tip,
-    /// or for a branch new to the summary those not on the default branch (the default branch
-    /// itself, new to the summary: its last SCAN_PER_BRANCH commits). Merges are skipped.
-    fn for_you(&mut self, tips: &[(String, ObjectId, i64)], head: ObjectId, head_name: &str, prev: &HashMap<String, ObjectId>, places: &Places) -> Res<Vec<Value>> {
-        let mut out = Vec::new();
+    /// (`@login`) or say one of PHRASES (`asks`), and those lines removed since: `(found, gone)`.
+    /// A branch's new commits are those since its previous tip, or for a branch new to the summary
+    /// those not on the default branch (the default branch itself, new to the summary: its last
+    /// SCAN_PER_BRANCH commits). Merges are skipped. Each is judged by the branch's tip: a line is
+    /// found if the tip still has it (at the tip's line number), and gone once a scanned commit
+    /// removed it and the tip hasn't it, so a settled ask leaves the list.
+    fn for_you(&mut self, tips: &[(String, ObjectId, i64)], head: ObjectId, head_name: &str, prev: &HashMap<String, ObjectId>, places: &Places) -> Res<(Vec<Value>, Vec<Value>)> {
+        let (mut out, mut gone) = (Vec::new(), Vec::new());
         let mut scanned = 0;
         let mut done: HashSet<ObjectId> = HashSet::new();
         for (name, tip, _) in tips {
@@ -570,6 +574,9 @@ impl Rec<'_> {
                 _ => vec![head],
             };
             let branch = name.trim_start_matches("refs/heads/");
+            // The tip's lines of each path (trimmed), read once per branch.
+            let mut at_tip: HashMap<String, Vec<String>> = HashMap::new();
+            let mut seen: HashSet<(String, String)> = HashSet::new();
             for (n, info) in self.g.rev_walk([*tip]).with_hidden(hide).all()?.enumerate() {
                 let id = info?.id;
                 if n >= SCAN_PER_BRANCH || scanned >= SCAN_COMMITS || out.len() >= MATCHES {
@@ -589,36 +596,69 @@ impl Rec<'_> {
                     Some(p) => Some(self.tree_of(*p)?),
                     None => None,
                 };
-                let files: Vec<_> = self.diff(tree, parent_tree)?.into_iter().filter(|f| f.0.ends_with(".md") && f.1.is_some()).take(SCAN_FILES).collect();
+                let files: Vec<_> = self.diff(tree, parent_tree)?.into_iter().filter(|f| f.0.ends_with(".md")).take(SCAN_FILES).collect();
                 for (path, new, old) in files {
-                    let Some(new) = new.and_then(|b| self.blob(b).ok().flatten()) else { continue };
-                    let old = old.and_then(|b| self.blob(b).ok().flatten()).unwrap_or_default();
-                    let old_text = String::from_utf8_lossy(&old);
+                    let read = |b: Option<ObjectId>| b.and_then(|b| self.blob(b).ok().flatten()).unwrap_or_default();
+                    let (new, old) = (read(new), read(old));
+                    let (new_text, old_text) = (String::from_utf8_lossy(&new), String::from_utf8_lossy(&old));
+                    let (new_asks, old_asks) = (asks(&new_text), asks(&old_text));
+                    if new_asks.is_empty() && old_asks.is_empty() {
+                        continue;
+                    }
+                    if !at_tip.contains_key(&path) {
+                        let t = self.blob_at(*tip, &path)?.unwrap_or_default();
+                        at_tip.insert(path.clone(), String::from_utf8_lossy(&t).lines().map(|l| l.trim().to_string()).collect());
+                    }
+                    let tip_lines = &at_tip[&path];
                     let before: HashSet<&str> = old_text.lines().map(str::trim).collect();
-                    let new_text = String::from_utf8_lossy(&new);
+                    let after: HashSet<&str> = new_text.lines().map(str::trim).collect();
                     let mut in_file = 0;
-                    for (i, line) in new_text.lines().enumerate() {
+                    for (_, l) in new_asks {
                         if in_file >= MATCHES_PER_FILE || out.len() >= MATCHES {
                             break;
                         }
-                        let l = line.trim();
-                        if l.is_empty() || before.contains(l) {
-                            continue;
-                        }
-                        let logins = mentions(l);
-                        let phrase = phrase(l);
-                        if logins.is_empty() && phrase.is_none() {
+                        let Some(i) = tip_lines.iter().position(|t| t == l) else { continue };
+                        if before.contains(l) || !seen.insert((path.clone(), l.to_string())) {
                             continue;
                         }
                         in_file += 1;
                         out.push(json!({"path": path, "branch": branch, "project": places.project_of(&path), "line": i + 1,
-                            "text": truncate(l, LINE_CHARS), "logins": logins, "phrase": phrase, "last": self.commit(id)?}));
+                            "text": truncate(l, LINE_CHARS), "logins": mentions(l), "phrase": phrase(l), "last": self.commit(id)?}));
+                    }
+                    for (_, l) in old_asks {
+                        if gone.len() >= MATCHES {
+                            break;
+                        }
+                        if !after.contains(l) && !tip_lines.iter().any(|t| t == l) {
+                            gone.push(json!({"path": path, "branch": branch, "text": truncate(l, LINE_CHARS)}));
+                        }
                     }
                 }
             }
         }
-        Ok(out)
+        Ok((out, gone))
     }
+}
+
+/// The lines of a document that ask someone (name a login or say an owner phrase): (index, trimmed
+/// line). Code blocks and quotes aren't asks (`@Override`; the owner's own words, quoted).
+fn asks(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut fenced = false;
+    for (i, line) in text.lines().enumerate() {
+        let l = line.trim();
+        if l.starts_with("```") || l.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced || l.is_empty() || l.starts_with('>') {
+            continue;
+        }
+        if !mentions(l).is_empty() || phrase(l).is_some() {
+            out.push((i, l));
+        }
+    }
+    out
 }
 
 /// The logins a line names as `@login` (GitHub's rules: letters, digits and single hyphens, ≤ 39),
@@ -655,11 +695,12 @@ pub(crate) fn mentions(line: &str) -> Vec<String> {
 pub(crate) fn phrase(line: &str) -> Option<&'static str> {
     let l = line.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
     PHRASES.iter().copied().find(|p| match l.find(p) {
-        // "reserved" as a word, not "unreserved" or "reservedly".
+        // As words: not "the co-owner's call" or "waiting on the owners".
         Some(i) => {
             let before = l[..i].chars().next_back();
             let after = l[i + p.len()..].chars().next();
-            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+            let word = |c: char| c.is_alphanumeric() || c == '-';
+            !before.is_some_and(word) && !after.is_some_and(word)
         }
         None => false,
     })
@@ -692,8 +733,12 @@ mod tests {
         assert_eq!(mentions("ask @Alice and @bob-2, not a@b.com or @types/node or @x.y"), vec!["alice", "bob-2"]);
         assert_eq!(mentions("(@carol). @dave."), vec!["carol", "dave"]);
         assert_eq!(phrase("That is the Owner\u{2019}s call."), Some("owner's call"));
-        assert_eq!(phrase("Reserved calls"), Some("reserved"));
-        assert_eq!(phrase("unreserved seating"), None);
+        assert_eq!(phrase("This is reserved for the owner."), Some("reserved for the owner"));
+        assert_eq!(phrase("Reserved calls"), None);
+        assert_eq!(phrase("(The owner's decision, 2026-12-12.)"), None);
+        assert_eq!(phrase("a view for the owner"), None);
+        assert_eq!(phrase("the co-owner's call"), None);
+        assert_eq!(asks("x\n```\n@Override\n```\n> It's the owner's call.\n@ann hi\n"), vec![(5, "@ann hi")]);
     }
 
     #[test]
@@ -706,7 +751,7 @@ mod tests {
         r.git(&["checkout", "-q", "-b", "project/web"]);
         r.commit("projects/web/STATUS.md", "# Web\n\nBranch news, @Owner please look.\n", "web news");
         r.git(&["checkout", "-q", "main"]);
-        r.commit("projects/api/notes/design.md", "# The design\n\nIt's the owner's call.\n", "api design");
+        r.commit("projects/api/notes/design.md", "# The design\n\nIt's the owner's call.\n\n```java\n@Override // reserved\n```\n", "api design");
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!(v["githost"], true);
         assert_eq!(v["config"]["status"], json!(["STATUS.md"]));
@@ -738,6 +783,7 @@ mod tests {
         let fy = v["for_you"].as_array().unwrap();
         assert!(fy.iter().any(|f| f["branch"] == "project/web" && f["logins"] == json!(["owner"]) && f["line"] == 3), "{fy:?}");
         assert!(fy.iter().any(|f| f["branch"] == "main" && f["phrase"] == "owner's call" && f["path"] == "projects/api/notes/design.md"), "{fy:?}");
+        assert_eq!(fy.len(), 2, "fenced code is skipped: {fy:?}");
 
         // Nothing moved since: no lines scanned again.
         let tips: Vec<(String, String)> = r
@@ -747,6 +793,13 @@ mod tests {
             .collect();
         let prev: Vec<(&str, &str)> = tips.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         assert_eq!(run(&r, "refs/heads/main", &prev)["for_you"], json!([]));
+
+        // The ask is answered: its line goes, and the next summary says so.
+        r.git(&["checkout", "-q", "project/web"]);
+        r.commit("projects/web/STATUS.md", "# Web\n\nBranch news, reviewed.\n", "web reviewed");
+        let v = run(&r, "refs/heads/main", &prev);
+        assert_eq!(v["for_you"], json!([]));
+        assert_eq!(v["for_you_gone"], json!([{"path": "projects/web/STATUS.md", "branch": "project/web", "text": "Branch news, @Owner please look."}]));
     }
 
     #[test]
