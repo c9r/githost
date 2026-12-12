@@ -9,7 +9,8 @@
  * @example <PeopleSheet org="acme" groups={page.groups} counted={!page.next} />
  */
 import IdentityMark from "../IdentityMark.astro";
-import { profilePath, teamPath } from "../../lib/format";
+import Who from "../Who.astro";
+import { teamPath } from "../../lib/format";
 import type { ExactRole, PeopleGroup, Person, PersonSource } from "../../lib/people";
 interface Props {
   /** The repository's owner: an organization's teams and membership are named by it. */
@@ -21,11 +22,13 @@ interface Props {
   id?: string;
 }
 const { owner, groups, counted, id = "people" } = Astro.props;
-const ROLE: Record<ExactRole, string> = { admin: "Admin", maintain: "Maintain", write: "Write", triage: "Triage", read: "Read" };
-/** How a source gives its role, after the role's word: "via team geo", "as a member of acme". */
-const how = (s: PersonSource, role: ExactRole) =>
-  s.kind === "team" ? "via team" : s.kind === "org" ? (role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "admin" ? "as a site administrator" : "by direct grant";
-const roleOfSource = (p: Person, s: PersonSource) => s.role ?? p.role;
+// The side names a role only where it's more exact than its group (Maintain under Write, Triage under Read).
+const EXACT: Partial<Record<ExactRole, string>> = { maintain: "Maintain", triage: "Triage" };
+/** Where a source's role comes from, in the row's words: "via team geo", "as a member of acme". */
+const how = (s: PersonSource) =>
+  s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : "added directly";
+/** A ref pattern as people write branches: refs/heads/ left off. */
+const short = (x: string) => x.replace(/^refs\/heads\//, "");
 ---
 <div class="sheet people">
   {groups.map((g) => (
@@ -34,34 +37,31 @@ const roleOfSource = (p: Person, s: PersonSource) => s.role ?? p.role;
       <ul class="sheet-rows">
         {g.people.map((p) => {
           const [top, next] = p.sources;
-          const r = top ? roleOfSource(p, top) : p.role;
           return (
             <li class="item-row" data-login={p.login}>
               <IdentityMark name={p.login} kind={p.type} size={32} />
               <div class="item-main">
-                {/* The stone leads the row, so the name goes without Who's own small mark. */}
-                <p class="pp-who"><a href={profilePath(p.login)}>{p.login}</a>{p.type === "Bot" && <span class="sr-only"> (agent)</span>}{p.type === "Bot" && p.owner && <span class="pp-for"> for <a href={profilePath(p.owner)}>{p.owner}</a></span>}</p>
+                <p class="pp-who"><Who name={p.login} kind={p.type} forWhom={p.owner} mark={false} /></p>
                 {top && (
                   <p class="meta-line">
-                    <span>{r} {how(top, r)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && " "}<span class="ref">{x}</span></>)}</> : null}</span>
-                    {next && <><span aria-hidden="true">·</span><span>also {roleOfSource(p, next)} {how(next, roleOfSource(p, next))}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && ` and ${p.sources.length - 2} more`}</span></>}
+                    <span>{how(top)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && " "}<span class="ref">{short(x)}</span></>)}</> : null}</span>
+                    {next && <><span aria-hidden="true">·</span><span>also {next.role ?? ""} {how(next)}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && ` and ${p.sources.length - 2} more`}</span></>}
                   </p>
                 )}
               </div>
-              <span class="pp-role">{ROLE[p.role]}</span>
+              {EXACT[p.role] ? <span class="pp-role">{EXACT[p.role]}</span> : <span aria-hidden="true"></span>}
             </li>
           );
         })}
       </ul>
     </section>
   ))}
+  <slot name="foot" />
 </div>
 <style>
   .people .sheet-group-h .count-quiet { font-size: var(--text-meta); }
   .pp-who { font-size: var(--text-body); font-weight: var(--fw-medium); }
-  .pp-who { overflow-wrap: anywhere; }
-  .pp-who a { color: var(--fg-default); text-decoration: none; }
-  .pp-who a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .pp-for { color: var(--fg-muted); font-weight: var(--fw-normal); }
+  .pp-who :global(.who > a) { color: var(--fg-default); }
   .pp-role { align-self: center; font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
+  .people > :global(.pp-foot) { margin: 0; padding: var(--space-3) var(--card-pad); border-top: 1px solid var(--border-default); font-size: var(--text-meta); color: var(--fg-muted); }
 </style>

@@ -163,8 +163,10 @@ The server still decides: hiding a control is a courtesy, never the check.
   holds a role on the repository, from every source (`/api/v3/repos/:o/:r/collaborators?affiliation=all`
   with `sources`), people and agents mixed, on one sheet grouped Admin / Write / Read (maintain
   counts as Write, triage as Read; the row names the exact role). Under each name, where its
-  highest role comes from ("write via team geo", "admin as the owner", "write added directly,
-  limited to …") and the next source if any. Anyone who reads the repository sees it. No tab: the
+  highest role comes from ("via team geo", "as an owner of acme", "added directly, limited to
+  agents/**"; the group head carries the role, the side only a more exact one: Maintain, Triage)
+  and the next source if any. A reader outside the owning org gets a trimmed list (the API's
+  `X-Githost-People: trimmed`): no counts, and a line in the sheet's foot. Anyone who reads the repository sees it. No tab: the
   code page's "Who has access" has See all. A page of 100 by login, Next by the API's Link; group
   counts only when everyone is on the one page.
 - **Organization settings** (`/orgs/<org>/settings`, `orgSettingsPath(org, q?)`; the org's
