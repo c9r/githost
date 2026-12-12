@@ -75,7 +75,7 @@ Locally: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… 
 ## What it looks like
 
 Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
-docs/API.md), taken by `scripts/ui-shots.mjs` (githost `ddc927a`). A landing that changes how pages
+docs/API.md), taken by `scripts/ui-shots.mjs` (githost `b49005f`). A landing that changes how pages
 look refreshes them.
 
 **The Overview**: what each agent did lately (and for whom, with its session), the pull requests
