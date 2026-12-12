@@ -91,7 +91,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   <div class="cols">
     <div class="stack-lg main">
       {!tree ? (
-        <Blankslate icon="git-commit" title={COPY.emptyRepo.title} level={2}>
+        <Blankslate icon="git-commit" title={COPY.emptyRepo.title} level={2} narrow>
           {COPY.emptyRepo.body}
           {viewerCan(repo, "contents:write") && <Fragment slot="action"><pre class="cmd"><code>git push {url} HEAD:main</code></pre></Fragment>}
         </Blankslate>
