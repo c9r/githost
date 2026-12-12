@@ -201,6 +201,19 @@
   --page-max: 80rem;
   --page-pad: var(--space-5);
 
+  /* ---- Spacing levels: every padding, margin and gap is one of these (the owner's decision,
+     2026-12-12; program projects/design/system/SPACING.md). The scale above is what they're made
+     of; components use the levels. tests/ui/spacing.mjs lists what doesn't. */
+  --space-pair: var(--space-1); /* an icon or mark and its own word: one thing */
+  --space-inline: var(--space-2); /* between things in a line; a label over its field */
+  --pad-inline: var(--card-pad); /* the one inset: text in rows and sheet heads lines up */
+  --pad-row: var(--space-3) var(--pad-inline); /* inside a row; rows center their content */
+  --pad-sheet: var(--space-4) var(--pad-inline); /* a sheet's head, body and foot */
+  --gap-rows: var(--space-4); /* between items in a stack (0 when the rows are ruled) */
+  --gap-section: var(--space-6); /* between sections */
+  /* A reading measure for documents (Markdown files): about 68 characters. */
+  --measure: 68ch;
+
   /* ---- Legacy names, kept so page-scoped styles written before the token split keep working.
      New code uses the names above. */
   --bg: var(--bg-canvas);

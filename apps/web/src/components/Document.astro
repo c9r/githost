@@ -1,0 +1,101 @@
+---
+/**
+ * A Markdown file read as a document: who last changed it, for whom and when (from the history
+ * call the page already makes), its title, its front matter as quiet Facts under the title (never
+ * raw YAML), then its text at a reading measure. A side outline of its sections appears on wide
+ * screens when it has three or more h2s. The page's FileHead keeps Code one click away.
+ *
+ * @example <Document html={preview.html} facts={frontMatter(blob.content)} commit={latest} history={commitsPath(name, { ref, path })} />
+ */
+import type { Commit } from "../lib/api";
+import { type Fact, factLabel, outline, splitTitle } from "../lib/doc";
+import CommitWho from "./CommitWho.astro";
+interface Props {
+  html: string;
+  facts: Fact[] | null;
+  commit: Commit | null;
+  history: string;
+  /** The engine cut the render short: say so, and point at the code. */
+  truncated?: string | null;
+}
+const { html, facts, commit, history, truncated } = Astro.props;
+const { title, rest } = splitTitle(html);
+const heads = outline(html);
+const sections = heads.filter((h) => h.level === 2).length >= 3 ? heads : [];
+const url = (v: string) => /^https?:\/\/\S+$/.test(v);
+---
+<div class:list={["doc", sections.length && "has-outline"]}>
+  <article class="doc-sheet">
+    {commit && <p class="doc-prov meta-line">Changed by <CommitWho commit={commit} size={16} session={false} /><span aria-hidden="true">·</span><a href={history}>History</a></p>}
+    <div class="markdown doc-text">
+      {title && <Fragment set:html={title} />}
+      {facts && facts.length > 0 && (
+        <dl class="facts doc-facts" aria-label="Facts">
+          {facts.map((f) => <>
+            <dt>{factLabel(f.key)}</dt>
+            <dd>{Array.isArray(f.value)
+              ? <ul class="doc-fact-list">{f.value.map((v) => <li>{url(v) ? <a href={v}>{v}</a> : v}</li>)}</ul>
+              : url(f.value) ? <a href={f.value}>{f.value}</a> : f.value}</dd>
+          </>)}
+        </dl>
+      )}
+      <Fragment set:html={rest} />
+    </div>
+    {truncated && <p class="doc-cut small muted">This file is longer than the part shown. <a href={truncated}>Read its code</a>.</p>}
+  </article>
+  {sections.length > 0 && (
+    <nav class="doc-outline" aria-labelledby="doc-outline-h">
+      <h2 id="doc-outline-h" class="doc-outline-h">On this page</h2>
+      <ol>
+        {sections.map((h) => <li class:list={[h.level === 3 && "sub"]}><a href={`#${h.id}`}>{h.text}</a></li>)}
+      </ol>
+    </nav>
+  )}
+</div>
+<style>
+  /* The document: a sheet on the page, its text at a reading measure; beside it on wide screens,
+     the outline. Spacing is the levels (tokens.css), nothing else. */
+  .doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-section); align-items: start; }
+  @media (min-width: 63.25rem) {
+    .doc.has-outline { grid-template-columns: minmax(0, 1fr) 15rem; }
+  }
+  .doc-sheet { background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: var(--shadow-card); padding: var(--gap-section); min-width: 0; }
+  .doc-prov { margin: 0 0 var(--gap-rows); }
+  .doc-prov :global(.cw) { display: inline-flex; align-items: baseline; gap: var(--space-pair) var(--space-inline); flex-wrap: wrap; }
+  .doc-prov :global(.cw .mark) { align-self: center; }
+  .doc-text { max-width: var(--measure); font-size: var(--text-md); line-height: var(--lh-body); }
+
+  /* The type scale for a document: the brand's sizes, h1 at a title's size. Headings carry no rules:
+     space sets them apart. */
+  .doc-text :global(:is(h1, h2, h3, h4)) { border: 0; padding: 0; font-family: var(--font-display); letter-spacing: var(--tracking-tight); }
+  .doc-text :global(h1) { font-size: var(--text-title); margin: 0 0 var(--gap-rows); }
+  .doc-text :global(h2) { font-size: var(--text-xl); margin: var(--gap-section) 0 var(--gap-rows); }
+  .doc-text :global(h3) { font-size: var(--text-lg); margin: var(--gap-section) 0 var(--space-inline); }
+  .doc-text :global(h4) { font-size: var(--text-md); margin: var(--gap-rows) 0 var(--space-inline); }
+  .doc-text :global(:is(h2, h3, h4) + *) { margin-top: 0; }
+
+  /* Facts: the writer's front matter, quiet, under the title. */
+  .doc-facts { font-size: var(--text-meta); line-height: var(--lh-normal); gap: var(--space-pair) var(--gap-rows); margin: 0 0 var(--gap-section); padding: var(--gap-rows) 0 0; border-top: 1px solid var(--border-muted); }
+  .doc-fact-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--space-inline); }
+  .doc-fact-list li + li { margin: 0; }
+
+  /* Real tables: a wide one scrolls inside the measure. */
+  .doc-text :global(.doc-table) { overflow-x: auto; margin: 0 0 var(--gap-rows); }
+  .doc-text :global(.doc-table > table) { margin: 0; font-size: var(--text-sm); }
+  .doc-text :global(.doc-table:focus-visible) { outline: var(--focus-width, 2px) solid var(--focus-color); outline-offset: 2px; }
+  .doc-cut { margin: var(--gap-rows) 0 0; }
+
+  /* The outline: the sections, sticky beside the text. */
+  .doc-outline { position: sticky; top: var(--gap-rows); font-size: var(--text-sm); }
+  .doc-outline-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0 0 var(--space-inline); }
+  .doc-outline ol { list-style: none; margin: 0; padding: 0 0 0 var(--space-inline); border-left: 1px solid var(--border-muted); }
+  .doc-outline li > a { display: block; padding: var(--space-pair) 0; color: var(--fg-muted); text-decoration: none; line-height: var(--lh-tight); }
+  .doc-outline li > a:hover { color: var(--fg-accent); text-decoration: underline; }
+  .doc-outline li.sub > a { padding-left: var(--space-inline); font-size: var(--text-meta); }
+  @media (max-width: 63.24rem) {
+    .doc-outline { display: none; }
+  }
+  @media (max-width: 47.99rem) {
+    .doc-sheet { padding: var(--pad-sheet); }
+  }
+</style>
