@@ -102,8 +102,8 @@ function registryBaseline(sql: SqlStorage): void {
   `);
   sql.exec("CREATE INDEX IF NOT EXISTS grants_agent ON grants(agent, repo)");
   sql.exec("CREATE TABLE IF NOT EXISTS grant_seq (repo TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (repo, agent))");
-  // The cross-repository index (feed, repo summaries, reviews) moved to the Index DO
-  // (src/events/index-do.ts), fed by the `index` queue; drop what is left of it here.
+  // The cross-repository index (feed, repo summaries, reviews) moved to the Index DO, and since
+  // v0.2.0 lives in each tenant's (src/tenant.ts), fed by the `index` queue; drop what is left here.
   sql.exec("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS repo_index; DROP TABLE IF EXISTS review_index;");
 }
 
@@ -319,7 +319,7 @@ export class Registry extends DurableObject<Env> {
         )
         .one().id;
       for (const g of grants) this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, ?)", handle, g.login, g.role);
-      // Owners see their own repositories in listings (org owners: through the Index DO, later).
+      // Owners see their own repositories in listings (org owners: through their org's tenant).
       if (o.type !== "Organization") this.sql.exec("INSERT OR REPLACE INTO grants (repo, agent, role) VALUES (?, ?, 'admin')", handle, o.login);
       this.sql.exec("INSERT OR REPLACE INTO repo_facts (id, name) VALUES (?, ?)", id, name);
       this.sql.exec("INSERT OR REPLACE INTO repo_tenants (id, tenant) VALUES (?, ?)", id, tenant);
