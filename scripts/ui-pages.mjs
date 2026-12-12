@@ -32,6 +32,7 @@ export function shots(s) {
     { id: "settings-instance-sign-in", title: "Instance settings: Sign-in (join mode, invites, providers)", path: "/settings/instance/sign-in" },
     // Plans exist only on a host served with GITHOST_PLANS; elsewhere the page is a 404, so it is listed only then.
     ...(process.env.GITHOST_PLANS ? [{ id: "settings-plan", title: "Your settings: Plan (usage against limits)", path: "/settings/plan" }] : []),
+    { id: "org-invitation", title: "An invitation to join an organization (the seed's person to routing)", path: "/orgs/routing/invitation" },
     { id: "settings-tokens", title: "Your settings: Tokens", path: "/settings/tokens" },
     { id: "settings-tokens-new", title: "Your settings: a new token's form", path: "/settings/tokens?new=1" },
     { id: "settings-agents-new", title: "Your settings: the new-agent form", path: "/settings/agents?new=1" },
