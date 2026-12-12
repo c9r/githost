@@ -696,6 +696,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c), true);
     return json({ name: acct!.login, role: legacyRole(role), permission: role, refs, restore: true });
   }
+  // The tree mirror's state (src/treemirror.ts): which commit it describes, and its size. For the
+  // API tests and measurements; administrators only.
+  if (parts[0] === "admin" && parts[1] === "repos" && parts[3] === "tree-mirror" && parts.length === 4 && m === "GET") {
+    if (!p.admin) fail(403, "administrators only");
+    const c = await repoCtx(env, req, url, parts[2]);
+    return json(await c.stub.treeMirror());
+  }
 
   // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
   // (src/pitr.ts, docs/BACKUP.md): 3 calls. The answer's `undo` recovers to just before.

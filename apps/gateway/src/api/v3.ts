@@ -34,6 +34,7 @@ import { routes as accountRoutes } from "./v3-accounts";
 import { routes as planRoutes } from "./plan";
 import { v3Routes as protectionRoutes } from "../pulls/protection";
 import { branchRoutes } from "../code/branches";
+import { fileRoutes } from "../code/files";
 import { routes as orgRoutes } from "./v3-orgs";
 import { routes as repoRoutes } from "./v3-repos";
 import { routes as overlapRoutes } from "./v3-overlaps";
@@ -208,6 +209,7 @@ export const ROUTES: Route[] = [
   ...protectionRoutes,
   // Branches and ref deletion (code/branches.ts).
   ...branchRoutes,
+  ...fileRoutes,
   // Provenance: one commit's, and attaching sessions (provenance/routes.ts).
   ...codeRoutes(provenanceRoutes),
   // Code reads: contents, git trees and blobs, commits, compare, archives, blame (code/v3.ts).

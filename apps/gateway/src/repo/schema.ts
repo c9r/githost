@@ -29,6 +29,7 @@ import overlap0001 from "../../migrations/overlap/0001-branch-paths.sql";
 import provenance0002 from "../../migrations/provenance/0002-chain.sql";
 import core0003 from "../../migrations/core/0003-author-chain.sql";
 import decisions0002 from "../../migrations/decisions/0002-by-chain.sql";
+import tree0001 from "../../migrations/tree/0001-mirror.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -189,4 +190,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "provenance", version: 2, name: "chain", sql: provenance0002 },
   { aspect: "decisions", version: 2, name: "by-chain", sql: decisions0002 },
   { aspect: "core", version: 3, name: "author-chain", sql: core0003 },
+  { aspect: "tree", version: 1, name: "mirror", sql: tree0001 },
 ];
