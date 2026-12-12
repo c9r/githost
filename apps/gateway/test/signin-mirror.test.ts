@@ -58,8 +58,8 @@ describe("sign-in settings and identities from D1", () => {
     const u = await SELF.fetch("http://h/api/users", { method: "POST", headers: ADMIN, body: JSON.stringify({ login: "sm-ida" }) });
     expect(u.status).toBe(201);
     const reg = registry(e);
-    expect(await reg.signinRestoreIdentity("sm-ida", { provider: "github", issuer: "https://github.com", subject: "101", login: "sm-ida", email: "ida@example.org", createdAt: 1000, lastUsedAt: null })).toBe("ok");
-    expect(await reg.signinRestoreIdentity("sm-ida", { provider: "google", issuer: "https://accounts.google.com", subject: "202", login: "sm-ida", email: null, createdAt: 2000, lastUsedAt: 3000 })).toBe("ok");
+    expect((await reg.signinRestoreIdentity("sm-ida", { provider: "github", issuer: "https://github.com", subject: "101", login: "sm-ida", email: "ida@example.org", createdAt: 1000, lastUsedAt: null })).value).toBe("ok");
+    expect((await reg.signinRestoreIdentity("sm-ida", { provider: "google", issuer: "https://accounts.google.com", subject: "202", login: "sm-ida", email: null, createdAt: 2000, lastUsedAt: 3000 })).value).toBe("ok");
     const ids = await until(() => signinIdentities(noRegistry(), "SM-IDA"), (x) => x.length === 2, "identities in D1");
     expect(ids.map((i) => [i.provider, i.subject, i.email, i.createdAt])).toEqual([
       ["github", "101", "ida@example.org", 1000],
