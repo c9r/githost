@@ -8,6 +8,7 @@ import { infoRefs, receivePack, uploadPack, wantsV2 } from "./git";
 import { devClock, devR2 } from "./devclock";
 import { internal } from "./internal";
 import { setupRoute } from "./setup/migrate";
+import { isSignInFlow, signInFlow } from "./signin/flow";
 import { v3 } from "./api/v3";
 import { graphqlHttp } from "./api/graphql";
 import { authorize } from "./auth/authorize";
@@ -173,6 +174,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     // loopback (wrangler.jsonc, serve). With the ENGINE Container binding (wrangler.production.jsonc)
     // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
     if (path.startsWith("/internal/") && !env.ENGINE) return internal(req, env, url);
+    // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
+    if (isSignInFlow(req.method, path, url.searchParams)) return signInFlow(req, env, url);
     const m = GIT_PATH.exec(path);
     const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
     if (m && repo) return git(req, env, url, repo, m[3]);
