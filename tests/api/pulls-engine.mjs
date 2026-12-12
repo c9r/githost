@@ -79,9 +79,10 @@ export async function pullsEngine(t, c) {
     const got = await ok("GET", api(`/pulls/${n}`), { auth: bearer(rita) });
     eq([got.head.sha, got.revision, got.review_state], [sha, r.json.revision, "open"], "new revision, approval dismissed");
     eq((await ok("GET", api(`/pulls/${n}/reviews`), { auth: bearer(rita) })).find((v) => v.user.login === walt.name && v.state !== "COMMENTED")?.state, "DISMISSED", "re-review");
+    // One event for the act: the pull request's synchronize (the review.* alias is gone; docs/API.md, Events).
     const ev = await ok("GET", `/api/repos/${R}/events?types=review.suggestions_applied,pull_request&limit=1000`, { auth: bearer(rita) });
-    expect(ev.events.some((e) => e.type === "review.suggestions_applied" && e.review === n && e.agent === alice.name), "suggestions_applied event");
-    expect(ev.events.some((e) => e.type === "pull_request" && e.action === "synchronize" && e.number === n && e.after === sha), "synchronize");
+    expect(!ev.events.some((e) => e.type === "review.suggestions_applied"), "no review.suggestions_applied alias");
+    expect(ev.events.some((e) => e.type === "pull_request" && e.action === "synchronize" && e.number === n && e.after === sha && e.agent === alice.name), "synchronize");
     // The lines changed since: applying again is a conflict, not a silent edit.
     const again = await call("POST", api(`/pulls/${n}/suggestions`), { auth: bearer(alice), body: { comments: [one.id] } });
     eq(again.status, 409, `outdated ${again.text}`);

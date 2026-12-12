@@ -1,0 +1,988 @@
+import { DurableObject } from "cloudflare:workers";
+import { applyAspectMigrations, type Migration } from "./migrate";
+import type { Env } from "./env";
+import { alarmBy, prunePrefix, pruneByTime, retain, retainBy } from "./retention";
+import { warnIfLarge } from "./storagewatch";
+import retention0001 from "../migrations/retention/0001-due.sql";
+import tenant0001 from "../migrations/tenant/0001-index.sql";
+import tenant0002 from "../migrations/tenant/0002-views.sql";
+import tenant0003 from "../migrations/tenant/0003-view-names.sql";
+import { tenantStub } from "./env";
+import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
+import {
+  type EventQuery,
+  FEED_KEEP_MS,
+  FEED_PRUNE_PAGE,
+  feedRow,
+  legacyRole,
+  MAX_TEAMS,
+  type OutEvent,
+  type Reader,
+  type Readers,
+  type RepoListItem,
+  type RepoSummaryRow,
+  slimData,
+  TEAM_MEMBERS,
+} from "./events/feed";
+
+/**
+ * A tenant's own store (program reads.md, "Tenants: complete isolation"): one Durable Object per
+ * root project, an organization or a person's own account, `TENANT.idFromName("t<accountId>")`.
+ * It holds the tenant's index (feed, repository list, review index, members, teams, team grants),
+ * and every read of those is one call here. Nothing global lives in it, and no request for one
+ * tenant can reach another's: a request names the object by the tenant's id, which the directory
+ * (Registry, DB_ACCOUNTS) gives.
+ *
+ * Writers: the `index` consumer (ingest, one call per tenant per batch: src/events/queue.ts), and
+ * the Index's bounded backfill (absorb). Every write is idempotent, as the Index's are: events by
+ * (repository id, seq), state by the repository's state version, membership and grants by seq.
+ */
+
+/** What a backfill page carries: rows as the Index holds them, by table (src/events/index-do.ts tenantBackfill). */
+export type AbsorbRows = {
+  accounts?: { login: string; id: number | null; type: string | null; bot_owner: string | null; seq: number }[];
+  org_members?: { login: string; role: string | null; seq: number }[];
+  org_base?: { base: string | null; seq: number }[];
+  teams?: { tid: number; slug: string | null; deleted: number; seq: number }[];
+  team_members?: { tid: number; login: string; present: number; seq: number }[];
+  repos?: {
+    id: number;
+    repo: string;
+    created_at: number | null;
+    visibility: string;
+    head: string | null;
+    refs: number;
+    updated_at: number | null;
+    last_push: string | null;
+    open_reviews: number;
+    state_v: number;
+    seen_seq: number;
+  }[];
+  access?: { rid: number; login: string; role: string | null; refs: string | null; seq: number }[];
+  team_grants?: { rid: number; tid: number; role: string | null; seq: number }[];
+  review_index?: { rid: number; repo: string; kind: string; number: number; state: string; updated_at: number; data: string; v: number }[];
+  feed?: { rid: number; repo: string; repo_seq: number; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string }[];
+};
+
+/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+export const TENANT_MIGRATIONS: readonly Migration[] = [
+  { aspect: "tenant", version: 1, name: "index", sql: tenant0001 },
+  // When each retention pass is next due (src/retention.ts).
+  { aspect: "retention", version: 1, name: "due", sql: retention0001 },
+  // A person's view across tenants: readers and the outbox as a source, views as a home.
+  { aspect: "tenant", version: 2, name: "views", sql: tenant0002 },
+  // Fed repositories by name, for LIVE_NAME on view_repos.
+  { aspect: "tenant", version: 3, name: "view-names", sql: tenant0003 },
+];
+
+/**
+ * Feed cursors: each tenant's seqs start at its own base, (1 + id mod 4095) · 2^40, so a cursor
+ * from another tenant's feed (or the Index's, all below 2^40) is told apart and answered 410
+ * rather than read as this feed's position. 2^40 events per tenant; the largest base is below 2^53.
+ */
+export const FEED_SLOT = 2 ** 40;
+export const feedBase = (t: number) => (1 + (t % 4095)) * FEED_SLOT;
+/** The deprecated `review.*` feed types: a Tenant neither stores nor serves them. */
+const isReviewAlias = (type: string) => type.startsWith("review.");
+
+// feedBase(t) - 1 is the head of an empty feed, so a cursor from before the first event.
+const sameSlot = (t: number, cursor: number) => cursor === feedBase(t) - 1 || Math.floor(cursor / FEED_SLOT) === 1 + (t % 4095);
+
+/** A cursor this tenant's feed can't answer: another tenant's, or older than the 90-day window. `through`: where to resume. */
+export class CursorGone extends Error {
+  constructor(readonly through: number) {
+    super("cursor older than the feed's window, or another feed's");
+  }
+}
+
+/** The tenant id of the built-in acceptance org (the Registry's first account): site admins and the admin token administer it. */
+export const ACCEPTANCE_TENANT = 1;
+/** Pairs one recheck page looks at, pages per alarm, and homes one delivery round calls. */
+export const RECHECK_PAGE = 100;
+export const RECHECK_PAGES = 4;
+export const DELIVER_HOMES = 8;
+export const DELIVER_ITEMS = 300;
+export const DELIVER_BYTES = 200 * 1024;
+/** How long a direct removal's hide holds back older views. */
+export const HIDE_MS = 10 * 60_000;
+
+/** A repository's summary as homes keep it (view_repos). */
+type RepoRow = { rid: number; repo: string; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number; state_v: number };
+/** What a source sends a home. */
+export type FanItem =
+  | { k: "view"; login: string; rid: number; role: string; at: number; repo: RepoRow }
+  | { k: "unview"; login: string; rid: number; at: number }
+  | { k: "repo"; repo: RepoRow }
+  | { k: "feed"; rid: number; repo: string; repo_seq: number; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string }
+  | { k: "review"; rid: number; repo: string; kind: string; number: number; state: string; updated_at: number; data: string; v: number };
+
+/** Legacy role → rank (0: none). */
+const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
+const roleOf = (rank: number) => (rank >= 3 ? "admin" : rank === 2 ? "writer" : rank === 1 ? "reader" : null);
+/**
+ * The rank (0–3) of the lowercased login `?` on the repository row aliased `r`, from every source
+ * this tenant knows: direct, owner, a Bot's User owner, org owner and base role (the repository's
+ * owner being this tenant's org), team grants via membership, and site admins (acceptance's
+ * tenant only). Six placeholders, all the login.
+ */
+const RANK_SQL = (r = "r") => `MAX(
+  COALESCE((SELECT ${RANK("a.role")} FROM access a WHERE a.rid = ${r}.id AND lower(a.login) = ?), 0),
+  CASE WHEN ${r}.owner = ? THEN 3 ELSE 0 END,
+  COALESCE((SELECT 3 FROM accounts bo JOIN accounts bu ON bu.login = bo.bot_owner AND bu.type = 'User' WHERE bo.login = ${r}.owner AND bo.bot_owner = ?), 0),
+  COALESCE((SELECT CASE m.role WHEN 'admin' THEN 3 ELSE COALESCE((SELECT ${RANK("b.base")} FROM org_base b), 0) END
+    FROM org_members m WHERE m.login = ? AND m.role IS NOT NULL AND EXISTS (SELECT 1 FROM accounts o WHERE o.login = ${r}.owner AND o.type = 'Organization')), 0),
+  COALESCE((SELECT MAX(${RANK("g.role")}) FROM team_grants g JOIN team_members tm ON tm.tid = g.tid
+    WHERE g.rid = ${r}.id AND g.role IS NOT NULL AND tm.login = ? AND tm.present = 1), 0),
+  COALESCE((SELECT 3 FROM site_admins s WHERE s.login = ? AND s.admin = 1), 0))`;
+const rankArgs = (lc: string) => [lc, lc, lc, lc, lc, lc];
+/** A repository row (alias `r`) that holds its name: no live row with a larger id has the same name (a recreation whose older namesake's rename or deletion hasn't arrived yet). */
+const LIVE_NAME = (r: string, table = "repos", id = "id") => `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
+const ROLE_CASE = (rk: string) => `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
+const REPO_COLS = "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v";
+type SummaryRow = { repo: string; id: number | null; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number };
+const summary = (r: SummaryRow) => ({
+  name: r.repo,
+  id: r.id,
+  createdAt: r.created_at ?? 0,
+  defaultBranch: r.head,
+  refs: r.refs ?? 0,
+  openReviews: r.open_reviews ?? 0,
+  updatedAt: r.updated_at,
+  lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
+});
+type EventRow = { seq: number; repo: string; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string };
+const outEvent = (r: EventRow): OutEvent => ({ ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, agent_id: r.agent_id ?? null, kind: r.kind, type: r.type });
+
+/** A handle's owner, lowercased (`acceptance` for a bare name). */
+const ownerOf = (handle: string) => (handle.includes("/") ? handle.slice(0, handle.indexOf("/")).toLowerCase() : "acceptance");
+const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
+const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
+/** An org's base role ("none" is none). */
+const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
+
+export class Tenant extends DurableObject<Env> {
+  private sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    applyAspectMigrations(ctx.storage, TENANT_MIGRATIONS);
+  }
+
+  private meta(k: string): string | null {
+    return this.sql.exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = ?", k).toArray()[0]?.v ?? null;
+  }
+
+  private setMeta(k: string, v: string): void {
+    this.sql.exec("INSERT INTO tenant_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, v);
+  }
+
+  /** This object's tenant id: set by its first write, which names it (reads never need it). */
+  private tenantId(t: number): number {
+    const had = Number(this.meta("tenant") ?? 0);
+    if (had && had !== t) throw new Error(`tenant ${t} written to t${had}`);
+    if (!had) {
+      this.setMeta("tenant", String(t));
+      // This tenant's feed cursors start at its own base (FEED_SLOT).
+      this.sql.exec("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'feed'", feedBase(t) - 1);
+      this.sql.exec("INSERT INTO sqlite_sequence (name, seq) SELECT 'feed', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'feed')", feedBase(t) - 1);
+    }
+    return t;
+  }
+
+  private self(): number {
+    return Number(this.meta("tenant") ?? 0);
+  }
+
+  async alarm(): Promise<void> {
+    // Who reads what (bounded pages), then their homes' items (bounded rounds).
+    for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
+    const failed = !(await this.deliver());
+    const now = Date.now();
+    this.sql.exec("DELETE FROM hides WHERE at < ?", now - HIDE_MS);
+    if (this.busy()) await this.ctx.storage.setAlarm(now + (failed ? 5000 : 0));
+    await retain(this.ctx.storage, "feed", now, (n) => this.pruneFeed(n));
+    await retain(this.ctx.storage, "reviews", now, (n) =>
+      pruneByTime(this.sql, { table: "review_index", time: "updated_at", where: "state IN ('closed', 'merged')", cutoff: n - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now: n }),
+    );
+    await warnIfLarge(this.ctx.storage, "a Tenant DO");
+  }
+
+  /** One page of the feed's rows past FEED_KEEP_MS, and the window's new start (a cursor below it answers 410). */
+  private pruneFeed(now: number): number | null {
+    return prunePrefix(this.sql, {
+      table: "feed", key: "seq", time: "at", cutoff: now - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now,
+      before: (through) =>
+        this.sql.exec("INSERT INTO feed_window (id, through, at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET through = max(through, excluded.through), at = excluded.at", through, now),
+    }).next;
+  }
+
+  /** The retention passes are due by when what was just written can expire. */
+  private async schedule(addedFeed: boolean): Promise<void> {
+    if (addedFeed) await retainBy(this.ctx.storage, "feed", Date.now() + FEED_KEEP_MS);
+    await retainBy(this.ctx.storage, "reviews", Date.now() + FEED_KEEP_MS);
+  }
+
+  // ---- writes: the `index` consumer, one call per tenant per batch ----
+
+  /**
+   * Apply this tenant's messages from one batch (the consumer routed them here by their tenant).
+   * Idempotent; order across repositories doesn't matter. Messages without a repository id (from
+   * Repo DOs older than ids) aren't the tenant's: the Index alone had them.
+   */
+  async ingest(tenant: number, bodies: QueueBody[], homes: Record<string, number> = {}): Promise<{ added: number }> {
+    let added = 0;
+    this.ctx.storage.transactionSync(() => {
+      const t = this.tenantId(tenant);
+      for (const [login, home] of Object.entries(homes))
+        this.sql.exec("INSERT INTO homes (login, tenant) VALUES (?, ?) ON CONFLICT (login) DO UPDATE SET tenant = excluded.tenant", login.toLowerCase(), home);
+      for (const b of bodies) {
+        if (b.type === "githost.state") this.applyState(b as StateMessage);
+        else if (isOrgEvent(b)) this.applyOrgEvent(b);
+        else added += this.applyEvent(t, b as RepoEvent);
+      }
+    });
+    await this.schedule(added > 0);
+    if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
+    return { added };
+  }
+
+  /**
+   * One page of the Index's rows for this tenant (the backfill: src/events/index-do.ts
+   * tenantBackfill), through the same guarded writes as ingest, so a row older than what the
+   * consumer already wrote changes nothing. Bounded by the page the Index sends.
+   */
+  async absorb(tenant: number, rows: AbsorbRows): Promise<void> {
+    let feed = false;
+    this.ctx.storage.transactionSync(() => {
+      const t = this.tenantId(tenant);
+      for (const a of rows.accounts ?? []) this.setAccount(a.login, a.id, a.type, a.bot_owner, a.seq);
+      for (const m of rows.org_members ?? []) this.setMember(m.login, m.role, m.seq);
+      for (const b of rows.org_base ?? []) this.setBase(b.base, b.seq);
+      for (const x of rows.teams ?? []) this.setTeam(x.tid, x.slug, x.deleted, x.seq);
+      for (const m of rows.team_members ?? []) this.setTeamMember(m.tid, m.login, m.present, m.seq);
+      for (const r of rows.repos ?? []) {
+        if (r.created_at === null) continue;
+        this.sql.exec(
+          `INSERT INTO repos (id, repo, owner, created_at, visibility, head, refs, updated_at, last_push, open_reviews, state_v, seen_seq)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET created_at = COALESCE(repos.created_at, excluded.created_at), seen_seq = MAX(repos.seen_seq, excluded.seen_seq),
+             head = CASE WHEN excluded.state_v > repos.state_v THEN excluded.head ELSE repos.head END,
+             refs = CASE WHEN excluded.state_v > repos.state_v THEN excluded.refs ELSE repos.refs END,
+             updated_at = CASE WHEN excluded.state_v > repos.state_v THEN excluded.updated_at ELSE repos.updated_at END,
+             last_push = CASE WHEN excluded.state_v > repos.state_v THEN excluded.last_push ELSE repos.last_push END,
+             open_reviews = CASE WHEN excluded.state_v > repos.state_v THEN excluded.open_reviews ELSE repos.open_reviews END,
+             state_v = MAX(repos.state_v, excluded.state_v)
+           WHERE repos.deleted = 0`,
+          r.id, r.repo, ownerOf(r.repo), r.created_at, r.visibility, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.seen_seq,
+        );
+      }
+      for (const a of rows.access ?? []) this.setAccess(a.rid, a.login, a.role, a.refs, a.seq);
+      for (const g of rows.team_grants ?? []) this.setTeamGrant(g.rid, g.tid, g.role, g.seq);
+      for (const r of rows.review_index ?? []) this.setReview(t, r.rid, r.repo, r.kind, r.number, r.state, r.updated_at, r.data, r.v);
+      // What the backfill brought may change who reads what: recheck those it names.
+      for (const m of [...(rows.org_members ?? []), ...(rows.team_members ?? [])]) this.job("login", m.login);
+      for (const r of [...(rows.repos ?? []), ...(rows.access ?? []).map((a) => ({ id: a.rid })), ...(rows.team_grants ?? []).map((g) => ({ id: g.rid }))]) this.job("repo", r.id);
+      if (rows.org_base?.length) this.job("all", 0);
+      for (const f of rows.feed ?? []) {
+        if (isReviewAlias(f.type)) continue;
+        feed = true;
+        this.sql.exec(
+          "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          t, f.rid, f.repo, f.repo_seq, f.type, f.agent, f.agent_id, f.kind, f.at, f.data,
+        );
+      }
+    });
+    await this.schedule(feed);
+    if (this.busy()) await alarmBy(this.ctx.storage, Date.now());
+  }
+
+
+  // ---- a person's view across tenants, as the source: readers, rechecks, the outbox ----
+
+  /** Rechecks or items waiting. */
+  private busy(): boolean {
+    return this.sql.exec("SELECT 1 FROM jobs LIMIT 1").toArray().length > 0 || this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0;
+  }
+
+  /** Queue a recheck (a repeat starts the same one over: the state it rechecks changed again). */
+  private job(kind: "repo" | "login" | "all" | "copy", arg: string | number): void {
+    this.sql.exec("INSERT INTO jobs (kind, arg) VALUES (?, ?) ON CONFLICT (kind, arg) DO UPDATE SET after = ''", kind, String(arg));
+  }
+
+  /** An item for every home that reads repository `rid`. */
+  private fan(rid: number, item: FanItem): void {
+    this.sql.exec("INSERT INTO outbox (home, item) SELECT DISTINCT home, ? FROM readers WHERE rid = ?", JSON.stringify(item), rid);
+  }
+
+  private repoRow(rid: number): RepoRow | null {
+    return this.sql.exec<RepoRow>(`SELECT ${REPO_COLS} FROM repos r WHERE r.id = ? AND r.deleted = 0`, rid).toArray()[0] ?? null;
+  }
+
+  /**
+   * Whether `login` (lowercased) reads repository `rid` here, against what its home was last told:
+   * a new or changed role is a `view` for its home (and, for a home that had no reader of the
+   * repository, a copy of its recent feed and reviews), a lost one an `unview`. Logins homed here
+   * read this tenant directly; logins without a known home aren't fed.
+   */
+  private check(rid: number, login: string): void {
+    const self = this.self();
+    const home = this.sql.exec<{ tenant: number }>("SELECT tenant FROM homes WHERE login = ?", login).toArray()[0]?.tenant;
+    const cur = this.sql.exec<{ role: string; home: number }>("SELECT role, home FROM readers WHERE rid = ? AND login = ?", rid, login).toArray()[0];
+    const rk =
+      home === undefined || home === self
+        ? 0
+        : (this.sql.exec<{ rk: number }>(`SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ? AND r.deleted = 0 AND r.created_at IS NOT NULL`, ...rankArgs(login), rid).toArray()[0]?.rk ?? 0);
+    const role = roleOf(rk);
+    const now = Date.now();
+    if (cur && (!role || cur.home !== home)) {
+      this.sql.exec("DELETE FROM readers WHERE rid = ? AND login = ?", rid, login);
+      this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", cur.home, JSON.stringify({ k: "unview", login, rid, at: now } satisfies FanItem));
+    }
+    if (!role || home === undefined || (cur && cur.role === role && cur.home === home)) return;
+    const fresh = !this.sql.exec("SELECT 1 FROM readers WHERE rid = ? AND home = ? LIMIT 1", rid, home).toArray().length;
+    this.sql.exec("INSERT INTO readers (rid, login, home, role) VALUES (?, ?, ?, ?) ON CONFLICT (rid, login) DO UPDATE SET home = excluded.home, role = excluded.role", rid, login, home, role);
+    this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", home, JSON.stringify({ k: "view", login, rid, role, at: now, repo: this.repoRow(rid)! } satisfies FanItem));
+    if (fresh) this.job("copy", `${rid}:${home}`);
+  }
+
+  /** One page of the oldest recheck. False when there's none. Local SQL only. */
+  private step(): boolean {
+    const j = this.sql.exec<{ id: number; kind: string; arg: string; after: string }>("SELECT id, kind, arg, after FROM jobs ORDER BY id LIMIT 1").toArray()[0];
+    if (!j) return false;
+    this.ctx.storage.transactionSync(() => {
+      let next: string | null = null;
+      if (j.kind === "repo") {
+        const rid = Number(j.arg);
+        // Everyone who may read it, or was told they do: each source's next page past the
+        // cursor (a compound SELECT has few terms here), merged, the first RECHECK_PAGE taken.
+        const page = (where: string, ...args: unknown[]) => [where, args] as const;
+        const sources = [
+          page("SELECT lower(login) AS login FROM access WHERE rid = ? AND lower(login) > ? ORDER BY 1 LIMIT ?", rid),
+          page("SELECT login FROM org_members WHERE role IS NOT NULL AND login > ? ORDER BY 1 LIMIT ?"),
+          page("SELECT DISTINCT tm.login FROM team_members tm JOIN team_grants g ON g.tid = tm.tid WHERE g.rid = ? AND tm.login > ? ORDER BY 1 LIMIT ?", rid),
+          page("SELECT login FROM readers WHERE rid = ? AND login > ? ORDER BY 1 LIMIT ?", rid),
+          page("SELECT login FROM site_admins WHERE admin = 1 AND login > ? ORDER BY 1 LIMIT ?"),
+          page("SELECT bo.bot_owner AS login FROM accounts bo WHERE bo.login = (SELECT owner FROM repos WHERE id = ?) AND bo.bot_owner > ? LIMIT ?", rid),
+        ];
+        const all = new Set<string>();
+        for (const [q, args] of sources) for (const r of this.sql.exec<{ login: string }>(q, ...args, j.after, RECHECK_PAGE)) all.add(r.login);
+        const logins = [...all].sort().slice(0, RECHECK_PAGE);
+        for (const l of logins) this.check(rid, l);
+        if (all.size > RECHECK_PAGE || logins.length === RECHECK_PAGE) next = logins[logins.length - 1];
+      } else if (j.kind === "login") {
+        const after = Number(j.after || 0);
+        const rids = this.sql
+          .exec<{ id: number }>("SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?", after, RECHECK_PAGE)
+          .toArray()
+          .map((r) => r.id);
+        for (const r of this.sql.exec<{ rid: number }>("SELECT rid FROM readers WHERE login = ? AND rid > ? ORDER BY rid LIMIT ?", j.arg, after, RECHECK_PAGE)) rids.push(r.rid);
+        const page = [...new Set(rids)].sort((x, y) => x - y).slice(0, RECHECK_PAGE);
+        for (const id of page) this.check(id, j.arg);
+        if (page.length === RECHECK_PAGE) next = String(page[page.length - 1]);
+      } else if (j.kind === "all") {
+        const rids = this.sql.exec<{ id: number }>("SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?", Number(j.after || 0), RECHECK_PAGE).toArray();
+        for (const r of rids) this.job("repo", r.id);
+        if (rids.length === RECHECK_PAGE) next = String(rids[rids.length - 1].id);
+      } else if (j.kind === "copy") {
+        next = this.copy(j.arg, j.after);
+      }
+      if (next === null) this.sql.exec("DELETE FROM jobs WHERE id = ?", j.id);
+      else this.sql.exec("UPDATE jobs SET after = ? WHERE id = ?", next, j.id);
+    });
+    return true;
+  }
+
+  /** One page of a repository's recent feed, then its reviews, for a home that just gained a reader of it. */
+  private copy(arg: string, after: string): string | null {
+    const [rid, home] = arg.split(":").map(Number);
+    if (!after.startsWith("r")) {
+      const from = Number(after.slice(1) || 0);
+      const rows = this.sql
+        .exec<EventRow & { repo_seq: number }>("SELECT seq, repo, repo_seq, type, agent, agent_id, kind, at, data FROM feed WHERE rid = ? AND seq > ? ORDER BY seq LIMIT ?", rid, from, RECHECK_PAGE)
+        .toArray();
+      for (const f of rows)
+        this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", home, JSON.stringify({ k: "feed", rid, repo: f.repo, repo_seq: f.repo_seq, type: f.type, agent: f.agent, agent_id: f.agent_id, kind: f.kind, at: f.at, data: f.data } satisfies FanItem));
+      return rows.length === RECHECK_PAGE ? `f${rows[rows.length - 1].seq}` : "r";
+    }
+    const [kind, number] = after.length > 1 ? [after.slice(1, after.indexOf("|")), Number(after.slice(after.indexOf("|") + 1))] : ["", 0];
+    const rows = this.sql
+      .exec<{ repo: string; kind: string; number: number; state: string; updated_at: number; data: string; v: number }>(
+        "SELECT repo, kind, number, state, updated_at, data, v FROM review_index WHERE rid = ? AND (kind, number) > (?, ?) ORDER BY kind, number LIMIT ?",
+        rid, kind, number, RECHECK_PAGE,
+      )
+      .toArray();
+    for (const r of rows) this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", home, JSON.stringify({ k: "review", rid, ...r } satisfies FanItem));
+    return rows.length === RECHECK_PAGE ? `r${rows[rows.length - 1].kind}|${rows[rows.length - 1].number}` : null;
+  }
+
+  /**
+   * One round: the oldest items of at most DELIVER_HOMES homes (≤ DELIVER_ITEMS and DELIVER_BYTES
+   * each), one receive() per home, in parallel; what was delivered leaves the outbox. False if a
+   * call failed (its items stay, for the next alarm). DELIVER_HOMES subrequests of this DO's own.
+   */
+  private async deliver(): Promise<boolean> {
+    const self = this.self();
+    const homes = this.sql.exec<{ home: number }>("SELECT DISTINCT home FROM (SELECT home FROM outbox ORDER BY n LIMIT 2000) LIMIT ?", DELIVER_HOMES).toArray();
+    if (!homes.length) return true;
+    const pages = homes.map(({ home }) => {
+      const rows = this.sql.exec<{ n: number; item: string }>("SELECT n, item FROM outbox WHERE home = ? ORDER BY n LIMIT ?", home, DELIVER_ITEMS).toArray();
+      let bytes = 0;
+      let k = 0;
+      while (k < rows.length && (k === 0 || bytes + rows[k].item.length <= DELIVER_BYTES)) bytes += rows[k++].item.length;
+      return { home, items: rows.slice(0, k).map((r) => JSON.parse(r.item) as FanItem), last: rows[k - 1].n };
+    });
+    const done = await Promise.allSettled(pages.map((p) => tenantStub(this.env, p.home).receive(p.home, self, p.items)));
+    let ok = true;
+    done.forEach((d, i) => {
+      if (d.status === "fulfilled") this.sql.exec("DELETE FROM outbox WHERE home = ? AND n <= ?", pages[i].home, pages[i].last);
+      else {
+        ok = false;
+        console.error(`tenant ${self}: delivery to ${pages[i].home} failed`, d.reason);
+      }
+    });
+    return ok;
+  }
+
+  // ---- as a home: what other tenants feed, and the direct removal's hide ----
+
+  /** Items from tenant `from`'s DO for this tenant's people (deliver()). Idempotent. */
+  async receive(to: number, from: number, items: FanItem[]): Promise<void> {
+    const gone = new Set<number>();
+    this.ctx.storage.transactionSync(() => {
+      this.tenantId(to);
+      const viewed = (rid: number) => this.sql.exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", rid).toArray().length > 0;
+      for (const it of items) {
+        if (it.k === "view") {
+          const hidden = this.sql.exec("SELECT 1 FROM hides WHERE login = ? AND tenant = ? AND rid IN (0, ?) AND at >= ?", it.login, from, it.rid, it.at).toArray().length;
+          if (hidden) continue;
+          this.sql.exec(
+            "INSERT INTO views (login, rid, tenant, role, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (login, rid) DO UPDATE SET tenant = excluded.tenant, role = excluded.role, at = excluded.at WHERE excluded.at >= views.at",
+            it.login, it.rid, from, it.role, it.at,
+          );
+          if (it.repo) this.setViewRepo(from, it.repo);
+          gone.delete(it.rid);
+        } else if (it.k === "unview") {
+          this.sql.exec("DELETE FROM views WHERE login = ? AND rid = ? AND at <= ?", it.login, it.rid, it.at);
+          if (!viewed(it.rid)) gone.add(it.rid);
+        } else if (it.k === "repo") {
+          if (viewed(it.repo.rid)) this.setViewRepo(from, it.repo);
+        } else if (it.k === "feed") {
+          if (viewed(it.rid))
+            this.sql.exec(
+              "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              from, it.rid, it.repo, it.repo_seq, it.type, it.agent, it.agent_id, it.kind, it.at, it.data,
+            );
+        } else if (it.k === "review") {
+          if (viewed(it.rid)) this.setReview(from, it.rid, it.repo, it.kind, it.number, it.state, it.updated_at, it.data, it.v);
+        }
+      }
+      for (const rid of gone) this.forget(rid);
+    });
+    await this.schedule(items.some((i) => i.k === "feed"));
+  }
+
+  /**
+   * A member or collaborator removed (the removing request calls this, after the org's or the
+   * repository's own write): `login`'s views of tenant `tenant`'s repository `rid` (0: all of the
+   * tenant's) go at once, and views the source computed before `at` don't come back. A path that
+   * still grants access comes back with the source's next recheck. Local SQL only.
+   */
+  async hide(to: number, login: string, tenant: number, rid: number, at: number): Promise<void> {
+    const lc = login.toLowerCase();
+    this.ctx.storage.transactionSync(() => {
+      this.tenantId(to);
+      this.sql.exec("INSERT INTO hides (login, tenant, rid, at) VALUES (?, ?, ?, ?) ON CONFLICT (login, tenant, rid) DO UPDATE SET at = MAX(at, excluded.at)", lc, tenant, rid, at);
+      const rids = this.sql
+        .exec<{ rid: number }>(rid ? "DELETE FROM views WHERE login = ? AND tenant = ? AND rid = ? RETURNING rid" : "DELETE FROM views WHERE login = ? AND tenant = ? RETURNING rid", lc, tenant, ...(rid ? [rid] : []))
+        .toArray();
+      for (const r of rids) if (!this.sql.exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", r.rid).toArray().length) this.forget(r.rid);
+    });
+    await alarmBy(this.ctx.storage, Date.now() + HIDE_MS);
+  }
+
+  /** No one here reads repository `rid` any more: its fed rows go (a bounded page; reads hide the rest, and the window ends them). */
+  private forget(rid: number): void {
+    this.sql.exec("DELETE FROM view_repos WHERE rid = ?", rid);
+    this.sql.exec("DELETE FROM review_index WHERE rid = ?", rid);
+    this.sql.exec("DELETE FROM feed WHERE seq IN (SELECT seq FROM feed WHERE rid = ? LIMIT 2000)", rid);
+  }
+
+  private setViewRepo(from: number, r: RepoRow): void {
+    this.sql.exec(
+      `INSERT INTO view_repos (rid, tenant, repo, visibility, created_at, head, refs, updated_at, last_push, open_reviews, state_v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (rid) DO UPDATE SET repo = excluded.repo, visibility = excluded.visibility, created_at = COALESCE(excluded.created_at, view_repos.created_at),
+         head = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.head ELSE view_repos.head END,
+         refs = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.refs ELSE view_repos.refs END,
+         updated_at = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.updated_at ELSE view_repos.updated_at END,
+         last_push = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.last_push ELSE view_repos.last_push END,
+         open_reviews = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.open_reviews ELSE view_repos.open_reviews END,
+         state_v = MAX(view_repos.state_v, excluded.state_v)`,
+      r.rid, from, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v,
+    );
+  }
+
+  // ---- reads: each one call, cursor-paginated with a page cap ----
+
+  /**
+   * Local repositories `p` reads, as a condition on the repository row `r` (with its rank as
+   * `rk`): admins all; `withPublic` adds public ones. A fine-grained token's list narrows it.
+   */
+  private only(p: Reader, col: string): { sql: string; args: unknown[] } {
+    return p.repos ? { sql: ` AND lower(${col}) IN (SELECT value FROM json_each(?))`, args: [JSON.stringify(p.repos)] } : { sql: "", args: [] };
+  }
+
+  /** `GET /api/repos`, `/user/repos`, readableRepos(): `p`'s repositories here (its home), this tenant's and those fed, by name. */
+  repoPage(p: Reader, after: string, limit: number): RepoListItem[] {
+    const lc = p.name.toLowerCase();
+    const o1 = this.only(p, "r.repo");
+    const o2 = this.only(p, "v.repo");
+    const rows = this.sql
+      .exec<SummaryRow & { role: string }>(
+        `SELECT * FROM (
+           SELECT r.repo, r.id, ${p.admin ? "'admin'" : ROLE_CASE("rk")} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+             FROM (SELECT r.*, ${RANK_SQL()} AS rk FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")}) r
+             WHERE (${p.admin ? 1 : 0} OR rk > 0)${o1.sql}
+           UNION ALL
+           SELECT v.repo, v.rid, w.role, v.created_at, v.head, v.refs, v.updated_at, v.last_push, v.open_reviews
+             FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql}
+         ) WHERE repo > ? ORDER BY repo LIMIT ?`,
+        ...rankArgs(lc), ...o1.args, lc, ...o2.args, after, Math.min(limit, 1101),
+      )
+      .toArray();
+    return rows.map((r) => ({ ...summary(r), role: r.role }));
+  }
+
+  /**
+   * `/api/v3/users/:u/repos`, `/orgs/:o/repos`: `owner`'s repositories (this tenant's) that `p`
+   * reads: public ones and those `p` reaches here, or with `all` every one. `role` is `p`'s
+   * effective role (null without one); `p.name` "" is an anonymous reader.
+   */
+  ownerRepoPage(p: Reader, owner: string, all: boolean, after: string, limit: number): (Omit<RepoListItem, "role"> & { visibility: string; role: string | null })[] {
+    const lc = p.name.toLowerCase();
+    const o = this.only(p, "r.repo");
+    const anon = !p.name;
+    const rows = this.sql
+      .exec<SummaryRow & { role: string | null; visibility: string }>(
+        `SELECT r.repo, r.id, ${p.admin ? "'admin'" : anon ? "NULL" : "CASE WHEN rk >= 3 THEN 'admin' WHEN rk = 2 THEN 'writer' WHEN rk = 1 THEN 'reader' END"} AS role,
+                r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+           FROM (SELECT r.*, ${anon ? "0" : RANK_SQL()} AS rk FROM repos r WHERE r.owner = ? AND r.deleted = 0 AND r.created_at IS NOT NULL AND r.repo > ? AND ${LIVE_NAME("r")}) r
+          WHERE (${all || p.admin ? 1 : 0} OR r.visibility = 'public' OR rk > 0)${o.sql} ORDER BY r.repo LIMIT ?`,
+        ...(anon ? [] : rankArgs(lc)), owner.toLowerCase(), after, ...o.args, Math.min(limit, 1101),
+      )
+      .toArray();
+    return rows.map((r) => ({ ...summary(r), role: r.role, visibility: r.visibility }));
+  }
+
+  /** `/api/v3/orgs/:o/teams/:t/repos`: this tenant's facts for named repositories (≤ 101 handles, any case). */
+  reposByName(names: string[]) {
+    if (!names.length) return [];
+    return this.sql
+      .exec<{ repo: string; id: number; visibility: string; created_at: number | null; head: string | null; updated_at: number | null; last_push: string | null }>(
+        `SELECT repo, id, visibility, created_at, head, updated_at, last_push FROM repos r WHERE lower(repo) IN (SELECT value FROM json_each(?)) AND deleted = 0 AND created_at IS NOT NULL AND ${LIVE_NAME("r")}`,
+        JSON.stringify(names.slice(0, 101).map((n) => n.toLowerCase())),
+      )
+      .toArray()
+      .map((r) => ({
+        name: r.repo,
+        id: r.id,
+        visibility: r.visibility,
+        createdAt: r.created_at ?? 0,
+        defaultBranch: r.head,
+        updatedAt: r.updated_at,
+        lastPushAt: r.last_push ? ((JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])?.at ?? null) : null,
+      }));
+  }
+
+  /**
+   * Rows of `table` (aliased `x`, with `rid`) that `p` reads: with `repo` (a handle), that one
+   * repository's, if `p` reads it here or it's public; without, this tenant's that `p` reads and
+   * those fed for `p`. The SQL condition and its arguments, and each row's role as `role`.
+   */
+  private visible(p: Reader, repo: string | null): { where: string; role: string; args: unknown[]; roleArgs: unknown[] } {
+    const lc = p.name.toLowerCase();
+    const o = this.only(p, "x.repo");
+    const local = `(SELECT ${RANK_SQL()} FROM repos r WHERE r.id = x.rid AND r.deleted = 0)`;
+    const role = p.admin ? "'admin'" : `COALESCE((SELECT w.role FROM views w WHERE w.rid = x.rid AND w.login = ?), ${ROLE_CASE(local)})`;
+    const roleArgs = p.admin ? [] : [lc, ...rankArgs(lc), ...rankArgs(lc)]; // ROLE_CASE names `local` twice
+    if (repo !== null) {
+      const cur = "x.rid = (SELECT id FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1)";
+      if (p.admin) return { where: `${cur}${o.sql}`, role, args: [repo, ...o.args], roleArgs };
+      return {
+        where: `${cur} AND ((SELECT visibility FROM repos WHERE id = x.rid) = 'public' OR ${local} > 0)${o.sql}`,
+        role,
+        args: [repo, ...rankArgs(lc), ...o.args],
+        roleArgs,
+      };
+    }
+    const fed = "x.rid IN (SELECT rid FROM views WHERE login = ?)";
+    if (p.admin) return { where: `(x.rid IN (SELECT id FROM repos WHERE deleted = 0) OR x.rid IN (SELECT rid FROM views))${o.sql}`, role, args: [...o.args], roleArgs };
+    return { where: `(${fed} OR ${local} > 0)${o.sql}`, role, args: [lc, ...rankArgs(lc), ...o.args], roleArgs };
+  }
+
+  /** `GET /api/reviews`: one page of reviews and pull requests `p` reads. "recent" newest update first, "waiting" oldest first. */
+  reviewPage(p: Reader, q: { states: string[] | null; repo: string | null; kind?: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
+    const v = this.visible(p, q.repo);
+    const where = [v.where];
+    const args: unknown[] = [...v.args];
+    if (q.states) {
+      where.push("x.state IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(q.states));
+    }
+    if (q.kind) {
+      where.push("x.kind = ?");
+      args.push(q.kind);
+    }
+    const op = q.order === "waiting" ? ">" : "<";
+    if (q.after) {
+      const m = /^(\d+):(\d+):([a-z_]+):(.*)$/.exec(q.after);
+      if (m) {
+        where.push(`(x.updated_at, x.number, x.kind, x.repo) ${op} (?, ?, ?, ?)`);
+        args.push(Number(m[1]), Number(m[2]), m[3], m[4]);
+      }
+    }
+    const dir = q.order === "waiting" ? "ASC" : "DESC";
+    const rows = this.sql
+      .exec<{ repo: string; kind: string; number: number; updated_at: number; data: string; role: string }>(
+        `SELECT x.repo, x.kind, x.number, x.updated_at, x.data, ${v.role} AS role FROM review_index x WHERE ${where.join(" AND ")}
+         ORDER BY x.updated_at ${dir}, x.number ${dir}, x.kind ${dir}, x.repo ${dir} LIMIT ?`,
+        ...v.roleArgs, ...args, q.limit + 1,
+      )
+      .toArray();
+    const more = rows.length > q.limit;
+    const page = rows.slice(0, q.limit);
+    const last = page[page.length - 1];
+    return {
+      reviews: page.map((r) => {
+        const data = JSON.parse(r.data) as Record<string, unknown>;
+        return r.kind === "review" ? { ...data, source: `refs/reviews/${r.number}`, repo: r.repo, role: r.role } : { ...data, kind: r.kind, repo: r.repo, role: r.role };
+      }),
+      cursor: more && last ? `${last.updated_at}:${last.number}:${last.kind}:${last.repo}` : null,
+    };
+  }
+
+  /**
+   * One probe of the feed `p` reads here (src/events/tenant-reads.ts long-polls with a few). A
+   * cursor from another feed, or older than the window, throws CursorGone with where to resume.
+   */
+  events(t: number, p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } {
+    const head = this.sql.exec<{ s: number | null; gone: number | null }>("SELECT (SELECT MAX(seq) FROM feed) AS s, (SELECT through FROM feed_window WHERE id = 1) AS gone").one();
+    const top = Math.max(head.s ?? 0, feedBase(t) - 1);
+    if (q.after > 0 && (!sameSlot(t, q.after) || (head.gone && q.after < head.gone))) throw new CursorGone(top);
+    const v = this.visible(p, q.repo ?? null);
+    const where = ["x.seq > ?", v.where];
+    const args: unknown[] = [q.after, ...v.args];
+    if (q.agent) {
+      where.push("x.agent = ?");
+      args.push(q.agent);
+    }
+    if (q.types?.length) {
+      where.push("x.type IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify(q.types));
+    }
+    const rows = this.sql
+      .exec<EventRow>(`SELECT x.seq, x.repo, x.type, x.agent, x.agent_id, x.kind, x.at, x.data FROM feed x WHERE ${where.join(" AND ")} ORDER BY x.seq ${q.last ? "DESC" : ""} LIMIT ?`, ...args, q.last ?? q.limit)
+      .toArray();
+    if (q.last) rows.reverse();
+    // With `last`, or no match, the cursor is the head: everything up to it has been considered.
+    const cursor = !q.last && rows.length ? rows[rows.length - 1].seq : Math.max(q.after, top);
+    return { events: rows.map(outEvent), cursor: String(cursor) };
+  }
+
+  /** events(), with a cursor it can't answer as `{gone}` (an error's class doesn't survive the call). */
+  eventsOrGone(t: number, p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } | { gone: number } {
+    try {
+      return this.events(t, p, q);
+    } catch (e) {
+      if (e instanceof CursorGone) return { gone: e.through };
+      throw e;
+    }
+  }
+
+  /** Per agent of this tenant (≤ 100): the repositories it reaches, and when it last updated a ref (ms, or null). */
+  agentStats(agents: { login: string; id: number }[]): Record<string, { repos: number; pushedAt: number | null }> {
+    const out: Record<string, { repos: number; pushedAt: number | null }> = {};
+    for (const a of agents.slice(0, 100)) {
+      const lc = a.login.toLowerCase();
+      const r = this.sql
+        .exec<{ repos: number; t: number | null }>(
+          `SELECT (SELECT COUNT(*) FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${RANK_SQL()} > 0) + (SELECT COUNT(*) FROM views WHERE login = ?) AS repos,
+                  (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ? AND type = 'ref.updated'
+                                       UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)) AS t`,
+          ...rankArgs(lc), lc, a.id, a.login,
+        )
+        .one();
+      out[a.login] = { repos: r.repos, pushedAt: r.t ?? null };
+    }
+    return out;
+  }
+
+  /**
+   * Readers of this tenant's repositories among `logins` (the notify consumer drops the rest):
+   * whoever reads it here by any path, site admins (`admins`, from the directory), and everyone for
+   * a public repository. With `seq` (the notifying event's), a repository whose earlier events
+   * this tenant hasn't applied yet is listed in `behind` instead. `teams` (`org/slug`, from
+   * `@org/team` mentions) expand to the present members (≤ TEAM_MEMBERS) who read it, when `actor`
+   * can see the team: a member of the org, or a site admin.
+   */
+  readersOf(items: { repo: string; logins: string[]; seq?: number; teams?: string[]; actor?: string }[], admins: string[] = []): Readers {
+    const out: Record<string, string[]> & { behind?: string[] } = {};
+    const teams: Record<string, Record<string, string[]>> = {};
+    const isAdmin = new Set(admins.map((a) => a.toLowerCase()));
+    for (const it of items.slice(0, 100)) {
+      const r = this.sql.exec<{ id: number; v: string; seen: number }>("SELECT id, visibility AS v, seen_seq AS seen FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1", it.repo).toArray()[0];
+      if (it.seq !== undefined && (r?.seen ?? 0) < it.seq - 1) {
+        (out.behind ??= []).push(it.repo);
+        continue;
+      }
+      const readable = (logins: string[]) => (!r ? logins.filter((l) => isAdmin.has(l.toLowerCase())) : r.v === "public" ? logins : logins.filter((l) => isAdmin.has(l.toLowerCase()) || this.rank(r.id, l.toLowerCase()) > 0));
+      // Several events of one repository in a batch: their readers add up (reading is the
+      // repository's, not the event's), never the last event's alone.
+      out[it.repo] = [...new Set([...(out[it.repo] ?? []), ...readable(it.logins.slice(0, 500))])];
+      const ts = (it.teams ?? []).slice(0, MAX_TEAMS);
+      if (!ts.length || !it.actor) continue;
+      const actor = it.actor.toLowerCase();
+      for (const team of ts) {
+        const [org, slug] = team.toLowerCase().split("/", 2);
+        if (!org || !slug) continue;
+        const ours = this.sql.exec("SELECT 1 FROM accounts WHERE login = ? AND type = 'Organization'", org).toArray().length > 0;
+        if (!ours) continue;
+        if (!isAdmin.has(actor) && !this.sql.exec("SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL", actor).toArray().length) continue;
+        const members = this.sql
+          .exec<{ login: string }>(
+            `SELECT tm.login FROM teams t JOIN team_members tm ON tm.tid = t.tid AND tm.present = 1 WHERE lower(t.slug) = ? AND t.deleted = 0 ORDER BY tm.login LIMIT ?`,
+            slug, TEAM_MEMBERS,
+          )
+          .toArray()
+          .map((m) => m.login);
+        const t = (teams[it.repo] ??= {});
+        t[team] = [...new Set([...(t[team] ?? []), ...(members.length ? readable(members) : [])])];
+      }
+    }
+    return Object.keys(teams).length ? (Object.assign(out, { teams }) as Readers) : out;
+  }
+
+  private rank(rid: number, lc: string): number {
+    return this.sql.exec<{ rk: number }>(`SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ?`, ...rankArgs(lc), rid).toArray()[0]?.rk ?? 0;
+  }
+
+  // ---- the guarded writes ----
+
+  private setAccount(login: string, id: number | null, type: string | null, botOwner: string | null, seq: number): void {
+    this.sql.exec(
+      `INSERT INTO accounts (login, id, type, bot_owner, seq) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (login) DO UPDATE SET id = excluded.id, type = excluded.type, bot_owner = COALESCE(excluded.bot_owner, accounts.bot_owner), seq = excluded.seq
+       WHERE excluded.seq > accounts.seq`,
+      login, id, type, botOwner, seq,
+    );
+  }
+
+  private setMember(login: string, role: string | null, seq: number): void {
+    this.sql.exec(
+      `INSERT INTO org_members (login, role, seq) VALUES (?, ?, ?)
+       ON CONFLICT (login) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > org_members.seq`,
+      login, role, seq,
+    );
+    // Leaving the org leaves its teams (no per-team events are sent for that).
+    if (!role) this.sql.exec("UPDATE team_members SET present = 0, seq = ? WHERE login = ? AND seq < ?", seq, login, seq);
+  }
+
+  private setBase(base: string | null, seq: number): void {
+    const was = this.sql.exec<{ base: string | null }>("SELECT base FROM org_base WHERE id = 1").toArray()[0];
+    const n = this.sql.exec(
+      `INSERT INTO org_base (id, base, seq) VALUES (1, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET base = excluded.base, seq = excluded.seq WHERE excluded.seq > org_base.seq`,
+      base, seq,
+    ).rowsWritten;
+    // A base role change reaches every member on every repository: rechecked in pages.
+    if (n && (was?.base ?? null) !== base && this.sql.exec("SELECT 1 FROM org_members WHERE role IS NOT NULL LIMIT 1").toArray().length) this.job("all", 0);
+  }
+
+  private setTeam(tid: number, slug: string | null, deleted: number, seq: number): void {
+    this.sql.exec(
+      `INSERT INTO teams (tid, slug, deleted, seq) VALUES (?, ?, ?, ?)
+       ON CONFLICT (tid) DO UPDATE SET slug = excluded.slug, deleted = excluded.deleted, seq = excluded.seq WHERE excluded.seq > teams.seq`,
+      tid, slug, deleted, seq,
+    );
+    // A deleted team's members go; its grants then reach no one (a new team of the slug has a new id).
+    if (deleted) this.sql.exec("UPDATE team_members SET present = 0, seq = ? WHERE tid = ? AND seq < ?", seq, tid, seq);
+  }
+
+  private setTeamMember(tid: number, login: string, present: number, seq: number): void {
+    // Nothing from before the team was deleted, or before the member left the org, comes back.
+    if (present) {
+      const gone = this.sql.exec<{ n: number }>(
+        `SELECT (SELECT COUNT(*) FROM teams WHERE tid = ? AND deleted = 1 AND seq > ?)
+              + (SELECT COUNT(*) FROM org_members WHERE login = ? AND role IS NULL AND seq > ?) AS n`,
+        tid, seq, login, seq,
+      ).one().n;
+      if (gone) return;
+    }
+    this.sql.exec(
+      `INSERT INTO team_members (tid, login, present, seq) VALUES (?, ?, ?, ?)
+       ON CONFLICT (tid, login) DO UPDATE SET present = excluded.present, seq = excluded.seq WHERE excluded.seq > team_members.seq`,
+      tid, login, present, seq,
+    );
+  }
+
+  private setTeamGrant(rid: number, tid: number, role: string | null, seq: number): void {
+    this.sql.exec(
+      `INSERT INTO team_grants (rid, tid, role, seq) VALUES (?, ?, ?, ?)
+       ON CONFLICT (rid, tid) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > team_grants.seq`,
+      rid, tid, legacyRole(role), seq,
+    );
+  }
+
+  private setAccess(rid: number, login: string, rawRole: string | null, refs: string | null, seq: number): void {
+    this.sql.exec(
+      `INSERT INTO access (rid, login, role, refs, seq) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (rid, login) DO UPDATE SET role = excluded.role, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,
+      rid, login, legacyRole(rawRole), refs, seq,
+    );
+  }
+
+  private setReview(t: number, rid: number, repo: string, kind: string, number: number, state: string, updatedAt: number, data: string, v: number): number {
+    return this.sql.exec(
+      `INSERT INTO review_index (rid, tenant, repo, kind, number, state, updated_at, data, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (rid, kind, number) DO UPDATE SET repo = excluded.repo, state = excluded.state, updated_at = excluded.updated_at, data = excluded.data, v = excluded.v
+       WHERE excluded.v > review_index.v`,
+      rid, t, repo, kind, number, state, updatedAt, data, v,
+    ).rowsWritten;
+  }
+
+  /** Membership, teams and base role from an organization's Account DO; an account's own `account` events. */
+  private applyOrgEvent(ev: OrgEvent): void {
+    const p = ev.payload as Record<string, unknown>;
+    const seq = ev.seq;
+    if (ev.type === "account") {
+      const a = (p.account ?? {}) as { id?: number; login?: string; type?: string; owner?: string | null };
+      const login = lc(a.login) ?? ev.organization.login.toLowerCase();
+      this.setAccount(login, a.id ?? null, a.type ?? null, a.type === "Bot" ? lc(a.owner) : null, seq);
+      // An organization starts with the base role it was made with (the Account DO's default: read).
+      if (a.type === "Organization") this.setBase("default_repository_permission" in p ? baseOf(p.default_repository_permission) : "reader", seq);
+      // Site administrators administer the built-in org's repositories (the consumer sends their account events here too).
+      if (this.self() === ACCEPTANCE_TENANT && "site_admin" in p && a.id !== ACCEPTANCE_TENANT) {
+        const was = this.sql.exec<{ admin: number }>("SELECT admin FROM site_admins WHERE login = ?", login).toArray()[0]?.admin ?? 0;
+        this.sql.exec(
+          "INSERT INTO site_admins (login, admin, seq) VALUES (?, ?, ?) ON CONFLICT (login) DO UPDATE SET admin = excluded.admin, seq = excluded.seq WHERE excluded.seq > site_admins.seq",
+          login, p.site_admin ? 1 : 0, seq,
+        );
+        if (was !== (p.site_admin ? 1 : 0)) this.job("login", login);
+      }
+    } else if (ev.type === "organization") {
+      if (ev.action === "edited" && "default_repository_permission" in p) this.setBase(baseOf(p.default_repository_permission), seq);
+      const m = (p.membership ?? null) as { user?: { login?: string }; role?: string } | null;
+      const login = lc(m?.user?.login);
+      if (login && (ev.action === "member_added" || ev.action === "member_removed")) {
+        this.setMember(login, ev.action === "member_added" ? (m!.role === "admin" ? "admin" : "member") : null, seq);
+        this.job("login", login);
+      }
+    } else if (ev.type === "team") {
+      const t = (p.team ?? null) as { id?: number; slug?: string } | null;
+      if (typeof t?.id === "number") this.setTeam(t.id, t.slug ?? null, ev.action === "deleted" ? 1 : 0, seq);
+      // A deleted team's members may lose what it granted: everyone is rechecked, in pages.
+      if (ev.action === "deleted") this.job("all", 0);
+    } else if (ev.type === "membership" && p.scope === "team") {
+      const t = (p.team ?? null) as { id?: number } | null;
+      const login = lc((p.member as { login?: string } | undefined)?.login);
+      if (typeof t?.id === "number" && login) {
+        this.setTeamMember(t.id, login, ev.action === "added" ? 1 : 0, seq);
+        this.job("login", login);
+      }
+    }
+  }
+
+  /**
+   * The repository's row, made if new. A repository deleted is `stale`: late events for it change
+   * nothing (ids are never reused, so a recreated one is another row). Two live rows may share a
+   * name for a while (a rename and a recreation arrive in any order): reads by name take the newest
+   * (LIVE_NAME), and the older one's own rename or deletion settles it.
+   */
+  private current(rid: number, repo: string): { stale: boolean } {
+    this.sql.exec("INSERT OR IGNORE INTO repos (id, repo, owner) VALUES (?, ?, ?)", rid, repo, ownerOf(repo));
+    return { stale: this.sql.exec<{ deleted: number }>("SELECT deleted FROM repos WHERE id = ?", rid).one().deleted === 1 };
+  }
+
+  /** `repository deleted`: the repository's grants and reviews go, its summary empties, and its feed hides (reads skip deleted rows). */
+  private applyDeleted(rid: number): void {
+    this.sql.exec("DELETE FROM access WHERE rid = ?", rid);
+    this.sql.exec("DELETE FROM team_grants WHERE rid = ?", rid);
+    this.sql.exec("DELETE FROM review_index WHERE rid = ?", rid);
+    this.sql.exec(
+      `UPDATE repos SET deleted = 1, created_at = NULL, visibility = 'private', head = NULL, refs = 0, updated_at = NULL, last_push = NULL, open_reviews = 0 WHERE id = ?`,
+      rid,
+    );
+  }
+
+  private applyEvent(t: number, ev: RepoEvent): number {
+    const rid = ev.repo.id;
+    if (!rid) return 0;
+    const repo = handleOf(ev.repo.full_name);
+    const p = ev.payload as Record<string, unknown>;
+    const at = Date.parse(ev.at);
+    if (this.current(rid, repo).stale) return 0;
+    this.sql.exec("UPDATE repos SET seen_seq = MAX(seen_seq, ?), repo = ? WHERE id = ?", ev.seq, repo, rid);
+    if (ev.type === "repository") {
+      if (ev.action === "created") {
+        this.sql.exec("UPDATE repos SET created_at = COALESCE(created_at, ?), visibility = ? WHERE id = ?", at, ev.repo.visibility, rid);
+        for (const c of (p.collaborators ?? []) as { login: string; role: string; refs: string[] | null }[])
+          this.setAccess(rid, c.login, c.role, c.refs ? JSON.stringify(c.refs) : null, ev.seq);
+        this.job("repo", rid);
+      } else if (ev.action === "deleted") {
+        this.applyDeleted(rid);
+        this.job("repo", rid);
+        return 0;
+      } else if (ev.action === "publicized" || ev.action === "privatized") {
+        this.sql.exec("UPDATE repos SET visibility = ? WHERE id = ?", ev.action === "publicized" ? "public" : "private", rid);
+        const row = this.repoRow(rid);
+        if (row) this.fan(rid, { k: "repo", repo: row });
+      }
+    } else if (ev.type === "team" || ev.type === "team_add") {
+      const tm = (p.team ?? null) as { id?: number | null; permission?: string } | null;
+      if (typeof tm?.id === "number") {
+        this.setTeamGrant(rid, tm.id, ev.action === "removed_from_repository" ? null : String(p.permission ?? tm.permission ?? "read"), ev.seq);
+        this.job("repo", rid);
+      }
+    } else if (ev.type === "member") {
+      const login = (p.member as { login?: string } | undefined)?.login;
+      const refs = (p.refs as string[] | null) ?? null;
+      if (login) {
+        this.setAccess(rid, login, ev.action === "removed" ? null : String(p.role ?? "reader"), refs ? JSON.stringify(refs) : null, ev.seq);
+        this.check(rid, login.toLowerCase());
+      }
+    }
+    const row = feedRow(ev);
+    // The deprecated review.* aliases aren't kept: each act's pull_request twin is (docs/API.md, Events).
+    if (!row || isReviewAlias(row.type)) return 0;
+    const data = JSON.stringify(slimData(row.data));
+    const n = this.sql.exec(
+      "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      t, rid, repo, ev.seq, row.type, ev.actor.login, ev.actor.id || null, kindOf(ev), at, data,
+    ).rowsWritten;
+    // Every home that reads the repository gets the slim row too.
+    if (n) this.fan(rid, { k: "feed", rid, repo, repo_seq: ev.seq, type: row.type, agent: ev.actor.login, agent_id: ev.actor.id || null, kind: kindOf(ev), at, data });
+    return n;
+  }
+
+  private applyState(m: StateMessage): void {
+    const rid = m.repo.id;
+    if (!rid) return;
+    const repo = handleOf(m.repo.full_name);
+    if (this.current(rid, repo).stale) return;
+    const t = Number(this.meta("tenant"));
+    const s = m.summary as RepoSummaryRow | null;
+    if (s) {
+      const n = this.sql.exec(
+        `UPDATE repos SET head = ?, refs = ?, updated_at = ?, last_push = ?, open_reviews = ?, state_v = ? WHERE id = ? AND state_v < ?`,
+        s.head, s.refs, s.updatedAt, s.lastPush ? JSON.stringify(s.lastPush) : null, s.openReviews, m.v, rid, m.v,
+      ).rowsWritten;
+      const row = n ? this.repoRow(rid) : null;
+      if (row) this.fan(rid, { k: "repo", repo: row });
+    }
+    for (const r of m.reviews) {
+      const data = JSON.stringify(r.data);
+      if (this.setReview(t, rid, repo, r.kind, r.id, r.state, r.updated_at, data, m.v))
+        this.fan(rid, { k: "review", rid, repo, kind: r.kind, number: r.id, state: r.state, updated_at: r.updated_at, data, v: m.v });
+    }
+  }
+}

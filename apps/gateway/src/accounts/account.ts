@@ -32,6 +32,12 @@ import * as QueueSql from "./queue/queue-sql";
 
 export type AccountType = "User" | "Bot" | "Organization";
 
+/**
+ * An account's tenant (program reads.md "Tenants"): users and organizations are their own; a Bot
+ * belongs to its owner's (the Registry's account_tenants says the same: registry.ts createAccount).
+ */
+export const tenantOf = (a: { id: number; type: string; ownerId: number | null }): number => (a.type === "Bot" && a.ownerId ? a.ownerId : a.id);
+
 export interface AccountInfo {
   id: number;
   login: string;
@@ -162,6 +168,8 @@ export interface Verified {
 export interface OwnerView {
   type: AccountType;
   login: string;
+  /** The account's id; an org's is its tenant's (src/tenant.ts). */
+  id: number;
   baseRole: Role | null;
   botOwner: string | null;
   /** teams: ids (can() matches grants by id); slugs: the same teams' slugs (CODEOWNERS' `@org/slug`). */
@@ -370,14 +378,14 @@ export class Account extends DurableObject<Env> {
    * list of site admins, for notification recipients) comes from its own outbox; the envelope's
    * `organization` is the account itself, users and bots too.
    */
-  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null }): Promise<boolean> {
+  async create(a: { id: number; login: string; type: AccountType; name?: string; bio?: string; owner?: string | null; ownerId?: number | null; siteAdmin?: boolean; baseRole?: Role | null; tenant?: number }): Promise<boolean> {
     if (this.info()) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
         "INSERT INTO account (id, login, type, name, bio, owner, owner_id, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         a.id, a.login, a.type, a.name ?? "", a.bio ?? "", a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.siteAdmin ? 1 : 0, a.type === "Organization" ? (a.baseRole ?? "read") : null, Date.now(),
       );
-      setOrgIdentity(this.sql, { id: a.id, login: a.login });
+      setOrgIdentity(this.sql, { id: a.id, login: a.login, tenant: a.tenant ?? tenantOf({ id: a.id, type: a.type, ownerId: a.owner ? (a.ownerId ?? null) : null }) });
       emit(this.sql, { type: "account", action: "created", actor: SYSTEM, payload: { account: { id: a.id, login: a.login, type: a.type, ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}) }, site_admin: !!a.siteAdmin } });
     });
     await this.outbox.flush();
@@ -727,9 +735,15 @@ export class Account extends DurableObject<Env> {
     return this.info();
   }
 
+  /** Where this account's events come from, with its tenant (DOs from before tenants get theirs here). */
+  private identify(a: AccountInfo): void {
+    const o = orgIdentity(this.sql);
+    if (!o || !o.tenant) setOrgIdentity(this.sql, { id: a.id, login: a.login, tenant: tenantOf(a) });
+  }
+
   /** An `account` event about this account (inside the caller's transaction). */
   private accountEvent(a: AccountInfo, action: string, by: EventActor): void {
-    if (!orgIdentity(this.sql)) setOrgIdentity(this.sql, { id: a.id, login: a.login });
+    this.identify(a);
     emit(this.sql, { type: "account", action, actor: by, payload: { account: { id: a.id, login: a.login, type: a.type } } });
   }
 
@@ -974,7 +988,7 @@ export class Account extends DurableObject<Env> {
         membership = { role: m.role, teams: rows.map((t) => String(t.tid)), slugs: rows.map((t) => t.slug) };
       }
     }
-    return { type: a.type, login: a.login, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership };
+    return { type: a.type, login: a.login, id: a.id, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership };
   }
 
   private org(): AccountInfo {
@@ -991,7 +1005,7 @@ export class Account extends DurableObject<Env> {
     const out = this.ctx.storage.transactionSync(() => {
       const org = this.org();
       const r = fn(org);
-      if (r.events.length && !orgIdentity(this.sql)) setOrgIdentity(this.sql, { id: org.id, login: org.login });
+      if (r.events.length) this.identify(org);
       for (const e of r.events) emit(this.sql, { type: e.type, action: e.action, actor: by, payload: e.payload });
       return r.out;
     });

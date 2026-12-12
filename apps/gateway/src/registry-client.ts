@@ -5,6 +5,7 @@
 import { query, type Query, wrote } from "./d1";
 import { registry } from "./env";
 import type { AccountItem, AccountRef, Principal, PrincipalItem, Role, Written } from "./registry";
+import type { RepoListItem } from "./events/feed";
 
 /** At most this many logins per lookup (callers page above it). */
 export const MAX_LOGINS = 1000;
@@ -39,6 +40,32 @@ export function principalsQuery(p: Principal, after = "", limit = 500, only: str
          FROM agents a WHERE a.name > ? ${only === null ? "" : "AND a.name = ?"} AND ${visible} ORDER BY a.name LIMIT ?`,
     params: [...sc.args, after, ...(only === null ? [] : [only]), ...(p.admin ? [] : [p.name, p.name]), limit],
   };
+}
+
+/**
+ * Every repository, by handle, for an administrator's `GET /api/repos` (the instance backup pages
+ * through it): an instance-wide list is the directory's, not any tenant's. What only a tenant
+ * holds (refs, open pull requests, the last push's agent) is left empty; each org's list has it.
+ * `only`: a token's repositories (lower case). One D1 query.
+ */
+export async function directoryRepoPage(env: object, after: string, limit: number, only: string[] | null): Promise<RepoListItem[]> {
+  const rows = await query<{ handle: string; id: number; created_at: number; default_branch: string | null; pushed_at: number | null; description: string | null }[]>(env, "accounts", {
+    sql: `SELECT r.handle, r.id, r.created_at, f.default_branch, f.pushed_at, f.description FROM repos r LEFT JOIN repo_facts f ON f.id = r.id
+          WHERE r.handle > ?${only ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`,
+    params: [after, ...(only ? [JSON.stringify(only)] : []), Math.min(limit, 1000)],
+  });
+  return rows.map((r) => ({
+    name: r.handle,
+    id: r.id,
+    role: "admin",
+    createdAt: r.created_at,
+    defaultBranch: r.default_branch,
+    refs: 0,
+    updatedAt: r.pushed_at,
+    lastPush: null,
+    openReviews: 0,
+    description: r.description,
+  }));
 }
 
 /** One page of principalsQuery. One D1 query. */
@@ -82,4 +109,55 @@ export async function accountPage(env: object, after = "", limit = 500): Promise
     params: [after, Math.max(1, Math.min(limit, 500))],
   } as Query<{ name: string; id: number; type: AccountRef["type"]; owner: string | null; site_admin: number; revoked: number; created_at: number }[]>);
   return rows.map((a) => ({ name: a.name, id: a.id, type: a.type, owner: a.owner, siteAdmin: !!a.site_admin, revoked: !!a.revoked, createdAt: a.created_at }));
+}
+
+/** At most this many logins per tenant lookup. */
+export const MAX_TENANT_LOGINS = 500;
+
+/**
+ * The tenants of accounts by login (lowercased → tenant id), for the consumers that route by
+ * tenant (src/events/queue.ts) and the Index's backfill. Read from D1's primary: an account made a
+ * moment ago (its first events are in the batch) is there, and these callers are off the request
+ * path. Unknown logins are left out. One D1 query (none for none). Null when DB_ACCOUNTS doesn't
+ * have the directory's tenants yet (the Registry hasn't migrated it since a deploy).
+ */
+export async function tenantsOfLogins(db: D1Database, logins: string[]): Promise<Map<string, number> | null> {
+  const want = [...new Set(logins.map((l) => l.toLowerCase()))].slice(0, MAX_TENANT_LOGINS);
+  if (!want.length) return new Map();
+  try {
+    const rows = await db
+      .withSession("first-primary")
+      .prepare("SELECT a.login_lc AS login, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(want))
+      .all<{ login: string; tenant: number }>();
+    return new Map(rows.results.map((r) => [r.login, r.tenant]));
+  } catch (e) {
+    // The Registry hasn't made DB_ACCOUNTS's tables yet: nothing is known.
+    if (/no such table/i.test(String((e as Error)?.message ?? e))) return null;
+    throw e;
+  }
+}
+
+/**
+ * Tenants of `owners` and which of `people` are site administrators, in one D1 batch on the
+ * primary (the notify consumer: who may read, decided off the request path). Logins lowercased.
+ */
+export async function ownersAndAdmins(db: D1Database, owners: string[], people: string[]): Promise<{ tenants: Map<string, number>; admins: Set<string> }> {
+  const o = [...new Set(owners.map((l) => l.toLowerCase()))].slice(0, MAX_TENANT_LOGINS);
+  const p = [...new Set(people.map((l) => l.toLowerCase()))].slice(0, MAX_LOGINS);
+  if (!o.length && !p.length) return { tenants: new Map(), admins: new Set() };
+  const s = db.withSession("first-primary");
+  try {
+    const [t, a] = await s.batch([
+      s.prepare("SELECT a.login_lc AS login, t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(o)),
+      s.prepare("SELECT login_lc AS login FROM accounts WHERE site_admin = 1 AND login_lc IN (SELECT value FROM json_each(?))").bind(JSON.stringify(p)),
+    ]);
+    return {
+      tenants: new Map((t.results as { login: string; tenant: number }[]).map((r) => [r.login, r.tenant])),
+      admins: new Set((a.results as { login: string }[]).map((r) => r.login)),
+    };
+  } catch (e) {
+    if (/no such table/i.test(String((e as Error)?.message ?? e))) return { tenants: new Map(), admins: new Set() };
+    throw e;
+  }
 }
