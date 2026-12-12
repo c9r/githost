@@ -168,6 +168,8 @@ export interface Verified {
 export interface OwnerView {
   type: AccountType;
   login: string;
+  /** The account's id; an org's is its tenant's (src/tenant.ts). */
+  id: number;
   baseRole: Role | null;
   botOwner: string | null;
   /** teams: ids (can() matches grants by id); slugs: the same teams' slugs (CODEOWNERS' `@org/slug`). */
@@ -986,7 +988,7 @@ export class Account extends DurableObject<Env> {
         membership = { role: m.role, teams: rows.map((t) => String(t.tid)), slugs: rows.map((t) => t.slug) };
       }
     }
-    return { type: a.type, login: a.login, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership };
+    return { type: a.type, login: a.login, id: a.id, baseRole: a.baseRole, botOwner: a.type === "Bot" ? a.owner : null, membership };
   }
 
   private org(): AccountInfo {
