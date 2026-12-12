@@ -169,7 +169,9 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     c.full!.owner.toLowerCase() === ACCEPTANCE_ORG ? ACCEPTANCE_TENANT : pol.ownerId && !pol.botOwner ? pol.ownerId : await tenantOfRepo(c.env, c.full!.handle);
   const [info, got] = await Promise.all([
     aff === "outside" ? null : c.repo.accessInfo(),
-    aff === "direct" ? null : tenant().then((t) => (t ? tenantStub(c.env, t).people(pol.id, aff === "all" ? "others" : "outside", after, n) : null)),
+    // Trimmed, only direct grants show (the owner is an org, never listed): the Repo DO has them all,
+    // so pages are full and there's one call fewer. The built-in org's site administrators are the tenant's.
+    aff === "direct" || (trimmed && c.full!.owner.toLowerCase() !== ACCEPTANCE_ORG) ? null : tenant().then((t) => (t ? tenantStub(c.env, t).people(pol.id, aff === "all" ? "others" : "outside", after, n) : null)),
   ]);
   const merged = new Map<string, { role: Role; sources: PeopleSource[]; refs: string[] | null }>();
   for (const x of got?.rows ?? []) merged.set(x.login, { role: x.role, sources: x.sources, refs: x.refs });
