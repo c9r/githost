@@ -72,6 +72,11 @@ for (const theme of ["light", "dark"]) {
       need(t[c], mix(t[c], 0.07, t.surface), 4.5, `${c} notice heading`);
     }
     need(t.text, mix(t.accent, 0.14, t.surface), 4.5, "text on fresh event");
+    // Stone avatars: the initial reads on every tone, and the stone holds against every ground it sits on.
+    for (const k of Object.keys(t).filter((k) => /^stone-[1-6]$/.test(k))) {
+      need(t["stone-initial"], t[k], 4.5, `avatar initial on ${k}`);
+      for (const bg of ["bg", "surface", "surface-2", "bg-page"]) need(t[k], t[bg], 3, `${k} on ${bg}`);
+    }
     assert.deepEqual(bad, []);
   });
 }
