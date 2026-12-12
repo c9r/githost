@@ -7,7 +7,7 @@ import { COPY } from "../lib/brand-copy";
 Astro.response.status = 404;
 ---
 <Layout title="Not found">
-  <ErrorState status={404} title={COPY.notFound.title} icon="search">
+  <ErrorState status={404} title={COPY.notFound.title} icon="stone">
     <p>{COPY.notFound.body}</p>
     <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go to Overview</Button><Button href={reposPath()}>Repositories</Button></Fragment>
   </ErrorState>

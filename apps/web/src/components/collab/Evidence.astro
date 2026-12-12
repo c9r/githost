@@ -35,18 +35,25 @@ const n = pull.number;
 const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c])).values()];
 const BAD = new Set(["failure", "error", "timed_out", "action_required", "cancelled"]);
 const WAIT = new Set(["queued", "in_progress", "waiting", "pending"]);
+// A check githost ran itself has a workflow run; any other check run or commit status was reported
+// to it by someone else (collab-witness: "run by githost" and "reported" are the two provenances).
 const rows = [
-  ...latest.map((c) => ({ state: ciState(c.status, c.conclusion), name: c.name, href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url, said: c.output.title ?? "" })),
-  ...statuses.map((s) => ({ state: s.state === "error" ? "error" : s.state, name: s.context, href: s.target_url, said: s.description ?? "" })),
+  ...latest.map((c) => ({ state: ciState(c.status, c.conclusion), name: c.name, href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url, said: c.output.title ?? "", ran: !!c.workflow_run_id })),
+  ...statuses.map((s) => ({ state: s.state === "error" ? "error" : s.state, name: s.context, href: s.target_url, said: s.description ?? "", ran: false })),
 ];
 const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
 const bad = rows.filter((r) => BAD.has(r.state));
 const waiting = rows.filter((r) => WAIT.has(r.state)).length;
 const ok = rows.filter((r) => r.state === "success").length;
-const other = rows.length - bad.length - waiting - ok;
+const neutral = rows.length - bad.length - waiting - ok;
+const counted = rows.length - neutral;
 const checkTone = !rows.length ? "none" : bad.length ? "bad" : waiting ? "wait" : ok ? "ok" : "none";
 const checkIcon = checkTone === "bad" ? "x-circle" : checkTone === "wait" ? "dot-fill" : checkTone === "ok" ? "check-circle" : "dot-fill";
-const checkHead = !rows.length ? "No checks" : [bad.length && `${bad.length} failing`, waiting && `${waiting} running`, ok && `${ok} passing`, other && `${other} neutral`].filter(Boolean).join(", ");
+// "3/3" when nothing is failing or running; otherwise what's wrong, out of how many. Neutral and
+// skipped checks neither pass nor fail: they're named after, not counted.
+const checkHead = !rows.length ? "No checks" : bad.length ? `${bad.length} of ${counted} failing` : waiting ? `${waiting} of ${counted} running` : counted ? `${ok}/${counted}` : `${neutral} neutral`;
+const ran = rows.filter((r) => r.ran).length, reported = rows.length - ran;
+const provenance = [ran && `${ran} run by githost`, reported && `${reported} reported`, counted && neutral && `${neutral} neutral`].filter(Boolean).join(", ");
 // The checks worth naming: failing first, then running, then the rest; each with what it said.
 const order = (s: string) => (BAD.has(s) ? 0 : WAIT.has(s) ? 1 : s === "success" ? 3 : 2);
 const named = [...rows].sort((a, b) => order(a.state) - order(b.state) || a.name.localeCompare(b.name)).slice(0, look === "band" ? 2 : 6);
@@ -56,7 +63,7 @@ const add = pull.additions ?? 0, del = pull.deletions ?? 0, changed = add + del;
 const addB = changed ? Math.round((5 * add) / Math.max(changed, 5)) : 0;
 const delB = changed ? Math.min(5 - addB, Math.round((5 * del) / Math.max(changed, 5)) || (del ? 1 : 0)) : 0;
 const blocks = [...Array(addB).fill("add"), ...Array(delB).fill("del"), ...Array(Math.max(0, 5 - addB - delB)).fill("none")];
-const files = pull.changed_files ?? 0, commits = pull.commits ?? 0;
+const files = pull.changed_files ?? 0, commits = pull.commits;
 
 // Touches: each owner set (the CODEOWNERS pattern that decided some changed paths, and its owners);
 // an owner whose approval counts at the head is marked.
@@ -83,7 +90,7 @@ const any = Object.values(has).filter(Boolean).length > 0;
     {has.checks && <div class:list={["ev-cell", `ev-checks tone-${checkTone}`]}>
       <dt>Checks</dt>
       <dd>
-        <span class="ev-lead"><span class="ev-ic" aria-hidden="true"><Icon name={checkIcon} size={16} /></span><a href="#checks">{checkHead}</a></span>
+        <span class="ev-lead"><span class="ev-ic" aria-hidden="true"><Icon name={checkIcon} size={16} /></span><a href="#checks">{checkHead}</a>{provenance && <span class="ev-quiet ev-prov">· {provenance}</span>}</span>
         {named.map((r) => <span class="ev-sub">{safe(r.href) ? <a href={safe(r.href)!}>{r.name}</a> : r.name}{r.said && <span class="ev-quiet"> · {r.said}</span>}</span>)}
         {rows.length > named.length && <span class="ev-sub ev-quiet">and {rows.length - named.length} more</span>}
         {!rows.length && <span class="ev-sub ev-quiet">Nothing reported on the head</span>}
@@ -93,7 +100,7 @@ const any = Object.values(has).filter(Boolean).length > 0;
       <dt>Changes</dt>
       <dd>
         <span class="ev-lead"><span class="ds-add">+{add}</span> <span class="ds-del">−{del}</span><span class="ds-bar" aria-hidden="true">{blocks.map((b) => <span class={`ds-b ds-${b}`} />)}</span></span>
-        <span class="ev-sub"><a href={pullFilesPath(repo, n)}>{files} {files === 1 ? "file" : "files"}</a> in <a href={pullCommitsPath(repo, n)}>{commits} {commits === 1 ? "commit" : "commits"}</a></span>
+        <span class="ev-sub"><a href={pullFilesPath(repo, n)}>{files} {files === 1 ? "file" : "files"}</a>{commits != null && <> in <a href={pullCommitsPath(repo, n)}>{commits} {commits === 1 ? "commit" : "commits"}</a></>}</span>
       </dd>
     </div>}
     {has.owners && <div class="ev-cell ev-owners">
@@ -102,9 +109,9 @@ const any = Object.values(has).filter(Boolean).length > 0;
         {!co ? <span class="ev-sub ev-quiet">Owners not checked yet</span> : !sets.length ? <><span class="ev-lead">No owned paths</span><span class="ev-sub ev-quiet">{co.file ? `Nothing in ${co.file} matches` : "No CODEOWNERS file"}</span></> : (
           look === "band" && sets.length === 1 ? <>
             <span class="ev-lead">{sets[0].path ? <code class="ev-path">{sets[0].path}</code> : "Default owners"}</span>
-            <span class="ev-sub ev-quiet">owned by {sets[0].owners.map((o, i) => <>{i > 0 && ", "}<span class:list={["ev-owner", approved.has(o) && "is-approved"]}>{o}{approved.has(o) && <Icon name="check" size={12} label="approved" />}</span></>)}{co.truncated && " · more than githost could match"}</span>
+            <span class="ev-sub ev-quiet">code owners: {sets[0].owners.map((o, i) => <>{i > 0 && ", "}<span class:list={["ev-owner", approved.has(o) && "is-approved"]}>{o}{approved.has(o) && <Icon name="check" size={12} label="approved" />}</span></>)}{co.truncated && " · more than githost could match"}</span>
           </> : <ul class="ev-sets">
-            {shown.map((s) => <li>{s.path ? <code class="ev-path">{s.path}</code> : "Default owners"} <span class="ev-quiet">owned by {s.owners.map((o, i) => <>{i > 0 && ", "}<span class:list={["ev-owner", approved.has(o) && "is-approved"]}>{o}{approved.has(o) && <Icon name="check" size={12} label="approved" />}</span></>)}</span></li>)}
+            {shown.map((s) => <li>{s.path ? <code class="ev-path">{s.path}</code> : "Default owners"} <span class="ev-quiet">code owners: {s.owners.map((o, i) => <>{i > 0 && ", "}<span class:list={["ev-owner", approved.has(o) && "is-approved"]}>{o}{approved.has(o) && <Icon name="check" size={12} label="approved" />}</span></>)}</span></li>)}
             {sets.length > shown.length && <li><a class="ev-quiet" href={pullFilesPath(repo, n)}>and {sets.length - shown.length} more owned {sets.length - shown.length === 1 ? "area" : "areas"}</a></li>}
             {co.truncated && <li class="ev-quiet">More than githost could match</li>}
           </ul>
@@ -135,6 +142,7 @@ const any = Object.values(has).filter(Boolean).length > 0;
   .ev-lead { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg-default); font-weight: var(--fw-medium); min-height: 24px; }
   .ev-sub { font-size: var(--text-meta); color: var(--fg-default); overflow-wrap: anywhere; }
   .ev-quiet { color: var(--fg-muted); }
+  .ev-prov { font-weight: var(--fw-normal); font-size: var(--text-meta); }
   .ev a { color: inherit; text-decoration-line: underline; text-decoration-color: var(--border-default); text-underline-offset: 0.18em; }
   .ev a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
   .ev-ic { display: inline-flex; color: var(--fg-muted); }

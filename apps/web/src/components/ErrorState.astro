@@ -9,11 +9,14 @@
  */
 import Icon from "./Icon.astro";
 import type { IconName } from "./icons";
-interface Props { status: number; title: string; icon: IconName }
+interface Props { status: number; title: string; icon: IconName | "stone" }
 const { status, title, icon } = Astro.props;
+// "stone": the brand's standing stone alone (mark-small's first, a quiet ink stone with nothing
+// leaning on it), for a page where nothing is wrong, only absent (the 404; lead's call).
+const STONE = "M32.88,18.68C40.32,19.2 43.65,31.69 42.13,53.38C40.79,72.56 34.65,82.05 24.07,81.31C11.57,80.44 6.82,71.35 8.24,51.01C9.52,32.71 20.85,17.84 32.88,18.68Z";
 ---
 <section class="err" aria-labelledby="err-h">
-  <span class="err-icon"><Icon name={icon} size={24} /></span>
+  <span class="err-icon">{icon === "stone" ? <svg class="err-stone" viewBox="0 0 100 100" width="26" height="26" aria-hidden="true"><path d={STONE} fill="currentColor" /></svg> : <Icon name={icon} size={24} />}</span>
   <p class="err-status">{status}</p>
   <h1 id="err-h" class="err-h">{title}</h1>
   <div class="err-body"><slot /></div>
