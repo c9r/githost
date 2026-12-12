@@ -1,0 +1,67 @@
+---
+/**
+ * A branch's merge queue (GitHub's /<owner>/<repo>/queue/<branch>): its pull requests in line,
+ * each with who opened and queued it, where it stands, and how its merge group's checks are doing;
+ * the rule's method and required checks above. Two API calls (the repository, GET …/merge-queue).
+ */
+import Blankslate from "../../../../components/Blankslate.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import ListRow from "../../../../components/collab/ListRow.astro";
+import ListSheet from "../../../../components/collab/ListSheet.astro";
+import type { IconName } from "../../../../components/icons";
+import Layout from "../../../../layouts/Layout.astro";
+import { kindOf, ms, type QueueEntry } from "../../../../lib/collab";
+import { commitPath, pullPath, repoParam } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+
+const name = repoParam(Astro.params);
+const branch = (Astro.params.branch ?? "").replace(/^refs\/heads\//, "");
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.repo(name), api.mergeQueue(name, branch)]));
+if (data instanceof Response) return data;
+const [repo, q] = data;
+const method = { MERGE: "merge commit", SQUASH: "squash", REBASE: "rebase" }[q.configuration.merge_method] ?? q.configuration.merge_method.toLowerCase();
+const checks = q.configuration.required_checks;
+/** Where an entry stands, in words, with its group's checks folded in. */
+const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | null; icon: IconName } => {
+  if (e.state === "LOCKED") return { text: `Landing on ${q.branch}`, tone: "ok", icon: "git-merge" };
+  if (e.state === "MERGEABLE") return { text: "Ready to land", tone: "ok", icon: "check" };
+  if (e.state === "AWAITING_CHECKS")
+    return e.checks?.state === "failure"
+      ? { text: `Failing on its merge group: ${e.checks.contexts.filter((c) => c.state === "failure").map((c) => c.name).join(", ")}`, tone: "bad", icon: "x" }
+      : { text: "Checks running on its merge group", tone: "author", icon: "clock" };
+  return { text: "Waiting for its turn to be built", tone: null, icon: "clock" };
+};
+---
+<Layout title={`Merge queue · ${q.branch} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
+  <div class="stack-lg">
+    <PageHeader title={`Merge queue for ${q.branch}`} description={`Lands by ${method}${checks.length ? `, once ${checks.length === 1 ? "the required check passes" : "the required checks pass"} on each merge group: ${checks.join(", ")}` : ""}.`} />
+    <ListSheet caption={`Pull requests in the ${q.branch} merge queue, in order`} empty={q.entries.length === 0}>
+      <p slot="tabs" class="mq-count">{q.entries.length === 0 ? "Empty" : `${q.entries.length} in line`}</p>
+      <Blankslate slot="empty" level={2} icon="git-merge" title={`Nothing is queued for ${q.branch}`}>
+        On a pull request into {q.branch}, choose <strong>Merge when ready</strong>, or run <code>gh pr merge --auto</code>: it joins once it's ready.
+      </Blankslate>
+      {q.entries.map((e) => {
+        const w = why(e);
+        const g = e.merge_group;
+        return (
+          <ListRow kind="pull" class="mq-row" state="open" position={e.position} href={pullPath(name, e.pull_number)} title={e.title ?? `Pull request #${e.pull_number}`} whyTone={w.tone} whyIcon={w.icon}>
+            <Fragment slot="meta">
+              <span>#{e.pull_number}</span>
+              {e.user && <><span aria-hidden="true">·</span><Who name={e.user.login} kind={kindOf(e.user)} size={16} /></>}
+              {(!e.user || e.enqueuer.login !== e.user.login) && <><span aria-hidden="true">·</span><span>queued by <Who name={e.enqueuer.login} kind={kindOf(e.enqueuer)} size={16} /></span></>}
+              <span aria-hidden="true">·</span><span><Time at={ms(e.enqueued_at)} /></span>
+            </Fragment>
+            <Fragment slot="why">{w.text}{g && <> · <a href={commitPath(name, g.head_sha)} class="mono">{g.head_sha.slice(0, 7)}</a></>}</Fragment>
+          </ListRow>
+        );
+      })}
+    </ListSheet>
+    <p class="small muted">Each pull request is tested on top of those ahead of it, on a <code>gh-readonly-queue/{q.branch}/…</code> branch, then {q.branch} moves to it, in order. One that fails leaves, and those behind it are rebuilt without it.</p>
+  </div>
+</Layout>
+<style>
+  .mq-count { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-default); min-height: 2rem; display: flex; align-items: center; }
+</style>

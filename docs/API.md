@@ -1118,10 +1118,18 @@ checks at its head.
 enqueuer, the author, or anyone who may merge can do this. It returns the entry as it was.
 
 **Reading the queue.**
-- `GET /merge-queue?branch=` (`Repository.mergeQueue`): `{branch, configuration, entries}`.
+- `GET /merge-queue?branch=` (`Repository.mergeQueue`): `{branch, url, configuration, entries}`.
+  Each entry also has the pull request's `title` and `user`. `url` is the queue's page,
+  `/<owner>/<repo>/queue/<branch>`.
 - Every pull request JSON has `merge_queue_required` (`isMergeQueueEnabled`) and
   `merge_queue_entry`, which is `{pull_number, position, state, enqueued_at, enqueuer, jump,
-  base_ref, head_sha, merge_group: {head_sha, head_ref, base_sha} | null}` or null.
+  base_ref, head_sha, merge_group: {head_sha, head_ref, base_sha} | null, checks}` or null.
+- `checks` is the group head's required checks: `{state: success|failure|pending, contexts:
+  [{name, state: success|failure|pending|missing, check_run_id, workflow, url}]}`, or null before
+  the group is built. These come from the repository's own rows and cost no extra call.
+- **What the caller may do.** On a queue base, the `viewer` block adds `can_enqueue` ("Merge when
+  ready", which turns on auto-merge) and `can_dequeue` ("Remove from queue", or turning auto-merge
+  back off before it enters). The reason is in `reasons` when one is false.
 - `state` is GitHub's `MergeQueueEntryState`: QUEUED, AWAITING_CHECKS, MERGEABLE, UNMERGEABLE or
   LOCKED.
 
@@ -1155,7 +1163,8 @@ their deletion and the branch's fast-forward are ref updates attributed to the e
 appear in the acceptance log (`GET /acceptance/repos/<name>/log`) and in `push` events. A
 repository without a queue has none of this.
 
-**Not yet.** `HEADGREEN` is accepted and behaves as `ALLGREEN`. `min_entries_to_merge` only
+**Not yet.** `grouping_strategy` `HEADGREEN` is refused (422): every entry lands on its own
+group's checks, which is `ALLGREEN`. `min_entries_to_merge` only
 holds the first build until that many entries wait (or the wait runs out). Estimated times are
 null.
 

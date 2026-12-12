@@ -11,8 +11,9 @@
  */
 import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullReview } from "../../lib/collab";
-import { blockerChecks, kindOf } from "../../lib/collab";
-import { commitPath, jobPath } from "../../lib/format";
+import { blockerChecks, kindOf, queueAbilities } from "../../lib/collab";
+import { ordinal } from "../../lib/collab-forms";
+import { commitPath, jobPath, queuePath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Who from "../Who.astro";
@@ -32,7 +33,8 @@ interface Props {
   statuses?: CommitStatus[];
 }
 const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [], counts = false } = Astro.props;
-const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull");
+// On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
+const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
 const needMore = reviewBlock.find((b) => b.reason === "approval required");
 // Shown in their own rows: approvals (above), draft and conflict (below). Everything else from
@@ -80,6 +82,33 @@ const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
 const tone = can.ok ? "ok" : conflict || changes.length ? "bad" : "wait";
 const sub = can.ok ? `Everything ${pull.base.ref} asks for is in place.` : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : changes.length ? `${pull.user.login} has changes to make first.` : needMore || !reviewsOk ? `${pull.base.ref} needs an approving review of this head.` : left > 0 ? `${left === 1 ? "One thing stands" : `${left} things stand`} between this and ${pull.base.ref}.` : `It can't be merged by you yet.`;
 const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
+// A merge queue base (docs/API.md "Merge queue"): merging is "Merge when ready", and once queued
+// the box says where it stands in line and how its merge group's checks are doing.
+const qa = queueAbilities(pull);
+const entry = qa ? (pull.merge_queue_entry ?? null) : null;
+const waiting = !!qa && !entry && !!pull.auto_merge;
+const base = pull.base.ref;
+const group = entry?.merge_group ?? null;
+// The group head's required checks (with the entry): each to its job, else its own link.
+const groupRuns = new Map((entry?.checks?.contexts ?? []).map((c) => [c.name, { href: c.workflow && c.check_run_id ? jobPath(repo, c.check_run_id) : safe(c.url), ok: c.state === "success", bad: c.state === "failure" }]));
+const groupBad = [...groupRuns.values()].some((x) => x.bad);
+// Nothing the rule asks of the pull request itself stands in the way (reviews, its own checks):
+// "Merge when ready" puts it in line at once.
+const ready = !!qa && !conflict && !pull.draft && blockers.length === 0;
+const q = entry
+  ? entry.state === "MERGEABLE"
+    ? { tone: "ok", headline: "Ready to land", sub: `Its merge group passed; it lands on ${base} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
+    : entry.state === "LOCKED"
+      ? { tone: "ok", headline: "Landing", sub: `${base} is moving to its merge group.` }
+      : entry.state === "AWAITING_CHECKS"
+        ? { tone: groupBad ? "bad" : "wait", headline: groupBad ? "Checks failing on its merge group" : "Checks running on its merge group", sub: `${ordinal(entry.position)} in line for ${base}.${groupBad ? " It leaves the queue; those behind it are rebuilt without it." : ""}` }
+        : { tone: "wait", headline: `Queued: ${ordinal(entry.position)} in line for ${base}`, sub: "Its merge group is built when its turn comes." }
+  : waiting
+    ? { tone: "wait", headline: "Merge when ready", sub: `Joins the ${base} merge queue once it's ready.` }
+    : qa && ready
+      ? { tone: "ok", headline: "Ready for the merge queue", sub: `${base} merges through its queue: each pull request is tested on top of those ahead of it, then lands in order.` }
+      : null;
+const hd = q ?? { tone, headline, sub };
 ---
 {pull.merged ? (
   <section class="merge-box merged" aria-labelledby="merge-h">
@@ -92,11 +121,11 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
     <p class="muted">Reopen it to review and merge it.</p>
   </section>
 ) : (
-  <section class:list={["merge-box", "mb-open", `mb-${tone}`]} aria-labelledby="merge-h" id="merge">
+  <section class:list={["merge-box", "mb-open", `mb-${hd.tone}`]} aria-labelledby="merge-h" id="merge">
     <div class="mb-head">
       <div class="mb-head-text">
-        <h2 id="merge-h" class="mb-title">{headline}</h2>
-        <p class="mb-sub">{sub}{counts && !can.ok ? " Your approval would count." : ""}</p>
+        <h2 id="merge-h" class="mb-title">{hd.headline}</h2>
+        <p class="mb-sub">{hd.sub}{counts && !can.ok && !entry ? " Your approval would count." : ""}</p>
       </div>
       {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
     </div>
@@ -134,9 +163,41 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
       ) : clean ? (
         <li class="ok"><span class="disc" aria-hidden="true"><Icon name="check" /></span><div class="mb-row"><span class="mb-row-t">No conflicts</span><span class="mb-row-d">Merges cleanly into <span class="ref">{pull.base.ref}</span>.</span></div></li>
       ) : null}
+      {entry && (
+        <li class:list={[group ? (groupBad ? "bad" : entry.state === "AWAITING_CHECKS" || entry.state === "QUEUED" ? "wait" : "ok") : "wait"]} data-queue={entry.state}>
+          <span class="disc" aria-hidden="true"><Icon name={group ? (groupBad ? "x" : entry.state === "AWAITING_CHECKS" ? "clock" : "check") : "clock"} /></span>
+          <div class="mb-row">
+            <span class="mb-row-t">Merge group</span>
+            <span class="mb-row-d">
+              {group ? (
+                <><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /> on <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} <span class="sr-only">{x.ok ? "passed" : x.bad ? "failed" : "running"}</span></>)}.</> : <>. Waiting for its checks.</>}</>
+              ) : <>Built with the pull requests ahead of it when its turn comes.</>}
+            </span>
+          </div>
+        </li>
+      )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
-    {can.ok ? (
+    {qa ? (
+      entry || waiting ? (
+        <div class="mb-form mb-queue">
+          {qa.dequeue.ok ? (
+            <form method="post">
+              <input type="hidden" name="action" value="dequeue" />
+              <input type="hidden" name="queued" value={entry ? "1" : "0"} />
+              <button type="submit" class="btn">{entry ? "Remove from queue" : "Cancel"}</button>
+            </form>
+          ) : <p class="mb-why-inline"><Icon name="info" /> {qa.dequeue.why}</p>}
+          <a href={queuePath(repo, base)}>View the {base} queue</a>
+        </div>
+      ) : qa.enqueue.ok ? (
+        <form method="post" class="mb-form mb-queue">
+          <input type="hidden" name="action" value="enqueue" />
+          <button type="submit" class="btn btn-merge"><Icon name="clock" />Merge when ready</button>
+          <p class="hint">{ready ? `It joins the ${base} merge queue now.` : `It joins the ${base} merge queue once it's ready.`} Its landing is attributed to you.</p>
+        </form>
+      ) : <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>
+    ) : can.ok ? (
       <form method="post" class="stack mb-form">
         <input type="hidden" name="action" value="merge" />
         <input type="hidden" name="head" value={pull.head.sha} />
@@ -206,5 +267,8 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   .mb-form .choice { flex-wrap: wrap; }
   .mb-msg { padding-top: var(--space-2); }
   .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
+  .mb-queue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+  .mb-queue .hint { flex-basis: 100%; margin: 0; }
+  .mb-why-inline { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); margin: 0; }
   details summary { cursor: pointer; color: var(--fg-accent); min-height: 24px; }
 </style>

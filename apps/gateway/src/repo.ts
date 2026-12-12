@@ -1911,10 +1911,17 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** A base's merge queue (GET /queue/{branch}): its configuration and entries, in order. */
-  mergeQueue(base: string | null): { base: string | null; config: ReturnType<typeof queue.queueOf>; entries: (queue.Entry & { position: number })[] } {
+  mergeQueue(base: string | null): { base: string | null; config: ReturnType<typeof queue.queueOf>; entries: queue.ListedEntry[] } {
     const b = base ?? this.headRef();
     if (!b) return { base: null, config: null, entries: [] };
-    return { base: b, config: queue.queueOf(this.sql, b), entries: queue.entriesOf(this.sql, b).map((e, i) => ({ ...e, position: i + 1 })) };
+    const config = queue.queueOf(this.sql, b);
+    // Each entry with its pull request's title and author, and its group's required checks: rows
+    // of this DO (at most MAX_ENTRIES), for the queue page.
+    const entries = queue.entriesOf(this.sql, b).map((e, i) => {
+      const p = pulls.pullRow(this.sql, e.pull);
+      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts) : null };
+    });
+    return { base: b, config, entries };
   }
 
   /** A page of pull request `n`'s threads with its head (for `outdated`), or null when there's no such pull request. */

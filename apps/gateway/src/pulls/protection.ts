@@ -165,6 +165,17 @@ const intIn = (v: unknown, field: string, lo: number, hi: number): number =>
 const enumOf = <T extends string>(v: unknown, field: string, values: readonly T[]): T =>
   typeof v === "string" && values.includes(v.toUpperCase() as T) ? (v.toUpperCase() as T) : fail(422, `${field} must be one of ${values.join(", ")}`);
 
+/**
+ * ALLGREEN only. Every entry here lands as its own group on its own checks, so HEADGREEN (a group
+ * behind vouching for those ahead whose own checks failed) has nothing it could mean yet; it is
+ * refused plainly rather than quietly run as ALLGREEN.
+ */
+function grouping(v: unknown, field: string): "ALLGREEN" {
+  const g = enumOf(v, field, ["ALLGREEN", "HEADGREEN"] as const);
+  if (g === "HEADGREEN") fail(422, `${field} HEADGREEN isn't supported here: each entry lands only on its own group's checks. Use ALLGREEN`);
+  return "ALLGREEN";
+}
+
 /** GitHub's `merge_queue` rule parameters (all seven required, as in a ruleset), or null. */
 export function parseQueue(v: unknown): QueueConfig | null {
   const q = obj(v, "merge_queue");
@@ -172,7 +183,7 @@ export function parseQueue(v: unknown): QueueConfig | null {
   const f = (k: string) => `merge_queue.${k}`;
   return {
     timeout: intIn(q.check_response_timeout_minutes, f("check_response_timeout_minutes"), 1, 360),
-    grouping: enumOf(q.grouping_strategy, f("grouping_strategy"), ["ALLGREEN", "HEADGREEN"] as const),
+    grouping: grouping(q.grouping_strategy, f("grouping_strategy")),
     maxBuild: intIn(q.max_entries_to_build, f("max_entries_to_build"), 0, 100),
     maxMerge: intIn(q.max_entries_to_merge, f("max_entries_to_merge"), 0, 100),
     minMerge: intIn(q.min_entries_to_merge, f("min_entries_to_merge"), 0, 100),
