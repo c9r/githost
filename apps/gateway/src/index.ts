@@ -123,7 +123,9 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
   const d = auth.can(write ? "contents:write" : "contents:read");
   if (!d.ok) {
     if (d.status === 401) return challenge();
-    const msg = d.status === 404 ? "repository not found" : d.reason.startsWith("forbidden") ? d.reason : `forbidden: ${d.reason}`;
+    // A reader's push keeps "forbidden: read-only access" in front of the plain words: git clients
+    // and scripts have matched that text since the first release.
+    const msg = d.status === 404 ? "repository not found" : d.readOnly ? `forbidden: read-only access: ${d.reason}` : d.reason.startsWith("forbidden") ? d.reason : `forbidden: ${d.reason}`;
     return new Response(`${msg}${d.hint ? ` (${d.hint})` : ""}\n`, { status: d.status });
   }
 
