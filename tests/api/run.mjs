@@ -944,6 +944,8 @@ async function main() {
     await eventually(async () => (await msearch("commits", `${word} repo:${M}`, alice)).json?.total_count === 3, "3 commits indexed");
   });
   await check("search: /search/repositories, GitHub-shaped, with in:, pushed: and sort, in 3 subrequests", async () => {
+    // The push's index run writes the row; a commit search may have walked commits before it.
+    await eventually(async () => (await msearch("repositories", `${M} in:name`, rita)).json?.items?.some((i) => i.name === M), "repository row indexed");
     const r = await msearch("repositories", `${M} in:name`, rita);
     expect(r.status === 200, `status ${r.status} ${r.text}`);
     eq(Number(r.headers.get("x-githost-subrequests")), 3, "subrequests");
