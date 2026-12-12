@@ -155,7 +155,10 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
         ours: job.ours,
         theirs: job.theirs,
         method: job.method,
-        fastForward: job.method === "rebase",
+        // Never a fast-forward, whatever the method: a group is always a commit of its own (a
+        // rebase replays the commits with the enqueuer as committer, now), so only checks run on
+        // the group count, never ones the pull request's head already had (GitHub's way).
+        fastForward: false,
         message: job.message,
         name: job.enqueuer.name,
         email: `${job.enqueuer.name}@githost`,
