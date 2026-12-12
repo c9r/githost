@@ -44,9 +44,11 @@ const at = c.pushedBy?.at ?? c.author.at;
   {session && sessionUrl && <Session url={sessionUrl} />}
 </span>
 <style>
-  .cw { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-width: 0; font-size: var(--text-meta); color: var(--fg-muted); }
-  /* Each separator ends the item before it, so a wrapped line never starts with one. */
-  .cw > :not(:last-child)::after { content: "·"; color: var(--fg-subtle); margin-left: var(--space-2); }
+  /* Each separator belongs to the item after it and sits in the gap before it; an item that starts a
+     line has its separator left of the box, where it's clipped. So no line starts or ends with one. */
+  .cw { --cw-gap: calc(var(--space-2) * 2 + 0.35em); display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 var(--cw-gap); min-width: 0; font-size: var(--text-meta); color: var(--fg-muted); overflow-x: clip; overflow-clip-margin: 3px; }
+  .cw > * { position: relative; }
+  .cw > *::before { content: "·"; position: absolute; right: 100%; width: var(--cw-gap); text-align: center; color: var(--fg-subtle); }
   .cw-who { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
   .cw-who :global(.mark) { margin-right: 2px; }
   .cw-name { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; min-height: 24px; display: inline-flex; align-items: center; }
