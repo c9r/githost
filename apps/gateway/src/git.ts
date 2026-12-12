@@ -235,10 +235,7 @@ export async function receivePack(
     const v = validateSession(opts.get("session")!);
     if (!v.ok) {
       const error = `session: ${sessionError(v.reason)}`;
-      if (checked.stored) {
-        await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/discard`, { method: "POST", headers: { ...engineHeaders(env), "x-githost-key": key } }).catch(() => {});
-        await deletePacks(env, [key]).catch(() => {});
-      }
+      if (checked.stored) await deletePacks(env, [key]).catch(() => {});
       return respond(null, cmds.commands.map((c) => ({ ref: c.ref, error })), error);
     }
     session = v.href;
@@ -249,15 +246,12 @@ export async function receivePack(
     ? { key, objects: checked.objects, bytes: checked.bytes, duplicates: checked.duplicates ?? 1, agent, known: state.packs, commits: checked.commits ?? [] }
     : undefined;
   let kept = false;
+  // The engine keeps nothing it isn't told about: its staged pack is adopted when a later live pack
+  // list names it, and swept by age otherwise. Only a refused pack's R2 object needs deleting.
   const settle = async () => {
-    if (!pack) return;
-    const action = kept ? "commit" : "discard";
-    await engineFetch(env, `${env.ENGINE_URL}/repos/${repo.key}/${action}`, {
-      method: "POST",
-      headers: { ...engineHeaders(env), "x-githost-key": key },
-    }).catch(() => {});
-    if (!kept) await deletePacks(env, [key]).catch(() => {});
+    if (pack && !kept) await deletePacks(env, [key]).catch(() => {});
   };
+
 
   const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
   const results = new Map<string, string | null>();
