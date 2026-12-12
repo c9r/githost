@@ -50,8 +50,8 @@ it("accounts endpoints stay within their measured subrequest counts", async () =
     "org agent create": 6,
     "agent revoke": 5,
     "agent restore": 5,
-    "agents list": 3, // + the Index (repos_count, pushed_at)
-    "org agents list": 4, // + the Index (repos_count, pushed_at)
+    "agents list": 3, // + the caller's Tenant (repos_count, pushed_at)
+    "org agents list": 4, // + the org's Tenant (repos_count, pushed_at)
     "agent token mint": 4,
     "org agent revoke": 6,
     "org agent restore": 6,
