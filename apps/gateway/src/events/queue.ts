@@ -12,7 +12,8 @@ import type { Env } from "../env";
 import { indexStub, repoStub } from "../env";
 import { legacyRole } from "./index-do";
 import { INDEX_DELAY_S } from "../search/seam";
-import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent } from "./emit";
+import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import type { RepoFactsChange } from "../registry";
 import { registryWrite } from "../registry-client";
 
 /** Queue names (wrangler.jsonc). */
@@ -136,9 +137,24 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
     ready.push(b);
   }
   if (ready.length) await indexStub(env).ingest(ready);
-  // The Registry's copy of direct grants (the agents directory reads it): one call, if any.
+  // The Registry's copy of direct grants (the agents directory reads it) and repository search's
+  // facts (state messages that carry them, the newest per repository): one call, if any.
   const grants = ready.flatMap(grantChanges);
-  if (grants.length) await registryWrite(env, (r) => r.indexGrants(grants));
+  const facts = factChanges(ready);
+  if (grants.length || facts.length) await registryWrite(env, (r) => r.indexGrants(grants, facts));
+}
+
+/** Repository search's facts from a batch's state messages: the newest `v` per repository id (S2). */
+export function factChanges(bodies: readonly QueueBody[]): RepoFactsChange[] {
+  const by = new Map<number, RepoFactsChange>();
+  for (const b of bodies) {
+    if (b.type !== "githost.state") continue;
+    const m = b as StateMessage;
+    if (!m.registry || !m.repo.id) continue;
+    const old = by.get(m.repo.id);
+    if (!old || old.v < m.v) by.set(m.repo.id, { id: m.repo.id, v: m.v, ...m.registry });
+  }
+  return [...by.values()];
 }
 
 /** Direct grants a `repository` created or `member` event sets, by repository handle and old role names. */
