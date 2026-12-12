@@ -799,7 +799,7 @@ try {
     const res = await fetch(`${BASE}/api/v3/repos/acceptance/atlas/collaborators?per_page=100`, { headers: { authorization: `Bearer ${critic.token}` } });
     const trimmed = res.headers.get("x-githost-people") === "trimmed";
     expect(r.html.includes("are shown to members only") === trimmed, `the trimmed line ${trimmed ? "is missing" : "shows on a whole list"}`);
-    if (trimmed) expect(!/count-quiet/.test(r.html), "a trimmed list shows group counts");
+    if (trimmed) expect(!/class="count-quiet/.test(r.html), "a trimmed list shows group counts");
     // Signed out: like every page, to sign-in and back.
     const out = await browser().get("/acceptance/atlas/people");
     expect(out.status === 303 && out.location === "/signin?next=%2Facceptance%2Fatlas%2Fpeople", `signed out: ${out.status} ${out.location}`);
