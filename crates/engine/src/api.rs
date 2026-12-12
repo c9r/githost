@@ -50,6 +50,8 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "hunks" => hunks(&g, o)?,
             "suggest" => suggest(cfg, repo, g, o)?,
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
+            "dirs" => super::mirror::dirs(&g, o)?,
+            "tree-delta" => super::mirror::tree_delta(&g, o)?,
             _ => Out::Json(404, json!({"error": "not found"})),
         })
     })() {

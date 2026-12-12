@@ -107,6 +107,11 @@ The `member_added` event carries `"restore": true`. `404` for an unknown org or 
 repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
 them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both (docs/BACKUP.md).
 
+### `GET /api/admin/repos/:repo/tree-mirror` (admin)
+`{"ref", "built_from", "target", "rows", "bytes_dirs"}`: the Repo DO's tree mirror (the default
+branch's directories, kept for `POST …/files`): which commit it describes, and a rebuild in
+progress. A repository has one from its first server-side commit.
+
 ### `POST /api/admin/pitr` (admin)
 `{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
 "name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
@@ -743,6 +748,26 @@ A directory: `[{"type": "file"|"dir"|"symlink"|"submodule", "size", "name", "pat
 A directory lists at most 1,000 entries, as GitHub's does. Past that the body is the first
 1,000, `x-githost-truncated: 1000 of <N> entries` says so, and
 `Link: <…/git/trees/{tree sha}>; rel="tree"` points at the full listing.
+
+### `POST /api/v3/repos/{owner}/{repo}/files` (writers): a commit githost makes for you
+`{"branch"?, "expect", "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
+"mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "tree", "author", …}, "old",
+"files": {path: blob sha}}`. One commit of up to 100 files and 1 MiB of content on `branch` (the
+default branch if absent), whose author, committer and pusher is you; the log and the `push`
+event say so. `expect` is the branch tip you read (null only for an empty repository's first
+commit). `base` is the blob you read at that path, or null if it didn't exist. With every edit's
+`base` given, the commit goes on whatever the tip is now as long as those files are unchanged;
+otherwise `409 {"tip", "conflicts": [{"path", "sha"}]}` says what is there now, and nothing is
+written. Without `base`, the branch must still be at `expect`. Refused with 422: paths that
+aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
+delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
+push's. Larger changes, new branches and merges are git's.
+
+### `PUT` and `DELETE /api/v3/repos/{owner}/{repo}/contents/{path}` (writers)
+GitHub's "create or update file contents" (`{"message", "content": base64, "sha"?, "branch"?}` →
+201 created or 200 updated, `{"content", "commit"}`) and "delete a file" (`{"message", "sha",
+"branch"?}` → 200 `{"content": null, "commit"}`): one-file commits through the same call. `sha` is
+the blob being replaced, required when the file exists (422 without it, 409 when it's stale).
 
 ### `GET /api/v3/repos/{owner}/{repo}/git/trees/{sha}?recursive=1`
 `{"sha", "url", "tree": [{"path", "mode", "type": "blob"|"tree"|"commit", "sha", "size"?,
