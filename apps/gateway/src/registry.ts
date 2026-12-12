@@ -523,6 +523,12 @@ export class Registry extends DurableObject<Env> {
     return changed ? this.written(true) : { value: false, bookmark: null };
   }
 
+  /** Agents that moved up to a new creator (V2-3: their creator retired): their creator_id, mirrored. */
+  async setCreator(logins: string[], creatorId: number): Promise<Written<number>> {
+    const n = this.sql.exec("UPDATE accounts SET creator_id = ? WHERE type = 'Bot' AND login_lc IN (SELECT value FROM json_each(?))", creatorId, JSON.stringify(logins.map((l) => l.toLowerCase()))).rowsWritten;
+    return n ? this.written(n) : { value: 0, bookmark: null };
+  }
+
   /** Mark an agent retired (V2-3): revoked for listings, and retired_at for mentions. Never undone. */
   async setRetired(login: string, at: number): Promise<Written<boolean>> {
     const changed = this.sql.exec("UPDATE accounts SET revoked = 1, retired_at = coalesce(retired_at, ?) WHERE login_lc = ? AND type = 'Bot'", at, login.toLowerCase()).rowsWritten > 0;

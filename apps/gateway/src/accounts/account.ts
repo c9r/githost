@@ -14,7 +14,7 @@ import account0004 from "../../migrations/account/0004-org-invitations.sql";
 import account0005 from "../../migrations/account/0005-owner-type.sql";
 import account0006 from "../../migrations/account/0006-agent-tree.sql";
 import account0007 from "../../migrations/account/0007-retired.sql";
-import { cascadeOf, handPage, moveChildren, type RetireState, retireNotice, subjectOf } from "./retire";
+import { cascadeOf, handPage, moveChildren, rechainPage, type RetireState, retireNotice, subjectOf } from "./retire";
 import { INVITATION_TTL_MS, INVITATIONS_PER_DAY } from "../repo/access";
 import { alarmBy, pruneByTime, retain, retainBy } from "../retention";
 import { lookupAccounts } from "../registry-client";
@@ -846,6 +846,45 @@ export class Account extends DurableObject<Env> {
   }
 
   /**
+   * This agent moves up to a new creator `to` (V2-3: its creator retired), whose own chain is
+   * `toChain`: its creator and chain are re-stored, and its own agents' chains follow on its alarm.
+   * Its grant stays (it was within its old creator's, which was within `to`'s). False: no such agent.
+   */
+  async reparent(to: ChainLink, toChain: ChainLink[]): Promise<boolean> {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return false;
+    const chain = [to, ...toChain].slice(0, MAX_CHAIN);
+    this.sql.exec("UPDATE account SET creator_id = ?, creator_login = ?, chain = ?, rechain_after = ''", to.id, to.login, JSON.stringify(chain));
+    await this.ctx.storage.setAlarm(Date.now() + 100);
+    return true;
+  }
+
+  /** One above this agent moved (V2-3): its chain is now `chain` (its creator first); its own agents' follow. */
+  async restoreChain(chain: ChainLink[]): Promise<boolean> {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return false;
+    if (JSON.stringify(a.chain) === JSON.stringify(chain.slice(0, MAX_CHAIN))) return true;
+    this.sql.exec("UPDATE account SET chain = ?, rechain_after = ''", JSON.stringify(chain.slice(0, MAX_CHAIN)));
+    await this.ctx.storage.setAlarm(Date.now() + 100);
+    return true;
+  }
+
+  /** One page of this agent's own agents' chains following its own (the alarm's): D1 1 + ≤ RETIRE_PAGE Account. */
+  private async rechainWork(): Promise<void> {
+    const r = this.sql.exec<{ rechain_after: string | null }>("SELECT rechain_after FROM account LIMIT 1").toArray()[0];
+    if (!r || r.rechain_after === null) return;
+    const a = this.info()!;
+    try {
+      const next = await rechainPage(this.env, a, r.rechain_after);
+      this.sql.exec("UPDATE account SET rechain_after = ?", next);
+      if (next !== null) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    } catch (e) {
+      console.error(`rechain ${a.login}: ${(e as Error).message}`);
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    }
+  }
+
+  /**
    * One page of a retirement (the alarm's): its children move up (V2-2's reparent), then its open
    * work is handed back, then its creator gets one notice. Fixed calls per alarm (accounts/retire.ts).
    */
@@ -861,7 +900,7 @@ export class Account extends DurableObject<Env> {
         s.listed = true;
       }
       if (s.phase === "children") {
-        const page = await moveChildren(this.env, { id: a.id, login: a.login }, s);
+        const page = await moveChildren(this.env, a, s);
         s.children += page.moved;
         if (page.next === null) Object.assign(s, { phase: "work", after: 0 });
         else s.after = page.next;
@@ -1118,6 +1157,11 @@ export class Account extends DurableObject<Env> {
     if (this.sql.exec("DELETE FROM agents WHERE login_lc = ?", login.toLowerCase()).rowsWritten > 0) this.sql.exec("UPDATE counters SET v = v - 1 WHERE k = 'agents'");
   }
 
+  /** Agents of this owner's that moved up to a new creator (V2-3): their list rows name it. */
+  setAgentsCreator(logins: string[], creator: string): void {
+    this.sql.exec("UPDATE agents SET creator_login = ? WHERE login_lc IN (SELECT value FROM json_each(?))", creator, JSON.stringify(logins.map((l) => l.toLowerCase())));
+  }
+
   /** Mark an agent in this owner's list revoked or not; false if it isn't this owner's. */
   markAgent(login: string, revoked: boolean): boolean {
     return this.sql.exec("UPDATE agents SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
@@ -1201,7 +1245,12 @@ export class Account extends DurableObject<Env> {
     await this.backfillOwner();
     await this.backfillTree();
     // One page of work per alarm: a retirement waits while the walk above still has pages.
-    if (!this.needsOwner() && !this.treeWork()) await this.retireWork();
+    // A chain re-stored waits for a retirement's page, so one alarm never runs both.
+    if (!this.needsOwner() && !this.treeWork()) {
+      const s = this.retireState();
+      if (s && s.phase !== "done") await this.retireWork();
+      else await this.rechainWork();
+    }
     await this.outbox.flush();
     const now = Date.now();
     await this.outbox.prune(now);
