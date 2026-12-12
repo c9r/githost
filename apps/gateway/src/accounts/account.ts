@@ -429,6 +429,17 @@ export class Account extends DurableObject<Env> {
     return true;
   }
 
+  /**
+   * Set an agent's grant (a restore's, once its repositories are back: api.ts PUT
+   * /api/admin/accounts/:name/grant, which checked it). The next request's verify carries it.
+   */
+  setGrant(grant: AgentGrant | null): boolean {
+    const a = this.info();
+    if (!a || a.type !== "Bot") return false;
+    this.sql.exec("UPDATE account SET grant_json = ?", grant ? JSON.stringify(grant) : null);
+    return true;
+  }
+
   /** The account, and for an agent where its chain narrowed what it held (V2; at most 100, newest first). */
   profile(): (AccountInfo & { narrowed?: Narrowed[] }) | null {
     const a = this.info();

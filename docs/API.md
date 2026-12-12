@@ -63,6 +63,11 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 
 `"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this (docs/BACKUP.md): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
 
+An agent owned by a person has that person as its creator and chain (docs/API.md "Agents that make agents"). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a person, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
+
+### `PUT /api/admin/accounts/:agent/grant` (admin)
+`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?} | null}` → `200 {"login", "grant"}`: sets an agent's grant (a restore's, once its repositories are back). Every repository must exist here and the grant must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
+
 ### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
 Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
 "siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.

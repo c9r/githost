@@ -217,3 +217,55 @@ describe("a person's agent from before V2", () => {
     expect(state).toBe("done");
   });
 });
+
+describe("a restore fails closed (accounts format 2, scripts/backup.mjs)", () => {
+  const restored = (name: string, owner: string, restore: unknown) => ok("POST", "/api/principals", { name, kind: "agent", owner, token: false, restore });
+  const canRead = async (agent: string, repo: string) => (await call("GET", `/api/v3/repos/${repo}`, undefined, await tokenFor(agent))).status;
+
+  it("an agent whose creator doesn't resolve comes back with no access, and says so", async () => {
+    const own = await user("rs-own");
+    await ok("POST", "/api/repos", { owner: "rs-own", name: "r", visibility: "private" }, own);
+    const r = (await restored("rs-lost", "rs-own", { creator: "rs-nobody", grant: null })) as J;
+    expect(r.restore).toEqual({ creator: "unresolved", grant: "empty" });
+    await grant("rs-own/r", "rs-lost", "push", own, own);
+    expect(await canRead("rs-lost", "rs-own/r")).toBe(404);
+    const g = (await ok("GET", "/api/v3/users/rs-lost", undefined, own)) as J;
+    expect(g.grant).toEqual({ permissions: {}, repositories: [], refs: null, expires_at: null });
+    expect((g.chain as J[]).map((l) => l.login)).toEqual(["rs-own"]);
+  });
+
+  it("an org's agent a format-1 backup can't place comes back with no access", async () => {
+    const own = await user("rs-oo");
+    await ok("POST", "/api/orgs", { login: "rs-org" }, own);
+    const r = (await restored("rs-obot", "rs-org", { creator: null, grant: "empty" })) as J;
+    expect(r.restore).toEqual({ creator: "none", grant: "empty" });
+    expect(((await ok("GET", "/api/v3/users/rs-obot", undefined, ADMIN)) as J).grant).toMatchObject({ repositories: [] });
+  });
+
+  it("a member-made org agent comes back capped by its member; its grant only once its repositories resolve, and within its creator's", async () => {
+    const own = await user("rs-mo");
+    const mem = await user("rs-mem");
+    await ok("POST", "/api/orgs", { login: "rs-morg" }, own);
+    await ok("PUT", "/api/orgs/rs-morg/members/rs-mem", { role: "member" }, own);
+    await ok("PATCH", "/api/v3/user/memberships/orgs/rs-morg", { state: "active" }, mem);
+    const r = (await restored("rs-mbot", "rs-morg", { creator: "rs-mem", grant: null })) as J;
+    expect(r.restore).toEqual({ creator: "ok", grant: "none" });
+    expect(((await ok("GET", "/api/v3/users/rs-mbot", undefined, own)) as J).chain).toEqual([{ login: "rs-mem", id: expect.any(Number), type: "User" }]);
+
+    // An agent's agent: its grant waits (empty) until set, which must name repositories that are here…
+    await ok("POST", "/api/repos", { owner: "rs-morg", name: "a", visibility: "private" }, own);
+    const kid = (await restored("rs-mkid", "rs-morg", { creator: "rs-mbot", grant: "pending" })) as J;
+    expect(kid.restore).toEqual({ creator: "ok", grant: "pending" });
+    const missing = await call("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["rs-morg/gone"] } });
+    expect(missing.status).toBe(422);
+    expect(((await ok("GET", "/api/v3/users/rs-mkid", undefined, ADMIN)) as J).grant).toMatchObject({ repositories: [] });
+    // …and lie within its creator's (rs-mbot has none: everything its roles allow), then it holds.
+    const set = (await ok("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["rs-morg/a"] } })) as J;
+    expect((set.grant as J).repositories).toEqual(["rs-morg/a"]);
+    // A narrower creator refuses a wider child grant.
+    await ok("PUT", "/api/admin/accounts/rs-mbot/grant", { grant: { permissions: { metadata: "read" }, repositories: ["rs-morg/a"] } });
+    const wider = await call("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["rs-morg/a"] } });
+    expect(wider.status).toBe(422);
+    expect(JSON.stringify(wider.json)).toContain("contents");
+  });
+});
