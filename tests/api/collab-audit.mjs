@@ -88,6 +88,16 @@ export async function collabAudit(t) {
     const n = pr.number;
     await ok("POST", v3(`/pulls/${n}/requested_reviewers`), { auth: bearer(alice), body: { reviewers: people.slice(1).map((p) => p.name) } });
     // 100 review threads in one review, then replies and resolutions.
+    // 51 sets: githost lists 50 and says truncated; each listed set still counts its own paths
+    // exactly (5 or 6 here, all 300 decided), and the paths of the one left out are in no count.
+    const co = (await ok("GET", v3(`/pulls/${n}`), { auth: bearer(reader) })).code_owners;
+    const per = {};
+    for (let c = 0; c < 120; c++) for (let f = 0; f < (c < 119 ? 2 : 62); f++) per[`/d${(c * 2 + f) % 51}/`] = (per[`/d${(c * 2 + f) % 51}/`] ?? 0) + 1;
+    eq([co?.sets?.length, co?.truncated, co?.unowned, co?.unowned_sample], [50, true, 0, []], "50 sets, truncated, none unowned");
+    const off = co.sets.filter((x) => x.paths !== per[x.pattern] || x.sample.length !== 3 || !x.sample.every((p) => `/${p}`.startsWith(x.pattern)));
+    eq(off, [], "each listed set's count and sample");
+    const left = Object.keys(per).filter((k) => !co.sets.some((x) => x.pattern === k));
+    eq([left.length, co.sets.reduce((a, x) => a + x.paths, 0) + per[left[0]]], [1, 300], "the left-out set holds the rest");
     const files = await ok("GET", v3(`/pulls/${n}/files?per_page=100&page=3`), { auth: bearer(reader) });
     expect(files.length > 0, "page 3 of the files");
     const head = (await ok("GET", v3(`/pulls/${n}`), { auth: bearer(reader) })).head.sha;

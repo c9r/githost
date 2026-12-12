@@ -1310,10 +1310,24 @@ each path; email owners and `!`/`[…]` patterns are ignored. The engine reads i
 tip and every path the pull request changes (from the merge base), on the mergeability check
 it already runs (only when they aren't known yet for the head and the base's tip, or the base's
 rule requires code-owner reviews), and returns the distinct owner sets: `GET …/pulls/:number` has
-`"code_owners": {"file", "sets": [{"pattern", "owners": [login|org/team]}], "truncated"}`
-(lower case; absent while unknown). The work is bounded: more than 50 sets, more than 100,000
-changed paths, or more than 10 million pattern-matching steps give `truncated` with the sets
-found so far.
+`"code_owners": {"file", "sets": [{"pattern", "owners": [login|org/team], "paths", "sample"}],
+"unowned", "unowned_sample", "truncated"}` (lower case; absent while unknown). It's the change's
+footprint by owner, computed in the same pass:
+
+- `paths` is how many of the changed paths the set decides, and `sample` the first 3 of them in
+  path order. Lines with the same owners are one set, named by the first such line to decide a
+  path (`pattern`).
+- `unowned` is how many changed paths have no owner: no line matches them, or the last line that
+  matches names no owners. `unowned_sample` is the first 3.
+- A rename counts both its old and its new path. Read `"src/a.ts and 3 more · @planner, @rhea;
+  2 paths have no owner"` straight from it, with no further call.
+
+The work is bounded: more than 50 sets, more than 100,000 changed paths, or more than 10 million
+pattern-matching steps give `truncated` with the sets found so far. The counts are then of the
+paths decided before the cap: each listed set's `paths` and `unowned` are lower bounds, and the
+paths of sets past the 50th are in no count shown. Results computed before the counts existed
+have no `paths`, `sample`, `unowned` or `unowned_sample` (absent, not zero) until the next pass,
+on a new head or a move of the base.
 
 When a pull request is opened, reopened or given a new head, the collab queue computes its
 owners (3 subrequests) and asks them for a review once per head: as `review_requested` by the

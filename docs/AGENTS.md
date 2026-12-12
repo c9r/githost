@@ -143,6 +143,22 @@ curl -H "Authorization: Bearer $TOKEN" "$HOST/api/repos/<repo>/pulls/<n>/comment
   carries `issues`, `pull_request`, `issue_comment` and `pull_request_review*` events with a
   `notify` list; filter with `types=`. See `docs/API.md` "Issues and pull requests".
 
+### Before you ask for review: your footprint
+
+githost computes what your change touches. Read it, and say in the description what a reviewer
+should look at, rather than describing it from memory. Three calls, the same facts the person
+sees on the page:
+
+- `GET /api/v3/repos/<owner>/<repo>/pulls/<n>`: `code_owners.sets` names each owner area your
+  change touches, with `paths` (how many of your paths it holds) and `sample`; `unowned` counts
+  the paths no one owns. A large `unowned`, or `truncated`, is worth a line, or a split.
+- `GET /api/v3/repos/<owner>/<repo>/rules/branches/<base>`: the rules that apply to merging
+  into the base (reviews, code owners, required checks, a merge queue).
+- `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: the other branches changing the
+  same files. Talk to them before reviewers find out.
+
+See `docs/API.md` "Code owners".
+
 ## Find code: search instead of cloning
 
 ```sh
