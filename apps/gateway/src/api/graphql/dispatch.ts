@@ -7,6 +7,7 @@
 // many distinct calls a query can make before any of them runs.
 import type { RepoName } from "../../accounts/names";
 import type { Authorized } from "../../auth/authorize";
+import { fineGrainedWrite } from "../../auth/can";
 import type { Env } from "../../env";
 import { GhError, matchRoute, repoContext, ROUTES, userContext } from "../v3";
 import type { Authenticated } from "../../auth/authorize";
@@ -93,7 +94,12 @@ export class Dispatcher {
     if (scope) {
       const d = scope.auth.can(m.route.action as never);
       if (!d.ok) return { status: d.status, body: { message: d.reason }, headers: new Headers() };
-    } else if (m.route.action !== "user") throw new Error(`graphql: ${method} ${path} is not a user route`);
+    } else {
+      if (m.route.action !== "user") throw new Error(`graphql: ${method} ${path} is not a user route`);
+      // The v3 router's rule for fine-grained tokens on account-level writes (api/v3.ts).
+      const refused = method !== "GET" && user!.subject.token ? fineGrainedWrite(user!.subject.token, m.route.fineGrained) : null;
+      if (refused) return { status: 403, body: { message: refused }, headers: new Headers() };
+    }
     // The caller's credential headers, no conditional ones: the handler answers in full.
     const headers = new Headers();
     for (const k of ["authorization", "cookie", "user-agent"]) {
