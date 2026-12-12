@@ -1,7 +1,7 @@
 ---
 /**
  * For you on the Record home: the record's lines addressed to the viewer, each linking to its
- * line; only drawn with rows (the page says "Nothing is waiting on you." itself). Drawn twice by the page (first on phones, in the sidebar on wider screens), so `id`
+ * line; only drawn with rows (the page says when nothing is set aside). Drawn twice by the page (first on phones, in the sidebar on wider screens), so `id`
  * keeps each heading's id unique.
  */
 import Time from "../Time.astro";
@@ -22,7 +22,7 @@ const file = (p: string) => p.split("/").pop() ?? p;
 <section class:list={["panel panel-pad stack for-you", cls]} aria-labelledby={id}>
   <div>
     <h2 id={id}>For you</h2>
-    <p class="small muted lede">Lines in the record addressed to you.</p>
+    <p class="small muted lede">What the projects’ status and plans set aside for you.</p>
   </div>
   {(
     <>

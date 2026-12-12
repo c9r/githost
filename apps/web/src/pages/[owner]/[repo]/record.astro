@@ -78,7 +78,7 @@ const moreBranches = record.branches_total - record.branches.length;
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Where it stands: the file that says where the work is" />}
 
-      {record.for_you.length === 0 && <p class="small muted nothing">Nothing is waiting on you.</p>}
+      {record.for_you.length === 0 && <p class="small muted nothing">Nothing in the status or plans is set aside for you.</p>}
 
       {places.projects.length > 0 ? (<section class="stack" aria-labelledby="projects-h">
         <div class="section-head"><h2 id="projects-h">Projects</h2><a class="small" href={branchesPath(name)}>Branches</a></div>
