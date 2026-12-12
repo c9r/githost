@@ -81,6 +81,9 @@ const closed = (s: string) => s === "merged" || s === "closed";
   .pull-title { margin: 0; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .pull-title a { color: var(--fg-default); }
   .box-row-meta { margin: var(--space-1) 0 0; }
+  /* The repository link in running text: underlined, not told by color alone (axe link-in-text-block). */
+  .box-row-meta > a { text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .box-row-meta > a:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
   .row-status { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: var(--space-1) 0 0; font-size: var(--text-xs); }
   .wait { color: var(--fg-muted); }
   .wait.attention { color: var(--fg-attention); font-weight: var(--fw-medium); }

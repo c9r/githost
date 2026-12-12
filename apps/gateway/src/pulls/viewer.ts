@@ -5,7 +5,7 @@
 import type { Action } from "../auth/actions";
 import type { Decision } from "../auth/can";
 
-export type Ability = "can_merge" | "can_review" | "can_close" | "can_edit" | "can_comment" | "can_label" | "can_apply_suggestion";
+export type Ability = "can_merge" | "can_review" | "can_close" | "can_edit" | "can_comment" | "can_label" | "can_apply_suggestion" | "can_enqueue" | "can_dequeue";
 export type Why = { reason: string; hint?: string };
 export type Viewer = Partial<Record<Ability, boolean>> & { reasons: Partial<Record<Ability, Why>> };
 
@@ -19,7 +19,13 @@ export interface ViewerInput {
     target: string;
     headRef: string | null;
     /** What blocks this caller's merge, from the base's protection rule (pulls/gate.ts), in order. */
-    blockers: { reason: string; hint: string }[];
+    blockers: { rule?: string; reason: string; hint: string }[];
+    /**
+     * The base's merge queue, when it has one (pulls/queue.ts): whether this pull request is in it
+     * or waiting to join (auto-merge on), and who put it there. can_enqueue/can_dequeue appear
+     * only on a queue base.
+     */
+    queue?: { draft: boolean; conflict: boolean; entry: { enqueuer: string } | null; autoMergeBy: string | null };
   };
 }
 
@@ -77,6 +83,26 @@ export function viewer(v: ViewerInput): Viewer {
     closed,
     merge.ok ? null : denied(merge),
     p.blockers[0] ? { reason: p.blockers[0].reason, hint: p.blockers[0].hint } : null,
+  );
+  const q = p.queue;
+  if (!q) return out;
+  // "Merge when ready": turns on auto-merge, which joins the queue once the pull request is ready
+  // (its checks pass, reviews are in); what only the queue will check later doesn't stop it here.
+  check(
+    "can_enqueue",
+    closed,
+    q.entry ? { reason: "queued", hint: "it's in the merge queue" } : q.autoMergeBy ? { reason: "waiting", hint: "it joins the merge queue once it's ready" } : null,
+    merge.ok ? null : denied(merge),
+    q.draft ? { reason: "draft", hint: "mark it ready for review first" } : null,
+    q.conflict ? { reason: "conflict", hint: `it conflicts with ${p.target.replace(/^refs\/heads\//, "")}; rebase it first` } : null,
+  );
+  // Out again: who put it there (or turned on auto-merge), the author, or anyone who may merge.
+  const by = q.entry?.enqueuer ?? q.autoMergeBy;
+  const mine = (x: string | null | undefined) => !!x && x.toLowerCase() === v.login.toLowerCase();
+  check(
+    "can_dequeue",
+    by ? null : { reason: "not queued", hint: "it isn't in the merge queue" },
+    mine(by) || own || merge.ok ? null : { reason: "not permitted", hint: "only who queued it, the author, or someone who may merge takes it out" },
   );
   return out;
 }

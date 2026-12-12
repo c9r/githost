@@ -15,6 +15,7 @@ import { accountStub, repoStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
+import { inviteMemberOrAdd } from "./v3-invitations";
 import { repoShape, simpleUser } from "./shapes";
 import { descriptionOf } from "./v3-repos";
 import { ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
@@ -103,8 +104,9 @@ async function getMembership(c: V3Ctx): Promise<Response> {
 }
 
 /**
- * `PUT /orgs/:org/memberships/:username` `{role: "member"|"admin"}` (owners). Members join at
- * once: there are no invitations. 5 calls (setMembership: the org's and the member's DOs).
+ * `PUT /orgs/:org/memberships/:username` `{role: "member"|"admin"}` (owners). GitHub's answer: the
+ * membership, `state: "pending"` while they have an invitation to accept (threat review H6;
+ * api/v3-invitations.ts says who joins at once). At most 9 calls.
  */
 async function putMembership(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, c.params.org);
@@ -112,8 +114,8 @@ async function putMembership(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   const role = b.role === undefined || b.role === "member" ? "member" : b.role === "admin" ? "owner" : ghFail(422, "role must be member or admin");
   const a = await person(c, login(c), true);
-  await setMembership(c.env, v.org.login, a.login, role, by(c));
-  return ghJson(membershipShape(c, v.org, a, role));
+  const out = await inviteMemberOrAdd(c, { id: v.org.id, login: v.org.login }, a, role, by(c));
+  return ghJson({ ...membershipShape(c, v.org, a, role), state: "invitation" in out ? "pending" : "active" });
 }
 
 /** `DELETE /orgs/:org/members/:username`, `/memberships/:username` (owners; members for themselves). 4 calls. */
