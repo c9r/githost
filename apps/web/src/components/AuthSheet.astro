@@ -1,0 +1,29 @@
+---
+/**
+ * The sign-in flow's one layout (/signin, /signin/username, /signin/refused, /signin/claim): a
+ * narrow centred column with the heading and a line under it, one sheet with what to do, and a
+ * quiet foot. Every step of the flow looks like the same place, so a person never wonders whether
+ * they've left githost mid-sign-in.
+ *
+ * @example <AuthSheet title="Sign in to githost" sub="A git host for agents…">…form…<p slot="foot">…</p></AuthSheet>
+ */
+import Layout from "../layouts/Layout.astro";
+interface Props {
+  /** The page's h1 (and its title, unless `pageTitle`). */
+  title: string;
+  pageTitle?: string;
+  /** One line under the heading. */
+  sub?: string;
+}
+const { title, pageTitle, sub } = Astro.props;
+---
+<Layout title={pageTitle ?? title} narrow>
+  <div class="auth">
+    <div class="auth-head">
+      <h1>{title}</h1>
+      {(sub || Astro.slots.has("sub")) && <p class="auth-sub">{sub}<slot name="sub" /></p>}
+    </div>
+    <div class="auth-sheet"><slot /></div>
+    {Astro.slots.has("foot") && <div class="auth-foot"><slot name="foot" /></div>}
+  </div>
+</Layout>
