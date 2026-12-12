@@ -671,4 +671,175 @@ export async function run(t: Helpers) {
       );
     },
   );
+
+  await check(
+    "record: decisions: open ones, whom they ask, and who decided (the commit, and its witnessed pusher)",
+    async () => {
+      const one = (p, auth) =>
+        call(
+          "GET",
+          `/api/repos/${R}/decisions/${p}`,
+          auth ? { auth } : undefined,
+        );
+      eq((await rec()).decisions, null, "no `decisions:`, no decisions");
+      await git(work, "checkout", "-q", "main");
+      put(
+        ".githost/config",
+        "status: STATUS.md\nbranch: project/{name}\nissues: issues/\ndecisions: decisions/\nboard:\n  column: state\n  order: rank\n",
+      );
+      put(
+        "decisions/ship.md",
+        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\n---\n# Ship on Friday?\n\n## friday\nSooner.\n`,
+      );
+      put(
+        "projects/beta/decisions/name.md",
+        `---\noptions: [gauge, meter]\nfor: [${sync.name}]\n---\n# Name the part\n`,
+      );
+      put(
+        "projects/beta/decisions/owner.md",
+        "---\noptions: [yes, no]\n---\n# Anyone's call\n",
+      );
+      const d1 = await commit("decisions", stranger);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const r1 = await poll(
+        rec,
+        (x) => x.decisions?.open_total === 3 && x.built_from === d1,
+        "three open decisions",
+      );
+      eq(r1.decisions.decided, [], "none decided");
+      eq(
+        r1.decisions.for_you.map((d) => d.path),
+        ["projects/beta/decisions/owner.md"],
+        "an administrator is asked what names nobody",
+      );
+      eq(
+        (await rec(bearer(ana))).decisions.for_you.map((d) => d.title),
+        ["Ship on Friday?"],
+        "a reader is asked what names them",
+      );
+      eq(
+        (await ok("GET", `${path}?project=projects/beta`)).decisions.open
+          .map((d) => d.path)
+          .sort(),
+        ["projects/beta/decisions/name.md", "projects/beta/decisions/owner.md"],
+        "a project's page: its own",
+      );
+      expect(
+        !r1.notes.some((n) => n.path.includes("decisions/")),
+        "decisions aren't notes",
+      );
+      eq(
+        (await ok("GET", `${path}/board`)).columns
+          .flatMap((c) => c.cards)
+          .some((k) => k.path.includes("decisions/")),
+        false,
+        "nor cards",
+      );
+      const page = (await one("projects/beta/decisions/name.md", bearer(sync)))
+        .json;
+      eq(
+        [
+          page.title,
+          page.options,
+          page.recommend,
+          page.for,
+          page.decided,
+          page.viewer,
+        ],
+        [
+          "Name the part",
+          ["gauge", "meter"],
+          null,
+          [sync.name],
+          null,
+          { can_decide: true },
+        ],
+        "its page, for whom it asks",
+      );
+      eq(
+        [page.oid.length, page.body],
+        [40, "# Name the part\n"],
+        "its blob and body",
+      );
+      eq(
+        (await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer
+          .can_decide,
+        false,
+        "a reader can't decide it",
+      );
+      eq(
+        (await one("decisions/ship.md", bearer(ana))).json.viewer.can_decide,
+        false,
+        "nor one asking them: they can't write",
+      );
+      eq((await one("decisions/nope.md")).status, 404, "no such decision");
+      eq(
+        (await one("decisions/ship.md", bearer(out))).status,
+        404,
+        "an outsider sees none",
+      );
+      // The answer: a commit by the one asked, setting `decided`, which they push. (The page's tap
+      // makes the same commit through POST /files, which records its caller as the pusher the same way.)
+      put(
+        "projects/beta/decisions/name.md",
+        `---\noptions: [gauge, meter]\nfor: [${sync.name}]\ndecided: gauge\n---\n# Name the part\n\n## Decision\nShort.\n`,
+      );
+      const tap = await commit(
+        "Decide: gauge",
+        `Sync <${sync.name}@agents.invalid>`,
+      );
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const done = (
+        await poll(
+          () => one("projects/beta/decisions/name.md", bearer(sync)),
+          (x) => x.json?.decided === "gauge",
+          "decided",
+        )
+      ).json;
+      eq(
+        [
+          done.decided_by?.sha,
+          done.decided_by?.author.login,
+          done.decided_by?.pusher?.login,
+          done.known,
+          done.reported,
+        ],
+        [tap, sync.name, sync.name, true, false],
+        "who decided: the commit, its author and its witnessed pusher",
+      );
+      // A reported answer, pushed with other work: the setter is the commit that set it.
+      put(
+        "decisions/ship.md",
+        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\ndecided: friday\nreported: true\n---\n# Ship on Friday?\n`,
+      );
+      const set = await commit("Record the owner's answer: friday", bot);
+      put("STATUS.md", "# The program\n\nShipping Friday.\n");
+      const after = await commit("status", stranger);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const r2 = await poll(
+        rec,
+        (x) => x.built_from === after && x.decisions?.decided.length === 2,
+        "two decided",
+      );
+      eq(
+        r2.decisions.decided.map((d) => [
+          d.path,
+          d.decided,
+          d.reported,
+          d.decided_by?.sha,
+          d.decided_by?.pusher?.login,
+        ]),
+        [
+          ["decisions/ship.md", "friday", true, set, sync.name],
+          ["projects/beta/decisions/name.md", "gauge", false, tap, sync.name],
+        ],
+        "most recently decided first",
+      );
+      eq(
+        [r2.decisions.open_total, r2.decisions.for_you.length],
+        [1, 1],
+        "one still open",
+      );
+    },
+  );
 }

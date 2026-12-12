@@ -653,6 +653,28 @@ async function repoRoutes(
       );
     return json(r);
   }
+  if (a === "decisions" && rest.length >= 2 && m === "GET") {
+    // One decision (repo/record.ts readDecision, docs/API.md "Decisions"): one Repo DO read of the
+    // index: its keys, who decided (the commit, and its pusher where githost witnessed it), its
+    // blob and body, and whether this viewer may decide it.
+    need(c, "contents:read");
+    const anonymous = c.auth.subject.type === "Anonymous";
+    const path = rest.slice(1).join("/");
+    const r = await c.stub.recordDecision(
+      {
+        login: anonymous ? null : c.auth.subject.login || null,
+        owner: c.auth.role() === "admin",
+        write: canWrite(c),
+      },
+      path,
+    );
+    if (!r)
+      fail(
+        404,
+        `no decision at ${path}: a decision is a Markdown file in a folder \`decisions:\` names in .githost/config`,
+      );
+    return json(r);
+  }
   if (a === "record" && !b && m === "GET") {
     // The record (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after ref
     // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For you"

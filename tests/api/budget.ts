@@ -84,6 +84,8 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/repos/{r}/record": 4,
   // A board (src/repo/record.ts readBoard): authorize ≤3 + 1 Repo DO read of the issue index.
   "GET /api/repos/{r}/record/board": 4,
+  // One decision (src/repo/record.ts readDecision): authorize ≤3 + 1 Repo DO read of the index, its pusher joined there.
+  "GET /api/repos/{r}/decisions/{path}": 4,
   "GET /api/v3/notifications": 2,
   "GET /api/v3/notifications/count": 2,
   "GET /api/v3/notifications/threads/{id}": 2,
@@ -280,7 +282,8 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/^\/orgs\/[^/]+/, "/orgs/{org}")
       .replace(/\/teams\/[^/]+/, "/teams/{t}")
       .replace(/\/(members|grants)\/[^/]+/, "/$1/{u}")
-      .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}");
+      .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}")
+      .replace(/^(\/repos\/\{r\}\/decisions)\/.+$/, "$1/{path}");
     const platform =
       /^\/(session|me|principals|users|agents|orgs|events|instance|signin)(\/|$)/.test(
         s,
@@ -290,7 +293,8 @@ export function routeOf(method: string, path: string): string | null {
       ) ||
       /^\/repos(\/\{r\}(\/(grants|teams|protected|log|record|events)(\/|$)|$))?$/.test(
         s,
-      );
+      ) ||
+      /^\/repos\/\{r\}\/(record\/board|decisions\/\{path\})$/.test(s);
     return platform ? `${method} /api${s}` : null;
   }
   // git: the auth path (authorize's calls) is platform's; the transport is code's.
@@ -775,13 +779,15 @@ export async function budgetChecks(h: Helpers) {
         `/api/repos/${name}/record`,
         `/api/repos/${name}/record?project=projects/x`,
         `/api/repos/${name}/record/board`,
+        `/api/repos/${name}/decisions/decisions/x.md`,
         `/api/repos/${encodeURIComponent(big)}/record`,
       ]) {
         const g = await call("GET", path, admin);
         // A repository without .githost/ has no record (404), nor projects, at the same cost as one with.
         expect(
           g.status === 200 ||
-            (/\/record(\/board)?(\?|$)/.test(path) && g.status === 404),
+            (/\/(record(\/board)?(\?|$)|decisions\/)/.test(path) &&
+              g.status === 404),
           `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`,
         );
       }
