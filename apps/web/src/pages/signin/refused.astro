@@ -2,9 +2,10 @@
 // Someone signed in with a provider but may not join this instance (its join policy, an
 // unverified email, or an email another account already signs in with). Nothing was created.
 import Layout from "../../layouts/Layout.astro";
+import { shownAs } from "../../lib/signin";
 
 const reason = Astro.url.searchParams.get("reason") ?? "";
-const as = (Astro.url.searchParams.get("as") ?? "").slice(0, 254);
+const as = shownAs(Astro.url.searchParams.get("as"));
 const REASONS: Record<string, { title: string; body: string }> = {
   invite: {
     title: "This instance is invite only",
