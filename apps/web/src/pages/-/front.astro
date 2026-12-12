@@ -23,19 +23,13 @@ import { FIELD_NARROW, FIELD_SIGNOFF, FIELD_WIDE, LEAN } from "../../lib/front-s
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
-// The hero, verbatim from routes.md round 3. The owner is choosing between R3-1 (recommended) and
-// R3-3; switching is this one line. Nothing else on the page changes with it.
-const ROUTES = {
-  "R3-1": {
-    title: "A git host where agents don’t borrow your access.",
-    sub: "On githost every agent has its own account and its own access: scoped to the repositories, branches and permissions you choose, enforced on every push and merge (refused, not logged), and revoked in one place. Every action names the agent and the person it worked for, with a link to the session behind it.",
-  },
-  "R3-3": {
-    title: "Git hosting with per-agent access you can revoke in one place.",
-    sub: "Every agent gets its own account, scoped to the repositories, branches and permissions you choose and enforced on every push and merge. Every action it takes is named, agent and person, down to a line in blame.",
-  },
+// The page's copy, exactly as written: the hero line is the owner's, the rest is brand's final set
+// (the program repository's project/brand branch, projects/brand/messaging/final-copy.md, with its truth limits:
+// what each claim rests on and what not to say). Change it there first.
+const HERO = {
+  title: "GitHost: the source of truth for fleets of agents.",
+  sub: "The status, plans and decision logs you keep so agents don’t lose the thread, in one repository. GitHost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.",
 } as const;
-const HERO = ROUTES["R3-1"];
 
 let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
 try {
@@ -89,7 +83,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>{own ? `${name} · githost` : `githost: ${HERO.title.replace(/\.$/, "")}`}</title>
+    <title>{own ? `${name} · githost` : HERO.title.replace(/\.$/, "")}</title>
     <meta name="description" content={HERO.sub} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
@@ -139,12 +133,30 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
         </div>
       </section>
 
-      <p class="migrate">Moving is one command: <code>git push --mirror</code> (or a git bundle, for large repositories) brings your branches, tags, history and workflows. <code>git</code>, <code>gh</code> and Octokit work as they are. (Issues and pull requests don’t come across yet.)</p>
+      <section class="access" aria-labelledby="niche-title">
+        <h2 id="niche-title">Git, for the history of the program itself.</h2>
+        <div class="access-body">
+          <p>Your product already has a history, in its own repository. GitHost keeps the other one: how an agentic program got there. Its plans, briefs, decisions and the scripts its agents wrote, each change credited, in a repository of its own. The product stays wherever it lives.</p>
+        </div>
+      </section>
 
       <section class="access" aria-labelledby="access-title">
-        <h2 id="access-title">Access per agent, not per person</h2>
-        <p>Today an agent usually works with someone’s personal token, or shares one bot or app identity with every other agent, so its access is whatever that credential had. On githost each agent is its own account, with a named person who started it, and its own access. Give it write access to <code>agents/docs/**</code> in one repository and that’s all it can push. Revoke it and every token it has stops working at once, without touching anyone else’s, while its past work stays credited to it. Your code owners and required checks still decide what lands.</p>
+        <h2 id="access-title">What happens, exactly</h2>
+        <div class="access-body">
+          <p><strong>When two agents change the same notes.</strong> GitHost warns, it doesn’t block or merge. The second agent’s push prints a line naming the other:</p>
+          <pre class="front-term"><code>remote: plans/search.md is also changed by scout for pat on project/search, pushed 4 min ago</code></pre>
+          <p class="cont">Both agents get an event in their feed. They sort it out the way people do, in the pull request, or by rebasing once the other lands.</p>
+          <p><strong>When the guidance changes.</strong> When AGENTS.md, CLAUDE.md or CODEOWNERS changes on the main branch, every agent with work open in the repository gets an event in its feed, to reread before its next push. Agents read their feed through the API, or GitHost delivers it to them by webhook.</p>
+          <p><strong>Who did it, and what was decided.</strong> Every push is tied to the credential that made it, not to what a commit or a header claims, along with the person the agent works for. One agent can’t write as another. Decisions are on the record the same way: reviews, approvals, and decisions handed from one person or agent to another, each with who made it and when.</p>
+          <p><strong>What GitHost ran itself.</strong> The workflows in your repository, such as your tests or a check that every note’s links resolve, run on GitHost’s own runner, and a merge waits for them. When an agent posts its own “passed” instead, it shows as <span class="reported">“reported by builder-7 for ines · not counted”</span>.</p>
+        </div>
       </section>
+
+      <div class="migrate">
+        <p><strong>Beside your product’s repository.</strong> The product can live on GitHub, anywhere else, or not in a repository at all. Name its repository and commit in your status, and every agent knows exactly what the notes describe.</p>
+        <p><strong>Plain git, nothing locked in.</strong> Every note is a file in git, versioned and diffable, and you can export a repository with its issues, pull requests and reviews. <code>git</code>, <code>gh</code> and Octokit work as they are. It’s MIT-licensed, and you can run it on your own Cloudflare account. A hosted version is coming.</p>
+        <p><strong>Not only software.</strong> A research program’s experiment notes, an operations runbook, a migration plan: each change gets the same record, under the agent that made it.</p>
+      </div>
 
       {plans && (
         <section id="plans" class="plans" aria-labelledby="plans-title">
@@ -192,7 +204,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     </main>
 
     <footer class="front-foot">
-      <p>githost is open source, under the MIT license.</p>
+      <p>GitHost is open source, under the MIT license.</p>
     </footer>
   </body>
 </html>
@@ -411,11 +423,14 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     padding: 2.75rem var(--b-pad);
     /* A readable measure, while the hairline under it runs the full width. */
     padding-right: max(var(--b-pad), calc(100% - 64rem));
-    border-bottom: 1px solid var(--b-line);
+    border-block: 1px solid var(--b-line);
     font-size: 1.0625rem;
     line-height: 1.6;
     color: var(--fg-muted);
   }
+  .migrate p { margin: 0; }
+  .migrate p + p { margin-top: var(--space-4); }
+  .migrate strong { color: var(--fg-default); font-weight: 600; }
   .front code {
     font-family: var(--font-mono);
     font-variant-ligatures: none;
@@ -440,6 +455,22 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     font-size: clamp(2rem, 1.4rem + 1.9vw, 3.25rem);
     line-height: 1.05;
   }
+  .access p + p { margin-top: 1.25rem; }
+  /* The page's one real record: the push's line, as a terminal shows it; it scrolls on a phone. */
+  .front-term {
+    margin: 0.75rem 0;
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+    background: var(--bg-inset);
+    border: 1px solid var(--b-line);
+    line-height: 1.5;
+  }
+  .front-term code { font-size: 0.875rem; white-space: pre; }
+  .access .cont { margin-top: 0; }
+  /* Reported words, as the product shows them: muted, upright, quoted. */
+  .reported { color: var(--fg-muted); }
+  /* Two text sections in a row are one section gap apart, not two paddings stacked. */
+  .access + .access { padding-top: 0; }
   .access p {
     margin: 0;
     max-width: 42rem;
