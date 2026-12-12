@@ -9,6 +9,7 @@ import Confirm from "../../../../components/Confirm.astro";
 import Flash from "../../../../components/Flash.astro";
 import Icon from "../../../../components/Icon.astro";
 import IdentityMark from "../../../../components/IdentityMark.astro";
+import Time from "../../../../components/Time.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { ApiError } from "../../../../lib/api";
@@ -47,6 +48,9 @@ if (Astro.request.method === "POST" && manage) {
         if (how === "invited") return Astro.redirect(withQ({ done: `${login} is invited as ${permissionLabel(permission)}. They can reach the repository once they accept.` }), 303);
         return Astro.redirect(withQ({ done: action === "add" ? `${login} can now reach the repository as ${permissionLabel(permission)}.` : `${login} is now ${permissionLabel(permission)}.` }), 303);
       }
+    } else if (action === "cancel-invite") {
+      await api.v3send("DELETE", `/repos/${fullName(name).split("/").map(encodeURIComponent).join("/")}/invitations/${Number(form.get("id"))}`);
+      return Astro.redirect(withQ({ done: `${login}'s invitation is canceled.` }), 303);
     } else if (action === "remove") {
       await removeCollaborator(api, name, login);
       return Astro.redirect(withQ({ done: `${login} no longer has direct access.` }), 303);
@@ -67,7 +71,15 @@ if (Astro.request.method === "POST" && manage) {
 }
 
 const order: Record<Permission, number> = { admin: 0, maintain: 1, push: 2, triage: 3, pull: 4 };
-const [collaborators, teams] = await Promise.all([listCollaborators(api, name), listRepoTeams(api, name)]);
+/** A pending invitation (H6): GitHub's shape, plus our expires_at. */
+interface Invite { id: number; invitee: { login: string; type: string }; inviter: { login: string }; permissions: string; created_at: string; expires_at?: string }
+const TO_PERMISSION: Record<string, Permission> = { read: "pull", triage: "triage", write: "push", maintain: "maintain", admin: "admin" };
+// Pending invitations only to those who manage access (one call).
+const [collaborators, teams, invites] = await Promise.all([
+  listCollaborators(api, name),
+  listRepoTeams(api, name),
+  manage ? api.v3<Invite[]>(`/repos/${fullName(name).split("/").map(encodeURIComponent).join("/")}/invitations`).catch((): Invite[] => []) : Promise.resolve([] as Invite[]),
+]);
 collaborators.sort((a, b) => order[a.permission] - order[b.permission] || a.login.localeCompare(b.login));
 const orgTeams = ownsOrg ? ((await loadOrgTeams(api, owner)) ?? []).filter((t) => !teams.some((g) => g.slug === t.slug)) : [];
 
@@ -75,6 +87,7 @@ const q = Astro.url.searchParams;
 const editing = manage ? collaborators.find((c) => c.login === (formError && failed === "change" ? typed.login : q.get("edit"))) : undefined;
 const adding = manage && !editing && (q.get("add") === "1" || (formError !== null && failed === "add"));
 const removing = manage && q.get("confirm") === "remove" ? collaborators.find((c) => c.login === q.get("login")) : undefined;
+const canceling = manage && q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
 const removingTeam = ownsOrg && q.get("confirm") === "remove-team" ? teams.find((t) => t.slug === q.get("team")) : undefined;
 const formFor = editing ?? (adding ? null : undefined);
 const values = editing && !formError ? { login: editing.login, permission: editing.permission, patterns: editing.refPatterns?.join("\n") ?? "" } : typed;
@@ -171,6 +184,47 @@ const writes = (p: Permission) => order[p] <= order.push;
         )}
       </div>
     </section>
+
+    {invites.length > 0 && (
+      <section aria-labelledby="invited-h" class="set-sec">
+        <div class="set-head">
+          <h2 id="invited-h">Invited</h2>
+          <p class="set-count">{invites.length === 1 ? "1 waiting to accept" : `${invites.length} waiting to accept`}</p>
+        </div>
+        <div class="set-sheet">
+          <ul class="set-rows" aria-labelledby="invited-h">
+            {invites.map((i) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <IdentityMark name={i.invitee.login} kind={i.invitee.type} size={32} />
+                    <div class="set-row-main">
+                      <p class="set-row-h"><a href={profilePath(i.invitee.login)} class="set-name">{i.invitee.login}</a> <span class="set-kind">{i.invitee.type === "Bot" ? "agent" : "person"}</span></p>
+                      <p class="set-row-d">
+                        <span class="ac-perm">{permissionLabel(TO_PERMISSION[i.permissions] ?? "push")}</span>
+                        {" · "}invited by {i.inviter.login} <Time at={Date.parse(i.created_at)} />{i.expires_at && <>, expires <Time at={Date.parse(i.expires_at)} format="long" /></>}
+                      </p>
+                    </div>
+                  </div>
+                  {canceling !== i && (
+                    <div class="set-row-side">
+                      <Button size="sm" href={`${withQ({ confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} aria-label={`Cancel ${i.invitee.login}'s invitation`}>Cancel…</Button>
+                    </div>
+                  )}
+                </div>
+                {canceling === i && (
+                  <Confirm id="cancel-invite" title={`Cancel ${i.invitee.login}'s invitation?`} action={here} value="cancel-invite" confirm="Yes, cancel it" cancel={here}>
+                    The invitation stops working at once; {i.invitee.login} never gets access through it. You can invite them again.
+                    <input slot="fields" type="hidden" name="id" value={i.id} />
+                    <input slot="fields" type="hidden" name="login" value={i.invitee.login} />
+                  </Confirm>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+    )}
 
     {(teams.length > 0 || ownsOrg) && (
       <section aria-labelledby="teams-h" class="set-sec">
