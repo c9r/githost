@@ -106,7 +106,7 @@
 
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
   --mark-agent: light-dark(#5a5048, #6a5f55);
-  --mark-human: light-dark(#a8431f, #c75a30);
+  --mark-human: light-dark(#4a5180, #aeb3dc); /* Brand trial (stones): no clay outside the mark; unused since the stone avatars. */
   /* Brand trial (stones): avatar.tone.1–6 and the initial (tokens.md); no green, red, amber, plum. */
   --stone-1: light-dark(#4d5a66, #aab6c1);
   --stone-2: light-dark(#4a5180, #aeb3dc);
