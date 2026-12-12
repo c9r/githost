@@ -7,7 +7,7 @@
 import { parseRepo } from "../accounts/names";
 import { type Env } from "../env";
 import type { Action, Role } from "./actions";
-import { ACCEPTANCE_ORG, type Authenticated, authenticate, readerOf } from "./authorize";
+import { ACCEPTANCE_ORG, type Authenticated, authenticate, grantIds, readerOf } from "./authorize";
 import type { RepoRow as MetaRepoRow, Search as MetaSearchInput } from "../search/meta";
 import { can, type RepoPolicy, type Subject } from "./can";
 import { tenantStub } from "../env";
@@ -45,7 +45,7 @@ export async function readableEach(
   const p = auth.principal;
   const subject = auth.subject;
   if (!p || subject.type === "Anonymous") return { subject, repos: {}, next: null };
-  const reader = { name: p.name, admin: p.admin, home: homeOf(subject) };
+  const reader = { name: p.name, admin: p.admin, grant: grantIds(subject), home: homeOf(subject) };
   const t = await homeTenant(env, reader);
   const rows = t === null ? [] : await tenantStub(env, t).repoPage(reader, after, limit);
   const repos: Partial<Record<Action, ReadablePage["repos"]>> = {};
