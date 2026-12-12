@@ -6,6 +6,7 @@
 // answers for it: "You can accept for builder-7."
 import AuthSheet from "../../../components/AuthSheet.astro";
 import Button from "../../../components/Button.astro";
+import InvitationForm from "../../../components/InvitationForm.astro";
 import Flash from "../../../components/Flash.astro";
 import Time from "../../../components/Time.astro";
 import { ApiError } from "../../../lib/api";
@@ -56,48 +57,12 @@ if (mine.length === 0 && !note) Astro.response.status = 404;
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
   {mine.length === 0 ? (
     <>
-      <p>There's no pending invitation to {handle} for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</p>
+      <p>There's no pending invitation to <strong>{handle}</strong> for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</p>
       <Button href={notificationsPath()} size="lg" block>Back to notifications</Button>
     </>
   ) : mine.map((i) => (
-    <form method="post" action={here} class="inv">
-      <input type="hidden" name="id" value={i.id} />
-      <input type="hidden" name="invitee" value={i.invitee.login} />
-      <p class="inv-what">
-        <strong>{i.inviter.login}</strong> invited <strong>{self(i) ? "you" : i.invitee.login}</strong> to {VERB[i.permissions] ?? i.permissions} <strong>{handle}</strong>.
-        {!self(i) && <> You can accept for <strong>{i.invitee.login}</strong>.</>}
-      </p>
-      <p class="auth-note">
-        Sent <Time at={Date.parse(i.created_at)} />{i.expires_at && <>; it expires <Time at={Date.parse(i.expires_at)} format="long" /></>}. Until it's accepted, {self(i) ? "you have" : `${i.invitee.login} has`} no access.
-      </p>
-      <div class="inv-actions">
-        <Button type="submit" name="action" value="accept" variant="primary" size="lg" aria-label={self(i) ? undefined : `Accept for ${i.invitee.login}`}>Accept</Button>
-        <Button type="submit" name="action" value="decline" size="lg" aria-label={self(i) ? undefined : `Decline for ${i.invitee.login}`}>Decline</Button>
-      </div>
-    </form>
+    <InvitationForm action={here} id={i.id} invitee={i.invitee.login} self={self(i)} inviter={i.inviter.login} what={VERB[i.permissions] ?? i.permissions} target={handle}>
+      Sent <Time at={Date.parse(i.created_at)} />{i.expires_at && <>; it expires <Time at={Date.parse(i.expires_at)} format="long" /></>}. Until it's accepted, {self(i) ? "you have" : `${i.invitee.login} has`} no access.
+    </InvitationForm>
   ))}
 </AuthSheet>
-<style>
-  .inv {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-  .inv + .inv {
-    border-top: 1px solid var(--border-muted);
-    padding-top: var(--space-4);
-  }
-  .inv p {
-    margin: 0;
-  }
-  .inv-what strong {
-    font-weight: var(--fw-medium);
-  }
-  .inv-actions {
-    display: flex;
-    gap: var(--space-2);
-  }
-  .inv-actions > :global(*) {
-    flex: 1;
-  }
-</style>
