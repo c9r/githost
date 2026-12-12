@@ -178,13 +178,14 @@ export async function mergeQueue(t) {
     const base = await tip();
     await ci(p.head.sha, "success");
     await call("PUT", v3(`/pulls/${p.number}/queue`), { auth: bearer(bob), body: {} });
-    const g = await groupOf(p.number);
-    eq([g.head_sha, g.base_sha], [p.head.sha, base], "the group is the head itself");
-    const ls = await git(work, "ls-remote", remote(R, carol), g.head_ref);
-    expect(ls.startsWith(p.head.sha), `group ref at the head: ${ls}`);
-    // Its checks already passed at that sha (the pull's own): it lands without another run.
+    // Its checks already passed at that sha (the pull's own), so it lands at once, without another run.
     const m = await wait(() => pull(p.number), (x) => x.merged, "rebased #p merged");
     eq([m.merge_commit_sha, m.merged_by?.login, await tip()], [p.head.sha, bob.name, p.head.sha], "fast-forwarded to the head, by its enqueuer");
+    // The group was the head itself: its ref was created at the head, from main's old tip's queue.
+    const log = await ok("GET", api("/log"));
+    const made = log.find((e) => e.ref === `refs/heads/gh-readonly-queue/main/pr-${p.number}-${p.head.sha}` && e.old === "0".repeat(40));
+    eq([made?.new, made?.agent], [p.head.sha, bob.name], "the group's ref, at the head, by the enqueuer");
+    eq(log.find((e) => e.ref === "refs/heads/main")?.old, base, "main moved from its tip");
   });
 
   await check("merge queue: dequeue, and the routes' subrequests", async () => {
