@@ -33,8 +33,11 @@ interface Props {
   forWhom?: string | null;
 }
 const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null } = Astro.props;
+// A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
+// body: it gets a row's padding and centers its line, whether or not it has a border.
+const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !target;
 ---
-<div class:list={["comment-item", `comment-${variant}`]}>
+<div class:list={["comment-item", `comment-${variant}`, bare && "comment-bare"]}>
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
@@ -43,22 +46,25 @@ const { id, user, at, verb = "commented", body, reactions, target, canReact = fa
       {variant === "danger" && <StateLabel kind="review" state="rejected" label="changes requested" size="sm" />}
       {isAuthor && <Label size="sm">Author</Label>}
     </header>
-    <div class="comment-body">
+    {!bare && <div class="comment-body">
       {!(!body?.trim() && empty === "") && <Body text={body} empty={empty} />}
       <slot />
       {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
-    </div>
+    </div>}
   </article>
 </div>
 <style>
-  /* A comment is a sheet with its author's mark beside it, in the conversation's gutter. */
-  .comment-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; position: relative; }
-  .comment-avatar { padding-top: 0.375rem; position: relative; z-index: 1; }
+  /* A comment is a sheet with its author's mark beside it, in the conversation's gutter. The sheet
+     owns its padding (--pad-sheet); its head and body stack inside it. A bare verdict is a row. */
+  .comment-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--gap-rows); align-items: start; position: relative; }
+  /* The mark's middle on the head's line: the sheet's top padding (16) plus half the 24px line, less
+     half the 32px mark. */
+  .comment-avatar { padding-top: var(--space-3); /* spacing: centers the 32px mark on the head's 24px line below 16px of padding */ position: relative; z-index: 1; }
   .comment-avatar :global(.mark) { box-shadow: 0 0 0 4px var(--bg-page); }
-  .comment { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
+  .comment { display: flex; flex-direction: column; gap: var(--space-inline); padding: var(--pad-sheet); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
   .comment-success .comment { border-color: color-mix(in oklab, var(--fg-success) 35%, var(--border-default)); }
   .comment-danger .comment { border-color: color-mix(in oklab, var(--fg-danger) 35%, var(--border-default)); }
-  .comment-head { display: flex; align-items: baseline; gap: var(--space-2) var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--card-pad) 0; }
+  .comment-head { display: flex; align-items: baseline; gap: var(--space-inline); flex-wrap: wrap; }
   .comment-who { margin: 0; font-size: var(--text-sm); min-width: 0; flex: 1 1 auto; }
   .comment-who :global(.who > .mark) { display: none; }
   .comment-verb { color: var(--fg-muted); }
@@ -67,12 +73,14 @@ const { id, user, at, verb = "commented", body, reactions, target, canReact = fa
   /* The head's links are 24px targets: a narrow head wraps the time under the name, and two 21px
      lines stacked put the targets too close (WCAG 2.5.8). */
   .comment-who :global(.who > a), .comment-verb a { display: inline-block; line-height: 24px; }
-  .comment-body { padding: var(--space-2) var(--card-pad) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-body); line-height: var(--lh-body); }
+  .comment-body { display: flex; flex-direction: column; gap: var(--gap-rows); font-size: var(--text-body); line-height: var(--lh-body); }
+  /* A bare verdict: a row, its line centered, its mark centered beside it. */
+  .comment-bare { align-items: center; }
+  .comment-bare .comment-avatar { padding-top: 0; }
+  .comment-bare .comment { padding: var(--pad-row); }
   @media (max-width: 47.99rem) {
     .comment-item { grid-template-columns: minmax(0, 1fr); }
     .comment-avatar { display: none; }
     .comment-who :global(.who > .mark) { display: inline-grid; }
   }
-  /* A review that is only its verdict (no body, nothing below) is its head alone. */
-  .comment-body:not(:has(*)) { display: none; }
 </style>

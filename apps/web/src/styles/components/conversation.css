@@ -6,13 +6,16 @@
    write isn't on it yet. No rail on a phone, where the gutter goes. */
 .conv-col { position: relative; min-width: 0; }
 .conv-col::before { content: ""; position: absolute; left: calc(1rem - 1px); top: var(--space-5); bottom: var(--space-6); width: 2px; background: var(--border-default); }
-.conv { position: relative; display: flex; flex-direction: column; gap: var(--space-4); }
-.conv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
-.gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+/* One stack, one gap: the description, comments, events, the merge station and what the viewer is
+   about to write are all items of the conversation (--gap-rows between each). */
+.conv-col { display: flex; flex-direction: column; gap: var(--gap-rows); }
+.conv { position: relative; display: flex; flex-direction: column; gap: var(--gap-rows); }
+.conv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--gap-rows); }
+.gutter-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: var(--gap-rows); align-items: start; }
 .gutter-item > * { position: relative; }
 .gutter-item:last-child { position: relative; }
-.gutter-item:last-child::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--space-6)); bottom: 0; width: 2rem; background: var(--bg-page); }
-.gutter-mark { padding-top: var(--space-3); }
+.gutter-item:last-child::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--gap-rows)); bottom: 0; width: 2rem; background: var(--bg-page); }
+.gutter-mark { padding-top: var(--space-3); /* spacing: centers the 32px mark on a sheet's head line, as Comment's */ }
 /* A critter on the rail sits on the page, not over the line: its ground is the wash over an opaque
    page, ringed in the page, so the rail stops at its edge as it does at an event's icon. */
 .comment-avatar .mark.critter, .gutter-mark .mark.critter {
