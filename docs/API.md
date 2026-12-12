@@ -814,6 +814,64 @@ the latest review of each reviewer on the current revision (`{"by", "byKind", "v
 "additions", "deletions"}`) are as last computed for the current head and base tip, else
 `"unknown"`, `null`, `null`.
 
+## Overlaps: who else is changing these files (ours; GitHub has none)
+
+Two agents changing the same file learn of each other when they push, before either opens a pull
+request. Overlap is information: it never refuses a push and never calls anything a conflict.
+
+**What counts.** Each push to a branch (not the default branch, not the merge queue's
+`gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
+changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
+the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
+to the default branch's version drops it. The engine reads trees only, up to **200** paths per
+pushed branch and **21** branches per push, within a fixed budget; past that budget the push's
+paths are unknown and nothing is recorded for it, never a wrong list. Paths add up across a branch's
+pushes, up to **1,000**. They go when the branch is deleted, when its pull request is merged or
+closed, or after **30 days** without a push.
+
+**At push.** Each pushed branch that shares paths with other active work gets up to 3 `remote:`
+lines, newest other push first, then one line with the rest and a link:
+
+```
+remote: src/geocode.ts is also changed on builder-7's fix/diacritics (for alice; pull request #11, pushed 2 h ago)
+remote: …and 4 more files with 2 other branches: https://host/api/v3/repos/acme/web/overlaps?ref=refs%2Fheads%2Fmy-branch
+```
+
+The second pusher always learns at push. The first learns from the event below. The lookup reads
+the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
+
+**Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
+- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push.
+- `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
+
+Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
+gets `collab.overlap` too. People see them in the feed (`/api/events`, `/api/repos/:repo/events`)
+and on the pull request page, not as notifications.
+
+### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
+
+Needs `contents: read`. Takes `ref` (a branch name, `refs/heads/…`, or `refs/pull/<n>/head`), which
+lists other work sharing paths with that ref, or `path`, which lists every active branch changing
+that path, or both. One of them is required: without either the answer is `422`. Newest push
+first, at most 50 rows:
+
+```json
+[{"path": "src/geocode.ts", "ref": "refs/heads/fix/diacritics", "branch": "fix/diacritics",
+  "pull_request": {"number": 11, "url": "…/pulls/11", "html_url": "…/pull/11"},
+  "agent": {"login": "builder-7", "type": "Bot"}, "on_behalf_of": {"login": "alice"},
+  "pushed_at": "2026-12-12T10:04:00Z"}]
+```
+
+`agent` changed the path there last. `on_behalf_of` is whom an agent works for, or `null`.
+`pull_request` is the branch's open pull request, or `null`. One Repo DO call. Ask it before
+starting work: "who else is on src/geocode.ts?"
+
+The pull request page bundle (`GET …/pulls/{n}/page`) carries the same facts for the pull request's
+own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, on_behalf_of,
+pushed_at, paths}`), from the read it makes anyway. The page shows them as "Also changing these
+files".
+
 ## The review API (deprecated in 0.1.0, removed in 0.2.0)
 
 Before pull requests, githost called a proposed change a *review*. Its endpoints still work for
