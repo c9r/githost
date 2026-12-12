@@ -11,6 +11,7 @@
 import { appliedMigrations, recordMigration } from "./migrate";
 import accounts0001 from "../migrations/d1-accounts/0001-registry.sql";
 import accounts0002 from "../migrations/d1-accounts/0002-repos-fts.sql";
+import accounts0003 from "../migrations/d1-accounts/0003-tenants.sql";
 import index0001 from "../migrations/d1-index/0001-index.sql";
 import index0002 from "../migrations/d1-index/0002-window.sql";
 
@@ -25,6 +26,7 @@ export const D1_MIGRATIONS = {
   accounts: [
     { version: 1, name: "registry", sql: accounts0001 },
     { version: 2, name: "repos-fts", sql: accounts0002 },
+    { version: 3, name: "tenants", sql: accounts0003 },
   ],
   index: [
     { version: 1, name: "index", sql: index0001 },
