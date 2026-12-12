@@ -371,7 +371,7 @@ export function readRecord(sql: SqlStorage, viewer: { login: string | null; owne
   // A project page: its own and its sub-projects' work on any branch, newest first, each once.
   const b = below(page, "project");
   const activity = sql
-    .exec<{ body: string }>(`SELECT body, max(at) AS at FROM record_activity WHERE project = ? OR (${b.where}) GROUP BY sha ORDER BY at DESC LIMIT ?`, page, ...b.args, PAGE_ACTIVITY)
+    .exec<{ body: string }>(`SELECT body, max(at) AS at FROM record_activity WHERE project = ? OR (${b.where}) GROUP BY sha ORDER BY at DESC, min(rowid) LIMIT ?`, page, ...b.args, PAGE_ACTIVITY)
     .toArray()
     .map((r) => JSON.parse(r.body) as Commit & { branch: string });
   return {
