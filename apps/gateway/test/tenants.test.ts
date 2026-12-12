@@ -258,14 +258,15 @@ describe("reads from tenants", () => {
     await until(() => rows(cyT, "SELECT count(*) AS n FROM readers"), (r) => (r[0] as { n: number }).n === 0, "cy's tenant forgets dee");
   }, 30_000);
 
-  it("an administrator's list is every repository, from the directory, paged by name (the instance backup)", async () => {
+  it("an administrator's GET /api/admin/repos is every repository, from the directory, paged by name (the instance backup)", async () => {
     const eve = await call<{ name: string; token: string }>("POST", "/api/users", { login: "vw-eve" });
     await call("POST", "/api/repos", { owner: "vw-eve", name: "a" }, as(eve.token));
     await call("POST", "/api/repos", { owner: "vw-eve", name: "b" }, as(eve.token));
-    const all = await get("/api/repos?after=vw-eve/&limit=1", ADMIN);
+    const all = await get("/api/admin/repos?after=vw-eve/&limit=1", ADMIN);
     expect(names(all.json)).toEqual(["vw-eve/a"]);
     expect(all.headers.get("link")).toMatch(/after=vw-eve%2Fa|after=vw-eve\/a/);
     expect(Number(all.headers.get("x-githost-subrequests"))).toBeLessThanOrEqual(2);
-    expect(names((await get("/api/repos?after=vw-eve/a&limit=1", ADMIN)).json)).toEqual(["vw-eve/b"]);
+    expect(names((await get("/api/admin/repos?after=vw-eve/a&limit=1", ADMIN)).json)).toEqual(["vw-eve/b"]);
+    expect((await get("/api/admin/repos", as(eve.token))).status).toBe(403);
   });
 });
