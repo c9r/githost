@@ -7,9 +7,13 @@
 //!   runner itself runs inside a sandbox (as agents' sessions do): then there's no OS sandbox.
 //! - Linux: `bwrap` (bubblewrap) when installed and user namespaces are allowed: read-only root,
 //!   the job directory writable, private /tmp, pid and network namespaces, die-with-parent.
-//! - Neither: the runner refuses jobs (fail closed), unless its operator set
-//!   GITHOST_RUNNER_ALLOW_UNISOLATED=1; then the process group, rlimits and the clean environment
-//!   are all there is, and every job's log says that it isn't isolated.
+//! - Neither: the runner refuses jobs (fail closed), unless its operator said otherwise:
+//!   - GITHOST_RUNNER_ISOLATION=container (set in the Container image only): the container is the
+//!     boundary. One container per dispatch, no internet, and the runner (root) runs each job as
+//!     a user of its own, so a job can't read the runner's memory, environment or files, or
+//!     another job's. Refused if the runner isn't root, since it couldn't drop jobs to their users.
+//!   - GITHOST_RUNNER_ALLOW_UNISOLATED=1: the process group, rlimits and the clean environment
+//!     are all there is, and every job's log says that it isn't isolated.
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -21,10 +25,60 @@ use std::time::{Duration, Instant};
 pub enum Kind {
     /// No OS sandbox, and why; allowed by GITHOST_RUNNER_ALLOW_UNISOLATED=1.
     None(String),
+    /// No OS sandbox (why), in a container of its own per dispatch: each job runs as its own user
+    /// (GITHOST_RUNNER_ISOLATION=container, the Container image's setting; the runner is root).
+    Container(String),
     /// No OS sandbox, and why; jobs are refused.
     Refused(String),
     SandboxExec,
     Bwrap(PathBuf),
+}
+
+/// What a runner does without a working OS sandbox: the operator's explicit choice, never a guess.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fallback {
+    /// Run no jobs (the default).
+    Refuse,
+    /// GITHOST_RUNNER_ALLOW_UNISOLATED=1: run them, unisolated.
+    Unisolated,
+    /// GITHOST_RUNNER_ISOLATION=container: the container is the boundary; each job its own user.
+    Container,
+}
+
+/// The first user id jobs run as in a container; each job of the dispatch gets the next one.
+pub const JOB_UID_BASE: u32 = 20_000;
+const JOB_UIDS: u32 = 10_000;
+
+/// A user id for the next job (in a container, where the runner is root and jobs aren't).
+pub fn next_job_uid() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    JOB_UID_BASE + NEXT.fetch_add(1, Ordering::Relaxed) % JOB_UIDS
+}
+
+/// Whether this process is root (its effective user id is 0).
+pub fn is_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// Make everything under `root` (not following symlinks) belong to `uid` and `gid`, so a job
+/// running as that user can use what the runner put there (its checkout, its files). Skips what
+/// it owns already.
+pub fn give(root: &Path, uid: u32, gid: u32) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        let m = std::fs::symlink_metadata(&p)?;
+        if m.uid() != uid || m.gid() != gid {
+            std::os::unix::fs::lchown(&p, Some(uid), Some(gid))?;
+        }
+        if m.is_dir() {
+            for e in std::fs::read_dir(&p)? {
+                stack.push(e?.path());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -36,15 +90,18 @@ pub struct Sandbox {
     pub deny_read: Vec<PathBuf>,
     /// Whether jobs may reach the network beyond loopback.
     pub network: bool,
+    /// Each job runs as a user of its own (JOB_UID_BASE…): the runner is root (a container), so
+    /// a job can't read the runner's memory, environment or files, or another job's.
+    pub job_users: bool,
 }
 
 impl Sandbox {
     pub fn none(reason: &str) -> Sandbox {
-        Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], deny_read: vec![], network: true }
+        Sandbox { kind: Kind::None(reason.into()), allow_read: vec![], deny_read: vec![], network: true, job_users: false }
     }
 
     pub fn refused(reason: &str) -> Sandbox {
-        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], deny_read: vec![], network: false }
+        Sandbox { kind: Kind::Refused(reason.into()), allow_read: vec![], deny_read: vec![], network: false, job_users: false }
     }
 
     /// Why this runner runs no jobs, when it has no sandbox and wasn't told to run them unisolated.
@@ -63,6 +120,9 @@ impl Sandbox {
                 "NONE ({why}; GITHOST_RUNNER_ALLOW_UNISOLATED=1): jobs are NOT isolated from each other or from the runner; they run as the runner's user with only a clean environment, their own process group and rlimits"
             ),
             Kind::Refused(why) => format!("none ({why}): this runner refuses jobs"),
+            Kind::Container(why) => format!(
+                "the container ({why}; GITHOST_RUNNER_ISOLATION=container): one container per dispatch with no internet, each job as a user of its own, so it can't read the runner's memory, environment or files, or another job's; jobs of one dispatch share the container's network and /tmp"
+            ),
             Kind::SandboxExec => format!(
                 "macOS sandbox-exec: writes only inside the job directory, no reads of home directories or runner data, network {}",
                 if self.network { "allowed" } else { "loopback only" }
@@ -74,9 +134,9 @@ impl Sandbox {
         }
     }
 
-    /// Find a working sandbox. Without one: refused, or with `allow_unisolated` (the operator's
-    /// explicit GITHOST_RUNNER_ALLOW_UNISOLATED=1), none. Never a silent fallback.
-    pub fn probe(allow_unisolated: bool, scratch: &Path, deny_read: Vec<PathBuf>, allow_read: Vec<PathBuf>, network: bool) -> Result<Sandbox, String> {
+    /// Find a working sandbox. Without one: what `fallback` says, the operator's explicit choice
+    /// (refused by default). Never a silent fallback.
+    pub fn probe(fallback: Fallback, scratch: &Path, deny_read: Vec<PathBuf>, allow_read: Vec<PathBuf>, network: bool) -> Result<Sandbox, String> {
         let mut candidates = Vec::new();
         if cfg!(target_os = "macos") && Path::new("/usr/bin/sandbox-exec").exists() {
             candidates.push(Kind::SandboxExec);
@@ -92,10 +152,21 @@ impl Sandbox {
             String::new()
         };
         std::fs::create_dir_all(scratch).map_err(|e| e.to_string())?;
+        // As root (a container), jobs run as users of their own: the probe tries as one of them.
+        let root = is_root();
+        let probe_uid = JOB_UID_BASE - 1;
+        if root {
+            give(scratch, probe_uid, probe_uid).map_err(|e| e.to_string())?;
+        }
         for kind in candidates {
-            let sb = Sandbox { kind: kind.clone(), allow_read: allow_read.clone(), deny_read: deny_read.clone(), network };
+            let sb = Sandbox { kind: kind.clone(), allow_read: allow_read.clone(), deny_read: deny_read.clone(), network, job_users: root };
             let argv = sb.wrap(vec!["/bin/sh".into(), "-c".into(), "echo ok > probe".into()], scratch);
-            let out = Command::new(&argv[0]).args(&argv[1..]).current_dir(scratch).stdin(Stdio::null()).output();
+            let mut cmd = Command::new(&argv[0]);
+            cmd.args(&argv[1..]).current_dir(scratch).stdin(Stdio::null());
+            if root {
+                as_user(&mut cmd, probe_uid);
+            }
+            let out = cmd.output();
             match out {
                 Ok(o) if o.status.success() && std::fs::read_to_string(scratch.join("probe")).is_ok_and(|s| s.trim() == "ok") => {
                     std::fs::remove_file(scratch.join("probe")).ok();
@@ -107,7 +178,19 @@ impl Sandbox {
                 Err(e) => why = format!("{}: {e}", argv[0]),
             }
         }
-        Ok(if allow_unisolated { Sandbox::none(&why) } else { Sandbox::refused(&why) })
+        Ok(Sandbox::without(fallback, &why, is_root()))
+    }
+
+    /// No working sandbox (`why`): what `fallback` makes of it. Container mode needs `root`.
+    pub fn without(fallback: Fallback, why: &str, root: bool) -> Sandbox {
+        match fallback {
+            Fallback::Refuse => Sandbox::refused(why),
+            Fallback::Unisolated => Sandbox::none(why),
+            Fallback::Container if root => Sandbox { kind: Kind::Container(why.into()), allow_read: vec![], deny_read: vec![], network: true, job_users: true },
+            Fallback::Container => Sandbox::refused(&format!(
+                "{why}; GITHOST_RUNNER_ISOLATION=container needs the runner to start as root, to run each job as a user of its own"
+            )),
+        }
     }
 
     /// The command line that runs `argv` inside the sandbox, for a job rooted at `root`.
@@ -115,7 +198,7 @@ impl Sandbox {
         let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let root_s = root.to_string_lossy().to_string();
         match &self.kind {
-            Kind::None(_) => argv,
+            Kind::None(_) | Kind::Container(_) => argv,
             // Never runs a job (dispatches are refused first); if anything asked, it fails.
             Kind::Refused(_) => vec!["/bin/sh".into(), "-c".into(), "echo 'githost-runner: no sandbox; jobs are refused' >&2; exit 1".into()],
             Kind::SandboxExec => {
@@ -208,8 +291,26 @@ fn set_limit(res: libc::c_int, v: u64) {
     }
 }
 
-/// Start `argv` in `cwd` with exactly `env`, in a new process group, stdout and stderr piped.
-pub fn spawn(argv: &[String], cwd: &Path, env: &[(String, String)], limits: Limits) -> io::Result<Child> {
+/// Run `cmd` as user (and group) `uid`, with no supplementary groups.
+fn as_user(cmd: &mut Command, uid: u32) {
+    unsafe {
+        cmd.pre_exec(move || drop_to(uid));
+    }
+}
+
+/// Become `uid`: groups first, then the group, then the user (after setuid nothing else can change).
+fn drop_to(uid: u32) -> io::Result<()> {
+    unsafe {
+        if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(uid as libc::gid_t) != 0 || libc::setuid(uid as libc::uid_t) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Start `argv` in `cwd` with exactly `env`, in a new process group, stdout and stderr piped;
+/// with `uid`, as that user (and group), with no supplementary groups.
+pub fn spawn(argv: &[String], cwd: &Path, env: &[(String, String)], limits: Limits, uid: Option<u32>) -> io::Result<Child> {
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]).current_dir(cwd).env_clear().envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let l = limits;
@@ -228,7 +329,10 @@ pub fn spawn(argv: &[String], cwd: &Path, env: &[(String, String)], limits: Limi
                     set_limit(libc::RLIMIT_NPROC as _, p);
                 }
             }
-            Ok(())
+            match uid {
+                Some(u) => drop_to(u),
+                None => Ok(()),
+            }
         });
     }
     cmd.spawn()
@@ -267,7 +371,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("runner-exec-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string()), ("ONLY".to_string(), "this".to_string())];
-        let mut c = spawn(&["/bin/sh".into(), "-c".into(), "echo $ONLY $HOME; ulimit -c".into()], &dir, &env, Limits::default()).unwrap();
+        let mut c = spawn(&["/bin/sh".into(), "-c".into(), "echo $ONLY $HOME; ulimit -c".into()], &dir, &env, Limits::default(), None).unwrap();
         let mut out = String::new();
         c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
         assert!(c.wait().unwrap().success());
@@ -276,7 +380,7 @@ mod tests {
         // A background grandchild dies with the group.
         let marker = dir.join("survived");
         let script = format!("(sleep 2; touch {}) & sleep 30", marker.display());
-        let mut c = spawn(&["/bin/sh".into(), "-c".into(), script], &dir, &env, Limits::default()).unwrap();
+        let mut c = spawn(&["/bin/sh".into(), "-c".into(), script], &dir, &env, Limits::default(), None).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         let t = Instant::now();
         kill_group(&mut c, Duration::from_secs(2));
@@ -292,7 +396,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let env = vec![("PATH".to_string(), "/usr/bin:/bin".to_string())];
         let limits = Limits { file_bytes: 4096, ..Default::default() };
-        let mut c = spawn(&["/bin/sh".into(), "-c".into(), "trap '' XFSZ; head -c 100000 /dev/zero > big; echo $?".into()], &dir, &env, limits).unwrap();
+        let mut c = spawn(&["/bin/sh".into(), "-c".into(), "trap '' XFSZ; head -c 100000 /dev/zero > big; echo $?".into()], &dir, &env, limits, None).unwrap();
         c.wait().unwrap();
         assert!(std::fs::metadata(dir.join("big")).unwrap().len() <= 4096);
         std::fs::remove_dir_all(&dir).ok();
@@ -302,18 +406,55 @@ mod tests {
     fn probe_falls_back_or_works() {
         let dir = std::env::temp_dir().join(format!("runner-probe-{}", std::process::id()));
         // Either a sandbox works here, or jobs are refused and we say why: never a silent fallback.
-        let sb = Sandbox::probe(false, &dir, vec![], vec![], false).unwrap();
+        let sb = Sandbox::probe(Fallback::Refuse, &dir, vec![], vec![], false).unwrap();
         match &sb.kind {
             Kind::Refused(why) => assert!(!why.is_empty() && sb.refusal().is_some_and(|r| r.contains("GITHOST_RUNNER_ALLOW_UNISOLATED=1"))),
             Kind::None(_) => panic!("no sandbox without the operator's GITHOST_RUNNER_ALLOW_UNISOLATED"),
             _ => assert!(sb.refusal().is_none()),
         }
         // Only the explicit opt-out runs jobs without one, and says so.
-        let open = Sandbox::probe(true, &dir, vec![], vec![], false).unwrap();
+        let open = Sandbox::probe(Fallback::Unisolated, &dir, vec![], vec![], false).unwrap();
         if let Kind::None(_) = &open.kind {
             assert!(open.describe().contains("NOT isolated"));
         }
         assert!(open.refusal().is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn container_isolation_needs_root_and_runs_each_job_as_its_own_user() {
+        // The container fallback: jobs run, each as a user of its own, only when the runner is root.
+        let sb = Sandbox::without(Fallback::Container, "bwrap refused", true);
+        assert!(matches!(sb.kind, Kind::Container(_)) && sb.job_users && sb.refusal().is_none());
+        assert!(sb.describe().contains("each job as a user of its own"));
+        assert_eq!(sb.wrap(vec!["true".into()], Path::new("/")), vec!["true".to_string()]);
+        // Not root: it couldn't keep jobs apart from it, so it refuses, saying why.
+        let not_root = Sandbox::without(Fallback::Container, "bwrap refused", false);
+        assert!(matches!(not_root.kind, Kind::Refused(_)) && !not_root.job_users);
+        assert!(not_root.refusal().is_some_and(|r| r.contains("needs the runner to start as root")));
+        // The other fallbacks don't change with root.
+        assert!(matches!(Sandbox::without(Fallback::Refuse, "x", true).kind, Kind::Refused(_)));
+        assert!(matches!(Sandbox::without(Fallback::Unisolated, "x", true).kind, Kind::None(_)));
+        // Each job a different user, all above the base.
+        let (a, b) = (next_job_uid(), next_job_uid());
+        assert!(a >= JOB_UID_BASE && b >= JOB_UID_BASE && a != b);
+    }
+
+    #[test]
+    fn give_hands_a_tree_to_its_user_without_following_links() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("runner-give-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        std::fs::write(dir.join("a/b/f"), b"x").unwrap();
+        std::os::unix::fs::symlink("/etc", dir.join("a/link")).unwrap();
+        // Not root here: giving to ourselves walks everything and changes nothing; links aren't followed.
+        let m = std::fs::metadata(&dir).unwrap();
+        let (me, group) = (m.uid(), m.gid());
+        give(&dir, me, group).unwrap();
+        assert_eq!(std::fs::metadata(dir.join("a/b/f")).unwrap().uid(), me);
+        if !is_root() {
+            assert!(give(&dir, me + 1, group).is_err(), "only root can give files away");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 }

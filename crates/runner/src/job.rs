@@ -114,6 +114,8 @@ struct Runner<'a> {
     cancel: Arc<AtomicBool>,
     root: PathBuf,
     workspace: PathBuf,
+    /// The user this job's processes run as, where each job has its own (exec::Sandbox::job_users).
+    uid: Option<u32>,
     pgids: Vec<u32>,
     /// Set by GITHUB_ENV, carried to later steps.
     added_env: Vec<(String, String)>,
@@ -194,6 +196,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         cancel,
         workspace: root.join("workspace"),
         root,
+        uid: env.cfg.sandbox.job_users.then(crate::exec::next_job_uid),
         pgids: Vec::new(),
         added_env: Vec::new(),
         added_path: Vec::new(),
@@ -413,6 +416,9 @@ impl Runner<'_> {
         self.line(&format!("Sandbox: {}", self.env.cfg.sandbox.describe()));
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::None(_)) {
             self.line("##[warning]This job is not isolated: the runner has no sandbox and was told to run jobs anyway (GITHOST_RUNNER_ALLOW_UNISOLATED=1).");
+        }
+        if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::Container(_)) {
+            self.line(&format!("Isolation: this run's container is the boundary (no OS sandbox started in it); this job runs as user {}, apart from the runner and other jobs.", self.uid.unwrap_or_default()));
         }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
@@ -641,7 +647,20 @@ impl Runner<'_> {
             std::fs::create_dir_all(self.root.join(d))?;
         }
         std::fs::write(self.root.join("files/event.json"), serde_json::to_vec_pretty(&self.env.github["event"]).unwrap_or_default())?;
-        Ok(())
+        if self.uid.is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
+        }
+        self.own()
+    }
+
+    /// Where each job has its own user: everything in its directory is that user's, including
+    /// what the runner just put there (the checkout, a restored cache, step files). Before each process.
+    fn own(&self) -> std::io::Result<()> {
+        match self.uid {
+            Some(uid) => crate::exec::give(&self.root, uid, uid),
+            None => Ok(()),
+        }
     }
 
     fn kill_all(&mut self) {
@@ -853,7 +872,8 @@ impl Runner<'_> {
     fn process(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)], deadline: Instant) -> Result<Proc, String> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let limits = Limits { cpu_secs: remaining.as_secs().max(1) + 60, ..self.env.cfg.limits };
-        let mut child = exec::spawn(argv, cwd, env, limits).map_err(|e| format!("could not start {}: {e}", argv[0]))?;
+        self.own().map_err(|e| format!("could not hand the job's directory to its user: {e}"))?;
+        let mut child = exec::spawn(argv, cwd, env, limits, self.uid).map_err(|e| format!("could not start {}: {e}", argv[0]))?;
         self.pgids.push(child.id());
         let (tx, rx) = mpsc::channel::<(usize, Option<Vec<u8>>)>();
         let pipes: Vec<Box<dyn Read + Send>> = vec![Box::new(child.stdout.take().expect("stdout")), Box::new(child.stderr.take().expect("stderr"))];
