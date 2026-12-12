@@ -734,10 +734,21 @@ try {
       for (const t of ["General", "Access", "Branches"]) expect(nav.includes(t), `${path}: side nav lacks ${t}`);
       expect(new RegExp(`aria-current="page"[^>]*>(?:(?!</a>)[\\s\\S])*${current}`).test(nav), `${path}: ${current} not current`);
       // General has the About form (admins); Access and Branches change only through their own steps.
-      if (current !== "General") expect(!/<form[^>]*method="post"/i.test(r.html.split('id="main"')[1] ?? ""), `${path}: settings page has a form`);
+      // Branches has "Add a rule" (it opens a rule's page, branches/[...pattern].astro).
+      if (current === "Access") expect(!/<form[^>]*method="post"/i.test(r.html.split('id="main"')[1] ?? ""), `${path}: settings page has a form`);
       const v = await audit(path, r.html);
       expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
     }
+  });
+
+  await check("repository settings: a branch rule's page lists its required checks with their sources, and links from Branches", async () => {
+    const list = await b.get("/acceptance/atlas/settings/branches");
+    expect(list.html.includes('href="/acceptance/atlas/settings/branches/main"'), "Branches links main's rule");
+    const r = await b.get("/acceptance/atlas/settings/branches/main");
+    expect(r.status === 200, `rule page: status ${r.status}`);
+    for (const t of ["Required checks", "githost runs it", "Add a required check"]) expect(r.html.includes(t), `rule page: missing "${t}"`);
+    const v = await audit("/acceptance/atlas/settings/branches/main", r.html);
+    expect(v.length === 0, `rule page: ${v.join("\n    ")}`);
   });
 
   await check("Danger zone: an admin sees it on General, an acceptance repository can't be deleted, a writer sees no settings", async () => {
