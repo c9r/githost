@@ -8,6 +8,7 @@
 // The outbox isn't a record: sent events go after 7 days (`pruneOutbox`, from the alarm).
 
 import { prunePrefix, retain, retainBy } from "../retention";
+import { type Involved, itemOf } from "../search/involve";
 
 /** GitHub's account type, plus `kind` (ours: agent, human or admin) for today's feed. */
 export interface EventActor {
@@ -44,6 +45,8 @@ export interface RepoEvent {
   at: string;
   payload: Record<string, unknown>;
   notify?: NotifySpec;
+  /** The issue or pull request's snapshot as the event is sent, for involvement search (search/involve.ts); beside notify, never in payload. */
+  involved?: Involved;
 }
 
 /** What a Repo DO emits; the outbox fills in seq, id, repo and time. */
@@ -232,6 +235,12 @@ export function storedEvent(sql: SqlStorage, seq: number): RepoEvent | null {
 /** Fit an envelope in one queue message: past the cap the payload is `{truncated: true}`. */
 function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
   if (byteSize(ev) <= MAX_MESSAGE) return ev;
+  // The snapshot goes first (the item's next event carries a new one), then the payload, then notify.
+  if ("involved" in ev && ev.involved) {
+    const { involved: _i, ...rest } = ev;
+    if (byteSize(rest) <= MAX_MESSAGE) return rest;
+    ev = rest;
+  }
   const small = { ...ev, payload: { truncated: true } } as RepoEvent | OrgEvent;
   if ("notify" in small && small.notify && byteSize(small) > MAX_MESSAGE) delete small.notify;
   return small;
@@ -272,6 +281,8 @@ export interface OutboxHost {
   storage: DurableObjectStorage;
   /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
   state(): { summary: unknown; reviews: StateMessage["reviews"]; registry?: RepoFacts; clear: (sent: number[]) => boolean } | null;
+  /** Snapshots of the issues and pull requests a batch's events are about (Repo DOs; search/involve.ts). */
+  involved?(numbers: number[]): Involved[];
 }
 
 /**
@@ -327,8 +338,16 @@ export class Outbox {
     const bodies: QueueBody[] = [];
     let bytes = 0;
     let sentThrough = 0;
+    // Each issue or pull request's snapshot once per batch, as it is now (search/involve.ts).
+    const items = new Map<number, Involved>();
+    if (this.h.involved && "repo" in src) {
+      const nums = [...new Set(rows.map((r) => (r.notify ? itemOf({ type: r.type, notify: JSON.parse(r.notify) }) : null)).filter((n): n is number => n !== null))];
+      for (const it of this.h.involved(nums)) items.set(it.number, it);
+    }
     for (const r of rows) {
-      const ev = fit(envelope(src, r));
+      const base = envelope(src, r);
+      const num = "notify" in base ? itemOf(base) : null;
+      const ev = fit(num !== null && items.has(num) ? { ...(base as RepoEvent), involved: items.get(num) } : base);
       const n = byteSize(ev);
       if (bytes + n > MAX_BATCH_BYTES) break;
       bodies.push(ev);
