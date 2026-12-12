@@ -368,7 +368,8 @@ export class Account extends DurableObject<Env> {
       name: r.name as string,
       owner: (r.owner as string | null) ?? null,
       ownerId: (r.owner_id as number | null | undefined) ?? null,
-      ownerType: r.owner ? ((r.owner_type as AccountType | null | undefined) ?? null) : null,
+      // '' is "looked, and the owner wasn't there" (backfillOwner): not known, so null.
+      ownerType: r.owner && r.owner_type ? (r.owner_type as AccountType) : null,
       siteAdmin: !!r.site_admin,
       createdAt: r.created_at as number,
       baseRole: (r.base_role as Role | null) ?? null,
@@ -1048,6 +1049,10 @@ export class Account extends DurableObject<Env> {
     if (!owner) return;
     const [o] = await lookupAccounts(this.env, [owner]);
     if (o) this.sql.exec("UPDATE account SET owner_id = COALESCE(owner_id, ?), owner_type = COALESCE(owner_type, ?)", o.id, o.type);
+    // An owner since deleted has no type to find: '' records that the type was looked for, so a
+    // missing type alone doesn't bring this lookup back on every start (a missing id still does,
+    // as before).
+    else this.sql.exec("UPDATE account SET owner_type = '' WHERE owner_type IS NULL");
   }
 
   setBaseRole(role: Role | null, by: EventActor = SYSTEM): Promise<void> {
