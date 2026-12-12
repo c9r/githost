@@ -38,6 +38,7 @@ export const CEILINGS = {
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 10,
+  "[owner]/[repo]/record.astro": 7, // repo, the record summary (one Repo DO read), the status rendered (readme), plus the shell's and header's fixed calls
   "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, comments, events), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
   "[owner]/[repo]/issues/new.astro": 7,
