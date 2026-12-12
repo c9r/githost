@@ -786,36 +786,40 @@ try {
   });
 
   await check("invitations: ada accepts a repository invitation for herself and declines one for her agent; an org's, as its owner; each page axe-clean", async () => {
-    // H6: the admin's PUT collaborator invites ada (site admins included) and ada-bot (not the inviter's).
-    await api("POST", "/acceptance/repos", { body: { name: "invited", writers: [], readers: [] } });
-    await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada", { body: { permission: "push" } });
-    await api("PUT", "/api/v3/repos/acceptance/invited/collaborators/ada-bot", { body: { permission: "pull" } });
-    const access = await b.get("/acceptance/invited/settings/access");
+    // H6: rhea's own repository; her PUT collaborator invites ada and ada-bot (not rhea's agent).
+    const rhea = await api("POST", "/api/principals", { body: { name: "rhea", kind: "human" } });
+    const asRhea = { auth: `Bearer ${rhea.token}` };
+    await api("POST", "/api/v3/user/repos", { ...asRhea, body: { name: "invited", private: true } });
+    await api("PUT", "/api/v3/repos/rhea/invited/collaborators/ada", { ...asRhea, body: { permission: "push" } });
+    await api("PUT", "/api/v3/repos/rhea/invited/collaborators/ada-bot", { ...asRhea, body: { permission: "pull" } });
+    const rb = browser();
+    expect((await rb.post("/signin", { name: "rhea", token: rhea.token })).status === 303, "rhea can't sign in");
+    const access = await rb.get("/rhea/invited/settings/access");
     expect(access.status === 200 && access.html.includes('id="invited-h"') && /Cancel ada-bot(&#39;|')s invitation/.test(access.html), `Access doesn't list the pending invitations (${access.status})`);
-    const av = await audit("/acceptance/invited/settings/access", access.html);
+    const av = await audit("/rhea/invited/settings/access", access.html);
     expect(av.length === 0, av.join("\n    "));
-    const page = await b.get("/acceptance/invited/invitations");
-    expect(page.status === 200, `/acceptance/invited/invitations: ${page.status}`);
-    expect(/invited <strong>you<\/strong> to write to <strong>invited<\/strong>/.test(page.html), "ada's own invitation isn't worded 'invited you to write to invited'");
-    expect(page.html.includes("You can accept for <strong>ada-bot</strong>"), "the agent's invitation doesn't say ada can accept for it");
-    const v = await audit("/acceptance/invited/invitations", page.html);
+    const page = await b.get("/rhea/invited/invitations");
+    expect(page.status === 200, `/rhea/invited/invitations: ${page.status}`);
+    expect(/rhea<\/strong> invited <strong[^>]*>you<\/strong> to write to <strong[^>]*>rhea\/invited<\/strong>/.test(page.html), `ada's own invitation isn't worded 'rhea invited you to write to rhea/invited': ${(page.html.match(/<p class="inv-what[\s\S]{0,400}/) ?? page.html.match(/<h1[\s\S]{0,300}/) ?? [''])[0].replace(/\s+/g, ' ')}`);
+    expect(/You can accept for <strong[^>]*>ada-bot<\/strong>/.test(page.html), "the agent's invitation doesn't say ada can accept for it");
+    const v = await audit("/rhea/invited/invitations", page.html);
     expect(v.length === 0, v.join("\n    "));
     const ids = [...page.html.matchAll(/name="id" value="(\d+)"[^>]*>\s*<input type="hidden" name="invitee" value="([^"]+)"/g)].map((m) => ({ id: m[1], who: m[2] }));
     const own = ids.find((x) => x.who === "ada");
     const bot = ids.find((x) => x.who === "ada-bot");
     expect(own && bot, `the forms don't carry both invitations: ${JSON.stringify(ids)}`);
-    const acc = await b.post("/acceptance/invited/invitations", { id: own.id, invitee: "ada", action: "accept" });
-    expect(acc.status === 303 && acc.location.startsWith("/acceptance/invited?"), `accept: ${acc.status} ${acc.location}`);
-    const dec = await b.post("/acceptance/invited/invitations", { id: bot.id, invitee: "ada-bot", action: "decline" });
+    const acc = await b.post("/rhea/invited/invitations", { id: own.id, invitee: "ada", action: "accept" });
+    expect(acc.status === 303 && acc.location.startsWith("/rhea/invited?"), `accept: ${acc.status} ${acc.location}`);
+    const dec = await b.post("/rhea/invited/invitations", { id: bot.id, invitee: "ada-bot", action: "decline" });
     expect(dec.status === 303 && dec.location.startsWith("/notifications?"), `decline for ada-bot: ${dec.status} ${dec.location}`);
-    const col = await api("GET", "/api/v3/repos/acceptance/invited/collaborators");
+    const col = await api("GET", "/api/v3/repos/rhea/invited/collaborators", asRhea);
     expect(col.some((c) => c.login === "ada") && !col.some((c) => c.login === "ada-bot"), `collaborators after answering: ${col.map((c) => c.login)}`);
-    const gone = await b.get("/acceptance/invited/invitations");
+    const gone = await b.get("/rhea/invited/invitations");
     expect(gone.status === 404 && gone.html.includes("No invitation here"), `answered, the page still offers it (${gone.status})`);
     // An org's owner-to-be is invited by the site admin, and accepts from the page.
     await api("POST", "/api/orgs", { body: { login: "embassy", owners: ["ada"] } });
     const op = await b.get("/orgs/embassy/invitation");
-    expect(op.status === 200 && op.html.includes("invited to join <strong>embassy</strong> as an owner"), `/orgs/embassy/invitation: ${op.status}`);
+    expect(op.status === 200 && /invited to join <strong[^>]*>embassy<\/strong> as an owner/.test(op.html), `/orgs/embassy/invitation: ${op.status}`);
     const ov = await audit("/orgs/embassy/invitation", op.html);
     expect(ov.length === 0, ov.join("\n    "));
     const oa = await b.post("/orgs/embassy/invitation", { invitee: "ada", action: "accept" });
