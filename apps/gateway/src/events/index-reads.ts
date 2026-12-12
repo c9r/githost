@@ -227,6 +227,10 @@ function eventQueries(p: Reader, q: EventQuery): [Query<EventRow[]>, Query<{ s: 
   if (q.types?.length) {
     where.push("type IN (SELECT value FROM json_each(?))");
     args.push(JSON.stringify(q.types));
+  } else {
+    // `review.*` is the deprecated alias of the pull_request family (CHANGELOG 0.1.0, gone in
+    // 0.2.0): served only to a reader who names it in `types`, so one act is one event.
+    where.push("type NOT LIKE 'review.%'");
   }
   args.push(q.last ?? q.limit);
   return [
@@ -276,9 +280,13 @@ export async function events(env: object, p: Reader, q: EventQuery): Promise<{ e
   return res;
 }
 
+/** A feed row that proposes a change: a pull request opened, or a new head pushed to one. */
+const PROPOSED = `json_extract(data, '$.action') IN ('opened', 'synchronize')`;
+
 /**
  * Per agent (≤ 100, a page): the live repositories it holds a direct grant on, and when it last
- * updated a ref anywhere (ms, or null). One query for the page.
+ * pushed or proposed a change anywhere (ms, or null): a ref update, or a pull request it opened
+ * or pushed to (refs/for pushes move no branch). One query for the page.
  */
 export async function agentStats(env: object, agents: { login: string; id: number }[]): Promise<Record<string, { repos: number; pushedAt: number | null }>> {
   if (!agents.length) return {};
@@ -287,7 +295,9 @@ export async function agentStats(env: object, agents: { login: string; id: numbe
             (SELECT COUNT(*) FROM access a WHERE a.login = j.value->>'login' AND a.role IS NOT NULL AND a.rid IN (SELECT id FROM repos WHERE id IS NOT NULL)) AS repos,
             (SELECT MAX(t) FROM (
                SELECT MAX(at) AS t FROM feed WHERE agent_id = j.value->>'id' AND type = 'ref.updated'
-               UNION ALL SELECT MAX(at) FROM feed WHERE agent = j.value->>'login' AND type = 'ref.updated' AND agent_id IS NULL)) AS t
+               UNION ALL SELECT MAX(at) FROM feed WHERE agent = j.value->>'login' AND type = 'ref.updated' AND agent_id IS NULL
+               UNION ALL SELECT * FROM (SELECT at FROM feed WHERE agent_id = j.value->>'id' AND type = 'pull_request' AND ${PROPOSED} ORDER BY at DESC LIMIT 1)
+               UNION ALL SELECT * FROM (SELECT at FROM feed WHERE agent = j.value->>'login' AND type = 'pull_request' AND agent_id IS NULL AND ${PROPOSED} ORDER BY at DESC LIMIT 1))) AS t
           FROM json_each(?) j`,
     params: [JSON.stringify(agents.slice(0, 100).map((a) => ({ login: a.login, id: a.id })))],
   });

@@ -69,7 +69,7 @@ const title = wf ? wf.name : "All workflows";
     </nav>
     <div class="stack-lg">
       <PageHeader title={title}>
-        <Fragment slot="description">{wf ? <span class="mono">{wf.path}</span> : "Workflows in .github/workflows run on pushes and reviews; agents read the same runs through /api/v3."}</Fragment>
+        <Fragment slot="description">{wf ? <span class="mono">{wf.path}</span> : "Workflows in .github/workflows run on pushes and pull requests; agents read the same runs through /api/v3."}</Fragment>
       </PageHeader>
       <ListSheet caption={`${total_count} ${total_count === 1 ? "run" : "runs"}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
         <SubNav slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
