@@ -13,6 +13,8 @@ import { agentOwner } from "../api/shapes";
 /** Platform's actions (auth/actions.ts); these handlers use issues:* and pulls:*. */
 export type { Action };
 
+export type NodeRepo = { id: number; owner: string; name: string };
+
 export interface CollabCtx {
   env: Env;
   req: Request;
@@ -46,6 +48,8 @@ export interface CollabCtx {
   conditional(version: string): Promise<{ notModified: Response | null; headers: Record<string, string> }>;
   /** Logins that may be assigned or requested as reviewers (one lookup, cached per request). */
   collaborators(): Promise<{ login: string; kind: Kind }[]>;
+  /** The repository as GraphQL's node ids name it (api/graphql/ids.ts): REST node_ids are the same ids. */
+  node: NodeRepo;
   /** `<origin>/api/repos/<repo>` today; `<origin>/api/v3/repos/<owner>/<name>` under v3. */
   apiBase: string;
   /** `<origin>/<owner>/<name>`: the repository in the UI (repoHtmlUrl). */

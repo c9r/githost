@@ -219,6 +219,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
         if (c.p.name && !out.some((x) => x.login.toLowerCase() === c.p.name.toLowerCase())) out.push({ login: c.p.name, kind: c.p.kind });
         return out;
       })),
+    node: { id: c.auth.policy?.id ?? c.ref.id, owner: c.auth.policy?.owner ?? c.ref.owner, name: c.auth.policy?.name ?? c.ref.name },
     apiBase: `${origin}/api/repos/${encodeURIComponent(c.repo)}`,
     htmlBase: repoHtmlUrl(origin, c.ref),
     origin,

@@ -23,6 +23,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     req: c.req,
     url: c.url,
     params: c.params,
+    node: { id: p.id, owner: p.owner, name: p.name },
     repo: ref.handle,
     key: c.key ?? ref.key,
     stub: c.repo,
