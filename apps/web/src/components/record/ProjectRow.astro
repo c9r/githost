@@ -45,10 +45,11 @@ const extra = Math.max(0, p.authors.length - 2);
 </li>
 <style>
   .project { display: block; }
-  .p-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-  .p-name { font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-2); }
+  .p-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .p-name { font-weight: 600; }
+  .p-name :global(.octicon) { margin-right: var(--space-2); }
   .p-name :global(.dir-icon) { color: var(--fg-muted); }
-  .people { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+  .people { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
   .extra { display: none; }
   .p-status { margin: var(--space-1) 0 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .p-plan { margin: var(--space-1) 0 0; }

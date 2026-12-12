@@ -11,6 +11,7 @@ import Box from "../Box.astro";
 import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import IdentityMark from "../IdentityMark.astro";
 import Unset from "./Unset.astro";
 import ForYou from "./ForYou.astro";
 import Changes from "./Changes.astro";
@@ -142,11 +143,12 @@ const moreBranches = record.branches_total - record.branches.length;
         {doing.length === 0 ? <p class="muted small">No pushes lately. When a person or agent pushes, they appear here with where they're working.</p> : (
           <ul class="rec-list">
             {doing.map((a) => (
-              <li>
-                <Who name={whoName(a.author)} kind={a.author.kind === "unknown" ? null : a.author.kind} forWhom={a.author.owner} link={false} />
-                <span class="muted small"> in {projectOfBranch(a.branch) ?? shortRef(a.branch)}</span>
-                {a.subject && <div class="small"><a class="subject" href={commitPath(name, a.sha)}>{a.subject}</a></div>}
-                <div class="small muted"><Time at={at(a)} /></div>
+              <li class="feed-row">
+                <IdentityMark name={whoName(a.author)} kind={a.author.kind === "unknown" ? undefined : a.author.kind} size={20} />
+                <div class="feed-body">
+                  <div><Who name={whoName(a.author)} kind={a.author.kind === "unknown" ? null : a.author.kind} forWhom={a.author.owner} link={false} mark={false} />{a.subject && <> <a class="subject" href={commitPath(name, a.sha)}>{a.subject}</a></>}</div>
+                  <div class="small muted"><Time at={at(a)} /> · in {projectOfBranch(a.branch) ?? shortRef(a.branch)}</div>
+                </div>
               </li>
             ))}
           </ul>
@@ -169,16 +171,17 @@ const moreBranches = record.branches_total - record.branches.length;
   @media (max-width: 47.99rem) { .status-body.long { max-height: 24rem; } }
   .projects, .notes { list-style: none; margin: 0; padding: 0; }
   .project { display: block; }
-  .p-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-  .p-name { font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-2); }
   .p-name :global(.dir-icon) { color: var(--fg-muted); }
   .people { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
   .p-status { margin: var(--space-1) 0 0; }
   .p-plan { margin: var(--space-1) 0 0; }
   .p-last { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
   .subject { color: inherit; }
-  .note { display: flex; gap: var(--space-3); align-items: flex-start; }
-  .note :global(.octicon) { margin-top: 0.2rem; flex: none; }
+  /* The file icon is the row's gutter; its foot sits on the title's baseline. */
+  .note { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; }
+  /* Feed rows: the mark is a gutter; who and what on the first line, time and place hanging under the who. */
+  .feed-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
+  .feed-body { min-width: 0; }
   .note-main { min-width: 0; }
   .note-title { font-weight: 600; }
   .path { overflow-wrap: anywhere; }
