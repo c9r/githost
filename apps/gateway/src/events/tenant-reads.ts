@@ -9,7 +9,7 @@ import { query } from "../d1";
 import { tenantsOfLogins } from "../registry-client";
 import type { Subject } from "../auth/can";
 import { ACCEPTANCE_TENANT, CursorGone } from "../tenant";
-import type { EventQuery, OutEvent, Reader } from "./index-do";
+import type { EventQuery, OutEvent, Reader } from "./feed";
 
 export { CursorGone };
 
