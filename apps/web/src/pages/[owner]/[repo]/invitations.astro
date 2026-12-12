@@ -1,0 +1,103 @@
+---
+// An invitation to a repository (H6, docs/API.md "Repository invitations"), where its notification
+// links: who invited whom to do what, and Accept or Decline. The invitee can't see the repository
+// yet, so the page stands alone, in the sign-in flow's one centered sheet. One call to read (the
+// caller's pending invitations, its agents' too, at most 100); one to answer. An agent's owner
+// answers for it: "You can accept for builder-7."
+import AuthSheet from "../../../components/AuthSheet.astro";
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import Time from "../../../components/Time.astro";
+import { ApiError } from "../../../lib/api";
+import { notificationsPath, repoPath } from "../../../lib/format";
+import { flash } from "../../../lib/page";
+
+interface Invitation {
+  id: number;
+  repository: { full_name: string; name: string };
+  invitee: { login: string; type: string };
+  inviter: { login: string };
+  permissions: "read" | "triage" | "write" | "maintain" | "admin";
+  created_at: string;
+  expires_at?: string;
+}
+const { api, me } = Astro.locals;
+if (!me) return Astro.redirect(`/signin?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+const full = `${Astro.params.owner}/${Astro.params.repo}`;
+const here = Astro.url.pathname;
+const handle = Astro.params.owner === "acceptance" ? Astro.params.repo! : full;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const id = Number(form.get("id"));
+  const accept = form.get("action") === "accept";
+  const invitee = String(form.get("invitee") ?? "");
+  try {
+    await api.v3send(accept ? "PATCH" : "DELETE", `/user/repository_invitations/${id}`);
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: e.status === 404 ? "That invitation was withdrawn, has expired, or was already answered." : "Answer from a signed-in session: tokens can't accept invitations." })}`, 303);
+    }
+    throw e;
+  }
+  const who = invitee && invitee !== me.name ? invitee : "You";
+  if (accept) return Astro.redirect(`${repoPath(handle)}?${new URLSearchParams({ done: `${who === "You" ? "You're" : `${who} is`} now a collaborator on ${handle}.` })}`, 303);
+  return Astro.redirect(`${notificationsPath()}?${new URLSearchParams({ done: `Declined ${who === "You" ? "your" : `${who}'s`} invitation to ${handle}.` })}`, 303);
+}
+
+const all = await api.v3<Invitation[]>("/user/repository_invitations").catch((): Invitation[] => []);
+const mine = all.filter((i) => i.repository.full_name.toLowerCase() === full.toLowerCase());
+const note = flash(Astro.url);
+const VERB: Record<Invitation["permissions"], string> = { read: "read", triage: "triage issues in", write: "write to", maintain: "maintain", admin: "administer" };
+const self = (i: Invitation) => i.invitee.login.toLowerCase() === me.name.toLowerCase();
+if (mine.length === 0 && !note) Astro.response.status = 404;
+---
+<AuthSheet title={mine.length ? `Invitation to ${handle}` : "No invitation here"} pageTitle={`Invitation · ${handle}`}>
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  {mine.length === 0 ? (
+    <>
+      <p>There's no pending invitation to {handle} for you or your agents. It may have expired (invitations last 7 days), been withdrawn, or been answered already.</p>
+      <Button href={notificationsPath()} size="lg" block>Back to notifications</Button>
+    </>
+  ) : mine.map((i) => (
+    <form method="post" action={here} class="inv">
+      <input type="hidden" name="id" value={i.id} />
+      <input type="hidden" name="invitee" value={i.invitee.login} />
+      <p class="inv-what">
+        <strong>{i.inviter.login}</strong> invited <strong>{self(i) ? "you" : i.invitee.login}</strong> to {VERB[i.permissions] ?? i.permissions} <strong>{handle}</strong>.
+        {!self(i) && <> You can accept for <strong>{i.invitee.login}</strong>.</>}
+      </p>
+      <p class="auth-note">
+        Sent <Time at={Date.parse(i.created_at)} />{i.expires_at && <>; it expires <Time at={Date.parse(i.expires_at)} format="long" /></>}. Until it's accepted, {self(i) ? "you have" : `${i.invitee.login} has`} no access.
+      </p>
+      <div class="inv-actions">
+        <Button type="submit" name="action" value="accept" variant="primary" size="lg" aria-label={self(i) ? undefined : `Accept for ${i.invitee.login}`}>Accept</Button>
+        <Button type="submit" name="action" value="decline" size="lg" aria-label={self(i) ? undefined : `Decline for ${i.invitee.login}`}>Decline</Button>
+      </div>
+    </form>
+  ))}
+</AuthSheet>
+<style>
+  .inv {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .inv + .inv {
+    border-top: 1px solid var(--border-muted);
+    padding-top: var(--space-4);
+  }
+  .inv p {
+    margin: 0;
+  }
+  .inv-what strong {
+    font-weight: var(--fw-medium);
+  }
+  .inv-actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .inv-actions > :global(*) {
+    flex: 1;
+  }
+</style>
