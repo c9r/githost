@@ -174,18 +174,30 @@ async function repositories(
   const base = { q: { ...parsed, repos: null }, sort: o.sort, order: o.order };
   const home = await searchHome(env, req, { ...base, readable: names, ...(names ? { offset: 0, limit: MAX_REPO_QUALIFIERS } : { offset: o.offset, limit: o.per }) }, who);
   if ("anonymous" in home) return json({ message: "Requires authentication" }, 401);
-  let r: { total: number; rows: Awaited<ReturnType<typeof searchRepos>>["rows"] };
-  if ("admin" in home) r = await searchRepos(env, { ...base, readable: names, offset: o.offset, limit: o.per });
-  else if (!names) r = home;
-  else {
-    const missing = names.filter((n) => !home.rows.some((x) => x.repo.toLowerCase() === n.toLowerCase()));
+  type Rows = Awaited<ReturnType<typeof searchRepos>>["rows"];
+  // The order the query asked for, as each side ordered its own rows, then the id: merged rows
+  // from two sources keep it (best match across them is approximate: their scores come from
+  // different indexes).
+  const asc = o.order === "asc" ? 1 : -1;
+  const recency = o.sort === "updated" || !parsed.match;
+  const key = (x: Rows[number]) => asc * (recency ? (x.pushed_at ?? x.created_at) : x.score);
+  const merged = (a: Rows, b: Rows) => [...a, ...b].sort((x, y) => key(x) - key(y) || (x.id ?? 0) - (y.id ?? 0));
+  let r: { total: number; rows: Rows };
+  if (!("admin" in home) && !names) r = home;
+  else if ("admin" in home && names) {
+    // A site administrator's named repositories, each from its own tenant.
+    const all = merged(home.rows, []);
+    r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
+  } else if ("admin" in home) {
+    // A site administrator: the directory's public repositories and their home's private ones
+    // (disjoint), each the first offset + per, merged.
+    const dir = await searchRepos(env, { ...base, readable: null, offset: 0, limit: o.offset + o.per });
+    r = { total: home.total + dir.total, rows: merged(home.rows, dir.rows).slice(o.offset, o.offset + o.per) };
+  } else {
+    const missing = names!.filter((n) => !home.rows.some((x) => x.repo.toLowerCase() === n.toLowerCase()));
     const dir = missing.length ? await searchRepos(env, { ...base, readable: missing, offset: 0, limit: MAX_REPO_QUALIFIERS }) : { total: 0, rows: [] };
     const seen = new Set(home.rows.map((x) => x.repo.toLowerCase()));
-    // The order the query asked for, as each side ordered its own rows, then the id.
-    const asc = o.order === "asc" ? 1 : -1;
-    const recency = o.sort === "updated" || !parsed.match;
-    const key = (x: (typeof home.rows)[number]) => asc * (recency ? (x.pushed_at ?? x.created_at) : x.score);
-    const all = [...home.rows, ...dir.rows.filter((x) => !seen.has(x.repo.toLowerCase()))].sort((x, y) => key(x) - key(y) || (x.id ?? 0) - (y.id ?? 0));
+    const all = merged(home.rows, dir.rows.filter((x) => !seen.has(x.repo.toLowerCase())));
     r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
   }
   const more = false;
