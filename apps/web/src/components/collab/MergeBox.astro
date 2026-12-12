@@ -33,6 +33,7 @@ interface Props {
   statuses?: CommitStatus[];
 }
 const { repo, pull, reviews, can, protectedBase, canComment = false, checks = [], statuses = [], counts = false } = Astro.props;
+const queueBase = !!pull.merge_queue_required;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -125,12 +126,12 @@ const hd = q ?? { tone, headline, sub };
     <div class="mb-head">
       <div class="mb-head-text">
         <h2 id="merge-h" class="mb-title">{hd.headline}</h2>
-        <p class="mb-sub">{hd.sub}{counts && !can.ok && !entry ? " Your approval would count." : ""}</p>
+        <p class="mb-sub">{hd.sub}{counts && !can.ok && !q ? " Your approval would count." : ""}</p>
       </div>
       {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
     </div>
     <ul class="mb-checks">
-      <li class={reviewCls}>
+      {(!queueBase || approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
         <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : reviewsOk ? "check" : "clock"} /></span>
         <div class="mb-row">
           <span class="mb-row-t">{changes.length ? "Changes requested" : reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
@@ -141,7 +142,7 @@ const hd = q ?? { tone, headline, sub };
             {needMore && <>{needMore.hint}.</>}
           </span>
         </div>
-      </li>
+      </li>}
       {others.map((b) => {
         const r = rowOf(b);
         return (
@@ -170,7 +171,7 @@ const hd = q ?? { tone, headline, sub };
             <span class="mb-row-t">Merge group</span>
             <span class="mb-row-d">
               {group ? (
-                <><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /> on <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} <span class="sr-only">{x.ok ? "passed" : x.bad ? "failed" : "running"}</span></>)}.</> : <>. Waiting for its checks.</>}</>
+                <><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /> on <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
               ) : <>Built with the pull requests ahead of it when its turn comes.</>}
             </span>
           </div>

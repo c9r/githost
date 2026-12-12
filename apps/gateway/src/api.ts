@@ -409,8 +409,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     const res = await protectionRoutes(m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
   }
-  if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees" || a === "pulls") {
-    const res = await dispatch(a === "pulls" ? pullRoutes : issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
+  if (a === "issues" || a === "labels" || a === "milestones" || a === "assignees" || a === "pulls" || a === "merge-queue") {
+    const res = await dispatch(a === "pulls" || a === "merge-queue" ? pullRoutes : issueRoutes, m, `/${rest.join("/")}`, collabCtx(req, c, url));
     if (res) return res;
   }
 
