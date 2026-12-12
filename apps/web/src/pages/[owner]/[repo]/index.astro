@@ -166,7 +166,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   /* A feed entry: the mark in a gutter, "who did what" on line 1, when under the who on line 2.
      A hanging indent (the mark's 20px and its gap) keeps both lines on one left edge, the name's. */
   .activity li { --hang: calc(20px + var(--space-1)); padding-left: var(--hang); text-indent: calc(-1 * var(--hang)); /* spacing: the hang is the mark's width and the gap after it */ }
-  .activity li > * { text-indent: 0; } /* inherited: the indent is the entry's first line only */
+  .activity li > :global(*) { text-indent: 0; } /* inherited: the indent is the entry's first line only */
   .facts .ref + .ref { margin-left: 0.3rem; }
   /* Access, added directly: a long name gives way (ellipsis, the full name in its title), never the role. */
   .grant { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
