@@ -359,12 +359,15 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
     return json((await c.stub.history(intParam(q.get("limit"), 50, 1000), before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null)).map(shownLogRow));
   }
   if (a === "record" && !b && m === "GET") {
-    // The record summary (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after
-    // ref updates, never here. for_you: lines naming the viewer, and the owner phrases for admins.
+    // The record (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after ref
+    // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For the owner"
+    // lines, for the repository's administrators only.
     need(c, "contents:read");
     const anonymous = c.auth.subject.type === "Anonymous";
-    const r = await c.stub.recordSummary({ login: anonymous ? null : c.auth.subject.login || null, owner: c.auth.role() === "admin" });
+    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const r = await c.stub.recordSummary({ login: anonymous ? null : c.auth.subject.login || null, owner: c.auth.role() === "admin" }, project);
     if (!r) fail(404, "this repository has no record: add .githost/config to its default branch");
+    if (r === "no-project") fail(404, `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`);
     return json(r);
   }
   if (CODE_AREAS.has(a)) {
