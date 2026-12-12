@@ -196,7 +196,10 @@ try {
     // A list shows a pull request's mergeability as last computed, and GET pull computes it: which
     // page a run reaches first would decide what the Overview says ("unchecked" or "fast-forward").
     // Open every open pull request first, so every run shoots the same state.
-    const open = await (await fetch(`${BASE}/api/pulls?state=open&limit=100`, { headers: { cookie } })).json();
+    // Open in every sense the lists use (pulls.astro: open, approved, rejected): a pull request with
+    // changes requested left out here got its size from whichever context opened its page first,
+    // so /pulls showed "+1 −1" in some views and not others.
+    const open = await (await fetch(`${BASE}/api/pulls?state=open,approved,rejected&limit=100`, { headers: { cookie } })).json();
     for (const r of open.pulls ?? []) await fetch(`${BASE}/api/repos/${r.repo}/pulls/${r.number ?? r.id}`, { headers: { cookie } });
   }
   const pages = EVERY_PAGE
