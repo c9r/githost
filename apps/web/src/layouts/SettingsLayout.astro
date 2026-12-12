@@ -109,20 +109,16 @@ for (const l of links.filter((x) => x.group)) {
     .settings-nav-title {
       display: none;
     }
+    /* Secondary navigation, as a SubNav: on phones it wraps, so no item hides off the edge. */
     .settings-nav ul {
       display: flex;
+      flex-wrap: wrap;
       gap: var(--space-1);
-      overflow-x: auto;
-      scrollbar-width: none;
       border-bottom: 1px solid var(--border-default);
       padding-bottom: var(--space-2);
     }
     .settings-nav a {
       white-space: nowrap;
-    }
-    /* The row scrolls sideways (overflow), which would clip an outset ring: inset it. */
-    .settings-nav a:focus-visible {
-      outline-offset: -2px;
     }
   }
 </style>
