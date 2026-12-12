@@ -12,6 +12,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **Behavior — UI:** each repository has a People page, `/:owner/:repo/people`, linked from the code page's "Who has access" (See all): everyone with a role, grouped Admin / Write / Read, with where each role comes from. Readers who aren't members of the owning organization see direct grants and owners only, as the collaborators API returns them. No action needed.
+- **Migrations:** the Registry mirrors its sign-in settings and identities to the accounts database (registry migration 6, accounts migration 5), and the front page's `GET /api/instance` and `GET /api/signin`, and `GET /api/me/identities`, read them there instead of from the Registry. Until the mirror has caught up after the upgrade, they read the Registry as before. No action needed.
 
 ## v0.3.0 (2026-12-12, d4947b8d)
 
