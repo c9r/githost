@@ -20,6 +20,7 @@ import { type AssetRow, assetKey, type NewRelease, type Release, type ReleasePat
 import { assetJson, type Base, releaseJson, user } from "./shape";
 import { candidates, link, type Resolved } from "./autolink";
 import { lookupAccounts } from "../registry-client";
+import { nodeId as gqlNodeId } from "../api/graphql/ids";
 
 /** R2's smallest multipart part (all but the last). */
 const MIN_PART = 5 << 20;
@@ -28,6 +29,8 @@ const TAGS = "refs/tags/";
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 const nodeId = (prefix: string, id: number | string) => btoa(`${prefix}_${id}`);
+/** A ref's node id as GraphQL gives it (api/graphql/ids.ts, Ref keyed by the full ref name). */
+const refNode = (c: V3Ctx, ref: string) => gqlNodeId("Ref", { id: c.repo.id, owner: c.repo.full.split("/")[0], name: c.repo.full.split("/")[1] }, ref);
 const actorOf = (c: V3Ctx): Actor => ({ repo: c.repo.handle, name: c.principal.name, kind: c.principal.kind });
 
 function base(c: V3Ctx) {
@@ -120,7 +123,7 @@ function refOut(c: V3Ctx, r: RefRow) {
   const type = r.peeled ? "tag" : "commit";
   return {
     ref: r.name,
-    node_id: nodeId("REF", r.name),
+    node_id: refNode(c, r.name),
     url: `${b.api}/git/${r.name}`,
     object: { sha: r.oid, type, url: `${b.api}/git/${type === "tag" ? "tags" : "commits"}/${r.oid}` },
   };
@@ -140,7 +143,7 @@ async function listTags(c: V3Ctx): Promise<Response> {
       commit: { sha, url: `${b.api}/commits/${sha}` },
       zipball_url: `${b.api}/zipball/${name}`,
       tarball_url: `${b.api}/tarball/${name}`,
-      node_id: nodeId("REF", r.name),
+      node_id: refNode(c, r.name),
     };
   });
 }
