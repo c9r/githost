@@ -30,13 +30,13 @@ import { checkSources } from "./sources.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
-// test:api in two shards, each on its own host: tests/api/run.mjs --shard accounts,search, and
+// test:api in two shards, each on its own host: tests/api/run.ts --shard accounts,search, and
 // --skip accounts,search (every other part of its PARTS, including any added later). search waits
-// ~90 s on its queue whatever the load and needs accounts (run.mjs's NEEDS); the rest is CPU-bound.
+// ~90 s on its queue whatever the load and needs accounts (run.ts's NEEDS); the rest is CPU-bound.
 // Two hosts, not more: with four, every CPU-bound part slowed 3-7x and test:api took longer than
 // whole (projects/code/notebooks/gate-speed.md on the program repository). `--no-api-shards` runs
 // test:api whole instead.
-// limits (tests/api/limits.mjs) and plans (tests/api/plans.mjs) serve their own hosts; they run while search's queue wait leaves the CPU idle.
+// limits (tests/api/limits.ts) and plans (tests/api/plans.ts) serve their own hosts; they run while search's queue wait leaves the CPU idle.
 const API_FIRST = "accounts,search,limits,plans";
 
 /** A suite: its command, and when and how it runs. */
@@ -68,11 +68,11 @@ interface Result {
 }
 
 const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
-  ? [{ name: "api", group: "api", cmd: [node, "tests/api/run.mjs", "--serve"], prebuilt: true }]
+  ? [{ name: "api", group: "api", cmd: [node, "tests/api/run.ts", "--serve"], prebuilt: true }]
   : ["--shard", "--skip"].map((flag, i) => ({
       name: `api/${i + 1}`,
       group: "api",
-      cmd: [node, "tests/api/run.mjs", "--serve", flag, API_FIRST],
+      cmd: [node, "tests/api/run.ts", "--serve", flag, API_FIRST],
       prebuilt: true,
     }));
 const SUITES: Suite[] = [

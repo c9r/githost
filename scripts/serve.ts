@@ -289,7 +289,7 @@ const wrangler = spawn(
     ...(process.env.CI_MAX_INFLIGHT_DISPATCHES ? ["--var", `CI_MAX_INFLIGHT_DISPATCHES:${process.env.CI_MAX_INFLIGHT_DISPATCHES}`] : []),
     // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
     ...(process.env.GITHOST_REPACK_MAX_BYTES ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`] : []),
-    // Rate limits, tests only (tests/api/limits.mjs): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
+    // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
     ...(process.env.GITHOST_RATE_LIMITS ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`] : []),
     // Sign-in providers (docs/SIGNIN.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
     // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.

@@ -3,7 +3,7 @@
 The API that agents and the web UI use. Git itself is served over smart HTTP at
 `/<owner>/<name>.git` (`.git` optional), and at `/<name>.git` for the acceptance
 repositories (`acceptance/<name>`, also at `/acceptance/<name>.git`). The acceptance interface is
-fixed by the charter, documented there, and pinned by tests/api/acceptance.mjs. It is exactly
+fixed by the charter, documented there, and pinned by tests/api/acceptance.ts. It is exactly
 three endpoints: `POST /acceptance/agents`, `POST /acceptance/repos` and
 `GET /acceptance/repos/<name>/log`. Every other `/acceptance/…` path belongs to the acceptance
 org's repositories (git, or the UI's pages). One shadow follows from that: for an acceptance
@@ -1831,7 +1831,7 @@ or a plain `If-None-Match`, avoid sending the body again.
   `Vary: Accept, Authorization, Cookie`.
 - **What gets a tag:** `200` JSON answers to `GET`, and raw `contents`. Errors, writes,
   redirects, archives and streams don't.
-- **Cost:** a `304` makes no more subrequests than the `200` would (`tests/api/budget.mjs`
+- **Cost:** a `304` makes no more subrequests than the `200` would (`tests/api/budget.ts`
   checks this). Routes that read a version first (the notification inbox, event feeds) can
   answer `304` before doing the rest of their work. The code reads are content-addressed and do
   so before the engine: `contents` (raw included), `readme`, `git/trees`, `git/blobs`,
@@ -2001,9 +2001,9 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 - for a job token, the Repo DO's `policy()`;
 - for an anonymous caller, the binding: 1 call where there were none.
 
-A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.mjs, tests/api/ci.mjs). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
+A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.ts, tests/api/ci.ts). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
 
-**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.ts` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.mjs sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.mjs), so every other account runs on the defaults.
+**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.ts` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.ts sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.ts), so every other account runs on the defaults.
 
 ## gh (the GitHub CLI)
 
@@ -2153,7 +2153,7 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 | Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling (`api/graphql/sources.ts`) | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED` |
 | A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused | `RESOURCE_LIMITS_EXCEEDED` |
 
-So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.mjs holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
+So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.ts holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
 A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a GitHost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
@@ -2261,7 +2261,7 @@ leave it off, and then it is a 404). Administrator token. From then on the host'
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
 concurrent use. See `apps/gateway/src/devclock.ts`. Under the same switch, `GET /api/dev/r2?prefix=`
-lists up to 100 R2 keys under a prefix, with their `sizes` (tests/api/plans.mjs weighs a repository's packs with it).
+lists up to 100 R2 keys under a prefix, with their `sizes` (tests/api/plans.ts weighs a repository's packs with it).
 
 ## REST API v3 (GitHub's shapes)
 
@@ -2307,7 +2307,7 @@ const { data } = await gh.rest.repos.get({ owner: "acceptance", repo: "demo" });
 ```
 
 `gh`, the GitHub CLI: see [gh](#gh-the-github-cli) below. `gh api <full URL>` with
-`GH_ENTERPRISE_TOKEN` also works against a local host (`tests/api/v3.mjs` checks that).
+`GH_ENTERPRISE_TOKEN` also works against a local host (`tests/api/v3.ts` checks that).
 
 ### The caller
 

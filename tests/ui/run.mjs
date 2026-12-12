@@ -38,7 +38,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { startFakeRunner } from "../api/fake-runner.mjs";
+import { startFakeRunner } from "../api/fake-runner.ts";
 import { seedCi } from "../../scripts/seed-ci.ts";
 import { servePort } from "../port.ts";
 import { baselineRule, marginsRule, overflowRule } from "./rule.mjs";
