@@ -35,8 +35,8 @@ const legacyPermission = (r: Role | null) => (!r ? "none" : r === "admin" ? "adm
 /** The Repo DO's actor for changes: the repository's handle and the caller. */
 const actor = (c: V3Ctx): Actor => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id });
 
-const userOf = (c: V3Ctx, a: Pick<AccountRef, "id" | "login" | "type" | "owner">) =>
-  simpleUser(c.origin, { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : a.type === "Organization" ? "Organization" : "User", owner: a.owner });
+const userOf = (c: V3Ctx, a: Pick<AccountRef, "id" | "login" | "type" | "owner" | "ownerType">) =>
+  simpleUser(c.origin, { id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : a.type === "Organization" ? "Organization" : "User", owner: a.owner, ownerType: a.ownerType });
 
 const gitUrl = (c: V3Ctx) => `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
 

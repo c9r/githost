@@ -8,6 +8,7 @@ import type { Env } from "../env";
 import type { Kind } from "../registry";
 import type { Actor, Repo } from "../repo";
 import type { Result } from "./store";
+import { agentOwner } from "../api/shapes";
 
 /** Platform's actions (auth/actions.ts); these handlers use issues:* and pulls:*. */
 export type { Action };
@@ -249,12 +250,17 @@ export function user(c: Pick<CollabCtx, "origin">, login: string | null, kind: K
 
 /**
  * An author's user (comments, reviews, review comments): GitHub's simple user, plus our
- * `agent_owner` (the owner's login, as GET /users/:login shows it) on a Bot whose row kept it at
- * write. Older rows (`id` null) show none.
+ * `agent_owner` ({login, type}, as GET /users/:login shows it) on a Bot whose row kept it at
+ * write. Older rows (`id` null) show none; rows kept before the owner's type show type null.
  */
-export function authorUser(c: Pick<CollabCtx, "origin">, login: string, kind: Kind | string | null, kept: { id: number | null | undefined; owner: string | null | undefined }) {
+export function authorUser(
+  c: Pick<CollabCtx, "origin">,
+  login: string,
+  kind: Kind | string | null,
+  kept: { id: number | null | undefined; owner: string | null | undefined; ownerType?: "User" | "Bot" | "Organization" | null | undefined },
+) {
   const u = user(c, login, kind)!;
-  return kind === "agent" && kept.id != null ? { ...u, agent_owner: kept.owner ?? null } : u;
+  return kind === "agent" && kept.id != null ? { ...u, agent_owner: agentOwner(kept.owner, kept.ownerType) } : u;
 }
 
 export const iso = (ms: number | null | undefined): string | null => (ms === null || ms === undefined ? null : new Date(ms).toISOString());

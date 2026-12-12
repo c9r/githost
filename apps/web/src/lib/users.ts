@@ -44,12 +44,12 @@ async function get<T>(api: Api, path: string): Promise<T | null> {
 export async function loadAccount(api: Api, login: string): Promise<Account | null> {
   const u = await get<Json>(api, `/users/${encodeURIComponent(login)}`);
   if (!u) return null;
-  const owner = u.agent_owner as Json | string | null | undefined;
+  const owner = u.agent_owner as Json | null | undefined;
   return {
     login: str(u.login) ?? login,
     type: u.type === "Bot" || u.type === "Organization" ? u.type : "User",
     name: str(u.name),
-    owner: typeof owner === "string" ? owner : (str(owner?.login) ?? null),
+    owner: str(owner?.login),
     bio: str(u.bio),
     createdAt: time(u.created_at),
   };

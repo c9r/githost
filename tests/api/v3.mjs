@@ -158,7 +158,7 @@ export async function v3Checks(t) {
     eq([u.login, u.type, u.site_admin, typeof u.id], [uma.name, "User", false, "number"], "user");
     expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(u.created_at), `created_at ${u.created_at}`);
     const b = (await asOlga.rest.users.getByUsername({ username: alice.name })).data;
-    eq([b.login, b.type, "agent_owner" in b], [alice.name, "Bot", true], "bot");
+    eq([b.login, b.type, b.agent_owner], [alice.name, "Bot", null], "bot (an administrator's agent: agent_owner null)");
     const o = (await anon.rest.users.getByUsername({ username: org })).data;
     eq([o.login, o.type], [org, "Organization"], "org");
     eq(await status(anon.rest.users.getByUsername({ username: `nobody-${stamp}` })), 404, "unknown");
