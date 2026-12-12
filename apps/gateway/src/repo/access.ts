@@ -14,6 +14,8 @@ export interface RepoMeta {
   createdAt: number;
   /** The owner's account id (Registry), kept here so reads needn't ask the Registry; null on rows from before. */
   ownerId?: number | null;
+  /** The repository's tenant (the directory's repo_tenants), stamped on its events. */
+  tenant?: number;
 }
 
 export interface Collaborator {

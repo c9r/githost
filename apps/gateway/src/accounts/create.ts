@@ -17,7 +17,7 @@ export async function createAccount(
 ): Promise<number | null> {
   const made = await registryWrite(env, (r) => r.createAccountWithOwner({ login: a.login, type: a.type, owner: a.owner ?? null, siteAdmin: a.siteAdmin }));
   if (made === null) return null;
-  await accountStub(env, a.login).create({ ...a, id: made.id, ownerId: made.ownerId });
+  await accountStub(env, a.login).create({ ...a, id: made.id, ownerId: made.ownerId, tenant: made.tenant });
   return made.id;
 }
 
@@ -52,6 +52,7 @@ export async function createRepo(
       owner: r.owner.login,
       ownerType: r.owner.type,
       ownerId: r.owner.id,
+      tenant: r.tenant,
       name,
       visibility: o.visibility ?? "private",
       protected: o.protected ?? [],
