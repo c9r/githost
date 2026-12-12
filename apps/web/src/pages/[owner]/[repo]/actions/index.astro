@@ -19,7 +19,7 @@ import SubNav from "../../../../components/SubNav.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, span, repoParam } from "../../../../lib/format";
+import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 
 const PER_PAGE = 25;
@@ -86,7 +86,7 @@ const title = wf ? wf.name : "All workflows";
         {runs.map((r) => {
           const st = ciState(r.status, r.conclusion);
           const started = ms(r.run_started_at);
-          const took = span(r.run_started_at, r.status === "completed" ? r.updated_at : null);
+          const took = tookOf(r.run_started_at, r.updated_at, r.status === "completed", r.conclusion);
           const why = r.waiting_for_runner ? { text: "Waiting for a runner", tone: "author" as const, icon: "clock" as const }
             : st === "action_required" ? { text: "Waits for a writer's approval", tone: "author" as const, icon: "shield-check" as const }
             : r.cancel_requested && r.status !== "completed" ? { text: "Canceling", tone: null, icon: "stop" as const }
@@ -103,7 +103,8 @@ const title = wf ? wf.name : "All workflows";
                 {r.run_attempt > 1 && <><span aria-hidden="true">·</span><span>attempt {r.run_attempt}</span></>}
               </Fragment>
               {why && <Fragment slot="why">{why.text}</Fragment>}
-              {took && <Fragment slot="side"><span class="took" title="Took"><Icon name="clock" /><span class="sr-only">Took </span>{took}</span></Fragment>}
+              {took === DIDNT_START ? <Fragment slot="side"><span class="took">Canceled · {took}</span></Fragment>
+                : took && <Fragment slot="side"><span class="took" title="Took"><Icon name="clock" /><span class="sr-only">Took </span>{took}</span></Fragment>}
             </ListRow>
           );
         })}

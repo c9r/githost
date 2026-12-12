@@ -425,8 +425,9 @@ summary::-webkit-details-marker {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--fw-medium);
-  padding-left: var(--space-2);
-  border-left: 1px solid color-mix(in oklab, currentColor 30%, transparent);
+  /* No rule and no extra room: the mark and the section's name read as one group (the owner's call). */
+  /* The brand's own padding is in the header's gap, so take it back: mark to name is the brand's gap. */
+  margin-left: calc(-1 * var(--space-1));
 }
 
 @media (max-width: 63.24rem) {

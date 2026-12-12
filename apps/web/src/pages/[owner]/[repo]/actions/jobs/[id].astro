@@ -9,13 +9,14 @@ import StateLabel from "../../../../../components/StateLabel.astro";
 import Time from "../../../../../components/Time.astro";
 import JobLog from "../../../../../islands/JobLog";
 import Layout from "../../../../../layouts/Layout.astro";
-import { ciApiPath, ciState, ciWord, commitPath, jobPath, ms, runPath, settledSteps, span, repoParam } from "../../../../../lib/format";
+import { ciApiPath, ciState, ciWord, commitPath, jobPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
 const { api } = Astro.locals;
 const job = await load(Astro, () => api.ci.job(name, id));
+const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
 if (job instanceof Response) return job;
 const data = await load(Astro, () =>
   Promise.all([
@@ -47,7 +48,8 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
         <StateLabel kind="run" slot="status" state={st} label={ciWord(st)} />
       </PageHeader>
       <dl class="sum panel">
-        <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{span(job.started_at, job.completed_at) || "not started"}</dd></div>
+        {jobTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {jobTook}</dd></div>
+          : <div><dt>{job.status === "completed" ? "Took" : "Running for"}</dt><dd>{jobTook || "not started"}</dd></div>}
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}

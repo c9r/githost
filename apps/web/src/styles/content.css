@@ -68,6 +68,8 @@
 }
 .feedbar {
   justify-content: space-between;
+  /* Its own room below: the feed's .list sets margin 0, which overrides .stack's. */
+  margin-bottom: var(--space-3);
 }
 
 /* ---- Code, files, diffs */
