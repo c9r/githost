@@ -5,7 +5,7 @@
 import type { Api } from "./api";
 
 export type ExactRole = "admin" | "maintain" | "write" | "triage" | "read";
-export type SourceKind = "owner" | "org" | "team" | "direct" | "admin";
+export type SourceKind = "owner" | "org" | "team" | "direct";
 export interface PersonSource {
   kind: SourceKind;
   /** A team's slug (kind "team"). */
@@ -43,7 +43,7 @@ export interface PeoplePage {
 const ROLES: readonly ExactRole[] = ["read", "triage", "write", "maintain", "admin"];
 const roleOf = (v: unknown): ExactRole => (ROLES.includes(v as ExactRole) ? (v as ExactRole) : "read");
 const rankOf = (r: ExactRole) => ROLES.indexOf(r);
-const KINDS: readonly SourceKind[] = ["owner", "org", "team", "direct", "admin"];
+const KINDS: readonly SourceKind[] = ["owner", "org", "team", "direct"];
 const GROUPS: readonly { key: GroupKey; title: string; roles: readonly ExactRole[] }[] = [
   { key: "admin", title: "Admin", roles: ["admin"] },
   { key: "write", title: "Write", roles: ["maintain", "write"] },
@@ -57,7 +57,8 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 export function personOf(j: Json): Person | null {
   const login = str(j.login);
   if (!login || (j.type !== "User" && j.type !== "Bot")) return null;
-  const owner = j.agent_owner && typeof j.agent_owner === "object" ? str((j.agent_owner as Json).login) : null;
+  // A login (simple user's agent_owner) or {login} (the agents API's): either names the owner.
+  const owner = typeof j.agent_owner === "string" ? str(j.agent_owner) : j.agent_owner && typeof j.agent_owner === "object" ? str((j.agent_owner as Json).login) : null;
   const sources = (Array.isArray(j.sources) ? (j.sources as Json[]) : []).flatMap((s): PersonSource[] => {
     const kind = s && KINDS.includes(s.kind as SourceKind) ? (s.kind as SourceKind) : null;
     if (!kind) return [];

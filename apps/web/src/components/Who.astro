@@ -23,12 +23,14 @@ interface Props {
   size?: 16 | 20 | 24 | 32 | 48 | 64;
   /** Whom an agent acts for (provenance's on_behalf_of, or its account's owner): "builder-7 for ines". */
   forWhom?: string | null;
+  /** Draw the mark. Off where the row already leads with the identity's stone (People). Default true. */
+  mark?: boolean;
 }
-const { name, kind, link = true, showKind = false, size = 20, forWhom = null } = Astro.props;
+const { name, kind, link = true, showKind = false, size = 20, forWhom = null, mark = true } = Astro.props;
 const agent = kind === "agent" || kind === "Bot";
 ---
 <span class="who">
-  <IdentityMark name={name} kind={kind} size={size} />
+  {mark && <IdentityMark name={name} kind={kind} size={size} />}
   {link ? <a href={profilePath(name)} title={name}>{name}</a> : <span>{name}</span>}
   {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
   {agent && forWhom && <span class="who-for">for {link ? <a href={profilePath(forWhom)}>{forWhom}</a> : forWhom}</span>}
