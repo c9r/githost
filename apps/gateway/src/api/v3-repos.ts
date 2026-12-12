@@ -19,7 +19,7 @@ import { iso, repoShape, simpleUser } from "./shapes";
 import { teamId } from "./v3-accounts";
 import { conditional, ghBody, ghFail, ghJson, noContent, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
-import * as IndexReads from "../events/index-reads";
+import { hideRemoved } from "../events/tenant-reads";
 
 const R = "/repos/:owner/:repo";
 
@@ -225,9 +225,13 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
   );
 }
 
-/** `DELETE /repos/:owner/:repo/collaborators/:username` (admins): 204 whether or not they were one. 1 call. */
+/**
+ * `DELETE /repos/:owner/:repo/collaborators/:username` (admins): 204 whether or not they were one.
+ * 1 call, and their home tenant drops its copies in the same request (2 more, when one was removed).
+ */
 async function deleteCollaborator(c: V3Ctx): Promise<Response> {
-  if (validLogin(c.params.username)) await c.repo.removeCollaborator(c.params.username, actor(c));
+  if (validLogin(c.params.username) && (await c.repo.removeCollaborator(c.params.username, actor(c))) !== null)
+    await hideRemoved(c.env, c.params.username, c.full!.owner, c.policy!.id);
   return noContent();
 }
 
