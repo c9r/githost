@@ -276,7 +276,9 @@ Repositories the caller can read (all, for admins), by name:
 `[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
 "updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
 `refs` doesn't count pull request heads; `openReviews` counts pull requests open or approved
-(the field keeps its old name).
+(the field keeps its old name). An administrator's list is every repository on the instance,
+from the directory (what `pnpm backup` pages through): `role` is `admin`, `updatedAt` is the last
+push, and `refs`, `openReviews` and `lastPush` are empty (each org's or person's list has them).
 
 Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
 rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
