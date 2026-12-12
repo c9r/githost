@@ -47,7 +47,8 @@ const extra = Math.max(0, p.authors.length - 2);
   .project { display: block; }
   .p-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
   .p-name { font-weight: 600; }
-  .p-name :global(.octicon) { margin-right: var(--space-2); }
+  /* The icon's middle on the name's cap-height middle, as the system's leading icons (components.css). */
+  .p-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); }
   .p-name :global(.dir-icon) { color: var(--fg-muted); }
   .people { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
   .extra { display: none; }
