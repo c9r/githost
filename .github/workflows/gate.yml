@@ -1,0 +1,58 @@
+# The gate as githost's required check, on a githost instance that lands githost through its own
+# merge queue (program repo: projects/selfhost/LANDING-ON-GITHOST.md).
+#
+#   pull_request: a quick signal (tsc, unit). Branch protection reads the required check `gate` at
+#                 the pull request's head before it may enter the queue, so this job has the same
+#                 name as the full one.
+#   merge_group:  the full gate (scripts/gate.mjs, every suite; ui when apps/web or tests/ui
+#                 changed), once per landing, against exactly what will land.
+#
+# The runner passes jobs a clean environment (PATH, USER, LOGNAME; HOME and TMPDIR in the job's
+# own directory), so where the machine keeps its toolchains and caches comes from the
+# repository's variables: CARGO_HOME, RUSTUP_HOME, CARGO_TARGET_DIR (kept between runs: a cold
+# build is most of a gate), PNPM_STORE and XDG_CACHE_HOME (tests/gh's pinned gh). Set them all:
+# an unset variable is '' here, not absent, and the job's HOME is empty and removed afterwards.
+# On GitHub (the mirror) nothing triggers it: GitHub has no runner for it.
+name: gate
+
+on:
+  pull_request:
+  merge_group:
+
+concurrency:
+  # One gate on the machine at a time; the queue builds one group at a time already.
+  group: gate-${{ github.event_name }}-${{ github.event.pull_request.number || 'queue' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: gate
+    if: github.server_url != 'https://github.com'
+    runs-on: githost
+    timeout-minutes: 60
+    env:
+      CARGO_HOME: ${{ vars.CARGO_HOME }}
+      RUSTUP_HOME: ${{ vars.RUSTUP_HOME }}
+      CARGO_TARGET_DIR: ${{ vars.CARGO_TARGET_DIR }}
+      pnpm_config_store_dir: ${{ vars.PNPM_STORE }}
+      XDG_CACHE_HOME: ${{ vars.XDG_CACHE_HOME }}
+      # The gate builds; the install needn't (scripts/build.mjs --prebuild).
+      GITHOST_SKIP_PREBUILD: "1"
+      # What the change touches (gate.mjs decides ui and the browser passes from it).
+      GATE_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+      # The queue already runs one gate at a time; the machine's load is the job's to wait out
+      # only up to its timeout, so the gate's own load wait (tests/load.mjs) would just burn it.
+      GATE_NO_WAIT: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install
+        run: pnpm install --frozen-lockfile --offline
+      - name: Gate
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            node scripts/gate.mjs
+          else
+            node scripts/gate.mjs --only tsc,unit
+          fi
