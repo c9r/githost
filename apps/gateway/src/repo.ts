@@ -3,7 +3,7 @@ import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import type { OwnerView } from "./accounts/account";
 import { resolveRef } from "./code/engine";
 import { DurableObject } from "cloudflare:workers";
-import type { Association } from "./auth/can";
+import type { Association, RepoPolicy, Subject } from "./auth/can";
 import { accountStub, type Env, repoStub } from "./env";
 import type { Warning } from "./plans/plans";
 import { plansOn } from "./plans/plans-config";
@@ -1119,7 +1119,13 @@ export class Repo extends DurableObject<Env> {
    */
   async search(a: Asker, req: rs.RepoSearchReq): Promise<rs.RepoSearchRes> {
     const part = this.policy(a.job ? JOB_ACTOR : a.subject.type === "Anonymous" ? null : a.subject.login, a.job ? { run: a.job.run, job: a.job.job, att: a.job.att } : undefined, a.meter);
-    const { subject, policy } = await subjectHere(this.env, part, a);
+    // The owner's view from this DO's cache; a refusal on it asks once more, fresh (access()).
+    const here = (fresh: boolean) => subjectHere((o, l) => this.ownerFacts(o, l, fresh), part, a);
+    const allowed = (h: { subject: Subject; policy: RepoPolicy | null }) =>
+      req.kind === "issues" ? decide(h.subject, h.policy, "issues:read").ok || decide(h.subject, h.policy, "pulls:read").ok : decide(h.subject, h.policy, "contents:read").ok;
+    let h = await here(false);
+    if (h.cached && !allowed(h)) h = await here(true);
+    const { subject, policy } = h;
     const rate = part?.rate;
     const may = (act: Action) => decide(subject, policy, act).ok;
     const deny = (): rs.RepoSearchRes => ({ ok: false, anonymous: subject.type === "Anonymous", rate });
