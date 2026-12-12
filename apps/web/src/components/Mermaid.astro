@@ -104,6 +104,9 @@
         try {
           const { svg } = await mermaid.render(`mermaid-${round}-${i}`, it.src);
           it.fig.innerHTML = svg;
+          // Its natural width (mermaid writes it as max-width), kept on phones where the figure scrolls.
+          const el = it.fig.querySelector<SVGElement>("svg");
+          if (el?.style.maxWidth) el.style.setProperty("--natural", el.style.maxWidth);
           it.fig.hidden = false;
           it.pre.hidden = true;
         } catch {
@@ -114,13 +117,34 @@
         }
       }
     };
+    // A figure wider than its box scrolls, as a code block does: keyboard users reach it with Tab.
+    const mark = () => {
+      for (const it of items) {
+        if (!it.fig.hidden && it.fig.scrollWidth > it.fig.clientWidth + 1) {
+          it.fig.tabIndex = 0;
+          it.fig.setAttribute("role", "region");
+          it.fig.setAttribute("aria-label", "Diagram, scrollable");
+        } else {
+          it.fig.removeAttribute("tabindex");
+          it.fig.removeAttribute("role");
+          it.fig.removeAttribute("aria-label");
+        }
+      }
+    };
     await draw();
+    mark();
+    addEventListener("resize", mark);
     for (const it of items) it.pre.removeAttribute("aria-busy");
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => void draw());
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => void draw().then(mark));
   }
   void start();
 </script>
 <style is:global>
   .mermaid-figure { margin: 0 0 var(--space-4); padding: var(--space-4); overflow-x: auto; text-align: center; background: var(--bg-inset); border-radius: var(--radius-md); }
   .mermaid-figure svg { max-width: 100%; height: auto; }
+  /* Phones: the diagram keeps its natural size and the figure scrolls sideways, like a code block. */
+  @media (max-width: 39.99rem) {
+    .mermaid-figure { text-align: left; }
+    .mermaid-figure svg { max-width: none !important; width: var(--natural, 100%); }
+  }
 </style>

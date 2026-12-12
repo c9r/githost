@@ -2,13 +2,14 @@
 // one request. MODEL.md §2: at most 3 Durable Object calls, made in parallel: the caller's
 // Account DO (verify the credential), the Repo DO (its access table), and the owner's Account
 // DO (org membership and base role, or a Bot's owner). The Registry is never involved.
+import { homeOf } from "../events/tenant-reads";
 import type { AccountInfo, Verified } from "../accounts/account";
 import { ACCEPTANCE_ORG, loginShaped, type RepoName } from "../accounts/names";
 import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
 import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
-import type { Reader } from "../events/index-do";
+import type { Reader } from "../events/feed";
 import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject, tokenHandles } from "./can";
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
@@ -22,7 +23,7 @@ export const ANONYMOUS: Subject = { id: 0, login: "", type: "Anonymous", siteAdm
 export const SITE_ADMIN: Subject = { id: 0, login: "admin", type: "User", siteAdmin: true, owner: null, orgs: {}, token: null };
 
 /** The Index's reader for a caller: a fine-grained token's repository list narrows every list. */
-export const readerOf = (p: Principal, s: Subject): Reader => ({ name: p.name, admin: p.admin, repos: tokenHandles(s.token) });
+export const readerOf = (p: Principal, s: Subject): Reader => ({ name: p.name, admin: p.admin, repos: tokenHandles(s.token), home: homeOf(s) });
 
 export interface Authenticated {
   /** Anonymous when no credential verified (see badCredentials). */

@@ -35,13 +35,11 @@ export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
 }
 
 export interface SearchEnv extends Env {
+  /** The Search DO of earlier releases: on no path since S4; its class goes in the next release (projects/platform/notebooks/search.md). */
   SEARCH: DurableObjectNamespace<Search>;
   SEARCH_INDEX?: Queue<SearchMessage>;
 }
 
-export function searchStub(env: SearchEnv) {
-  return env.SEARCH.get(env.SEARCH.idFromName("search"));
-}
 
 /** The caller, or null (one Account DO call). */
 export async function caller(req: Request, env: Env): Promise<Principal | null> {
@@ -54,7 +52,7 @@ export const repoFullName = (handle: string): string => parseRepo(handle)?.full 
 /**
  * Repositories searched without `repo:`: the first `limit` (by name, after `after`) on which the
  * caller of `req` may `action`, decided by can() (platform's auth/readable.ts). Credential check
- * + one Index DO call. Names without the owner (today's one-segment repositories).
+ * + one Tenant DO call. Names without the owner (today's one-segment repositories).
  */
 export async function readableNames(env: Env, req: Request, limit: number, action: Action, after = ""): Promise<{ anonymous: boolean; names: string[] }> {
   const page = await readableRepos(env, req, { action, after, limit });

@@ -112,10 +112,10 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
         <ListRow kind="issue" class="issue-row" state={i.state} reason={i.state_reason} href={issuePath(name, i.number)} title={i.title}>
           <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={l} href={at({ label: l.name })} />)}</Fragment>
           <Fragment slot="meta">
-            <span>#{i.number}</span><span aria-hidden="true">·</span>
+            <span>#{i.number}</span><span class="sep" aria-hidden="true">·</span>
             <span>{i.state === "open" ? "opened" : "closed"} <Time at={ms(i.state === "open" ? i.created_at : (i.closed_at ?? i.updated_at))} /></span><span>by</span>
             <Who name={i.user.login} kind={kindOf(i.user)} size={16} forWhom={ownersOf(undefined, [i.user]).get(i.user.login)} />
-            {i.milestone && <><span aria-hidden="true">·</span><a href={at({ milestone: String(i.milestone.number) })}><Icon name="milestone" />{i.milestone.title}</a></>}
+            {i.milestone && <><span class="sep" aria-hidden="true">·</span><a href={at({ milestone: String(i.milestone.number) })}><Icon name="milestone" />{i.milestone.title}</a></>}
           </Fragment>
           {i.assignees.length > 0 || i.comments > 0 ? (
             <Fragment slot="side">
