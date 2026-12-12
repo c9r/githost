@@ -1008,7 +1008,9 @@ legend {
   flex-shrink: 0;
   width: var(--size);
   height: var(--size);
-  border-radius: calc(var(--size) / 10);
+  /* A tile's corner is barely there at any size: 2px at 20, never past 4px (a big tile with a
+     round corner read as an app icon, not an identity). */
+  border-radius: min(calc(var(--size) / 10), 4px);
   font-size: calc(var(--size) * 0.5);
   font-weight: 600;
   line-height: 1;
@@ -1029,8 +1031,8 @@ legend {
   box-shadow: inset 0 0 0 1px light-dark(oklch(0.38 0.07 var(--hue) / 0.18), oklch(0.9 0.04 var(--hue) / 0.14));
 }
 .mark.org {
-  border-radius: calc(var(--size) / 4);
-  background: var(--mark-org);
+  /* Organizations: a tile in their own identity tone like an agent's, with a softer corner. */
+  border-radius: min(calc(var(--size) / 5), 10px);
 }
 
 /* ---- Ref, Oid */
@@ -1093,15 +1095,59 @@ dl.facts dd {
 }
 
 /* ---- Confirm (a dialog-less confirmation: the page itself asks, at a URL) */
+/* A sheet that asks one thing: its question in a head tinted by what's at stake (danger, or
+   neutral for what's undoable), what happens in reading-size words, then the act and Cancel. */
 .confirm {
-  border: 1px solid color-mix(in oklab, var(--fg-danger) 45%, transparent);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-danger);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+}
+.confirm-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--card-pad);
   background: var(--bg-danger-subtle);
-  padding: var(--space-4);
+  border-bottom: 1px solid color-mix(in oklab, var(--border-danger) 40%, var(--border-default));
+  color: var(--fg-danger);
+}
+.confirm-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--fw-semibold);
+  color: var(--fg-default);
+  overflow-wrap: anywhere;
+}
+.confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--card-pad) var(--card-pad);
+}
+.confirm-text {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  max-width: 44rem;
+}
+.confirm-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+.confirm-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .confirm.confirm-neutral {
   border-color: var(--border-default);
+}
+.confirm.confirm-neutral .confirm-head {
   background: var(--bg-subtle);
+  border-bottom-color: var(--border-default);
+  color: var(--fg-muted);
 }
 
 /* ---- Approve: outlined, with a green check; Merge stays the one filled green. */
@@ -1135,4 +1181,321 @@ dl.facts dd {
 .disc .octicon {
   width: 14px;
   height: 14px;
+}
+
+/* ---- Settings sheets: a section's h2 above a sheet of rows, each row what it is and does on the
+   left and its control on the right; a form's actions in the sheet's foot. The Danger zone is the
+   same sheet with a danger edge. Used by the settings pages (user, repository, organization). */
+.set-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.set-sec > h2,
+.set-sec > .set-head > h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.set-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.set-sub {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.set-sheet {
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+.set-sheet.danger {
+  border-color: var(--border-danger);
+}
+.set-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--card-pad);
+}
+.set-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-4) var(--card-pad);
+}
+.set-row + .set-row,
+.set-rows > li + li {
+  border-top: 1px solid var(--border-muted);
+}
+.set-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.set-row-main > p {
+  margin: 0;
+}
+.set-row-h {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+  color: var(--fg-default);
+}
+.set-row-d {
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.set-row-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.set-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--card-pad);
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+}
+.set-foot .set-foot-note {
+  margin: 0 auto 0 0;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+/* A row's identity: a 32px mark (IdentityMark, or .set-icon for a team, token or rule) beside its
+   name (.set-name, ink, underlined on hover) and kind (.set-kind); the head's count (.set-count);
+   a sheet with nothing in it yet (.set-empty). */
+.set-who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.set-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+}
+.set-name {
+  color: var(--fg-default);
+  font-size: var(--text-body);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+}
+a.set-name:hover {
+  text-decoration: underline;
+}
+.set-kind {
+  font-weight: var(--fw-normal);
+  color: var(--fg-subtle);
+}
+/* A link in a row's meta line: ink, with a hairline underline (it shares its line with words). */
+.set-row-d a {
+  color: var(--fg-default);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-default);
+}
+.set-row-d a:hover {
+  color: var(--fg-accent);
+  text-decoration-color: currentColor;
+}
+.set-count {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.set-empty {
+  margin: 0;
+  padding: var(--space-4) var(--card-pad);
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.set-empty .octicon {
+  flex: none;
+  margin-top: 2px;
+}
+/* An inline add form at the foot of a sheet of rows (a login and a role, then Add). */
+.set-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--card-pad);
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+}
+.set-add .field {
+  margin: 0;
+}
+.set-add + .set-add {
+  border-top-color: var(--border-muted);
+}
+.set-sheet > .confirm,
+.set-rows > li > .confirm {
+  border-width: 1px 0 0;
+  box-shadow: none;
+}
+@media (max-width: 33.99rem) {
+  .set-row {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: var(--space-3) var(--space-4);
+  }
+  .set-body {
+    padding: var(--space-4);
+  }
+  .set-foot,
+  .set-add {
+    padding-inline: var(--space-4);
+  }
+  .set-empty {
+    padding-inline: var(--space-4);
+  }
+  /* Controls line up under the name, not under the mark. */
+  .set-row:has(> .set-who) > .set-row-side {
+    margin-left: calc(32px + var(--space-3));
+    flex-wrap: wrap;
+  }
+}
+
+/* ---- The sign-in flow (AuthSheet, ProviderButton): a narrow centred column, the heading and a
+   line, one sheet, a quiet foot. Providers are full-width buttons with their mark in ink; an "or"
+   rule separates them from the name-and-token form. */
+.auth {
+  margin: var(--space-7) auto 0;
+  max-width: 25rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.auth-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+.auth-head h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+}
+.auth-sub {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.auth-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-5);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+}
+.auth-sheet > p {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+}
+.auth-sheet > p.auth-note {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.auth-sheet form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+}
+.auth-foot {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+  text-align: center;
+}
+.auth-foot p {
+  margin: 0;
+}
+.auth-providers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.provider-form {
+  margin: 0;
+}
+.provider-btn {
+  width: 100%;
+  justify-content: center;
+  gap: var(--space-2);
+  font-weight: var(--fw-medium);
+}
+.provider-mark {
+  display: inline-flex;
+  width: var(--pm, 18px);
+  height: var(--pm, 18px);
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-default);
+}
+.provider-letter {
+  font-size: calc(var(--pm, 18px) * 0.85);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+}
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.auth-or::before,
+.auth-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border-muted);
+}
+@media (max-width: 33.99rem) {
+  .auth {
+    margin-top: var(--space-4);
+  }
+  .auth-sheet {
+    padding: var(--space-5) var(--space-4);
+  }
+}
+.auth-as {
+  font-weight: var(--fw-medium);
+  color: var(--fg-default);
 }
