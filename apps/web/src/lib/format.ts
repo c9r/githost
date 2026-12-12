@@ -238,6 +238,14 @@ export function span(start: string | null | undefined, end: string | null | unde
   const b = end ? Date.parse(end) : now;
   return duration(b - a);
 }
+/** How long a run, job or check took, or "didn't start" for one canceled before it began
+ *  (queued and canceled, or a merge group torn down: no start, or under a second): "0 s" would say
+ *  it ran. While it runs (`done` false), the time so far. */
+export function took(start: string | null | undefined, end: string | null | undefined, done: boolean, conclusion?: string | null, now = Date.now()): string {
+  if (done && conclusion === "cancelled" && (!start || !end || Date.parse(end) - Date.parse(start) < 1000)) return DIDNT_START;
+  return span(start, done ? end : null, now);
+}
+export const DIDNT_START = "didn't start";
 /** ISO string → milliseconds (for Time). */
 export const ms = (at: string | null | undefined): number | null => (at ? Date.parse(at) : null);
 /** Target: `/<owner>/<repo>/settings[/access|branches]`. */
