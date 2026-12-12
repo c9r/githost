@@ -34,7 +34,6 @@ import { collabConsumer } from "./pulls/consumer";
 import type { QueueBody } from "./events/emit";
 import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
 export { Engine, EngineEgress } from "./container";
-export { Search } from "./search/do";
 export { Runner, RunnerEgress } from "./ci/runner";
 
 async function readJson(req: Request): Promise<Record<string, unknown> | null> {
@@ -244,7 +243,6 @@ export const BINDINGS: Record<string, BindingKind> = {
   TENANT: "durable-object",
   ENGINE: "durable-object",
   RUNNER: "durable-object",
-  SEARCH: "durable-object",
   // Global read copies (src/mirror.ts): one per statement run or batch.
   DB_ACCOUNTS: "d1",
   PACKS: "r2",
