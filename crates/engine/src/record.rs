@@ -34,9 +34,20 @@ const MAX_COUNT: usize = 1_000;
 const SCAN: usize = 3_000;
 /// Projects detected and summarized, at most (by path); `projects_truncated` past it.
 const MAX_PROJECTS: usize = 500;
-/// Tree reads detection may make (directories visited), and the default branch's walk.
+/// Tree reads (directories visited) and tree entries read, by detection, by the default branch's
+/// walk, and by the walk of other branches' work: each phase stops where either runs out, so a
+/// repository with a million files costs no more than these (detection: `projects_truncated`).
 const DETECT_TREES: usize = 20_000;
+const DETECT_ENTRIES: usize = 400_000;
 const WALK_TREES: usize = 60_000;
+const WALK_ENTRIES: usize = 1_000_000;
+const BRANCH_TREES: usize = 40_000;
+const BRANCH_ENTRIES: usize = 600_000;
+/// Commits not on the default branch the walk of other branches' work reads, in all.
+const BRANCH_SCAN: usize = 2_000;
+/// A project's status document, at most, and all projects' together (past it: markdown null).
+const PROJECT_STATUS_BYTES: usize = 16 * 1024;
+const PROJECT_STATUS_TOTAL: usize = 2 * 1024 * 1024;
 /// A project's authors come from its last this-many commits, and at most PROJECT_AUTHORS of them.
 const PROJECT_COMMITS: usize = 20;
 const PROJECT_AUTHORS: usize = 5;
@@ -52,8 +63,9 @@ const STATUS_BYTES: usize = 64 * 1024;
 const LINE_CHARS: usize = 500;
 /// A status line, at most (characters).
 const STATUS_LINE: usize = 200;
-/// Tree reads by all diffs together.
+/// Tree reads and entries by everything else together.
 const TREE_BUDGET: usize = 20_000;
+const ENTRY_BUDGET: usize = 400_000;
 /// Files a commit's diff lists, at most.
 const DIFF_FILES: usize = 300;
 /// for_you: lines read under one file's "For the owner" heading, and in all.
@@ -82,7 +94,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             .collect()
     };
     let head_name = o.get("head").and_then(Value::as_str).map(str::to_string);
-    let mut r = Rec { g, commits: HashMap::new(), budget: TREE_BUDGET };
+    let mut r = Rec { g, commits: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET };
     // Tips with their commit times; ones that don't read as commits are left out.
     let mut tips: Vec<(String, ObjectId, i64)> = Vec::new();
     for (name, id) in pairs("tips") {
@@ -118,51 +130,63 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let globs = (names("projects.include"), names("projects.exclude"));
     let branch_pattern = config::list(&parsed, "branch").and_then(|l| l.into_iter().next()).filter(|b| b.contains("{name}"));
     let markers: Vec<String> = status_names.iter().chain(plan_names.iter()).cloned().collect();
-    r.budget = DETECT_TREES;
+    let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
+    r.limits(DETECT_TREES, DETECT_ENTRIES);
     let (detected, projects_truncated) = r.detect(head, &markers, &globs)?;
     let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone() };
-    r.budget = WALK_TREES;
+    r.limits(WALK_TREES, WALK_ENTRIES);
     let walk = r.default_walk(head, &places)?;
-    r.budget = TREE_BUDGET;
+    r.limits(BRANCH_TREES, BRANCH_ENTRIES);
+    let elsewhere = r.branch_walk(&tips, head, &places)?;
+    r.limits(TREE_BUDGET, ENTRY_BUDGET);
     let status = match &places.status {
-        Some(p) => r.status(head, p, walk.status_last)?,
+        Some(p) => {
+            let last = walk.status_last.map(|id| r.commit(id)).transpose()?.unwrap_or(Value::Null);
+            r.document(head, p, STATUS_BYTES, last, &default_name)?
+        }
         None => Value::Null,
     };
     let tip_of: HashMap<&str, ObjectId> = tips.iter().map(|t| (t.0.as_str(), t.1)).collect();
-    let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
     let mut for_you: Vec<Value> = Vec::new();
-    // Every project: its files, last and people from non-merge commits attributed to it (the
-    // deepest project holding a changed path), on the default branch and on its branch.
+    // Every project: its files, and its work: non-merge commits attributed to it (the deepest
+    // project holding a changed path), on the default branch and on any other branch.
     let mut projects: Vec<Value> = Vec::new();
-    for p in &walk.projects {
+    let mut docs_left = PROJECT_STATUS_TOTAL;
+    for (pi, p) in walk.projects.iter().enumerate() {
         let name = p.path.rsplit('/').next().unwrap_or("").to_string();
-        let mut last = match p.hits.first() {
-            Some(id) => r.commit(*id)?,
-            None => Value::Null,
-        };
-        if p.path.is_empty() && last.is_null() {
-            last = walk.status_last.map(|id| r.commit(id)).transpose()?.unwrap_or(Value::Null);
+        // Newest first; on a tie, the other branch's (its work is the live one).
+        let mut work: Vec<(ObjectId, String)> = elsewhere[pi].iter().map(|(id, bi)| (*id, tips[*bi].0.trim_start_matches("refs/heads/").to_string())).collect();
+        work.extend(p.hits.iter().map(|id| (*id, default_name.clone())));
+        let mut activity = Vec::new();
+        for (id, b) in work {
+            let mut v = r.commit(id)?;
+            v["branch"] = json!(b);
+            activity.push(v);
         }
-        let mut authors = p.authors.clone();
+        activity.sort_by_key(|v| std::cmp::Reverse(v["at"].as_i64().unwrap_or(0)));
+        activity.truncate(PROJECT_COMMITS);
+        let mut last = activity.first().map(|v| {
+            let mut v = v.clone();
+            v.as_object_mut().map(|o| o.remove("branch"));
+            v
+        });
+        if p.path.is_empty() && last.is_none() {
+            last = walk.status_last.map(|id| r.commit(id)).transpose()?;
+        }
+        let last = last.unwrap_or(Value::Null);
+        let mut authors: Vec<Value> = Vec::new();
+        for a in activity.iter().map(|v| &v["author"]) {
+            if authors.len() < PROJECT_AUTHORS && !authors.iter().any(|x| x["email"].as_str().map(str::to_lowercase) == a["email"].as_str().map(str::to_lowercase)) {
+                authors.push(a.clone());
+            }
+        }
         // A project's files are read where its status is fresh: its branch, when it has one.
         let mut at = (head, default_name.clone(), last.clone());
         let branch_name = branch_pattern.as_ref().filter(|_| !p.path.is_empty()).map(|b| b.replace("{name}", &name));
         let branch = match branch_name.as_ref().and_then(|b| tip_of.get(format!("refs/heads/{b}").as_str()).map(|t| (b, *t))) {
             Some((bname, tip)) => {
                 let (ahead, behind, capped) = r.ahead_behind(tip, head)?;
-                let own = r.branch_work(tip, head, &p.path)?;
-                // The branch's own work, unless the default branch has newer (ties: the branch's).
-                if let Some(id) = own.last_here
-                    && r.commit(id)?["at"].as_i64() >= last["at"].as_i64()
-                {
-                    last = r.commit(id)?;
-                }
-                for a in own.authors.into_iter().rev() {
-                    authors.retain(|x| !x.1.eq_ignore_ascii_case(&a.1));
-                    authors.insert(0, a);
-                }
-                authors.truncate(PROJECT_AUTHORS);
-                let blast = r.commit(own.last.unwrap_or(tip))?;
+                let blast = r.commit(r.own_last(tip, head)?.unwrap_or(tip))?;
                 let line = match r.first_file(tip, &p.path, &status_names)? {
                     Some(f) => r.status_line(tip, &f)?,
                     None => None,
@@ -184,15 +208,23 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
                 for_you.push(l.clone());
             }
         }
-        let authors: Vec<Value> = authors.iter().map(|(n, e)| json!({"name": n, "email": e})).collect();
         let status_path = r.first_file(head, &p.path, &status_names)?;
         let line = match &status_path {
             Some(f) => r.status_line(head, f)?,
             None => None,
         };
-        let activity = p.hits.iter().map(|id| r.commit(*id)).collect::<Res<Vec<_>>>()?;
+        // Its status document, for its page (the root's is `status`), from where its status is fresh.
+        let document = match r.first_file(fc, &p.path, &status_names)? {
+            Some(f) if !p.path.is_empty() => {
+                let d = r.document(fc, &f, PROJECT_STATUS_BYTES.min(docs_left), fl.clone(), &fb)?;
+                docs_left -= d["markdown"].as_str().map_or(0, str::len).min(docs_left);
+                d
+            }
+            _ => Value::Null,
+        };
         projects.push(json!({"path": p.path, "name": name, "parent": places.parent_of(&p.path), "status_path": status_path, "status_line": line,
-            "plan": r.plan(head, &p.path, &plan_names)?, "last": last, "authors": authors, "branch": branch, "for_owner": lines, "activity": activity}));
+            "plan": r.plan(head, &p.path, &plan_names)?, "last": last, "authors": authors, "branch": branch, "for_owner": lines, "activity": activity,
+            "status": document}));
     }
     let mut branches = Vec::new();
     for (name, tip, _) in tips.iter().take(MAX_BRANCHES) {
@@ -239,6 +271,14 @@ impl Places {
                 return None;
             }
         }
+    }
+
+    /// Attribution: the projects holding a changed path most deeply (indexes), each once.
+    fn hit(&self, changed: &[Changed]) -> Vec<usize> {
+        let mut out: Vec<usize> = changed.iter().filter(|c| !hidden(&c.0)).filter_map(|c| self.project_of(&c.0)).filter_map(|p| self.projects.binary_search_by(|x| x.as_str().cmp(p)).ok()).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The nearest project above a project (None for a top one).
@@ -307,15 +347,6 @@ struct Project {
     path: String,
     /// Non-merge commits attributed to it, newest first (≤ PROJECT_COMMITS): the first is its last.
     hits: Vec<ObjectId>,
-    authors: Vec<(String, String)>,
-}
-
-struct BranchWork {
-    /// The branch's newest non-merge commit of its own.
-    last: Option<ObjectId>,
-    /// Its newest commit touching the project's folder.
-    last_here: Option<ObjectId>,
-    authors: Vec<(String, String)>,
 }
 
 struct DefaultWalk {
@@ -329,7 +360,9 @@ struct DefaultWalk {
 struct Rec<'a> {
     g: &'a gix::Repository,
     commits: HashMap<ObjectId, Value>,
+    /// Tree reads left, and tree entries left (`limits` sets both for each phase).
     budget: usize,
+    entry_budget: usize,
 }
 
 impl Rec<'_> {
@@ -356,14 +389,20 @@ impl Rec<'_> {
         Ok(self.g.find_commit(commit)?.tree_id()?.detach())
     }
 
-    /// A tree's entries, or None once the budget is spent.
+    fn limits(&mut self, trees: usize, entries: usize) {
+        self.budget = trees;
+        self.entry_budget = entries;
+    }
+
+    /// A tree's entries, or None once either budget (tree reads, entries read) is spent.
     fn entries(&mut self, id: ObjectId) -> Res<Option<Vec<Entry>>> {
-        if self.budget == 0 {
+        if self.budget == 0 || self.entry_budget == 0 {
             return Ok(None);
         }
         self.budget -= 1;
         let t = self.g.find_tree(id)?;
         let d = t.decode()?;
+        self.entry_budget = self.entry_budget.saturating_sub(d.entries.len().max(1));
         Ok(Some(d.entries.iter().map(|e| (e.filename.to_owned(), e.mode, e.oid.to_owned())).collect()))
     }
 
@@ -448,24 +487,21 @@ impl Rec<'_> {
         Ok(truncate(&h.or_else(|| lines().next().map(str::to_string)).unwrap_or_else(name), LINE_CHARS))
     }
 
-    /// The status document at the default branch's tip, with `last` the walk's last change to it.
-    fn status(&mut self, head: ObjectId, path: &str, last: Option<ObjectId>) -> Res<Value> {
-        {
-            let Some(b) = self.blob_at(head, path)? else {
-                return Ok(Value::Null);
-            };
-            let truncated = b.len() > STATUS_BYTES;
-            let mut end = b.len().min(STATUS_BYTES);
-            // Cut at a character boundary.
-            while end > 0 && end < b.len() && (b[end] & 0xC0) == 0x80 {
-                end -= 1;
-            }
-            let last = match last {
-                Some(id) => self.commit(id)?,
-                None => Value::Null,
-            };
-            Ok(json!({"path": path, "markdown": String::from_utf8_lossy(&b[..end]), "truncated": truncated, "last": last}))
+    /// A status document at `commit`: `{path, branch, markdown, truncated, last}`, its markdown at
+    /// most `max` bytes (cut at a character boundary; null when `max` is 0), or null without the file.
+    fn document(&mut self, commit: ObjectId, path: &str, max: usize, last: Value, branch: &str) -> Res<Value> {
+        let Some(b) = self.blob_at(commit, path)? else {
+            return Ok(Value::Null);
+        };
+        if max == 0 {
+            return Ok(json!({"path": path, "branch": branch, "markdown": null, "truncated": true, "last": last}));
         }
+        let truncated = b.len() > max;
+        let mut end = b.len().min(max);
+        while end > 0 && end < b.len() && (b[end] & 0xC0) == 0x80 {
+            end -= 1;
+        }
+        Ok(json!({"path": path, "branch": branch, "markdown": String::from_utf8_lossy(&b[..end]), "truncated": truncated, "last": last}))
     }
 
     /// Ahead and behind `base` in non-merge commits (a merge of main into a branch is no work of
@@ -493,38 +529,55 @@ impl Rec<'_> {
         Ok((a, b, ac || bc))
     }
 
-    /// A project branch's own work (`tip` not in `base`, non-merge commits, ≤ MAX_COUNT walked):
-    /// its newest commit, its newest commit touching `dir`, and the authors of those touching it
-    /// (newest first, ≤ PROJECT_AUTHORS).
-    fn branch_work(&mut self, tip: ObjectId, base: ObjectId, dir: &str) -> Res<BranchWork> {
-        let mut out = BranchWork { last: None, last_here: None, authors: Vec::new() };
-        let ids: Vec<(ObjectId, usize)> = self.g.rev_walk([tip]).with_hidden([base]).all()?.take(MAX_COUNT).map(|i| i.map(|i| (i.id, i.parent_ids.len()))).collect::<Result<_, _>>()?;
-        for (id, parents) in ids {
-            if parents > 1 {
-                continue;
-            }
-            out.last.get_or_insert(id);
-            if out.authors.len() >= PROJECT_AUTHORS && out.last_here.is_some() {
-                break;
-            }
-            let c = self.g.find_commit(id)?;
-            let tree = Some(c.tree_id()?.detach());
-            let parent_tree = match c.parent_ids().next() {
-                Some(p) => Some(self.tree_of(p.detach())?),
-                None => None,
-            };
-            if self.entry_path(tree, dir)? == self.entry_path(parent_tree, dir)? {
-                continue;
-            }
-            out.last_here.get_or_insert(id);
-            let d = c.decode()?;
-            let a = d.author()?;
-            let who = (a.name.to_str_lossy().into_owned(), a.email.to_str_lossy().into_owned());
-            if out.authors.len() < PROJECT_AUTHORS && !out.authors.iter().any(|x| x.1.eq_ignore_ascii_case(&who.1)) {
-                out.authors.push(who);
+    /// A branch's newest non-merge commit of its own (not in `base`; ≤ MAX_COUNT walked).
+    fn own_last(&self, tip: ObjectId, base: ObjectId) -> Res<Option<ObjectId>> {
+        for info in self.g.rev_walk([tip]).with_hidden([base]).all()?.take(MAX_COUNT) {
+            let info = info?;
+            if info.parent_ids.len() <= 1 {
+                return Ok(Some(info.id));
             }
         }
-        Ok(out)
+        Ok(None)
+    }
+
+    /// Work on other branches: their non-merge commits not on the default branch, each once (labeled
+    /// with the first branch, newest tip first, that has it), attributed like the default branch's
+    /// (≤ BRANCH_SCAN commits, ≤ MAX_COUNT a branch): per project, (commit, branch index), ≤ PROJECT_COMMITS.
+    fn branch_walk(&mut self, tips: &[(String, ObjectId, i64)], head: ObjectId, places: &Places) -> Res<Vec<Vec<(ObjectId, usize)>>> {
+        let mut hits: Vec<Vec<(ObjectId, usize)>> = vec![Vec::new(); places.projects.len()];
+        if places.projects.is_empty() {
+            return Ok(hits);
+        }
+        let mut seen: HashSet<ObjectId> = HashSet::new();
+        let mut scanned = 0;
+        'branches: for (bi, (_, tip, _)) in tips.iter().enumerate().take(MAX_BRANCHES) {
+            if *tip == head {
+                continue;
+            }
+            for info in self.g.rev_walk([*tip]).with_hidden([head]).all()?.take(MAX_COUNT) {
+                let info = info?;
+                if !seen.insert(info.id) || info.parent_ids.len() > 1 {
+                    continue;
+                }
+                if scanned >= BRANCH_SCAN || self.budget == 0 || self.entry_budget == 0 {
+                    break 'branches;
+                }
+                scanned += 1;
+                let c = self.g.find_commit(info.id)?;
+                let tree = Some(c.tree_id()?.detach());
+                let parent_tree = match info.parent_ids.first() {
+                    Some(p) => Some(self.tree_of(*p)?),
+                    None => None,
+                };
+                let changed = self.diff(tree, parent_tree)?;
+                for i in places.hit(&changed) {
+                    if hits[i].len() < PROJECT_COMMITS {
+                        hits[i].push((info.id, bi));
+                    }
+                }
+            }
+        }
+        Ok(hits)
     }
 
     /// The lines under a "For the owner" heading in `path` at `commit`, appended to `out` (each
@@ -549,7 +602,7 @@ impl Rec<'_> {
     /// SCAN commits. Merge commits are skipped for attribution: the work is the merged commits',
     /// whoever merged (on a mirror, the sync identity).
     fn default_walk(&mut self, head: ObjectId, places: &Places) -> Res<DefaultWalk> {
-        let mut projects: Vec<Project> = places.projects.iter().map(|p| Project { path: p.clone(), hits: Vec::new(), authors: Vec::new() }).collect();
+        let mut projects: Vec<Project> = places.projects.iter().map(|p| Project { path: p.clone(), hits: Vec::new() }).collect();
         let mut out = DefaultWalk { status_last: None, projects: Vec::new(), notes: Vec::new(), on_default: HashSet::new() };
         let mut seen_notes: HashSet<String> = HashSet::new();
         let mut note_commits = 0;
@@ -590,31 +643,9 @@ impl Rec<'_> {
                 out.status_last = Some(id);
             }
             let changed = self.diff(tree, parent_tree)?;
-            // Attribution: each project holding a changed path most deeply, once per commit.
-            let mut hit: HashSet<usize> = HashSet::new();
-            for (path, _, _) in &changed {
-                if hidden(path) {
-                    continue;
-                }
-                if let Some(p) = places.project_of(path)
-                    && let Ok(i) = places.projects.binary_search_by(|x| x.as_str().cmp(p))
-                {
-                    hit.insert(i);
-                }
-            }
-            if !hit.is_empty() {
-                let d = c.decode()?;
-                let a = d.author()?;
-                let who = (a.name.to_str_lossy().into_owned(), a.email.to_str_lossy().into_owned());
-                for i in hit {
-                    let p = &mut projects[i];
-                    if p.hits.len() >= PROJECT_COMMITS {
-                        continue;
-                    }
-                    p.hits.push(id);
-                    if p.authors.len() < PROJECT_AUTHORS && !p.authors.iter().any(|x| x.1.eq_ignore_ascii_case(&who.1)) {
-                        p.authors.push(who.clone());
-                    }
+            for i in places.hit(&changed) {
+                if projects[i].hits.len() < PROJECT_COMMITS {
+                    projects[i].hits.push(id);
                 }
             }
             if note_commits < NOTE_COMMITS {
@@ -918,6 +949,53 @@ mod tests {
 
     fn project(v: &Value, path: &str) -> Value {
         v["projects"].as_array().unwrap().iter().find(|p| p["path"] == path).unwrap_or_else(|| panic!("no project {path:?}: {}", v["projects"])).clone()
+    }
+
+    #[test]
+    fn work_on_any_branch_counts_and_a_project_has_its_status() {
+        let r = Repo::new("record-branches");
+        r.write(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
+        r.commit("projects/api/STATUS.md", "# API\n\nRoutes.\n", "start");
+        r.git(&["checkout", "-q", "-b", "fix/routes"]);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        r.write("projects/api/routes.txt", "x\n");
+        r.git(&["add", "."]);
+        r.git(&["commit", "-q", "--author=bob <bob@example>", "-m", "routes on a fix branch"]);
+        // A second branch with the same commit: listed once.
+        r.git(&["branch", "fix/copy"]);
+        r.git(&["checkout", "-q", "-b", "project/api", "main"]);
+        r.commit("projects/api/STATUS.md", "# API\n\nOn the branch.\n", "api status");
+        r.git(&["checkout", "-q", "main"]);
+        let v = run(&r, "refs/heads/main", &[]);
+        let api = project(&v, "projects/api");
+        let act: Vec<(String, String)> = api["activity"].as_array().unwrap().iter().map(|a| (a["subject"].as_str().unwrap().into(), a["branch"].as_str().unwrap().into())).collect();
+        assert_eq!(act.len(), 3, "{act:?}");
+        assert!(act.contains(&("routes on a fix branch".into(), "fix/copy".into())) || act.contains(&("routes on a fix branch".into(), "fix/routes".into())), "{act:?}");
+        assert!(act.contains(&("start".into(), "main".into())));
+        assert!(api["authors"].as_array().unwrap().iter().any(|a| a["name"] == "bob"), "authors from any branch: {api}");
+        assert_eq!(api["status"]["markdown"], "# API\n\nOn the branch.\n", "its status document, from its branch");
+        assert_eq!((api["status"]["branch"].clone(), api["status"]["path"].clone()), (json!("project/api"), json!("projects/api/STATUS.md")));
+        assert_eq!(v["status"], Value::Null, "no root status file");
+    }
+
+    #[test]
+    fn detection_stops_at_its_entry_budget() {
+        let r = Repo::new("record-entries");
+        for i in 0..30 {
+            r.write(&format!("d{i}/STATUS.md"), "# x\n");
+        }
+        r.commit("STATUS.md", "# root\n", "many");
+        let g = open(&r);
+        let head = g.head_id().unwrap().detach();
+        let mut rec = Rec { g: &g, commits: HashMap::new(), budget: 0, entry_budget: 0 };
+        let markers = vec!["STATUS.md".to_string()];
+        let none = (Vec::new(), Vec::new());
+        rec.limits(1_000, 1_000);
+        assert_eq!(rec.detect(head, &markers, &none).unwrap().0.len(), 31);
+        // Thousands of trees allowed, but few entries: it stops, and says so.
+        rec.limits(1_000, 40);
+        let (found, truncated) = rec.detect(head, &markers, &none).unwrap();
+        assert!(truncated && found.len() < 31, "{} found", found.len());
     }
 
     #[test]
