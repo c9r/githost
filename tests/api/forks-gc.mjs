@@ -160,7 +160,7 @@ async function main() {
       const dora = await ok("POST", "/api/users", { body: { login: `dora-${R}` } });
       const proj = await ok("POST", "/api/repos", { auth: `Bearer ${dora.token}`, body: { owner: dora.name, name: "proj" } });
       const full = `${dora.name}/proj`;
-      await ok("PUT", `/api/repos/${encodeURIComponent(full)}/grants/${rita.name}`, { auth: `Bearer ${dora.token}`, body: { role: "read" } });
+      await ok("PATCH", `/api/v3/user/repository_invitations/${(await ok("PUT", `/api/repos/${encodeURIComponent(full)}/grants/${rita.name}`, { auth: `Bearer ${dora.token}`, body: { role: "read" } })).invitation.id}`, { auth: `Bearer ${rita.token}` });
       const pw = join(tmp, "dora");
       await git(tmp, "init", "-q", "-b", "main", pw);
       writeFileSync(join(pw, "a.txt"), "a\n");
@@ -203,7 +203,7 @@ async function main() {
       // A repository made later under the parent's name is not the parent (the fork knows its
       // parent's id): rita may read it, it has a main, and merge-upstream still answers 404.
       const again = await ok("POST", "/api/repos", { auth: `Bearer ${dora.token}`, body: { owner: dora.name, name: "proj" } });
-      await ok("PUT", `/api/repos/${encodeURIComponent(full)}/grants/${rita.name}`, { auth: `Bearer ${dora.token}`, body: { role: "read" } });
+      await ok("PATCH", `/api/v3/user/repository_invitations/${(await ok("PUT", `/api/repos/${encodeURIComponent(full)}/grants/${rita.name}`, { auth: `Bearer ${dora.token}`, body: { role: "read" } })).invitation.id}`, { auth: `Bearer ${rita.token}` });
       const aremote = `http://${dora.name}:${encodeURIComponent(dora.token)}@127.0.0.1:${PORT}${new URL(again.url).pathname}`;
       await git(pw, "push", "-q", aremote, "main");
       const r = await upstream();

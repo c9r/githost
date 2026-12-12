@@ -133,7 +133,9 @@ const migrator = await mk("migration-planner-for-legacy-billing-v2");
 await api("PUT", "/api/repos/atlas/grants/migration-planner-for-legacy-billing-v2", { role: "writer" });
 await clock(D + H + 30);
 const sam = await mk("reviewer-sam", "human");
-await api("PUT", "/api/repos/atlas/grants/reviewer-sam", { role: "reader" });
+// A person is invited, and accepts (threat review H6).
+const samInv = await api("PUT", "/api/repos/atlas/grants/reviewer-sam", { role: "reader" });
+await api("PATCH", `/api/v3/user/repository_invitations/${samInv.invitation.id}`, undefined, sam.token);
 // builder-7 does a lot: 60 commits on its own branch in ledger, pushed in 12 steps.
 const areas = ["schema", "importer", "reconcile", "currency", "audit", "export"];
 const verbs = ["Add", "Fix", "Refactor", "Test", "Speed up", "Document"];
@@ -287,6 +289,7 @@ await api("POST", "/api/v3/user/agents", { login: "rhea-nightly" }, human.token)
 await api("DELETE", "/api/v3/user/agents/rhea-nightly", undefined, human.token);
 // An org Rhea owns, with agents of its own for /orgs/routing/agents: one live, one revoked.
 await api("POST", "/api/orgs", { login: "routing", owners: [human.name] });
+await api("PATCH", "/api/v3/user/memberships/orgs/routing", { state: "active" }, human.token);
 await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-triage", name: "Triage" }, human.token);
 await api("POST", "/api/v3/orgs/routing/agents", { login: "routing-deploy", name: "Deploys" }, human.token);
 await api("DELETE", "/api/v3/orgs/routing/agents/routing-deploy", undefined, human.token);

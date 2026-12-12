@@ -332,7 +332,11 @@ export async function run(t) {
     const own = `dl-am-${R}`;
     const full = `${ana.name}/${own}`;
     const PV = `/api/v3/repos/${full}`;
-    await ok("POST", "/api/repos", { auth: bearer(anaAuth), body: { owner: ana.name, name: own, collaborators: [{ login: lee.name, role: "write" }, { login: kim.name, role: "read" }] } });
+    await ok("POST", "/api/repos", { auth: bearer(anaAuth), body: { owner: ana.name, name: own } });
+    for (const [who, permission] of [[lee, "push"], [kim, "pull"]]) {
+      const inv = await ok("PUT", `${PV}/collaborators/${who.name}`, { auth: bearer(anaAuth), body: { permission } });
+      await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, { auth: bearer(who) });
+    }
     const w = join(tmp, "dl-am");
     await git(tmp, "init", "-q", "-b", "main", w);
     writeFileSync(join(w, "a.txt"), "a\n");

@@ -7,9 +7,9 @@ import type { EventActor } from "../events/emit";
 export type OrgRole = "member" | "owner";
 
 /** Add, change (role) or remove (null) `login`'s membership of `org`. False: wasn't a member. 2 calls. */
-export async function setMembership(env: Env, org: string, login: string, role: OrgRole | null, by?: EventActor): Promise<boolean> {
+export async function setMembership(env: Env, org: string, login: string, role: OrgRole | null, by?: EventActor, restore = false): Promise<boolean> {
   const o = accountStub(env, org);
-  const was = role ? (await o.setMember(login, role, by), true) : await o.removeMember(login, by);
+  const was = role ? (await o.setMember(login, role, by, restore), true) : await o.removeMember(login, by);
   await accountStub(env, login).recordMembership(org, role);
   return was;
 }
