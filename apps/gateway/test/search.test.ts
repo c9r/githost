@@ -62,12 +62,13 @@ describe("search queue messages", () => {
     expect(target(null)).toBeNull();
     expect(target({ nope: 1 })).toBeNull();
   });
-  it("drops issue and pull request events and earlier releases' issue kind; a created repository is an index, a deleted one a drop", () => {
+  it("drops issue and pull request events, deleted repositories and earlier releases' issue and deleted kinds; a created repository is an index", () => {
     const ev = (type: string, action: string | null = null) => ({ type, action, at: "2026-12-10T09:00:00.000Z", repo: { full_name: "acceptance/atlas" }, payload: { number: 3 } });
     for (const t of ["issues", "issue_comment", "pull_request", "label"]) expect(work(ev(t, "opened"))).toBeNull();
     expect(work(ev("repository", "created"))).toEqual({ repo: "atlas", at: Date.parse("2026-12-10T09:00:00.000Z") });
     expect(work({ repo: "atlas", kind: "commits" })).toEqual({ repo: "atlas", kind: "commits" });
-    expect(work(ev("repository", "deleted"))).toEqual({ repo: "atlas", kind: "deleted" });
+    expect(work(ev("repository", "deleted"))).toBeNull();
+    expect(work({ repo: "atlas", kind: "deleted" })).toBeNull();
     expect(work({ repo: "atlas", kind: "issues", full: true })).toBeNull();
   });
 });
