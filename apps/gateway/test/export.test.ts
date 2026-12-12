@@ -12,7 +12,7 @@ describe("repository export and restore (DO side)", () => {
   it("round-trips rows, scrubs webhook secrets, and lands under the new repository's identity", async () => {
     const a = repoStub(env, "exp/a");
     const b = repoStub(env, "exp/b");
-    const m = await runInDurableObject(a, (r: Repo, s) => {
+    const m = await runInDurableObject(a, async (r: Repo, s) => {
       const sql = s.storage.sql;
       sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r101'), ('full_name', 'exp/a')");
       sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('bug', 'ff0000', 1), ('docs', '00ff00', 2)");
@@ -21,7 +21,7 @@ describe("repository export and restore (DO side)", () => {
       // Searchable text: its indexes aren't exported, the restore rebuilds them from the rows.
       sql.exec("INSERT INTO issues (number, title, body, author, author_kind, created_at, updated_at) VALUES (1, 'Wombat burrow', '', 'ann', 'human', 1, 1)");
       sql.exec("INSERT INTO comments (review, author, author_kind, body, revision, at) VALUES (1, 'bob', 'human', 'echidna spotted', 0, 1)");
-      const man = r.exportStart();
+      const man = await r.exportStart();
       // Writes after the snapshot aren't in it.
       sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('later', '0000ff', 3)");
       return man;
@@ -36,7 +36,7 @@ describe("repository export and restore (DO side)", () => {
 
     const out = await runInDurableObject(b, async (r: Repo, s) => {
       s.storage.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r202'), ('full_name', 'exp/b')");
-      const start = r.restoreStart(m);
+      const start = await r.restoreStart(m);
       if (!("ok" in start)) throw new Error(start.error);
       for (const p of pages) if (p.rows.length) r.restoreRows(start.ok, p.name, p.columns, p.rows);
       const done = await r.restoreCommit(start.ok);
@@ -63,14 +63,99 @@ describe("repository export and restore (DO side)", () => {
     expect(m.tables.some((t) => /_fts(_|$)/.test(t.name))).toBe(false);
   });
 
+  it("pages one moment without copying the repository: later changes, deletes, replaces and inserts don't show", async () => {
+    await runInDurableObject(repoStub(env, "exp/cow"), async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r404'), ('full_name', 'exp/cow'), ('note', 'before')");
+      for (const [n, c] of [["bug", "f00"], ["docs", "0f0"], ["perf", "00f"]]) sql.exec("INSERT INTO labels (name, color, created_at) VALUES (?, ?, 1)", n, c);
+      sql.exec("CREATE TABLE plain (x TEXT)");
+      sql.exec("INSERT INTO plain (x) VALUES ('one'), ('two')");
+      const size0 = s.storage.sql.databaseSize;
+      const m = await r.exportStart();
+      // No copy of the tables: the snapshot is triggers and empty shadows.
+      expect(s.storage.sql.databaseSize - size0).toBeLessThan(2 << 20);
+      sql.exec("UPDATE labels SET color = 'fff' WHERE name = 'bug'");
+      sql.exec("UPDATE labels SET color = 'eee' WHERE name = 'bug'"); // a second change keeps the first copy
+      sql.exec("DELETE FROM labels WHERE name = 'docs'");
+      sql.exec("INSERT INTO labels (name, color, created_at) VALUES ('later', '123', 2)");
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('note', 'after')"); // REPLACE: delete triggers don't fire
+      // Without AUTOINCREMENT, a new row can take the moment's highest rowid after that row is
+      // deleted: its saved copy hides the newcomer.
+      sql.exec("DELETE FROM plain WHERE rowid = (SELECT max(rowid) FROM plain)");
+      sql.exec("INSERT INTO plain (x) VALUES ('newcomer')");
+      expect(sql.exec<{ r: number }>("SELECT max(rowid) AS r FROM plain").one().r).toBe(2);
+      const read = (t: string) => {
+        const p = r.exportRows(m.id, t, 0) as { columns: string[]; rows: unknown[][] };
+        return p.rows.map((row) => Object.fromEntries(p.columns.map((c, i) => [c, row[i]])));
+      };
+      expect(read("labels").map((l) => [l.name, l.color])).toEqual([["bug", "f00"], ["docs", "0f0"], ["perf", "00f"]]);
+      expect(read("meta").find((x) => x.k === "note")?.v).toBe("before");
+      expect(read("plain").map((x) => x.x)).toEqual(["one", "two"]);
+      expect(m.tables.find((t) => t.name === "labels")?.rows).toBe(3);
+      // The live tables are as written; dropping the export removes triggers and shadows.
+      expect(await r.exportDrop(m.id)).toBe(true);
+      sql.exec("UPDATE labels SET color = '000' WHERE name = 'perf'");
+      const left = sql.exec("SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\' AND name != '_x_state'").toArray();
+      expect(left).toEqual([]);
+    });
+  });
+
+  // Retention (PRODUCT.md): what githost keeps forever, an export must carry. Every table is
+  // exported unless NOT_EXPORTED names it with a reason, so a new table from any stream is
+  // exported by default; this catches the other ways out: a stale entry, an empty reason, or a
+  // table whose name starts with "_" (export skips those as its own and SQLite's).
+  it("covers every table of a Repo DO: exported, or not exported with a reason", async () => {
+    await runInDurableObject(repoStub(env, "exp/cover"), async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      const m = await r.exportStart();
+      const all = sql
+        .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE '\\_x\\_%' ESCAPE '\\' AND name NOT LIKE '\\_r\\_%' ESCAPE '\\'")
+        .toArray()
+        .map((t) => t.name)
+        .sort();
+      // An FTS5 table's shadow tables (<name>_data, _idx, …) belong to it, as export.ts's userTables says.
+      const virtual = sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%'").toArray().map((t) => t.name);
+      const own = all.filter((n) => !virtual.some((v) => n.startsWith(`${v}_`) && /^(data|idx|docsize|config|content)$/.test(n.slice(v.length + 1))));
+      const exported = new Set(m.tables.map((t) => t.name));
+      const unaccounted = own.filter((t) => !exported.has(t) && !(t in NOT_EXPORTED));
+      expect(unaccounted, "tables neither exported nor in NOT_EXPORTED (src/repo/export.ts)").toEqual([]);
+      const stale = Object.keys(NOT_EXPORTED).filter((t) => !own.includes(t));
+      expect(stale, "NOT_EXPORTED names tables a Repo DO doesn't have").toEqual([]);
+      for (const [t, why] of Object.entries(NOT_EXPORTED)) expect(why.length, `NOT_EXPORTED.${t} needs a reason`).toBeGreaterThan(10);
+      // Paging bounds the moment by rowid: an exported table without rowids can't be exported.
+      const noRowid = sql.exec<{ name: string; sql: string }>("SELECT name, sql FROM sqlite_master WHERE type = 'table'").toArray().filter((t) => exported.has(t.name) && /without\s+rowid/i.test(t.sql)).map((t) => t.name);
+      expect(noRowid, "exported tables WITHOUT ROWID").toEqual([]);
+    });
+  });
+
+  it("pins the snapshot's packs against a repack's clean-up until the export is dropped", async () => {
+    await runInDurableObject(repoStub(env, "exp/pin"), async (r: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('key', 'r303'), ('full_name', 'exp/pin')");
+      sql.exec("INSERT INTO packs (key, objects, bytes, agent, at) VALUES ('r303/old.pack', 3, 100, 'x', 1)");
+      const m = await r.exportStart();
+      // A repack retires the pack long ago (past the grace period): the snapshot still holds it.
+      sql.exec("DELETE FROM packs");
+      sql.exec("INSERT INTO pack_garbage (key, at) VALUES ('r303/old.pack', 1), ('r303/other.pack', 1)");
+      const collect = () => (r as unknown as { collectPacks(): Promise<void> }).collectPacks();
+      await collect();
+      const left = () => sql.exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key").toArray().map((x) => x.key);
+      expect(left()).toEqual(["r303/old.pack"]);
+      expect(await s.storage.getAlarm()).not.toBeNull();
+      // Dropping the export lets it go.
+      expect(await r.exportDrop(m.id)).toBe(true);
+      expect(left()).toEqual([]);
+    });
+  });
+
   it("refuses another format, an export from a newer githost, and a repository that isn't empty", async () => {
     const base: ExportManifest = await runInDurableObject(repoStub(env, "exp/c"), (r: Repo) => r.exportStart());
-    await runInDurableObject(repoStub(env, "exp/d"), (r: Repo, s) => {
+    await runInDurableObject(repoStub(env, "exp/d"), async (r: Repo, s) => {
       const err = (x: { ok: string } | { error: string }) => ("error" in x ? x.error : "");
-      expect(err(r.restoreStart({ ...base, format: EXPORT_FORMAT + 1 }))).toMatch(/format/);
-      expect(err(r.restoreStart({ ...base, migrations: [...base.migrations, "core/999"] }))).toMatch(/newer githost.*upgrade this instance first/);
+      expect(err(await r.restoreStart({ ...base, format: EXPORT_FORMAT + 1 }))).toMatch(/format/);
+      expect(err(await r.restoreStart({ ...base, migrations: [...base.migrations, "core/999"] }))).toMatch(/newer githost.*upgrade this instance first/);
       s.storage.sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", "a".repeat(40));
-      expect(err(r.restoreStart(base))).toMatch(/empty repository/);
+      expect(err(await r.restoreStart(base))).toMatch(/empty repository/);
     });
   });
 });

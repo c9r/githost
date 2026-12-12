@@ -17,7 +17,8 @@ export interface Delivery {
   login: string;
   /** The event's id: a thread ignores an event it already has (at-least-once queues). */
   event: string;
-  repo: RepoRef;
+  /** Absent for an account notice (subject type "AccountNotice": a plan's warning, billing): no repository. */
+  repo?: RepoRef;
   subject: NotifySpec["subject"];
   reason: NotifySpec["participants"][number]["reason"];
   /** Who caused it: the page's Who mark. */
@@ -27,7 +28,8 @@ export interface Delivery {
 
 export interface Thread {
   id: number;
-  repo: RepoRef;
+  /** null for an account notice. */
+  repo: RepoRef | null;
   subject: NotifySpec["subject"];
   reason: string;
   unread: boolean;
@@ -36,11 +38,11 @@ export interface Thread {
   actor: { login: string; type: string } | null;
 }
 
-type Raw = { id: number; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null; actor: string | null };
+type Raw = { id: number; repo_name: string; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null; actor: string | null };
 
 const threadOf = (r: Raw): Thread => ({
   id: r.id,
-  repo: JSON.parse(r.repo),
+  repo: r.repo_name ? JSON.parse(r.repo) : null,
   subject: JSON.parse(r.subject),
   reason: r.reason,
   unread: !!r.unread,
@@ -49,7 +51,7 @@ const threadOf = (r: Raw): Thread => ({
   actor: r.actor ? JSON.parse(r.actor) : null,
 });
 
-const COLS = "id, repo, subject, reason, unread, updated_at, last_read_at, actor";
+const COLS = "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor";
 
 const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention", "delegated"];
 
@@ -108,7 +110,11 @@ export class Inbox extends DurableObject<Env> {
   /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */
   async deliver(d: Delivery): Promise<boolean> {
     if (this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray().length) return false;
-    const key = `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`;
+    // An account notice is its own thread (keyed by its event); repo_name '' keeps it out of
+    // GitHub's list, where every thread has a repository.
+    const key = d.repo ? `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}` : `account|${d.subject.type}|${d.event}`;
+    // A notice's thread is the notice: once written, a resend changes nothing, even after `seen` forgets it.
+    if (!d.repo && this.sql.exec("SELECT 1 FROM threads WHERE key = ?", key).toArray().length) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
       this.sql.exec(
@@ -116,8 +122,8 @@ export class Inbox extends DurableObject<Env> {
          ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, actor = excluded.actor,
            updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
         key,
-        d.repo.full_name,
-        JSON.stringify(d.repo),
+        d.repo?.full_name ?? "",
+        d.repo ? JSON.stringify(d.repo) : "null",
         JSON.stringify(d.subject),
         d.reason,
         d.at,
@@ -149,8 +155,9 @@ export class Inbox extends DurableObject<Env> {
   }
 
   /** GitHub's list: unread unless `all`; newest first; page-numbered. Done threads never. */
-  list(q: { all: boolean; participating: boolean; since: number | null; before: number | null; repo: string | null; perPage: number; page: number }): Thread[] {
-    const where = ["done = 0"];
+  list(q: { all: boolean; participating: boolean; since: number | null; before: number | null; repo: string | null; perPage: number; page: number; notices?: boolean }): Thread[] {
+    // GitHub's list has repository threads only; `notices` lists the account notices instead.
+    const where = ["done = 0", q.notices ? "repo_name = ''" : "repo_name != ''"];
     const args: (string | number)[] = [];
     if (!q.all) where.push("unread = 1");
     if (q.participating) {

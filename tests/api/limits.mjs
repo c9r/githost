@@ -323,31 +323,27 @@ async function main() {
     eq((await call("GET", v3("/users/acceptance"), { auth: null })).status, 200, "from inside");
   });
 
-  await check("git and /acceptance are unthrottled: an agent at its limit still clones and pushes", async () => {
+  await check("git is charged as the API is (H4): it counts, and an agent at its limit is refused git too; /acceptance stays unthrottled", async () => {
     const a = await agent("git");
     const repo = `rl-${R}`;
     await ok("POST", "/acceptance/repos", { body: { name: repo, writers: [a.name], readers: [] } });
-    let last;
-    for (let i = 0; i <= LIMITS.core; i++) last = await call("GET", v3("/user"), { auth: bearer(a) });
-    eq(last.status, 403, "the API refuses it");
-    const before = (await ok("GET", v3("/rate_limit"), { auth: bearer(a) })).rate;
     const url = `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${repo}.git`;
     const w = join(tmp, "w");
     await git(tmp, "init", "-q", "-b", "main", w);
-    for (let i = 0; i < LIMITS.core + 2; i++) {
-      writeFileSync(join(w, "f.txt"), `${i}\n`);
-      await git(w, "add", ".");
-      await git(w, "commit", "-qm", `c${i}`);
-      await git(w, "push", "-q", url, "main");
-    }
-    await git(tmp, "clone", "-q", url, join(tmp, "c"));
-    for (let i = 0; i < LIMITS.minute + 2; i++) await git(tmp, "ls-remote", url);
-    const log = await ok("GET", `/acceptance/repos/${repo}/log`);
-    eq(log.length, LIMITS.core + 2, "every push in the log");
-    // Git counted nothing: the same window shows the same use, or (the pushes outlasted the 5 s
-    // test window) a new one shows none.
+    writeFileSync(join(w, "f.txt"), "0\n");
+    await git(w, "add", ".");
+    await git(w, "commit", "-qm", "c0");
+    const before = (await ok("GET", v3("/rate_limit"), { auth: bearer(a) })).rate;
+    await git(w, "push", "-q", url, "main");
     const after = (await ok("GET", v3("/rate_limit"), { auth: bearer(a) })).rate;
-    eq(after.used, after.reset === before.reset ? before.used : 0, `git counted nothing (before ${JSON.stringify(before)}, after ${JSON.stringify(after)})`);
+    // info/refs and receive-pack, 1 each (or the push outlasted the 5 s test window).
+    expect(after.reset !== before.reset || after.used === before.used + 2, `a push counts 2 (before ${JSON.stringify(before)}, after ${JSON.stringify(after)})`);
+    let last;
+    for (let i = 0; i <= LIMITS.core; i++) last = await call("GET", v3("/user"), { auth: bearer(a) });
+    eq(last.status, 403, "the API refuses it");
+    const refused = await sh("git", ["ls-remote", url], tmp);
+    expect(refused.code !== 0 && /rate limit exceeded/.test(refused.stderr), `git refused in GitHub's words: ${refused.code} ${refused.stderr}`);
+    eq((await ok("GET", `/acceptance/repos/${repo}/log`)).length, 1, "/acceptance answers");
   });
 
   await check("GraphQL: points per query, refused past the limit with the graphql resource", async () => {

@@ -81,6 +81,7 @@ export async function exportRoutes(req: Request, env: Env, url: URL, who: Who, r
     const after = Number(url.searchParams.get("after") ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) return err(400, "after must be a row number");
     const page = await who.stub.exportRows(id, arg, after);
+    if (page && "gone" in page) return err(409, page.gone);
     return page ? json(page) : err(404, "no such table in this export");
   }
   if (what === "objects" && m === "GET") {
@@ -99,7 +100,8 @@ export async function exportRoutes(req: Request, env: Env, url: URL, who: Who, r
     const k = exportedObjectKey(man, url.searchParams.get("path") ?? "");
     if (!k) return err(400, "path must be one of the export's packs or objects");
     const o = await env.PACKS.get(k);
-    if (!o) return err(404, "no such object (a pack repacked since the snapshot: start another export)");
+    // Packs are pinned; another object can go meanwhile (a retention window, a deleted asset).
+    if (!o) return err(404, "no such object: deleted since it was listed");
     return new Response(o.body, { headers: { "content-type": "application/octet-stream", "content-length": String(o.size), etag: o.httpEtag } });
   }
   return err(404, "no such export route");

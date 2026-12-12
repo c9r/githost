@@ -28,7 +28,7 @@ interface Props {
 }
 const { title, repo, current } = Astro.props;
 const me = Astro.locals.me;
-const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "human" });
+const links: SettingsLink[] = repo ? repoSettingsNav(repo.name) : userSettingsNav({ admin: me?.admin, human: me?.kind === "human", plans: !!me?.plans });
 const label = repo ? "Repository settings" : "Your settings";
 // Ungrouped entries first, then each group under its heading, in the order the registry gives.
 const groups: { title: string | null; links: SettingsLink[] }[] = [];
