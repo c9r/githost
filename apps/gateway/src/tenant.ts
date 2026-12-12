@@ -736,7 +736,9 @@ export class Tenant extends DurableObject<Env> {
         continue;
       }
       const readable = (logins: string[]) => (!r ? logins.filter((l) => isAdmin.has(l.toLowerCase())) : r.v === "public" ? logins : logins.filter((l) => isAdmin.has(l.toLowerCase()) || this.rank(r.id, l.toLowerCase()) > 0));
-      out[it.repo] = readable(it.logins.slice(0, 500));
+      // Several events of one repository in a batch: their readers add up (reading is the
+      // repository's, not the event's), never the last event's alone.
+      out[it.repo] = [...new Set([...(out[it.repo] ?? []), ...readable(it.logins.slice(0, 500))])];
       const ts = (it.teams ?? []).slice(0, MAX_TEAMS);
       if (!ts.length || !it.actor) continue;
       const actor = it.actor.toLowerCase();
@@ -753,7 +755,8 @@ export class Tenant extends DurableObject<Env> {
           )
           .toArray()
           .map((m) => m.login);
-        (teams[it.repo] ??= {})[team] = members.length ? readable(members) : [];
+        const t = (teams[it.repo] ??= {});
+        t[team] = [...new Set([...(t[team] ?? []), ...(members.length ? readable(members) : [])])];
       }
     }
     return Object.keys(teams).length ? (Object.assign(out, { teams }) as Readers) : out;
