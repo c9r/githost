@@ -133,6 +133,21 @@ export async function overlap(t) {
     expect(withOverlap.n > 0 && withOverlap.n === without.n && withOverlap.n <= 6, `receive-pack subrequests: ${withOverlap.n} with overlap, ${without.n} without (ceiling 6)`);
   });
 
+  await check("overlap: a refs/for push into the default branch prints the overlap and is indexed as refs/pull/<n>/head", async () => {
+    await git(work, "checkout", "-q", "-B", "for-push", main0);
+    writeFileSync(join(work, "src/geo.ts"), `from refs/for ${Math.random()}\n`);
+    await git(work, "commit", "-qam", "geo via refs/for");
+    const r = await sh("git", ["push", remote(R, quin), "HEAD:refs/for/main"], work);
+    eq(r.code, 0, `push refs/for/main: ${r.stderr}`);
+    const n = Number(/Opened pull request #(\d+)/.exec(r.stderr)?.[1]);
+    expect(n > 0, `opened: ${r.stderr}`);
+    expect(/remote: src\/geo\.ts is also changed on /.test(r.stderr), `refs/for push's output: ${r.stderr}`);
+    const rows = await poll(() => ok("GET", `${V}/overlaps?ref=refs/pull/${n}/head`, as(quin)), (l) => l.length > 0, "refs/pull/<n>/head indexed");
+    expect(rows.every((h) => h.path === "src/geo.ts"), `rows: ${JSON.stringify(rows.map((h) => h.path))}`);
+    const byPath = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
+    expect(byPath.some((h) => h.ref === `refs/pull/${n}/head` && h.pull_request?.number === n && h.branch === null), "listed by path with its pull request");
+  });
+
   await check("overlap: merging the pull request removes its rows; deleting a branch removes its rows", async () => {
     await ok("PUT", `${V}/pulls/${pr.number}/merge`, { ...as(pia), body: { merge_method: "merge" } });
     const after = await ok("GET", `${V}/overlaps?path=src/geo.ts`, as(quin));
