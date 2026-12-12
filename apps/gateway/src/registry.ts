@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
 import { migrateD1 } from "./d1migrate";
@@ -34,6 +35,7 @@ export interface Written<T> {
 import type * as SignIn from "./signin/signin";
 import * as SignInOps from "./signin/signin-ops";
 import * as SignInSql from "./signin/signin-sql";
+import registry0003 from "../migrations/registry/0003-repos-owner.sql";
 
 export type Role = "reader" | "writer";
 
@@ -108,6 +110,7 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   { aspect: "registry", version: 2, name: "repo-facts", sql: registry0002 },
   // Sign-in (src/signin/): identities, settings, invites.
   ...SignInSql.migrations,
+  { aspect: "registry", version: 3, name: "repos-owner", sql: registry0003 },
 ];
 
 /**
@@ -117,6 +120,17 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
  * (src/registry-client.ts). It's on write paths only: no request reads through it.
  */
 export class Registry extends DurableObject<Env> {
+  // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
+
+  /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */
+  pitr(to: PitrTarget): Promise<PitrResult> {
+    return pitrPrepare(this.ctx.storage, to);
+  }
+  /** End this session, so the next request opens the recovered state. The caller sees an error. */
+  restart(): void {
+    this.ctx.abort("point-in-time recovery");
+  }
+
   private sql: SqlStorage;
   private mirror: Mirror;
 
@@ -160,6 +174,21 @@ export class Registry extends DurableObject<Env> {
   /** The value, once this call's changes are in DB_ACCOUNTS (or queued for the alarm). */
   private async written<T>(value: T): Promise<Written<T>> {
     return { value, bookmark: await this.mirror.flush() };
+  }
+
+  /**
+   * Every account by login, a page at a time, for the accounts export (docs/BACKUP.md): from
+   * this object, the source of truth, not the D1 copy, which can lag or miss rows. Admin-only,
+   * rare and bounded (at most 500 a call, a keyset on login_lc); the client drives the pages.
+   */
+  exportAccounts(after = "", limit = 500): AccountItem[] {
+    return this.sql
+      .exec<{ name: string; id: number; type: AccountRef["type"]; owner: string | null; site_admin: number; revoked: number; created_at: number }>(
+        "SELECT login AS name, id, type, owner, site_admin, revoked, created_at FROM accounts WHERE login_lc > lower(?) ORDER BY login_lc LIMIT ?",
+        after, Math.max(1, Math.min(limit, 500)),
+      )
+      .toArray()
+      .map((a) => ({ name: a.name, id: a.id, type: a.type, owner: a.owner, siteAdmin: !!a.site_admin, revoked: !!a.revoked, createdAt: a.created_at }));
   }
 
   /**
@@ -229,11 +258,17 @@ export class Registry extends DurableObject<Env> {
     name: string,
     handle: string,
     grants: { login: string; role: string }[],
-  ): Promise<Written<{ id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" }>> {
+    /** The most repositories the owner may have (its plan, src/plans); none when absent. */
+    max?: number,
+  ): Promise<Written<{ id: number; owner: AccountRef; grantees: AccountRef[] } | { error: "exists" | "no owner" | "limit" }>> {
     const [o] = this.accounts([owner]);
     if (!o) return { value: { error: "no owner" }, bookmark: null };
     const full = `${o.login}/${name}`.toLowerCase();
     if (this.sql.exec("SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?", full, handle).toArray().length) return { value: { error: "exists" }, bookmark: null };
+    // Counted here, where repositories are created: exact, whatever happened before plans were on.
+    if (max !== undefined) {
+      if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM repos WHERE owner = ?", o.login).one().n >= max) return { value: { error: "limit" }, bookmark: null };
+    }
     const id = this.ctx.storage.transactionSync(() => {
       const id = this.sql
         .exec<{ id: number }>(
@@ -343,6 +378,18 @@ export class Registry extends DurableObject<Env> {
     return this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email));
   }
 
+  /**
+   * A person's identity as a backup recorded it (scripts/backup.mjs restoreAccounts), with its
+   * times: "missing" when no person has that login here. Nothing is mirrored (identities aren't).
+   */
+  signinRestoreIdentity(login: string, id: SignIn.IdentityDef & Partial<SignIn.IdentityVal>): "ok" | "already" | "other" | "full" | "missing" {
+    return this.ctx.storage.transactionSync(() => {
+      const person = this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ? AND type = 'User'", login.toLowerCase()).toArray().length > 0;
+      if (!person) return "missing";
+      return SignInOps.link(this.sql, login, id, id.email, { createdAt: id.createdAt, lastUsedAt: id.lastUsedAt });
+    });
+  }
+
   signinUnlink(login: string, ref: SignInOps.UnlinkRef, enabled: SignIn.IssuerRef[]): "ok" | "last" | "missing" {
     return this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref, enabled));
   }
@@ -368,7 +415,7 @@ export class Registry extends DurableObject<Env> {
     return this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p));
   }
 
-  signinInvite(def: SignIn.InviteDef): "ok" | "exists" | "full" {
+  signinInvite(def: SignIn.InviteDef & Partial<SignIn.InviteVal>): "ok" | "exists" | "full" {
     return SignInOps.invite(this.sql, def);
   }
 
@@ -386,6 +433,16 @@ export class Registry extends DurableObject<Env> {
 export type SignInResolved =
   | { login: string; claimed: boolean }
   | { login: null; admit: SignIn.Admission; claimable: boolean };
+
+export interface AccountItem {
+  name: string;
+  id: number;
+  type: AccountRef["type"];
+  owner: string | null;
+  siteAdmin: boolean;
+  revoked: boolean;
+  createdAt: number;
+}
 
 export interface PrincipalItem {
   name: string;

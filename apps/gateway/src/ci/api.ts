@@ -154,7 +154,8 @@ async function send(c: CiCtx, d: Dispatch): Promise<void> {
   // The repository has its most dispatches in flight: this one waits for the alarm (one call).
   if (d.held) return void (await op(c, "dispatchFailed", { id: d.dispatchId, error: d.held }));
   const error = await trySend(c.env, d);
-  if (error === null) await op(c, "dispatchSent", { id: d.dispatchId });
+  if (error !== null && typeof error === "object") await op(c, "dispatchRefused", { id: d.dispatchId, message: error.refused, title: error.title, context: error.context });
+  else if (error === null) await op(c, "dispatchSent", { id: d.dispatchId });
   else await op(c, "dispatchFailed", { id: d.dispatchId, error });
 }
 

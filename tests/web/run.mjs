@@ -1381,10 +1381,13 @@ try {
       expect(r.status === 200, `${path}: ${r.status}`);
       const nav = r.html.split('aria-label="Your settings"')[1]?.split("</nav>")[0] ?? "";
       expect(nav.includes(">Profile<") && nav.includes(">Tokens<"), `${path}: settings nav lacks Profile or Tokens`);
+      // Plans are off here (no PLANS): no Plan entry, and its page is a 404.
+      expect(!nav.includes(">Plan<"), `${path}: a Plan entry without plans configured`);
       const v = await audit(path, r.html);
       expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
     }
     expect((await b.get("/settings")).location === "/settings/profile", "/settings doesn't go to Profile");
+    expect((await b.get("/settings/plan")).status === 404, "/settings/plan exists without plans configured");
     const made = await b.post("/settings/tokens", { action: "create", name: "e2e-reader", expires: "30", repositories: "selected", repos: "acceptance/atlas", "perm-contents": "read", "perm-metadata": "read" });
     expect(made.status === 200, `create: ${made.status} ${made.location ?? ""}`);
     const secret = /id="new-token"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*id="new-token"/.exec(made.html);

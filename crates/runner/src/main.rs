@@ -144,7 +144,9 @@ fn handle(sh: &Arc<Shared>, secret: &str, seen: &Mutex<VecDeque<String>>, mut re
             if d.dispatch_id.is_empty() || d.repo.is_empty() || d.repo.contains("..") || !d.repo.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b)) {
                 return respond(req, 400, serde_json::json!({"error": "dispatchId and a valid repo are required"}));
             }
-            if !matches!(d.event.as_str(), "push" | "pull_request" | "workflow_dispatch") {
+            // Every event the gateway dispatches (ci/trigger.ts, ci/store.ts): a kind missing here is
+            // refused with a 400 the gateway retries forever, so nothing runs and nothing says why.
+            if !matches!(d.event.as_str(), "push" | "pull_request" | "merge_group" | "workflow_dispatch") {
                 return respond(req, 400, serde_json::json!({"error": format!("event {:?} isn't one the runner handles", d.event)}));
             }
             {

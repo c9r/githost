@@ -5,11 +5,13 @@
 //   pnpm selfhost [--host git.example.com] [--account <id>] [--prefix githost]
 //                 [--images prebuilt|docker] [--image-source ghcr.io/<owner>]
 //                 [--acceptance | --no-acceptance] [--new-claim] [--rotate NAME]... [--dry-run]
+//                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. In order:
 //   1. the instance's settings (githost.config.jsonc: asked for once, then read)
-//   2. the Cloudflare account (wrangler whoami)
+//   2. the Cloudflare account (wrangler whoami), and the version the instance runs: refuses to go
+//      past a required stop it hasn't run (scripts/selfhost/stops.mjs)
 //   3. build what deploys: wire.wasm and the web UI
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/wrangler.production.jsonc, so a binding added there is created next run)
@@ -18,7 +20,8 @@
 //   6. render the instance's wrangler configs; generate the secrets that don't exist yet
 //   7. deploy the gateway and the web UI (Durable Objects and containers deploy with the gateway)
 //   8. migrate: ask the deployed gateway to bring every store's schema up to date
-//   9. print the URL, the first-admin claim link, and what to register with sign-in providers
+//   9. record the version it deployed (in the instance's bucket), print the URL, the first-admin
+//      claim link, and what to register with sign-in providers
 //
 // --dry-run runs all of it against a recording stand-in for wrangler's account commands and a local
 // stand-in registry, and runs `wrangler deploy --dry-run` on the generated configs: everything short
@@ -34,6 +37,9 @@ import { startRegistry } from "./selfhost/dry-registry.mjs";
 import { copyImage, dirtyInputs, imageTag, registry, root } from "./selfhost/images.mjs";
 import { parseJsonc } from "./selfhost/jsonc.mjs";
 import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf } from "./selfhost/render.mjs";
+import { startSyncStandIn } from "./selfhost/dry-sync.mjs";
+import { StillFilling, migrate } from "./selfhost/migrate.mjs";
+import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, gitIn } from "./selfhost/stops.mjs";
 import { isNotFound, realWrangler, recordingWrangler } from "./selfhost/wrangler.mjs";
 
 const CF_REGISTRY = "registry.cloudflare.com";
@@ -78,6 +84,7 @@ const { values: flags } = parseArgs({
     template: { type: "string", default: join(root, "apps/gateway/wrangler.production.jsonc") },
     state: { type: "string", default: join(root, ".wrangler/selfhost-dry-run.json") },
     "no-build": { type: "boolean", default: false },
+    deployed: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
   // --no-acceptance turns the acceptance interface back off.
@@ -93,7 +100,8 @@ const fail = (msg) => {
 };
 
 if (flags.help) {
-  say(readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1, 30).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  const lines = readFileSync(new URL(import.meta.url), "utf8").split("\n").slice(1);
+  say(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(0);
 }
 
@@ -160,18 +168,6 @@ process.on("exit", () => {
 });
 
 try {
-  // ---- 3. Build ----
-
-  if (!flags["no-build"]) {
-    step("Building wire.wasm and the web UI");
-    const { buildWasm, buildWeb, lock, all } = await import("./build.mjs");
-    const unlock = await lock();
-    try {
-      await all([buildWasm(), buildWeb()]);
-    } finally {
-      unlock();
-    }
-  }
   const template = parseJsonc(readFileSync(flags.template, "utf8"), relative(root, flags.template));
   const res = resourcesOf(template);
   const created = [];
@@ -187,6 +183,53 @@ try {
     if (isNotFound(r)) return false;
     fail(`wrangler ${args.join(" ")} failed:\n${r.stderr || r.stdout}`);
   };
+
+  // ---- 2b. Version: what runs now, and whether this checkout may go over it ----
+
+  step("Version");
+  const git = gitIn(root);
+  const target = currentVersion(git);
+  if (!target.commit) fail("this isn't a git checkout of githost: the version it deploys comes from git.");
+  const bucket = rn(res.r2[0]);
+  const gatewayName = rn(template.name);
+  const recordPath = `${bucket}/${RECORD_KEY}`;
+  let deployed = null;
+  if (flags.deployed) {
+    const c = git("rev-parse", "--verify", "--quiet", `${flags.deployed}^{commit}`);
+    if (!c) fail(`--deployed ${flags.deployed}: not a tag or commit in this checkout (\`git fetch --tags\`).`);
+    deployed = { version: flags.deployed, commit: c };
+  } else {
+    const r = await wr.run(["r2", "object", "get", recordPath, "--remote", "--pipe"]);
+    if (r.code === 0) {
+      try {
+        deployed = JSON.parse(r.stdout);
+      } catch {
+        fail(`${recordPath} isn't the record \`pnpm selfhost\` writes:\n${r.stdout.slice(0, 200)}`);
+      }
+    } else if (!isNotFound(r)) fail(`wrangler r2 object get ${recordPath} failed:\n${r.stderr || r.stdout}`);
+  }
+  const instanceExists = !!deployed || (await exists(["secret", "list", "--name", gatewayName, "--format", "json"]));
+  // Tests name their own stops (a dry run only), since this repository's tags are what they are.
+  const stops = dryRun && process.env.GITHOST_SELFHOST_STOPS ? process.env.GITHOST_SELFHOST_STOPS.split(",") : REQUIRED_STOPS;
+  const verdict = checkStops({ deployed, target, exists: instanceExists, stops, git });
+  for (const n of verdict.notes ?? []) say(`  ${n}`);
+  if (!verdict.ok) fail(verdict.message);
+  const short = (v) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
+  say(`  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`);
+  if (git("status", "--porcelain", "--untracked-files=no")) say("  ⚠ uncommitted changes: they deploy too, but the record names only the commit");
+
+  // ---- 3. Build ----
+
+  if (!flags["no-build"]) {
+    step("Building wire.wasm and the web UI");
+    const { buildWasm, buildWeb, lock, all } = await import("./build.mjs");
+    const unlock = await lock();
+    try {
+      await all([buildWasm(), buildWeb()]);
+    } finally {
+      unlock();
+    }
+  }
 
   // ---- 4. Resources ----
 
@@ -394,14 +437,45 @@ try {
 
   // ---- 8. Migrate ----
 
+  /** What only this run can show, for a run that stops before its summary. */
+  const printOnce = () => {
+    if (claim) say(`\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  ${origin}/signin/claim?code=${claim}`);
+    if (acceptanceToken) say(`\n  ACCEPTANCE_TOKEN (shown once; /acceptance/* answers to it): ${acceptanceToken}`);
+  };
   step("Migrations");
-  if (dryRun) say(`  would POST ${origin}/-/setup/migrate with the new SETUP_TOKEN until it reports pending: 0 (every D1 copy migrated and in sync)`);
-  else {
-    const migrated = await migrate(origin, put.SETUP_TOKEN);
-    say(`  D1 read copies migrated and in sync: ${migrated.map(([k]) => k).join(", ") || "none"}`);
+  {
+    // The dry run drives the same loop against a stand-in for the route (scripts/selfhost/dry-sync.mjs).
+    let base = origin;
+    if (dryRun) {
+      const sync = await startSyncStandIn(put.SETUP_TOKEN, process.env.GITHOST_SELFHOST_DRY_SYNC);
+      cleanup.push(sync.close);
+      base = sync.base;
+      say(`  POST ${origin}/-/setup/migrate (a stand-in: ${sync.describe})`);
+    }
+    try {
+      const migrated = await migrate(base, put.SETUP_TOKEN, { expiresAt: Number(put.SETUP_TOKEN.split(".")[0]), say, ...(dryRun ? { sleep: async () => {} } : {}) });
+      say(`  every store migrated and filled: ${migrated.map(([k]) => k).join(", ") || "none"}`);
+    } catch (e) {
+      if (!(e instanceof StillFilling)) fail(e.message);
+      // Not done, and not reported as done: no version record, exit 1. What this run made and only
+      // it can show (the claim link, the acceptance token) is printed now, since the rerun can't.
+      printOnce();
+      fail(e.message);
+    }
   }
 
   // ---- 9. Done ----
+
+  // What this instance now runs, for the next run's check. Written only after a deploy and its
+  // migrations succeed, so a failed run leaves the old record (and the next run retries).
+  const recordDir = mkdtempSync(join(tmpdir(), "githost-selfhost-version-"));
+  try {
+    const f = join(recordDir, "deployed.json");
+    writeFileSync(f, JSON.stringify({ ...target, at: new Date().toISOString() }) + "\n");
+    await must(["r2", "object", "put", recordPath, "--remote", "--file", f, "--content-type", "application/json"]);
+  } finally {
+    rmSync(recordDir, { recursive: true, force: true });
+  }
 
   step(dryRun ? "Dry run complete" : "Done");
   if (created.length) say(`  created: ${created.join(", ")}`);
@@ -436,32 +510,6 @@ try {
  * batch) until it reports `pending: 0`. Until then reads may see a partial copy, so the deploy isn't
  * done. Retries while a new domain comes up. Returns each writer's last status.
  */
-async function migrate(origin, token) {
-  const deadline = Date.now() + 5 * 60_000;
-  let calls = 0;
-  for (;;) {
-    let r;
-    try {
-      r = await fetch(`${origin}/-/setup/migrate`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
-    } catch (e) {
-      r = { ok: false, status: 0, text: async () => String(e.cause?.code ?? e.message) };
-    }
-    if (r.ok) {
-      const j = await r.json();
-      calls++;
-      if (j.pending === 0) return Object.entries(j).filter(([k]) => k !== "pending");
-      if (calls % 10 === 0) say(`  ${j.pending} rows still to copy into D1…`);
-      continue;
-    }
-    // Not reachable yet (a new custom domain's DNS and certificate take a few minutes), or the new
-    // version isn't serving everywhere yet (404 until the new SETUP_TOKEN is live).
-    if (Date.now() > deadline)
-      fail(`${origin}/-/setup/migrate answered ${r.status} ${await r.text()} for 5 minutes. Check the hostname resolves (docs/SELFHOST.md, "Troubleshooting"), then rerun \`pnpm selfhost\`.`);
-    say(`  waiting for ${origin} (${r.status || (await r.text())})…`);
-    await new Promise((res) => setTimeout(res, 10_000));
-  }
-}
-
 /** GET /api/signin's `claim`: true while unclaimed with a claim code set. Null if it can't tell. */
 async function signinStatus(origin) {
   try {

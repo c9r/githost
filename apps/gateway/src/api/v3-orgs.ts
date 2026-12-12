@@ -7,7 +7,8 @@
 import type { AccountInfo } from "../accounts/account";
 import { createRepo } from "../accounts/create";
 import { setTeamGrant } from "../accounts/grants";
-import { ACCEPTANCE_ORG, parseRepo, slugify, validLogin, validRepoName, validTeamSlug } from "../accounts/names";
+import { ghRefusal } from "../plans/plans-refusal";
+import { ACCEPTANCE_ORG, parseRepo, type RepoRef, slugify, validLogin, validRepoName, validTeamSlug } from "../accounts/names";
 import { setMembership } from "../accounts/orgs";
 import type { Role } from "../auth/actions";
 import { accountStub, repoStub } from "../env";
@@ -306,7 +307,11 @@ async function create(c: V3Ctx, owner: AccountInfo | AccountRef, b: { name: stri
   const r = await createRepo(c.env, owner.login, b.name, { grants: [], visibility: b.visibility });
   if (r === "exists") ghFail(422, "Repository creation failed: name already exists on this account", { errors: [{ resource: "Repository", field: "name", code: "custom", message: "name already exists on this account" }] });
   if (r === "no owner") ghFail(404, "Not Found");
-  const ref = r as Exclude<typeof r, string>;
+  if (typeof r === "object" && "refused" in r) {
+    const g = ghRefusal(r.refused, c.origin);
+    ghFail(403, g.message, g.extra);
+  }
+  const ref = r as RepoRef;
   if (b.description) await repoStub(c.env, ref.full).editRepo({ description: b.description }, { repo: ref.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id });
   return ghJson(
     repoShape(c.origin, {

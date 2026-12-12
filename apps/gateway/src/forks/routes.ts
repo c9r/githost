@@ -12,6 +12,7 @@ import { fineGrainedWrite } from "../auth/can";
 import { createRepo, type NewGrant } from "../accounts/create";
 import { ACCEPTANCE_ORG, parseRepo, type RepoRef, storageKey, validAcceptanceLogin, validLogin, validRepoName } from "../accounts/names";
 import { adopt } from "./adopt";
+import { ghRefusal } from "../plans/plans-refusal";
 import { ledgerName } from "./store";
 
 function repoOut(env: Env, url: URL, full: string, extra: Record<string, unknown> = {}) {
@@ -72,6 +73,10 @@ async function createFork(c: V3Ctx): Promise<Response> {
   const made = await createRepo(c.env, owner, name, { grants, visibility });
   if (made === "exists") return invalid("name", "already_exists", `${full} already exists; pass {"name": ...}`);
   if (made === "no owner") return invalid("organization", "invalid", `no account ${owner}`);
+  if ("refused" in made) {
+    const g = ghRefusal(made.refused, publicOrigin(c.env, c.url));
+    return ghError(403, g.message, g.extra);
+  }
   const fork = made as RepoRef;
   const parent = { ...repoOut(c.env, c.url, c.repo.full), id: c.repo.id };
   const forkee = repoOut(c.env, c.url, fork.full, { id: fork.id, fork: true, parent, source: parent });

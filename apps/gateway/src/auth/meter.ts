@@ -1,9 +1,10 @@
-// The rate-limit meter for one /api/v3 or /api/graphql request (accounts/ratelimit.ts). The
-// router opens it before dispatching; the first credential check in the request (authorize.ts
-// start()) takes it and passes it to the call it makes anyway (Account DO verify(), or for a job
-// token Repo DO policy()), so counting costs no call of its own. Later checks in the same request
-// (a handler authorizing another repository) don't charge again. Without a meter (git transport,
-// the UI's /api/*, /acceptance) nothing is counted or refused.
+// The rate-limit meter for one request (accounts/ratelimit.ts): /api/v3, /api/graphql, legacy
+// /api/* and git transport each open one before dispatching (index.ts limited() for the last
+// two; H4). The first credential check in the request (authorize.ts start()) takes it and passes
+// it to the call it makes anyway (Account DO verify(), or for a job token Repo DO policy()), so
+// counting costs no call of its own. Later checks in the same request (a handler authorizing
+// another repository) don't charge again. Without a meter (/acceptance, internal calls) nothing
+// is counted or refused; the web UI's reads take theirs at once (asUi), its writes don't.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Meter, RateState } from "../accounts/ratelimit";
 
@@ -21,6 +22,13 @@ export interface MeterCtx {
   who: Charged | null;
   /** The account's id, for GitHub's "API rate limit exceeded for user ID …". */
   userId: number | null;
+  /**
+   * Git: a request with no credential is charged to its IP only once it's served (a public
+   * read), never for the 401 that asks git for credentials, which every authenticated git
+   * command sends first. `anonIp`: the IP still to charge (authorize.ts chargeDeferred()).
+   */
+  deferAnon?: boolean;
+  anonIp?: string | null;
 }
 
 const als = new AsyncLocalStorage<MeterCtx>();
@@ -32,9 +40,9 @@ export function asUi<T>(fn: () => T): T {
 }
 
 export function metered<T>(meter: Meter, fn: (m: MeterCtx) => T): T {
-  // Taken already when the UI asks (its API calls aren't charged, refused or reported), except
-  // for the UI's own page-view meter (index.ts UiApi).
-  const m: MeterCtx = { meter, taken: ui.getStore() === true && meter.resource !== "web", rate: null, who: null, userId: null };
+  // Taken already when the UI reads (its GETs aren't charged, refused or reported: the page view
+  // is, index.ts UiApi). The UI's writes (every form post) are charged as any client's (H4 3).
+  const m: MeterCtx = { meter, taken: ui.getStore() === true && meter.resource !== "web" && !meter.write, rate: null, who: null, userId: null };
   return als.run(m, () => fn(m));
 }
 
@@ -96,6 +104,15 @@ export function rateHeaders(m: MeterCtx): Record<string, string> {
   out["x-ratelimit-resource"] = r.resource;
   if (r.refused) out["retry-after"] = String(r.retryAfter);
   return out;
+}
+
+/**
+ * The core meter for one request outside /api/v3 and /api/graphql (legacy /api/*, git
+ * transport): 1 per request, writes toward the secondary limit (H4 1, 2). `write`: whether it
+ * changes something (git: receive-pack's POST).
+ */
+export function coreMeter(write: boolean): Meter {
+  return { resource: "core", cost: 1, write, conditional: false };
 }
 
 /** The header the web UI sets on the first gateway call of each page it renders (honored only through UiApi). */
