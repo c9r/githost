@@ -67,6 +67,12 @@ agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first huma
 Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
 "siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
 
+### `GET /api/admin/repos?after=<name>&limit=500` (admin)
+Every repository on the instance, by name, from the directory (what `pnpm backup` pages through):
+rows shaped as `GET /api/repos`'s, with `role` `admin`, `updatedAt` the last push, and `refs`,
+`openReviews` and `lastPush` empty (each org's or person's own list has them), and `Link:
+rel="next"` when the page is full. One D1 query.
+
 ### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
 The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
 backup: a backup must not miss an account the copy lags behind. One call a page.
@@ -272,13 +278,13 @@ second or two.
 ## Repositories
 
 ### `GET /api/repos?after=<name>&limit=500`
-Repositories the caller can read (all, for admins), by name:
+Repositories the caller holds a role on, by name:
 `[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
 "updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
 `refs` doesn't count pull request heads; `openReviews` counts pull requests open or approved
-(the field keeps its old name). An administrator's list is every repository on the instance,
-from the directory (what `pnpm backup` pages through): `role` is `admin`, `updatedAt` is the last
-push, and `refs`, `openReviews` and `lastPush` are empty (each org's or person's list has them).
+(the field keeps its old name). Repositories you hold a role on, across your orgs; site
+administrators and the administrator token get the built-in `acceptance` org's. Every repository
+on the instance is `GET /api/admin/repos`.
 
 Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
 rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
