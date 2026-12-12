@@ -11,7 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-Nothing yet.
+- **Behavior — UI:** each repository has a People page, `/:owner/:repo/people`, linked from the code page's "Who has access" (See all): everyone with a role, grouped Admin / Write / Read, with where each role comes from. Readers who aren't members of the owning organization see direct grants and owners only, as the collaborators API returns them. No action needed.
 
 ## v0.3.0 (2026-12-12, 168faa4e)
 
