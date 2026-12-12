@@ -446,6 +446,19 @@ blockquote, `pre > code.language-x`, code, tables (alignment from inline `text-a
 (max-width 100%), hr, del, `sup.footnote-reference`, `div.footnote-definition`. Code blocks and
 tables scroll sideways inside their own frame, so the page never does. /-/ui has a sample of each.
 
+### Mermaid diagrams
+
+A fenced ` ```mermaid ` block renders as a diagram, as on GitHub, wherever Markdown is rendered:
+READMEs and `.md` file views (`.markdown`) and comments (`collab/Body.astro`, `.body-text`). The
+server doesn't change: it still emits the block as sanitized code (`pre > code.language-mermaid`),
+and the sanitizer lets nothing new through. `components/Mermaid.astro`, included once in
+`Layout.astro`, is a tiny script that looks for such blocks and, only if it finds one, imports
+mermaid (self-hosted from npm, its own chunk; pages without a diagram load none of it). It renders
+each with `securityLevel: "strict"` and no HTML labels, themed from the tokens (paper, ink, muted
+lines, clay only for the accent), puts the SVG in a `.mermaid-figure` after the code and hides
+the code. If JS is off or a diagram fails to parse, the code stays visible as it was. It redraws
+when the color scheme changes. It makes no request to the API, so no page's subrequest count moves.
+
 ## Actions: one primary
 
 A view has one primary: the action it is for (Create, Submit review), in `--bg-primary`, warm ink
@@ -557,7 +570,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/actions/workflows/[file].ts` | 2 |
 | `[owner]/[repo]/branches.astro` | 6 |
 | `[owner]/[repo]/blame.astro` | 7 |
-| `[owner]/[repo]/blob.astro` | 6 |
+| `[owner]/[repo]/blob.astro` | 7 |
 | `[owner]/[repo]/commit/[oid].astro` | 7 |
 | `[owner]/[repo]/commits.astro` | 8 |
 | `[owner]/[repo]/compare.astro` | 7 |

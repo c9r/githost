@@ -84,7 +84,7 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
 {pull.merged ? (
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
-    <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref">{pull.base.ref}</span>{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>}.</p>
+    <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref">{pull.base.ref}</span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -209,4 +209,8 @@ const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
   .mb-msg { padding-top: var(--space-2); }
   .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
   details summary { cursor: pointer; color: var(--fg-accent); min-height: 24px; }
+  /* The merge commit's id is a meta link: ink, regular, a hairline underline; clay on hover (as
+     design-system's .ink-links, which this span also carries). */
+  .merge-oid :global(a) { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .merge-oid :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
 </style>

@@ -64,7 +64,7 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
     <p class="item-head-meta">
       <IssueState state={pull.state} pull={pull} />
       {pull.merged ? (
-        <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></>} <Time at={ms(pull.merged_at)} /></span>
+        <span><Who name={pull.merged_by?.login ?? pull.user.login} kind={kindOf(pull.merged_by ?? pull.user)} showKind /> merged {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} />{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>} <Time at={ms(pull.merged_at)} /></span>
       ) : (
         <span><Who name={pull.user.login} kind={kindOf(pull.user)} showKind forWhom={owners.get(pull.user.login)} /> {pull.state === "open" ? "wants to merge" : "proposed merging"} {count}into <Ref name={pull.base.ref} /> from <Ref name={pull.head.ref} /></span>
       )}
@@ -87,4 +87,8 @@ const count = commits && commits > 0 ? `${plural(commits, "commit")} ` : "";
 </header>
 <style>
   .pull-header :global(.underline-nav) { border-bottom: 1px solid var(--border-default); }
+  /* The merge commit's id is a meta link: ink, regular, a hairline underline; clay on hover (as
+     design-system's .ink-links, which this span also carries). */
+  .merge-oid :global(a) { color: var(--fg-default); font-weight: var(--fw-normal); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .merge-oid :global(a:is(:hover, :focus-visible)) { color: var(--fg-accent); text-decoration-color: currentColor; }
 </style>
