@@ -38,6 +38,8 @@ interface Props {
 const { agents, here, tokensFor, manage = false, heading, showForm = false, formError = null, confirm = null, confirmLogin = null, empty } = Astro.props;
 const target = manage ? agents.find((a) => a.login === confirmLogin) : undefined;
 const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${new URLSearchParams({ confirm: kind, login })}`;
+/** The activity feed keeps 90 days: past them, an agent's last activity isn't known. */
+const QUIET_MS = 90 * 86_400_000;
 ---
 {manage && showForm && (
   <section class="set-sec" aria-labelledby="new-h" id="new">
@@ -83,7 +85,7 @@ const confirmHref = (kind: "revoke" | "restore", login: string) => `${here}?${ne
                   <p class="set-row-h"><a href={profilePath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">revoked</Label>}</p>
                   <p class="set-row-d">
                     {a.reposCount !== null && <><a href={`${profilePath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
-                    {a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? "never pushed" : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+                    {a.activeAt !== null ? <>active <Time at={a.activeAt} /></> : a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? (a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "not active in the last 90 days" : "no activity yet") : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
                   </p>
                   {a.revoked && <p class="set-row-d">No token works, and none can be made, until it's restored.</p>}
                 </div>
