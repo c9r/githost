@@ -189,6 +189,52 @@ summary::-webkit-details-marker {
 .search-link {
   display: none;
 }
+/* A repository's pages: the field searches it, said by a chip before the caret. The chip is a
+   checkbox (repo=owner/name): unchecked, the chip goes and the field searches all of githost. */
+.search-scope {
+  position: absolute;
+  left: calc(var(--space-2) + 20px);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 9rem;
+  height: 20px;
+  padding: 0 3px 0 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--fg-default);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+.search-scope input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+.search-scope:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 1px;
+}
+.search-scope:hover {
+  border-color: var(--border-control);
+}
+.search-scope .octicon {
+  color: var(--fg-muted);
+}
+.search-scope-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-scope:has(input:not(:checked)) {
+  display: none;
+}
+.app-header .search.scoped input[type="search"] {
+  padding-left: calc(var(--space-6) + 30px + var(--scope-ch, 6) * 0.62em);
+}
 
 /* The unread dot: inside the button, 8px, 5px in from its top and right edges (4px from the padding
    box, inside the 1px border), ringed 2px in the button's own background in each state so it
