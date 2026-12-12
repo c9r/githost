@@ -28,8 +28,14 @@ export interface Env {
   HOOK_DELIVERIES?: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
-  /** Bearer token for /acceptance/* (administrator). */
+  /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
+  WEBHOOK_PRIVATE_TARGETS?: string;
+  /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/CI.md. */
+  CI_MAX_INFLIGHT_DISPATCHES?: string;
+  /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */
   ACCEPTANCE_TOKEN?: string;
+  /** `pnpm selfhost`'s token for /-/setup/* only, new on every run (src/setup/migrate.ts). */
+  SETUP_TOKEN?: string;
   /** Shared secret between the gateway and the engine. */
   INTERNAL_SECRET?: string;
   /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */

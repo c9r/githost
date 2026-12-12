@@ -54,7 +54,7 @@ const title = wf ? wf.name : "All workflows";
   <div class="cols actions">
     <div class="stack">
       <PageHeader title={title}>
-        <Fragment slot="description">{wf ? <span class="mono">{wf.path}</span> : "Workflows in .github/workflows run on pushes and reviews; agents read the same runs through /api/v3."}</Fragment>
+        <Fragment slot="description">{wf ? <span class="mono">{wf.path}</span> : "Workflows in .github/workflows run on pushes and pull requests; agents read the same runs through /api/v3."}</Fragment>
       </PageHeader>
       <SubNav label="Filter runs by status" class="run-filter" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
       <form method="get" action={actionsPath(name)} class="run-search" role="search" aria-label="Filter runs by branch and actor">
