@@ -167,6 +167,9 @@ describe("GET /repos/:o/:r/collaborators", () => {
     const all = await until(() => list(""), (x) => x.status === 200 && x.json.length === 2, "the owner in the tenant");
     expect(brief(all.json)).toEqual([["pp-eve", "admin", "owner=admin"], ["pp-fay", "triage", "direct=triage"]]);
     // A person's repository has no org: outside is every direct grant.
-    expect(brief((await list("?affiliation=outside")).json)).toEqual([["pp-fay", "triage", "direct=triage"]]);
+    // Outside comes from the tenant alone, which has fay's grant once the index consumer delivers it:
+    // `all` above can be complete before that (it merges the Repo DO's direct grants).
+    const outside = await until(() => list("?affiliation=outside"), (x) => x.status === 200 && x.json.length > 0, "fay's grant in the tenant");
+    expect(brief(outside.json)).toEqual([["pp-fay", "triage", "direct=triage"]]);
   });
 });
