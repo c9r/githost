@@ -146,7 +146,7 @@ export async function ownersAndAdmins(
 /**
  * The instance's sign-in settings (name, join policy, domains, the claim) from D1's copy: one
  * query, no DO, for GET /api/instance (every public front-page view). Until the copy has the
- * Registry's `mirrored` marker (migrations/registry/0005-signin-mirror.sql: just after an upgrade,
+ * Registry's `mirrored` marker (migrations/registry/0006-signin-mirror.sql: just after an upgrade,
  * or a database the mirror hasn't reached), the Registry answers instead.
  */
 export async function signinSettings(env: Parameters<typeof registry>[0]): Promise<SignIn.Settings> {
