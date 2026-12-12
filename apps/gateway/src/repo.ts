@@ -46,6 +46,11 @@ import {
   setTeamGrant,
   setVisibility,
   collaboratorId,
+  invite,
+  invitations,
+  dropInvitation,
+  type Invitation,
+  type InviteOutcome,
 } from "./repo/access";
 import type { Action, Role } from "./auth/actions";
 import { JOB_ACTOR } from "./auth/jobtoken";
@@ -371,6 +376,47 @@ export class Repo extends DurableObject<Env> {
   removeCollaborator(login: string, by: Actor = SYSTEM): Promise<Role | null> {
     return this.accessChange(by, () => removeCollaborator(this.sql, login), (prev) =>
       prev ? { type: "member", action: "removed", payload: { member: { login }, role: null, refs: null } } : null,
+    );
+  }
+
+  /**
+   * Invite a collaborator (threat review H6): someone who already holds the role or more is
+   * changed at once (its `member` event); anyone else gets a pending invitation, which grants
+   * nothing until they accept it. `invitationId` is the new invitation's id, when one is made.
+   */
+  inviteCollaborator(c: Collaborator & { id: number; owner?: string | null }, by: Actor, invitationId: number): Promise<InviteOutcome> {
+    const inviter = { login: by.name, id: by.id ?? null };
+    return this.accessChange(by, () => invite(this.sql, c, inviter, Date.now(), () => invitationId), (out) =>
+      "added" in out
+        ? { type: "member", action: out.added ? "edited" : "added", payload: { member: { login: c.login, type: c.type }, role: c.role, refs: c.refs, changes: { permission: { from: out.added, to: c.role } } } }
+        : null,
+    );
+  }
+
+  /** Pending invitations (GET /repos/:o/:r/invitations). */
+  invitations(): Invitation[] {
+    return invitations(this.sql, Date.now());
+  }
+
+  /** Cancel an invitation (an admin) or decline it (`accountId`: only the invitee's own). The dropped invitation, or null. */
+  removeInvitation(id: number, accountId?: number): Invitation | null {
+    return dropInvitation(this.sql, id, accountId);
+  }
+
+  /**
+   * The invitee accepts invitation `id`: it becomes their collaborator row and its `member added`
+   * event, by them. Null if it isn't theirs, or has expired.
+   */
+  acceptInvitation(id: number, accountId: number, by: Actor): Promise<Invitation | null> {
+    return this.accessChange(
+      by,
+      () => {
+        const inv = dropInvitation(this.sql, id, accountId);
+        if (!inv || inv.expiresAt <= Date.now()) return null;
+        setCollaborator(this.sql, { login: inv.login, type: inv.type, role: inv.role, refs: inv.refs, id: inv.accountId });
+        return inv;
+      },
+      (inv) => (inv ? { type: "member", action: "added", payload: { member: { login: inv.login, type: inv.type }, role: inv.role, refs: inv.refs, changes: { permission: { from: null, to: inv.role } }, inviter: { login: inv.inviter, id: inv.inviterId } } } : null),
     );
   }
 

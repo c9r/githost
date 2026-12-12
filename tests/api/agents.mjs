@@ -111,6 +111,7 @@ export async function agentsChecks({ call, ok, check, expect, eq, git, sh, tmp, 
     const org = `aorg-${R}`;
     await ok("POST", "/api/orgs", { auth: bearer(own), body: { login: org } });
     await ok("PUT", `/api/orgs/${org}/members/${mem.name}`, { auth: bearer(own), body: { role: "member" } });
+    await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, { auth: bearer(mem), body: { state: "active" } });
     const bot = `aorg-bot-${R}`;
     eq((await call("POST", v3(`/orgs/${org}/agents`), { auth: bearer(mem), body: { login: bot } })).status, 403, "member can't create");
     const made = await call("POST", v3(`/orgs/${org}/agents`), { auth: bearer(own), body: { login: bot } });

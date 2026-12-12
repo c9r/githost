@@ -25,12 +25,16 @@ export async function run(t) {
   const out = await ok("POST", "/api/users", { body: { login: `cv-out-${R}` } });
   const org = `cv-org-${R}`;
   await ok("POST", "/api/orgs", { ...as(own), body: { login: org, baseRole: "read" } });
-  for (const u of [tm1, tm2, mem]) await ok("PUT", `/api/orgs/${org}/members/${u.name}`, { ...as(own), body: { role: "member" } });
+  for (const u of [tm1, tm2, mem]) {
+    await ok("PUT", `/api/orgs/${org}/members/${u.name}`, { ...as(own), body: { role: "member" } });
+    await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, { ...as(u), body: { state: "active" } });
+  }
   await ok("POST", `/api/v3/orgs/${org}/teams`, { ...as(own), body: { name: "Docs" } });
   for (const u of [tm1, tm2]) await ok("PUT", `/api/v3/orgs/${org}/teams/docs/memberships/${u.name}`, as(own));
   const made = await ok("POST", "/api/repos", { ...as(own), body: { owner: org, name: "conv" } });
   const V = `/api/v3/repos/${org}/conv`;
-  await ok("PUT", `${V}/collaborators/${out.name}`, { ...as(own), body: { permission: "push" } });
+  const inv = await ok("PUT", `${V}/collaborators/${out.name}`, { ...as(own), body: { permission: "push" } });
+  await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, as(out));
 
   const inbox = (u) => ok("GET", "/api/v3/notifications?all=true", as(u));
   let pr; // the webhook check's pull, reused below
@@ -112,7 +116,9 @@ export async function run(t) {
   await check("conversation: a Bot's comments, reviews and review comments name its owner (user.agent_owner); people's don't", async () => {
     const botLogin = `cv-tm1bot-${R}`;
     await ok("POST", "/api/v3/user/agents", { ...as(tm1), body: { login: botLogin } });
-    await ok("PUT", `${V}/collaborators/${botLogin}`, { ...as(own), body: { permission: "push" } });
+    // Invited (tm1 owns it, not the inviter or the org); tm1 accepts for it.
+    const inv = await ok("PUT", `${V}/collaborators/${botLogin}`, { ...as(own), body: { permission: "push" } });
+    await ok("PATCH", `/api/v3/users/${botLogin}/repository_invitations/${inv.id}`, as(tm1));
     const minted = await ok("POST", `/api/v3/users/${botLogin}/tokens`, {
       ...as(tm1),
       body: { name: "cv", permissions: { contents: "write", pull_requests: "write", issues: "write", metadata: "read" }, repositories: [`${org}/conv`], expires_at: null },

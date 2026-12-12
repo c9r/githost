@@ -171,7 +171,7 @@ agents and repositories; its base role is `none`.
 
 | Endpoint | Who | |
 |---|---|---|
-| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name at most 3 owners; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners"}` |
+| `POST /api/orgs` `{"login", "baseRole"?, "owners"?: [login]}` | any person (becomes owner), admins (name at most 2 owners, who are invited to own it; add more with `PUT …/members/:login`) | `201 {"login", "id", "baseRole", "owners", "invited"}` |
 | `GET /api/orgs/:org` | anyone; members also see `baseRole`, `role`, `teams` | |
 | `PATCH /api/orgs/:org` `{"baseRole"}` | owners | |
 | `GET /api/orgs/:org/members?after=&limit=` | members | `[{"login", "role"}]` |
@@ -252,7 +252,10 @@ enforce the per-invocation subrequest budget in every mode; responses carry
 "writers"?: [name | {"name", "refs": [pattern]}], "readers"?: [name], "collaborators"?:
 [{"login", "role", "refs"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
 "owner", "id", "visibility", "url"}`. With the default owner it is the same as
-`POST /acceptance/repos`, plus ref scoping and protection.
+`POST /acceptance/repos`, plus ref scoping and protection. Its grants are added at once, so
+they may name only agents the creator or the owner owns (a site admin: also agents with no owner);
+anyone else is 422, to be invited once the repository exists (see "Repository invitations"). A
+site admin's repository in `acceptance` is the acceptance endpoint's, and its grants are direct.
 
 ### `GET /api/repos/:repo`
 `{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
@@ -280,8 +283,9 @@ are `reader`, write and maintain `writer`). `permissions` is the same as GitHub'
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
 ### `PUT /api/repos/:repo/grants/:name` (repository admins)
-`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null}` → `200 grant`. `DELETE` removes it
-(`204`).
+`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null}` → `200 grant` when added
+at once, or `201 {"name", "invitation"}` when invited, by the same rule as the PUT collaborator
+of `/api/v3` (see "Repository invitations"). `DELETE` removes it (`204`).
 
 ### `PUT /api/repos/:repo/protected` (maintainers and admins)
 `{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none. Each pattern has a branch
@@ -2014,15 +2018,15 @@ appear. Known gaps until the index carries them:
 
 Owners change an organization; members read its insides; everyone else gets 404. Each change
 goes through the accounts helpers with the caller as the actor, so the org's events
-(`organization`, `membership`, `team`) and the index follow at once. Members join at once: there
-are no invitations. GitHub's `admin` is our org owner.
+(`organization`, `membership`, `team`) and the index follow at once. People join by accepting an
+invitation (see "Organization invitations"). GitHub's `admin` is our org owner.
 
 | Endpoint | Who | Answer |
 |---|---|---|
 | `PATCH /api/v3/orgs/:org` `{default_repository_permission}` | owners | the organization. `none`, `read`, `write` or `admin`: every member's floor on every org repository. Other fields: 422. 3 subrequests. |
 | `GET /api/v3/orgs/:org/members/:username` | members | 204 if a member, else 404. 3 subrequests. |
 | `GET /api/v3/orgs/:org/memberships/:username` | members | `{state: "active", role: "admin"\|"member", user, organization, ...}`. 4 subrequests. |
-| `PUT /api/v3/orgs/:org/memberships/:username` `{role: "member"\|"admin"}` | owners | the membership. People and agents can be members. 5 subrequests. |
+| `PUT /api/v3/orgs/:org/memberships/:username` `{role: "member"\|"admin"}` | owners | the membership: `state: "pending"` while it is an invitation to accept, `active` when they joined at once (see "Organization invitations"). People and agents can be members. At most 10 subrequests. |
 | `DELETE /api/v3/orgs/:org/members/:username`, `…/memberships/:username` | owners; a member for themselves | 204. Their team memberships go too. 4 subrequests. |
 | `POST /api/v3/orgs/:org/teams` `{name}` | owners | 201, the team. The slug comes from the name. A taken name: 422. 4 subrequests. |
 | `GET /api/v3/orgs/:org/teams/:team_slug`, `DELETE` | members / owners | the team / 204. 3 subrequests. |
@@ -2063,10 +2067,57 @@ The router checks each route's action with `can()` first: `metadata:read` for th
 | `GET /api/v3/repos/:owner/:repo/collaborators` | `metadata:read` | direct collaborators, by login (at most 500), with `permissions`, `role_name` and our `ref_patterns`. 2 subrequests. |
 | `GET /api/v3/repos/:owner/:repo/collaborators/:username` | `metadata:read` | 204 if they can read the repository from any source, else 404. 3 subrequests. |
 | `GET /api/v3/repos/:owner/:repo/collaborators/:username/permission` | `metadata:read` | `{permission: "admin"\|"write"\|"read"\|"none", role_name, user}`: their role from every source (`roleOf()`): direct, owner, org owner, base role, teams, public. 3 subrequests. |
-| `PUT /api/v3/repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` | `members:admin` | 201 with GitHub's invitation shape (`accepted: true`: added at once) when new; 204 when changed. `permission` defaults to `push`. Ours: `ref_patterns` (a list, or null for every ref) limits their writes to matching refs. 2 subrequests. |
+| `PUT /api/v3/repos/:owner/:repo/collaborators/:username` `{permission?, ref_patterns?}` | `members:admin` | 201 with GitHub's invitation when they must accept (again while it is pending: the same invitation, with the new permission and a new week); 204 when added or changed at once (see "Repository invitations"). `permission` defaults to `push`. Ours: `ref_patterns` (a list, or null for every ref) limits their writes to matching refs. At most 5 subrequests. |
+| `GET /api/v3/repos/:owner/:repo/invitations` | `members:admin` | pending invitations, oldest first: GitHub's shape, plus our `expires_at`. 1 subrequest. |
+| `DELETE /api/v3/repos/:owner/:repo/invitations/:id` | `members:admin` | 204: cancelled, whether or not it was pending. 2 subrequests. |
 | `DELETE /api/v3/repos/:owner/:repo/collaborators/:username` | `members:admin` | 204. 1 subrequest. |
 | `GET /api/v3/repos/:owner/:repo/teams` | `metadata:read` | the teams granted it: `{id, slug, name, permission, role_name, permissions, ...}`. 4 subrequests. |
 | `GET /api/v3/repos/:owner/:repo/events` | `metadata:read` | GitHub's events, newest first, at most 300 and none older than 90 days, read from the repository itself with payloads whole: `PushEvent`, `CreateEvent`, `DeleteEvent`, and `<Type>Event` for the rest (`PullRequestEvent`, `IssuesEvent`, `ReleaseEvent`, `WorkflowRunEvent`, ...). Ours: `githost`, the event in `/api/events`'s shape, unslimmed. 2 subrequests. |
+
+### Repository invitations
+
+Being added to a repository is its invitee's to agree to, as on GitHub: an admin's PUT
+collaborator invites them, and they have nothing until they accept. Added at once instead, with
+nothing to accept: agents owned (by account id) by the inviter or by the repository's owner;
+agents with no owner (made by administrators), when a site admin adds them;
+anyone who already holds the role or more as a collaborator (a change, not an addition); and the
+repositories `/acceptance/repos` makes. Nobody else, site admins included. An invitation expires
+after 7 days; a repository makes at most 50 new ones a day, and an account holds at most 100
+pending, its own and its agents' (422 past either), and each sends one
+notification (`subject.type` `RepositoryInvitation`, `reason` `invitation`) to whoever answers it:
+the invitee, or an agent's owner, who answers for it (an agent's own tokens are fine-grained).
+
+| Endpoint | Needs | Answer |
+|---|---|---|
+| `GET /api/v3/user/repository_invitations` | signed in | the caller's pending invitations and their agents', newest first (at most 100); `invitee` says whose. 1 subrequest. |
+| `PATCH /api/v3/user/repository_invitations/:id` | a session or full-access token | 204: accepted (the caller's own, or as its owner their agent's); they are a collaborator with the invitation's permission and ref patterns, and the repository's `member` event (action `added`) names them as its actor. 404 if it isn't theirs, was withdrawn, or has expired. A fine-grained token: 403. 3–4 subrequests. |
+| `DELETE /api/v3/user/repository_invitations/:id` | a session or full-access token | 204: declined. 3–4 subrequests. |
+| `GET`, `PATCH`, `DELETE /api/v3/users/:agent/repository_invitations[/:id]` | the agent's owner (for an org's agent, the org's owners), with a session or full-access token | one agent's, the same way; an org's owners answer for the org's agents here. Ours: GitHub has no agents. 2 subrequests more. |
+
+### Organization invitations
+
+Joining an organization is the invitee's to agree to, as on GitHub, by the same rule as
+repository invitations: an owner's `PUT /api/v3/orgs/:org/memberships/:username` (and the legacy
+`PUT /api/orgs/:org/members/:login`) answers the membership with `state: "pending"`, and they
+join when they accept. At once instead: agents the org or the inviter owns, and members already
+(a role change). Owners a site admin names at `POST /api/orgs` are invited to own it; until one
+accepts the org has no owner, and a site admin (an owner of every org to the legacy routes) can
+invite again with `PUT /api/orgs/:org/members/:login`, as when they all expire. Accepting's
+`member_added` (org) or `member` `added` (repository) event names the joiner as its actor and
+keeps `inviter: {login, id}` in its payload. 7 days to
+accept; at most 50 new a day per org; they count toward the invitee's 100 pending. Each sends one
+notification (`subject.type` `OrganizationInvitation`, `reason` `invitation`; the thread's
+`repository` is the org) to whoever answers it.
+
+| Endpoint | Needs | Answer |
+|---|---|---|
+| `GET /api/v3/orgs/:org/invitations` | owners | pending invitations: GitHub's shape (`role` `direct_member` or `admin`), plus our `expires_at`. 2 subrequests. |
+| `DELETE /api/v3/orgs/:org/invitations/:id` | owners | 204: cancelled. |
+| `GET /api/v3/user/memberships/orgs?state=active\|pending` | signed in | the caller's memberships, active and pending (theirs and their agents'). |
+| `GET /api/v3/user/memberships/orgs/:org` | signed in | the membership, `active` or `pending`. |
+| `PATCH /api/v3/user/memberships/orgs/:org` `{"state": "active"}` | a session or full-access token | accept: the membership, now active. `?invitee=<agent>` picks which when the caller holds several (theirs and their agents'). 404 if there's none. |
+| `DELETE /api/v3/user/memberships/orgs/:org` | a session or full-access token | 204: declined (ours; GitHub declines by email). |
+| the same under `/api/v3/users/:agent/memberships/orgs` | the agent's owner (or the owning org's owners) | one agent's, as for repository invitations. |
 
 ## Code search (`/api/v3`, GitHub's shapes)
 
