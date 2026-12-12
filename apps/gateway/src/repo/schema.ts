@@ -27,6 +27,7 @@ import queue0001 from "../../migrations/queue/0001-merge-queue.sql";
 import plans0001 from "../../migrations/plans/repo/0001-ci-charges.sql";
 import overlap0001 from "../../migrations/overlap/0001-branch-paths.sql";
 import provenance0002 from "../../migrations/provenance/0002-chain.sql";
+import core0003 from "../../migrations/core/0003-author-chain.sql";
 import decisions0002 from "../../migrations/decisions/0002-by-chain.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
@@ -187,4 +188,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "collab", version: 3, name: "owner-type", sql: collab0003 },
   { aspect: "provenance", version: 2, name: "chain", sql: provenance0002 },
   { aspect: "decisions", version: 2, name: "by-chain", sql: decisions0002 },
+  { aspect: "core", version: 3, name: "author-chain", sql: core0003 },
 ];

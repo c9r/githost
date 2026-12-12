@@ -1699,7 +1699,7 @@ try {
     // What it reaches and when it last pushed (GET /user/agents' repos_count and pushed_at).
     expect(/0 repositories[\s\S]*never pushed/.test(row((await b.get(page)).html)), "ada-helper's row doesn't say 0 repositories, never pushed");
     // Granted a repository and pushed to it: "1 repository · last push … ago", linked to its repositories.
-    const { url: hurl } = await api("POST", "/acceptance/repos", { body: { name: "helper-reach", writers: ["ada-helper"], readers: [] } });
+    const { url: hurl } = await api("POST", "/acceptance/repos", { body: { name: "helper-reach", writers: ["ada-helper", "ada"], readers: [] } });
     const minted = await b.post("/settings/tokens?for=ada-helper", { action: "create", name: "e2e-push", expires: "30", repositories: "all", "perm-contents": "write", "perm-metadata": "read" });
     const secret = /id="new-token"[^>]*value="([^"]+)"/.exec(minted.html)?.[1];
     expect(secret, `no token minted for ada-helper: ${minted.status}`);

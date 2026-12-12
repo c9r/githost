@@ -41,7 +41,7 @@ export async function overlap(t) {
     body: { name: "ov2", permissions: { contents: "write", metadata: "read" }, repositories: [`acceptance/${R}`], expires_at: null },
   });
   const bot2 = { name: bot2Login, token: minted2.token };
-  await ok("POST", "/api/repos", { body: { name: R, writers: [pia.name, quin.name, botLogin, bot2Login], readers: [] } });
+  await ok("POST", "/api/repos", { body: { name: R, writers: [pia.name, quin.name, botLogin, bot2Login, ana.name], readers: [] } });
   const V = `/api/v3/repos/acceptance/${R}`;
   const as = (a) => ({ auth: bearer(a) });
   // A person who reads the repository, signed in to the web: the `remote:` link is a page they open.

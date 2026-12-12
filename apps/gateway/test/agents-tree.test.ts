@@ -98,6 +98,10 @@ describe("the four-level tree", () => {
     expect(capped.status).toBe(403);
     expect(JSON.stringify(capped.json)).toContain("limited to what tr-lead can do");
     expect((await call("GET", "/api/v3/repos/tr-ines/app", undefined, platT)).status).toBe(200);
+    // The permission API reports the role can() acts on, and by whom it's limited.
+    const perm = (await ok("GET", "/api/v3/repos/tr-ines/app/collaborators/tr-plat/permission", undefined, ines)) as J;
+    expect([perm.role_name, perm.permission, perm.limited_by]).toEqual(["read", "read", { login: "tr-lead", role_name: "read" }]);
+    expect(((await ok("GET", "/api/v3/repos/tr-ines/app/collaborators/tr-lead/permission", undefined, ines)) as J).limited_by).toBeNull();
 
     // The collaborators list says the same, by the lowest link.
     const people = await until(async () => (await ok("GET", "/api/v3/repos/tr-ines/app/collaborators?affiliation=all", undefined, ines)) as J[], (ps) => ps.some((p) => p.login === "tr-ines"), "the owner listed");
