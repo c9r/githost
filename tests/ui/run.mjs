@@ -50,6 +50,8 @@ const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : un
 const flag = (k) => args.includes(k);
 // The tree served and seeded: this one, or $UI_ROOT (ui-same serves an older tree with this harness).
 const root = process.env.UI_ROOT ? resolve(process.env.UI_ROOT) : join(dirname(fileURLToPath(import.meta.url)), "../..");
+// Its scripts: .ts since step 1 of the TypeScript change, .mjs in an older tree.
+const script = (name) => join(root, existsSync(join(root, `scripts/${name}.ts`)) ? `scripts/${name}.ts` : `scripts/${name}.mjs`);
 const BASELINES = opt("--baselines") ? resolve(opt("--baselines")) : join(root, "tests/ui/baselines");
 const EVERY_PAGE = flag("--every-page");
 const BASE_NAME = opt("--baselines") ? BASELINES : "tests/ui/baselines";
@@ -161,7 +163,7 @@ try {
     const port = await servePort();
     BASE = `http://127.0.0.1:${port}`;
     runner = await startFakeRunner();
-    server = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
+    server = spawn(process.execPath, [script("serve")], {
       cwd: root,
       env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret },
       stdio: ["ignore", "pipe", "pipe"],
@@ -180,7 +182,7 @@ try {
   if (!seedFile) {
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
     const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
-    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.ts"), work], { env, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [script("seed-demo"), work], { env, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr}`);
     seedFile = join(work, "seed.json");
     const demo = JSON.parse(readFileSync(seedFile, "utf8"));
