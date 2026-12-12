@@ -123,7 +123,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
     <Sidebar place="top" repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} />
 
     <div class="cols">
-      <div class="stack-lg conv-col">
+      <div class="conv-col">
         <section aria-labelledby="conv-h" class="conv" id="comments">
           <h2 id="conv-h" class="sr-only">Conversation</h2>
           <Comment id="issue-body" user={issue.user} forWhom={owners.get(issue.user.login)} at={issue.created_at} verb="opened this" body={issue.body} reactions={issue.reactions} target={`issue:${issue.number}`} canReact={can.can_comment.ok} isAuthor />
