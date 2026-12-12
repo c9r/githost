@@ -16,7 +16,7 @@ Nothing has been deployed yet. Deploying and spending on Cloudflare are the owne
 | CI runner (`crates/runner`, native Rust): checks out, runs workflow jobs, reports back | Cloudflare Container, one instance per dispatch, started by the `Runner` Durable Object (`src/ci/runner.ts`); no internet, egress only to `gateway.internal` (`RunnerEgress`) | `containers`; image `crates/runner/Dockerfile` |
 | CI logs, artifacts, summaries | R2 `githost-packs`, under the repository's storage key: whole logs `ci/r<id>/logs/<job>`, artifacts `ci/r<id>/artifacts/<id>.zip`, summaries `ci/r<id>/summaries/<job>`; live log parts `ci/live/r<id>/<job>/<seq>` | lifecycle rule below for `ci/live/`; a repository's delete sweeps `ci/r<id>/` and `ci/live/r<id>/` |
 
-The engine container has no internet access (`enableInternet: false`). Its only route out is `http://gateway.internal`, which the runtime hands to the gateway's `EngineEgress` entrypoint. That entrypoint serves the same `/internal/packs` routes as in local development, with the gateway's own R2 binding, one R2 call per request. No R2 API tokens exist anywhere. The container's disk is a cache: it refills from R2 after the container sleeps (10 minutes idle) or moves.
+The engine container has no internet access (`enableInternet: false`). Its only route out is `http://gateway.internal`, which the runtime hands to the gateway's `EngineEgress` entrypoint. That entrypoint serves the same `/internal/packs` routes as in local development, with the gateway's own R2 binding, one R2 call per request. No R2 API tokens exist anywhere. The container's disk is a cache: it refills from R2 after the container sleeps (30 minutes idle) or moves. A signed-in caller reading a repository or starting a push wakes it first (prewarm on intent, `src/prewarm.ts`), so the start rarely falls on a person.
 
 Instance type: `standard-2` (1 vCPU, 6 GiB memory, 12 GB disk), for delta resolution and repacks of repositories up to a few GB. Small repositories would fit `standard-1` (4 GiB) or `basic` (1 GiB). Choosing per repository by size is a later step.
 
@@ -122,7 +122,7 @@ Example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches or clone
 
 What would move it:
 
-- Containers left running: 10 repositories busy around the clock would add about $400 a month of memory. The 10-minute idle timeout (`IDLE_MS` in `src/container.ts`) and the instance type are the levers.
+- Containers left running: 10 repositories busy around the clock would add about $400 a month of memory. The 30-minute idle timeout (`IDLE_MS` in `src/container.ts`), prewarming (`src/prewarm.ts`) and the instance type are the levers.
 - Streamed clones cost no container time. Shallow, filtered and non-aligned fetches do.
 
 ## What `pnpm selfhost` runs

@@ -138,7 +138,7 @@ Per path:
 
 | Path | Subrequests |
 |---|---|
-| `info/refs` | Registry 1 + Repo 1 |
+| `info/refs` | Registry 1 + Repo 1 (+ engine 1 for `git-receive-pack`: prewarm, at most once a minute per repository per isolate) |
 | Streamed clone | Registry 1 + Repo 1 + one R2 `get` per pack, at most 8 (`MAX_STREAM_PACKS`); past that the engine serves the clone |
 | Engine fetch | Registry 1 + Repo 1 + engine 1 |
 | Push | Registry 1 + Repo 2 + engine 1 (+ 1 R2 batch delete if refused) (+ 1 search queue send if the default branch moved) |
@@ -158,6 +158,7 @@ Both protocol v0/v1 and v2 are served. With `Git-Protocol: version=2`, `info/ref
 The gateway reaches the engine at `ENGINE_URL` with `x-githost-secret: INTERNAL_SECRET`. Locally that is a loopback port that `serve.mjs` passes in with `--var`. In production it is the `ENGINE` Container binding (`src/container.ts`, `wrangler.production.jsonc`): one container per repository, started by the `Engine` Durable Object with `ctx.container`. It serves the same HTTP interface, and `engineFetch` in `src/budget.ts` picks the binding when it exists. The container has no internet access; its `--gateway` is `http://gateway.internal`, which `interceptOutboundHttp` routes to the `EngineEgress` entrypoint, serving `/internal/packs` with the Worker's R2 binding. See `docs/DEPLOY.md`. The engine holds no authority: its disk cache (`<state>/engine/<repo>/objects/pack`, plus `keys/` markers and `staging/`) can be rebuilt from R2 at any time.
 
 - `GET /health`
+- `POST /repos/<repo>/warm` → 204: prewarm on intent (`src/prewarm.ts`). Reading a repository (`GET /api/repos/<r>`, which every repository page makes, and `GET /api/v3/repos/<o>/<r>`) or `GET info/refs?service=git-receive-pack`, by a signed-in caller, sends it under `waitUntil`, at most once a minute per repository per isolate. In production, the Engine DO starts the sleeping container on any request, so a person's push or page finds it running. The container sleeps after 30 minutes idle (`IDLE_MS`).
 - `POST /repos/<repo>/receive-pack` with headers `x-githost-key`, `x-githost-skip`, `x-githost-packs` and `x-githost-tips`, and the raw receive-pack body → `{error, stored, objects, bytes, duplicates, tips: [{oid, kind, peeled}]}`
 - `POST /repos/<repo>/repack` with `{packs, merge, key}` → `{key, objects, bytes}`, the merged pack stored in R2
 - `POST /repos/<repo>/upload-pack` with header `x-githost-packs: key,...` and the client's request body → the upload-pack response, streamed
