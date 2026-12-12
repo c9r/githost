@@ -1,4 +1,5 @@
 import { provenanceJson } from "./provenance/shape";
+import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
 import { type Association, association, fineGrainedWrite } from "./auth/can";
@@ -287,6 +288,8 @@ async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: 
   const [a, b, d] = rest;
 
   if (!a && m === "GET") {
+    // Reading the repository (every repository page does): start its engine (prewarm.ts).
+    prewarm(env, c.key, c.auth.subject);
     const info = (await c.stub.accessInfo())!;
     return json({
       name: c.repo,
