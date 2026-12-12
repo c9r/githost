@@ -103,7 +103,7 @@ Per operation:
 |---|---|---|---|---|
 | Clone | 2 | 3 | ≤ 8 gets (B) | none if streamed |
 | Fetch, shallow or filtered clone | 2 | 3 | 1 put + 1 get + 1 delete (+ multipart over 64 MiB) | 1 request |
-| Push | 2 + 1 per 64 MiB of pack | 4 | 1 put (A) per 64 MiB | 1 receive + 1 commit |
+| Push | 2 + 1 per 64 MiB of pack | 4 | 1 put (A) per 64 MiB | 1 receive |
 | Repack (amortised) | 1 per 64 MiB | 1 alarm | 1 put + 1 batched delete | 1 request |
 
 The cost driver is container memory. A running instance is billed for its memory whether busy or not: a `standard-2` instance costs about $0.055 an hour for memory, plus CPU while it works. Everything else is small at the scale of an agent program.
