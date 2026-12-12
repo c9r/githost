@@ -472,9 +472,9 @@ export class Account extends DurableObject<Env> {
   /**
    * Revoke the account: every token and session ends, and it stays revoked (verify() refuses it,
    * no token can be minted) until restore(). The account and its history stay. Emits `account
-   * revoked`.
+   * revoked`. Returns the account's owner (null for none), or false if there's no such account.
    */
-  async revokeAll(by: EventActor = SYSTEM): Promise<boolean> {
+  async revokeAll(by: EventActor = SYSTEM): Promise<{ owner: string | null } | false> {
     const a = this.info();
     if (!a) return false;
     const now = Date.now();
@@ -488,7 +488,7 @@ export class Account extends DurableObject<Env> {
     });
     await retainBy(this.ctx.storage, "tokens", now + ENDED_TOKEN_KEEP_MS);
     await this.outbox.flush();
-    return true;
+    return { owner: a.owner ?? null };
   }
 
   /** Undo revokeAll(): the account may hold credentials again (its old ones stay ended). */
