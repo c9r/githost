@@ -96,6 +96,14 @@ export const CEILINGS = {
   "GET /api/v3/user/agents": 3,
   "GET /api/v3/user/orgs": 3,
   "GET /api/v3/user/repos": 3,
+  "GET /api/v3/user/repository_invitations": 3,
+  "PATCH /api/v3/user/repository_invitations/{id}": 6,
+  "DELETE /api/v3/user/repository_invitations/{id}": 6,
+  "GET /api/v3/repos/{o}/{r}/invitations": 4,
+  "DELETE /api/v3/repos/{o}/{r}/invitations/{id}": 6,
+  "GET /api/v3/users/{u}/repository_invitations": 5,
+  "PATCH /api/v3/users/{u}/repository_invitations/{id}": 8,
+  "DELETE /api/v3/users/{u}/repository_invitations/{id}": 8,
   "GET /api/v3/user/tokens": 2,
   // Authenticated since rate limits (verify, or anonymous from outside: the ANON_LIMITER binding),
   // then the profile; for the built-in `acceptance` org, its ensure call too.
@@ -120,7 +128,8 @@ export const CEILINGS = {
   "PATCH /api/v3/user": 2,
   "POST /acceptance/agents": 3,
   "POST /acceptance/repos": 2,
-  "POST /api/orgs": 8,
+  // A site admin's named owners are invited, 3 calls each (threat review H6).
+  "POST /api/orgs": 11,
   "POST /api/orgs/{org}/teams": 3,
   "POST /api/principals": 3,
   "POST /api/principals/{n}/token": 5, // + the owner's agents list, as DELETE
@@ -140,14 +149,26 @@ export const CEILINGS = {
   "POST /api/v3/user/tokens": 2,
   "POST /api/v3/users/{u}/tokens": 4,
   "POST {git}/git-receive-pack": 6,
-  "PUT /api/orgs/{org}/members/{u}": 5,
+  "PUT /api/orgs/{org}/members/{u}": 9,
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
   "PUT /api/v3/notifications": 2,
-  "PUT /api/v3/orgs/{org}/memberships/{u}": 6,
+  // The agent check, the org's DO, the invitee's and an agent owner's DOs, the inbox (threat review H6).
+  "PUT /api/v3/orgs/{org}/memberships/{u}": 10,
+  "GET /api/v3/orgs/{org}/invitations": 5,
+  "DELETE /api/v3/orgs/{org}/invitations/{id}": 6,
+  "GET /api/v3/user/memberships/orgs": 5,
+  "GET /api/v3/user/memberships/orgs/{org}": 4,
+  "PATCH /api/v3/user/memberships/orgs/{org}": 6,
+  "DELETE /api/v3/user/memberships/orgs/{org}": 6,
+  "GET /api/v3/users/{u}/memberships/orgs": 6,
+  "PATCH /api/v3/users/{u}/memberships/orgs/{org}": 8,
+  "DELETE /api/v3/users/{u}/memberships/orgs/{org}": 8,
   "PUT /api/v3/orgs/{org}/teams/{t}/memberships/{u}": 4,
   "PUT /api/v3/orgs/{org}/teams/{t}/repos/{o}/{r}": 5,
-  "PUT /api/v3/repos/{o}/{r}/collaborators/{u}": 5,
+  // authorize, the Registry, the agent's Account DO (agents), the Repo DO, and for an invitation
+  // the invitee's and an agent's owner's Account DOs and the inbox (threat review H6).
+  "PUT /api/v3/repos/{o}/{r}/collaborators/{u}": 9,
   "PUT /api/v3/repos/{o}/{r}/notifications": 4,
 };
 
@@ -166,17 +187,19 @@ export function routeOf(method, path) {
       .replace(/^\/admin\/users\/[^/]+/, "/admin/users/{u}")
       .replace(/^\/orgs\/[^/]+/, "/orgs/{org}")
       .replace(/\/teams\/[^/]+/, "/teams/{t}")
-      .replace(/\/(members|memberships|collaborators)\/[^/]+/, "/$1/{u}")
+      .replace(/\/memberships\/orgs\/[^/]+$/, "/memberships/orgs/{org}")
+      .replace(/\/(members|memberships|collaborators)\/(?!orgs(\/|$))[^/]+/, "/$1/{u}")
       .replace(/\/repos\/[^/]+\/[^/]+$/, "/repos/{o}/{r}")
       .replace(/\/tokens\/[^/]+/, "/tokens/{id}")
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")
       .replace(/\/provenance\/(?!sessions$).+$/, "/provenance/{sha}")
-      .replace(/\/decisions\/[^/]+$/, "/decisions/{id}");
+      .replace(/\/decisions\/[^/]+$/, "/decisions/{id}")
+      .replace(/\/(repository_invitations|invitations)\/[^/]+$/, "/$1/{id}");
     const platform =
       /^\/(user|users\/\{u\}|orgs\/\{org\}|notifications|rate_limit|admin\/users\/\{u\}\/rate_limit)(\/|$)/.test(s) ||
-      /^\/repos\/\{o\}\/\{r\}(\/(collaborators|teams|events|notifications|hooks|decisions|provenance)(\/|$)|$)/.test(s);
+      /^\/repos\/\{o\}\/\{r\}(\/(collaborators|invitations|teams|events|notifications|hooks|decisions|provenance)(\/|$)|$)/.test(s);
     // Other streams' routes under /users and /orgs (none today) would show here as platform's.
     return platform ? `${method} /api/v3${s}` : null;
   }
@@ -258,7 +281,17 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
     await ok("POST", "/api/orgs", { ...bearer(owner), body: { login: org, baseRole: "none" } });
     await ok("POST", `${V}/orgs/${org}/repos`, { ...bearer(owner), body: { name: "big" } });
     people = await par(range(100), (i) => ok("POST", "/api/users", { body: { login: `bw-p${i}-${R}` } }));
-    await par(people, (p) => ok("PUT", `${V}/orgs/${org}/memberships/${p.name}`, { ...bearer(owner), body: { role: "member" } }));
+    // 100 members: 45 people, invited and accepting (an org makes at most 50 new invitations a
+    // day), and 55 of the org's agents, who join at once (threat review H6).
+    await par(people.slice(0, 45), async (p) => {
+      eq((await ok("PUT", `${V}/orgs/${org}/memberships/${p.name}`, { ...bearer(owner), body: { role: "member" } })).state, "pending", `${p.name} invited`);
+      await ok("PATCH", `${V}/user/memberships/orgs/${org}`, { ...bearer(p), body: { state: "active" } });
+    });
+    await par(range(55), async (i) => {
+      const login = `bw-oa${i}-${R}`;
+      await ok("POST", `${V}/orgs/${org}/agents`, { ...bearer(owner), body: { login } });
+      eq((await ok("PUT", `${V}/orgs/${org}/memberships/${login}`, { ...bearer(owner), body: { role: "member" } })).state, "active", `${login} joins at once`);
+    });
     await par(range(TEAMS), (i) => ok("POST", `${V}/orgs/${org}/teams`, { ...bearer(owner), body: { name: `t${String(i).padStart(2, "0")}` } }));
     // people[0] is on every team, and every team has a grant on big.
     await par(range(TEAMS), (i) => ok("PUT", `${V}/orgs/${org}/teams/t${String(i).padStart(2, "0")}/memberships/${people[0].name}`, bearer(owner)));
@@ -266,9 +299,18 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
       const r = await call("PUT", `${V}/orgs/${org}/teams/t${String(i).padStart(2, "0")}/repos/${big}`, { ...bearer(owner), body: { permission: "pull" } });
       expect(r.status === 204, `team grant ${i}: ${r.status} ${r.text}`);
     });
-    await par(people, async (p) => {
+    // 100 collaborators: 45 people, invited and accepting (a repository makes at most 50 new
+    // invitations a day), and 55 agents the owner owns, added at once (threat review H6).
+    await par(people.slice(0, 45), async (p) => {
       const r = await call("PUT", `${V}/repos/${big}/collaborators/${p.name}`, { ...bearer(owner), body: { permission: "push" } });
-      expect(r.status === 201 || r.status === 204, `collaborator ${p.name}: ${r.status} ${r.text}`);
+      expect(r.status === 201, `collaborator ${p.name}: ${r.status} ${r.text}`);
+      await ok("PATCH", `${V}/user/repository_invitations/${r.json.id}`, bearer(p));
+    });
+    await par(range(55), async (i) => {
+      const login = `bw-own${i}-${R}`;
+      await ok("POST", `${V}/user/agents`, { ...bearer(owner), body: { login } });
+      const r = await call("PUT", `${V}/repos/${big}/collaborators/${login}`, { ...bearer(owner), body: { permission: "push" } });
+      expect(r.status === 204, `collaborator ${login}: ${r.status} ${r.text}`);
     });
     await par(range(105), (i) => ok("POST", `${V}/user/repos`, { ...bearer(owner), body: { name: `r${String(i).padStart(3, "0")}` } }));
     agents = await par(range(100), (i) => ok("POST", "/api/principals", { body: { name: `bw-a${i}-${R}`, kind: "agent" } }));
@@ -301,13 +343,13 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
     await get(`${V}/orgs/${org}/teams/t00/members?per_page=100`, people[0]);
     await get(`${V}/orgs/${org}/teams/t00/repos?per_page=100`, people[0]);
     await get(`${V}/orgs/${org}/teams/t49/memberships/${people[0].name}`, people[0]);
-    await get(`${V}/orgs/${org}/memberships/${people[99].name}`);
-    expect((await call("GET", `${V}/orgs/${org}/members/${people[99].name}`, bearer(people[0]))).status === 204, "is a member");
+    await get(`${V}/orgs/${org}/memberships/${people[44].name}`);
+    expect((await call("GET", `${V}/orgs/${org}/members/${people[44].name}`, bearer(people[0]))).status === 204, "is a member");
     // The member on 50 teams, reading the repository 50 teams and 100 collaborators reach.
     await get(`${V}/repos/${big}`, people[0]);
     await get(`${V}/repos/${big}/collaborators?per_page=100`, people[0]);
-    await get(`${V}/repos/${big}/collaborators/${people[99].name}/permission`, people[0]);
-    expect((await call("GET", `${V}/repos/${big}/collaborators/${people[99].name}`, bearer(people[0]))).status === 204, "is a collaborator");
+    await get(`${V}/repos/${big}/collaborators/${people[44].name}/permission`, people[0]);
+    expect((await call("GET", `${V}/repos/${big}/collaborators/${people[44].name}`, bearer(people[0]))).status === 204, "is a collaborator");
     await get(`${V}/repos/${big}/teams?per_page=100`, people[0]);
     await get(`${V}/repos/${big}/events?per_page=100`, owner);
     const patch = await call("PATCH", `${V}/repos/${big}`, { ...bearer(owner), body: { description: "budget" } });
@@ -347,10 +389,10 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
     }
     const r = await call("GET", "/api/repos?limit=500", bearer(owner));
     expect(r.status === 200, `owner /api/repos ${r.status}`);
-    // An admin creating an org with 3 owners (MAX_OWNERS after #29) and a base role: each owner is
-    // one more call (their memberships copy), capped; plat-accounts pins the cap in accounts-budget.test.ts.
-    const o3 = await call("POST", "/api/orgs", { ...admin, body: { login: `bw-org3-${R}`, owners: people.slice(0, 3).map((p) => p.name), baseRole: "read" } });
-    expect(o3.status === 201, `org with 3 owners: ${o3.status} ${o3.text}`);
+    // An admin creating an org with 2 owners (MAX_OWNERS) and a base role: each owner is invited,
+    // 3 calls each (threat review H6), capped; plat-accounts pins the cap in accounts-budget.test.ts.
+    const o3 = await call("POST", "/api/orgs", { ...admin, body: { login: `bw-org3-${R}`, owners: people.slice(0, 2).map((p) => p.name), baseRole: "read" } });
+    expect(o3.status === 201, `org with 2 owners: ${o3.status} ${o3.text}`);
     const name = `bw-acc-${R}`;
     const writers = agents.slice(0, 50).map((a) => a.name);
     const readers = agents.slice(50).map((a) => a.name);
