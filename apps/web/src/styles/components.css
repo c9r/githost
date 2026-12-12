@@ -1156,7 +1156,9 @@ dl.facts dd {
   gap: var(--space-3);
 }
 .set-sec > h2,
-.set-sec > .set-head > h2 {
+.set-sec > h3,
+.set-sec > .set-head > h2,
+.set-sec > .set-head > h3 {
   margin: 0;
   font-size: var(--text-md);
 }
