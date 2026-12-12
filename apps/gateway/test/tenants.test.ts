@@ -138,7 +138,7 @@ describe("each tenant's index", () => {
       ...carriedTenants.map((t, i) => ev(7300 + i, `tc${i}/r`, 1, "repository", "created", { collaborators: [] }, t)),
       // Not carried (a DO from before tenants): its owner's, from DB_ACCOUNTS.
       ev(7400, "tr-own/r", 1, "repository", "created", { collaborators: [] }),
-      // An owner the directory doesn't have: the Index's alone.
+      // An owner the directory doesn't have: no tenant keeps it.
       ev(7401, "tr-nobody/r", 1, "repository", "created", { collaborators: [] }),
     ];
     const { batch, retried } = batchOf(bodies);
@@ -150,9 +150,9 @@ describe("each tenant's index", () => {
     await indexConsumer(again.batch, e);
     expect(again.retried).toEqual([]);
     expect(await rows(owner, "SELECT id, repo FROM repos")).toEqual([{ id: 7400, repo: "tr-own/r" }]);
-    // The Index had every message once.
+    // Nothing writes the Index any more (step 4's expand): the tenants are the store.
     const ix = await runInDurableObject(indexStub(e), (_i, s) => s.storage.sql.exec<{ id: number }>("SELECT id FROM repos WHERE id BETWEEN 7300 AND 7401 ORDER BY id").toArray().map((r) => r.id));
-    expect(ix).toEqual([...carriedTenants.map((_, i) => 7300 + i), 7400, 7401]);
+    expect(ix).toEqual([]);
   });
 
   it("the backfill copies the Index's rows to each tenant, by owner, in bounded pages, without undoing newer writes", async () => {
@@ -171,8 +171,11 @@ describe("each tenant's index", () => {
     ]);
     // A newer state already reached the tenant: the backfill's older copy doesn't undo it.
     await tenantStub(e, T).ingest(T, [state(7501, full, 5)]);
+    // The post-deploy sync (src/mirror-sync.ts) drives it a page a call, pending until it's done.
     await indexStub(e).restartTenantBackfill();
-    for (let i = 0; i < 50 && (await indexStub(e).tenantBackfill()).left; i++);
+    let pending = 1;
+    for (let i = 0; i < 50 && pending; i++) pending = (await indexStub(e).sync()).pending;
+    expect(pending).toBe(0);
     expect((await indexStub(e).tenantBackfill()).left).toBe(false);
     expect(await rows(T, "SELECT id, repo, state_v, refs FROM repos WHERE id = 7501")).toEqual([{ id: 7501, repo: full, state_v: 5, refs: 5 }]);
     expect(await rows(T, "SELECT login, role FROM access WHERE rid = 7501")).toEqual([{ login: "rob", role: "writer" }]);

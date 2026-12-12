@@ -12,7 +12,7 @@ import { actorOf } from "./events/emit";
 import { accountStub, type Env, json, publicOrigin, repoStub, sha256Hex } from "./env";
 import { matchesAny, normalizePattern, validPattern } from "./patterns";
 import type { Kind, Principal } from "./registry";
-import type { EventQuery, Reader } from "./events/index-do";
+import type { EventQuery, Reader } from "./events/feed";
 import { type Action, isRole, type Role, ROLES } from "./auth/actions";
 import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole, readerOf } from "./auth/authorize";
 import { HOST_SESSION_COOKIE, SESSION_COOKIE, sessionCookieName } from "./auth/credentials";
@@ -650,7 +650,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (!auth.principal) return json({ error: "authentication required" }, 401);
   csrf(req, url, auth);
   const p = auth.principal;
-  // Lists and feeds: a fine-grained token's repository list narrows them (in the Index's query).
+  // Lists and feeds: a fine-grained token's repository list narrows them (in the Tenant's query).
   const reader = readerOf(p, auth.subject);
   // Account- and org-level writes (repository ones went through can() above): a fine-grained
   // token is refused, but for the one opt-in, creating a repository (POST /api/repos).

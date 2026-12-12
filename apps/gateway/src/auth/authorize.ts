@@ -9,7 +9,7 @@ import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
 import type { Kind, Principal } from "../registry";
 import type { Action, Role } from "./actions";
-import type { Reader } from "../events/index-do";
+import type { Reader } from "../events/feed";
 import { can, type CanOpts, type Decision, type RepoPolicy, roleOf, type Subject, tokenHandles } from "./can";
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";

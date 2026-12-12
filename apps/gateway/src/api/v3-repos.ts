@@ -8,7 +8,7 @@ import { ACCEPTANCE_ORG, repoHtmlUrl, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { roleOf, type Subject } from "../auth/can";
 import { accountStub, repoStub } from "../env";
-import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/index-do";
+import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";

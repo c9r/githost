@@ -6,7 +6,7 @@ import { accountStub, type Env, repoStub } from "./env";
 import * as dec from "./repo/decisions";
 import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/can";
 import type { Kind } from "./registry";
-import type { IndexedReview, RepoSummaryRow } from "./events/index-do";
+import type { IndexedReview, RepoSummaryRow } from "./events/feed";
 import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
 import { deletePacks, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";

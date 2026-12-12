@@ -2,16 +2,16 @@
 // fetch (src/budget.ts), and each one's cost is fixed by construction: a bounded batch, a
 // fixed number of sendBatch calls, and a capped number of DO calls.
 //
-//   events ──router──▶ index  ──▶ Index DO (one ingest call per batch) + each tenant's Tenant DO (≤ TENANTS_PER_BATCH)
+//   events ──router──▶ index  ──▶ each tenant's Tenant DO (≤ TENANTS_PER_BATCH)
 //                 ├──▶ ci     (ci stream's consumer)
 //                 ├──▶ collab (pushes with outgoing fork PRs: src/pulls/consumer.ts)
 //                 ├──▶ notify ──▶ notify-deliver ──▶ inbox, one DO call per message
 //                 └──▶ hooks  ──▶ hook-deliveries ──▶ one fetch per message
 
 import type { Env } from "../env";
-import { indexStub, repoStub, tenantStub } from "../env";
+import { repoStub, tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
-import { legacyRole } from "./index-do";
+import { legacyRole } from "./feed";
 import { INDEX_DELAY_S } from "../search/seam";
 import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
 import type { RepoFactsChange } from "../registry";
@@ -156,9 +156,9 @@ const siteAdminEvent = (b: QueueBody) => isOrgEvent(b) && b.type === "account" &
 /**
  * `index`: payloads the queue left out come back from their Repo DO; then each message goes to its
  * tenant's DO (program reads.md "Tenants"), at most TENANTS_PER_BATCH tenants per invocation (the
- * rest come back), and to the Index DO. A message without a tenant (from a DO older than tenants)
- * gets its owner's from the directory, one D1 query for the batch; one whose owner isn't there
- * (an account gone) is the Index's alone.
+ * rest come back). A message without a tenant (from a DO older than tenants) gets its owner's from
+ * the directory, one D1 query for the batch; one whose owner isn't there (an account gone) has no
+ * tenant to keep it, and only the Registry's copies below may still need it.
  */
 export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
   const fetched: { m: Message<QueueBody>; b: QueueBody }[] = [];
@@ -204,10 +204,7 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
     }
     return h;
   };
-  await Promise.all([
-    ready.length ? indexStub(env).ingest(ready) : null,
-    ...[...byTenant].map(([t, bodies]) => tenantStub(env, t).ingest(t, bodies, homesOf(bodies))),
-  ]);
+  await Promise.all([...byTenant].map(([t, bodies]) => tenantStub(env, t).ingest(t, bodies, homesOf(bodies))));
   // The Registry's copy of direct grants (the agents directory reads it) and repository search's
   // facts (state messages that carry them, the newest per repository): one call, if any.
   const grants = ready.flatMap(grantChanges);
