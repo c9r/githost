@@ -454,8 +454,10 @@ export class Repo extends DurableObject<Env> {
    * accessInfo, and with `warnings` the owner's plan warnings as last cached here
    * (setPlanWarnings): one call for the repository's GET.
    */
-  accessInfoWith(warnings: boolean): { info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[]; record: boolean } {
+  async accessInfoWith(warnings: boolean): Promise<{ info: AccessInfo | null; planWarnings: { code: string; level: number; plan: string; included: number; refused_at: number; message: string }[]; record: boolean }> {
     const v = warnings && plansOn(this.env) ? this.meta("plans_warnings") : null;
+    // A repository with branches from before records: its first read starts its first compute.
+    if (record.recordFirst(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
     // `record`: the repository has a record summary (.githost/; repo/record.ts), for the Record tab.
     return { info: accessInfo(this.sql), planWarnings: v ? JSON.parse(v) : [], record: record.hasRecord(this.sql) };
   }
@@ -992,6 +994,7 @@ export class Repo extends DurableObject<Env> {
    * viewer. DO SQL only; a summary older than the refs is left as it is while its compute is due.
    */
   async recordSummary(viewer: { login: string | null; owner: boolean }): Promise<record.RecordSummary | null> {
+    record.recordFirst(this.sql);
     if (record.recordStale(this.sql)) await retainBy(this.ctx.storage, "record", Date.now() + record.RECORD_DELAY_MS);
     return record.readRecord(this.sql, viewer);
   }
