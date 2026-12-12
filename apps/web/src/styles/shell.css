@@ -660,7 +660,9 @@ main:focus {
 /* The Code tab's views (Files, Branches, Tags…) sit under the repository tabs as a second, quieter
    level: plain links on the page, the current one a sand pill. A bordered button group there read
    as a toolbar of actions and outweighed the page's own title. */
-.code-nav {
+/* Components own no outer margin; what places them spaces them. The layout puts the Code views
+   in .page (not a stack), so it gives the space below them. */
+.page > .code-nav {
   margin-bottom: var(--space-5);
 }
 .subnav.code-nav ul {
