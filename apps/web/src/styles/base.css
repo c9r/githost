@@ -175,13 +175,13 @@ hr {
 
 /* ---- Layout utilities */
 .stack > * + * {
-  margin-top: var(--space-4);
+  margin-top: var(--gap-rows);
 }
 .stack-sm > * + * {
-  margin-top: var(--space-2);
+  margin-top: var(--space-inline);
 }
 .stack-lg > * + * {
-  margin-top: var(--space-6);
+  margin-top: var(--gap-section);
 }
 /* Main column and sidebar; one column below lg. */
 .cols {
