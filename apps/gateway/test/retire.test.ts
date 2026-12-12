@@ -40,7 +40,9 @@ const sha = (c: string) => c.repeat(40);
 let k = 0;
 const plead = (repo: string) => ({ repo, name: "plead", kind: "agent" as const, id: 21 });
 const from = { login: "worker", kind: "agent" as const };
-const to = { login: "plead", kind: "agent" as const };
+/** plead as the Repo DO resolves it: reaching everything (a site administrator), or nothing here. */
+const reaches = { id: 21, login: "plead", type: "Bot" as const, siteAdmin: true, owner: null, orgs: {}, token: null };
+const outside = { ...reaches, siteAdmin: false };
 
 /** A repository with: #1 the worker's pull request (auto-merge on), #2 bob's asking the worker to review, #3 an issue assigned to the worker, #4 closed and assigned, #5 the worker's, queued. */
 async function seed() {
@@ -83,8 +85,8 @@ const lastEvents = (stub: ReturnType<typeof repoStub>, n: number) =>
 describe("handBack (the Repo DO's side of retiring)", () => {
   it("an authored pull request keeps its author, gains the creator, and its auto-merge goes off; the creator hears though it acts", async () => {
     const { stub, repo } = await seed();
-    const r = (await stub.collab(plead(repo), { op: "handBack", n: 1, from, to })) as { ok: J };
-    expect(r.ok).toEqual({ assigned: false, reviewer: false, authored: true, autoMerge: true });
+    const r = (await stub.handBack(plead(repo), 1, from, reaches)) as { ok: J };
+    expect(r.ok).toEqual({ assigned: false, reviewer: false, authored: true, autoMerge: true, unreached: false });
     expect(await q(stub, (sql) => sql.exec("SELECT login FROM issue_assignees WHERE issue = 1").toArray())).toEqual([{ login: "plead" }]);
     expect(await q(stub, (sql) => sql.exec("SELECT author, auto_merge FROM reviews WHERE id = 1").one())).toEqual({ author: "worker", auto_merge: null });
     const evs = await lastEvents(stub, 2);
@@ -94,21 +96,30 @@ describe("handBack (the Repo DO's side of retiring)", () => {
     expect(evs[1]).toMatchObject({ reason: "enabler retired", handed_from: "worker" });
     // Again: nothing more (a retried page).
     const n0 = (await lastEvents(stub, 100)).length;
-    expect(((await stub.collab(plead(repo), { op: "handBack", n: 1, from, to })) as { ok: J }).ok).toMatchObject({ autoMerge: false });
+    expect(((await stub.handBack(plead(repo), 1, from, reaches)) as { ok: J }).ok).toMatchObject({ autoMerge: false });
     expect((await lastEvents(stub, 100)).length).toBe(n0);
   });
 
   it("a review request and an assignment move; a team's request stays; a closed issue is left as it was", async () => {
     const { stub, repo } = await seed();
-    expect(((await stub.collab(plead(repo), { op: "handBack", n: 2, from, to })) as { ok: J }).ok).toEqual({ assigned: false, reviewer: true, authored: false, autoMerge: false });
+    expect(((await stub.handBack(plead(repo), 2, from, reaches)) as { ok: J }).ok).toEqual({ assigned: false, reviewer: true, authored: false, autoMerge: false, unreached: false });
     expect(await q(stub, (sql) => sql.exec("SELECT login FROM pull_reviewers WHERE pull = 2 ORDER BY login").toArray().map((r) => r.login))).toEqual(["acme/docs", "plead"]);
     const req = (await lastEvents(stub, 1))[0];
     expect(req).toMatchObject({ action: "review_requested", requested_reviewer: "plead", handed_from: "worker" });
     expect(req.notify.participants).toContainEqual({ login: "plead", reason: "review_requested", self: true });
-    expect(((await stub.collab(plead(repo), { op: "handBack", n: 3, from, to })) as { ok: J }).ok).toMatchObject({ assigned: true });
+    expect(((await stub.handBack(plead(repo), 3, from, reaches)) as { ok: J }).ok).toMatchObject({ assigned: true });
     expect(await q(stub, (sql) => sql.exec("SELECT login FROM issue_assignees WHERE issue = 3").toArray().map((r) => r.login))).toEqual(["plead"]);
-    expect(((await stub.collab(plead(repo), { op: "handBack", n: 4, from, to })) as { ok: J }).ok).toEqual({ assigned: false, reviewer: false, authored: false, autoMerge: false });
+    expect(((await stub.handBack(plead(repo), 4, from, reaches)) as { ok: J }).ok).toEqual({ assigned: false, reviewer: false, authored: false, autoMerge: false, unreached: false });
     expect(await q(stub, (sql) => sql.exec("SELECT login FROM issue_assignees WHERE issue = 4").toArray().map((r) => r.login))).toEqual(["worker"]);
+  });
+
+  it("where the creator can't reach the repository, the retired agent still goes and nobody is added", async () => {
+    const { stub, repo } = await seed();
+    for (const n of [1, 2, 3]) expect(((await stub.handBack(plead(repo), n, from, outside)) as { ok: J }).ok).toMatchObject({ unreached: true });
+    expect(await q(stub, (sql) => sql.exec("SELECT issue, login FROM issue_assignees WHERE issue IN (1, 3)").toArray())).toEqual([]);
+    expect(await q(stub, (sql) => sql.exec("SELECT login FROM pull_reviewers WHERE pull = 2").toArray().map((r) => r.login))).toEqual(["acme/docs"]);
+    // Its auto-merge goes all the same.
+    expect(await q(stub, (sql) => sql.exec("SELECT auto_merge FROM reviews WHERE id = 1").one().auto_merge)).toBeNull();
   });
 
   it("the cascade and the notice read as they should", () => {
@@ -117,6 +128,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
     expect(cascadeOf({ ...s, phase: "done" })).toBeNull();
     expect(retireNotice("w", s)).toBe("w was retired: 2 open items were handed to you; 1 agent it made reports to you now");
     expect(retireNotice("w", { ...s, handed: 1, children: 0 })).toBe("w was retired: 1 open item was handed to you");
+    expect(retireNotice("w", { ...s, children: 0, unreached: 2 })).toBe("w was retired: 2 open items were handed to you; 2 items in repositories you can't reach were left unassigned");
   });
 });
 

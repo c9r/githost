@@ -10,7 +10,8 @@
 // The moving happens on the retired agent's own Account DO alarm, a bounded page per alarm:
 // children: D1 1 + ≤ RETIRE_PAGE Account + Registry 1 + owner list 1 (V2-2);
 // work:     Inbox 1 + ≤ RETIRE_PAGE Repo, and on the last page one notice (1 sendBatch).
-import type { ChainLink } from "../auth/can";
+import type { ChainLink, Subject } from "../auth/can";
+import type { AccountInfo } from "./account";
 import { type Env, repoStub } from "../env";
 import type { EventActor } from "../events/emit";
 import { inboxStub } from "../events/notify";
@@ -38,8 +39,20 @@ export interface RetireState {
   handed: number;
   /** Items seen so far (open when the index said so). */
   seen: number;
+  /** Items in repositories `to` can't reach: the retired agent left them, and nobody was added. */
+  unreached?: number;
   /** Its owner's list shows it revoked. */
   listed?: boolean;
+  /** `to` as a request's subject (its grant and chain, from its account once): its reach in each repository. */
+  toSubject?: Subject;
+}
+
+/** `to`'s account as the Repo DO resolves its role (V2: grant and chain; memberships come from the owner there). */
+export function subjectOf(a: AccountInfo): Subject {
+  return {
+    id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId, ownerType: a.ownerType,
+    orgs: {}, token: null, ...(a.type === "Bot" ? { grant: a.grant ?? null, chain: a.chain ?? [] } : {}),
+  };
 }
 
 export const kindOf = (t: string): Kind => (t === "Bot" ? "agent" : "human");
@@ -55,37 +68,37 @@ export function cascadeOf(s: RetireState | null): { kind: "retire"; started_at: 
  * `to` in its Repo DO. An item whose repository is gone or refuses is counted as seen and passed;
  * the alarm doesn't stall on it. Returns the page's results and the next cursor (null: done).
  */
-export async function handPage(env: Env, agent: { login: string }, s: RetireState): Promise<{ handed: number; seen: number; next: number | null }> {
-  if (!s.to) return { handed: 0, seen: 0, next: null };
+export async function handPage(env: Env, agent: { login: string }, s: RetireState): Promise<{ handed: number; unreached: number; seen: number; next: number | null }> {
+  if (!s.to || !s.toSubject) return { handed: 0, unreached: 0, seen: 0, next: null };
+  const to = s.toSubject;
   const items: OpenWork[] = await inboxStub(env, agent.login).openWork(agent.login, Number(s.after) || 0, RETIRE_PAGE + 1);
   const page = items.slice(0, RETIRE_PAGE);
   let handed = 0;
+  let unreached = 0;
   for (const it of page) {
     const rn = parseRepo(it.repo.full_name);
     if (!rn) continue;
     const actor = { repo: rn.handle, name: s.by.login, kind: kindOf(s.by.type), ...(s.by.id ? { id: s.by.id } : {}) };
     try {
-      const r = (await repoStub(env, rn.full).collab(actor, {
-        op: "handBack",
-        n: it.number,
-        from: { login: agent.login, kind: "agent" },
-        to: { login: s.to.login, kind: kindOf(s.to.type) },
-      })) as { ok: HandedBack } | { error: string; status: number };
+      const r = (await repoStub(env, rn.full).handBack(actor, it.number, { login: agent.login, kind: "agent" }, to)) as { ok: HandedBack } | { error: string; status: number };
       const v = "ok" in r ? r.ok : undefined;
       if (!v) console.error(`retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${"error" in r ? r.error : "?"}`);
-      if (v && (v.assigned || v.reviewer || v.authored || v.autoMerge)) handed++;
+      else if (v.unreached) unreached++;
+      else if (v.assigned || v.reviewer || v.authored || v.autoMerge) handed++;
     } catch (e) {
       console.error(`retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${(e as Error).message}`);
     }
   }
-  return { handed, seen: page.length, next: items.length > RETIRE_PAGE ? page[page.length - 1].id : null };
+  return { handed, unreached, seen: page.length, next: items.length > RETIRE_PAGE ? page[page.length - 1].id : null };
 }
 
 /** The notice the creator gets when the hand-back finishes (one thread, by its event id). */
 export function retireNotice(login: string, s: RetireState): string {
   const work = s.handed === 1 ? "1 open item was" : `${s.handed} open items were`;
+  // No names: they're repositories the creator can't see.
+  const left = s.unreached ? `; ${s.unreached === 1 ? "1 item in a repository you can't reach was" : `${s.unreached} items in repositories you can't reach were`} left unassigned` : "";
   const kids = s.children ? `; ${s.children === 1 ? "1 agent it made reports" : `${s.children} agents it made report`} to you now` : "";
-  return `${login} was retired: ${work} handed to you${kids}`;
+  return `${login} was retired: ${work} handed to you${left}${kids}`;
 }
 
 /**
