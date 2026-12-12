@@ -15,7 +15,7 @@ import Unset from "../../../components/record/Unset.astro";
 import type { Readme } from "../../../lib/api";
 import { repoPath, blobPath, branchesPath, commitPath, comparePath, repoParam, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
-import { loadRecord, shortRef, whoName, type Record } from "../../../lib/record";
+import { isByline, loadRecord, plain, shortRef, whoName, type Record } from "../../../lib/record";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
@@ -41,6 +41,8 @@ const doing = record.activity.filter((a) => {
   return true;
 }).slice(0, 8);
 const notes = record.notes.slice(0, 6);
+const forYouHead = record.for_you.slice(0, 5);
+const forYouRest = record.for_you.slice(5);
 const projects = record.projects ?? [];
 const moreProjects = Math.max(0, projects.length - 8);
 const moreBranches = record.branches_total - record.branches.length;
@@ -76,13 +78,13 @@ const moreBranches = record.branches_total - record.branches.length;
           <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder in {places.projects.join(", ")} appears here as a project, with its <code>project/&lt;name&gt;</code> branch and who's working in it.</Blankslate>
         ) : (
           <ul class="box box-rows projects" aria-labelledby="projects-h">
-            {projects.slice(0, 8).map((p) => { const last = p.last ?? p.branch?.last ?? null; const line = p.branch?.status_line ?? p.status_line; return (
+            {projects.slice(0, 8).map((p) => { const last = p.last ?? p.branch?.last ?? null; const line = [p.branch?.status_line, p.status_line].find((l) => l && !isByline(l)) ?? null; return (
               <li class="box-row project">
                 <div class="p-head">
                   <a class="p-name" href={treePath(name, ref, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
                   <span class="people">{p.authors.map((a) => <Who name={whoName(a)} kind={a.kind === "unknown" ? null : a.kind} forWhom={a.owner} link={false} />)}</span>
                 </div>
-                {line && <p class="p-status">{line}</p>}
+                {line && <p class="p-status clamp">{plain(line)}</p>}
                 <p class="small muted p-last">
                   {p.branch ? (
                     <>
@@ -125,14 +127,27 @@ const moreBranches = record.branches_total - record.branches.length;
       <section class="panel panel-pad stack" aria-labelledby="foryou-h">
         <h2 id="foryou-h">For you</h2>
         {record.for_you.length === 0 ? <p class="muted small">Nothing is asking for you right now.</p> : (
-          <ul class="rec-list">
-            {record.for_you.map((f) => (
-              <li>
-                <a href={`${blobPath(name, shortRef(f.branch), f.path)}#L${f.line}`}>{f.text}</a>
-                <div class="small muted"><span class="mono">{f.path}</span>{f.project && <> · {f.project}</>} · <Time at={at(f.last)} /></div>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul class="rec-list">
+              {forYouHead.map((f) => (
+                <li>
+                  <a class="clamp" href={`${blobPath(name, shortRef(f.branch), f.path)}#L${f.line}`}>{plain(f.text)}</a>
+                  <div class="small muted"><span class="mono">{f.path}</span>{f.project && <> · {f.project}</>} · <Time at={at(f.last)} /></div>
+                </li>
+              ))}
+            </ul>
+            {forYouRest.length > 0 && (
+              <details class="more">
+                <summary class="small">{forYouRest.length} more</summary>
+                <ul class="rec-list">{forYouRest.map((f) => (
+                <li>
+                  <a class="clamp" href={`${blobPath(name, shortRef(f.branch), f.path)}#L${f.line}`}>{plain(f.text)}</a>
+                  <div class="small muted"><span class="mono">{f.path}</span>{f.project && <> · {f.project}</>} · <Time at={at(f.last)} /></div>
+                </li>
+              ))}</ul>
+              </details>
+            )}
+          </>
         )}
       </section>
       <section class="panel panel-pad stack" aria-labelledby="doing-h">
@@ -178,5 +193,9 @@ const moreBranches = record.branches_total - record.branches.length;
   .path { overflow-wrap: anywhere; }
   .rec-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
   .rec-list li { overflow-wrap: anywhere; }
+  .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .p-status.clamp { -webkit-line-clamp: 2; line-clamp: 2; }
+  .more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
+  .more > .rec-list { margin-top: var(--space-3); }
   aside .panel > h2 { margin-bottom: 0; }
 </style>
