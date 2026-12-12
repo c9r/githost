@@ -11,6 +11,7 @@ import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
 import IdentityMark from "../../../components/IdentityMark.astro";
 import Label from "../../../components/Label.astro";
+import Time from "../../../components/Time.astro";
 import PlanUsage, { type PlanJson } from "../../../components/PlanUsage.astro";
 import BillingBox from "../../../components/BillingBox.astro";
 import { billingRedirect, checkoutNote, isBillingAction } from "../../../lib/billing";
@@ -57,6 +58,9 @@ if (Astro.request.method === "POST") {
         if (how === "invited") return go(`${login} is invited to be ${role === "owner" ? "an owner" : "a member"} of ${o.login}. They join once they accept.`);
         return go(`${login} is ${role === "owner" ? "an owner" : "a member"} of ${o.login}.`);
       }
+      case "cancel-invite":
+        await api.v3send("DELETE", `/orgs/${encodeURIComponent(o.login)}/invitations/${Number(form.get("id"))}`);
+        return go(`${login}'s invitation is canceled.`);
       case "remove-member":
         await removeMember(api, o.login, login);
         return go(`${login} is no longer a member, and has left its teams.`);
@@ -93,13 +97,17 @@ if (Astro.request.method === "POST") {
 
 // Plans: the org's plan, only on a host that has plans (Me.plans), so other hosts make no
 // call; its billing likewise only where the host has billing (Me.billing).
-const [members, teams, teamMembers, plan, billing] = await Promise.all([
+/** A pending invitation (H6): GitHub's org invitation, plus our expires_at. */
+interface Invite { id: number; login: string | null; role: string; inviter: { login: string } | null; created_at: string; expires_at?: string }
+const [members, teams, teamMembers, plan, billing, invites] = await Promise.all([
   loadOrgMembers(api, o.login),
   loadOrgTeams(api, o.login),
   team ? loadTeamMembers(api, o.login, team) : Promise.resolve(null),
   Astro.locals.me?.plans ? api.v3<PlanJson>(`/orgs/${encodeURIComponent(o.login)}/plan`).catch(() => null) : Promise.resolve(null),
   Astro.locals.me?.billing ? api.billing.view(o.login).catch((): BillingView | null => null) : Promise.resolve(null),
+  api.v3<Invite[]>(`/orgs/${encodeURIComponent(o.login)}/invitations`).catch((): Invite[] => []),
 ]);
+const canceling = q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
 const current = team ? teams?.find((t) => t.slug === team) : undefined;
 const removing = q.get("confirm") === "remove-member" ? members?.find((m) => m.login === q.get("login")) : undefined;
 const deleting = q.get("confirm") === "delete-team" ? current : undefined;
@@ -175,6 +183,38 @@ const BASE: { key: BaseRole; label: string }[] = [
             ))}
           </ul>
         ) : <p class="set-empty">No members yet.</p>}
+        {invites.length > 0 && (
+          <>
+            <h3 class="set-sub-h" id="invited-h">Invited <span class="set-count">{invites.length} waiting to accept</span></h3>
+            <ul class="set-rows inv-rows" aria-labelledby="invited-h">
+              {invites.map((i) => (
+                <li>
+                  <div class="set-row">
+                    <div class="set-who">
+                      <span class="set-icon" aria-hidden="true"><Icon name="mail" /></span>
+                      <div class="set-row-main">
+                        <p class="set-row-h"><span class="set-name">{i.login ?? "someone"}</span> {i.role === "admin" && <Label size="sm">owner</Label>}</p>
+                        <p class="set-row-d">Invited{i.inviter && <> by {i.inviter.login}</>} <Time at={Date.parse(i.created_at)} />{i.expires_at && <>, expires <Time at={Date.parse(i.expires_at)} format="long" /></>}</p>
+                      </div>
+                    </div>
+                    {canceling !== i && (
+                      <div class="set-row-side">
+                        <Button size="sm" href={`${orgSettingsPath(o.login, { confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} aria-label={`Cancel ${i.login ?? "the"} invitation`}>Cancel…</Button>
+                      </div>
+                    )}
+                  </div>
+                  {canceling === i && (
+                    <Confirm id="cancel-invite" title={`Cancel ${i.login ? `${i.login}'s` : "this"} invitation?`} action={here} value="cancel-invite" confirm="Yes, cancel it" cancel={here}>
+                      It stops working at once; they never join through it. You can invite them again.
+                      <input slot="fields" type="hidden" name="id" value={i.id} />
+                      <input slot="fields" type="hidden" name="login" value={i.login ?? ""} />
+                    </Confirm>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         <form method="post" action={here} class="set-add">
           <div class="field">
             <label for="member-login">Add a person or agent</label>
@@ -289,6 +329,17 @@ const BASE: { key: BaseRole; label: string }[] = [
   </div>
 </ProfileLayout>
 <style>
+  /* Pending invitations under the members, in the same sheet: a quiet subhead, then their rows. */
+  .set-sub-h {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-3) var(--card-pad) var(--space-2);
+    border-top: 1px solid var(--border-default);
+    font-size: var(--text-sm);
+    font-weight: var(--fw-semibold);
+  }
   .os-team.current {
     background: var(--bg-selected);
   }
