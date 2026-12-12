@@ -57,3 +57,35 @@ it("point-in-time recovery: administrators only, a moment or a bookmark, and wor
   expect(r.status).toBe(422);
   expect(((await r.json()) as { error: string }).error).toMatch(/point-in-time recovery refused/);
 });
+
+it("restores a person's sign-in identities and the invites, with their times, and refuses what doesn't fit", async () => {
+  const ada = await post("/api/users", { login: "ax-id" });
+  expect(ada.status).toBe(201);
+  await post("/api/users", { login: "ax-id2" });
+  await post("/api/principals", { name: "ax-id-bot", kind: "agent", owner: "ax-id", token: false });
+  const id = { provider: "github", issuer: "https://github.com", subject: "4242", email: "Ada@Example.com", createdAt: 1_700_000_000_000, lastUsedAt: 1_700_000_500_000 };
+  const r = await post("/api/admin/accounts/ax-id/identities", id);
+  expect([r.status, r.body.status]).toEqual([201, "linked"]);
+  expect((await post("/api/admin/accounts/ax-id/identities", id)).status).toBe(200);
+  // One identity signs in as one account; agents and unknown logins have none.
+  expect((await post("/api/admin/accounts/ax-id2/identities", id)).status).toBe(409);
+  expect((await post("/api/admin/accounts/ax-id-bot/identities", { ...id, subject: "1" })).status).toBe(404);
+  expect((await post("/api/admin/accounts/no-such/identities", { ...id, subject: "2" })).status).toBe(404);
+  expect((await post("/api/admin/accounts/ax-id/identities", { ...id, subject: "3", createdAt: "yesterday" })).status).toBe(400);
+  const nobody = await SELF.fetch("http://h/api/admin/accounts/ax-id/identities", {
+    method: "POST",
+    headers: { authorization: `Bearer ${ada.body.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...id, subject: "4" }),
+  });
+  expect(nobody.status).toBe(403);
+
+  const p = (await get("/api/admin/accounts/ax-id")).body as { identities: unknown[] };
+  expect(p.identities).toEqual([{ provider: "github", issuer: "https://github.com", subject: "4242", email: "ada@example.com", createdAt: 1_700_000_000_000, lastUsedAt: 1_700_000_500_000 }]);
+  expect(((await get("/api/admin/accounts/ax-id-bot")).body as { identities: unknown[] }).identities).toEqual([]);
+
+  // An invite as a backup recorded it: who invited, when, who used it.
+  const inv = { email: "ax-used@example.com", invitedBy: "someone", createdAt: 1_600_000_000_000, usedBy: "ax-id", usedAt: 1_600_000_100_000 };
+  expect((await post("/api/admin/signin/invites", inv)).status).toBe(201);
+  const s = (await get("/api/admin/signin")).body as { invites: Record<string, unknown>[] };
+  expect(s.invites.find((i) => i.email === "ax-used@example.com")).toEqual(inv);
+});

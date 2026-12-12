@@ -17,6 +17,7 @@ import { type Action, isRole, type Role, ROLES } from "./auth/actions";
 import { type Authenticated, type Authorized, authenticate, authorize, kindOf, legacyRole, readerOf } from "./auth/authorize";
 import { HOST_SESSION_COOKIE, SESSION_COOKIE, sessionCookieName } from "./auth/credentials";
 import { signInInfo, signInRoutes } from "./signin/api";
+import { normalizeEmail } from "./signin/signin-ops";
 import type { AccountInfo } from "./accounts/account";
 import { gitLine } from "./plans/plans-refusal";
 import { plansOn } from "./plans/plans-config";
@@ -775,8 +776,34 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         rateLimit: a!.type === "Organization" ? null : await stub.rateLimit(),
         revoked: a!.revokedAt !== null,
         createdAt: a!.createdAt,
+        // A person's sign-in identities (provider, issuer, subject, email, times): no secret is stored.
+        identities:
+          a!.type === "User"
+            ? (await registry(env).signinIdentities(a!.login)).map((i) => ({ provider: i.provider, issuer: i.issuer, subject: i.subject, email: i.email, createdAt: i.createdAt, lastUsedAt: i.lastUsedAt }))
+            : [],
       });
     }
+  }
+  // Restore a person's sign-in identity from a backup (scripts/backup.mjs): they sign in through
+  // their provider as before, with no token or session carried over. 1 call.
+  if (parts[0] === "admin" && parts[1] === "accounts" && parts[3] === "identities" && parts.length === 4 && m === "POST") {
+    if (!p.admin) fail(403, "administrators only");
+    const v = await body(req);
+    const time = (x: unknown, what: string) => (x === undefined || x === null ? undefined : Number.isSafeInteger(x) && (x as number) >= 0 ? (x as number) : fail(400, `${what} must be milliseconds since 1970`));
+    const email = v.email === undefined || v.email === null ? null : (normalizeEmail(str(v.email, "email", 254)) ?? fail(400, "not an email address"));
+    const r = await registry(env).signinRestoreIdentity(parts[2], {
+      provider: str(v.provider, "provider", 40),
+      issuer: str(v.issuer, "issuer", 500),
+      subject: str(v.subject, "subject", 255),
+      login: parts[2],
+      email,
+      createdAt: time(v.createdAt, "createdAt"),
+      lastUsedAt: time(v.lastUsedAt, "lastUsedAt"),
+    });
+    if (r === "missing") fail(404, "no person has that login here");
+    if (r === "other") fail(409, "that identity signs in as another account here");
+    if (r === "full") fail(409, "that person has as many linked identities as they may");
+    return json({ provider: v.provider, subject: v.subject, status: r === "ok" ? "linked" : "already" }, r === "ok" ? 201 : 200);
   }
 
   // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's
