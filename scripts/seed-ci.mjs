@@ -5,6 +5,7 @@
 //
 //   CI #1 on main: success; lint, build, then test (needs build), then package (needs lint, test)
 //   CI #2 on agents/builder-7/reverse: test fails, package skipped; re-run failed, attempt 2 fails again
+//   CI on perf/labels: its gate job succeeds (the pull request into stable it makes ready)
 //   Docs #1 on main: cancelled
 //   CI #3 on main: running now, test's log still live (the job page tails it)
 //   plus a check run an agent posted itself (license-scan) and two commit statuses on main.
@@ -193,6 +194,14 @@ export async function seedCi({ base, admin, human, runner }) {
     return r;
   });
 
+  // The gate on perf/labels, a pull request into stable whose rule asks githost to run it (app_id
+  // 15368): the job's check run satisfies it, so the pull request is ready to merge.
+  const gate = await step("gate on perf/labels (success)", async () => {
+    const r = await run("ci.yml", "CI", "perf/labels", [{ key: "gate", name: "gate", needs: [] }], 87, "pull_request");
+    await finish(r.jobIds.gate, story("gate", [checkout, install, { name: "Gate", run: "pnpm gate", lines: testsOk, secs: 12 }], 87), "success");
+    return r;
+  });
+
   // Docs #1 on main: cancelled while building the site.
   const docs = await step("Docs #1 (cancelled)", async () => {
     const r = await run("docs.yml", "Docs", "main", [{ key: "site", name: "Build the docs site", needs: [] }], 70);
@@ -235,6 +244,7 @@ export async function seedCi({ base, admin, human, runner }) {
   await clock(null);
   return {
     runs: { ok: ok?.runId, failed: bad?.runId, cancelled: docs?.runId, live: live?.runId },
+    gate: gate?.runId,
     jobs: { ok: ok?.jobIds.test, failed: bad2?.jobIds.test, live: live?.jobIds.test, cancelled: docs?.jobIds.site },
     main,
   };
