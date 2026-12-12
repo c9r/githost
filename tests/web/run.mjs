@@ -1732,7 +1732,7 @@ try {
     await b.get("/acceptance/atlas/runs/1");
     await b.post("/seen", { cursor: "0" });
     await b.get("/settings/agents");
-    await b.get("/front");
+    await b.get("/-/front");
     const b2 = browser();
     await b2.post("/signin", { name: "ada", token: ada.token });
     await b2.post("/signout", {});

@@ -51,7 +51,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     }
     if (unread.status === "fulfilled" && typeof unread.value?.unread === "number") ctx.locals.unread = unread.value.unread;
   }
-  // Signed out at /: the instance's public front page (pages/front.astro), served at / itself.
+  // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
   const front = !ctx.locals.me && path === "/" && (ctx.request.method === "GET" || ctx.request.method === "HEAD");
   if (!ctx.locals.me && !isPublic && !front) {
     const back = path + ctx.url.search;
@@ -59,7 +59,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
-  const res = await (front ? next("/front") : next());
+  const res = await (front ? next("/-/front") : next());
   const set = bookmarks.cookie(ctx.url.protocol === "https:");
   if (set) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
