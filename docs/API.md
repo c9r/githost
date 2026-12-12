@@ -428,9 +428,10 @@ Every repository endpoint and git itself ask one function, `can(subject, repo, a
 ## Refs, log, history and content
 
 ### `GET /api/repos/:repo/refs`
-`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool}]`: branches,
+`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool, "pull"?: number}]`: branches,
 tags and other refs. Pull request heads aren't listed (git fetches them as `refs/pull/<n>/head`;
-`GET …/pulls` lists the pull requests). `viewerCanPush` is whether a direct push by the caller to that ref would be
+`GET …/pulls` lists the pull requests), but a branch whose tip is a pull request's head (open,
+closed or merged) carries that pull request's `pull` number (the newest, if several). `viewerCanPush` is whether a direct push by the caller to that ref would be
 accepted (`can(contents:write, ref)`: role, ref scope and protection); false on protected refs
 even for admins.
 

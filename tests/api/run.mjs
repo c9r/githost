@@ -1587,6 +1587,9 @@ async function codeReads({ alice, rita, olga }) {
     const count = async (range) => Number(await git(w, "rev-list", "--count", range));
     eq([by.feat.ahead, by.feat.behind], [await count("main..feat"), await count("feat..main")], "feat against main");
     eq([by.feat.pull, by.feat.account], [null, null], "feat: no pull, no account");
+    // The refs listing marks a branch whose tip is a pull request's head ("Compare & pull request" skips it).
+    const listed = Object.fromEntries((await ok("GET", `/api/repos/${R}/refs`, as)).map((x) => [x.name, x.pull]));
+    eq([listed["refs/heads/topic"], listed["refs/heads/feat"]], [pr.number, undefined], "refs: pull on topic only");
     // Pages: one branch per page, following Link, give every branch once.
     const seen = [];
     let next = `${A}/branches?per_page=1`;
