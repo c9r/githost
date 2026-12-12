@@ -145,10 +145,10 @@ Per path:
 
 | Path | Subrequests |
 |---|---|
-| `info/refs` | Registry 1 + Repo 1 (+ engine 1 for `git-receive-pack`: prewarm, at most once a minute per repository per isolate) |
+| `info/refs` | Account 1 (the credential) + Repo 1 (authorizes and returns the v0 advertisement in the same call; + the owner's Account 1 when its facts aren't cached) (+ engine 1 for `git-receive-pack`: prewarm, at most once a minute per repository per isolate) |
 | Streamed clone | Registry 1 + Repo 1 + one R2 `get` per pack, at most 8 (`MAX_STREAM_PACKS`); past that the engine serves the clone |
 | Engine fetch | Registry 1 + Repo 1 + engine 1 |
-| Push | Registry 1 + Repo 2 + engine 1 (+ 1 R2 batch delete if refused) (+ 1 search queue send if the default branch moved) |
+| Push | Account 1 (the credential) + Repo 2 (authorize, which returns the live packs too; the ref update) + engine 1 (+ 1 R2 batch delete if refused) (+ 1 search queue send if the default branch moved) |
 | Code search | Registry 2 + Search 1 + engine 1 |
 | Search queue consumer | per repository, at most 2 per batch: Search 2 + Repo 1 + engine 1 + R2 delete 1 |
 

@@ -424,18 +424,18 @@ export async function run(t) {
 // The git transport: `{git}` is /<owner>/<repo>(.git). A streamed clone's R2 reads (≤ 8) come
 // after the header and aren't in these counts (see the table).
 const CEILINGS = {
-  "GET {git}/info/refs?service=git-upload-pack": 4,
-  "GET {git}/info/refs?service=git-receive-pack": 5, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
+  "GET {git}/info/refs?service=git-upload-pack": 3,
+  "GET {git}/info/refs?service=git-receive-pack": 4, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
   "POST {git}/git-upload-pack": 5,
-  // 6 with or without a pack: the engine adopts a stored pack lazily (no commit call); flat in
+  // 5 with or without a pack (the live packs ride on the authorizing Repo DO call): the engine adopts a stored pack lazily (no commit call); flat in
   // refs (2000 in one push) and bytes (40 MiB).
-  "POST {git}/git-receive-pack": 6,
-  "POST {git}/git-receive-pack (refs only)": 6,
+  "POST {git}/git-receive-pack": 5,
+  "POST {git}/git-receive-pack (refs only)": 5,
   // A push's reviews: titles in one engine call, all opened in one Repo DO call (collab-engine's
   // #40, after this audit found 8 + 3 per refs/for ref); at most 20 refs/for refs, refused whole past that.
-  "POST {git}/git-receive-pack (one refs/for ref)": 12,
-  "POST {git}/git-receive-pack (20 refs/for refs)": 12,
-  "POST {git}/git-receive-pack (21 refs/for refs)": 12,
+  "POST {git}/git-receive-pack (one refs/for ref)": 11,
+  "POST {git}/git-receive-pack (20 refs/for refs)": 11,
+  "POST {git}/git-receive-pack (21 refs/for refs)": 11,
   // /api code reads (docs/API.md, "Code").
   "GET {api}/tree": 5, "GET {api}/blob": 5, "GET {api}/raw": 5, "GET {api}/highlight": 5, "GET {api}/readme": 5,
   // Blame: + 1 Repo DO call joining provenance over the distinct commits shown (≤2000).
