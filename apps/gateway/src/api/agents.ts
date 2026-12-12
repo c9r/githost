@@ -23,12 +23,11 @@ import { fullUser, iso } from "./shapes";
 import { ghFail, ghJson, pageResponse, paging, type Route, type V3Ctx } from "./v3";
 import { registryWrite } from "../registry-client";
 import { tenantStub } from "../env";
-import { tenantOfLogin } from "../events/tenant-reads";
 
 const MAX_NAME = 255;
 const MAX_BIO = 160;
 
-type Owner = { login: string; type: "User" | "Organization" };
+type Owner = { login: string; type: "User" | "Organization"; id?: number };
 
 type Stats = { repos: number; pushedAt: number | null };
 
@@ -110,7 +109,7 @@ async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
     if (!role) ghFail(404, "Not Found");
     if (write && role !== "owner") ghFail(403, "organization owners only");
   }
-  return { login: view!.login, type: "Organization" };
+  return { login: view!.login, type: "Organization", id: view!.id };
 }
 
 async function listAgents(c: V3Ctx): Promise<Response> {
@@ -123,8 +122,8 @@ async function listAgents(c: V3Ctx): Promise<Response> {
   const page = rows.slice(0, pg.perPage);
   const more = rows.length > pg.perPage;
   // What each can reach and when it last pushed: one call to the owner's tenant (every agent of
-  // one owner lives there), after its id from the directory for an org (a person's is the caller's).
-  const t = page.length ? (c.params.org === undefined ? c.subject.id : await tenantOfLogin(c.env, owner.login)) : null;
+  // one owner lives there): an org's id, or the caller's for a person's.
+  const t = page.length ? (owner.id ?? c.subject.id) : null;
   const stats: Record<string, Stats> = t ? await tenantStub(c.env, t).agentStats(page.map((a) => ({ login: a.login, id: a.id }))) : {};
   const res = pageResponse(c, pg, page.map((a) => agentShape(c.origin, owner, a, stats[a.login] ?? { repos: 0, pushedAt: null })), more);
   // `next` continues after the page's last login, so every page costs one bounded call.
