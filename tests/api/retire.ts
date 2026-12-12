@@ -8,10 +8,43 @@
 // notice, and a later @mention of the worker reaches the project lead, saying so.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Helpers } from "./types.ts";
 
-export async function run(t) {
-  const { check, expect, eq, ok, call, git, sh, tmp, bearer, remote, R } = t;
-  const poll = async (f, okf, what) => {
+interface User {
+  name: string;
+  token: string;
+}
+interface Login {
+  login: string;
+}
+/** An account's page, as the tree shows it. */
+interface Agent {
+  id: number;
+  login: string;
+  retired_at: string;
+  revoked: boolean;
+  cascade: { kind: string } | null;
+  creator?: Login;
+  chain?: Login[];
+}
+interface Item {
+  number: number;
+  user: Login;
+  assignees: Login[];
+  auto_merge: { enabled_by?: Login } | null;
+}
+interface Thread {
+  reason: string;
+  subject: { url: string };
+  retired_mention?: unknown;
+}
+/** Who a call is made as: a token (and a name, where a git remote is made). */
+type Actor = { name: string; token: string };
+
+export async function run(t: Helpers) {
+  const expect: Helpers["expect"] = t.expect;
+  const { check, eq, ok, call, git, sh, tmp, bearer, remote, R } = t;
+  const poll = async <T>(f: () => Promise<T>, okf: (v: T) => unknown, what: string) => {
     const t0 = Date.now();
     for (;;) {
       const v = await f();
@@ -20,13 +53,13 @@ export async function run(t) {
       await new Promise((r) => setTimeout(r, 50));
     }
   };
-  const as = (a) => ({ auth: bearer(a) });
+  const as = (a: { token: string }) => ({ auth: bearer(a) });
   /** A full-access token for an agent (the administrator's rotation, as an operator hands one over). */
-  const agentOf = async (login) => ({ name: login, token: (await ok("POST", `/api/principals/${login}/token`)).token });
+  const agentOf = async (login: string): Promise<Actor> => ({ name: login, token: (await ok<{ token: string }>("POST", `/api/principals/${login}/token`)).token });
   const ALL = { permissions: { contents: "write", issues: "write", pull_requests: "write", metadata: "read" }, repositories: "all" };
 
   // The tree: a person, their lead, the lead's project lead, and its worker.
-  const person = await ok("POST", "/api/users", { body: { login: `rt-person-${R}` } });
+  const person = await ok<User>("POST", "/api/users", { body: { login: `rt-person-${R}` } });
   const leadLogin = `rt-lead-${R}`;
   await ok("POST", "/api/v3/user/agents", { ...as(person), body: { login: leadLogin } });
   const lead = await agentOf(leadLogin);
@@ -34,9 +67,9 @@ export async function run(t) {
   await ok("POST", "/api/v3/user/agents", { ...as(lead), body: { login: pleadLogin, grant: ALL } });
   const plead = await agentOf(pleadLogin);
   const workerLogin = `rt-worker-${R}`;
-  const made = await ok("POST", "/api/v3/user/agents", { ...as(plead), body: { login: workerLogin, grant: ALL } });
+  const made = await ok<Agent>("POST", "/api/v3/user/agents", { ...as(plead), body: { login: workerLogin, grant: ALL } });
   const worker = await agentOf(workerLogin);
-  const stranger = await ok("POST", "/api/users", { body: { login: `rt-stranger-${R}` } });
+  const stranger = await ok<User>("POST", "/api/users", { body: { login: `rt-stranger-${R}` } });
   // The worker made agents too: a sub-agent, and that one's own.
   const NARROW = { permissions: { contents: "read", metadata: "read" }, repositories: "all" };
   const subLogin = `rt-sub-${R}`;
@@ -51,12 +84,12 @@ export async function run(t) {
   // main needs a check before anything merges, so the worker's auto-merge waits.
   const work = join(tmp, "rt");
   await git(tmp, "init", "-q", "-b", "main", work);
-  const commit = async (file) => {
+  const commit = async (file: string) => {
     writeFileSync(join(work, file), `${file} ${Math.random()}\n`);
     await git(work, "add", ".");
     await git(work, "commit", "-q", "-m", file);
   };
-  const push = async (who, ref) => {
+  const push = async (who: Actor, ref: string) => {
     const r = await sh("git", ["push", remote(repo, who), ref], work);
     eq(r.code, 0, `push ${ref} as ${who.name}: ${r.stderr}`);
   };
@@ -69,18 +102,18 @@ export async function run(t) {
   await git(work, "checkout", "-q", "-b", "w1");
   await commit("w1.txt");
   await push(worker, "HEAD:refs/heads/w1");
-  const mine = await ok("POST", `${V}/pulls`, { ...as(worker), body: { title: "Worker's change", head: "w1", base: "main" } });
-  const am = await ok("PUT", `${V}/pulls/${mine.number}/auto-merge`, { ...as(worker), body: {} });
+  const mine = await ok<Item>("POST", `${V}/pulls`, { ...as(worker), body: { title: "Worker's change", head: "w1", base: "main" } });
+  const am = await ok<Item>("PUT", `${V}/pulls/${mine.number}/auto-merge`, { ...as(worker), body: {} });
   eq(am.auto_merge?.enabled_by?.login, workerLogin, "the worker's auto-merge is on");
   await git(work, "checkout", "-q", "main");
   await git(work, "checkout", "-q", "-b", "p1");
   await commit("p1.txt");
   await push(person, "HEAD:refs/heads/p1");
-  const theirs = await ok("POST", `${V}/pulls`, { ...as(person), body: { title: "Person's change", head: "p1", base: "main" } });
+  const theirs = await ok<Item>("POST", `${V}/pulls`, { ...as(person), body: { title: "Person's change", head: "p1", base: "main" } });
   await ok("POST", `${V}/pulls/${theirs.number}/requested_reviewers`, { ...as(person), body: { reviewers: [workerLogin] } });
-  const issue = await ok("POST", `${V}/issues`, { ...as(person), body: { title: "Tabs crash the parser", assignees: [workerLogin] } });
+  const issue = await ok<Item>("POST", `${V}/issues`, { ...as(person), body: { title: "Tabs crash the parser", assignees: [workerLogin] } });
   // A closed issue it was assigned stays as it is.
-  const closed = await ok("POST", `${V}/issues`, { ...as(person), body: { title: "Old", assignees: [workerLogin] } });
+  const closed = await ok<Item>("POST", `${V}/issues`, { ...as(person), body: { title: "Old", assignees: [workerLogin] } });
   await ok("PATCH", `${V}/issues/${closed.number}`, { ...as(person), body: { state: "closed" } });
 
   // Another person's repository, where the whole chain was given a role and the worker an issue;
@@ -89,14 +122,14 @@ export async function run(t) {
   await ok("POST", "/api/repos", { ...as(stranger), body: { owner: stranger.name, name: sideName, visibility: "private" } });
   const S = `/api/v3/repos/${stranger.name}/${sideName}`;
   for (const login of [person.name, leadLogin, pleadLogin, workerLogin]) {
-    const inv = await ok("PUT", `${S}/collaborators/${login}`, { ...as(stranger), body: { permission: "push" } });
+    const inv = await ok<{ id?: number } | null>("PUT", `${S}/collaborators/${login}`, { ...as(stranger), body: { permission: "push" } });
     if (inv && typeof inv.id === "number") await ok("PATCH", `/api/v3/users/${login}/repository_invitations/${inv.id}`, as(person));
   }
-  const far = await ok("POST", `${S}/issues`, { ...as(stranger), body: { title: "Over there", assignees: [workerLogin] } });
+  const far = await ok<Item>("POST", `${S}/issues`, { ...as(stranger), body: { title: "Over there", assignees: [workerLogin] } });
 
   // The worker's own involvement index has all four before it's retired (they reach it by queue).
   await poll(
-    async () => (await ok("GET", `/api/v3/search/issues?q=${encodeURIComponent(`involves:${workerLogin} is:open`)}`, as(worker))).items.map((i) => `${i.repository_url.split("/").pop()}#${i.number}`).sort(),
+    async () => (await ok<{ items: { repository_url: string; number: number }[] }>("GET", `/api/v3/search/issues?q=${encodeURIComponent(`involves:${workerLogin} is:open`)}`, as(worker))).items.map((i) => `${i.repository_url.split("/").pop()}#${i.number}`).sort(),
     (ns) => [mine.number, theirs.number, issue.number].every((n) => ns.includes(`${repo}#${n}`)) && ns.includes(`${sideName}#${far.number}`),
     "the worker's involvement index",
   );
@@ -110,72 +143,72 @@ export async function run(t) {
     eq((await call("POST", `/api/v3/users/rt-nobody-${R}/retire`, as(plead))).status, 404, "no such agent");
   });
 
-  let retired;
+  let retired: Agent;
   await check("retire: the project lead retires its worker: 202, retired_at, the cascade shown, and the worker stops at once", async () => {
-    const r = await call("POST", `/api/v3/users/${workerLogin}/retire`, as(plead));
+    const r = await call<Agent>("POST", `/api/v3/users/${workerLogin}/retire`, as(plead));
     eq(r.status, 202, `retire: ${r.text}`);
     retired = r.json;
     eq([retired.login, retired.revoked, typeof retired.retired_at, retired.cascade?.kind], [workerLogin, true, "string", "retire"], `the answer ${r.text}`);
     eq((await call("GET", "/api/v3/user", as(worker))).status, 401, "its token ends at once");
-    const again = await call("POST", `/api/v3/users/${workerLogin}/retire`, as(lead));
+    const again = await call<Agent>("POST", `/api/v3/users/${workerLogin}/retire`, as(lead));
     eq([again.status, again.json?.retired_at], [200, retired.retired_at], "retiring again (by an ancestor) changes nothing");
   });
 
   await check("retire: its open work moves to the project lead, a bounded page at a time, and the cascade clears", async () => {
-    const page = await poll(() => ok("GET", `/api/v3/users/${workerLogin}`, as(person)), (u) => u.cascade === null, "the hand-back finishes");
+    const page = await poll(() => ok<Agent>("GET", `/api/v3/users/${workerLogin}`, as(person)), (u) => u.cascade === null, "the hand-back finishes");
     eq([page.retired_at, page.creator?.login], [retired.retired_at, pleadLogin], "its page: retired, its creator kept");
-    const pr = await ok("GET", `${V}/pulls/${mine.number}`, as(person));
+    const pr = await ok<Item>("GET", `${V}/pulls/${mine.number}`, as(person));
     eq([pr.user.login, pr.assignees.map((a) => a.login), pr.auto_merge], [workerLogin, [pleadLogin], null], "its pull request keeps its author, gains the project lead, and its auto-merge is off");
-    const reviewers = await ok("GET", `${V}/pulls/${theirs.number}/requested_reviewers`, as(person));
+    const reviewers = await ok<{ users: Login[] }>("GET", `${V}/pulls/${theirs.number}/requested_reviewers`, as(person));
     eq(reviewers.users.map((u) => u.login), [pleadLogin], "the review request moved");
-    const is = await ok("GET", `${V}/issues/${issue.number}`, as(person));
+    const is = await ok<Item>("GET", `${V}/issues/${issue.number}`, as(person));
     eq(is.assignees.map((a) => a.login), [pleadLogin], "the assignment moved");
-    const old = await ok("GET", `${V}/issues/${closed.number}`, as(person));
+    const old = await ok<Item>("GET", `${V}/issues/${closed.number}`, as(person));
     eq(old.assignees.map((a) => a.login), [workerLogin], "a closed issue is left as it was");
-    const there = await ok("GET", `/api/v3/repos/${stranger.name}/${sideName}/issues/${far.number}`, as(stranger));
+    const there = await ok<Item>("GET", `/api/v3/repos/${stranger.name}/${sideName}/issues/${far.number}`, as(stranger));
     eq(there.assignees.map((a) => a.login), [], "where the project lead can't reach: the worker leaves it, nobody is added");
-    const tl = await ok("GET", `${V}/issues/${mine.number}/timeline?per_page=100`, as(person));
+    const tl = await ok<{ event: string }[]>("GET", `${V}/issues/${mine.number}/timeline?per_page=100`, as(person));
     expect(tl.some((e) => e.event === "auto_merge_disabled"), `auto_merge_disabled on the timeline: ${JSON.stringify(tl.map((e) => e.event))}`);
   });
 
   await check("retire: the agents it made move up to the project lead and keep working; their chains follow, down the tree", async () => {
-    const links = (u) => (u.chain ?? []).map((l) => l.login);
+    const links = (u: Agent) => (u.chain ?? []).map((l) => l.login);
     const up = [pleadLogin, leadLogin, person.name];
-    const s1 = await poll(() => ok("GET", `/api/v3/users/${subLogin}`, as(person)), (u) => u.creator?.login === pleadLogin, "the sub-agent moves up");
+    const s1 = await poll(() => ok<Agent>("GET", `/api/v3/users/${subLogin}`, as(person)), (u) => u.creator?.login === pleadLogin, "the sub-agent moves up");
     eq(links(s1), up, "its chain");
-    const s2 = await poll(() => ok("GET", `/api/v3/users/${subsubLogin}`, as(person)), (u) => links(u)[1] === pleadLogin, "its own agent's chain follows");
+    const s2 = await poll(() => ok<Agent>("GET", `/api/v3/users/${subsubLogin}`, as(person)), (u) => links(u)[1] === pleadLogin, "its own agent's chain follows");
     eq([s2.creator?.login, links(s2)], [subLogin, [subLogin, ...up]], "the next level down");
     eq((await call("GET", "/api/v3/user", as(sub))).status, 200, "the sub-agent still works");
     eq((await call("GET", "/api/v3/user", as(await agentOf(subsubLogin)))).status, 200, "and its own");
-    const mine = await poll(() => ok("GET", "/api/v3/user/agents", as(plead)), (as_) => as_.some((a) => a.login === subLogin), "the project lead lists it");
+    const mine = await poll(() => ok<Login[]>("GET", "/api/v3/user/agents", as(plead)), (as_) => as_.some((a) => a.login === subLogin), "the project lead lists it");
     eq(mine.map((a) => a.login).sort(), [subLogin, workerLogin].sort(), "the project lead's agents: the retired worker and the one that moved up");
   });
 
   await check("retire: the project lead hears of each item, though it retired the worker itself, and gets one notice", async () => {
     const threads = await poll(
-      () => ok("GET", "/api/v3/notifications?all=true", as(plead)),
+      () => ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(plead)),
       (ts) => [mine.number, theirs.number, issue.number].every((n) => ts.some((x) => x.subject.url.endsWith(`/${n}`))),
       "the project lead's notifications",
     );
-    const reason = (n) => threads.find((x) => x.subject.url.endsWith(`/${n}`))?.reason;
+    const reason = (n: number) => threads.find((x) => x.subject.url.endsWith(`/${n}`))?.reason;
     eq([reason(mine.number), reason(theirs.number), reason(issue.number)], ["assign", "review_requested", "assign"], "reasons");
-    const notices = await poll(() => ok("GET", "/api/v3/user/notices?all=true", as(plead)), (ns) => ns.some((n) => n.subject.title.includes(workerLogin)), "the notice");
+    const notices = await poll(() => ok<{ subject: { title: string } }[]>("GET", "/api/v3/user/notices?all=true", as(plead)), (ns) => ns.some((n) => n.subject.title.includes(workerLogin)), "the notice");
     const n = notices.find((x) => x.subject.title.includes(workerLogin));
-    expect(/3 open items were handed to you; 1 item in a repository you can't reach was left unassigned; 1 agent it made reports to you now$/.test(n.subject.title), `notice: ${n.subject.title}`);
-    expect(!n.subject.title.includes(sideName), "the notice names no repository it can't reach");
+    expect(/3 open items were handed to you; 1 item in a repository you can't reach was left unassigned; 1 agent it made reports to you now$/.test(n!.subject.title), `notice: ${n!.subject.title}`);
+    expect(!n!.subject.title.includes(sideName), "the notice names no repository it can't reach");
   });
 
   await check("retire: a later @mention of the worker reaches the project lead, and says so", async () => {
-    const later = await ok("POST", `${V}/issues`, { ...as(person), body: { title: "Follow-up", body: `@${workerLogin} what about tabs?` } });
-    const ts = await poll(() => ok("GET", "/api/v3/notifications?all=true", as(plead)), (xs) => xs.some((x) => x.subject.url.endsWith(`/${later.number}`)), "the mention");
+    const later = await ok<Item>("POST", `${V}/issues`, { ...as(person), body: { title: "Follow-up", body: `@${workerLogin} what about tabs?` } });
+    const ts = await poll(() => ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(plead)), (xs) => xs.some((x) => x.subject.url.endsWith(`/${later.number}`)), "the mention");
     const th = ts.find((x) => x.subject.url.endsWith(`/${later.number}`));
-    eq([th.reason, th.retired_mention], ["mention", { login: workerLogin }], "a mention, for the retired worker");
+    eq([th!.reason, th!.retired_mention], ["mention", { login: workerLogin }], "a mention, for the retired worker");
   });
 
   await check("retire: for good: no restore, and its login is never freed", async () => {
     eq((await call("POST", `/api/v3/user/agents/${workerLogin}/restore`, as(person))).status, 404, "restore");
     const again = await call("POST", "/api/v3/user/agents", { ...as(person), body: { login: workerLogin } });
     eq(again.status, 422, `the login: ${again.text}`);
-    eq((await ok("GET", `/api/v3/users/${workerLogin}`, as(person))).id, made.id, "the account stays, under its name");
+    eq((await ok<Agent>("GET", `/api/v3/users/${workerLogin}`, as(person))).id, made.id, "the account stays, under its name");
   });
 }
