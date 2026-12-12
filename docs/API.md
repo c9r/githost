@@ -844,6 +844,12 @@ paths are unknown and nothing is recorded for it, never a wrong list. Paths add 
 pushes, up to **1,000**. They go when the branch is deleted, when its pull request is merged or
 closed, or after **30 days** without a push.
 
+A branch and the base of its open pull request are one line of work, not an overlap: a branch cut
+from `stable` carries `stable`'s changes, so the two are never reported to each other (at push, in
+events, by `GET …/overlaps?ref=`, or on the pull request page), whichever way round. Other branches
+built on each other without a pull request between them still show; each check looks up at most
+50 other branches.
+
 **At push.** Each pushed branch whose push changed paths that other active work also changes gets
 up to 3 `remote:` lines, newest other push first, then one line with the rest and a link to a page
 a person can open from the terminal: the newest other work's pull request (its files), or that
