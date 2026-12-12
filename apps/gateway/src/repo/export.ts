@@ -15,6 +15,7 @@
 //
 // The copies are local SQLite work (no subrequests); everything that crosses a boundary is a
 // bounded page.
+import { ftsRebuild } from "../search/repo";
 import { appliedMigrations, applyAspectMigrations, type Migration } from "../migrate";
 import { r2Layout } from "../layout";
 
@@ -45,6 +46,15 @@ export const NOT_EXPORTED: Record<string, string> = {
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
   ci_concurrency: "CI work in flight",
+  // Search (src/search/repo.ts): derived, and rebuilt. The issue and comment indexes are rebuilt
+  // from their tables by the restore; commits and code are rebuilt from git by the search queue.
+  issues_fts: "search index: rebuilt from the issues table on restore",
+  comments_fts: "search index: rebuilt from the comments table on restore",
+  commits_fts: "search index: rebuilt from git by the commit walk",
+  commit_index: "search index: rebuilt from git by the commit walk",
+  commit_walk: "search index: the commit walk starts again",
+  code_index: "code search manifest: its segments are rebuilt from git (BACKUP.md)",
+  code_garbage: "code search segments awaiting deletion",
 };
 /** Meta keys that belong to the repository a restore lands in, not to the export. */
 const IDENTITY_META = ["key", "name", "full_name", "repo_id", "network", "parent", "parent_id", "fork", "org", "org_id", "org_login", "secrets_key_id", "secrets_pk", "secrets_sk", "state_v", "state_dirty"];
@@ -73,12 +83,18 @@ const q = (name: string) => `"${name.replace(/"/g, '""')}"`;
 const snap = (t: string) => `_x_${t}`;
 type Row = Record<string, SqlStorageValue>;
 
-/** The Repo DO's own tables (not SQLite's, Cloudflare's, or the snapshot and staging ones). */
+/**
+ * The Repo DO's own tables (not SQLite's, Cloudflare's, or the snapshot and staging ones). An FTS5
+ * table is one of them; its shadow tables (`<name>_data`, `_idx`, …) are not: they belong to it,
+ * go when it's dropped, and can't be dropped or copied on their own.
+ */
 function userTables(sql: SqlStorage): string[] {
-  return sql
-    .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name")
-    .toArray()
-    .map((r) => r.name);
+  const all = sql
+    .exec<{ name: string; sql: string | null }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name")
+    .toArray();
+  const virtual = all.filter((t) => /^CREATE VIRTUAL TABLE/i.test(t.sql ?? "")).map((t) => t.name);
+  const shadow = (n: string) => virtual.some((v) => n.startsWith(`${v}_`) && /^(data|idx|docsize|config|content)$/.test(n.slice(v.length + 1)));
+  return all.map((r) => r.name).filter((n) => !shadow(n));
 }
 const columnsOf = (sql: SqlStorage, t: string) => sql.exec<{ name: string }>("SELECT name FROM pragma_table_info(?)", t).toArray().map((c) => c.name);
 const meta = (sql: SqlStorage, k: string) => {
@@ -335,6 +351,8 @@ export function restoreCommit(storage: DurableObjectStorage, id: string, list: r
     sql.exec("UPDATE repo_events SET sent = 1");
     sql.exec("UPDATE hooks SET active = 0");
     sql.exec("UPDATE reviews SET dirty = 1");
+    // The issue and comment indexes, from the rows just restored (their triggers saw only part).
+    ftsRebuild(sql);
     restoreDrop(sql);
     return n;
   });
