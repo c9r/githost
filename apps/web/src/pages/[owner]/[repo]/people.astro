@@ -27,7 +27,7 @@ const whole = !after && !page.next && !page.trimmed;
 ---
 <Layout title={`People · ${name}`} repo={{ name, tab: "code" }}>
   <PageHeader title="People">
-    <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : page.trimmed ? "People and agents with a role here that you may see" : "Everyone with a role here"}, and where it comes from.</Fragment>
+    <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : "People and agents with a role here"}, and where it comes from.</Fragment>
   </PageHeader>
   {page.shown === 0 ? (
     <Blankslate icon="people" title={after ? "No one further" : "No one yet"}>{after ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
