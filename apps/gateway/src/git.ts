@@ -218,7 +218,7 @@ export async function receivePack(
   // plans, the owner's Account DO admits the push (storage) and records its engine time, in
   // parallel (1 call).
   const payer = plansOn(env) ? accountStub(env, repo.owner) : null;
-  const [live, admission] = await Promise.all([auth.also?.packs ?? stub.packList(), payer ? payer.admitPush(repo.key) : null]);
+  const [live, admission] = await Promise.all([(async (): Promise<{ key: string }[]> => auth.also?.packs ?? (await stub.packList()))(), payer ? payer.admitPush(repo.key) : null]);
   if (admission && !admission.ok) {
     await whole.cancel().catch(() => {});
     return pushRefused(admission.refusal, origin);

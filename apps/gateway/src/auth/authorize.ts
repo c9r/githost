@@ -5,7 +5,7 @@
 import { homeOf } from "../events/tenant-reads";
 import type { AccountInfo, OwnerView, Verified } from "../accounts/account";
 import type { RepoPolicyPart } from "../repo/access";
-import type { AccessAlso } from "../repo";
+import type { AccessAlso, AccessAnswer } from "../repo";
 import { ACCEPTANCE_ORG, loginShaped, type RepoName } from "../accounts/names";
 import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
