@@ -63,7 +63,8 @@ export const ROUTES: Route[] = [
   // branch's outgoing fork pull requests; pushes that move the default branch (their commit
   // messages close and reference issues); a public repository's references to other ones.
   { binding: "COLLAB_QUEUE", wants: collabWants },
-  { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && !!b.notify?.participants.length },
+  // Notifications, and involvement snapshots for the involved people's Inbox DOs (search/involve.ts).
+  { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && (!!b.notify?.participants.length || !!b.involved) },
   // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
   { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
   // Search indexes the default branch's code and commits: pushes that move it (merges included)

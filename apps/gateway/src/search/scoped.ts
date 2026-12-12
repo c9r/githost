@@ -18,7 +18,7 @@ export const CANNOT = "The listed users and repositories cannot be searched eith
 const HINTS: Record<"code" | "commits" | "issues", string> = {
   code: "Code search needs a repository: add repo:owner/name (up to 5).",
   commits: "Commit search needs a repository: add repo:owner/name (up to 5).",
-  issues: "Issue and pull request search needs a scope: add repo:owner/name (up to 5).",
+  issues: "Issue and pull request search needs a scope: add repo:owner/name (up to 5), or involves:@me (author:, assignee:, mentions:, commenter: and review-requested: take @me or one of your agents too).",
 };
 
 /** GitHub's Validation Failed for a query without a scope, with the qualifiers that would give it one. */
