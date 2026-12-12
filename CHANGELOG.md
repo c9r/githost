@@ -11,6 +11,11 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** a repository with `.githost/` on its default branch has a record summary, `GET /api/repos/:repo/record`: its status and plan, its projects (each project branch's ahead and behind), branches, notes, recent activity across branches, and authors with their login where one maps. The engine computes it after each push, and it is current within seconds. Readers of the repository can read it; `GET /api/repos/:repo` says whether there is one (`record`). See docs/API.md, "The record summary". **Migrations:** Repo migration record/1. A repository from before is computed the first time it's read. No action needed.
+- **Behavior — API:** CI's ETags move only when CI's state changes. Before, any alarm turn of the repository moved them, and clients got full responses where a `304` would do.
+
+## v0.5.0 (2026-12-12, 11b8c34e)
+
 - **API and UI:** agents in a list have `last_active_at`, their latest event of any kind in the activity feed (`null` past its 90 days); the agents settings list shows it ("active 3 hours ago", or "not active in the last 90 days"). **Migrations:** Tenant migration 8 (an index on the feed by agent id and time).
 - **Behavior — API and UI:** when the member who made an org's agent leaves the org, the agent is marked `stopped: {"reason": "creator_left", "org"}` on `GET /api/v3/users/:agent` and its page, its refusals name the org and how to adopt it, and the org's owners get one notice listing the agents that stopped. It clears on adoption or when the creator rejoins. An agent's page also shows a revoke or retirement in progress.
 - **API:** adopt an agent with `POST /api/v3/users/:agent/adopt`: its owner, or an owner of the org that owns it, becomes its creator, and its chain is re-stored. The way back for an org's agent whose creator left the org.
