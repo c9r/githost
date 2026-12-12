@@ -87,8 +87,12 @@ for (const t of threads) {
   g.push(t);
   groups.set(t.repository.full_name, g);
 }
-const repos = [...new Set(recent.map((t) => t.repository.full_name))].sort();
-if (repo && !repos.includes(repo)) repos.unshift(repo);
+const inbox = [...new Set(recent.map((t) => t.repository.full_name))].sort();
+/** An org's invitation is the org's own thread (its "repository" is the org): listed under Organizations. */
+const isOrg = (full: string) => recent.filter((t) => t.repository.full_name === full).every((t) => t.subject.type === "OrganizationInvitation");
+const repos = inbox.filter((r) => !isOrg(r));
+const orgs = inbox.filter(isOrg);
+if (repo && !repos.includes(repo) && !orgs.includes(repo)) repos.unshift(repo);
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
@@ -147,9 +151,10 @@ const views = [
   { label: "All", href: here({ view: "all", page: null }), icon: "bell" as const, current: view === "all" },
 ];
 const repoItems = [
-  { label: "Every repository", href: here({ repo: null, page: null }), current: !repo },
-  ...repos.map((r) => ({ label: handle(r), href: here({ repo: r, page: null }), current: r === repo })),
+  { label: "Every repository", full: "", href: here({ repo: null, page: null }), current: !repo },
+  ...repos.map((r) => ({ label: handle(r), full: r, href: here({ repo: r, page: null }), current: r === repo })),
 ];
+const orgItems = orgs.map((r) => ({ label: r, full: r, href: here({ repo: r, page: null }), current: r === repo }));
 const older = threads.length === PER_PAGE ? here({ page: page + 1 }) : undefined;
 const newer = page > 1 ? here({ page: page - 1 > 1 ? page - 1 : null }) : undefined;
 const anyUnread = threads.some((t) => t.unread) || notices.some((t) => t.unread);
@@ -180,11 +185,19 @@ const unreadAll = recent.filter((t) => t.unread).length;
           {views.map((v) => <li><a href={v.href} aria-current={v.current ? "page" : undefined}><Icon name={v.icon} /><span>{v.label}</span>{v.label === "Unread" && unreadAll > 0 && <span class="nt-count">{unreadAll}</span>}</a></li>)}
         </ul>
       </nav>
-      {repos.length > 0 && (
+      {inbox.length > 0 && (
         <nav aria-labelledby="nt-repos-h" class="nt-repos">
           <p id="nt-repos-h" class="nt-nav-h">Repositories</p>
           <ul>
-            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.label !== "Every repository" && (unreadIn.get(repos.find((x) => handle(x) === r.label) ?? "") ?? 0) > 0 && <span class="nt-count">{unreadIn.get(repos.find((x) => handle(x) === r.label)!)}</span>}</a></li>)}
+            {repoItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{r.full && (unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count">{unreadIn.get(r.full)}</span>}</a></li>)}
+          </ul>
+        </nav>
+      )}
+      {orgItems.length > 0 && (
+        <nav aria-labelledby="nt-orgs-h" class="nt-repos">
+          <p id="nt-orgs-h" class="nt-nav-h">Organizations</p>
+          <ul>
+            {orgItems.map((r) => <li><a href={r.href} aria-current={r.current ? "page" : undefined}><span>{r.label}</span>{(unreadIn.get(r.full) ?? 0) > 0 && <span class="nt-count">{unreadIn.get(r.full)}</span>}</a></li>)}
           </ul>
         </nav>
       )}
