@@ -804,7 +804,7 @@ try {
     const out = await browser().get("/acceptance/atlas/people");
     expect(out.status === 303 && out.location === "/signin?next=%2Facceptance%2Fatlas%2Fpeople", `signed out: ${out.status} ${out.location}`);
     const code = await c.get("/acceptance/atlas");
-    expect(/Who has access<\/h2>\s*<a [^>]*href="\/acceptance\/atlas\/people"[^>]*>See all<\/a>/.test(code.html), "the code page's Who has access has no See all");
+    expect(/Added directly<\/h2>\s*<a [^>]*href="\/acceptance\/atlas\/people"[^>]*>Everyone with access<\/a>/.test(code.html), "the code page's Added directly box doesn't link Everyone with access");
   });
 
   await check("accounts: an org lists its members to members only; Your organizations is in the avatar menu", async () => {
