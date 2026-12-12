@@ -12,6 +12,7 @@ const via = info.providers.find((p) => p.id === q.get("provider"))?.name ?? "you
 const as = (q.get("as") ?? "").slice(0, 254);
 const ERRORS: Record<string, string> = {
   taken: "That username is taken. Choose another.",
+  busy: "Too many sign-ups from here. Wait a minute, then send this form again.",
   invalid: "Usernames are 1 to 39 letters, digits, dots, hyphens or underscores, starting with a letter or digit, and some words are reserved.",
 };
 const error = ERRORS[q.get("error") ?? ""] ?? null;
