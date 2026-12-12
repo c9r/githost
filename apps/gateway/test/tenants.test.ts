@@ -243,3 +243,74 @@ describe("reads from tenants", () => {
     expect((await get("/api/admin/repos", as(eve.token))).status).toBe(403);
   });
 });
+
+// Step 4b: GET /api/agents reads one tenant, not the Registry's grants.
+describe("principals from tenants (GET /api/agents)", () => {
+  type P = { name: string; repos?: { name: string; role: string }[] };
+  const list = async (path: string, h: Record<string, string>) => {
+    const r = await get(path, h);
+    if (!Array.isArray(r.json)) throw new Error(`${path}: ${r.status} ${JSON.stringify(r.json)}`);
+    return r.json as unknown as P[];
+  };
+  // While the queue feeds a tenant, a member's ?org= can still be 404: wait it out as empty.
+  const settle = (path: string, h: Record<string, string>) => list(path, h).catch(() => [] as P[]);
+  const repoNames = (ps: P[], who: string) => ps.find((x) => x.name === who)?.repos?.map((r) => `${r.name}:${r.role}`);
+
+  it("who works in my space, with roles from every source; my agents always; another space's people are its own", async () => {
+    const cy = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pr-cy" });
+    const dee = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pr-dee" });
+    const eve = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pr-eve" });
+    await call("POST", "/api/users", { login: "pr-olga" });
+    await call("POST", "/api/v3/user/agents", { login: "pr-cybot" }, as(cy.token));
+    await call("POST", "/api/repos", { owner: "pr-cy", name: "notes" }, as(cy.token));
+    for (const [who, tok] of [["pr-dee", dee.token], ["pr-eve", eve.token]] as const) {
+      const put = await SELF.fetch(`http://h/api/v3/repos/pr-cy/notes/collaborators/${who}`, { method: "PUT", headers: as(cy.token), body: JSON.stringify({ permission: "push" }) });
+      expect(put.status).toBe(201);
+      await call("PATCH", `/api/v3/user/repository_invitations/${((await put.json()) as { id: number }).id}`, undefined, as(tok));
+    }
+    // cy's space: cy, cy's agent (no grants yet), both collaborators on notes, with their roles.
+    const C = as(cy.token);
+    const mine = await until(() => list("/api/agents", C), (ps) => !!repoNames(ps, "pr-dee") && !!repoNames(ps, "pr-eve"), "cy sees the collaborators");
+    expect(repoNames(mine, "pr-cy")).toEqual(["pr-cy/notes:admin"]);
+    expect(repoNames(mine, "pr-cybot")).toEqual([]);
+    expect(repoNames(mine, "pr-dee")).toEqual(["pr-cy/notes:writer"]);
+    expect(mine.map((x) => x.name)).not.toContain("pr-olga");
+    // dee's space: dee and the owner of what dee reads elsewhere; eve is on cy's repository, not dee's.
+    const D = as(dee.token);
+    const hers = await until(() => list("/api/agents", D), (ps) => !!repoNames(ps, "pr-cy")?.length, "dee sees cy");
+    expect(repoNames(hers, "pr-cy")).toEqual(["pr-cy/notes:admin"]);
+    expect(hers.map((x) => x.name)).not.toContain("pr-eve");
+    expect((await get("/api/agents/pr-cy", D)).status).toBe(200);
+    expect((await get("/api/agents/pr-eve", D)).status).toBe(404);
+    // A site administrator: every principal by name, without repositories; one principal has theirs.
+    const all = await list("/api/agents?limit=100", ADMIN);
+    expect(all.every((x) => x.repos === undefined)).toBe(true);
+    const one = (await get("/api/agents/pr-dee", ADMIN)).json as unknown as P;
+    expect(one.repos?.map((r) => `${r.name}:${r.role}`)).toEqual(["pr-cy/notes:writer"]);
+  }, 30_000);
+
+  it("?org= lists an org's people and agents for its members only; pages are bounded and resume", async () => {
+    const ann = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pq-ann" });
+    const bob = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pq-bob" });
+    const out = await call<{ name: string; token: string }>("POST", "/api/users", { login: "pq-out" });
+    await call("POST", "/api/orgs", { login: "pq-org", owners: ["pq-ann"] });
+    await call("PATCH", "/api/v3/user/memberships/orgs/pq-org", { state: "active" }, as(ann.token));
+    await call("PUT", "/api/v3/orgs/pq-org/memberships/pq-bob", { role: "member" }, as(ann.token));
+    await call("PATCH", "/api/v3/user/memberships/orgs/pq-org", { state: "active" }, as(bob.token));
+    await call("POST", "/api/v3/orgs/pq-org/agents", { login: "pq-obot" }, as(ann.token));
+    const B = as(bob.token);
+    const org = await until(() => settle("/api/agents?org=pq-org", B), (ps) => ["pq-ann", "pq-bob", "pq-obot"].every((n) => ps.some((x) => x.name === n)), "the org's people");
+    expect(org.map((x) => x.name)).not.toContain("pq-out");
+    expect((await get("/api/agents?org=pq-org", as(out.token))).status).toBe(404);
+    // One at a time: each page links the next, and the pages add up to the whole list.
+    const seen: string[] = [];
+    let path: string | null = "/api/agents?org=pq-org&limit=1";
+    for (let i = 0; path && i < 20; i++) {
+      const r = await get(path, B);
+      seen.push(...(r.json as unknown as P[]).map((x) => x.name));
+      const link = r.headers.get("link");
+      path = link ? link.slice(1, link.indexOf(">")) : null;
+    }
+    expect(seen).toEqual(org.map((x) => x.name));
+  }, 30_000);
+});

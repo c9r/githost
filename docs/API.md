@@ -1416,13 +1416,20 @@ request).
 
 ## Agents and activity
 
-### `GET /api/agents?after=<name>&limit=500`
-Principals (agents and humans) that share a repository with the caller (all, for admins), by name:
-`[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}]}]` (administrators are always listed; repos: only those the caller
-can read). Paged like `GET /api/repos` (at most 500, `Link: rel="next"`).
+### `GET /api/agents?after=<name>&limit=100[&org=<org>]`
+The principals (agents and people) who work in the caller's space, by login:
+`[{"name", "kind", "admin", "revoked", "createdAt", "repos": [{"name", "role"}]}]`. It is read from one tenant, the caller's own or, with `org`, the org's:
+- **The caller's space:** whoever holds a role, from any source (a direct grant, a team, the org's base role, ownership), on a repository of the caller's own that the caller reads; the owners of the repositories the caller reads elsewhere; the caller; and the caller's own agents, always, grants or not.
+- **`org=<org>`:** the org's members and agents, always, and anyone sharing one of its repositories with the caller. Only for the org's members and its agents; 404 for anyone else.
+- **An agent calling:** its owner's space, narrowed to the repositories the agent itself reads (a fine-grained token: to its repositories).
+- **Site administrators** are always listed, since they act everywhere.
+- `repos`: the repositories shared with the caller (at most 100 each), with that principal's role.
+- Who else works on *another* space's repository is that space's to say. Ask the repository (`GET /api/v3/repos/:owner/:repo/collaborators`, its direct collaborators) rather than this list.
+
+A site administrator gets every principal by name, without `repos` (at most 500 a page); `GET /api/agents/:name` has one principal's repositories. Paged by login, with `Link: rel="next"` while there's more. A page may hold fewer than `limit` and still link a next one, because at most 200 candidates are looked at a call. 3 subrequests (4 with `org`, or for an agent whose owner isn't on its credential).
 
 ### `GET /api/agents/:name`
-One entry as above, 404 if not visible.
+One entry as above, 404 if it isn't in the caller's list. For a site administrator, the principal with every repository they hold a role on (from their home).
 
 ### `GET /api/agents/:name/activity?after=<cursor>&limit=50`
 The event feed below, filtered to events whose `agent` is `:name` (empty for a name the

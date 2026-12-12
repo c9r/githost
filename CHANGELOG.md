@@ -15,6 +15,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Action:** once this release is serving, the index's D1 database is unused but still holds data and costs storage. `pnpm selfhost` lists it as unused. Export it with `wrangler d1 export` if you want a copy; then `pnpm selfhost --prune` deletes it (or `wrangler d1 delete <prefix>-index` by hand, `githost-index` without a prefix).
 - **Migrations:** the `Index` class is deleted (`exports`: `"state": "deleted"`; local migration tag `v9`), and the `githost-index` D1 database is no longer bound. Cloudflare won't roll back across a class deletion, so this release can't be rolled back to v0.1.0 (docs/UPGRADING.md, "Durable Object classes").
 - **API:** `POST /api/admin/mirror/sync` answers `{"pending", "accounts": {…}}`; the `index` member is gone.
+- **Behavior — API and UI:** `GET /api/agents` (the Agents page) lists who works in your space: anyone with a role, from any source (teams, org, ownership, not only direct grants), on your repositories; the owners of what you read elsewhere; and your own agents, always. `?org=<org>` lists an org's people and agents for its members. It no longer lists who else is on another space's repository: ask that repository (`GET /api/v3/repos/:owner/:repo/collaborators`). A site administrator's list names every principal without their repositories; opening one (`/api/agents/:name`) shows them. Pages hold at most 100 (500 for a site administrator).
 
 ## v0.1.1 (2026-12-12, 678ec944)
 

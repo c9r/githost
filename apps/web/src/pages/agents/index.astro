@@ -47,7 +47,7 @@ const groups = [
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
-const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: p.repos.filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
+const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
 const active = agents.filter((a) => !a.revoked).length;
 ---
 <Layout title="Agents" section="agents">
@@ -73,6 +73,7 @@ const active = agents.filter((a) => !a.revoked).length;
                   <p class="ag-access">
                     {p.admin ? <span>Can read and change every repository</span>
                       : p.revoked ? <span>No token works until it's restored</span>
+                      : p.repos === undefined ? <span>Open to see their repositories</span>
                       : access(p).length === 0 ? <span>No repository you can see</span>
                       : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
                   </p>

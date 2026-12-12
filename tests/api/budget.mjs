@@ -48,8 +48,8 @@ export const CEILINGS = {
   "DELETE /api/v3/user/agents/{a}": 5,
   "DELETE /api/v3/user/tokens/{id}": 2,
   "GET /acceptance/repos/{n}/log": 1,
-  "GET /api/agents": 2,
-  "GET /api/agents/{n}": 2,
+  "GET /api/agents": 4, // step 4b: the caller's (or ?org='s) Tenant + the directory's rows; + 1 for an org's or an agent's home not on its credential
+  "GET /api/agents/{n}": 4, // the same; a site administrator: the directory + the principal's home Tenant
   "GET /api/agents/{n}/activity": 2,
   // The feed (one Tenant DO, src/events/tenant-reads.ts): authenticate, + with `repo=` the
   // repository's tenant from the directory, + one probe; `wait=` long-polls by at most 3 probes

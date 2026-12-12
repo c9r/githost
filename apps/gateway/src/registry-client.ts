@@ -23,25 +23,6 @@ export async function lookupAccounts(env: object, logins: string[]): Promise<Acc
   return query(env, "accounts", accountsQuery(logins));
 }
 
-type PrincipalRow = { name: string; kind: string; created_at: number; admin: number; revoked: number; repos: string };
-
-/**
- * Principals sharing a readable repository with `p` (all, for admins), with those repos, by name,
- * one page at a time. Administrators act everywhere, so everyone sees them.
- */
-export function principalsQuery(p: Principal, after = "", limit = 500, only: string | null = null): Query<PrincipalRow[]> {
-  const sc = p.admin ? { sql: "1", args: [] as string[] } : { sql: "g.repo IN (SELECT repo FROM grants WHERE agent = ?)", args: [p.name] };
-  const visible = p.admin
-    ? "1"
-    : "(a.admin = 1 OR a.name = ? OR EXISTS (SELECT 1 FROM grants g WHERE g.agent = a.name AND g.repo IN (SELECT repo FROM grants WHERE agent = ?)))";
-  return {
-    sql: `SELECT a.name, a.kind, a.created_at, a.admin, a.revoked,
-           (SELECT json_group_array(json_object('name', g.repo, 'role', g.role)) FROM (SELECT * FROM grants g WHERE g.agent = a.name AND ${sc.sql} ORDER BY g.repo) g) AS repos
-         FROM agents a WHERE a.name > ? ${only === null ? "" : "AND a.name = ?"} AND ${visible} ORDER BY a.name LIMIT ?`,
-    params: [...sc.args, after, ...(only === null ? [] : [only]), ...(p.admin ? [] : [p.name, p.name]), limit],
-  };
-}
-
 /**
  * Every repository, by handle, for an administrator's `GET /api/repos` (the instance backup pages
  * through it): an instance-wide list is the directory's, not any tenant's. What only a tenant
@@ -65,19 +46,6 @@ export async function directoryRepoPage(env: object, after: string, limit: numbe
     lastPush: null,
     openReviews: 0,
     description: r.description,
-  }));
-}
-
-/** One page of principalsQuery. One D1 query. */
-export async function principals(env: object, p: Principal, after = "", limit = 500, only: string | null = null): Promise<PrincipalItem[]> {
-  const rows = await query(env, "accounts", principalsQuery(p, after, limit, only));
-  return rows.map((a) => ({
-    name: a.name,
-    kind: a.kind,
-    admin: !!a.admin,
-    revoked: !!a.revoked,
-    createdAt: a.created_at,
-    repos: JSON.parse(a.repos) as { name: string; role: Role }[],
   }));
 }
 
