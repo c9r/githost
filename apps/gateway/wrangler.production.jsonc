@@ -28,7 +28,7 @@
     "Registry": { "type": "durable-object", "storage": "sqlite" },
     "Repo": { "type": "durable-object", "storage": "sqlite" },
     // Deleted in v0.2.0, with its data: the tenants hold it since v0.1.0 (docs/UPGRADING.md, "Required stops").
-    "Index": { "type": "durable-object", "storage": "sqlite", "state": "deleted" },
+    "Index": { "type": "durable-object", "state": "deleted" },
     "Inbox": { "type": "durable-object", "storage": "sqlite" },
     "Tenant": { "type": "durable-object", "storage": "sqlite" },
     "Engine": { "type": "durable-object", "storage": "sqlite" },
