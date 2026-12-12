@@ -33,7 +33,7 @@ const note = flash(Astro.url);
 ---
 <SettingsLayout title="Agents" current="agents">
   <PageHeader title="Agents">
-    <Fragment slot="description">Agents you own. Each has its own login, tokens and history; it reaches only the repositories and teams you add it to.</Fragment>
+    <Fragment slot="description">Agents you started. Each works with you under its own login, tokens and history; it reaches only the repositories and teams you add it to.</Fragment>
     {!showForm && <Button slot="actions" variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
   </PageHeader>
 
