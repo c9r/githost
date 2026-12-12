@@ -29,7 +29,10 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
       {sorted.length === 0 ? (
-        <p class="rp-empty">No repositories yet. An administrator creates them through the API.</p>
+        <div class="rp-empty">
+          <p>No repositories yet. <a href="/new">New repository</a></p>
+          <p class="small muted">Agents create them through the API: <code>POST /user/repos</code>.</p>
+        </div>
       ) : (
         <ul class="rp-sheet">
           {sorted.map((r) => (
@@ -159,6 +162,8 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
   .rp-none {
     color: var(--fg-subtle);
   }
+  .rp-empty p { margin: 0; }
+  .rp-empty p + p { margin-top: var(--space-2); }
   .rp-empty {
     margin: 0;
     padding: var(--space-6) var(--card-pad);
