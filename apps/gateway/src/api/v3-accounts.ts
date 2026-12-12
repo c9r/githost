@@ -5,7 +5,7 @@
 // authenticate a caller); every list is one bounded DO call.
 import type { AccountInfo, Narrowed } from "../accounts/account";
 import { repoNames } from "../accounts/grant";
-import { grantJson } from "./agents";
+import { grantJson } from "../accounts/grant";
 import { ensureAcceptanceOrg } from "../accounts/create";
 import { ACCEPTANCE_ORG, parseRepo, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";

@@ -25,6 +25,9 @@ import { plansOn } from "./plans/plans-config";
 import { planPage } from "./plans/plans";
 import { createAccount, createRepo, deleteRepo, ensureAcceptanceOrg, type NewGrant } from "./accounts/create";
 import { setTeamGrant } from "./accounts/grants";
+import { agentTreeExport, resolveGrant, restoreTree } from "./accounts/restore-tree";
+import { exceeds } from "./accounts/grant";
+import { grantJson } from "./accounts/grant";
 import {
   ACCEPTANCE_ORG,
   parseRepo,
@@ -506,6 +509,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // V2: a person's agent does at most what its person can, however it was made (an
     // administrator's, a restore's): its person is its creator and chain. An org's stays a root.
     const person = kind === "agent" && ownerAccount?.type === "User" ? { id: ownerAccount.id, login: ownerAccount.login } : null;
+    // A restore's agent (scripts/backup.mjs, `restore`): its creator and whether it had a grant. It
+    // fails closed: an unresolvable creator, a grant still to come (repositories are restored after
+    // accounts: PUT /api/admin/accounts/:name/grant), or "empty" leaves it no access until set.
+    const restore = kind === "agent" && v.restore !== undefined ? await restoreTree(env, v.restore, owner!, ownerAccount ?? null) : null;
     const fullName = optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
     // An agent of a person or org goes in its owner's list too, as one its owner made would
     // (api/agents.ts createAgent): its place reserved first, so a full list leaves no stray agent.
@@ -522,16 +529,34 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       siteAdmin: kind === "human" && v.admin === true,
       name: fullName,
       bio: optStr(v.bio, "bio", 160) ?? "",
-      ...(person ? { creator: person, chain: [{ ...person, type: "User" as const }] } : {}),
+      ...(restore ? { creator: restore.creator, chain: restore.chain, grant: restore.grant } : person ? { creator: person, chain: [{ ...person, type: "User" as const }] } : {}),
     });
     if (id === null) {
       await list?.dropAgent(name);
       fail(409, "name taken");
     }
-    await list?.agentMade(name, id!, fullName, person?.login ?? null);
+    await list?.agentMade(name, id!, fullName, restore ? (restore.creator?.login ?? null) : (person?.login ?? null));
     // `"token": false`: no credential at all (a restore; people sign in through their provider).
     const t = v.token === false ? null : await accountStub(env, name).createToken({ name: "initial", full: true });
-    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null }, 201);
+    return json({ name, kind, admin: kind === "human" && v.admin === true, id, type: kind === "human" ? "User" : "Bot", owner, token: t?.token ?? null, ...(restore ? { restore: restore.report } : {}) }, 201);
+  }
+
+  // A restored agent's grant, once its repositories are back (scripts/backup.mjs): every name must
+  // resolve and the grant must lie within its creator's, or nothing changes (it stays empty: no
+  // access). Administrators only. Calls: the agent's Account, D1, its creator's Account, the set.
+  if (parts[0] === "admin" && parts[1] === "accounts" && parts[3] === "grant" && parts.length === 4 && m === "PUT") {
+    if (!p.admin) fail(403, "administrators only");
+    if (auth.subject.token) fail(403, "fine-grained tokens can't set grants; use a session or a full-access token");
+    const stub = accountStub(env, parts[2]);
+    const a = await stub.profile();
+    if (!a || a.type !== "Bot") fail(404, "no such agent");
+    const got = await resolveGrant(env, (await body(req)).grant);
+    const g = typeof got === "string" ? fail(422, got) : got;
+    const parent = a!.creator && a!.chain?.[0]?.type === "Bot" ? ((await accountStub(env, a!.creator.login).profile())?.grant ?? null) : null;
+    const excess = g ? exceeds(g.grant, parent, (id) => g.names.get(id) ?? `repository ${id}`) : null;
+    if (excess) fail(422, `the grant exceeds its creator's: ${excess}`);
+    await stub.setGrant(g ? g.grant : null);
+    return json({ login: a!.login, grant: g ? grantJson(g.grant, g.names) : null });
   }
 
   if (parts[0] === "principals" && parts.length === 3 && parts[2] === "token") {
@@ -603,6 +628,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         rateLimit: a!.type === "Organization" ? null : await stub.rateLimit(),
         revoked: a!.revokedAt !== null,
         createdAt: a!.createdAt,
+        // V2 (accounts format 2): an agent's creator, and its grant with repositories by name, so a
+        // restore rebuilds the tree no wider than it was (scripts/backup.mjs). One D1 query for names.
+        ...(a!.type === "Bot" ? await agentTreeExport(env, a!) : {}),
         // A person's sign-in identities (provider, issuer, subject, email, times): no secret is stored.
         identities:
           a!.type === "User"
