@@ -4,6 +4,7 @@
 // DO (org membership and base role, or a Bot's owner). The Registry is never involved.
 import type { AccountInfo, OwnerView, Verified } from "../accounts/account";
 import type { RepoPolicyPart } from "../repo/access";
+import type { AccessAlso, AccessAnswer } from "../repo";
 import { ACCEPTANCE_ORG, type RepoName } from "../accounts/names";
 import { parseToken } from "../accounts/tokens";
 import { accountStub, type Env, repoStub, sha256Hex } from "../env";
@@ -44,6 +45,8 @@ export interface Authorized extends Authenticated {
   policy: RepoPolicy | null;
   can(action: Action, ref?: string, opts?: CanOpts): Decision;
   role(): Role | null;
+  /** What `want.also` asked for, when the Repo DO answered it (refused or job callers: absent). */
+  also?: Pick<AccessAnswer, "packs" | "advertisement">;
 }
 
 /** Today's roles as the old `/api/*` fields show them. */
@@ -187,6 +190,12 @@ export interface Want {
    * isn't refused by a later can(). One more call, on writes only.
    */
   write?: boolean;
+  /**
+   * What the request needs next from the same Repo DO, answered in the same call (repo.ts
+   * access()): git's receive-pack takes the live packs, info/refs the advertisement. Ignored for
+   * job tokens, whose call is policy(); callers fall back to asking separately.
+   */
+  also?: AccessAlso;
 }
 
 /** Who is asking about `repo`, and what they may do there. */
@@ -210,7 +219,7 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[], wa
   const login = p.claimed?.login ?? null;
   // The claimed login loads the caller's rows in parallel with verifying it; if the credential
   // doesn't verify, they're discarded.
-  const [v, answers] = await Promise.all([p.verified, Promise.all(repos.map((r) => repoStub(env, r.full).access(login)))]);
+  const [v, answers] = await Promise.all([p.verified, Promise.all(repos.map((r) => repoStub(env, r.full).access(login, false, want?.also)))]);
   await settle(env, p, v ?? null);
   const build = (a: Access): Authorized => {
     const auth = finish(p, v ?? null);
@@ -219,17 +228,18 @@ export async function authorizeAll(env: Env, req: Request, repos: RepoName[], wa
     const subject = auth.subject;
     return { ...auth, policy, can: (action, ref, opts) => decide(subject, policy, action, ref, opts), role: () => (policy ? roleOf(subject, policy) : null) };
   };
-  const out = answers.map(build);
+  // The extras come from the first answer: they don't depend on the owner's view, so a fresh re-ask needn't repeat them.
+  const out = answers.map((a) => ({ ...build(a), also: { packs: a.packs, advertisement: a.advertisement } }));
   if (!want || !v || !login) return out;
   // A refusal on cached owner facts is asked again, fresh, once: a member added within the
   // cache's minute isn't refused. Only refusals pay for it.
   const again = repos.map((_, i) => answers[i].cached && (!out[i].can(want.action, want.ref).ok || (!!want.write && out[i].role() !== "admin")));
   if (!again.some(Boolean)) return out;
   const fresh = await Promise.all(repos.map((r, i) => (again[i] ? repoStub(env, r.full).access(login, true) : null)));
-  return out.map((a, i) => (fresh[i] ? build(fresh[i]) : a));
+  return out.map((a, i) => (fresh[i] ? { ...build(fresh[i]), also: a.also } : a));
 }
 
-type Access = { part: RepoPolicyPart | null; owner: OwnerView | null; cached: boolean };
+type Access = AccessAnswer;
 
 /** The repository's policy with the owner's view folded in, and the subject's org membership there. */
 function withOwner(part: RepoPolicyPart | null, owner: OwnerView | null): { policy: RepoPolicy | null; orgs: Subject["orgs"] | null } {

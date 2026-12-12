@@ -3,7 +3,7 @@ import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import { type Env, repoStub, json } from "./env";
 import { deletePacks, MAX_STREAM_PACKS, readPack } from "./packstore";
-import type { Update } from "./repo";
+import type { AccessAlso, Update } from "./repo";
 import { advertiseV2, v2Request, PackConcat, pkt, reportStatus, sideband, uploadRequest, validRefName, ZERO_ID, type Commands } from "./wire";
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
@@ -41,13 +41,21 @@ export function wantsV2(req: Request): boolean {
   return (req.headers.get("git-protocol") ?? "").split(":").includes("version=2");
 }
 
-export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false): Promise<Response> {
+/** What info/refs asks the authorizing Repo DO call for (authorize's `also`): the v0 advertisement, or nothing under v2. */
+export function advertiseAlso(service: string, v2: boolean): AccessAlso | undefined {
+  if (v2 && service === "git-upload-pack") return undefined;
+  return { advertisement: { service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS } };
+}
+
+/** `ad`: the advertisement the authorizing call already returned (advertiseAlso); else asked for here. */
+export async function infoRefs(env: Env, repo: RepoRef, service: string, v2 = false, ad?: ReadableStream<Uint8Array>): Promise<Response> {
   if (v2 && service === "git-upload-pack") {
     // v2 over HTTP: the capability advertisement, with no `# service` line (as git http-backend).
+    void ad?.cancel().catch(() => {});
     return new Response(advertiseV2(AGENT), { headers: noCache(`application/x-${service}-advertisement`) });
   }
   // Streamed from the Repo DO a page at a time: one call, and memory flat in the number of refs.
-  const body = await repoStub(env, repo.full).advertisement({ service, capabilities: service === "git-upload-pack" ? UPLOAD_CAPS : RECEIVE_CAPS });
+  const body = ad ?? (await repoStub(env, repo.full).advertisement(advertiseAlso(service, false)!.advertisement!));
   return new Response(body, { headers: noCache(`application/x-${service}-advertisement`) });
 }
 
@@ -176,8 +184,9 @@ export async function receivePack(
   const whole = cap?.body ?? raw;
 
   const stub = repoStub(env, repo.full);
-  // The live packs only (one indexed read): not every ref through state().
-  const state = { packs: (await stub.packList()).map((p) => p.key) };
+  // The live packs only (one indexed read): not every ref through state(). Usually answered by
+  // the authorizing Repo DO call already (index.ts, authorize's `also`); job tokens ask here.
+  const state = { packs: (auth.also?.packs ?? (await stub.packList())).map((p) => p.key) };
   const key = `${repo.key}/${Date.now()}-${crypto.randomUUID()}.pack`;
   let checked: EngineReceive;
   try {
