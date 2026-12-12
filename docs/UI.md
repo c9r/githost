@@ -594,6 +594,8 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/reviews/index.astro` | 2 |
 | `[owner]/[repo]/runs/[id].ts` | 3 |
 | `[owner]/[repo]/search.astro` | 5 |
+| `[owner]/[repo]/invitations.astro` | 3 |
+| `orgs/[org]/invitation.astro` | 3 |
 | `[owner]/[repo]/settings/access.astro` | 8 |
 | `[owner]/[repo]/settings/branches.astro` | 4 |
 | `[owner]/[repo]/settings/index.astro` | 6 |
