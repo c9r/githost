@@ -29,6 +29,9 @@ import { startFakeRunner } from "../tests/api/fake-runner.mjs";
 import { capture, captures, fullShot as fullPng } from "../tests/ui/shoot.mjs";
 import { seedCi } from "./seed-ci.mjs";
 import { findCommits, shots } from "./ui-pages.mjs";
+// A focused text field's caret blinks, so no two screencast frames agree and capture() gives up
+// (the sign-in pages autofocus the name). tests/ui's normalize() hides it the same way.
+const still = (page) => page.addStyleTag({ content: "*, *::before, *::after { caret-color: transparent !important; }" });
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -204,6 +207,7 @@ try {
           await el.focus();
           await el.scrollIntoViewIfNeeded();
         }
+        await still(page);
         const shot = join(out, `${s.id}.${theme}.${width}.png`);
         if (s.focus) writeFileSync(shot, await capture(page));
         else await fullShot(page, shot);
@@ -268,6 +272,7 @@ async function stateShots(dir, sessionId, sha) {
         const pad = t.pad ?? 8;
         const x = Math.max(0, box.x - pad);
         const clip = { x, y: Math.max(0, box.y - pad), width: Math.min(width - x, box.width + 2 * pad), height: box.height + 2 * pad };
+        await still(page);
         writeFileSync(join(sdir, `${t.id}.${state}.${theme}.png`), await capture(page, { clip }));
         done.push(`${t.id}.${state}.${theme}`);
       } catch (e) {
@@ -353,6 +358,7 @@ async function rowShots(dir, sessionId, sha, all) {
           const box = await row.boundingBox();
           const pad = 6;
           const name = `${t.id}.${i + 1}.${theme}.${width}@${scale}x.png`;
+          await still(page);
           writeFileSync(join(rdir, name), await capture(page, { clip: { x: box.x - pad, y: box.y - pad, width: box.width + 2 * pad, height: box.height + 2 * pad } }));
           done.push(name);
         }
