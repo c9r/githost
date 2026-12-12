@@ -345,6 +345,15 @@ the runner says so loudly when it starts, and every job's log carries a warning.
 sessions on macOS can't nest `sandbox-exec`, so a runner started inside one refuses jobs unless
 given that variable.
 
+**Shared caches.** A sandboxed job writes only inside its own directory, so every job builds from
+cold. Where the operator trusts every workflow to share a cache (one team's own instance building
+one repository), `GITHOST_RUNNER_ALLOW_WRITE` lists directories (colon-separated) that jobs may
+also write and read, such as a cargo target directory or a package store, and
+`GITHOST_RUNNER_ALLOW_READ` lists ones they may only read (toolchains under a home directory).
+Any job can change what's in them, so a later job can be given what an earlier one left there.
+The runner refuses to start when a writable path overlaps its own data directory, and the job
+log's isolation line names them.
+
 **What the runner holds.** Never the gateway's `INTERNAL_SECRET` (it refuses to start with
 `GITHOST_INTERNAL_SECRET` set). Each dispatch carries a token for that dispatch alone: the
 gateway takes it only on `/internal/ci/*`, only for that repository, and only for that dispatch's

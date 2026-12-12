@@ -1202,7 +1202,8 @@ async function main() {
       "GET /search/index/:repo": 2, "GET /search/index/:owner/:name": 2,
       "POST /search/reindex": 2,
       "GET /search (web, code)": 1, "GET /search (web, issues)": 1,
-      "GET /search (web, code) [web]": 3, "GET /search (web, issues) [web]": 3,
+      // Involving you on the web: the shell, your repositories (its repo: scope, the five most recent), the search.
+      "GET /search (web, code) [web]": 3, "GET /search (web, issues) [web]": 4,
     };
     const costs = {};
     const cost = (route, r, header = "x-githost-subrequests") => {

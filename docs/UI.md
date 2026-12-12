@@ -111,8 +111,10 @@ The server still decides: hiding a control is a courtesy, never the check.
 
 ## Profiles, organizations, settings
 
-- **`layouts/ProfileLayout.astro`**: identity pages. Left column: a large mark (square for agents
-  and bots, round for people), name, kind, owner (bots), and a `facts` slot (a `dl.facts`); main
+- **`layouts/ProfileLayout.astro`**: identity pages. Left column: who this is, on a sheet of its
+  own: a 64px mark (square for agents and bots, round for people, a softer square for orgs), the
+  name, "for ‹owner›" (an agent's provenance, as everywhere: not shown for the built-in
+  `acceptance`), its kind, and a `facts` slot (a `dl.facts`); main
   column: UnderlineNav from `PROFILE_TABS` (Overview, Repositories, Activity: `?tab=`, built with
   `profileTabPath`). `/agents/<name>` uses it. An empty feed is a Blankslate "No activity yet";
   an admin's or owner's Repositories tab says "All repositories".
@@ -368,7 +370,8 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 | `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
 | `Specimen` | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark` | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once) |
 | `.disc` (class) | a state icon on a toned circle (merge requirements, checks, a row's lead) | `tone-success/danger/attention/done/accent` (neutral without), `lg` (2rem, a 16px icon: a row's lead) |
-| `LogTable`, `CommitTable`, `ReviewTable`, `EventItem`, `Diff` | domain lists built on the above | see each file |
+| `LogTable`, `CommitTable`, `ReviewTable`, `Diff` | domain lists built on the above | see each file |
+| `ActivityFeed` (`islands/`) | every feed (Activity, a profile, Repositories' Lately): one sheet, a row per act, read like the Overview's agents: the mark in a gutter, the name and "for ‹owner›", the act as a sentence ("opened ‹title› #15", "merged pull request #14 into main"), what someone wrote at reading color behind a rule, then the commit and session. Bookkeeping folds into its act (`lib/feedrows.ts`: a pull request's own ref, a branch moved by a merge). `live` polls and shows Pause in the sheet's head; without it, it renders once on the server | `initial`, `cursor`, `live`, `agent`, `repo`, `label`, `empty` |
 
 **The library's classes (`styles/components/`, one file each).** Shapes a page composes from,
 with variants instead of overrides: a page that needs to reach into one is a sign it's missing
@@ -608,13 +611,14 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/reviews/[id].astro` | 2 |
 | `[owner]/[repo]/reviews/index.astro` | 2 |
 | `[owner]/[repo]/runs/[id].ts` | 3 |
+| `[owner]/[repo]/search.astro` | 5 |
 | `[owner]/[repo]/settings/access.astro` | 8 |
 | `[owner]/[repo]/settings/branches.astro` | 4 |
 | `[owner]/[repo]/settings/index.astro` | 6 |
 | `[owner]/[repo]/tree.astro` | 6 |
 | `activity.astro` | 3 |
 | `agents/[name].astro` | 5 |
-| `agents/index.astro` | 3 |
+| `agents/index.astro` | 4 |
 | `index.astro` | 6 |
 | `new.astro` | 4 |
 | `notifications/index.astro` | 4 |
@@ -626,7 +630,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `r/[...path].ts` | 2 |
 | `repos.astro` | 4 |
 | `reviews.astro` | 2 |
-| `search/index.astro` | 3 |
+| `search/index.astro` | 4 |
 | `seen.ts` | 2 |
 | `settings/agents.astro` | 3 |
 | `settings/index.astro` | 2 |

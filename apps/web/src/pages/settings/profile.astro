@@ -1,7 +1,6 @@
 ---
 // Your profile settings: who you are to githost, from GET /api/v3/user. With FEATURES.profileWrite
 // (PATCH /api/v3/user), your display name and bio are editable here; otherwise read-only.
-import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
@@ -39,45 +38,89 @@ const since = str(u.created_at) ? Date.parse(u.created_at as string) : null;
 const note = flash(Astro.url);
 ---
 <SettingsLayout title="Profile" current="profile">
-  <PageHeader title="Profile" description={FEATURES.profileWrite ? "Who you are to githost: your name and bio appear on your profile; your login can't change." : "Who you are to githost. Read-only here for now: your name and login come from your account."} />
+  <PageHeader title="Profile" description={FEATURES.profileWrite ? "Who you are to githost. Your name and bio appear on your profile; your login can't change." : "Who you are to githost. Read-only here for now: your name and login come from your account."} />
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-    <Box flush>
-      <div class="box-body profile-card">
-        <IdentityMark name={login} kind={isBot ? "Bot" : "User"} size={64} />
-        <dl class="facts">
-          <dt>Login</dt><dd class="mono">{login}</dd>
-          {!FEATURES.profileWrite && <><dt>Name</dt><dd>{name ?? <span class="muted">not set</span>}</dd></>}
-          <dt>Kind</dt><dd><Label>{kind}</Label></dd>
-          {owner && <><dt>Works with</dt><dd><a href={orgPath(owner)}>{owner}</a></dd></>}
-          {since && <><dt>Since</dt><dd><Time at={since} format="long" /></dd></>}
-        </dl>
+    <section class="set-sec" aria-labelledby="you-h">
+      <h2 id="you-h">Account</h2>
+      <div class="set-sheet">
+        <div class="pr-id">
+          <IdentityMark name={login} kind={isBot ? "Bot" : "User"} size={48} />
+          <div class="pr-who">
+            <p class="pr-name">{name ?? login} <Label size="sm">{kind}</Label></p>
+            <p class="pr-meta">
+              <span class="mono">{login}</span>
+              {owner && <> · works with <a href={orgPath(owner)}>{owner}</a></>}
+              {since && <> · joined <Time at={since} format="long" /></>}
+            </p>
+          </div>
+        </div>
+        <div class="set-foot">
+          <p class="set-foot-note">Your login is how git, the API and every feed name you.</p>
+          <Button href={profilePath(login)} icon="person">Your public profile</Button>
+          <Button href={settingsPath("tokens")} icon="key">Tokens</Button>
+        </div>
       </div>
-      <div slot="footer" class="row">
-        <Button href={profilePath(login)} icon="person">Your public profile</Button>
-        <Button href={settingsPath("tokens")} icon="key">Tokens</Button>
-      </div>
-    </Box>
+    </section>
     {FEATURES.profileWrite && (
-      <Box title="Public profile" level={2}>
-        <form method="post" action={here} class="stack profile-form">
-          <div class="field">
-            <label for="profile-name">Name</label>
-            <input id="profile-name" name="name" type="text" maxlength="255" autocomplete="name" value={name ?? ""} />
+      <section class="set-sec" aria-labelledby="public-h">
+        <h2 id="public-h">Public profile</h2>
+        <form method="post" action={here} class="set-sheet">
+          <div class="set-body">
+            <div class="field">
+              <label for="profile-name">Name</label>
+              <input id="profile-name" name="name" type="text" maxlength="255" autocomplete="name" value={name ?? ""} />
+            </div>
+            <div class="field">
+              <label for="profile-bio">Bio</label>
+              <textarea id="profile-bio" name="bio" maxlength="160" rows="3" aria-describedby="profile-bio-hint">{bio ?? ""}</textarea>
+              <span class="hint" id="profile-bio-hint">A line about you or what this account does, up to 160 characters.</span>
+            </div>
           </div>
-          <div class="field">
-            <label for="profile-bio">Bio</label>
-            <textarea id="profile-bio" name="bio" maxlength="160" rows="3" aria-describedby="profile-bio-hint">{bio ?? ""}</textarea>
-            <span class="hint" id="profile-bio-hint">A line about you or what this account does, up to 160 characters.</span>
-          </div>
-          <div><Button type="submit" variant="primary">Update profile</Button></div>
+          <div class="set-foot"><Button type="submit" variant="primary">Update profile</Button></div>
         </form>
-      </Box>
+      </section>
     )}
   </div>
 </SettingsLayout>
 <style>
-  .profile-card { display: flex; gap: var(--space-4); align-items: flex-start; flex-wrap: wrap; }
-  .profile-card .facts { flex: 1; min-width: 14rem; }
-  .profile-form { max-width: 40rem; }
+  .pr-id {
+    display: flex;
+    gap: var(--space-4);
+    align-items: center;
+    padding: var(--card-pad);
+  }
+  .pr-who {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .pr-who p {
+    margin: 0;
+  }
+  .pr-name {
+    font-size: var(--text-lg);
+    font-weight: var(--fw-semibold);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .pr-meta {
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 33.99rem) {
+    .pr-id {
+      padding: var(--space-4);
+    }
+    .set-foot {
+      flex-wrap: wrap;
+    }
+    .set-foot-note {
+      flex-basis: 100%;
+    }
+  }
 </style>

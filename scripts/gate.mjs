@@ -19,7 +19,7 @@
 // removed when the suite ends, its log is kept. Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,12 +93,16 @@ const SUITES = [
 // What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
 const PAGE_PATHS = ["apps/web/", "tests/web/", "tests/ui/"];
 const UI_PATHS = ["apps/web/", "tests/ui/", "scripts/seed-demo.mjs", "scripts/seed-ci.mjs"];
-/** Whether this checkout's change (commits since origin/main, staged, unstaged, untracked) touches any of `paths`. Unknown: yes. */
+/**
+ * Whether this checkout's change (commits since $GATE_BASE, else origin/main; staged, unstaged,
+ * untracked) touches any of `paths`. Unknown: yes. A CI job has no origin/main: its workflow
+ * passes the merge group's or pull request's base commit as GATE_BASE (.github/workflows/gate.yml).
+ */
 function touches(paths) {
   const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   try {
     const files = [
-      git("diff", "--name-only", "origin/main...HEAD"),
+      git("diff", "--name-only", `${process.env.GATE_BASE || "origin/main"}...HEAD`),
       git("diff", "--name-only", "HEAD"),
       git("ls-files", "--others", "--exclude-standard"),
     ].join("\n").split("\n").filter(Boolean);
@@ -282,6 +286,21 @@ function finish() {
   const skipped = available.filter((s) => !chosen.includes(s)).map((s) => s.name);
   console.log(`\n${failed.length ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
     (skipped.length ? ` (not run: ${skipped.join(", ")})` : ""));
+  // In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: put each failed
+  // suite's last lines in the job's log, folded, so the failure can be read where it's reported.
+  if (process.env.GITHUB_ACTIONS === "true") {
+    for (const r of failed) {
+      if (!existsSync(r.log)) continue;
+      const lines = readFileSync(r.log, "utf8").split("\n");
+      // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
+      const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
+      console.log(`::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`);
+      if (fails.length) console.log(`${fails.join("\n")}\n----`);
+      console.log(lines.slice(-150).join("\n"));
+      console.log("::endgroup::");
+      console.log(`::error title=gate: ${r.name} failed::${r.why ?? "failed"}; its log's last lines are in the group above`);
+    }
+  }
   rmSync(bin, { recursive: true, force: true });
   process.exit(failed.length ? 1 : 0);
 }

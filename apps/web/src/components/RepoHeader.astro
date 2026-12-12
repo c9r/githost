@@ -21,8 +21,8 @@ import UnderlineNav from "./UnderlineNav.astro";
 export interface Props {
   /** The repository's full name (`name` today, `owner/name` with namespaces). */
   name: string;
-  /** The selected tab. */
-  tab: RepoTabKey;
+  /** The selected tab; null on a page under none of them (the repository's search). */
+  tab: RepoTabKey | null;
   /** On the Code tab: which view (renders the Code sub-navigation at the top of the page). */
   code?: CodeViewKey;
   detail?: RepoDetail;

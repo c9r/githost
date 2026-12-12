@@ -3,7 +3,7 @@
 // visibility. POST /user/repos or /orgs/:org/repos; on success, the new repository's page. The API
 // decides who may create where: its refusal (403, or 422 for a taken or invalid name) is shown
 // on the form, with what was typed kept.
-import Box from "../components/Box.astro";
+import Icon from "../components/Icon.astro";
 import Button from "../components/Button.astro";
 import Flash from "../components/Flash.astro";
 import PageHeader from "../components/PageHeader.astro";
@@ -45,45 +45,81 @@ if (Astro.request.method === "POST") {
 const owners = [me.name, ...orgs];
 if (!owners.includes(owner)) owner = me.name;
 ---
-<Layout title="New repository" crumbs={[{ label: "New repository" }]}>
+<Layout title="New repository">
   <PageHeader title="Create a new repository">
-    <Fragment slot="description">A repository holds a project's files and their history. Agents and people you add can clone and push to it.</Fragment>
+    <Fragment slot="description">A repository holds a project's files and their history.</Fragment>
   </PageHeader>
-  <Box>
-    <form method="post" action={newRepoPath()} class="stack new-repo">
+  <div class="nr">
+    <form method="post" action={newRepoPath()} class="nr-sheet">
       {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
-      <div class="new-repo-name">
+      <div class="nr-name">
         <div class="field">
           <label for="repo-owner">Owner</label>
           <select id="repo-owner" name="owner">
             {owners.map((o) => <option value={o} selected={o === owner}>{o}</option>)}
           </select>
         </div>
-        <span class="new-repo-slash" aria-hidden="true">/</span>
+        <span class="nr-slash" aria-hidden="true">/</span>
         <div class="field">
           <label for="repo-name">Repository name</label>
-          <input id="repo-name" name="name" type="text" required maxlength="100" autocomplete="off" spellcheck="false" value={name} pattern="[A-Za-z0-9._\-]+" aria-describedby="repo-name-hint" />
+          <input id="repo-name" name="name" type="text" required maxlength="100" autocomplete="off" spellcheck="false" value={name} pattern="[A-Za-z0-9._\-]+" aria-describedby="repo-name-hint" class="mono" />
         </div>
       </div>
-      <span class="hint" id="repo-name-hint">Letters, digits, “.”, “-” and “_”. It's part of the clone URL.</span>
+      <span class="hint nr-hint" id="repo-name-hint">Letters, digits, “.”, “-” and “_”. It's part of the clone URL.</span>
       <div class="field">
-        <label for="repo-description">Description <span class="muted">(optional)</span></label>
+        <label for="repo-description">Description <span class="hint">(optional)</span></label>
         <input id="repo-description" name="description" type="text" maxlength="350" value={description} />
       </div>
-      <fieldset>
+      <fieldset class="nr-vis">
         <legend>Visibility</legend>
-        <label class="choice"><input type="radio" name="visibility" value="private" checked={visibility === "private"} /> <strong>Private</strong> <span class="hint">Only the people, agents and teams you add can see it.</span></label>
-        <label class="choice"><input type="radio" name="visibility" value="public" checked={visibility === "public"} /> <strong>Public</strong> <span class="hint">Anyone signed in can see and clone it; only those you add can push.</span></label>
+        <label class="nr-choice">
+          <input type="radio" name="visibility" value="private" checked={visibility === "private"} />
+          <Icon name="lock" />
+          <span><span class="nr-choice-h">Private</span><span class="nr-choice-d">Only the people, agents and teams you add can see it.</span></span>
+        </label>
+        <label class="nr-choice">
+          <input type="radio" name="visibility" value="public" checked={visibility === "public"} />
+          <Icon name="repo" />
+          <span><span class="nr-choice-h">Public</span><span class="nr-choice-d">Anyone signed in can see and clone it; only those you add can push.</span></span>
+        </label>
       </fieldset>
-      <div class="row">
+      <div class="nr-foot">
         <Button type="submit" variant="primary">Create repository</Button>
       </div>
     </form>
-  </Box>
+    <aside class="nr-next" aria-labelledby="nr-next-h">
+      <h2 id="nr-next-h">Then</h2>
+      <ol>
+        <li><span class="nr-step">1</span><span>Push to it, or let an agent: its clone URL is on the repository's page.</span></li>
+        <li><span class="nr-step">2</span><span>Give agents and people access in <strong>Settings › Access</strong>. An agent can be limited to the branches it may push, such as <code>agents/builder-7/*</code>.</span></li>
+        <li><span class="nr-step">3</span><span>Protect <code>main</code> in <strong>Settings › Branches</strong>: required reviews and checks are this repository's own policy.</span></li>
+      </ol>
+    </aside>
+  </div>
 </Layout>
 <style>
-  .new-repo-name { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
-  .new-repo-name .field { min-width: 0; }
-  .new-repo-name .field:last-child { flex: 1 1 14rem; }
-  .new-repo-slash { font-size: var(--text-lg); padding-bottom: var(--space-1); }
+  .nr { display: grid; grid-template-columns: minmax(0, 44rem) minmax(0, 20rem); gap: var(--space-6); align-items: start; }
+  .nr-sheet { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--card-pad); border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .nr-name { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+  .nr-name .field { min-width: 0; }
+  .nr-name .field:last-child { flex: 1 1 14rem; }
+  .nr-slash { font-size: var(--text-lg); color: var(--fg-muted); padding-bottom: var(--space-1); }
+  .nr-hint { margin-top: calc(-1 * var(--space-3)); }
+  .nr-vis { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) var(--space-3); }
+  .nr-vis legend { grid-column: 1 / -1; padding: 0; margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .nr-choice { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: var(--space-3); border: 1px solid var(--border-default); cursor: pointer; }
+  .nr-choice:has(input:checked) { border-color: var(--fg-default); background: var(--bg-subtle); }
+  .nr-choice input { margin: 3px 0 0; }
+  .nr-choice > :global(svg) { color: var(--fg-muted); margin-top: 2px; }
+  .nr-choice-h { display: block; font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .nr-choice-d { display: block; font-size: var(--text-meta); color: var(--fg-muted); }
+  .nr-foot { display: flex; justify-content: flex-end; padding-top: var(--space-4); border-top: 1px solid var(--border-muted); }
+  /* What comes after creating: the few steps that make it useful, so the form isn't a dead end. */
+  .nr-next h2 { margin: 0 0 var(--space-3); font-size: var(--text-md); }
+  .nr-next ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-sm); color: var(--fg-default); }
+  .nr-next li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--space-2); }
+  .nr-step { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); font-size: var(--text-xs); font-weight: var(--fw-medium); }
+  .nr-next strong { font-weight: var(--fw-medium); }
+  @media (max-width: 63.24rem) { .nr { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 33.99rem) { .nr-vis { grid-template-columns: 1fr; } }
 </style>

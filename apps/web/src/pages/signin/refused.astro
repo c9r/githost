@@ -1,7 +1,8 @@
 ---
 // Someone signed in with a provider but may not join this instance (its join policy, an
 // unverified email, or an email another account already signs in with). Nothing was created.
-import Layout from "../../layouts/Layout.astro";
+import AuthSheet from "../../components/AuthSheet.astro";
+import Button from "../../components/Button.astro";
 import { shownAs } from "../../lib/signin";
 
 const reason = Astro.url.searchParams.get("reason") ?? "";
@@ -27,20 +28,8 @@ const REASONS: Record<string, { title: string; body: string }> = {
 const r = REASONS[reason] ?? { title: "You can't join this instance", body: "Its administrator decides who may join. Ask them for access." };
 Astro.response.status = 403;
 ---
-<Layout title={r.title}>
-  <div class="signin">
-    <h1>{r.title}</h1>
-    <p>{r.body}</p>
-    <p class="muted">No account was created, and githost kept nothing from your provider.</p>
-    <p><a class="btn" href="/signin">Back to sign in</a></p>
-  </div>
-</Layout>
-<style>
-  .signin {
-    max-width: 32rem;
-    margin: 3rem auto 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-</style>
+<AuthSheet title={r.title}>
+  <p>{r.body}</p>
+  <p class="auth-note">No account was created, and githost kept nothing from your provider.</p>
+  <Button href="/signin" size="lg" block>Back to sign in</Button>
+</AuthSheet>

@@ -20,7 +20,10 @@
 //! GITHOST_RUNNER_ISOLATION (container: without a sandbox, the container is the boundary),
 //! GITHOST_RUNNER_ALLOW_UNISOLATED (1: run jobs even without a sandbox, unisolated),
 //! GITHOST_RUNNER_NETWORK (1 lets sandboxed jobs reach beyond loopback),
-//! GITHOST_RUNNER_ALLOW_READ (colon-separated paths sandboxed jobs may read).
+//! GITHOST_RUNNER_ALLOW_READ (colon-separated paths sandboxed jobs may read),
+//! GITHOST_RUNNER_JOBS (jobs at once; default the CPUs, at most 4; --jobs overrides),
+//! GITHOST_RUNNER_ALLOW_WRITE (colon-separated paths sandboxed jobs may write and read: caches the
+//! operator shares between jobs, such as a cargo target directory; every job can change them).
 
 use githost_runner::dispatch::{self, Shared, Slots};
 use githost_runner::exec::{Fallback, Limits, Sandbox};
@@ -37,7 +40,15 @@ fn main() {
     // Default: under $TMPDIR (a private temporary directory per user or agent).
     let mut data = std::env::temp_dir().join(format!("githost-runner-{}", std::process::id()));
     let mut gateway = std::env::var("GITHOST_GATEWAY").unwrap_or_else(|_| "http://127.0.0.1:8787".into());
-    let mut jobs = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4);
+    // GITHOST_RUNNER_JOBS (or --jobs): how many jobs run at once. 1 on a machine that should run
+    // one heavy job at a time: jobs then wait for the slot, and none is cancelled for it.
+    let mut jobs = match std::env::var("GITHOST_RUNNER_JOBS").ok().filter(|v| !v.is_empty()) {
+        Some(v) => v.parse().ok().filter(|&n: &usize| n >= 1).unwrap_or_else(|| {
+            eprintln!("GITHOST_RUNNER_JOBS must be a whole number of at least 1, not {v:?}");
+            std::process::exit(2);
+        }),
+        None => std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4),
+    };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let v = args.next().unwrap_or_default();
@@ -87,8 +98,16 @@ fn main() {
     }
     let network = std::env::var("GITHOST_RUNNER_NETWORK").is_ok_and(|v| v == "1");
     let allow_read: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_READ").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
+    let allow_write: Vec<PathBuf> = std::env::var("GITHOST_RUNNER_ALLOW_WRITE")
+        .map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).map(|p| std::fs::canonicalize(&p).unwrap_or(p)).collect())
+        .unwrap_or_default();
+    if let Some(p) = allow_write.iter().find(|p| data.starts_with(p) || p.starts_with(&data)) {
+        // Jobs writing the runner's data could reach other jobs' workspaces and dispatches.
+        eprintln!("runner: GITHOST_RUNNER_ALLOW_WRITE path {} overlaps the runner's data directory {}", p.display(), data.display());
+        std::process::exit(2);
+    }
     let sandbox = match Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) {
-        Ok(s) => s,
+        Ok(s) => Sandbox { allow_write, ..s },
         Err(e) => {
             eprintln!("runner: {e}");
             std::process::exit(1);

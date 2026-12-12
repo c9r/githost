@@ -1,54 +1,67 @@
 ---
-// Search: repositories the signed-in person may read (/api/v3/search/repositories), and code,
-// commits, issues and pull requests in the repositories a query names with repo:
-// (/api/v3/search/code, /commits, /issues: per repository, docs/API.md "Search"). A query
-// without one gets the API's hint, shown in place of results. `type` picks the tab.
-import Blankslate from "../../components/Blankslate.astro";
-import Box from "../../components/Box.astro";
-import Button from "../../components/Button.astro";
-import Flash from "../../components/Flash.astro";
-import Label from "../../components/Label.astro";
-import Oid from "../../components/Oid.astro";
+// Search across githost: repositories you can read (/api/v3/search/repositories, global), and the
+// issues and pull requests that involve you or your agents (/api/v3/search/issues with
+// involves:@me; issue search needs repo:, at most 5, so without one it covers your five most
+// recently active repositories, and says so). Code, commits and issue text are searched per repository
+// (/:owner/:repo/search, repo: required): a query that looks like code, or an old ?type=code
+// link, says so and links to your repositories with the query carried over. `?repo=` (the header's
+// scope chip) goes straight to that repository's search.
+import SearchView, { type SearchKind } from "../../components/SearchView.astro";
 import PageHeader from "../../components/PageHeader.astro";
-import Ref from "../../components/Ref.astro";
-import StateLabel from "../../components/StateLabel.astro";
-import Time from "../../components/Time.astro";
-import UnderlineNav from "../../components/UnderlineNav.astro";
 import Layout from "../../layouts/Layout.astro";
-import { ApiError, type CodeSearch, type SearchCommit, type SearchIssue, type SearchPage, type SearchRepo } from "../../lib/api";
-import { blobPath, commitPath, issuePath, pullPath, repoPath, searchPath } from "../../lib/format";
+import { ApiError, type RepoSummary, type SearchIssue, type SearchPage, type SearchRepo } from "../../lib/api";
+import { repoHandle, repoSearchPath, searchPath } from "../../lib/format";
 import { load } from "../../lib/page";
 
-type Kind = "code" | "repositories" | "commits" | "issues";
-const KINDS: { kind: Kind; label: string; icon: "code" | "repo" | "git-commit" | "issue-opened"; noun: [string, string]; hint: string }[] = [
-  { kind: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Name a repository with repo:owner/name (up to 5). Words match anywhere in a file. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR.' },
-  { kind: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Words match repository names. Narrow with in:name, pushed:>2026-01-01, org:acceptance. Qualifiers alone work too." },
-  { kind: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Name a repository with repo:owner/name (up to 5). Words match commit messages on its default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c." },
-  { kind: "issues", label: "Issues", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: "Name a repository with repo:owner/name (up to 5). Words match titles, bodies and comments. Narrow with is:issue, is:pr, is:open, is:merged, label:bug, author:name, assignee:name, mentions:name, involves:name, in:title." },
+const KINDS: SearchKind[] = [
+  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Words match repository names and descriptions. Narrow with in:name, pushed:>2026-01-01, org:acceptance. Qualifiers alone work too.", placeholder: "atlas" },
+  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: "Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. Narrow with is:open, is:pr, label:bug, author:builder-7, review-requested:@me.", placeholder: "is:open review-requested:@me" },
 ];
 const PER_PAGE = 20;
 const sp = Astro.url.searchParams;
 const q = (sp.get("q") ?? "").trim();
-const type: Kind = (KINDS.find((k) => k.kind === sp.get("type"))?.kind ?? "code") as Kind;
-const K = KINDS.find((k) => k.kind === type)!;
+// The header's scope chip: this repository only.
+const scoped = sp.get("repo");
+if (scoped) return Astro.redirect(repoSearchPath(repoHandle(scoped), q || undefined), 303);
+const asked = sp.get("type") ?? "repositories";
+/** An old link, or a habit: code and commits now live on each repository's pages. */
+const moved = asked === "code" || asked === "commits" ? asked : null;
+const type = KINDS.some((k) => k.key === asked) ? asked : "repositories";
 const pageNo = Math.max(1, Math.min(50, Number.parseInt(sp.get("page") ?? "1", 10) || 1));
 const pageHref = (n: number) => (n > 1 ? `${searchPath(q, type)}&page=${n}` : searchPath(q, type));
+/** Whether a query names whose work it's about (then it isn't narrowed to yours). */
+const PERSON = /(^|\s)-?(involves|author|assignee|mentions|commenter|review-requested|org):/;
+/** Whether a query names its repositories (then it isn't narrowed to your recent ones). */
+const REPO = /(^|\s)repo:/;
+/** How many repositories issue search takes at once (the API's limit). */
+const MAX_REPOS = 5;
+/** Whether a query reads like code: a code qualifier, or punctuation words rarely carry. */
+const CODE = /(^|\s)(path|language|extension|filename|symbol):|[(){};=<>]|::|=>|\w\.\w+\(|^\/.+\/$/;
+const codeLike = !moved && type === "repositories" && !!q && CODE.test(q);
 
-let code: CodeSearch | null = null;
 let repos: SearchPage<SearchRepo> | null = null;
-let commits: SearchPage<SearchCommit> | null = null;
 let issues: SearchPage<SearchIssue> | null = null;
 let error: string | null = null;
-/** The API's hint for a query without a scope (422, code "missing"): plain text in place of results. */
 let scopeHint: string | null = null;
-if (q) {
-  const api = Astro.locals.api;
-  const page = { q, page: pageNo, per_page: PER_PAGE };
+const api = Astro.locals.api;
+/** Involving you, unless the query names repositories: your most recently active ones. */
+const narrow = type === "issues" && !REPO.test(q);
+// Your repositories by their latest push (the Repositories list's order): the scope of Involving
+// you, and the links of a line that sends code to repositories. One call, only when needed.
+const recent: RepoSummary[] = narrow || moved || codeLike
+  ? (await api.repos().catch((): RepoSummary[] => [])).sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt)).slice(0, MAX_REPOS)
+  : [];
+const within = narrow ? recent : [];
+// Involving you with nothing typed: what's open and yours, latest first.
+// A query that names people or repositories is searched as typed.
+const who = q && (PERSON.test(q) || REPO.test(q)) ? q : `involves:@me ${q || "is:open"}`.trim();
+const apiQ = type === "issues" ? [...within.map((r) => `repo:${r.name}`), who].join(" ") : q;
+const skip = moved || (narrow && within.length === 0);
+if (!skip && (q || type === "issues")) {
+  const page = { q: apiQ, page: pageNo, per_page: PER_PAGE, ...(type === "issues" && !q ? { sort: "updated" } : {}) };
   const r = await load(Astro, async () => {
-    if (type === "code") code = await api.searchCode(page);
-    else if (type === "repositories") repos = await api.searchRepos(page);
-    else if (type === "issues") issues = await api.searchIssues(page);
-    else commits = await api.searchCommits(page);
+    if (type === "issues") issues = await api.searchIssues(page);
+    else repos = await api.searchRepos(page);
   }).catch((e) => {
     if (e instanceof ApiError && (e.status === 422 || e.status === 503)) {
       const errs = (e.body.errors as { message?: string; code?: string }[] | undefined) ?? [];
@@ -61,206 +74,40 @@ if (q) {
   });
   if (r instanceof Response) return r;
 }
-const result = (code ?? repos ?? commits ?? issues) as { total_count: number; incomplete_results: boolean; items: unknown[] } | null;
-const total = result?.total_count ?? 0;
-/** Repositories the code search skipped because their index isn't built yet, by name. */
-const waiting = ((code as CodeSearch | null)?.unindexed ?? []).map((r) => r.replace(/^acceptance\//, ""));
-const lastPage = Math.max(1, Math.min(50, Math.ceil(Math.min(total, 1000) / PER_PAGE)));
-/** The fragment cut at its match indices: [text, highlighted] pairs. */
-function pieces(fragment: string, matches: { indices: [number, number] }[]): [string, boolean][] {
-  const out: [string, boolean][] = [];
-  let at = 0;
-  for (const { indices: [s, e] } of [...matches].sort((a, b) => a.indices[0] - b.indices[0])) {
-    if (s < at) continue;
-    if (s > at) out.push([fragment.slice(at, s), false]);
-    out.push([fragment.slice(s, e), true]);
-    at = e;
-  }
-  if (at < fragment.length) out.push([fragment.slice(at), false]);
-  return out;
-}
-/** The ref a code result was found at: the `ref` of its html_url (the indexed commit). */
-// A code result's commit, from its API url (`…/contents/<path>?ref=<sha>`): html_url's shape follows the UI's URLs.
-const refOf = (apiUrl: string) => new URL(apiUrl).searchParams.get("ref") ?? "";
-// The repository as lib/format.ts's helpers take it: a flat name for acceptance's, else owner/name.
-const repoOf = (r: { name: string; full_name: string; owner: { login: string } }) => (r.owner.login.toLowerCase() === "acceptance" ? r.name : r.full_name);
-const ms = (d: string | null) => (d ? Date.parse(d) : null);
+const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
+const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there(type === "issues" ? "issues" : "code")];
 ---
-<Layout title={q ? `${q} · ${K.label} search` : "Search"} crumbs={[{ label: "Search" }]}>
-  <PageHeader title="Search" description="Repositories you can read, and the code, commits, issues and pull requests of the ones you name." />
-  <div class="stack-lg">
-    <form class="stack" role="search" aria-label={K.label} action={searchPath()} method="get">
-      <div class="field">
-        <label for="q">Search {K.label.toLowerCase()}</label>
-        <div class="search-row">
-          <input id="q" type="search" name="q" value={q} aria-describedby="q-hint" autofocus={!q} />
-          <input type="hidden" name="type" value={type} />
-          <Button variant="primary" type="submit">Search</Button>
-        </div>
-        <span id="q-hint" class="hint">{K.hint}</span>
-      </div>
-    </form>
-
-    <UnderlineNav label="Search type" items={KINDS.map((k) => ({ label: k.label, href: searchPath(q, k.kind), icon: k.icon, current: k.kind === type }))} />
-
-    {scopeHint && <p class="scope-hint" role="status">{scopeHint}</p>}
-
-    {error && <Flash variant="danger" title="Can't search that." live>{error.includes("\n") ? <pre class="query-error">{error}</pre> : error}</Flash>}
-
-    {result && (
-      <section aria-labelledby="results-h" class="stack">
-        <div class="section-head">
-          <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
-          {lastPage > 1 && <span class="muted">page {pageNo} of {lastPage}</span>}
-        </div>
-        {waiting.length > 0 && (
-          <Flash variant="attention" title="Not indexed yet.">
-            {waiting.length === 1 ? `${waiting[0]} isn't` : `${waiting.slice(0, 3).join(", ")}${waiting.length > 3 ? ` and ${waiting.length - 3} more` : ""} aren't`} indexed yet, so {waiting.length === 1 ? "it isn't" : "they aren't"} in these results. Indexing starts a few seconds after a push to the default branch; reload in a moment.
-          </Flash>
-        )}
-        {result.incomplete_results && waiting.length === 0 && (
-          <Flash variant="attention" title="Possibly incomplete.">A repository's index is still being built, or the search stopped at its time limit. Reload in a moment.</Flash>
-        )}
-        {result.items.length === 0 ? (
-          <Blankslate icon="search" title={`No ${K.noun[1]} matched`} level={3}>
-            Nothing matched <span class="mono">{q}</span>. Indexing runs a few seconds after each push to a default branch.
-          </Blankslate>
-        ) : code ? (
-          <ol class="results stack" aria-labelledby="results-h">
-            {(code as CodeSearch).items.map((it) => (
-              <li>
-                <article class="file" aria-label={`${it.repository.full_name}: ${it.path}`}>
-                  <header>
-                    <h3><a href={repoPath(repoOf(it.repository))}>{it.repository.name}</a> <span aria-hidden="true">·</span> <a href={blobPath(repoOf(it.repository), refOf(it.url), it.path)}>{it.path}</a></h3>
-                    {it.language && <Label size="sm">{it.language}</Label>}
-                  </header>
-                  {it.text_matches && it.text_matches.length > 0 && (
-                    <div class="body" tabindex="0" role="region" aria-label={`Matches in ${it.repository.full_name}/${it.path}`}>
-                      <table class="code">
-                        <tbody>
-                          {it.text_matches.map((m) => (
-                            <tr>
-                              <td class="ln">{m.line ?? ""}</td>
-                              <td>{pieces(m.fragment, m.matches).map(([t, hit]) => (hit ? <mark>{t}</mark> : t))}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </article>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <Box flush>
-            <ol class="box-rows" aria-labelledby="results-h">
-              {repos && (repos as SearchPage<SearchRepo>).items.map((r) => (
-                <li class="box-row">
-                  <div class="box-row-main">
-                    <h3 class="hit-title"><a href={repoPath(repoOf(r))}>{r.full_name}</a></h3>
-                    {r.description && <p>{r.description}</p>}
-                    <p class="muted">
-                      {r.default_branch ? <>default branch <Ref name={r.default_branch} /></> : "empty: nothing pushed yet"}
-                      {ms(r.pushed_at) !== null && <> · pushed <Time at={ms(r.pushed_at)!} /></>}
-                    </p>
-                  </div>
-                  <div class="box-row-side"><Label>Private</Label></div>
-                </li>
-              ))}
-              {commits && (commits as SearchPage<SearchCommit>).items.map((c) => {
-                const [subject, ...rest] = c.commit.message.trim().split("\n");
-                const body = rest.join("\n").trim();
-                return (
-                  <li class="box-row">
-                    <div class="box-row-main">
-                      <h3 class="hit-title"><a href={commitPath(repoOf(c.repository), c.sha)}>{subject}</a></h3>
-                      {body && <p class="prose">{body}</p>}
-                      <p class="muted">
-                        <a href={repoPath(repoOf(c.repository))}>{c.repository.full_name}</a> · {c.commit.author.name} committed <Time at={Date.parse(c.commit.committer.date)} />
-                      </p>
-                    </div>
-                    <div class="box-row-side">
-                      {c.parents.length > 1 && <Label>merge</Label>}
-                      <Oid oid={c.sha} href={commitPath(repoOf(c.repository), c.sha)} />
-                    </div>
-                  </li>
-                );
-              })}
-              {issues && (issues as SearchPage<SearchIssue>).items.map((i) => {
-                const pr = !!i.pull_request;
-                const merged = !!i.pull_request?.merged_at;
-                const href = pr ? pullPath(repoOf(i.repository), i.number) : issuePath(repoOf(i.repository), i.number);
-                const state = pr
-                  ? merged ? "merged" : i.state === "open" ? (i.draft ? "draft" : "open") : "closed"
-                  : i.state === "open" ? "open" : i.state_reason === "not_planned" ? "not_planned" : "closed";
-                return (
-                  <li class="box-row">
-                    <div class="box-row-main">
-                      <h3 class="hit-title"><a href={href}>{i.title}</a></h3>
-                      <p class="muted">
-                        <a href={repoPath(repoOf(i.repository))}>{i.repository.full_name}</a> #{i.number} · {pr ? "pull request" : "issue"} by {i.user?.login ?? "someone"} · updated <Time at={Date.parse(i.updated_at)} />
-                        {i.comments > 0 && <> · {i.comments} {i.comments === 1 ? "comment" : "comments"}</>}
-                      </p>
-                      {i.labels.length > 0 && <p class="labels">{i.labels.map((l) => <Label size="sm">{l.name}</Label>)}</p>}
-                    </div>
-                    <div class="box-row-side"><StateLabel kind={pr ? "pull" : "issue"} state={state} /></div>
-                  </li>
-                );
-              })}
-            </ol>
-          </Box>
-        )}
-        {lastPage > 1 && (
-          <nav class="pager" aria-label="Result pages">
-            <Button href={pageNo > 1 ? pageHref(pageNo - 1) : undefined} disabled={pageNo <= 1}>Previous</Button>
-            <Button href={pageNo < lastPage ? pageHref(pageNo + 1) : undefined} disabled={pageNo >= lastPage}>Next</Button>
-          </nav>
-        )}
-      </section>
+<Layout title={q ? `${q} · Search` : "Search"}>
+  <PageHeader title="Search" description="Repositories you can read, and the issues and pull requests that involve you. Code and commits are searched on each repository's page." />
+  <SearchView
+    kinds={KINDS}
+    type={type}
+    q={q}
+    action={searchPath()}
+    tabHref={(k) => searchPath(q, k)}
+    pageHref={pageHref}
+    pageNo={pageNo}
+    perPage={PER_PAGE}
+    repos={repos}
+    issues={issues}
+    error={error}
+    scopeHint={scopeHint}
+    scopeLinks={scopeLinks}
+    label={type === "issues" ? "Search issues and pull requests that involve you" : "Search repositories"}
+    start={{ title: "Search repositories", text: "Type a name or words from a description. For code and commits, open a repository and search there." }}
+  >
+    {(moved || codeLike) && (
+      <p slot="lines" class="sr-line" role="status">
+        {moved === "commits" ? "Commits" : "Code and commits"} are searched per repository.
+        {recent.length > 0 && <> Search {q ? <>for <span class="mono">{q}</span> in </> : null}{there(moved ?? "code").map((l, i) => <>{i > 0 && " · "}<a href={l.href}>{l.label.replace(/^in /, "")}</a></>)}.</>}
+      </p>
     )}
-  </div>
+    {narrow && (
+      <p slot="lines" class="sr-line">
+        {within.length === 0
+          ? "Involving you searches your repositories, and you have none yet."
+          : <>{!q && "Open issues and pull requests that involve you or your agents, latest first. "}In your {within.length === 1 ? "most recently active repository" : `${within.length} most recently active repositories`}: {within.map((r, i) => <>{i > 0 && " · "}<a href={repoSearchPath(r.name, q || undefined, "issues")}>{repoHandle(r.name)}</a></>)}. Add <span class="mono">repo:owner/name</span> for others.</>}
+      </p>
+    )}
+  </SearchView>
 </Layout>
-<style>
-  /* A regex parser's message points at the query with a caret on its own line: keep the lines. */
-  .query-error {
-    margin: var(--space-1) 0 0;
-    white-space: pre-wrap;
-  }
-  .scope-hint {
-    margin: 0;
-    color: var(--fg-muted);
-  }
-  .search-row {
-    display: flex;
-    gap: var(--space-2);
-  }
-  .search-row input {
-    flex: 1;
-    min-width: 0;
-  }
-  .results {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  .hit-title {
-    font-size: var(--text-md);
-    margin: 0 0 var(--space-1);
-    overflow-wrap: anywhere;
-  }
-  .box-row-main p {
-    margin: var(--space-1) 0 0;
-  }
-  .labels {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
-  }
-  mark {
-    background: var(--bg-attention-subtle);
-    color: inherit;
-    border-radius: var(--radius-sm);
-    outline: 1px solid var(--fg-attention);
-  }
-</style>

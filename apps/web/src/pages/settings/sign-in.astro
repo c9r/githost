@@ -2,11 +2,11 @@
 // Your sign-in methods: the identities (GitHub, Google, your organization's OIDC) linked to your
 // account. Link another (the gateway's flow, intent "link"), or unlink one (never the last:
 // the API refuses, so nobody locks themselves out).
-import Blankslate from "../../components/Blankslate.astro";
-import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
+import Icon from "../../components/Icon.astro";
+import ProviderMark from "../../components/ProviderMark.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
@@ -50,69 +50,109 @@ const describe = (i: LinkedIdentity) => i.email ?? `${i.providerName} account ${
     {err && <Flash variant="danger" title="Not linked." focus>{err}</Flash>}
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
-    {confirm && (
-      <Confirm id="unlink" title={`Unlink ${confirm.providerName}?`} action={here} value="unlink" confirm="Yes, unlink it" cancel={here}>
-        You won't be able to sign in with {describe(confirm)} until you link it again.
-        <Fragment slot="fields">
-          <input type="hidden" name="provider" value={confirm.provider} />
-          <input type="hidden" name="subject" value={confirm.subject} />
-        </Fragment>
-      </Confirm>
-    )}
-
-    <section aria-labelledby="linked-h" class="stack-sm">
-      <h2 id="linked-h">Linked</h2>
-      {identities.length === 0 ? (
-        <Blankslate icon="shield-lock" title="No linked sign-in methods">You sign in with a token. Link a provider below to sign in with it instead.</Blankslate>
-      ) : (
-        <Box flush>
-          <ul class="box-rows">
+    <section aria-labelledby="linked-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="linked-h">Linked</h2>
+        {identities.length > 0 && <p class="set-count">{identities.length === 1 ? "1 method" : `${identities.length} methods`}</p>}
+      </div>
+      <div class="set-sheet">
+        {identities.length === 0 ? (
+          <p class="set-empty"><Icon name="shield-lock" /> None yet. You sign in with a token; link a provider below to sign in with it instead.</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="linked-h">
             {identities.map((i) => (
-              <li class="box-row">
-                <span class="box-row-main">
-                  <strong>{i.providerName}</strong> <span>{describe(i)}</span>
-                  <span class="box-row-meta signin-meta">
-                    Linked <Time at={i.createdAt} />{" · "}{i.lastUsedAt ? <>last used <Time at={i.lastUsedAt} /></> : "never used"}
-                    {!i.enabled && " · this provider is no longer enabled here"}
-                  </span>
-                </span>
-                <span class="box-row-side">
-                  {identities.length > 1 ? (
-                    <Button size="sm" variant="outline-danger" href={`${here}?${new URLSearchParams({ confirm: "unlink", provider: i.provider, subject: i.subject })}`}>Unlink…</Button>
-                  ) : (
-                    <>
-                      <span class="hint" id="last-reason">Your only sign-in method</span>
-                      <Button size="sm" disabled aria-describedby="last-reason">Unlink…</Button>
-                    </>
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <span class="set-icon"><ProviderMark id={i.provider} size={16} /></span>
+                    <div class="set-row-main">
+                      <p class="set-row-h"><span class="set-name">{i.providerName}</span> <span class="set-kind">{describe(i)}</span></p>
+                      <p class="set-row-d">
+                        Linked <Time at={i.createdAt} format="long" />{" · "}{i.lastUsedAt ? <>last used <Time at={i.lastUsedAt} /></> : "never used"}
+                        {!i.enabled && " · this provider is no longer enabled here"}
+                      </p>
+                    </div>
+                  </div>
+                  {confirm !== i && (
+                    <div class="set-row-side">
+                      {identities.length > 1 ? (
+                        <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "unlink", provider: i.provider, subject: i.subject })}#unlink`} aria-label={`Unlink ${i.providerName} (${describe(i)})`}>Unlink…</Button>
+                      ) : (
+                        <span class="si-only">Your only sign-in method</span>
+                      )}
+                    </div>
                   )}
-                </span>
+                </div>
+                {confirm === i && (
+                  <Confirm id="unlink" title={`Unlink ${i.providerName}?`} action={here} value="unlink" confirm="Yes, unlink it" cancel={here}>
+                    You won't be able to sign in with {describe(i)} until you link it again.
+                    <Fragment slot="fields">
+                      <input type="hidden" name="provider" value={i.provider} />
+                      <input type="hidden" name="subject" value={i.subject} />
+                    </Fragment>
+                  </Confirm>
+                )}
               </li>
             ))}
           </ul>
-        </Box>
-      )}
-      {identities.length === 1 && <p class="muted small">This is your only linked method, so it can't be unlinked: link another first.</p>}
+        )}
+        {info.providers.length > 0 && (
+          <div class="set-add si-link">
+            <p class="si-link-h">Link another <span>You'll sign in at the provider, then come back here.</span></p>
+            <ul class="si-link-list">
+              {info.providers.map((p) => (
+                <li>
+                  <form method="post" action={`/signin/${encodeURIComponent(p.id)}`}>
+                    <input type="hidden" name="intent" value="link" />
+                    <button class="btn" type="submit"><ProviderMark id={p.id} size={16} /> Link {p.name}</button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      {identities.length === 1 && <p class="si-note">It can't be unlinked while it's the only one: link another first.</p>}
     </section>
-
-    {info.providers.length > 0 && (
-      <section aria-labelledby="link-h" class="stack-sm">
-        <h2 id="link-h">Link another</h2>
-        <p class="muted">You'll sign in at the provider, then come back here.</p>
-        <ul class="link-list">
-          {info.providers.map((p) => (
-            <li>
-              <form method="post" action={`/signin/${p.id}`}>
-                <input type="hidden" name="intent" value="link" />
-                <button class="btn" type="submit">Link {p.name}</button>
-              </form>
-            </li>
-          ))}
-        </ul>
-      </section>
-    )}
   </div>
 </SettingsLayout>
 <style>
-  .signin-meta { display: block; }
-  .link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .si-only {
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+  }
+  .si-link {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .si-link-h {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: var(--fw-medium);
+  }
+  .si-link-h span {
+    display: block;
+    font-weight: var(--fw-normal);
+    color: var(--fg-muted);
+  }
+  .si-link-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .si-link-list form {
+    margin: 0;
+  }
+  .si-link-list .btn {
+    gap: var(--space-2);
+  }
+  .si-note {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
 </style>
