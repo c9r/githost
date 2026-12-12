@@ -400,7 +400,8 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   );
   db.sql.exec("INSERT INTO revisions VALUES (?, 1, ?, ?, ?, ?)", n, p.head, baseOrNull, a.name, now);
   // The author's id and Bot owner: the author rule (auth/can.ts isAuthorish) for every review path.
-  db.sql.exec("UPDATE reviews SET author_id = ?, author_owner = ?, author_owner_type = ? WHERE id = ?", a.id ?? null, a.owner ?? null, a.owner ? (a.ownerType ?? null) : null, n);
+  db.sql.exec("UPDATE reviews SET author_id = ?, author_owner = ?, author_owner_type = ?, author_chain = ? WHERE id = ?", a.id ?? null, a.owner ?? null, a.owner ? (a.ownerType ?? null) : null, a.chain?.length ? JSON.stringify(a.chain) : null, n);
+  // V2: and its chain, which caps it in CI's fork-run approval (ci/store.ts writesHere).
   const ref = reviewRef(n);
   db.apply(a, { ref, old: db.cur(ref), new: p.head }, "review", now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "opened", { head: p.head, base: p.target, head_ref: p.headRef, ...(p.headRepo ? { head_repo: p.headRepo } : {}) }, now, {
