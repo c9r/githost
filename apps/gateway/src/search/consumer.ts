@@ -138,13 +138,20 @@ export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv
       m.ack();
       continue;
     }
-    const key = `${w.kind === "commits" ? "c" : "r"}:${w.repo}`;
+    const key = `${w.kind === "commits" ? "c" : w.kind === "deleted" ? "d" : "r"}:${w.repo}`;
     byRepo.set(key, [...(byRepo.get(key) ?? []), { m, w }]);
   }
   for (const [key, items] of byRepo) {
     const repo = key.slice(2);
     const msgs = items.map((i) => i.m);
     try {
+      if (key.startsWith("d:")) {
+        // A deleted repository: its Search DO rows, a page per call, re-enqueued while rows remain
+        // (until S2/S4; the Repo DO's own index went with its wipe).
+        if (env.SEARCH && (await searchStub(env).dropRepo(repo))) await env.SEARCH_INDEX?.send({ repo, kind: "deleted" });
+        for (const m of msgs) m.ack();
+        continue;
+      }
       if (key.startsWith("c:")) {
         await walkCommits(env, repo);
         for (const m of msgs) m.ack();
