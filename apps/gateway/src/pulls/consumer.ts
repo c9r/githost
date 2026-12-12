@@ -28,6 +28,7 @@ import { MAX_FOREIGN_REFS } from "../issues/store";
 import type { Kind } from "../registry";
 import { forkDeleted, forkPushOf, syncForkPulls } from "./forks";
 import type { Owners } from "./owners";
+import { REF_PATHS } from "../overlap/store";
 import { type BuildResult, headCommit, type QueueStep } from "./queue";
 
 /** Commits read per default-branch push (the newest first); more are left unreferenced. */
@@ -93,7 +94,7 @@ async function commitRefs(env: Env, e: RepoEvent, p: PushPayload): Promise<void>
   if ("error" in r) console.error(`commit references in ${rn.full}: ${r.error}`);
 }
 
-/** A pull request's head is new: compute its code owners (no merge dry run) and note them. */
+/** A pull request's head is new: compute its code owners and its paths (no merge dry run) and note them. 2 subrequests (DO state, engine) + 1 DO note. */
 async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
   const p = e.payload as { number?: number; pull_request?: { head?: { sha?: string }; base?: { ref?: string } } };
   const rn = parseRepo(e.repo.full_name);
@@ -107,11 +108,14 @@ async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${s.key}/mergeability`, {
     method: "POST",
     headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-    body: JSON.stringify({ packs: s.packs, ours: tip, theirs: head, methods: [], owners: true }),
+    // `paths`: the pull request's own paths, merge-base(base, head)..head, for overlap: measured
+    // against the base it states, in the same tree diff as its code owners (overlap/store.ts measure).
+    body: JSON.stringify({ packs: s.packs, ours: tip, theirs: head, methods: [], owners: true, paths: REF_PATHS }),
   });
   if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
-  const owners = ((await res.json()) as { owners?: Owners }).owners;
-  if (owners) await stub.noteCheck(p.number, { head, tip, mergeable: "unknown", conflicts: null, size: null, owners });
+  const out = (await res.json()) as { owners?: Owners; paths?: { paths: string[]; truncated: boolean } };
+  if (out.owners || out.paths)
+    await stub.noteCheck(p.number, { head, tip, mergeable: "unknown", conflicts: null, size: null, ...(out.owners ? { owners: out.owners } : {}) }, out.paths?.paths);
 }
 
 /**

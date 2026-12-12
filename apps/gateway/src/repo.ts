@@ -187,6 +187,8 @@ export type Check = {
   methods?: Record<string, { state: string; conflicts: string[]; conflictCommit?: string | null }> | null;
   /** Code owners for (head, tip) (pulls/owners.ts), when the engine was asked. */
   owners?: Owners | null;
+  /** The head whose paths were measured against the base (overlap/store.ts measure), once they were. */
+  measured?: string;
 };
 
 export const reviewRef = pulls.reviewRef;
@@ -861,19 +863,26 @@ export class Repo extends DurableObject<Env> {
    * Record a review's mergeability and size, computed for (head, tip) by the review page; or only
    * its code owners (collab's queue consumer: `c.methods` absent), kept beside what's there. Code
    * owners known for a head for the first time are asked for a review (attributed to the author).
+   * `changed`, the paths merge-base(base, head)..head (the same consumer), become its overlap rows.
    */
-  async noteCheck(id: number, c: Check): Promise<void> {
+  async noteCheck(id: number, c: Check, changed?: readonly string[]): Promise<void> {
     const r = this.review(id);
     if (!r || r.head !== c.head || this.cur(r.target) !== c.tip) return;
+    const open = r.state !== "merged" && r.state !== "closed";
     const old = this.sql.exec<{ checked: string | null }>("SELECT checked FROM reviews WHERE id = ?", id).one().checked;
     const prev = old ? (JSON.parse(old) as Check) : null;
     const same = prev?.head === c.head && prev?.tip === c.tip;
     // An owners-only note keeps the mergeability already known for this (head, tip), and the other way round.
     const next: Check = c.methods === undefined && same ? { ...prev!, owners: c.owners } : { ...c, owners: c.owners ?? (same ? prev?.owners : undefined) };
+    // The pull request's own paths, merge-base(base, head)..head, replace its branch's overlap rows.
+    if (changed && open) ov.measure(this.sql, id, changed, Date.now());
+    const measured = changed && open ? c.head : prev?.head === c.head ? prev?.measured : undefined;
+    if (measured) next.measured = measured;
+    else delete next.measured;
     const raw = JSON.stringify(next);
     const n = this.sql.exec("UPDATE reviews SET checked = ?, dirty = dirty + 1 WHERE id = ? AND (checked IS NULL OR checked != ?)", raw, id, raw).rowsWritten;
     const firstForHead = next.owners && !(prev?.head === c.head && prev?.owners);
-    if (firstForHead && r.state !== "merged" && r.state !== "closed") {
+    if (firstForHead && open) {
       const want = ownersToRequest(next.owners!, r.author, pulls.requestedReviewers(this.sql, id).map((x) => x.login));
       // Only owners who can review: direct collaborators with write access or more.
       const who = want.length
