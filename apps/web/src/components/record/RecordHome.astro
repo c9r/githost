@@ -206,7 +206,7 @@ const moreBranches = record.branches_total - record.branches.length;
   /* One column (phones, narrow windows): For you leads when it has rows (it's what needs the reader); the sidebar's copy is for wider screens. */
   .cols :global(.phone-only) { display: none; }
   @media (max-width: 63.24rem) {
-    .cols :global(.phone-only) { display: flex; }
+    .cols :global(.phone-only) { display: block; }
     .cols :global(.wide-only) { display: none; }
   }
   aside .panel > h2 { margin-bottom: 0; }
