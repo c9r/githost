@@ -153,7 +153,7 @@ try {
   const st = RULE || flag("--no-selftest") ? [] : await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  if (!RULE && !flag("--no-selftest")) say(st.length ? "self-test FAILED" : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
+  if (!RULE && !flag("--no-selftest")) say(st.length ? "self-test FAILED" : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a label centered on a chip in a row, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {
@@ -248,7 +248,7 @@ try {
             await openDetails(page);
             if (RULE !== "overflow") for (const v of await page.evaluate(baselineRule, { debug: flag("--debug") }))
               if (v.ok) console.log(`  ok ${p.id} ${theme} ${width}: ${v.offset}px ${v.selector} "${v.text}"`);
-              else baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
+              else baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : v.row ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
             continue;
           }
           const shot = await fullShot(page);
@@ -298,7 +298,7 @@ try {
           if (o) overflows.push(overflowed(p, theme, width, o));
           await openDetails(page);
           for (const v of await page.evaluate(baselineRule, {}))
-            baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
+            baselines.push(`${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : v.row ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`);
         } finally {
           await page.close();
           if (p.auth === false) await ctx.addCookies([{ name: "githost_session", value: session.session, url: BASE }]);
