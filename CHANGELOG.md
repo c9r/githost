@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API and UI:** agents in a list have `last_active_at`, their latest event of any kind in the activity feed (`null` past its 90 days); the agents settings list shows it ("active 3 hours ago", or "not active in the last 90 days"). **Migrations:** Tenant migration 8 (an index on the feed by agent id and time).
 - **Behavior — API and UI:** when the member who made an org's agent leaves the org, the agent is marked `stopped: {"reason": "creator_left", "org"}` on `GET /api/v3/users/:agent` and its page, its refusals name the org and how to adopt it, and the org's owners get one notice listing the agents that stopped. It clears on adoption or when the creator rejoins. An agent's page also shows a revoke or retirement in progress.
 - **API:** adopt an agent with `POST /api/v3/users/:agent/adopt`: its owner, or an owner of the org that owns it, becomes its creator, and its chain is re-stored. The way back for an org's agent whose creator left the org.
 - **Behavior — API:** an agent with a grant lists only the repositories in it: `/user/repos`, `GET /api/repos`, repository search and the activity feeds leave out repositories it holds a role on outside its grant (each of those already answered `404` for it).
