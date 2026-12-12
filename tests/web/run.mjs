@@ -300,7 +300,7 @@ try {
     ["/acceptance/atlas/releases/tag/nightly/2026-12-10", ["nightly/2026-12-10", "No release notes."]],
     ["/acceptance/atlas/releases/tag/v2.0.0", ["Atlas 2 (draft)", "Draft"]],
     ["/acceptance/mq/queue/main", ["Merge queue for main", "1 in line", "Queue: add a.txt", "Lands by merge commit"]],
-    [`/acceptance/mq/pull/${mqPulls[0].number}`, ["in line for main", "Merge group", "Remove from queue", "View the main queue"]],
+    [`/acceptance/mq/pull/${mqPulls[0].number}`, ["in line for main", "On its merge group", "On this head", "In the merge queue", "Remove from queue", "View the main queue"]],
     [`/acceptance/mq/pull/${mqPulls[1].number}`, ["Ready for the merge queue", "Merge when ready"]],
     ["/acceptance/mq/pulls", ["View the main queue"]],
     ["/acceptance/atlas/tags", ["Tags", "v1.0.0", "Atlas 1.0", "nightly/2026-12-10", "Atlas 1.1 RC (pre-release)"]],
