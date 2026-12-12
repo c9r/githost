@@ -253,8 +253,8 @@ export const REPO_EVENTS_MAX = 300;
  * A page of the repository's own recent events, newest first, payloads whole (GET
  * /repos/:o/:r/events reads them here, as GitHub: the newest REPO_EVENTS_MAX, none older than
  * REPO_EVENTS_MS). `offset` + `limit` stay inside REPO_EVENTS_MAX, so a page reads at most that
- * many rows by the primary key. Our own markers (`githost.*`) aren't events, nor the deprecated
- * `review.*` alias (CHANGELOG 0.1.0; its pull_request twin is), nor the `skip` types (the feed's
+ * many rows by the primary key. Our own markers (`githost.*`) aren't events, nor old `review.*`
+ * rows (removed, CHANGELOG v0.3.0; each one's pull_request twin is), nor the `skip` types (the feed's
  * NOT_IN_FEED). `top`, the newest event, fixes every page's ETag.
  */
 export function recentEvents(sql: SqlStorage, offset: number, limit: number, now: number, skip: readonly string[] = []): { top: { seq: number; at: number } | null; events: RepoEvent[] } {

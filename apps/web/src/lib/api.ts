@@ -292,14 +292,6 @@ export interface Verdict {
   revision: number;
   at: number;
 }
-export interface Revision { revision: number; head: string; base: string | null; by: string; at: number }
-export interface ReviewDetail extends Review {
-  commits: Commit[];
-  files: DiffFile[];
-  revisions: Revision[];
-  comments: Comment[];
-  verdicts: Verdict[];
-}
 /** A pull request in the cross-repository index (`GET /api/pulls`). */
 export interface IndexedReview extends Review {
   repo: string;
@@ -359,8 +351,7 @@ export type GitEvent = EventBase &
   );
 export interface EventPage { events: GitEvent[]; cursor: string }
 /**
- * The types Activity asks for: ref updates and the pull request family (the old `review.*`
- * names are a deprecated alias the feed serves only on request).
+ * The types Activity asks for: ref updates and the pull request family.
  */
 export const SHOWN_TYPES = "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
 
@@ -741,8 +732,6 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
     highlight: (r: string, q: { ref?: string; path: string }) => call<Highlight>("GET", `${repo(r)}/highlight`, q),
 
-    reviews: (r: string, q: { state?: string; limit?: number; before?: string } = {}) =>
-      call<Review[]>("GET", `${repo(r)}/reviews`, q),
     /** Pull requests across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
     reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
       call<ReviewPage>("GET", "/pulls", q),
@@ -761,18 +750,6 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     releases: (r: string, q: { page?: number; per_page?: number } = {}) => list<Release>(`${v3(r)}/releases`, q, HTML_JSON),
     /** One release by its tag (writers also find drafts), notes rendered. */
     releaseByTag: (r: string, tag: string) => call<Release>("GET", `${v3(r)}/releases/tags/${tag.split("/").map(seg).join("/")}`, undefined, undefined, HTML_JSON),
-    review: (r: string, id: string) => call<ReviewDetail>("GET", `${repo(r)}/reviews/${seg(id)}`),
-    comment: (r: string, id: string, c: { body: string; path?: string; line?: number }) =>
-      call<Comment>("POST", `${repo(r)}/reviews/${seg(id)}/comments`, undefined, c),
-    verdict: (r: string, id: string, v: { verdict: "approve" | "reject"; body?: string }) =>
-      call<{ verdict: Verdict; review: Review }>("POST", `${repo(r)}/reviews/${seg(id)}/verdicts`, undefined, v),
-    merge: (r: string, id: string, message?: string) =>
-      call<{ mergedOid: string; method: string; review: Review }>(
-        "POST",
-        `${repo(r)}/reviews/${seg(id)}/merge`,
-        undefined,
-        message ? { message } : {},
-      ),
 
     /** Who works in the viewer's space, or with `org` in that org's (its members only). */
     agents: (org?: string) => call<Principal[]>("GET", "/agents", org ? { org } : undefined),

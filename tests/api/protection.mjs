@@ -166,10 +166,10 @@ export async function protection(t, c) {
     const waiting = async () => (await ok("GET", `${V3}/pulls/${pr.number}`, { auth: bearer(rita) })).waiting_on;
     const row = (want) =>
       t.until(
-        () => ok("GET", `/api/reviews?state=open&repo=${R}`, { auth: bearer(rita) }),
-        (page) => want(page.reviews.find((x) => x.id === pr.number)),
-        "review index checks",
-      ).then((page) => page.reviews.find((x) => x.id === pr.number));
+        () => ok("GET", `/api/pulls?state=open&repo=${R}`, { auth: bearer(rita) }),
+        (page) => want(page.pulls.find((x) => x.id === pr.number)),
+        "pull index checks",
+      ).then((page) => page.pulls.find((x) => x.id === pr.number));
     eq((await waiting()).kind, "reviewers", "before any check");
     await status(walt, sha, "gate/ci", "failure");
     await status(walt, sha, "other/lint", "pending");

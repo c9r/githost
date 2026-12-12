@@ -158,6 +158,6 @@ export function shots(s) {
 export async function findCommits(BASE, seed, cookie) {
   const get = async (p) => { const r = await fetch(BASE + p, { headers: { cookie } }); if (!r.ok) throw new Error(`GET ${p} -> ${r.status}`); return r.json(); };
   const [migration] = await get(`/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`);
-  const merged = (await get(`/api/repos/atlas/reviews/${seed.reviews.readme}`)).mergedOid;
+  const merged = (await get(`/api/repos/atlas/pulls/${seed.reviews.readme}`)).merge_commit_sha;
   return { migration: migration.oid, merged };
 }

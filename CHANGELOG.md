@@ -11,7 +11,35 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-Nothing yet.
+### Removed
+
+The old review names, deprecated in v0.1.0 and still served through v0.2.0, are gone. Each has a
+pull request twin (`…/pulls…` is `/api/repos/:repo/pulls…` or `/api/v3/repos/:owner/:repo/pulls…`):
+
+| Removed | Use |
+|---|---|
+| `GET /api/reviews` | `GET /api/pulls` (same rows, under `pulls`, `source` `refs/pull/<n>/head`) |
+| `GET /api/repos/:repo/reviews` | `GET …/pulls` |
+| `POST /api/repos/:repo/reviews` | `POST …/pulls` from a branch, or a push to `refs/for/<branch>` |
+| `GET /api/repos/:repo/reviews/:id` | `GET …/pulls/:n`, `…/pulls/:n/commits`, `…/pulls/:n/files`, `…/pulls/:n/reviews`, `…/issues/:n/comments` |
+| `PATCH /api/repos/:repo/reviews/:id` | `PATCH …/pulls/:n` (`body` for `description`) |
+| `POST …/reviews/:id/comments` | `POST …/issues/:n/comments`, or `POST …/pulls/:n/comments` on a line |
+| `POST …/reviews/:id/verdicts` | `POST …/pulls/:n/reviews` with `event` `APPROVE` or `REQUEST_CHANGES` |
+| `POST …/reviews/:id/merge` | `PUT …/pulls/:n/merge` (the branch's protection rule decides; see docs/API.md, "Branch protection") |
+| `review.opened` | `pull_request` `opened` |
+| `review.updated`, `review.suggestions_applied` | `pull_request` `synchronize` |
+| `review.commented` | `pull_request_review_comment` (on a line) or `issue_comment` |
+| `review.verdict` | `pull_request_review` `submitted` |
+| `review.merged` | `pull_request` `closed` with `merged: true` and `merge_method` |
+
+- `/api/reviews` and `/api/repos/:repo/reviews…` answer `404` (and no longer carry
+  `Deprecation`). Use `GET /api/pulls` and `/api/repos/:repo/pulls…` (or `/api/v3/…/pulls…`).
+  docs/API.md no longer documents them.
+- The `review.*` feed events: none is recorded, and `types=review.*` matches nothing. Webhooks
+  and `/api/v3` events never carried them.
+- Self-hosters: nothing to migrate. No schema changes; `refs/reviews/<n>` stays the server's
+  internal name for a pull request's head (never advertised), and the acceptance log's rows are
+  unchanged.
 
 ## v0.2.0 (2026-12-12, aaf7bbba)
 
@@ -83,8 +111,8 @@ They keep working, unchanged, through 0.1.x. Move off them now.
 | Deprecated | Use instead |
 |---|---|
 | `GET /api/reviews` | `GET /api/pulls` |
-| `/api/repos/:repo/reviews` and everything under it | `/api/repos/:repo/pulls/…` (GitHub's shapes), or a push to `refs/for/<branch>`; the mapping is in docs/API.md, "The review API" |
-| `review.opened`, `review.updated`, `review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied` feed events | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`; the mapping is in docs/API.md, "Events" |
+| `/api/repos/:repo/reviews` and everything under it | `/api/repos/:repo/pulls/…` (GitHub's shapes), or a push to `refs/for/<branch>`; the mapping is under Unreleased, above |
+| `review.opened`, `review.updated`, `review.commented`, `review.verdict`, `review.merged`, `review.suggestions_applied` feed events | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`; the mapping is under Unreleased, above |
 
 - The deprecated endpoints answer with `Deprecation: @1796947200` and a `Link` with
   `rel="deprecation"` (RFC 9745), so clients can find their own uses.
@@ -92,12 +120,3 @@ They keep working, unchanged, through 0.1.x. Move off them now.
   `types=` names them. Webhooks and `/api/v3` events never carried them, so nothing changes there.
 - Self-hosters: nothing to migrate. No schema changes; old feed rows and ref log rows stay as
   they were and are shown with the new names.
-
-## v0.3.0 (planned)
-
-The old review names were kept through v0.2.0 and go in a later release.
-
-### Removed
-
-- `/api/reviews` and `/api/repos/:repo/reviews…` (404).
-- The `review.*` feed events: no longer recorded; `types=review.*` matches nothing.

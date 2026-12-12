@@ -1,5 +1,5 @@
 // GitHub v3 pull request endpoints, relative to a repository (docs/API.md "Pull requests").
-// A pull request is the same row refs/for pushes open, so /reviews and /pulls see one thing.
+// A pull request is the same row refs/for pushes open (the internal `reviews` table).
 // Bounded: at most one state read, three engine calls and two Repo DO writes per request.
 import { provenanceJson } from "../provenance/shape";
 import type { ProvRow } from "../provenance/store";

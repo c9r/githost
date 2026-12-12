@@ -221,7 +221,7 @@ sample (repo, pull, issue, commit, run, job, workflow).
 | `newRepoPath(owner?)` | `/new[?owner=]` | same |
 | `notificationsPath()` | `/notifications` | same |
 | `searchPath(q?, type?)` | `/search?q=` | same |
-| `reposPath()`, `pullsPath()`, `agentsPath()`, `activityPath()` | `/repos`, `/reviews`, `/agents`, `/activity` | dashboard lists |
+| `reposPath()`, `pullsPath()`, `agentsPath()`, `activityPath()` | `/repos`, `/pulls`, `/agents`, `/activity` | dashboard lists |
 
 ## Tokens (`styles/tokens.css`)
 

@@ -179,7 +179,7 @@ async function ok(method, path, opts) {
   if (r.status >= 300) throw new Error(`${method} ${path} → ${r.status} ${r.text}`);
   return r.json;
 }
-// Cross-repository views (/api/events, /api/repos, /api/reviews) read the index, which queues
+// Cross-repository views (/api/events, /api/repos, /api/pulls) read the index, which queues
 // feed after the write returns: poll until it has caught up (MODEL.md §5; lag is reported).
 const lags = {};
 async function until(f, okf, what = "index") {
@@ -263,10 +263,10 @@ async function main() {
   await check("push to refs/for/main opens a pull request, says so, and creates no ref clients see", async () => {
     const pushed = await sh("git", ["push", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main"], work);
     eq(pushed.code, 0, `push: ${pushed.stderr}`);
-    const reviews = await ok("GET", `/api/repos/${R}/reviews`, { auth: bearer(rita) });
-    eq(reviews.length, 1, "reviews");
-    rid = reviews[0].id;
-    eq([reviews[0].title, reviews[0].state, reviews[0].head, reviews[0].author], ["Add a", "open", c1, alice.name], "review");
+    const pulls = await ok("GET", `/api/repos/${R}/pulls`, { auth: bearer(rita) });
+    eq(pulls.length, 1, "pulls");
+    rid = pulls[0].number;
+    eq([pulls[0].title, pulls[0].review_state, pulls[0].head.sha, pulls[0].user.login], ["Add a", "open", c1, alice.name], "pull request");
     const refs = await ok("GET", `/api/repos/${R}/refs`, { auth: basic(alice) });
     eq(refs.map((r) => r.name), [], "refs");
     expect(new RegExp(`remote: Opened pull request #${rid} \\(refs/for/main\\): \\S+/pull/${rid}\\s`).test(pushed.stderr), `push output: ${pushed.stderr}`);
@@ -278,18 +278,36 @@ async function main() {
     const again = await sh("git", ["push", "-o", "title=Add a", remote(R, alice), "HEAD:refs/for/main"], work);
     expect(again.code === 0 && new RegExp(`remote: Updated pull request #${rid} `).test(again.stderr), `re-push: ${again.stderr}`);
   });
-  await check("/api/pulls names the pull request index; /api/reviews and /api/repos/:repo/reviews are deprecated aliases", async () => {
+  await check("/api/pulls names the pull request index; the removed /api/reviews and /api/repos/:repo/reviews answer 404", async () => {
     const page = await until(() => ok("GET", `/api/pulls?state=open&repo=${R}`, { auth: bearer(rita) }), (p) => p.pulls?.length === 1);
     eq([page.pulls[0].id, page.pulls[0].source, "reviews" in page], [rid, `refs/pull/${rid}/head`, false], "pulls page");
     expect(!(await call("GET", `/api/pulls?repo=${R}`, { auth: bearer(rita) })).headers.has("deprecation"), "/api/pulls is not deprecated");
-    for (const path of [`/api/reviews?state=open&repo=${R}`, `/api/repos/${R}/reviews`, `/api/repos/${R}/reviews/${rid}`, `/api/repos/${R}/reviews/999999`]) {
-      const r = await call("GET", path, { auth: bearer(rita) });
-      expect(/^@\d+$/.test(r.headers.get("deprecation") ?? "") && /rel="deprecation"/.test(r.headers.get("link") ?? ""), `${path}: ${r.status} ${r.headers.get("deprecation")}`);
-    }
-    const old = await ok("GET", `/api/reviews?state=open&repo=${R}`, { auth: bearer(rita) });
-    eq([old.reviews[0].id, old.reviews[0].source], [rid, `refs/reviews/${rid}`], "alias unchanged");
+    // Removed in v0.3.0 (CHANGELOG): gone, not deprecated, for readers and writers alike. Asked with
+    // fetch, not call(): these aren't routes, so collab's subrequest audit (audit.mjs) shouldn't count them.
+    const gone = [
+      ["GET", `/api/reviews?state=open&repo=${R}`],
+      ["GET", `/api/repos/${R}/reviews`],
+      ["GET", `/api/repos/${R}/reviews?state=open`],
+      ["GET", `/api/repos/${R}/reviews/${rid}`],
+      ["GET", `/api/repos/${R}/reviews/999999`],
+      ["POST", `/api/repos/${R}/reviews`, { head: c1, target: "main" }],
+      ["PATCH", `/api/repos/${R}/reviews/${rid}`, { title: "x" }],
+      ["POST", `/api/repos/${R}/reviews/${rid}/comments`, { body: "x" }],
+      ["POST", `/api/repos/${R}/reviews/${rid}/verdicts`, { verdict: "approve" }],
+      ["POST", `/api/repos/${R}/reviews/${rid}/merge`, {}],
+    ];
+    for (const [method, path, body] of gone)
+      for (const who of [rita, alice]) {
+        const r = await fetch(BASE + path, {
+          method,
+          headers: { authorization: bearer(who), ...(body ? { "content-type": "application/json" } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const text = await r.text();
+        expect(r.status === 404 && !r.headers.has("deprecation"), `${method} ${path} as ${who.name}: ${r.status} ${r.headers.get("deprecation")} ${text.slice(0, 200)}`);
+      }
   });
-  await check("a push carries at most 20 refs/for refs: 20 open 20 reviews in a fixed number of subrequests; 21 are refused whole", async () => {
+  await check("a push carries at most 20 refs/for refs: 20 open 20 pull requests in a fixed number of subrequests; 21 are refused whole", async () => {
     const F = `${R}-rf`;
     await ok("POST", "/api/repos", { body: { name: F, writers: [alice.name], readers: [rita.name] } });
     const w = join(tmp, "refs-for-many");
@@ -304,28 +322,32 @@ async function main() {
       await git(w, "commit", "-qam", `rf change ${i}`);
       specs.push(`${await git(w, "rev-parse", "HEAD")}:refs/for/main%topic=rf${i}`);
     }
-    const reviews = () => ok("GET", `/api/repos/${F}/reviews`, { auth: bearer(rita) });
+    const pulls = () => ok("GET", `/api/repos/${F}/pulls?state=all&per_page=100`, { auth: bearer(rita) });
     const over = await sh("git", ["push", remote(F, alice), ...specs], w);
     expect(over.code !== 0 && /too many refs\/for refs: 21, at most 20/.test(over.stderr), `21 refs/for refs: ${over.stderr}`);
-    eq((await reviews()).length, 0, "nothing opened by the refused push");
+    eq((await pulls()).length, 0, "nothing opened by the refused push");
     // GIT_CURL_VERBOSE shows the receive-pack response's headers: its subrequest count.
     const r = await sh("env", ["GIT_CURL_VERBOSE=1", "git", "push", remote(F, alice), ...specs.slice(0, 20)], w);
     eq(r.code, 0, `20 refs/for refs: ${r.stderr.slice(-400)}`);
     const counts = [...r.stderr.matchAll(/x-githost-subrequests: (\d+)/gi)].map((m) => Number(m[1]));
     const n = counts.at(-1);
     expect(n > 0 && n <= 12, `receive-pack with 20 refs/for refs: ${n} subrequests (${counts.join(",")})`);
-    const got = await reviews();
-    eq(got.length, 20, "20 reviews");
+    const got = await pulls();
+    eq(got.length, 20, "20 pull requests");
     eq(got.map((x) => x.title).sort(), Array.from({ length: 20 }, (_, i) => `rf change ${i + 1}`).sort(), "titles from the commit subjects");
   });
   await check("author cannot approve; reader cannot; scoped writer cannot judge main", async () => {
-    for (const a of [alice, rita, bob]) {
-      const r = await call("POST", `/api/repos/${R}/reviews/${rid}/verdicts`, { auth: bearer(a), body: { verdict: "approve" } });
-      eq(r.status, 403, `${a.name} verdict`);
+    // GitHub's answers: the author's own review is unprocessable (422); the others aren't permitted.
+    for (const [a, want] of [[alice, 422], [rita, 403], [bob, 403]]) {
+      const r = await call("POST", `/api/repos/${R}/pulls/${rid}/reviews`, { auth: bearer(a), body: { event: "APPROVE" } });
+      eq(r.status, want, `${a.name} approves: ${r.text.slice(0, 200)}`);
     }
+    const rc = await call("POST", `/api/repos/${R}/pulls/${rid}/reviews`, { auth: bearer(bob), body: { event: "REQUEST_CHANGES", body: "no" } });
+    eq(rc.status, 403, "scoped writer requests changes");
+    eq((await ok("GET", `/api/repos/${R}/pulls/${rid}/reviews`, { auth: bearer(rita) })).length, 0, "no review recorded");
   });
   await check("reader comments; feed shows it to the author", async () => {
-    await ok("POST", `/api/repos/${R}/reviews/${rid}/comments`, { auth: bearer(rita), body: { body: "please add b", path: "a.txt", line: 2 } });
+    await ok("POST", `/api/repos/${R}/pulls/${rid}/comments`, { auth: bearer(rita), body: { body: "please add b", path: "a.txt", line: 2, side: "RIGHT", commit_id: c1 } });
     const f = await until(() => ok("GET", `/api/events?types=pull_request_review_comment`, { auth: bearer(alice) }), (f) => f.events.some((x) => x.repo === R));
     const e = f.events.find((x) => x.repo === R);
     expect(e && e.body === "please add b" && e.agent === rita.name && e.number === rid, `event ${JSON.stringify(f)}`);
@@ -336,14 +358,20 @@ async function main() {
     sess = s.session;
     expect(/githost_session=/.test((await call("POST", "/api/session", { auth: null, body: { name: hana.name, token: hana.token } })).headers.get("set-cookie")), "cookie");
     eq((await ok("GET", "/api/me", { auth: null, headers: { cookie: `githost_session=${sess}` } })).kind, "human", "me");
-    const csrf = await call("POST", `/api/repos/${R}/reviews/${rid}/comments`, { auth: null, headers: { cookie: `githost_session=${sess}`, origin: "http://evil.example" }, body: { body: "x" } });
+    const csrf = await call("POST", `/api/repos/${R}/issues/${rid}/comments`, { auth: null, headers: { cookie: `githost_session=${sess}`, origin: "http://evil.example" }, body: { body: "x" } });
     eq(csrf.status, 403, "cross-site cookie post");
   });
   await check("human approves and merges (fast-forward), attributed to them", async () => {
     const h = { cookie: `githost_session=${sess}` };
-    await ok("POST", `/api/repos/${R}/reviews/${rid}/verdicts`, { auth: null, headers: h, body: { verdict: "approve" } });
-    const m = await ok("POST", `/api/repos/${R}/reviews/${rid}/merge`, { auth: null, headers: h, body: {} });
-    eq([m.method, m.mergedOid, m.review.state], ["fast-forward", c1, "merged"], "merge");
+    // main is protected (the migrated rule: one approval of the head, and the merger an approver),
+    // so an unapproved merge is blocked, even for an admin.
+    const early = await call("PUT", `/api/repos/${R}/pulls/${rid}/merge`, { auth: null, headers: h, body: {} });
+    eq([early.status, (early.json?.merge_blockers ?? []).some((b) => b.rule === "required_pull_request_reviews")], [405, true], `unapproved merge: ${early.text.slice(0, 300)}`);
+    await ok("POST", `/api/repos/${R}/pulls/${rid}/reviews`, { auth: null, headers: h, body: { event: "APPROVE" } });
+    const m = await ok("PUT", `/api/repos/${R}/pulls/${rid}/merge`, { auth: null, headers: h, body: {} });
+    eq([m.merged, m.merge_method, m.sha], [true, "fast-forward", c1], "merge");
+    const pr = await ok("GET", `/api/repos/${R}/pulls/${rid}`, { auth: bearer(rita) });
+    eq([pr.review_state, pr.merged, pr.merge_commit_sha, pr.merged_by?.login], ["merged", true, c1, hana.name], "merged pull request");
     const log = await ok("GET", `/acceptance/repos/${R}/log`);
     const last = log[log.length - 1];
     eq([last.agent, last.ref, last.new], [hana.name, "refs/heads/main", c1], "log");
@@ -397,12 +425,13 @@ async function main() {
     await git(other, "add", ".");
     await git(other, "commit", "-qm", "upper three");
     await git(other, "push", "-q", "-o", "topic=t2", remote(R, alice), "HEAD:refs/for/main");
-    const open = await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) });
-    eq(open.length, 2, "two open reviews");
-    for (const r of open.sort((x, y) => x.id - y.id)) {
-      await ok("POST", `/api/repos/${R}/reviews/${r.id}/verdicts`, { body: { verdict: "approve" } });
-      const m = await ok("POST", `/api/repos/${R}/reviews/${r.id}/merge`, { body: {} });
-      expect(m.review.state === "merged", "merged");
+    const open = await ok("GET", `/api/repos/${R}/pulls?state=open`, { auth: bearer(alice) });
+    eq(open.length, 2, "two open pull requests");
+    for (const r of open.sort((x, y) => x.number - y.number)) {
+      await ok("POST", `/api/repos/${R}/pulls/${r.number}/reviews`, { body: { event: "APPROVE" } });
+      const m = await ok("PUT", `/api/repos/${R}/pulls/${r.number}/merge`, { body: { merge_method: "merge" } });
+      eq([m.merged, m.merge_method], [true, "merge"], `merge #${r.number}`);
+      eq((await ok("GET", `/api/repos/${R}/pulls/${r.number}`, { auth: bearer(alice) })).review_state, "merged", `#${r.number} merged`);
     }
     await git(other, "pull", "-q", "--no-rebase", remote(R, alice), "main");
     eq((await git(other, "show", "HEAD:a.txt")), "ONE\ntwo\nTHREE", "merged content");
@@ -412,13 +441,15 @@ async function main() {
     writeFileSync(join(work, "a.txt"), "ONE\ntwo\ntres\n");
     await git(work, "commit", "-qam", "conflict");
     await git(work, "push", "-q", "-o", "topic=t3", remote(R, alice), "HEAD:refs/for/main");
-    const open = await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) });
-    const id = open[0].id;
-    const detail = await ok("GET", `/api/repos/${R}/reviews/${id}`, { auth: bearer(alice) });
-    eq([detail.mergeable, detail.conflicts], ["conflict", ["a.txt"]], "mergeable");
-    await ok("POST", `/api/repos/${R}/reviews/${id}/verdicts`, { body: { verdict: "approve" } });
-    const m = await call("POST", `/api/repos/${R}/reviews/${id}/merge`, { body: {} });
-    eq([m.status, m.json.conflicts], [409, ["a.txt"]], "merge conflict");
+    const open = await ok("GET", `/api/repos/${R}/pulls?state=open`, { auth: bearer(alice) });
+    const id = open[0].number;
+    const detail = await ok("GET", `/api/repos/${R}/pulls/${id}`, { auth: bearer(alice) });
+    eq([detail.mergeable, detail.mergeable_state, detail.conflicts], [false, "dirty", ["a.txt"]], "mergeable");
+    await ok("POST", `/api/repos/${R}/pulls/${id}/reviews`, { body: { event: "APPROVE" } });
+    const m = await call("PUT", `/api/repos/${R}/pulls/${id}/merge`, { body: {} });
+    // Refused as not mergeable: the gate's conflict blocker (it names the files), or the engine's conflicts.
+    const named = m.json?.conflicts ?? (m.json?.merge_blockers ?? []).filter((b) => b.rule === "conflict").map((b) => b.hint);
+    expect(m.status === 405 && JSON.stringify(named ?? []).includes("a.txt"), `merge conflict: ${m.status} ${m.text.slice(0, 300)}`);
   });
   await check("re-push updates the review and resets approval", async () => {
     await git(work, "fetch", "-q", remote(R, alice), "main");
@@ -426,8 +457,10 @@ async function main() {
     writeFileSync(join(work, "a.txt"), "ONE\ntwo\nTHREE\nfour\n");
     await git(work, "commit", "-qam", "resolved");
     await git(work, "push", "-q", "-o", "topic=t3", remote(R, alice), "HEAD:refs/for/main");
-    const open = await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) });
-    eq([open.length, open[0].revision], [1, 2], "updated review");
+    const open = await ok("GET", `/api/repos/${R}/pulls?state=open`, { auth: bearer(alice) });
+    eq([open.length, open[0].revision, open[0].review_state], [1, 2, "open"], "updated pull request");
+    const rs = await ok("GET", `/api/repos/${R}/pulls/${open[0].number}/reviews`, { auth: bearer(alice) });
+    eq(rs.map((r) => r.state), ["DISMISSED"], "the earlier approval dismissed");
   });
   await check("events: cursor pagination and long-poll", async () => {
     const want = ["ref.updated", "pull_request", "pull_request_review", "pull_request_review_comment"];
@@ -522,27 +555,29 @@ async function main() {
   // Merge methods. The t3 review (revision 2) is open on top of main: squash it; then rebase a
   // two-commit review over a main that moved.
   const mergeAs = async (id, body) => {
-    await ok("POST", `/api/repos/${R}/reviews/${id}/verdicts`, { body: { verdict: "approve" } });
-    const r = await call("POST", `/api/repos/${R}/reviews/${id}/merge`, { body });
+    await ok("POST", `/api/repos/${R}/pulls/${id}/reviews`, { body: { event: "APPROVE" } });
+    const r = await call("PUT", `/api/repos/${R}/pulls/${id}/merge`, { body });
     expect(r.status === 200, `merge ${JSON.stringify(body)} → ${r.status} ${r.text}`);
     expect(Number(r.headers.get("x-githost-subrequests")) <= 16, `merge: ${r.headers.get("x-githost-subrequests")} subrequests`);
     return r.json;
   };
   const mainTip = async () => (await ok("GET", `/api/repos/${R}/refs`, { auth: bearer(rita) })).find((r) => r.name === "refs/heads/main").oid;
   await check("squash merge: one commit on the target, authored by the review's author, committed by the merger", async () => {
-    const bad = await call("POST", `/api/repos/${R}/reviews/1/merge`, { body: { method: "octopus" } });
-    eq(bad.status, 400, "unknown method");
-    const id = (await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) }))[0].id;
+    const id = (await ok("GET", `/api/repos/${R}/pulls?state=open`, { auth: bearer(alice) }))[0].number;
+    const bad = await call("PUT", `/api/repos/${R}/pulls/${id}/merge`, { body: { merge_method: "octopus" } });
+    eq(bad.status, 422, "unknown method");
     const old = await mainTip();
-    const m = await mergeAs(id, { method: "squash", title: "Resolve a.txt" });
-    eq([m.method, m.review.state, m.review.mergedOid], ["squash", "merged", m.mergedOid], "squash");
+    const m = await mergeAs(id, { merge_method: "squash", commit_title: "Resolve a.txt" });
+    eq([m.merged, m.merge_method], [true, "squash"], "squash");
+    const pr = await ok("GET", `/api/repos/${R}/pulls/${id}`, { auth: bearer(rita) });
+    eq([pr.review_state, pr.merge_commit_sha], ["merged", m.sha], "squashed pull request");
     await git(other, "fetch", "-q", remote(R, alice), "main");
     eq(await git(other, "log", "-1", "--format=%P|%an|%cn|%s", "FETCH_HEAD"), `${old}|${alice.name}|admin|Resolve a.txt`, "squashed commit");
     eq(await git(other, "show", "FETCH_HEAD:a.txt"), "ONE\ntwo\nTHREE\nfour", "squashed content");
     const ev = (await ok("GET", `/api/repos/${R}/events?types=pull_request&limit=1000`, { auth: bearer(rita) })).events.find((e) => e.action === "closed" && e.merged && e.number === id);
     eq(ev?.merge_method, "squash", "event method");
     const log = await ok("GET", `/acceptance/repos/${R}/log`);
-    eq([log.at(-1).agent, log.at(-1).old, log.at(-1).new], ["admin", old, m.mergedOid], "attributed ref update");
+    eq([log.at(-1).agent, log.at(-1).old, log.at(-1).new], ["admin", old, m.sha], "attributed ref update");
   });
   await check("rebase merge: each commit replayed onto the moved target, authors kept", async () => {
     await git(work, "fetch", "-q", remote(R, alice), "main");
@@ -554,24 +589,24 @@ async function main() {
     await git(work, "add", ".");
     await git(work, "commit", "-qm", "add d");
     await git(work, "push", "-q", "-o", "topic=t4", remote(R, alice), "HEAD:refs/for/main");
-    const t4 = (await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) }))[0].id;
+    const t4 = (await ok("GET", `/api/repos/${R}/pulls?state=open`, { auth: bearer(alice) }))[0].number;
     // Main moves first (another review, merged as a fast-forward).
     await git(other, "reset", "-q", "--hard", "FETCH_HEAD");
     writeFileSync(join(other, "e.txt"), "e\n");
     await git(other, "add", ".");
     await git(other, "commit", "-qm", "add e");
     await git(other, "push", "-q", "-o", "topic=t5", remote(R, alice), "HEAD:refs/for/main");
-    const t5 = (await ok("GET", `/api/repos/${R}/reviews?state=open`, { auth: bearer(alice) })).find((r) => r.id !== t4).id;
-    eq((await mergeAs(t5, { method: "rebase" })).method, "fast-forward", "rebase of a review already on the target");
+    const t5 = (await ok("GET", `/api/repos/${R}/pulls?state=open`, { auth: bearer(alice) })).find((r) => r.number !== t4).number;
+    eq((await mergeAs(t5, { merge_method: "rebase" })).merge_method, "fast-forward", "rebase of a pull request already on the target");
     const old = await mainTip();
-    const m = await mergeAs(t4, { method: "rebase" });
-    eq(m.method, "rebase", "method");
+    const m = await mergeAs(t4, { merge_method: "rebase" });
+    eq(m.merge_method, "rebase", "method");
     await git(work, "fetch", "-q", remote(R, alice), "main");
     eq(await git(work, "log", "--format=%s|%an|%cn", `${old}..FETCH_HEAD`), `add d|T|admin\nadd c|T|admin`, "replayed commits");
     eq(await git(work, "rev-parse", "FETCH_HEAD~2"), old, "linear on the old tip");
     eq(await git(work, "ls-tree", "--name-only", "FETCH_HEAD"), "a.txt\nb.txt\nc.txt\nd.txt\ne.txt", "tree");
     const log = await ok("GET", `/acceptance/repos/${R}/log`);
-    eq([log.at(-1).agent, log.at(-1).new], ["admin", m.mergedOid], "attributed ref update");
+    eq([log.at(-1).agent, log.at(-1).new], ["admin", m.sha], "attributed ref update");
   });
 
   } // part "core"
@@ -703,7 +738,7 @@ async function main() {
     ["/api/agents", who],
     [`/api/agents/${alice.name}`, who],
     [`/api/agents/${alice.name}/activity?last=50`, who],
-    ["/api/reviews?state=open,approved&order=waiting&limit=30", who],
+    ["/api/pulls?state=open,approved&order=waiting&limit=30", who],
   ];
   const cost = async (path, auth) => {
     const r = await call("GET", path, { auth });
@@ -746,28 +781,28 @@ async function main() {
       expect(n <= before[path], `${path}: ${before[path]} subrequests with 1 repo, ${n} with ${N}`);
     }
     for (const [path] of views(hana)) await cost(path, bearer(hana));
-    // The review index pages with a cursor, capped.
-    await until(() => ok("GET", `/api/reviews?state=open&repo=scale-${R}-${N - 1}`, { auth: bearer(rita) }), (p) => p.reviews.length === 1);
+    // The pull request index pages with a cursor, capped.
+    await until(() => ok("GET", `/api/pulls?state=open&repo=scale-${R}-${N - 1}`, { auth: bearer(rita) }), (p) => p.pulls.length === 1);
     let seen = 0;
     let after = "";
     for (let i = 0; i < 20; i++) {
-      const page = await ok("GET", `/api/reviews?state=open&order=waiting&limit=25${after ? `&after=${encodeURIComponent(after)}` : ""}`, { auth: bearer(rita) });
-      expect(page.reviews.length <= 25, "page cap");
-      seen += page.reviews.filter((r) => r.repo.startsWith(`scale-${R}`)).length;
+      const page = await ok("GET", `/api/pulls?state=open&order=waiting&limit=25${after ? `&after=${encodeURIComponent(after)}` : ""}`, { auth: bearer(rita) });
+      expect(page.pulls.length <= 25, "page cap");
+      seen += page.pulls.filter((r) => r.repo.startsWith(`scale-${R}`)).length;
       if (!page.cursor) break;
       after = page.cursor;
     }
-    eq(seen, N, "reviews across pages");
+    eq(seen, N, "pull requests across pages");
     const capped = await call("GET", "/api/repos?limit=10", { auth: bearer(rita) });
     expect(capped.json.length === 10 && /rel="next"/.test(capped.headers.get("link") ?? ""), "repos page and Link");
     // Outsiders see nothing from a private repository in any view; public ones show in the feed
-    // and the reviews index (as GitHub's public events do), never in the repository list.
-    const o = await ok("GET", "/api/reviews?state=all", { auth: bearer(olga) });
+    // and the pull request index (as GitHub's public events do), never in the repository list.
+    const o = await ok("GET", "/api/pulls?state=all", { auth: bearer(olga) });
     const oe = await ok("GET", "/api/events?last=200", { auth: bearer(olga) });
     const or = await ok("GET", "/api/repos?limit=100", { auth: bearer(olga) });
-    eq([o.reviews.some((x) => x.repo === R), oe.events.some((e) => e.repo === R), or.some((x) => x.name === R)], [false, false, false], "outsider sees private R nowhere");
+    eq([o.pulls.some((x) => x.repo === R), oe.events.some((e) => e.repo === R), or.some((x) => x.name === R)], [false, false, false], "outsider sees private R nowhere");
     eq(or.length, 0, "outsider's repository list");
-    for (const repo of new Set([...o.reviews.map((x) => x.repo), ...oe.events.map((e) => e.repo)]))
+    for (const repo of new Set([...o.pulls.map((x) => x.repo), ...oe.events.map((e) => e.repo)]))
       eq((await call("GET", `/api/repos/${encodeURIComponent(repo)}`, { auth: bearer(olga) })).status, 200, `outsider sees ${repo}, which must be public`);
     // The UI's pages: each is one gateway invocation that forwards to the web Worker.
     for (const path of ["/", "/reviews", "/repos", "/activity", "/agents"]) {

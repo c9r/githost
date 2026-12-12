@@ -670,7 +670,7 @@ export class Repo extends DurableObject<Env> {
   private emit(a: Actor, type: string, payload: Record<string, unknown>, at = Date.now(), extra: Partial<NewEvent> = {}): void {
     if (a.repo && !repoIdentity(this.sql)) setRepoIdentity(this.sql, { full_name: a.repo.includes("/") ? a.repo : `acceptance/${a.repo}` });
     // The issue and pull request stores put GitHub's `action` and our `notify` in the data;
-    // the envelope carries both (MODEL.md §5). Our legacy `review.*` types keep theirs in data.
+    // the envelope carries both (MODEL.md §5). Our own dotted types keep theirs in data.
     let { action, notify, ...rest } = payload as Record<string, unknown> & { action?: unknown; notify?: NotifySpec };
     if (type.includes(".") || typeof action !== "string") {
       rest = typeof action === "undefined" ? rest : { ...rest, action };
@@ -1741,8 +1741,8 @@ export class Repo extends DurableObject<Env> {
   }
 
   /**
-   * A push to `refs/for/<branch>` or `POST …/reviews`: update the author's live review for
-   * (target, topic), or open one. Stores the head under `refs/reviews/<id>`.
+   * A push to `refs/for/<branch>`: update the author's open pull request for (target, topic),
+   * or open one. Stores the head under `refs/reviews/<id>`.
    */
   async propose(
     a: Actor,
@@ -1785,70 +1785,6 @@ export class Repo extends DurableObject<Env> {
     return ov.overlaps(this.sql, q, limit);
   }
 
-  listReviews(states: string[] | null, limit: number, before: number | null): ReviewRow[] {
-    const q = `SELECT ${pulls.REVIEW_COLS} FROM ${pulls.REVIEW_FROM} WHERE r.id < ? ${states ? "AND r.state IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.id DESC LIMIT ?`;
-    const args: (string | number)[] = [before ?? Number.MAX_SAFE_INTEGER];
-    if (states) args.push(JSON.stringify(states));
-    args.push(limit);
-    return this.sql
-      .exec<Omit<ReviewRow, "waitingOn"> & { waitingOn: string | null }>(q, ...args)
-      .toArray()
-      .map((r) => pulls.parseRow<ReviewRow>(r));
-  }
-
-  /** A review with its history; `withState`: the repository's state for its target too, so GET reviews/{n} needs no second call. */
-  getReview(id: number, withState = false) {
-    const review = this.review(id);
-    if (!review) return null;
-    return {
-      review,
-      // Narrowed to the target (all GET reviews/{n} reads): not every ref.
-      ...(withState ? { state: this.stateFor([review.target]) } : {}),
-      revisions: this.sql
-        .exec("SELECT revision, head, base, by, at FROM revisions WHERE review = ? ORDER BY revision", id)
-        .toArray(),
-      comments: this.sql
-        .exec("SELECT id, author, author_kind AS authorKind, body, path, line, revision, at FROM comments WHERE review = ? ORDER BY id", id)
-        .toArray(),
-      verdicts: this.sql
-        .exec("SELECT by, by_kind AS byKind, verdict, body, revision, at FROM verdicts WHERE review = ? AND verdict IN ('approve', 'reject') ORDER BY id", id)
-        .toArray(),
-    };
-  }
-
-  async patchReview(a: Actor, id: number, title: string | null, description: string | null): Promise<ReviewRow | null> {
-    await this.tx((db, now) => issues.updateIssue(db, a, id, { title: title ?? undefined, body: description ?? undefined }, now));
-    return this.review(id);
-  }
-
-  async comment(a: Actor, id: number, c: { body: string; path: string | null; line: number | null; revision: number | null }) {
-    const out = await this.tx((db, now) => {
-      const r = pulls.pullRow(db.sql, id);
-      if (!r) return null;
-      if (c.path === null) return issues.addComment(db, a, id, c.body, now);
-      const head = c.revision === null ? r.head : db.sql.exec<{ head: string }>("SELECT head FROM revisions WHERE review = ? AND revision = ?", id, c.revision).toArray()[0]?.head;
-      if (!head) return null;
-      const line = { body: c.body, path: c.path, line: c.line, side: "RIGHT" as const, startLine: null, startSide: null, inReplyTo: null, commitId: head };
-      return pulls.lineComment(db, a, r, line, null, now);
-    });
-    if ("error" in out || out.ok === null) return null;
-    return this.sql
-      .exec("SELECT id, author, author_kind AS authorKind, body, path, line, revision, at FROM comments WHERE id = ?", out.ok)
-      .one();
-  }
-
-  async verdict(a: Actor, id: number, verdict: "approve" | "reject", body: string) {
-    const out = await this.tx((db, now) =>
-      pulls.submitReview(db, a, id, { event: verdict === "approve" ? "APPROVE" : "REQUEST_CHANGES", body, commitId: null, comments: [] }, now),
-    );
-    if ("error" in out) return { error: out.status === 404 ? ("not found" as const) : ("merged" as const) };
-    const v = this.sql.exec<{ by: string; byKind: Kind; verdict: "approve" | "reject"; body: string; revision: number; at: number }>(
-      "SELECT by, by_kind AS byKind, verdict, body, revision, at FROM verdicts WHERE id = ?",
-      out.ok,
-    ).one();
-    return { verdict: v, review: this.review(id)! };
-  }
-
   /**
    * The base's protection rule evaluated for pull request `n` and caller `who` (pulls/gate.ts):
    * blockers with hints, approvals, mergeable_state. No subrequests.
@@ -1886,11 +1822,6 @@ export class Repo extends DurableObject<Env> {
     const packs = this.sql.exec<{ key: string }>("SELECT key FROM packs ORDER BY seq").toArray().map((p) => p.key);
     // Provenance: the pull's stored sessions, which a squash appends as trailers (≤20).
     return { tip, packs, gate: g, needEngine, sessions: prov.pullSessionUrls(this.sql, n) };
-  }
-
-  /** Did `name` approve the review's current revision (as its latest verdict on it)? */
-  approvedBy(id: number, name: string): boolean {
-    return pulls.approvedBy(this.sql, id, name);
   }
 
   /**

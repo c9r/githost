@@ -192,8 +192,8 @@ try {
     // A list shows a pull request's mergeability as last computed, and GET pull computes it: which
     // page a run reaches first would decide what the Overview says ("unchecked" or "fast-forward").
     // Open every open pull request first, so every run shoots the same state.
-    const open = await (await fetch(`${BASE}/api/reviews?state=open&limit=100`, { headers: { cookie } })).json();
-    for (const r of open.reviews ?? []) await fetch(`${BASE}/api/repos/${r.repo}/pulls/${r.number ?? r.id}`, { headers: { cookie } });
+    const open = await (await fetch(`${BASE}/api/pulls?state=open&limit=100`, { headers: { cookie } })).json();
+    for (const r of open.pulls ?? []) await fetch(`${BASE}/api/repos/${r.repo}/pulls/${r.number ?? r.id}`, { headers: { cookie } });
   }
   const pages = EVERY_PAGE
     // Every page and state ui-shots lists, by its id; focus shots are the same pages again.

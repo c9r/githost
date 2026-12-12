@@ -148,9 +148,11 @@ export async function collabAudit(t) {
     for (const p of people.slice(1, 7)) await ok("POST", v3(`/pulls/${n}/reviews`), { auth: bearer(p), body: { event: "APPROVE", body: refs(1) } });
     const blocked = await call("PUT", v3(`/pulls/${n}/merge`), { auth: bearer(walt), body: { merge_method: "merge" } });
     eq(blocked.status, 405, `blocked merge ${blocked.text}`);
-    await ok("GET", legacy("/reviews?state=all&limit=100"), { auth: bearer(reader) });
-    await ok("GET", legacy(`/reviews/${n}`), { auth: bearer(reader) });
-    await ok("GET", "/api/reviews?state=all&limit=100", { auth: bearer(reader) });
+    // What the old …/reviews reads (removed in v0.3.0) measured here: the pull with six
+    // approvals and every rule blocking, its list, and the cross-repository list, a full page.
+    await ok("GET", legacy(`/pulls/${n}`), { auth: bearer(reader) });
+    await ok("GET", legacy("/pulls?state=all&per_page=100"), { auth: bearer(reader) });
+    await ok("GET", "/api/pulls?state=all&limit=100", { auth: bearer(reader) });
     // An administrator merges past the rules (enforce_admins off): 120 commits reach main.
     const m = await call("PUT", v3(`/pulls/${n}/merge`), { body: { merge_method: "merge" } });
     eq(m.status, 200, `admin merge ${m.text}`);

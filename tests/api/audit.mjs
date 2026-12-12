@@ -1,7 +1,8 @@
 // Collab's subrequest audit (charter: every Worker invocation makes a small, fixed number of
 // subrequests). Every API response test:api sees goes through record() (run.mjs's call()); for a
-// collab route (issues, pulls, reviews, threads, labels, milestones, assignees, protection, the
-// legacy /api/repos/:repo/reviews routes and /api/reviews) it keeps the most subrequests seen,
+// collab route (issues, pulls, reviews, threads, labels, milestones, assignees, protection, and
+// the cross-repository /api/pulls; the old /api/repos/:repo/reviews routes and /api/reviews were
+// removed in v0.3.0 and answer 404, so they aren't audited) it keeps the most subrequests seen,
 // read from x-githost-subrequests (a missing header fails). collabAudit() then drives the routes
 // at their worst cases, and collabAuditCheck() holds each route to its ceiling below: a route not
 // listed fails until it's audited. Queue invocations of the collab consumer are read from serve's
@@ -22,9 +23,9 @@ export function routeOf(method, path) {
   let m;
   if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p))) (base = "v3"), (p = m[1] ?? "");
   else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) (base = "api"), (p = m[1] ?? "");
-  else if ((m = /^\/api\/(reviews|pulls)\/?$/.exec(p))) return `${method} /api/${m[1]}`;
+  else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
   else return null;
-  if (!/^\/(issues|pulls|reviews|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps)(\/|$)/.test(p)) return null;
+  if (!/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps)(\/|$)/.test(p)) return null;
   p = p
     .replace(/^\/branches\/.+\/protection/, "/branches/{branch}/protection")
     .replace(/^\/rules\/branches\/.+$/, "/rules/branches/{branch}")
@@ -98,8 +99,8 @@ export const CEILINGS = {
   "GET {repo}/pulls/{n}/files": 6, "GET {repo}/pulls/{n}/merge": 4,
   "GET {repo}/pulls/{n}/requested_reviewers": 5, "GET {repo}/pulls/{n}/reviews": 4,
   "GET {repo}/pulls/{n}/reviews/{n}/comments": 4, "GET {repo}/pulls/{n}/threads": 4,
-  "GET {repo}/pulls/{n}/threads/{n}": 5, "GET {repo}/pulls/comments": 4, "GET {repo}/reviews": 4,
-  "GET {repo}/reviews/{n}": 9, "GET {repo}/rules/branches/{branch}": 4, "GET {v3}/assignees": 4,
+  "GET {repo}/pulls/{n}/threads/{n}": 5, "GET {repo}/pulls/comments": 4,
+  "GET {repo}/rules/branches/{branch}": 4, "GET {v3}/assignees": 4,
   "GET {v3}/branches/{branch}/protection": 2, "GET {v3}/issues": 4, "GET {v3}/issues/{n}": 4,
   "GET {v3}/issues/{n}/comments": 4, "GET {v3}/issues/{n}/events": 5, "GET {v3}/issues/{n}/timeline": 5,
   "GET {v3}/issues/comments": 4, "GET {v3}/labels": 4, "GET {v3}/labels/{name}": 4, "GET {v3}/milestones": 4,
@@ -107,7 +108,7 @@ export const CEILINGS = {
   "GET {v3}/pulls/{n}/commits": 8, "GET {v3}/pulls/{n}/files": 6, "GET {v3}/pulls/{n}/requested_reviewers": 5,
   "GET {v3}/pulls/{n}/reviews": 4, "GET {v3}/pulls/{n}/reviews/{n}/comments": 4,
   "GET {v3}/pulls/{n}/threads": 4, "GET {v3}/pulls/{n}/threads/{n}": 5, "GET {v3}/pulls/comments": 4,
-  "GET {v3}/rules/branches/{branch}": 4, "GET /api/reviews": 2, "GET /api/pulls": 2, "PATCH {repo}/issues/{n}": 6,
+  "GET {v3}/rules/branches/{branch}": 4, "GET /api/pulls": 2, "PATCH {repo}/issues/{n}": 6,
   "PATCH {repo}/issues/comments/{n}": 6, "PATCH {repo}/labels/{name}": 4, "PATCH {repo}/pulls/{n}": 7,
   "PATCH {v3}/issues/{n}": 7, "PATCH {v3}/pulls/{n}": 7, "POST {repo}/issues": 6,
   "POST {repo}/issues/{n}/assignees": 6, "POST {repo}/issues/{n}/comments": 5,
@@ -115,8 +116,7 @@ export const CEILINGS = {
   "POST {repo}/issues/comments/{n}/reactions": 6, "POST {repo}/labels": 4, "POST {repo}/milestones": 4,
   "POST {repo}/pulls": 10, "POST {repo}/pulls/{n}/comments": 8, "POST {repo}/pulls/{n}/comments/{n}/replies": 5,
   "POST {repo}/pulls/{n}/requested_reviewers": 7, "POST {repo}/pulls/{n}/reviews": 8,
-  "POST {repo}/pulls/{n}/suggestions": 9, "POST {repo}/reviews/{n}/comments": 4,
-  "POST {repo}/reviews/{n}/merge": 7, "POST {repo}/reviews/{n}/verdicts": 5, "POST {v3}/issues": 6,
+  "POST {repo}/pulls/{n}/suggestions": 9, "POST {v3}/issues": 6,
   "POST {v3}/issues/{n}/comments": 5, "POST {v3}/issues/{n}/labels": 5, "POST {v3}/labels": 4,
   "POST {v3}/milestones": 4, "POST {v3}/pulls": 10, "POST {v3}/pulls/{n}/comments/{n}/replies": 5,
   "POST {v3}/pulls/{n}/requested_reviewers": 7, "POST {v3}/pulls/{n}/reviews": 8,
@@ -162,8 +162,8 @@ export const QUEUE_CEILINGS = {
   "collab.queue.tick": 1,
 };
 
-// Every collab route (issues/routes.ts, pulls/routes.ts, pulls/protection.ts, api.ts's review
-// routes, issues timeline/events): each must be measured, under /api/repos or /api/v3.
+// Every collab route (issues/routes.ts, pulls/routes.ts, pulls/protection.ts, issues
+// timeline/events): each must be measured, under /api/repos or /api/v3.
 export const ROUTES = [
   "PUT /pulls/{n}/auto-merge", "DELETE /pulls/{n}/auto-merge",
   "PUT /pulls/{n}/queue", "DELETE /pulls/{n}/queue", "GET /merge-queue",
@@ -191,8 +191,6 @@ export const ROUTES = [
   "GET /pulls/{n}/threads", "GET /pulls/{n}/threads/{n}", "PUT /pulls/{n}/threads/{n}/resolution", "DELETE /pulls/{n}/threads/{n}/resolution",
   "GET /pulls/comments", "GET /pulls/comments/{n}", "PATCH /pulls/comments/{n}", "DELETE /pulls/comments/{n}",
   "GET /pulls/comments/{n}/reactions", "POST /pulls/comments/{n}/reactions",
-  // The legacy review API (api.ts) and the cross-repository list.
-  "GET /reviews", "GET /reviews/{n}", "POST /reviews/{n}/comments", "POST /reviews/{n}/verdicts", "POST /reviews/{n}/merge",
   // Overlap (V3, overlap/store.ts): who else is changing these files.
   "GET /overlaps",
 ];
