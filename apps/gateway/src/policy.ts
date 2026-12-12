@@ -28,9 +28,9 @@ export function pushCheck(
   kind: string | undefined,
 ): { error: string | null; bypass: string | null } {
   if (c.ref.startsWith("refs/for/")) {
-    if (!reviewTarget(c.ref)) return { error: "bad review ref; push to refs/for/<branch>", bypass: null };
+    if (!reviewTarget(c.ref)) return { error: "bad pull request ref; push to refs/for/<branch>", bypass: null };
     if (c.new === ZERO_ID) return { error: "nothing to delete: refs/for/* is not stored", bypass: null };
-    if (kind !== "commit") return { error: "a review must point to a commit", bypass: null };
+    if (kind !== "commit") return { error: "a pull request must point to a commit", bypass: null };
   }
   const d = auth.can("contents:write", c.ref, { delete: c.new === ZERO_ID });
   return d.ok ? { error: null, bypass: d.bypass ?? null } : { error: d.reason, bypass: null };
