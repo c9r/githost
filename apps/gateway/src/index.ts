@@ -24,7 +24,6 @@ import { asUi, coreMeter, currentMeter, metered, PAGE_VIEW, PAGE_VIEW_HEADER, Ra
 export { Registry } from "./registry";
 export { Repo } from "./repo";
 export { Account } from "./accounts/account";
-export { Index } from "./events/index-do";
 export { Inbox } from "./events/inbox";
 export { Tenant } from "./tenant";
 import { notifyConsumer, notifyDeliverConsumer } from "./events/notify";
@@ -124,11 +123,11 @@ async function git(req: Request, env: Env, url: URL, repo: RepoName, rest: strin
   } else {
     return new Response("not found\n", { status: 404 });
   }
-  const auth = await authorize(env, req, repo);
+  const write = service === "git-receive-pack";
+  const auth = await authorize(env, req, repo, { action: write ? "contents:write" : "contents:read" });
   // Git sends credentials only when challenged: anonymous callers get a challenge for
   // anything but reading a public repository.
   if (auth.badCredentials) return challenge();
-  const write = service === "git-receive-pack";
   const d = auth.can(write ? "contents:write" : "contents:read");
   if (!d.ok) {
     if (d.status === 401) return challenge();
@@ -234,7 +233,6 @@ export const BINDINGS: Record<string, BindingKind> = {
   REGISTRY: "durable-object",
   REPO: "durable-object",
   ACCOUNT: "durable-object",
-  INDEX: "durable-object",
   INBOX: "durable-object",
   TENANT: "durable-object",
   ENGINE: "durable-object",
@@ -242,7 +240,6 @@ export const BINDINGS: Record<string, BindingKind> = {
   SEARCH: "durable-object",
   // Global read copies (src/mirror.ts): one per statement run or batch.
   DB_ACCOUNTS: "d1",
-  DB_INDEX: "d1",
   PACKS: "r2",
   WEB: "service",
   EVENTS: "service",

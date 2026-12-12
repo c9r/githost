@@ -1,27 +1,34 @@
 ---
-// Everyone who shares a repository with the viewer: agents first (the page's subject), then
-// people. A row says who it is and what it may touch, in words ("Writes atlas, ledger · Reads
+// Who works in the viewer's repositories (or, with ?org=, an org's they belong to): agents first
+// (the page's subject), then people. A row says who it is and what it may touch, in words ("Writes atlas, ledger · Reads
 // …"), so a person sees at a glance which agents can change what.
 import IdentityMark from "../../components/IdentityMark.astro";
 import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
+import SubNav from "../../components/SubNav.astro";
 import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { EventPage, GitEvent, Principal } from "../../lib/api";
 import { ownersIn, refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
-import { agentPath, describeUpdate, orgPath, plural, repoPath } from "../../lib/format";
+import { agentPath, describeUpdate, orgPath, repoPath } from "../../lib/format";
 
 const { api } = Astro.locals;
 // One fixed call more than the list itself: the latest events say whom each agent acts for and
 // what it did last, for whoever acted lately (an older agent's row has neither).
+// The switcher: "Yours", then one item per org the viewer belongs to (none: no switcher).
+const orgs = ((await api.myOrgs().catch(() => [])) as { org: string }[]).map((o) => o.org);
+const asked = Astro.url.searchParams.get("org");
+const org = asked && orgs.some((o) => o.toLowerCase() === asked.toLowerCase()) ? orgs.find((o) => o.toLowerCase() === asked.toLowerCase())! : null;
 const [people, recent] = await Promise.all([
-  api.agents(),
+  api.agents(org ?? undefined),
   api.events({ last: 200 }).catch((): EventPage => ({ events: [], cursor: "" })),
 ]);
 const owners = ownersIn(recent.events);
 const lastBy = new Map<string, GitEvent>();
-for (const e of recent.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
+// The merge queue's working refs (gh-readonly-queue/*) aren't an agent's work: its act before them shows.
+const queueRef = (e: GitEvent) => e.type === "ref.updated" && /^(refs\/heads\/)?gh-readonly-queue\//.test(e.ref ?? "");
+for (const e of recent.events.filter((x) => shown(x) && !queueRef(x))) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
 /** What an identity did last, in a few words ("pushed to main", "opened #15"), and where. */
 function lastAct(e: GitEvent): string {
   switch (e.type) {
@@ -42,19 +49,24 @@ function lastAct(e: GitEvent): string {
 const agents = people.filter((p) => p.kind === "agent").sort((a, b) => Number(!!a.revoked) - Number(!!b.revoked) || a.name.localeCompare(b.name));
 const humans = people.filter((p) => p.kind !== "agent").sort((a, b) => a.name.localeCompare(b.name));
 const groups = [
-  { id: "agents", title: "Agents", list: agents, none: "No agent shares a repository with you." },
-  { id: "people", title: "People", list: humans, none: "No one else shares a repository with you." },
+  { id: "agents", title: "Agents", list: agents, none: "No agent works in your repositories yet." },
+  { id: "people", title: "People", list: humans, none: "No one else works in your repositories yet." },
 ];
 /** "Writes atlas, ledger · Reads notes": access grouped by what it allows, strongest first. */
 const VERB: [string, string][] = [["admin", "Administers"], ["writer", "Writes"], ["reader", "Reads"]];
-const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: p.repos.filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
-const active = agents.filter((a) => !a.revoked).length;
+const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.repos ?? []).filter((r) => r.role === role) })).filter((g) => g.repos.length > 0);
 ---
 <Layout title="Agents" section="agents">
   <PageHeader title="Agents and people">
-    <Fragment slot="description">{`${plural(agents.length, "agent")}${agents.length > active ? ` (${agents.length - active} revoked)` : ""} and ${plural(humans.length, "person", "people")} share a repository with you.`}</Fragment>
+    <Fragment slot="description">Who works in your repositories: people and agents, by what they can do.</Fragment>
   </PageHeader>
   <div class="ag">
+    {orgs.length > 0 && (
+      <SubNav label="Whose repositories" class="code-nav" items={[
+        { label: "Yours", href: "/agents", current: org === null },
+        ...orgs.map((o) => ({ label: o, href: `/agents?org=${encodeURIComponent(o)}`, current: org === o })),
+      ]} />
+    )}
     {groups.map((g) => (
       <section aria-labelledby={`${g.id}-h`} class="ag-sec">
         <h2 id={`${g.id}-h`} class="ag-h">{g.title} <span class="ag-n">{g.list.length}</span></h2>
@@ -73,6 +85,7 @@ const active = agents.filter((a) => !a.revoked).length;
                   <p class="ag-access">
                     {p.admin ? <span>Can read and change every repository</span>
                       : p.revoked ? <span>No token works until it's restored</span>
+                      : p.repos === undefined ? <span>Open to see their repositories</span>
                       : access(p).length === 0 ? <span>No repository you can see</span>
                       : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
                   </p>

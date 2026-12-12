@@ -300,7 +300,7 @@ try {
     ["/acceptance/atlas/releases/tag/nightly/2026-12-10", ["nightly/2026-12-10", "No release notes."]],
     ["/acceptance/atlas/releases/tag/v2.0.0", ["Atlas 2 (draft)", "Draft"]],
     ["/acceptance/mq/queue/main", ["Merge queue for main", "1 in line", "Queue: add a.txt", "Lands by merge commit"]],
-    [`/acceptance/mq/pull/${mqPulls[0].number}`, ["in line for main", "Merge group", "Remove from queue", "View the main queue"]],
+    [`/acceptance/mq/pull/${mqPulls[0].number}`, ["in line for main", "On its merge group", "On this head", "In the merge queue", "Remove from queue", "View the main queue"]],
     [`/acceptance/mq/pull/${mqPulls[1].number}`, ["Ready for the merge queue", "Merge when ready"]],
     ["/acceptance/mq/pulls", ["View the main queue"]],
     ["/acceptance/atlas/tags", ["Tags", "v1.0.0", "Atlas 1.0", "nightly/2026-12-10", "Atlas 1.1 RC (pre-release)"]],
@@ -750,6 +750,10 @@ try {
     const wb = browser();
     expect((await wb.post("/signin", { name: "builder", token: builder.token })).status === 303, "builder can't sign in");
     expect((await wb.get("/acceptance/atlas/settings")).status === 404, "a writer can open settings");
+    // /agents' org switcher (step 4b): none for a viewer in no organization.
+    const ag = await wb.get("/agents");
+    expect(ag.status === 200 && ag.html.includes("Who works in your repositories"), `/agents as builder: ${ag.status}`);
+    expect(!ag.html.includes('aria-label="Whose repositories"'), "an org switcher for a viewer in no organization");
   });
 
   await check("a profile with no activity shows a blank slate, never \"latest 0 events\"", async () => {
@@ -800,6 +804,48 @@ try {
     expect(!out.html.includes('href="/orgs/guild/teams"'), "an outsider is shown the Teams tab");
     expect((await ob.get("/orgs/guild/teams")).status === 404, "an outsider can open guild's teams");
     expect((await b.get("/orgs/guild/teams")).status === 200, "a member can't open guild's teams");
+  });
+
+  await check("invitations: ada accepts a repository invitation for herself and declines one for her agent; an org's, as its owner; each page axe-clean", async () => {
+    // H6: rhea's own repository; her PUT collaborator invites ada and ada-bot (not rhea's agent).
+    const rhea = await api("POST", "/api/principals", { body: { name: "rhea", kind: "human" } });
+    const asRhea = { auth: `Bearer ${rhea.token}` };
+    await api("POST", "/api/v3/user/repos", { ...asRhea, body: { name: "invited", private: true } });
+    await api("PUT", "/api/v3/repos/rhea/invited/collaborators/ada", { ...asRhea, body: { permission: "push" } });
+    await api("PUT", "/api/v3/repos/rhea/invited/collaborators/ada-bot", { ...asRhea, body: { permission: "pull" } });
+    const rb = browser();
+    expect((await rb.post("/signin", { name: "rhea", token: rhea.token })).status === 303, "rhea can't sign in");
+    const access = await rb.get("/rhea/invited/settings/access");
+    expect(access.status === 200 && access.html.includes('id="invited-h"') && /Cancel ada-bot(&#39;|')s invitation/.test(access.html), `Access doesn't list the pending invitations (${access.status})`);
+    const av = await audit("/rhea/invited/settings/access", access.html);
+    expect(av.length === 0, av.join("\n    "));
+    const page = await b.get("/rhea/invited/invitations");
+    expect(page.status === 200, `/rhea/invited/invitations: ${page.status}`);
+    expect(/rhea<\/strong> invited <strong[^>]*>you<\/strong> to write to <strong[^>]*>rhea\/invited<\/strong>/.test(page.html), `ada's own invitation isn't worded 'rhea invited you to write to rhea/invited': ${(page.html.match(/<p class="inv-what[\s\S]{0,400}/) ?? page.html.match(/<h1[\s\S]{0,300}/) ?? [''])[0].replace(/\s+/g, ' ')}`);
+    expect(/You can accept for <strong[^>]*>ada-bot<\/strong>/.test(page.html), "the agent's invitation doesn't say ada can accept for it");
+    const v = await audit("/rhea/invited/invitations", page.html);
+    expect(v.length === 0, v.join("\n    "));
+    const ids = [...page.html.matchAll(/name="id" value="(\d+)"[^>]*>\s*<input type="hidden" name="invitee" value="([^"]+)"/g)].map((m) => ({ id: m[1], who: m[2] }));
+    const own = ids.find((x) => x.who === "ada");
+    const bot = ids.find((x) => x.who === "ada-bot");
+    expect(own && bot, `the forms don't carry both invitations: ${JSON.stringify(ids)}`);
+    const acc = await b.post("/rhea/invited/invitations", { id: own.id, invitee: "ada", action: "accept" });
+    expect(acc.status === 303 && acc.location.startsWith("/rhea/invited?"), `accept: ${acc.status} ${acc.location}`);
+    const dec = await b.post("/rhea/invited/invitations", { id: bot.id, invitee: "ada-bot", action: "decline" });
+    expect(dec.status === 303 && dec.location.startsWith("/notifications?"), `decline for ada-bot: ${dec.status} ${dec.location}`);
+    const col = await api("GET", "/api/v3/repos/rhea/invited/collaborators", asRhea);
+    expect(col.some((c) => c.login === "ada") && !col.some((c) => c.login === "ada-bot"), `collaborators after answering: ${col.map((c) => c.login)}`);
+    const gone = await b.get("/rhea/invited/invitations");
+    expect(gone.status === 404 && gone.html.includes("No invitation here"), `answered, the page still offers it (${gone.status})`);
+    // An org's owner-to-be is invited by the site admin, and accepts from the page.
+    await api("POST", "/api/orgs", { body: { login: "embassy", owners: ["ada"] } });
+    const op = await b.get("/orgs/embassy/invitation");
+    expect(op.status === 200 && /invited to join <strong[^>]*>embassy<\/strong> as an owner/.test(op.html), `/orgs/embassy/invitation: ${op.status}`);
+    const ov = await audit("/orgs/embassy/invitation", op.html);
+    expect(ov.length === 0, ov.join("\n    "));
+    const oa = await b.post("/orgs/embassy/invitation", { invitee: "ada", action: "accept" });
+    expect(oa.status === 303 && oa.location.startsWith("/embassy?"), `org accept: ${oa.status} ${oa.location}`);
+    expect((await b.get("/orgs/embassy/invitation")).status === 404, "the org invitation is still offered after accepting");
   });
 
   await check("a reader sees no Settings tab and no merge or verdict controls", async () => {

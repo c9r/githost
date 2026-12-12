@@ -82,6 +82,8 @@ export interface Ref {
   protected: boolean;
   /** Whether the viewer may push to this ref directly (platform; optional until it ships). */
   viewerCanPush?: boolean;
+  /** On a branch: the pull request (open, closed or merged) whose head is this branch's tip. */
+  pull?: number;
 }
 export interface LogEntry {
   seq: number;
@@ -331,7 +333,8 @@ export interface Principal {
   name: string;
   kind: Kind;
   createdAt: number;
-  repos: { name: string; role: Role }[];
+  /** Repositories shared with the viewer; absent from a site administrator's list (open one for theirs). */
+  repos?: { name: string; role: Role }[];
   revoked?: boolean;
   admin?: boolean;
 }
@@ -476,7 +479,8 @@ export interface SearchIssue {
   title: string;
   state: "open" | "closed";
   state_reason: string | null;
-  user: { login: string } | null;
+  /** `agent_owner`: an agent's person, where the API gives it ("builder-7 for ines"). */
+  user: { login: string; agent_owner?: string | null } | null;
   labels: { name: string; color: string }[];
   comments: number;
   created_at: string;
@@ -770,7 +774,8 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
         message ? { message } : {},
       ),
 
-    agents: () => call<Principal[]>("GET", "/agents"),
+    /** Who works in the viewer's space, or with `org` in that org's (its members only). */
+    agents: (org?: string) => call<Principal[]>("GET", "/agents", org ? { org } : undefined),
     /** Rotate: a new token, the old one and every session end at once (admin, or oneself). */
     rotateToken: (name: string) => call<{ name: string; token: string }>("POST", `/principals/${seg(name)}/token`),
     /** Revoke: no token works for `name` any more; its history stays (admin). */
