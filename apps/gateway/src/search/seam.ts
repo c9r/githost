@@ -10,7 +10,6 @@ import { readableRepos, searchHome } from "../auth/readable";
 export { searchHome };
 import type { Env } from "../env";
 import type { Principal } from "../registry";
-import type { Search } from "./do";
 import { handleOf } from "./names";
 import type { SearchMessage } from "./message";
 
@@ -38,7 +37,6 @@ export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
 
 export interface SearchEnv extends Env {
   /** The Search DO of earlier releases: on no path since S4; its class goes in the next release (projects/platform/notebooks/search.md). */
-  SEARCH: DurableObjectNamespace<Search>;
   SEARCH_INDEX?: Queue<SearchMessage>;
 }
 
