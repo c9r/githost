@@ -17,11 +17,13 @@ interface Props {
   level?: 2 | 3 | 4;
   /** No border (inside a Box). */
   bare?: boolean;
+  /** A sheet about 40rem wide, centered: for a page that is only this state (a 404, an empty repository). */
+  narrow?: boolean;
 }
-const { title, icon, level = 3, bare = false } = Astro.props;
+const { title, icon, level = 3, bare = false, narrow = false } = Astro.props;
 const H = `h${level}` as "h2" | "h3" | "h4";
 ---
-<div class:list={["blankslate", { bare }]}>
+<div class:list={["blankslate", { bare, narrow }]}>
   {icon && <Icon name={icon} size={24} />}
   <H class="blankslate-title">{title}</H>
   {Astro.slots.has("default") && <p><slot /></p>}
