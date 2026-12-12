@@ -89,6 +89,45 @@ describe("the notify consumer", () => {
   });
 });
 
+describe("the notify consumer, decision events", () => {
+  it("a delegated decision about a pull request reaches the delegate with reason 'delegated', snapshot alongside", async () => {
+    const out: { login: string; reason?: string; involved?: Involved }[] = [];
+    const retried: unknown[] = [];
+    const fake = {
+      ...e,
+      // The Index's readersOf: readers per repository, adding up over a batch's events (the real one does, below).
+      INDEX: { idFromName: () => "i", get: () => ({ readersOf: async (xs: { repo: string; logins: string[] }[]) => {
+        const r: Record<string, string[]> = {};
+        for (const x of xs) r[x.repo] = [...new Set([...(r[x.repo] ?? []), ...x.logins])];
+        return r;
+      } }) },
+      NOTIFY_DELIVER: { sendBatch: async (xs: { body: (typeof out)[number] }[]) => void out.push(...xs.map((x) => x.body)) },
+    } as unknown as Env;
+    const base = { repo: { id: 2, full_name: "acceptance/dl", visibility: "private" }, type: "decision", actor: { id: 0, login: "lee", type: "User" }, at: new Date().toISOString() };
+    const evs = [
+      { ...base, seq: 1, id: "dl:1", action: "delegated", payload: { action: "delegated" },
+        notify: { subject: { type: "PullRequest", number: 4, title: "PR f1" }, participants: [{ login: "kim", reason: "delegated" }] },
+        involved: item(4, "PR f1", { pull: 1, author: "bot1" }) },
+      // A run approval's subject is a check suite: no snapshot.
+      { ...base, seq: 2, id: "dl:2", action: "delegated", payload: {},
+        notify: { subject: { type: "CheckSuite", title: "run 9", url: "/x" }, participants: [{ login: "kim", reason: "delegated" }] } },
+    ];
+    const msgs = evs.map((body, i) => ({ id: `m${i}`, timestamp: new Date(), body, attempts: 1, ack() {}, retry(o: unknown) { retried.push(o); } }));
+    await notifyConsumer({ queue: "githost-notify", messages: msgs, ackAll() {}, retryAll() {} } as unknown as MessageBatch<QueueBody>, fake);
+    expect(retried).toEqual([]);
+    expect(out.map((d) => [d.login, d.reason ?? null, d.involved?.number ?? null])).toEqual([["kim", "delegated", 4], ["bot1", null, 4], ["kim", "delegated", null]]);
+  });
+});
+
+describe("the Index's readersOf", () => {
+  it("adds up a repository's readers over a batch's events, never keeps the last event's alone", async () => {
+    const ix = e.INDEX.get(e.INDEX.idFromName("index"));
+    await runInDurableObject(ix, (_i, st) => void st.storage.sql.exec("INSERT OR REPLACE INTO repos (repo, visibility, seen_seq) VALUES ('si-rd', 'public', 99)"));
+    const r = (await ix.readersOf([{ repo: "si-rd", logins: ["kim"] }, { repo: "si-rd", logins: ["bot1"] }])) as Record<string, string[]>;
+    expect(r["si-rd"].sort()).toEqual(["bot1", "kim"]);
+  });
+});
+
 describe("the Inbox DO and GET /search/issues without repo:", () => {
   it("answers @me and the caller's own agents from its rows, in readable repositories only", async () => {
     const mk = async (name: string) => ((await (await SELF.fetch("http://h/acceptance/agents", { method: "POST", headers: ADMIN, body: JSON.stringify({ name }) })).json()) as { token: string }).token;
