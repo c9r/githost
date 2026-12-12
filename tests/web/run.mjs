@@ -471,18 +471,24 @@ try {
       if ((await api("GET", "/api/v3/search/index/atlas")).indexed === head) break;
       expect(Date.now() - t < 60_000, "atlas never indexed");
     }
-    // The fork (an earlier check) holds the same README.md: wait for its index too, so the page
-    // always has two results with one path (each labelled by its repository; landmark-unique).
+    // The fork (an earlier check) holds the same README.md: wait for its index too. Named by repo:,
+    // a fork is searched (each result labelled by its repository; landmark-unique); fork:only keeps
+    // just the forks. Without repo:, code search answers with the hint to add one.
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
       if ((await api("GET", "/api/v3/search/index/critic/atlas-fork")).indexed) break;
       expect(Date.now() - t < 60_000, "critic/atlas-fork never indexed");
     }
-    for (const path of ["/search", "/search?q=toolkit&type=code", "/search?q=%2F%5B%2F&type=code"]) {
+    const both = "/search?q=toolkit+repo%3Aatlas+repo%3Acritic%2Fatlas-fork&type=code";
+    const forks = "/search?q=toolkit+repo%3Aatlas+repo%3Acritic%2Fatlas-fork+fork%3Aonly&type=code";
+    const unscoped = "/search?q=toolkit&type=code";
+    for (const path of ["/search", both, forks, unscoped, "/search?q=%2F%5B%2F+repo%3Aatlas&type=code"]) {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes("Search"), `${path}: heading`);
-      if (path.includes("toolkit")) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
-      if (path.includes("toolkit")) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labelled by repository`);
+      if (path === both) expect(r.html.includes("README.md") && /<mark[^>]*>toolkit<\/mark>/i.test(r.html), `${path}: result with highlight`);
+      if (path === both) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labelled by repository`);
+      if (path === forks) expect(!r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: only the fork`);
+      if (path === unscoped) expect(/<p class="scope-hint[^"]*"[^>]*>[^<]*repo:owner\/name/.test(r.html) && !r.html.includes("t search that."), `${path}: the scope hint as plain text`);
       // The regex parser's message keeps its lines, so its caret points at the query.
       if (path.includes("%5B")) expect(/<pre class="query-error[^>]*>[^<]*\n[^<]*\^/.test(r.html), `${path}: query error in a <pre>`);
       const v = await audit(path, r.html);
@@ -493,7 +499,7 @@ try {
   await check("search: Repositories, Commits and Issues tabs show results, axe-clean", async () => {
     await api("POST", "/api/repos/atlas/issues", { body: { title: "Searchable zq-web-issue", body: "for the Issues tab" } });
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
-      if ((await api("GET", "/api/v3/search/issues?q=zq-web-issue")).total_count >= 1) break;
+      if ((await api("GET", "/api/v3/search/issues?q=zq-web-issue+repo:atlas")).total_count >= 1) break;
       expect(Date.now() - t < 60_000, "atlas issue never indexed");
     }
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 300))) {
@@ -502,7 +508,7 @@ try {
     }
     // Every html_url search returns lands on a real page.
     const urls = [
-      ...(await api("GET", "/api/v3/search/issues?q=zq-web-issue")).items.map((i) => i.html_url),
+      ...(await api("GET", "/api/v3/search/issues?q=zq-web-issue+repo:atlas")).items.map((i) => i.html_url),
       ...(await api("GET", "/api/v3/search/commits?q=Initial+repo:atlas")).items.slice(0, 1).flatMap((c) => [c.html_url, c.repository.html_url]),
       ...(await api("GET", "/api/v3/search/code?q=toolkit+repo:atlas")).items.slice(0, 1).map((h) => h.html_url),
     ];
@@ -514,10 +520,11 @@ try {
     }
     for (const [path, texts] of [
       ["/search?q=atlas&type=repositories", ["acceptance/atlas", 'aria-current="page"', "Repositories"]],
-      ["/search?q=Initial&type=commits", ["Initial commit", "acceptance/atlas"]],
-      ["/search?q=nothing-matches-this&type=commits", ["No commits matched"]],
+      ["/search?q=Initial+repo%3Aatlas&type=commits", ["Initial commit", "acceptance/atlas"]],
+      ["/search?q=Initial&type=commits", ["Commit search needs a repository", "repo:owner/name"]],
+      ["/search?q=nothing-matches-this+repo%3Aatlas&type=commits", ["No commits matched"]],
       ["/search?q=merge%3Amaybe&type=commits", ["t search that.", "merge:"]],
-      ["/search?q=zq-web-issue&type=issues", ["Searchable zq-web-issue", "acceptance/atlas", 'aria-current="page"']],
+      ["/search?q=zq-web-issue+repo%3Aatlas&type=issues", ["Searchable zq-web-issue", "acceptance/atlas", 'aria-current="page"']],
       ["/search?q=is%3Asometimes&type=issues", ["t search that."]],
     ]) {
       const r = await b.get(path);

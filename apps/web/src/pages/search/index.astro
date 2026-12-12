@@ -1,7 +1,8 @@
 ---
-// Search across the repositories the signed-in person may read: code (GET /api/v3/search/code),
-// repositories, commits, issues and pull requests (/api/v3/search/repositories, /commits,
-// /issues). `type` picks the tab.
+// Search: repositories the signed-in person may read (/api/v3/search/repositories), and code,
+// commits, issues and pull requests in the repositories a query names with repo:
+// (/api/v3/search/code, /commits, /issues: per repository, docs/API.md "Search"). A query
+// without one gets the API's hint, shown in place of results. `type` picks the tab.
 import Blankslate from "../../components/Blankslate.astro";
 import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
@@ -20,10 +21,10 @@ import { load } from "../../lib/page";
 
 type Kind = "code" | "repositories" | "commits" | "issues";
 const KINDS: { kind: Kind; label: string; icon: "code" | "repo" | "git-commit" | "issue-opened"; noun: [string, string]; hint: string }[] = [
-  { kind: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file. Narrow with repo:name, path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR.' },
+  { kind: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Name a repository with repo:owner/name (up to 5). Words match anywhere in a file. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR.' },
   { kind: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Words match repository names. Narrow with in:name, pushed:>2026-01-01, org:acceptance. Qualifiers alone work too." },
-  { kind: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on default branches. Narrow with repo:name, author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c." },
-  { kind: "issues", label: "Issues", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: "Words match titles, bodies and comments. Narrow with is:issue, is:pr, is:open, is:merged, label:bug, author:name, assignee:name, mentions:name, involves:name, in:title." },
+  { kind: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Name a repository with repo:owner/name (up to 5). Words match commit messages on its default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c." },
+  { kind: "issues", label: "Issues", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: "Name a repository with repo:owner/name (up to 5). Words match titles, bodies and comments. Narrow with is:issue, is:pr, is:open, is:merged, label:bug, author:name, assignee:name, mentions:name, involves:name, in:title." },
 ];
 const PER_PAGE = 20;
 const sp = Astro.url.searchParams;
@@ -38,6 +39,8 @@ let repos: SearchPage<SearchRepo> | null = null;
 let commits: SearchPage<SearchCommit> | null = null;
 let issues: SearchPage<SearchIssue> | null = null;
 let error: string | null = null;
+/** The API's hint for a query without a scope (422, code "missing"): plain text in place of results. */
+let scopeHint: string | null = null;
 if (q) {
   const api = Astro.locals.api;
   const page = { q, page: pageNo, per_page: PER_PAGE };
@@ -48,8 +51,10 @@ if (q) {
     else commits = await api.searchCommits(page);
   }).catch((e) => {
     if (e instanceof ApiError && (e.status === 422 || e.status === 503)) {
-      const errs = (e.body.errors as { message?: string }[] | undefined) ?? [];
-      error = errs.find((x) => x.message)?.message ?? e.message;
+      const errs = (e.body.errors as { message?: string; code?: string }[] | undefined) ?? [];
+      const missing = errs.find((x) => x.code === "missing" && x.message);
+      if (missing) scopeHint = missing.message!;
+      else error = errs.find((x) => x.message)?.message ?? e.message;
       return null;
     }
     throw e;
@@ -82,7 +87,7 @@ const repoOf = (r: { name: string; full_name: string; owner: { login: string } }
 const ms = (d: string | null) => (d ? Date.parse(d) : null);
 ---
 <Layout title={q ? `${q} · ${K.label} search` : "Search"} crumbs={[{ label: "Search" }]}>
-  <PageHeader title="Search" description="The default branch of every repository you can read." />
+  <PageHeader title="Search" description="Repositories you can read, and the code, commits, issues and pull requests of the ones you name." />
   <div class="stack-lg">
     <form class="stack" role="search" aria-label={K.label} action={searchPath()} method="get">
       <div class="field">
@@ -98,6 +103,8 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
 
     <UnderlineNav label="Search type" items={KINDS.map((k) => ({ label: k.label, href: searchPath(q, k.kind), icon: k.icon, current: k.kind === type }))} />
 
+    {scopeHint && <p class="scope-hint" role="status">{scopeHint}</p>}
+
     {error && <Flash variant="danger" title="Can't search that." live>{error.includes("\n") ? <pre class="query-error">{error}</pre> : error}</Flash>}
 
     {result && (
@@ -112,7 +119,7 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
           </Flash>
         )}
         {result.incomplete_results && waiting.length === 0 && (
-          <Flash variant="attention" title="Possibly incomplete.">You can read more repositories than one search covers, or the search stopped at its time limit. Narrow it with repo:name.</Flash>
+          <Flash variant="attention" title="Possibly incomplete.">A repository's index is still being built, or the search stopped at its time limit. Reload in a moment.</Flash>
         )}
         {result.items.length === 0 ? (
           <Blankslate icon="search" title={`No ${K.noun[1]} matched`} level={3}>
@@ -219,6 +226,10 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
   .query-error {
     margin: var(--space-1) 0 0;
     white-space: pre-wrap;
+  }
+  .scope-hint {
+    margin: 0;
+    color: var(--fg-muted);
   }
   .search-row {
     display: flex;

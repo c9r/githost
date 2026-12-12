@@ -1,0 +1,110 @@
+// A small OCI registry for the dry run: it stands in for GHCR (anonymous pulls through a Bearer
+// token challenge) and for the account's Cloudflare registry (Basic auth, as wrangler uses it), so
+// the image copy runs for real over HTTP. It implements only what copyImage uses, from the OCI
+// distribution spec; agreeing with it proves the copy follows our reading of the spec, not that
+// GHCR or Cloudflare's registry agree (docs/SELFHOST.md, "What only a real deploy can prove").
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+
+const sha = (b) => `sha256:${createHash("sha256").update(b).digest("hex")}`;
+const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
+const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
+
+/**
+ * auth: "bearer" (GHCR-like) or { basic: "user:pass" } (Cloudflare-like). tokenBasic: with "bearer",
+ * the token endpoint takes only these Basic credentials, like a private GHCR package.
+ */
+export async function startRegistry({ auth, tokenBasic }) {
+  const blobs = new Map();
+  const manifests = new Map(); // `${repo}@${ref}` -> { bytes, type }
+  const uploads = new Map();
+  const counts = { blobPuts: 0, manifestPuts: 0 };
+  let n = 0;
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://x");
+    const send = (status, body = "", headers = {}) => {
+      res.writeHead(status, headers);
+      res.end(body);
+    };
+    if (url.pathname === "/token" && tokenBasic && req.headers.authorization !== `Basic ${Buffer.from(tokenBasic).toString("base64")}`)
+      return send(401, "unauthorized");
+    if (url.pathname === "/token") return send(200, JSON.stringify({ token: "dry-run-token" }), { "content-type": "application/json" });
+    const h = req.headers.authorization ?? "";
+    const okAuth = auth === "bearer" ? h === "Bearer dry-run-token" : h === `Basic ${Buffer.from(auth.basic).toString("base64")}`;
+    if (!okAuth) {
+      const repo = /^\/v2\/(.+?)\/(manifests|blobs)\//.exec(url.pathname)?.[1] ?? "";
+      return send(401, "unauthorized", auth === "bearer"
+        ? { "www-authenticate": `Bearer realm="http://${req.headers.host}/token",service="dry",scope="repository:${repo}:pull"` }
+        : { "www-authenticate": 'Basic realm="dry"' });
+    }
+    const body = await new Promise((r) => {
+      const parts = [];
+      req.on("data", (d) => parts.push(d));
+      req.on("end", () => r(Buffer.concat(parts)));
+    });
+    let m;
+    if ((m = /^\/v2\/(.+)\/manifests\/(.+)$/.exec(url.pathname))) {
+      const key = `${m[1]}@${m[2]}`;
+      if (req.method === "PUT") {
+        const v = { bytes: body, type: req.headers["content-type"] };
+        manifests.set(key, v);
+        manifests.set(`${m[1]}@${sha(body)}`, v);
+        counts.manifestPuts++;
+        return send(201, "", { "docker-content-digest": sha(body) });
+      }
+      const v = manifests.get(key);
+      if (!v) return send(404);
+      return send(200, req.method === "HEAD" ? "" : v.bytes, { "content-type": v.type, "docker-content-digest": sha(v.bytes) });
+    }
+    if ((m = /^\/v2\/(.+)\/blobs\/uploads\/(\d*)$/.exec(url.pathname))) {
+      if (req.method === "POST") {
+        const id = String(++n);
+        uploads.set(id, true);
+        return send(202, "", { location: `/v2/${m[1]}/blobs/uploads/${id}` });
+      }
+      if (req.method === "PUT" && uploads.has(m[2])) {
+        const digest = url.searchParams.get("digest");
+        if (sha(body) !== digest) return send(400, "digest mismatch");
+        uploads.delete(m[2]);
+        blobs.set(digest, body);
+        counts.blobPuts++;
+        return send(201, "", { "docker-content-digest": digest });
+      }
+      return send(404);
+    }
+    if ((m = /^\/v2\/(.+)\/blobs\/(sha256:[a-f0-9]{64})$/.exec(url.pathname))) {
+      const b = blobs.get(m[2]);
+      if (!b) return send(404);
+      return send(200, req.method === "HEAD" ? "" : b, { "content-length": String(b.length) });
+    }
+    send(404);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return {
+    base,
+    counts,
+    close: () => new Promise((r) => server.close(r)),
+    /** Publish a small image as buildx does: an index with the amd64 image and an attestation. */
+    seed(repo, tag, label) {
+      const config = Buffer.from(JSON.stringify({ architecture: "amd64", os: "linux", config: { Labels: { label } } }));
+      const layer = Buffer.from(`dry-run layer for ${label}\n`.repeat(64));
+      for (const b of [config, layer]) blobs.set(sha(b), b);
+      const manifest = Buffer.from(JSON.stringify({
+        schemaVersion: 2, mediaType: OCI_MANIFEST,
+        config: { mediaType: "application/vnd.oci.image.config.v1+json", digest: sha(config), size: config.length },
+        layers: [{ mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: sha(layer), size: layer.length }],
+      }));
+      manifests.set(`${repo}@${sha(manifest)}`, { bytes: manifest, type: OCI_MANIFEST });
+      const index = Buffer.from(JSON.stringify({
+        schemaVersion: 2, mediaType: OCI_INDEX,
+        manifests: [
+          { mediaType: OCI_MANIFEST, digest: sha(manifest), size: manifest.length, platform: { os: "linux", architecture: "amd64" } },
+          { mediaType: OCI_MANIFEST, digest: sha(manifest), size: manifest.length, platform: { os: "unknown", architecture: "unknown" } },
+        ],
+      }));
+      manifests.set(`${repo}@${tag}`, { bytes: index, type: OCI_INDEX });
+      return sha(manifest);
+    },
+  };
+}

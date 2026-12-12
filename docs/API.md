@@ -1878,11 +1878,31 @@ The router checks each route's action with `can()` first: `metadata:read` for th
 
 ## Code search (`/api/v3`, GitHub's shapes)
 
-Code search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
+Search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
 (GHES's base path), fields are snake_case, and errors are `{"message", "errors",
 "documentation_url"}` with status 401, 404 or 422. Credentials are the same (Bearer, Basic,
-or the session cookie). It searches the **default branch** of each repository, as indexed after
-its last push or merge there (usually within a few seconds; see `search/index` below).
+or the session cookie).
+
+**Search is per repository.** githost keeps a repository's code, commits, issues and pull
+requests with the repository itself, not in one index of everything (PRODUCT.md "What githost
+holds globally"). So code, commit, and issue and pull request text searches name the
+repositories they search with `repo:owner/name` (or `repo:<name>` for the acceptance org's),
+**up to 5**. A query without one is GitHub's Validation Failed:
+
+```json
+{"message": "Validation Failed", "errors": [{"resource": "Search", "field": "q", "code": "missing",
+  "message": "Code search needs a repository: add repo:owner/name (up to 5)."}], "documentation_url": "…", "status": "422"}
+```
+
+Every named repository must exist and be readable by you, or the answer is 422 (GitHub's
+"cannot be searched" error; 401 when you aren't signed in), so an outsider learns nothing about
+a repository's existence or contents. Each `repo:` is one call to that repository, which checks
+your access and runs the query in the same call: a search costs your credential check, ≤5
+repository calls and, for code and commits, one engine call, **7 subrequests at most**.
+Repository search (`/search/repositories`) stays across everything you can read.
+
+Code search reads the **default branch**, as indexed after its last push or merge there
+(usually within a few seconds; see `search/index` below).
 
 ### `GET /api/v3/search/code?q=<query>&page=1&per_page=30`
 
@@ -1891,31 +1911,29 @@ As [GitHub's `/search/code`](https://docs.github.com/rest/search/search#search-c
 
 - **`q`**: words match anywhere in a file (case-insensitive), `"an exact phrase"`, `/a regex/`,
   `NOT term`, `a OR b`, and the qualifiers `path:src/`, `language:rust`, `extension:ts`,
-  `case:yes`, `repo:<name>` (or `repo:acceptance/<name>`; at most 5), `org:acceptance` /
-  `user:acceptance` (every repository is owned by the built-in org `acceptance` for now). At
-  least one term besides qualifiers is required (422 otherwise), as is a valid regex.
-- **Whose repositories:** without `repo:`, the first 50 repositories you can read, by name;
-  `incomplete_results` is `true` if you read more than that, if one of them isn't indexed yet,
-  or if the search hit its 2-second limit. With `repo:`, every named repository must exist and
-  be readable by you, or the answer is 422 (GitHub's "cannot be searched" error), so an outsider
-  learns nothing about a repository's existence or contents.
+  `case:yes`, `repo:owner/name` (required, at most 5), `fork:true|only`. At least one term
+  besides qualifiers is required (422 otherwise), as is a valid regex.
+- **Forks**, as GitHub: a fork is searched when `repo:` names it; `fork:only` keeps only the
+  named repositories that are forks (`fork:true` is accepted and changes nothing, since a named
+  fork is searched anyway).
+- **`incomplete_results`** is `true` while a named repository's index is missing or behind its
+  default branch (asking starts the build; `unindexed`, ours, names the ones with none yet), or
+  when the search hit its 2-second limit.
 - **Text matches:** with `Accept: application/vnd.github.text-match+json`, each item has
   `text_matches: [{object_url, object_type: "FileContent", property: "content", fragment, line, matches: [{text, indices: [start, end]}]}]`:
   one entry per matching line (at most 5 per file), `indices` in UTF-16 code units of
   `fragment`, and `line` (1-based, our addition).
 - **Paging:** `per_page` ≤ 100; only the first 1000 results are available (422 past that).
   `Link` has `prev`, `next`, `last` and `first` as GitHub's.
-- **Cost:** 4 subrequests whatever the number of repositories: the caller's Account DO and the
-  Registry (which repositories they read), the Search DO 1 (every manifest in one call), the
-  engine 1. With `repo:`, the access check is platform's authorizeAll instead (1 + named
-  repositories + their owners, in parallel: 3 for one repository), so 5 for one repository.
+- **Cost:** your credential check 1, each named repository 1 (access and its index's manifest),
+  the engine 1: 3 for one repository, 7 for five.
 
 ### `GET /api/v3/search/index/:repo` (our addition)
 
 What the code index holds for a repository you read: `{repository, indexed, updated_at, segments, documents, bytes, stats}`.
 `indexed` is the default-branch commit the index reflects (null before the first indexing);
 compare it with the commit you pushed to know when your change is searchable. 404 if you can't
-read the repository.
+read the repository. 2 subrequests.
 
 ## Actions, checks and statuses (CI)
 
@@ -2043,14 +2061,17 @@ items have `sha`, `html_url`, `commit: {author: {name, email, date}, committer: 
 from each repository's default branch, indexed shortly after each push there. Words match the
 message. Qualifiers: `repo:`, `org:`/`user:`, `author:`/`committer:` (name or email),
 `author-name:`, `author-email:`, `committer-name:`, `committer-email:`, `author-date:`,
-`committer-date:` (date syntax as above), `merge:true|false`, `hash:<prefix>`. A query needs a
-word or a qualifier. Commits a force push removes from the default branch stay searchable until
-the repository is reindexed.
+`committer-date:` (date syntax as above), `merge:true|false`, `hash:<prefix>`. `repo:` is
+required (up to 5; see "Search is per repository" above). Commits a force push removes from
+the default branch stay searchable. Messages and signatures are read from git for the page
+shown, so the index keeps only what a query filters on. `incomplete_results` is `true` while
+the commit walk is behind the default branch. 3 subrequests for one repository (credential
+check, the repository, the engine), 7 for five.
 
-Both answer in 3 subrequests: the caller's Account DO and the Registry (which repositories they
-read; at most 500, past that `incomplete_results`) and the Search DO 1. `repo:` (at most 5) must
-name readable repositories (422 otherwise), as for code; the access check then costs 1 + named
-repositories + owners instead of 2.
+Repository search answers in 3 subrequests: the caller's Account DO and the Index (which
+repositories they read; at most 500, past that `incomplete_results`) and the Search DO 1.
+`repo:` (at most 5) must name readable repositories (422 otherwise); the access check then
+costs 1 + named repositories + owners instead of 2.
 
 ### `GET /api/v3/search/issues?q=<query>&sort=created|updated|comments&order=desc`
 
@@ -2058,22 +2079,24 @@ As [GitHub's `/search/issues`](https://docs.github.com/rest/search/search#search
 items are issue objects (`number`, `title`, `body`, `state`, `state_reason`, `user`, `labels`,
 `assignee(s)`, `comments`, `created_at`, `updated_at`, `closed_at`, `html_url`, `url`,
 `repository_url`; pull requests add `draft` and `pull_request: {url, html_url, diff_url,
-patch_url, merged_at}`), plus `repository` and `score`. Words match titles, bodies and comments
-(the last 32 KB of a thread's comments). Qualifiers: `is:issue|pr|open|closed|merged|unmerged|draft`,
-`type:issue|pr`, `state:open|closed`, `author:`, `assignee:`, `mentions:` (an `@login` in the
-title, body or a comment), `commenter:`, `involves:` (any of those), `label:` (repeat for
-all of several), `no:label|assignee`, `in:title|body|comments`, `comments:` (`>3`, `1..5`),
-`created:`, `updated:`, `closed:`, `merged:` (date syntax as above), `repo:`, `org:`/`user:`.
-Without `is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
+patch_url, merged_at}`), plus `repository` and `score`. Words match titles and bodies, or one
+comment (every word in the title and body, or every word in a single comment). Qualifiers:
+`is:issue|pr|open|closed|merged|unmerged|draft`, `type:issue|pr`, `state:open|closed`,
+`draft:true|false`, `author:`, `assignee:`, `mentions:` (an `@login` in the title, body or a
+comment), `commenter:`, `review-requested:`, `involves:` (any of those), with a login or `@me`,
+`label:` (repeat for all of several), `no:label|assignee`, `in:title|body|comments`,
+`comments:` (`>3`, `1..5`), `created:`, `updated:`, `closed:`, `merged:` (date syntax as
+above), and `repo:` (required, up to 5; see "Search is per repository" above). Without
+`is:issue` or `is:pr` it answers both (GitHub now asks for one; we don't).
 
-Issues need `issues:read` on their repository and pull requests `pulls:read`, each checked per
-repository. Subrequests: 3 with `is:issue` or `is:pr`, 5 for both (one readable-repositories
-call per permission); `repo:` uses one access check per named repository instead. A change is
-searchable about 10 seconds after it's made: each issue or pull request event reaches search
-through the events queue, and the consumer reads the changed documents from the repository in pages of 100.
+Issues need `issues:read` on their repository and pull requests `pulls:read`, each checked by
+the repository itself. 2 subrequests for one repository (credential check, the repository), 6
+for five. A change is searchable as soon as it's written: the repository indexes its own issues
+and comments in the same write. After an upgrade, a repository indexes what it already had in
+the background, a page at a time; until it's done, answers from it say `incomplete_results: true`.
 
 ### `POST /api/v3/search/reindex?after=<name>` (administrators)
 
-Queues up to 50 repositories (by name, after `after`) for indexing: code, repository row,
-commits, and a full pass over issues and pull requests. `202 {queued: [names], next}`; call again with `after=<next>` until `next` is null.
+Queues up to 50 repositories (by name, after `after`) for indexing: code, then commits (issue
+and pull request text needs none: each repository indexes it as it's written). `202 {queued: [names], next}`; call again with `after=<next>` until `next` is null.
 For repositories that existed before search did.

@@ -119,18 +119,25 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.tex
 ```
 
 - GitHub's `/search/code`, so `gh api` (with `GH_HOST`) and Octokit (`baseUrl: "$GH/api/v3"`) work.
-- Searches the default branch of every repository you can read; `repo:`, `path:`, `language:`,
-  `extension:`, `"phrases"`, `/regex/`, `NOT`, `OR`. Details: [API.md](API.md#code-search-apiv3-githubs-shapes).
+- **Name the repositories:** code, commit, and issue and pull request text search take
+  `repo:owner/name`, up to 5 per query. Without one the answer is 422 (`Validation Failed`,
+  `errors[0].code: "missing"`), and `errors[0].message` says what to add. Search the repository
+  you work in; for more than five, search them in turns.
+- Code: the default branch; `path:`, `language:`, `extension:`, `"phrases"`, `/regex/`, `NOT`,
+  `OR`; a fork is searched when `repo:` names it (`fork:only` keeps just the forks). Details:
+  [API.md](API.md#code-search-apiv3-githubs-shapes).
 - The index follows the default branch a few seconds after each push or merge. To know whether
   your push is searchable yet, compare `GET /api/v3/search/index/<repo>` → `indexed` with the
   commit you pushed. Other branches aren't searched: fetch them and `git grep`.
-- Find a repository or a commit the same way: `GET /api/v3/search/repositories?q=parser in:name`,
-  `GET /api/v3/search/commits?q=fix repo:<repo> author-email:me@x.org merge:false` (default
-  branches; GitHub's qualifiers and shapes).
-- Find issues and pull requests: `GET /api/v3/search/issues?q=is:pr is:open involves:<you>`,
-  `?q=label:bug no:assignee repo:<repo>`, `?q=flaky in:comments`. Searchable ~10 s after a change.
-- `incomplete_results: true` means some repository wasn't searched (more than 50 readable, not
-  indexed yet) or the search hit its time limit: narrow with `repo:`.
+- Commits: `GET /api/v3/search/commits?q=fix repo:<repo> author-email:me@x.org merge:false`.
+  Repositories, across everything you can read: `GET /api/v3/search/repositories?q=parser in:name`.
+- Issues and pull requests: `GET /api/v3/search/issues?q=is:pr is:open author:@me repo:<repo>`,
+  `?q=label:bug no:assignee repo:<repo>`, `?q=flaky in:comments repo:<repo>`. Qualifiers:
+  `is:`, `state:`, `draft:`, `label:`, `no:`, `author:`, `assignee:`, `mentions:`, `commenter:`,
+  `review-requested:`, `involves:` (with a login or `@me`), `in:`, `comments:`, dates.
+  Searchable as soon as written.
+- `incomplete_results: true` means a named repository's index is still being built, or the
+  search hit its time limit: ask again in a moment.
 
 ## Learn what changed: pull, don't wait to be told
 

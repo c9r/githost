@@ -10,7 +10,8 @@
 // (forkDeleted below). Every step is a fixed number of subrequests.
 import { adopt } from "../forks/adopt";
 import type { Env } from "../env";
-import { repoStub } from "../env";
+import { indexStub, repoStub } from "../env";
+import type { Readers } from "../events/index-do";
 import type { Kind } from "../registry";
 import type { RepoEvent } from "../events/emit";
 import { parseRepo, storageKey } from "../accounts/names";
@@ -33,8 +34,9 @@ export interface ForkPush {
 
 /**
  * Pull requests one fork branch keeps in step (the push event lists at most these). Re-syncing
- * costs the fork's state (1) once, then 3 per pull request (base, engine, base): 3 keep one
- * consumer invocation at 14 subrequests even when the push also moved the default branch.
+ * costs the fork's state (1) and whether the pull requests' authors still read it (the Index, 1)
+ * once, then 3 per pull request (base, engine, base): 3 keep one consumer invocation at 15
+ * subrequests (of BUDGET's 16) even when the push also moved the default branch (commit refs, 3).
  */
 export const FORK_PULLS_FOLLOWED = 3;
 
@@ -78,12 +80,17 @@ export function forkPushOf(e: RepoEvent): ForkPush | null {
 
 /**
  * Re-sync the pull requests a fork push moved: the fork's state (1, once), then each: the base's
- * view of the pull request and its packs (1), adopt (1), the new revision (1).
+ * view of the pull request and its packs (1); whether their authors can still read the fork (the
+ * Index, 1 for all); then each: adopt (1), the new revision (1). At most 11.
+ *
+ * Only while the pull request's author can read the fork: someone who opened one from a
+ * repository they could read then, and can't now, gets none of its later commits (hardening.md M1).
  */
 export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
   const fork = stubOf(env, m.fork);
   const fs = await fork.state();
   if (fs.refs.find((r) => r.name === m.ref)?.oid !== m.head) return; // moved again: a later push carries it
+  const due: { p: ForkPush["pulls"][number]; base: ReturnType<typeof stubOf>; info: NonNullable<Awaited<ReturnType<ReturnType<typeof stubOf>["forkPullInfo"]>>> }[] = [];
   for (const p of m.pulls.slice(0, FORK_PULLS_FOLLOWED)) {
     const base = stubOf(env, p.base);
     const info = await base.forkPullInfo(p.number);
@@ -93,6 +100,14 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
       continue;
     }
     if (!info.open || info.headRepo?.toLowerCase() !== m.fork.toLowerCase() || info.head === m.head) continue;
+    due.push({ p, base, info });
+  }
+  if (!due.length) return;
+  const repo = m.fork; // the Index keys repositories by handle, as forkPushOf names the fork
+  const readers = (await indexStub(env).readersOf([{ repo, logins: due.map((d) => d.info.author) }])) as Readers;
+  const reads = new Set((readers[repo] ?? []).map((l) => l.toLowerCase()));
+  for (const { p, base, info } of due) {
+    if (!reads.has(info.author.toLowerCase())) continue;
     const a = await adopt(env, {
       target: info.key,
       targetPacks: info.packs,

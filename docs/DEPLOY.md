@@ -1,6 +1,8 @@
 # Deploying githost
 
-Nothing here has been deployed. Deploying and spending on Cloudflare are the owner's calls (charter). This is what a deployment consists of, what it would cost, and the steps the owner would run. `pnpm deploy:dry-run` checks the production configuration without uploading anything.
+This is the reference for what a githost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [SELFHOST.md](SELFHOST.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
+
+Nothing has been deployed yet. Deploying and spending on Cloudflare are the owner's calls (charter).
 
 ## What deploys where
 
@@ -18,15 +20,21 @@ The engine container has no internet access (`enableInternet: false`). Its only 
 
 Instance type: `standard-2` (1 vCPU, 6 GiB memory, 12 GB disk), for delta resolution and repacks of repositories up to a few GB. Small repositories would fit `standard-1` (4 GiB) or `basic` (1 GiB). Choosing per repository by size is a later step.
 
-Secrets, set with `wrangler secret put … -c wrangler.production.jsonc`:
+Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, and uploads it with the deploy):
 
-- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token (`docs/CI.md`, *Isolation*). Rotating it rotates both.
-- `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Optional: without it those endpoints refuse everything.
+- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token (`docs/CI.md`, *Isolation*). Rotating it rotates both (`pnpm selfhost --rotate INTERNAL_SECRET`).
+- `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Set only with `pnpm selfhost --acceptance`. Without it, those three routes answer 404.
+- `SETUP_TOKEN`: new on every `pnpm selfhost` run, and good for 30 minutes from it (its value starts with its expiry time). It is good only for `/-/setup/*` (`src/setup/migrate.ts`), which the command calls after deploying to migrate every store. Without it, or with a wrong or expired token, that route answers 404.
+- `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in, with provider sign-in.
 - `JOB_TOKEN_KEYS`: keys that sign CI jobs' `GITHUB_TOKEN`s, as JSON `[{"kid": "k1", "key": "<base64 of 32 random bytes>"}]`. The first key signs and every key verifies, so to rotate: put the new key first, deploy, wait a day (tokens live at most 24 h), then drop the old one. Without it, jobs get no token.
 
-Placeholders to fill in `wrangler.production.jsonc`: the route (`git.example.com`) and `PUBLIC_ORIGIN`, which must match it.
+`wrangler.production.jsonc` is a template. Its route (`git.example.com`), `PUBLIC_ORIGIN`, resource names and D1 ids are placeholders. `pnpm selfhost` renders the instance's own config from it as `wrangler.selfhost.jsonc`, with its hostname, `<prefix>-*` names, D1 ids and digest-pinned images.
 
 `WEBHOOK_PRIVATE_TARGETS`: unset by default, so webhooks deliver only to public addresses (`docs/API.md`, *Webhooks*), on every instance: anyone who can create a repository can set a hook's URL, and the delivery log shows the response. Set it to `allow` only where hooks must reach a private network (an internal CI server) and everyone who can create repositories is trusted.
+
+Optional settings, as `vars` in `wrangler.production.jsonc`:
+
+- `CI_MAX_INFLIGHT_DISPATCHES`: at most this many CI dispatches of one repository in flight at once (default 20; `0` means no limit). The rest wait, queued (`docs/CI.md`, *Limits*).
 
 Never set `DEV_CLOCK` in production (it isn't in `wrangler.production.jsonc`, and must stay out). It is the local demo switch: it turns on `/api/dev/clock`, which moves the clock of every timestamp the host records, and `/api/dev/r2`, which lists R2 object keys (storage keys, artifact and log names). Both are administrator-only, but neither belongs on a real host. Without it both answer 404, and test:api checks that.
 
@@ -37,7 +45,7 @@ Never set `DEV_CLOCK` in production (it isn't in `wrangler.production.jsonc`, an
 | githost-gateway | 320 KiB | 105 KiB | 64 MiB uncompressed |
 | githost-web | 1.2 MiB | 287 KiB | 64 MiB uncompressed |
 
-The dry run skips the container image (`--containers-rollout=none`), because wrangler builds images with Docker even in a dry run. A real `wrangler deploy` needs Docker.
+`pnpm deploy:dry-run` skips the container images (`--containers-rollout=none`), because wrangler builds images from a Dockerfile with Docker even in a dry run. `pnpm selfhost` doesn't build them: GitHub Actions does, and the command copies the matching image into the account's registry and pins it by digest (SELFHOST.md, "Container images").
 
 Production limits the design stays within:
 
@@ -65,7 +73,7 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Per location.** The binding counts per Cloudflare location, so an IP spread over locations gets more. That's the same caveat as GitHub's own anonymous limit being approximate.
 - **`namespace_id`.** It must be unique in the account; change 1001 if the account already uses it.
 - **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
-- **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/wrangler.jsonc's service binding names it), which isn't metered at all. So browsing, signed in or not, counts against no API limit. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (step 8 before step 7, as below).
+- **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/wrangler.jsonc's service binding names it), which isn't metered at all. So browsing, signed in or not, counts against no API limit. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
 ## Cost
 
@@ -117,24 +125,20 @@ What would move it:
 - Containers left running: 10 repositories busy around the clock would add about $400 a month of memory. The 10-minute idle timeout (`IDLE_MS` in `src/container.ts`) and the instance type are the levers.
 - Streamed clones cost no container time. Shallow, filtered and non-aligned fetches do.
 
-## Steps for the owner
+## What `pnpm selfhost` runs
 
-Run from the repository root, on a machine with Docker and the owner's Cloudflare account:
+What [SELFHOST.md](SELFHOST.md)'s command does, as wrangler commands, for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`), and the generated configs are `apps/gateway/wrangler.selfhost.jsonc` and `apps/web/dist/server/wrangler.selfhost.json`.
 
-1. `pnpm install --frozen-lockfile && pnpm deploy:dry-run`, which builds everything and checks both configurations.
-2. `cd apps/gateway && npx wrangler login`
-3. `npx wrangler r2 bucket create githost-packs`
-4. `npx wrangler r2 bucket lifecycle add githost-packs expire-fetch-tmp tmp/ --expire-days 1`, which expires temporary fetch packs a failed response left behind.
-   And `npx wrangler r2 bucket lifecycle add githost-packs expire-ci-live ci/live/ --expire-days 7`: live CI log parts, which nothing deletes by request (whole logs stay).
-   Keep the bucket's default rule that aborts incomplete multipart uploads after 7 days (`npx wrangler r2 bucket lifecycle list githost-packs` shows it). Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule (`docs/CI.md`, *Caches*). `lifecycle add` keeps it. `lifecycle set` replaces every rule, so a file given to it must include an abort-multipart rule.
-   And the D1 read copies (program reads.md; `ARCHITECTURE.md` "D1"): `npx wrangler d1 create githost-accounts` and `npx wrangler d1 create githost-index`. Put their ids in `wrangler.production.jsonc`'s `d1_databases` (selfhost's setup does this itself). Then turn on read replication for each: `PUT /accounts/<account>/d1/database/<id>` with `{"read_replication": {"mode": "auto"}}` (dashboard: the database's Settings, "Read replication"). Without it every read goes to the primary, which is correct, only not spread out. There is no `wrangler d1 migrations apply` step: the Registry and Index DOs apply their own migrations, and fill their copies, when they wake. Reads never wake them, so after every deploy call `POST /api/admin/mirror/sync` as a site administrator (a session or a full-access token; fine-grained tokens are refused) until its answer says `"pending": 0`. `pnpm selfhost` makes the same call through its setup-token route, since a first deploy has no administrator yet, and `scripts/serve.mjs` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready". Each call makes one call per writer DO: it migrates that DO's database and copies one bounded batch of rows. **The window:** after the first deploy of a mirror, or a migration that re-seeds one, reads see an empty or partial D1 until sync reports `pending: 0`. No read falls back to the DO, so don't report a deploy done before then.
-5. Fill in the route and `PUBLIC_ORIGIN` placeholders in `apps/gateway/wrangler.production.jsonc`.
-6. `npx wrangler secret put INTERNAL_SECRET -c wrangler.production.jsonc` (for example, the output of `openssl rand -hex 32`), and `ACCEPTANCE_TOKEN` likewise, if wanted. `JOB_TOKEN_KEYS` as above, e.g. from `node -e 'console.log(JSON.stringify([{kid:"k1",key:require("crypto").randomBytes(32).toString("base64")}]))'`.
-7. `cd ../web && npx wrangler deploy -c dist/server/wrangler.json`
-8. `cd ../gateway && npx wrangler deploy -c wrangler.production.jsonc`. This builds and pushes the engine image with Docker.
-   - The two Workers bind each other through service bindings. If wrangler refuses step 7 because `githost-gateway` doesn't exist yet, run step 8 first with the `services` entry removed, then step 7, then step 8 again.
-9. Check:
-   - `curl https://<route>/healthz` answers;
-   - create an agent and a repository through `/acceptance`;
-   - `git clone`, push, and `git clone --depth 1`. The last exercises the container.
-   - a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.mjs`) assumes away. See "Request bodies" above.
+1. `wrangler whoami --json`: the account.
+2. For each `d1_databases` entry in the template: `wrangler d1 list --json`, then `wrangler d1 create <p>-<name>` if it's absent. Then `wrangler d1 info <p>-<name> --json`, and if read replication isn't on, `PUT /accounts/<account>/d1/database/<id>` with `{"read_replication": {"mode": "auto"}}` through Cloudflare's API, with wrangler's own credentials (`wrangler auth token`), because wrangler has no command for it. Without replication, every read goes to the primary: correct, only not spread out. There is no `wrangler d1 migrations apply`: the writer DOs apply their own D1 migrations (step 8).
+3. `wrangler r2 bucket info <p>-packs`, then `wrangler r2 bucket create <p>-packs` if it's absent. Then `wrangler r2 bucket lifecycle list <p>-packs`, adding what's missing:
+   - `expire-fetch-tmp`: `tmp/`, 1 day. Temporary fetch packs a failed response left behind.
+   - `expire-ci-live`: `ci/live/`, 7 days. Live CI log parts, which nothing deletes by request (whole logs stay).
+   - an abort-multipart rule (7 days), if the bucket's default one is gone. Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule (`docs/CI.md`, *Caches*). `lifecycle add` keeps it, but `lifecycle set` replaces every rule.
+4. For every queue the template names (producers, consumers, dead-letter queues): `wrangler queues info`, then `wrangler queues create` if it's absent.
+5. `wrangler containers registries credentials registry.cloudflare.com --push --pull`, then copy `ghcr.io/c9r/githost-{engine,runner}:src-<hash>` into `registry.cloudflare.com/<account>/<p>-{engine,runner}` (scripts/selfhost/images.mjs).
+6. `wrangler secret list` for both Workers, so it generates only what's missing.
+7. First run: `wrangler deploy` of the gateway without its `WEB` binding (with `--secrets-file`), then the web UI, then the gateway again. Afterwards: the gateway, then the web UI. The web UI calls the gateway's `UiApi` entrypoint, so the gateway goes first.
+8. `POST https://<host>/-/setup/migrate` with `SETUP_TOKEN`, until it answers `"pending": 0`. This is the D1 sync (`src/mirror-sync.ts`) behind a third door: each call wakes every writer DO, which migrates its database and copies one bounded batch of rows. Until it reports `pending: 0`, reads may see an empty or partial D1, so the command doesn't report success before then. A site administrator can make the same call at `POST /api/admin/mirror/sync`. Locally, `scripts/serve.mjs` makes it through `/internal/mirror/sync` (loopback only) before it prints "ready".
+
+After a first deploy, also measure what only a deploy can show: a 90 MB stock `git push` (under the 100 MB cap), timed with the zone's request body buffering on Standard and then on Full (Configuration Rules). This settles whether the deployed edge and runtime read a trickled push body as slowly as local workerd does, which the local front (`scripts/front.mjs`) assumes away. See "Request bodies" above. The rest of the first-deploy checklist is in SELFHOST.md, "What only a real deploy can prove".

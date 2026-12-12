@@ -12,7 +12,6 @@ import type { Env } from "../env";
 import { indexStub, repoStub } from "../env";
 import { legacyRole } from "./index-do";
 import { INDEX_DELAY_S } from "../search/seam";
-import { SEARCH_EVENT_TYPES } from "../issues/search";
 import { handleOf, isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type QueueBody, type RepoEvent } from "./emit";
 import { registryWrite } from "../registry-client";
 
@@ -63,17 +62,17 @@ export const ROUTES: Route[] = [
   { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && !!b.notify?.participants.length },
   // Webhooks get GitHub's types; our legacy `review.*` types (the feed's) stay internal.
   { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
-  // Search (owned by the search stream) indexes the default branch: pushes that move it (merges
-  // included); a created repository (findable by name before its first push), a deleted one
-  // (its rows dropped); and events that
-  // change an issue or pull request's search document (src/issues/search.ts). Delayed
+  // Search indexes the default branch's code and commits: pushes that move it (merges included)
+  // and a created repository; a deleted one drops its repository-search row (the Search DO's
+  // until S2, projects/platform/notebooks/search.md). Issue and pull request text needs no queue
+  // (the Repo DO's triggers index it as it's written), and the rest of a deleted repository's
+  // index goes with its Repo DO. Delayed
   // INDEX_DELAY_S (search/seam.ts), so a burst coalesces into one run per repository.
   {
     binding: "SEARCH_INDEX",
     delaySeconds: INDEX_DELAY_S,
     wants: (b) => {
       if (!isRepoEvent(b)) return false;
-      if (SEARCH_EVENT_TYPES.includes(b.type)) return true;
       if (b.type === "repository") return (b as RepoEvent).action === "created" || (b as RepoEvent).action === "deleted";
       if (b.type !== "push") return false;
       const p = (b as RepoEvent).payload as { ref?: string; deleted?: boolean; default_branch?: string | null };

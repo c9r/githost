@@ -1,14 +1,15 @@
-// The search commit walk (#102, src/search/consumer.ts walkCommits, Search.addCommitPage): a walk
+// The search commit walk (#102, src/search/consumer.ts walkCommits, Repo.addCommitPage): a walk
 // resumes from its frontier, so each queue invocation walks at most LOG_PAGES pages whatever the
 // history's depth, its subrequests stay fixed, and indexing N commits walks ~N commits in total
 // (the walk before it restarted at the tip and paged with `after=`, O(N²): 421k of 1M at the
 // scale line's depth shape). A synthetic engine stands in for `log` over a generated history
-// with merges and counts what each call walks; the Search DO is the real one.
+// with merges and counts what each call walks; the Repo DO holding the walk is the real one.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { LOG_PAGE, LOG_PAGES, walkCommits } from "../src/search/consumer";
 import type { EngineCommit } from "../src/search/meta";
 import type { SearchEnv } from "../src/search/seam";
+import { repoStub } from "../src/env";
 
 interface Node {
   parents: string[];
@@ -67,7 +68,7 @@ function engine(g: Map<string, Node>, calls: number[]) {
   };
 }
 
-/** A queue-driven run of the walk: fake Repo DO (the tip), counting engine and queue, real Search DO. */
+/** A queue-driven run of the walk: the real Repo DO with a fake tip, counting engine, queue and Repo DO calls. */
 function harness(repo: string, g: Map<string, Node>) {
   const calls: number[] = [];
   const queue: string[] = [];
@@ -76,25 +77,28 @@ function harness(repo: string, g: Map<string, Node>) {
   const count = <T extends object>(o: T): T =>
     new Proxy(o, { get: (t, k) => (typeof Reflect.get(t, k) === "function" && k !== "then" ? (...a: unknown[]) => (used++, (t as Record<PropertyKey, (...x: unknown[]) => unknown>)[k](...a)) : Reflect.get(t, k)) });
   const real = env as unknown as SearchEnv;
+  const stub = repoStub(real, `acceptance/${repo}`);
+  const fake = {
+    stateFor: async () => ({ head: "refs/heads/main", refs: [{ name: "refs/heads/main", oid: tip }], packs: [], key: repo }),
+    commitWalk: () => stub.commitWalk(),
+    addCommitPage: (t: string, f: string[], c: EngineCommit[]) => stub.addCommitPage(t, f, c),
+  };
   const e = {
     ...real,
     ENGINE_URL: "http://engine",
     INTERNAL_SECRET: "s",
-    SEARCH: { idFromName: (n: string) => real.SEARCH.idFromName(n), get: (id: DurableObjectId) => count(real.SEARCH.get(id)) },
-    REPO: { idFromName: () => ({}), get: () => count({ stateFor: async () => ({ head: "refs/heads/main", refs: [{ name: "refs/heads/main", oid: tip }], packs: [], key: repo }) }) },
+    REPO: { idFromName: () => ({}), get: () => count(fake) },
     ENGINE: { idFromName: () => ({}), get: () => count({ fetch: engine(g, calls) }) },
     SEARCH_INDEX: count({ send: async () => void queue.push(repo) }),
   } as unknown as SearchEnv;
-  const stub = real.SEARCH.get(real.SEARCH.idFromName("search"));
   return {
     calls, queue,
     setTip: (t: string) => ((tip = t), queue.push(repo)),
     /** One invocation; returns its subrequests. */
     step: async () => { used = 0; queue.shift(); await walkCommits(e, repo); return used; },
-    walk: () => stub.commitWalk(repo),
-    indexed: () => runInDurableObject(stub, (_i, st) => st.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM commits WHERE repo = ?", repo).one().n),
-    has: (oid: string) => runInDurableObject(stub, (_i, st) => st.storage.sql.exec("SELECT 1 FROM commits WHERE repo = ? AND sha = ?", repo, oid).toArray().length > 0),
-    raw: (sql: string, ...a: unknown[]) => runInDurableObject(stub, (_i, st) => void st.storage.sql.exec(sql, ...a)),
+    walk: () => stub.commitWalk(),
+    indexed: () => runInDurableObject(stub, (_i, st) => st.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM commit_index").one().n),
+    has: (oid: string) => runInDurableObject(stub, (_i, st) => st.storage.sql.exec("SELECT 1 FROM commit_index WHERE oid = ?", oid).toArray().length > 0),
   };
 }
 
@@ -163,24 +167,4 @@ describe("search commit walk (#102)", () => {
     expect(await h.indexed()).toBe(g.size);
     expect((await h.walk()).walkTip).toBeNull();
   });
-
-  it("an index the earlier walker stalled (top of history only, marked done) is reset and fully walked", async () => {
-    const { g, extend } = history();
-    const h = harness("walk-legacy", g);
-    const tip = extend(12_000);
-    // What the old walker left at 421k of 1M: the newest commits indexed, indexed_tip = tip, no v.
-    h.setTip(tip);
-    while (h.queue.length) await h.step();
-    await h.raw("DELETE FROM commits WHERE repo = ? AND committer_date < ?", "walk-legacy", 6000 * 10 * 1000);
-    await h.raw("UPDATE commit_walk SET v = NULL WHERE repo = ?", "walk-legacy");
-    expect(await h.indexed()).toBeLessThan(g.size);
-    h.calls.length = 0;
-    h.setTip(tip);
-    let maxSub = 0;
-    while (h.queue.length) maxSub = Math.max(maxSub, await h.step());
-    expect(await h.indexed()).toBe(g.size);
-    expect((await h.walk()).indexedTip).toBe(tip);
-    expect(maxSub).toBeLessThanOrEqual(3 + 2 * LOG_PAGES);
-  });
 });
-
