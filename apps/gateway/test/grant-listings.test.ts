@@ -1,0 +1,75 @@
+// V2 (githost-product): an agent's own grant shapes what it lists. /user/repos, GET /api/repos and
+// repository search show only repositories within its grant (the Tenant's query filters by id; no
+// extra calls), and a repository outside it stays 404.
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
+const as = (token: string) => ({ authorization: `Bearer ${token}`, "content-type": "application/json" });
+type H = Record<string, string>;
+type J = Record<string, unknown>;
+
+async function call(method: string, path: string, body?: unknown, headers: H = ADMIN) {
+  const r = await SELF.fetch(`http://h${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = text;
+  }
+  return { status: r.status, json: json as J & J[] };
+}
+const ok = async (method: string, path: string, body?: unknown, headers?: H) => {
+  const r = await call(method, path, body, headers);
+  expect(r.status, `${method} ${path}: ${r.status} ${JSON.stringify(r.json)}`).toBeLessThan(300);
+  return r.json;
+};
+const user = async (login: string) => as(String((await ok("POST", "/api/users", { login })).token));
+const tokenFor = async (agent: string) => as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
+/** An agent's own request: 200 while it stands, 401 once revoked. */
+const me = async (who: H) => (await call("GET", "/api/v3/user", undefined, who)).status;
+/** A direct grant, accepted at once. */
+async function grant(repo: string, login: string, permission: string, by: H, acceptor: H) {
+  const r = await ok("PUT", `/api/v3/repos/${repo}/collaborators/${login}`, { permission }, by);
+  if (r && typeof r === "object" && typeof (r as J).id === "number") await ok("PATCH", `/api/v3/users/${login}/repository_invitations/${(r as J).id}`, undefined, acceptor);
+}
+async function until<T>(f: () => Promise<T>, done: (v: T) => boolean, what: string): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await f();
+    if (done(v)) return v;
+    if (Date.now() - t0 > 15_000) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+const names = (rows: J[]) => rows.map((r) => String(r.full_name ?? r.name)).sort();
+
+describe("an agent's grant shapes its listings", () => {
+  it("/user/repos, /api/repos and search show only its grant's repositories; outside stays 404", async () => {
+    const ines = await user("gl-ines");
+    for (const n of ["app", "docs"]) {
+      await ok("POST", "/api/repos", { owner: "gl-ines", name: n, visibility: "private" }, ines);
+      await ok("PATCH", `/api/v3/repos/gl-ines/${n}`, { description: `gl ${n} notes` }, ines);
+    }
+    await ok("POST", "/api/v3/user/agents", { login: "gl-lead" }, ines);
+    const lead = await tokenFor("gl-lead");
+    await ok("POST", "/api/v3/user/agents", { login: "gl-kid", grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["gl-ines/app"] } }, lead);
+    const kid = await tokenFor("gl-kid");
+    // Roles on both, docs first: once app is listed, docs has reached the index too.
+    for (const a of ["gl-lead", "gl-kid"]) for (const n of ["docs", "app"]) await grant(`gl-ines/${n}`, a, "pull", ines, ines);
+
+    // Its creator, with no grant, lists both: the control.
+    await until(async () => names((await ok("GET", "/api/v3/user/repos", undefined, lead)) as J[]), (l) => l.length === 2, "gl-lead lists both");
+    const mine = await until(async () => names((await ok("GET", "/api/v3/user/repos", undefined, kid)) as J[]), (l) => l.includes("gl-ines/app"), "gl-kid lists app");
+    expect(mine).toEqual(["gl-ines/app"]);
+    expect(names((await ok("GET", "/api/repos", undefined, kid)) as J[]).filter((n) => n.startsWith("gl-ines/"))).toEqual(["gl-ines/app"]);
+    const found = (await ok("GET", `/api/v3/search/repositories?q=${encodeURIComponent("gl notes")}`, undefined, kid)) as J;
+    expect(names(found.items as J[])).toEqual(["gl-ines/app"]);
+    expect(found.total_count).toBe(1);
+    const leadFound = (await ok("GET", `/api/v3/search/repositories?q=${encodeURIComponent("gl notes")}`, undefined, lead)) as J;
+    expect(names(leadFound.items as J[])).toEqual(["gl-ines/app", "gl-ines/docs"]);
+    // Outside its grant, the repository isn't there, as before.
+    expect((await call("GET", "/api/v3/repos/gl-ines/docs", undefined, kid)).status).toBe(404);
+  });
+});

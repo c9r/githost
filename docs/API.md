@@ -291,7 +291,9 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for
   its agents), then within its grant (outside the grant's repositories: `404`; a permission
-  outside it: `403 "outside this agent's grant: …"`). Nothing is silent: a refusal the chain
+  outside it: `403 "outside this agent's grant: …"`). What it lists matches: `/user/repos`,
+  `GET /api/repos`, repository search and the activity feeds show an agent only the repositories
+  in its grant. Nothing is silent: a refusal the chain
   causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
   Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
   access), or `null` when its chain takes nothing away. Each link's role is read live, so a
