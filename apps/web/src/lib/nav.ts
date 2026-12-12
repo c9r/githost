@@ -86,6 +86,8 @@ export interface RepoTabContext {
   permissions?: RepoPermissions | null;
   openPulls?: number | null;
   openIssues?: number | null;
+  /** The repository has `.githost/config`, so a record (RepoDetail.record, from the record summary). */
+  record?: boolean;
 }
 
 export type RepoTabKey = "record" | "code" | "issues" | "pulls" | "actions" | "settings";
@@ -106,7 +108,7 @@ export interface RepoTab {
  */
 export const REPO_TABS: readonly RepoTab[] = [
   /** The repository read as a record: where it stands, its projects, who's working where, recent notes, For you. */
-  { key: "record", label: "Record", icon: "book", href: (r) => `${repoPath(r)}/record`, enabled: true },
+  { key: "record", label: "Record", icon: "book", href: (r) => `${repoPath(r)}/record`, enabled: (c) => !!c.record },
   { key: "code", label: "Code", icon: "code", href: repoPath, enabled: true },
   { key: "issues", label: "Issues", icon: "issue-opened", href: (r) => repoIssuesPath(r), count: (c) => c.openIssues, enabled: true },
   { key: "pulls", label: "Pull requests", icon: "git-pull-request", href: repoPullsPath, count: (c) => c.openPulls, enabled: true },

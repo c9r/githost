@@ -4,7 +4,7 @@
  * plat-record's additive fields, served by GET /api/repos/:repo/record once that route lands.
  *
  * Until it does, `loadRecord` builds the same shape from endpoints the web app already has,
- * with a fixed number of calls (never more as the repository grows): swapping in the route is
+ * with a fixed number of calls (for frames only: the page lands on the route, one read) (never more as the repository grows): swapping in the route is
  * the one line in `loadRecord`.
  */
 import type { Api, BranchRow, Commit as ApiCommit, CommitDetail } from "./api";
@@ -24,6 +24,7 @@ export type RecordNote = { path: string; project: string | null; heading: string
 export type RecordForYou = { path: string; branch: string; project: string | null; line: number; text: string; logins: string[]; phrase: string | null; last: Commit };
 export type RecordBranch = { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit };
 export type RecordActivity = { branch: string; sha: string; subject: string; date: string; author: Who };
+export type Places = { status: string | null; projects: string[] };
 export type Record = {
   ref: string;
   built_from: string;
@@ -31,6 +32,8 @@ export type Record = {
   computed_at: number | null;
   /** True until the first compute: everything else is empty, not "nothing yet". */
   pending: boolean;
+  /** The places `.githost/config` names on the default branch; null when the repository has no config (no record). */
+  places: Places | null;
   status: RecordStatus | null;
   projects: RecordProject[];
   notes: RecordNote[];
@@ -58,9 +61,20 @@ function tipOf(b: BranchRow): Commit {
   return { sha: b.oid, subject: "", date: iso(b.author.at), author: who(b.author.name, b.author.email) };
 }
 
-/** Status docs belong to "Where it stands" and project rows, not Recent notes. */
-const STATUS_DOC = /(^|\/)(STATUS|README)\.md$/i;
-const projectOf = (path: string) => /^projects\/([^/]+)\//.exec(path)?.[1] ?? null;
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+let projectOf = (_path: string): string | null => null;
+const projectIn = (roots: string[]) => {
+  const re = roots.length ? new RegExp(`^(?:${roots.map(esc).join("|")})/([^/]+)/`) : null;
+  return (path: string) => (re ? re.exec(path)?.[1] ?? null : null);
+};
+
+/** `.githost/config`'s two keys for the record: `status: FILE` and `projects: DIR[, DIR…]`. */
+export function parsePlaces(text: string): Places {
+  const get = (k: string) => new RegExp(`^\\s*${k}\\s*:\\s*(.+?)\\s*(?:#.*)?$`, "m").exec(text)?.[1] ?? null;
+  const status = get("status");
+  const projects = (get("projects") ?? "").replace(/^\[|\]$/g, "").split(/[\s,]+/).map((d) => d.replace(/^["']|["']$/g, "").replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  return { status: status ? status.replace(/^["']|["']$/g, "").replace(/^\/+/, "") : null, projects };
+}
 
 /** The first heading of a Markdown document, else its first non-empty line. */
 export function headingOf(md: string, fallback: string): string {
@@ -105,13 +119,19 @@ const PROJECTS = 12;
  * The record of `repo` for `me` (a login, for For you). The real route replaces the body with
  * `return api.record(repo)`.
  */
-export async function loadRecord(api: Api, repo: string, me: string | null): Promise<Record> {
+export async function loadRecord(api: Api, repo: string, me: string | null): Promise<Record | null> {
+  const config = await api.blob(repo, { path: ".githost/config" }).then((b) => b.content).catch(() => null);
+  if (config == null) return null;
+  const places = parsePlaces(config);
+  const root = places.projects[0] ?? null; // the stub reads one projects folder; the route reads them all
+  projectOf = projectIn(places.projects);
   const [summary, recent, projectsTree, rootStatus] = await Promise.all([
     api.branches(repo, { per_page: 100 }),
     api.commits(repo, { limit: RECENT }).catch(() => [] as ApiCommit[]),
-    api.tree(repo, { path: "projects" }).catch(() => null),
-    api.blob(repo, { path: "STATUS.md" }).catch(() => api.blob(repo, { path: "README.md" }).catch(() => null)),
+    root ? api.tree(repo, { path: root }).catch(() => null) : null,
+    places.status ? api.blob(repo, { path: places.status }).catch(() => null) : null,
   ]);
+  const statusName = places.status?.split("/").pop() ?? null;
   const short = (n: string) => n.replace(/^refs\/heads\//, "");
   const ref = short(summary.default ?? "main");
   const built_from = recent[0]?.oid ?? "";
@@ -132,7 +152,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
         if (t.authors.size < 5) t.authors.set(c.author.login, c.author);
         touched.set(p, t);
       }
-      if (/\.md$/i.test(f.path) && !STATUS_DOC.test(f.path) && !changedMd.has(f.path)) changedMd.set(f.path, c);
+      if (/\.md$/i.test(f.path) && f.path.split("/").pop() !== statusName && !changedMd.has(f.path)) changedMd.set(f.path, c);
     }
   }
 
@@ -140,7 +160,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
   const branches: RecordBranch[] = branchRows.map((b) => ({ name: short(b.name), sha: b.oid, ahead: b.ahead ?? 0, behind: b.behind ?? 0, capped: b.countsCapped, last: tipOf(b) }));
   const branchOf = new Map(branches.filter((b) => b.name.startsWith("project/")).map((b) => [b.name.slice("project/".length), b]));
 
-  // Projects: folders under projects/, joined with their project/<name> branches; newest change first.
+  // Projects: folders under the configured projects folder, joined with their project/<name> branches; newest change first.
   const folders = (projectsTree?.entries ?? []).filter((e) => e.type === "tree").map((e) => e.name);
   const tipAt = (name: string) => {
     const t = touched.get(name)?.last.date ?? "";
@@ -149,7 +169,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
   };
   const ordered = folders.sort((a, b) => tipAt(b).localeCompare(tipAt(a))).slice(0, PROJECTS);
   const statusDocs = await Promise.all(
-    ordered.slice(0, PROJECT_STATUS).map((p) => api.blob(repo, { path: `projects/${p}/STATUS.md` }).then((b) => b.content).catch(() => null)),
+    ordered.slice(0, statusName ? PROJECT_STATUS : 0).map((p) => api.blob(repo, { path: `${root}/${p}/${statusName}` }).then((b) => b.content).catch(() => null)),
   );
   const fallback = recent[0] ? commitOf(recent[0]) : null;
   const projects: RecordProject[] = ordered.flatMap((name, i) => {
@@ -160,7 +180,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
     const authors = [...(t?.authors.values() ?? [])];
     if (branch && !authors.some((a) => a.login === branch.last.author.login) && authors.length < 5) authors.push(branch.last.author);
     const md = statusDocs[i];
-    return [{ name, path: `projects/${name}`, status_line: md ? statusLineOf(md) : null, last, authors, branch: branch && { name: branch.name, sha: branch.sha, ahead: branch.ahead, behind: branch.behind, capped: branch.capped, status_line: null, last: branch.last } }];
+    return [{ name, path: `${root}/${name}`, status_line: md ? statusLineOf(md) : null, last, authors, branch: branch && { name: branch.name, sha: branch.sha, ahead: branch.ahead, behind: branch.behind, capped: branch.capped, status_line: null, last: branch.last } }];
   });
 
   // Recent notes: their headings need their text; read the newest few.
@@ -178,7 +198,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
   // For you: lines in the documents already read that ask for the viewer or the owner.
   const read: [string, string | null, Commit][] = [
     ...(status && (status.last ?? fallback) ? [[status.path, status.markdown, status.last ?? fallback!] as [string, string, Commit]] : []),
-    ...ordered.slice(0, PROJECT_STATUS).map((p, i) => [`projects/${p}/STATUS.md`, statusDocs[i], touched.get(p)?.last ?? fallback!] as [string, string | null, Commit]),
+    ...statusDocs.map((md, i) => [`${root}/${ordered[i]}/${statusName}`, md, touched.get(ordered[i])?.last ?? fallback!] as [string, string | null, Commit]),
     ...notePaths.map(([path, last], i) => [path, noteText[i], last] as [string, string, Commit]),
   ];
   const for_you: RecordForYou[] = read
@@ -195,7 +215,7 @@ export async function loadRecord(api: Api, repo: string, me: string | null): Pro
     .map(({ branch, sha, subject, date, author }) => ({ branch, sha, subject, date, author }));
 
   return {
-    ref, built_from, computed_at: Date.now(), pending: false, status, projects, notes, for_you,
+    ref, built_from, computed_at: Date.now(), pending: false, places, status, projects, notes, for_you,
     branches: branches.slice(0, 100), branches_total: summary.total - (summary.default ? 1 : 0), branches_truncated: branches.length > 100 || summary.total > summary.branches.length, activity,
   };
 }
