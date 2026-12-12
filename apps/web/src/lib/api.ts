@@ -451,8 +451,6 @@ export interface CheckRun {
   output: { title: string | null; summary: string | null };
   creator: CiUser;
   workflow_run_id: number | null;
-  /** Who posted it: "github-actions" for githost's own runner (GitHub's shape), else the poster. */
-  app?: { slug: string } | null;
 }
 export interface CommitStatus { id: number; context: string; state: "success" | "failure" | "error" | "pending"; description: string | null; target_url: string | null; creator: CiUser; updated_at: string }
 /** A commit's checks rolled up (`actions/commit-states`, ours). */

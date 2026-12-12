@@ -19,6 +19,7 @@
 import type { CheckRun, CommitStatus } from "../lib/api";
 import { RUNNER_APP_ID, type RequiredCheck } from "../lib/collab";
 import { ciState, ciWord, jobPath, runPath, took as tookOf } from "../lib/format";
+import { witnessed } from "../lib/witnessed";
 import Button from "./Button.astro";
 import Box from "./Box.astro";
 import Icon from "./Icon.astro";
@@ -47,7 +48,7 @@ const requiredNames = new Set(required.map((x) => x.context));
 const runnerOnly = new Set(required.filter((x) => x.app_id === RUNNER_APP_ID).map((x) => x.context));
 // The latest check run of each name and source (a re-run or a second run of a workflow replaces the
 // first; a job's run and someone's report of the same name are both shown, as GitHub shows each app's).
-const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [`${c.name}\u0000${c.workflow_run_id ? "run" : "report"}`, c])).values()];
+const latest = [...new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [`${c.name}\u0000${witnessed(c) ? "run" : "report"}`, c])).values()];
 const took = (c: CheckRun) => (c.status === "queued" || c.conclusion === "skipped" ? "" : tookOf(c.started_at, c.completed_at, c.status === "completed", c.conclusion));
 /** run: a workflow job githost's runner ran; else reported through the API by `by`. void: a report of a check githost must run, which doesn't count. */
 type Row = { state: string; name: string; href: string | null; by: { login: string; type: string }; run: boolean; void?: boolean; detail: string; took: string; approve?: number };
@@ -57,7 +58,7 @@ const rows: Row[] = [
     name: c.name,
     href: c.workflow_run_id ? jobPath(repo, c.id) : c.details_url,
     by: c.creator,
-    run: !!c.workflow_run_id,
+    run: witnessed(c),
     detail: c.output.title ?? "",
     took: took(c),
     // A fork's run waiting for approval: the run to approve.
