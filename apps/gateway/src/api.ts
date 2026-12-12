@@ -101,11 +101,12 @@ interface Ctx {
   state?: Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 }
 
-async function repoCtx(env: Env, req: Request, url: URL, name: string): Promise<Ctx> {
+async function repoCtx(env: Env, req: Request, url: URL, name: string, fresh = false): Promise<Ctx> {
   const rn = parseRepo(name);
   if (!rn) fail(404, "repository not found");
-  // Handlers check their own actions later: a write asks the owner fresh (Want.write).
-  const auth = await authorize(env, req, rn!, { action: "metadata:read", write: req.method !== "GET" && req.method !== "HEAD" });
+  // Handlers check their own actions later: a write asks the owner fresh (Want.write), and so does
+  // the repository's own GET, which reports the caller's role (Want.fresh).
+  const auth = await authorize(env, req, rn!, { action: "metadata:read", write: req.method !== "GET" && req.method !== "HEAD", fresh });
   if (auth.badCredentials) fail(401, "bad credentials");
   csrf(req, url, auth);
   const d = auth.can("metadata:read");
@@ -289,7 +290,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
 // ---- routes ----
 
 async function repoRoutes(req: Request, env: Env, url: URL, name: string, rest: string[]): Promise<Response> {
-  const c = await repoCtx(env, req, url, name);
+  const c = await repoCtx(env, req, url, name, !rest[0] && req.method === "GET");
   const p = c.p;
   // Engine calls name the repository by its storage key.
   const repo = c.key;
