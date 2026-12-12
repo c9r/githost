@@ -795,6 +795,14 @@ try {
     expect(/read added directly/.test(row("critic")), `critic's row: ${row("critic").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")}`);
     const v = await audit("/acceptance/atlas/people", r.html);
     expect(v.length === 0, v.join("\n    "));
+    // A reader outside the owning org sees a trimmed list (the API says so): the page says who isn't listed, and counts nothing.
+    const res = await fetch(`${BASE}/api/v3/repos/acceptance/atlas/collaborators?per_page=100`, { headers: { authorization: `Bearer ${critic.token}` } });
+    const trimmed = res.headers.get("x-githost-people") === "trimmed";
+    expect(r.html.includes("are listed for members only") === trimmed, `the trimmed line ${trimmed ? "is missing" : "shows on a whole list"}`);
+    if (trimmed) expect(!/count-quiet/.test(r.html), "a trimmed list shows group counts");
+    // Signed out: like every page, to sign-in and back.
+    const out = await browser().get("/acceptance/atlas/people");
+    expect(out.status === 303 && out.location === "/signin?next=%2Facceptance%2Fatlas%2Fpeople", `signed out: ${out.status} ${out.location}`);
     const code = await c.get("/acceptance/atlas");
     expect(/<h2 id="access-h">Who has access<\/h2><a class="small" href="\/acceptance\/atlas\/people">See all<\/a>/.test(code.html), "the code page's Who has access has no See all");
   });
