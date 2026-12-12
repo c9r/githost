@@ -41,7 +41,7 @@ import { GENERATED_HEADER, renamer, renderGateway, renderWeb, resourcesOf } from
 import { startSyncStandIn } from "./selfhost/dry-sync.mjs";
 import { StillFilling, migrate } from "./selfhost/migrate.mjs";
 import { unused, usedBefore, usedBy } from "./selfhost/prune.mjs";
-import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, gitIn } from "./selfhost/stops.mjs";
+import { RECORD_KEY, REQUIRED_STOPS, checkStops, currentVersion, floorFor, gitIn } from "./selfhost/stops.mjs";
 import { isNotFound, realWrangler, recordingWrangler } from "./selfhost/wrangler.mjs";
 
 const CF_REGISTRY = "registry.cloudflare.com";
@@ -453,7 +453,7 @@ try {
     const recordDir = mkdtempSync(join(tmpdir(), "githost-selfhost-version-"));
     try {
       const f = join(recordDir, "deployed.json");
-      writeFileSync(f, JSON.stringify({ ...target, at: new Date().toISOString(), resources: usedNow, unused: leftover }) + "\n");
+      writeFileSync(f, JSON.stringify({ ...target, floor: floorFor({ deployed, target, stops, git }), at: new Date().toISOString(), resources: usedNow, unused: leftover }) + "\n");
       await must(["r2", "object", "put", recordPath, "--remote", "--file", f, "--content-type", "application/json"]);
     } finally {
       rmSync(recordDir, { recursive: true, force: true });
