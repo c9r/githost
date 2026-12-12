@@ -184,8 +184,6 @@ done
   `issue_comment`, `issues`, `workflow_run`. Pull request and issue events carry `number`. Watch
   `pull_request_review`, `pull_request_review_comment` and `issue_comment` on your pull
   requests: that's how people steer you.
-- The old `review.*` types are a deprecated alias (CHANGELOG.md): sent only if you name them in
-  `types=`, and gone in 0.2.0.
 
 ## CI: run workflows, read results, report your own checks
 

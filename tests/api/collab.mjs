@@ -25,9 +25,9 @@ export async function collab(t) {
   let n1;
   await check("collab: a refs/for push is a pull request; refs/pull/<n>/head is advertised, refs/reviews/<n> isn't", async () => {
     await git(work, "push", "-q", "-o", "title=Seed", remote(R, alice), "HEAD:refs/for/main");
-    const [rv] = await ok("GET", api("/reviews"), { auth: bearer(rita) });
-    n1 = rv.id;
-    eq(rv.waitingOn, { kind: "reviewers", logins: [] }, "waitingOn");
+    const [rv] = await ok("GET", api("/pulls?state=all"), { auth: bearer(rita) });
+    n1 = rv.number;
+    eq(rv.waiting_on, { kind: "reviewers", logins: [] }, "waiting_on");
     const ls = await git(work, "ls-remote", remote(R, rita));
     expect(ls.includes(`${c1}\trefs/pull/${n1}/head`) && !ls.includes("refs/reviews/"), `ls-remote: ${ls}`);
     // What `gh pr checkout` and people do: fetch the head by its client name.
@@ -35,22 +35,27 @@ export async function collab(t) {
     eq(await git(work, "rev-parse", "FETCH_HEAD"), c1, "git fetch origin pull/<n>/head");
     const p1 = await ok("GET", api(`/pulls/${n1}`), { auth: bearer(rita) });
     eq([p1.head.ref, p1.head.sha], [`pull/${n1}/head`, c1], "refs/for head.ref is fetchable");
-    await ok("POST", api(`/reviews/${n1}/verdicts`), { auth: bearer(walt), body: { verdict: "reject", body: "no" } });
-    const r2 = await ok("GET", api(`/reviews/${n1}`), { auth: bearer(rita) });
-    eq(r2.waitingOn, { kind: "author", logins: [alice.name] }, "waitingOn after reject");
-    await ok("POST", api(`/reviews/${n1}/verdicts`), { auth: bearer(walt), body: { verdict: "approve" } });
-    const r3 = await ok("GET", api(`/reviews/${n1}`), { auth: bearer(rita) });
-    eq(r3.waitingOn, { kind: "merger", logins: [walt.name] }, "waitingOn after approve");
+    await ok("POST", api(`/pulls/${n1}/reviews`), { auth: bearer(walt), body: { event: "REQUEST_CHANGES", body: "no" } });
+    const r2 = await ok("GET", api(`/pulls/${n1}`), { auth: bearer(rita) });
+    eq([r2.review_state, r2.waiting_on], ["rejected", { kind: "author", logins: [alice.name] }], "waiting_on after changes requested");
+    await ok("POST", api(`/pulls/${n1}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    const r3 = await ok("GET", api(`/pulls/${n1}`), { auth: bearer(rita) });
+    eq([r3.review_state, r3.waiting_on], ["approved", { kind: "merger", logins: [walt.name] }], "waiting_on after approve");
     // A re-push dismisses the approval: re-review on push.
     writeFileSync(join(work, "a.txt"), "one\ntwo\nthree\nfour\n");
     await git(work, "commit", "-qam", "four");
     await git(work, "push", "-q", remote(R, alice), "HEAD:refs/for/main");
-    const r4 = await ok("GET", api(`/reviews/${n1}`), { auth: bearer(rita) });
-    eq([r4.state, r4.revision, r4.verdicts.length, r4.waitingOn.kind], ["open", 2, 2, "reviewers"], "after re-push");
-    const m = await call("POST", api(`/reviews/${n1}/merge`), { auth: bearer(walt), body: {} });
-    eq(m.status, 409, "merge after re-push");
-    const o = await call("GET", api(`/reviews/${n1}`), { auth: bearer(olga) });
+    const r4 = await ok("GET", api(`/pulls/${n1}`), { auth: bearer(rita) });
+    const v4 = await ok("GET", api(`/pulls/${n1}/reviews`), { auth: bearer(rita) });
+    eq([r4.review_state, r4.revision, v4.length, r4.waiting_on.kind], ["open", 2, 2, "reviewers"], "after re-push");
+    // main's rule is the migrated one (an approval of the current head): the stale approval
+    // was dismissed, so the merge is blocked.
+    const m = await call("PUT", api(`/pulls/${n1}/merge`), { auth: bearer(walt), body: {} });
+    eq([m.status, (m.json?.merge_blockers ?? []).some((b) => b.rule === "required_pull_request_reviews")], [405, true], `merge after re-push ${m.text}`);
+    const o = await call("GET", api(`/pulls/${n1}`), { auth: bearer(olga) });
     eq(o.status, 404, "outsider");
+    // The old review routes were removed in v0.3.0.
+    for (const path of ["/reviews", `/reviews/${n1}`]) eq((await call("GET", api(path), { auth: bearer(rita) })).status, 404, `GET ${path}`);
   });
 
   let i2;
@@ -166,8 +171,8 @@ export async function collab(t) {
     const r = await call("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Add b", head: `${alice.name}:feature`, base: "refs/for/none" } });
     eq(r.status, 422, "unknown base");
     // Make main exist: merge the seed review (approved by walt).
-    await ok("POST", api(`/reviews/${n1}/verdicts`), { auth: bearer(walt), body: { verdict: "approve" } });
-    await ok("POST", api(`/reviews/${n1}/merge`), { auth: bearer(walt), body: {} });
+    await ok("POST", api(`/pulls/${n1}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
+    await ok("PUT", api(`/pulls/${n1}/merge`), { auth: bearer(walt), body: {} });
     const created = await call("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Add b", head: "feature", base: "main", body: "please @" + walt.name } });
     eq(created.status, 201, `create ${created.text}`);
     pr = created.json;
@@ -182,8 +187,8 @@ export async function collab(t) {
     eq(list.map((p) => p.number), [pr.number], "list open");
     eq((await ok("GET", api("/pulls?state=all&head=feature"), { auth: bearer(rita) })).length, 1, "head filter");
     eq(got.source, `refs/pull/${pr.number}/head`, "source: the ref git fetches");
-    // The legacy view (deprecated in 0.1.0) sees it too, as a review.
-    eq((await ok("GET", api(`/reviews/${pr.number}`), { auth: bearer(rita) })).source, `refs/reviews/${pr.number}`, "as review");
+    // The old review view (removed in v0.3.0) answers 404.
+    eq((await call("GET", api(`/reviews/${pr.number}`), { auth: bearer(rita) })).status, 404, "no review view");
     const files = await ok("GET", api(`/pulls/${pr.number}/files`), { auth: bearer(rita) });
     expect(files.some((f) => f.filename === "b.txt" && f.status && f.additions === 1), `files ${JSON.stringify(files)}`);
     const commits = await ok("GET", api(`/pulls/${pr.number}/commits`), { auth: bearer(rita) });
@@ -331,7 +336,7 @@ export async function collab(t) {
     expect(log.some((e) => e.agent === walt.name && e.ref === "refs/heads/main" && e.new === m.json.sha), "log attributes the merge");
     const f = await ok("GET", `/api/repos/${R}/events?types=pull_request,review.merged&limit=1000`, { auth: bearer(rita) });
     expect(f.events.some((e) => e.type === "pull_request" && e.action === "closed" && e.merged && e.agent === walt.name && e.number === n), "pull_request.closed merged");
-    expect(!f.events.some((e) => e.type === "review.merged"), "no review.merged alias (docs/API.md, Events)");
+    expect(!f.events.some((e) => e.type === "review.merged"), "no review.merged (removed in v0.3.0; docs/API.md, Events)");
     eq((await call("PUT", api(`/pulls/${n}/merge`), { auth: bearer(walt), body: {} })).status, 405, "merge twice");
     // Close and reopen a PR through the issues API.
     await git(work, "fetch", "-q", remote(R, alice), "main");
@@ -342,8 +347,8 @@ export async function collab(t) {
     await git(work, "push", "-q", remote(R, alice), "other");
     const o = await ok("POST", api("/pulls"), { auth: bearer(alice), body: { title: "Add c", head: "other", base: "main" } });
     eq((await ok("PATCH", api(`/issues/${o.number}`), { auth: bearer(alice), body: { state: "closed" } })).state, "closed", "close via issue");
-    const closed = await ok("GET", api(`/reviews/${o.number}`), { auth: bearer(rita) });
-    eq(closed.state, "closed", "review state closed");
+    const closed = await ok("GET", api(`/pulls/${o.number}`), { auth: bearer(rita) });
+    eq([closed.state, closed.review_state], ["closed", "closed"], "review_state closed");
     eq((await ok("PATCH", api(`/pulls/${o.number}`), { auth: bearer(alice), body: { state: "open" } })).state, "open", "reopen");
     // Squash: one commit on main, authored by the PR's author, committed by the merger.
     await ok("POST", api(`/pulls/${o.number}/reviews`), { auth: bearer(walt), body: { event: "APPROVE" } });
