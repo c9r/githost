@@ -9,6 +9,7 @@ import Time from "../../components/Time.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { EventPage, GitEvent, Principal } from "../../lib/api";
 import { ownersIn, refWords } from "../../lib/feedrows";
+import { shown } from "../../lib/feed";
 import { agentPath, describeUpdate, orgPath, plural, repoPath } from "../../lib/format";
 
 const { api } = Astro.locals;
@@ -20,7 +21,7 @@ const [people, recent] = await Promise.all([
 ]);
 const owners = ownersIn(recent.events);
 const lastBy = new Map<string, GitEvent>();
-for (const e of recent.events) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
+for (const e of recent.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
 /** What an identity did last, in a few words ("pushed to main", "opened #15"), and where. */
 function lastAct(e: GitEvent): string {
   switch (e.type) {
@@ -28,11 +29,13 @@ function lastAct(e: GitEvent): string {
       const r = refWords(e.ref);
       return r.kind === "pull" ? `revised #${r.name}` : r.kind === "tag" ? `tagged ${r.name}` : describeUpdate(e.old, e.new) === "created" ? `created ${r.name}` : describeUpdate(e.old, e.new) === "deleted" ? `deleted ${r.name}` : `pushed to ${r.name}`;
     }
-    case "review.opened": return `opened #${e.review}`;
-    case "review.updated": return `revised #${e.review}`;
-    case "review.commented": return `commented on #${e.review}`;
-    case "review.verdict": return e.verdict === "approve" ? `approved #${e.review}` : `requested changes on #${e.review}`;
-    case "review.merged": return `merged #${e.review}`;
+    case "pull_request":
+      return e.action === "opened" ? `opened #${e.number}` : e.action === "synchronize" ? `revised #${e.number}` : e.action === "closed" && e.merged ? `merged #${e.number}` : `${e.action} #${e.number}`;
+    case "pull_request_review":
+      return e.state === "APPROVED" ? `approved #${e.number}` : e.state === "CHANGES_REQUESTED" ? `requested changes on #${e.number}` : `reviewed #${e.number}`;
+    case "pull_request_review_comment":
+    case "issue_comment":
+      return `commented on #${e.number}`;
     default: return "acted";
   }
 }

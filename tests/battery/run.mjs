@@ -5,6 +5,8 @@
 //
 //   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.mjs
 //   [PORT=<port>] [ACCEPTANCE_TOKEN=...] node tests/battery/run.mjs --serve   (a free port unless PORT)
+//   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.mjs
+//     (a deployed instance, as docs/SELFHOST.md's staging check runs it)
 //
 // --serve starts `pnpm acceptance:serve` from the repo root, waits for a line
 // containing "ready", and stops it at the end.
@@ -26,8 +28,9 @@ import { waitForLoad } from '../load.mjs';
 const SERVE = process.argv.includes('--serve');
 // --serve: PORT if given (and free; taken stops the run), else a free port, and a fresh token
 // unless one is given. Without --serve, both name the host already running.
-if (!SERVE && (!process.env.PORT || !process.env.ACCEPTANCE_TOKEN)) {
-  console.error('usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.mjs --serve');
+const URL_ = process.env.BATTERY_URL?.replace(/\/+$/, '');
+if (!SERVE && (!(process.env.PORT || URL_) || !process.env.ACCEPTANCE_TOKEN)) {
+  console.error('usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.mjs --serve');
   process.exit(2);
 }
 // A quieter machine first: timings under heavy load mean nothing (tests/load.mjs).
@@ -35,7 +38,7 @@ await waitForLoad();
 const PORT = SERVE ? await servePort() : Number(process.env.PORT);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || randomBytes(16).toString('hex');
 
-const BASE = `http://127.0.0.1:${PORT}`;
+const BASE = !SERVE && URL_ ? URL_ : `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const KEEP = process.env.BATTERY_KEEP === '1';
 const SKIP_LARGE = process.env.BATTERY_SKIP_LARGE === '1';

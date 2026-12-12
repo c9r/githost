@@ -9,8 +9,9 @@ RUN cargo build --release --locked -p githost-runner
 
 FROM debian:bookworm-slim
 # What jobs commonly expect on a runner: bash, git (the checkout builtin leaves a .git jobs can
-# use), curl, a compiler toolchain's basics. bubblewrap sandboxes each job when the Container
-# allows user namespaces; the runner probes it at start and says in every job log what holds.
+# use), curl, a compiler toolchain's basics. bubblewrap sandboxes each job; the runner probes it
+# at start. If the Container doesn't allow it (no user namespaces), the runner runs no jobs and
+# each run says why: GITHOST_RUNNER_ALLOW_UNISOLATED is never set here (docs/CI.md, Isolation).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends bash git ca-certificates curl build-essential bubblewrap \
  && rm -rf /var/lib/apt/lists/* \
@@ -19,7 +20,8 @@ RUN apt-get update \
 COPY --from=build /src/target/release/githost-runner /usr/local/bin/githost-runner
 USER runner
 EXPOSE 8080
-# GITHOST_INTERNAL_SECRET comes from the Runner Durable Object (container start env). Egress is
+# GITHOST_RUNNER_SECRET (the runner's own door) comes from the Runner Durable Object (container
+# start env); never the gateway's INTERNAL_SECRET: each dispatch carries its own token. Egress is
 # only to the gateway; the dispatch's objects and job workspaces live on /data while they run.
 ENV GITHOST_GATEWAY=http://gateway.internal
 ENTRYPOINT ["/usr/local/bin/githost-runner", "--listen", "0.0.0.0:8080", "--data", "/data", "--gateway", "http://gateway.internal"]

@@ -14,6 +14,7 @@ import type { Kind } from "../registry";
 import { ZERO_ID } from "../wire";
 import { readMeta } from "../repo/access";
 import { gate } from "./gate";
+import { dequeue, enqueueDue, queueOf } from "./queue";
 import type { MergeMethod, PullDb } from "./store";
 
 export interface AutoMerge {
@@ -59,6 +60,8 @@ export function disableAutoMerge(db: PullDb, a: Actor, n: number, reason: string
   db.sql.exec("UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?", n);
   record(db, a, mustIssue(db.sql, n), "pull_request", "auto_merge_disabled", { reason }, now, { timeline: false });
   timeline(db, a, n, "auto_merge_disabled", { reason }, now);
+  // On a queue base, auto-merge is how it entered: turning it off takes it out (gh pr merge --disable-auto).
+  dequeue(db, a, n, "MANUAL", now, reason);
   return true;
 }
 
@@ -83,6 +86,9 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
     const tip = sql.exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target).toArray()[0]?.oid ?? null;
     const token = `${r.head}:${tip ?? ZERO_ID}`;
     if (r.due === token) return false;
+    // A merge queue on the base: "merge when ready" means enter the queue when ready (gh pr merge
+    // --auto on a queue base). One `enqueue` step, which the collab consumer applies.
+    if (queueOf(sql, r.target)) return enqueueDue(sql, n, am, r.head, r.target, token, now);
     const g = gate(sql, n, { name: am.by, admin: am.admin }, tip);
     if (!g || g.blockers.length) return false;
     sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);

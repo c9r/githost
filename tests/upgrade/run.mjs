@@ -1,0 +1,253 @@
+#!/usr/bin/env node
+// The upgrade test (docs/UPGRADING.md, "How upgrades are proven"): state written by an older githost,
+// served by this code, is all still there and still works; and the older githost can still serve it
+// afterwards (expand, then contract: rolling back is an operator's first move on a bad day).
+//
+//   node tests/upgrade/run.mjs            (the gate runs it; GITHOST_PREBUILT is honored for this code)
+//
+// 1. The baseline (tests/upgrade/baseline.json: a githost commit) is checked out with `git archive`
+//    into <cache>/<commit>, installed offline and built, once per machine per baseline, under a lock.
+//    <cache> is GITHOST_UPGRADE_CACHE, else <cargo target>/upgrade.
+// 2. Also once: the baseline is served with a fresh state, seeded through its API and git
+//    (seed.mjs), and read back (snapshot.mjs). The state, the manifest and the snapshot are kept.
+// 3. Every run: a copy of that state is served by this code. The snapshot must match (nothing seeded
+//    missing or changed; new fields are fine).
+// 4. The baseline then serves the state this code migrated, and its snapshot must match again.
+// 5. This code serves it once more: it must still take writes (exercise.mjs); a seeded repository's
+//    export must restore whole on this instance and on a second, empty one (export-check.mjs); and
+//    the objects it makes now, restored ones too, must have the same schema as the ones it upgraded
+//    (schema.mjs).
+//
+// Re-pinning when a release is tagged: put the tag's commit in baseline.json. The next run builds and
+// seeds it. seed.mjs may only use what the baseline serves.
+import { execFileSync, spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { servePort } from "../port.mjs";
+import { seed } from "./seed.mjs";
+import { snapshot, compare } from "./snapshot.mjs";
+import { exercise } from "./exercise.mjs";
+import { schemaDrift } from "./schema.mjs";
+import { exportRestoreCheck } from "./export-check.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "../..");
+const { commit } = JSON.parse(readFileSync(join(here, "baseline.json"), "utf8"));
+const targetDir = resolve(root, process.env.CARGO_TARGET_DIR || "target");
+const cache = resolve(process.env.GITHOST_UPGRADE_CACHE || join(targetDir, "upgrade"));
+const old = join(cache, commit);
+const work = mkdtempSync(join(tmpdir(), "githost-upgrade-"));
+const TOKEN = randomBytes(16).toString("hex");
+const log = (s) => process.stderr.write(`[upgrade] ${s}\n`);
+const since = (t0) => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+const serves = new Set();
+
+function sh(cmd, args, opts = {}) {
+  log(`${opts.cwd ?? root}$ ${cmd} ${args.join(" ")}`);
+  execFileSync(cmd, args, { stdio: ["ignore", "inherit", "inherit"], ...opts });
+}
+
+/** A directory lock beside `dir` (mkdir is atomic); a lock whose owner died is taken over. */
+async function locked(dir, fn) {
+  const lock = `${dir}.lock`;
+  mkdirSync(dirname(lock), { recursive: true });
+  for (let said = false; ; ) {
+    try {
+      mkdirSync(lock);
+      writeFileSync(join(lock, "pid"), String(process.pid));
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let pid = 0;
+      try {
+        pid = Number(readFileSync(join(lock, "pid"), "utf8"));
+      } catch {}
+      let alive = !pid;
+      try {
+        if (pid) process.kill(pid, 0), (alive = true);
+      } catch (k) {
+        alive = k.code === "EPERM";
+      }
+      if (!alive) rmSync(lock, { recursive: true, force: true });
+      else {
+        if (!said) log(`waiting for pid ${pid || "?"} (${lock})`), (said = true);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+/** The baseline checked out, installed and built (once per machine per baseline). */
+async function prepareBaseline() {
+  if (existsSync(join(old, ".built"))) return;
+  await locked(old, async () => {
+    if (existsSync(join(old, ".built"))) return;
+    const t0 = performance.now();
+    rmSync(old, { recursive: true, force: true });
+    mkdirSync(old, { recursive: true });
+    log(`building baseline ${commit} in ${old} (once per machine; minutes)`);
+    execFileSync("sh", ["-c", `git archive --format=tar ${commit} | tar -x -C "${old}"`], { cwd: root, stdio: "inherit" });
+    // Its own cargo target, shared by every baseline, so dependencies build once.
+    const env = { ...process.env, CARGO_TARGET_DIR: join(cache, "target"), GITHOST_SKIP_PREBUILD: "1" };
+    delete env.GITHOST_PREBUILT;
+    sh("pnpm", ["install", "--frozen-lockfile", "--offline"], { cwd: old, env });
+    sh(process.execPath, ["scripts/build.mjs"], { cwd: old, env });
+    writeFileSync(join(old, ".built"), new Date().toISOString() + "\n");
+    log(`baseline built in ${since(t0)}`);
+  });
+}
+
+/** Serve `checkout` on `state`; resolves to {base, stop} once it prints "ready". */
+async function serve(checkout, state, label) {
+  const port = await servePort();
+  const env = { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_STATE_DIR: state };
+  if (checkout !== root) {
+    delete env.GITHOST_PREBUILT;
+    env.CARGO_TARGET_DIR = join(cache, "target");
+  }
+  const logPath = join(work, `serve-${label}.log`);
+  const child = spawn(process.execPath, ["scripts/serve.mjs"], { cwd: checkout, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  serves.add(child);
+  const t0 = performance.now();
+  await new Promise((ok, fail) => {
+    const timer = setTimeout(() => fail(new Error(`${label}: no "ready" in 15 min (log ${logPath})`)), 15 * 60_000);
+    for (const s of [child.stdout, child.stderr])
+      createInterface({ input: s }).on("line", (l) => {
+        appendFileSync(logPath, l + "\n");
+        if (s === child.stdout && l.includes("ready")) clearTimeout(timer), ok();
+      });
+    child.on("exit", (code, sig) => (clearTimeout(timer), fail(new Error(`${label}: serve exited (${sig ?? code}) before ready; log ${logPath}`))));
+  });
+  log(`${label}: serving on ${port} after ${since(t0)}`);
+  const stop = () =>
+    new Promise((done) => {
+      serves.delete(child);
+      if (child.exitCode !== null || child.signalCode !== null) return done();
+      child.removeAllListeners("exit");
+      const t = setTimeout(() => (killGroup(child, "SIGKILL"), done()), 30_000);
+      child.once("exit", () => (clearTimeout(t), done()));
+      killGroup(child, "SIGTERM");
+    });
+  return { base: `http://127.0.0.1:${port}`, stop };
+}
+function killGroup(c, sig) {
+  try {
+    process.kill(-c.pid, sig);
+  } catch {}
+}
+
+/** The baseline's seeded state, manifest and snapshot (once per machine per baseline). */
+async function seeded() {
+  const dir = join(old, "seeded");
+  if (existsSync(join(dir, "snapshot.json"))) return dir;
+  await locked(dir, async () => {
+    if (existsSync(join(dir, "snapshot.json"))) return;
+    const t0 = performance.now();
+    const tmp = join(work, "seeding");
+    const state = join(tmp, "state");
+    mkdirSync(state, { recursive: true });
+    const host = await serve(old, state, "baseline-seed");
+    let manifest, snap;
+    try {
+      manifest = await seed({ base: host.base, admin: TOKEN, work: join(tmp, "git") });
+      snap = await snapshot({ base: host.base, admin: TOKEN, manifest, work: join(tmp, "snap") });
+    } finally {
+      await host.stop();
+    }
+    // The engine's directory is a cache (packs live in R2): not part of an instance's state.
+    rmSync(join(state, "engine"), { recursive: true, force: true });
+    writeFileSync(join(tmp, "manifest.json"), JSON.stringify(manifest, null, 2));
+    writeFileSync(join(tmp, "snapshot.json"), JSON.stringify(snap, null, 2));
+    rmSync(join(tmp, "git"), { recursive: true, force: true });
+    rmSync(join(tmp, "snap"), { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(tmp, dir);
+    log(`baseline seeded in ${since(t0)}`);
+  });
+  return dir;
+}
+
+const failures = [];
+function check(what, diffs) {
+  if (diffs.length) {
+    failures.push(`${what}:\n  ${diffs.slice(0, 40).join("\n  ")}${diffs.length > 40 ? `\n  … and ${diffs.length - 40} more` : ""}`);
+    log(`FAIL ${what} (${diffs.length})`);
+  } else log(`ok   ${what}`);
+}
+
+async function main() {
+  const t0 = performance.now();
+  log(`baseline ${commit}; cache ${cache}`);
+  await prepareBaseline();
+  const dir = await seeded();
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+  const before = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8"));
+  const state = join(work, "state");
+  cpSync(join(dir, "state"), state, { recursive: true });
+
+  // Forward: this code on the baseline's state.
+  const cur = await serve(root, state, "current");
+  try {
+    const now = await snapshot({ base: cur.base, admin: TOKEN, manifest, work: join(work, "snap-current") });
+    check("this code serves everything the baseline wrote", compare(before, now));
+  } finally {
+    await cur.stop();
+  }
+
+  // Back: the baseline on the state this code migrated (a rollback).
+  const back = await serve(old, state, "baseline-after");
+  try {
+    const then = await snapshot({ base: back.base, admin: TOKEN, manifest, work: join(work, "snap-back") });
+    check("the baseline still serves the state this code migrated", compare(before, then));
+  } finally {
+    await back.stop();
+  }
+
+  // Forward again (after a rollback, the upgrade is retried): writes, and fresh objects' schema.
+  const again = await serve(root, state, "current-again");
+  try {
+    check("this code still takes writes on upgraded state", await exercise({ base: again.base, admin: TOKEN, manifest, work: join(work, "exercise") }));
+    const empty = join(work, "empty-state");
+    mkdirSync(empty, { recursive: true });
+    check(
+      "an export of an upgraded repository restores whole, here and on another instance",
+      await exportRestoreCheck({ base: again.base, admin: TOKEN, manifest, work: join(work, "export"), serveEmpty: () => serve(root, empty, "empty") }),
+    );
+  } finally {
+    await again.stop();
+  }
+  check("objects made now have the schema of the ones upgraded", schemaDrift(join(state, "wrangler")));
+  log(`done in ${since(t0)}`);
+}
+
+async function cleanup() {
+  await Promise.all([...serves].map((c) => new Promise((done) => (c.once("exit", done), killGroup(c, "SIGTERM"), setTimeout(done, 30_000)))));
+}
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"])
+  process.on(sig, async () => {
+    log(`${sig}: stopping`);
+    await cleanup();
+    process.exit(130);
+  });
+
+try {
+  await main();
+} catch (e) {
+  failures.push(`error: ${e.stack ?? e}`);
+}
+await cleanup();
+if (failures.length) {
+  console.log(`upgrade: FAIL (baseline ${commit}; logs in ${work})\n\n${failures.join("\n\n")}`);
+  process.exit(1);
+}
+rmSync(work, { recursive: true, force: true });
+console.log(`upgrade: ok (baseline ${commit})`);
