@@ -1950,7 +1950,8 @@ export class Repo extends DurableObject<Env> {
     // of this DO (at most MAX_ENTRIES), for the queue page.
     const entries = queue.entriesOf(this.sql, b).map((e, i) => {
       const p = pulls.pullRow(this.sql, e.pull);
-      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts) : null };
+      const owner = p ? (this.sql.exec<{ o: string | null }>("SELECT author_owner AS o FROM reviews WHERE id = ?", e.pull).toArray()[0]?.o ?? null) : null;
+      return { ...e, position: i + 1, pr: p ? { title: p.title, author: p.author, authorKind: p.authorKind, owner } : null, checks: config ? queue.groupChecks(this.sql, e, config.contexts) : null };
     });
     return { base: b, config, entries };
   }

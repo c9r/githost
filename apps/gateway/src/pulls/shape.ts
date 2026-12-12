@@ -147,7 +147,7 @@ export function queueEntryJson(c: C, e: Entry & { position: number; pr?: ListedE
   return {
     // In the branch's list (GET /merge-queue): the pull request's title and author, and the
     // group head's required checks (state, and which fail or haven't reported).
-    ...(e.pr !== undefined ? { title: e.pr?.title ?? null, user: e.pr ? user(c, e.pr.author, e.pr.authorKind) : null } : {}),
+    ...(e.pr !== undefined ? { title: e.pr?.title ?? null, user: e.pr ? authorUser(c, e.pr.author, e.pr.authorKind as Parameters<typeof authorUser>[2], { id: null, owner: e.pr.owner }) : null } : {}),
     ...(e.checks !== undefined ? { checks: e.checks } : {}),
     pull_number: e.pull,
     position: e.position,
