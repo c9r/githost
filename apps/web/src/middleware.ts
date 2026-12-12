@@ -62,8 +62,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   if (set) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
-  // same-origin unless the page chose stricter (the claim page: no-referrer).
-  if (!res.headers.has("referrer-policy")) res.headers.set("referrer-policy", "same-origin");
+  res.headers.set("referrer-policy", "same-origin");
   res.headers.set("x-frame-options", "DENY");
   if (!res.headers.has("cache-control")) res.headers.set("cache-control", "private, no-store");
   return res;
