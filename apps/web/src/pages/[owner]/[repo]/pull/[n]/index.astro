@@ -182,7 +182,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
           <section class="side-sec diffstat" aria-labelledby="side-diff">
             <h2 id="side-diff" class="sr-only">Changes</h2>
             <p class="ds-row"><span class="ds-add">+{pull.additions}</span> <span class="ds-del">−{pull.deletions}</span><span class="ds-bar" aria-hidden="true">{blocks.map((b) => <span class={`ds-b ds-${b}`} />)}</span></p>
-            <p class="ds-meta"><a href={pullFilesPath(name, n)}>{pull.changed_files ?? 0} {pull.changed_files === 1 ? "file" : "files"}</a> · <a href={pullCommitsPath(name, n)}>{pull.commits ?? 0} {pull.commits === 1 ? "commit" : "commits"}</a></p>
+            <p class="ds-meta"><a href={pullFilesPath(name, n)}>{pull.changed_files ?? 0} {pull.changed_files === 1 ? "file" : "files"}</a>{pull.commits != null && <> · <a href={pullCommitsPath(name, n)}>{pull.commits} {pull.commits === 1 ? "commit" : "commits"}</a></>}</p>
           </section>
         )}
         {sessions.length > 0 && (
