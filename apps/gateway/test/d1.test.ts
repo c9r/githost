@@ -14,7 +14,8 @@ describe("D1 migrations", () => {
   it("the Registry brings its database up to the bundled files on first use", async () => {
     const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
     await reg.accounts(["acceptance"]);
-    expect(await tables(e.DB_ACCOUNTS)).toEqual(expect.arrayContaining(["accounts", "repos", "grants", "agents"]));
+    expect(await tables(e.DB_ACCOUNTS)).toEqual(expect.arrayContaining(["accounts", "repos", "repo_facts", "agents"]));
+    expect(await tables(e.DB_ACCOUNTS)).not.toContain("grants"); // retired in v0.3.0 (accounts 0004)
     await runInDurableObject(reg, (_i, state) => expect(d1Version(state.storage.sql, "accounts")).toBe(D1_MIGRATIONS.accounts.length));
     // One database since v0.2.0: DB_INDEX went with the Index DO.
     expect(Object.keys(D1_MIGRATIONS)).toEqual(["accounts"]);
@@ -25,40 +26,45 @@ describe("D1 migrations", () => {
   });
 });
 
+// A scratch table of the same shape as the retired grants: these check D1 itself, not a schema.
+const scratch = () => e.DB_ACCOUNTS.prepare("CREATE TABLE IF NOT EXISTS scratch (repo TEXT NOT NULL, agent TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY (repo, agent))").run();
+
 describe("local D1", () => {
   it("sessions: bookmarks advance, a bookmark reads its own write, any string is accepted", async () => {
     await e.REGISTRY.get(e.REGISTRY.idFromName("registry")).accounts([]);
+    await scratch();
     const s0 = e.DB_ACCOUNTS.withSession("first-primary");
     expect(s0.getBookmark()).toBeNull();
-    const w = await s0.prepare("INSERT INTO grants (repo, agent, role) VALUES ('s/r', 'a', 'reader') RETURNING agent").first();
+    const w = await s0.prepare("INSERT INTO scratch (repo, agent, role) VALUES ('s/r', 'a', 'reader') RETURNING agent").first();
     const b1 = s0.getBookmark();
     expect(b1).toMatch(/^[0-9a-f]{8}-/);
     const s1 = e.DB_ACCOUNTS.withSession(b1!);
-    expect(await s1.prepare("SELECT agent FROM grants WHERE repo = 's/r'").first()).toEqual(w);
+    expect(await s1.prepare("SELECT agent FROM scratch WHERE repo = 's/r'").first()).toEqual(w);
     expect(s1.getBookmark()! > b1!).toBe(true);
     // Locally there are no replicas: every read is the primary's, and a garbage bookmark isn't refused.
     const r = await e.DB_ACCOUNTS.withSession("first-unconstrained").prepare("SELECT 1").all();
     expect(r.meta.served_by_primary).toBe(true);
     await expect(e.DB_ACCOUNTS.withSession("not-a-bookmark").prepare("SELECT 1").first()).resolves.toBeTruthy();
-    await e.DB_ACCOUNTS.prepare("DELETE FROM grants WHERE repo = 's/r'").run();
+    await e.DB_ACCOUNTS.prepare("DELETE FROM scratch WHERE repo = 's/r'").run();
   });
 
   it("batch is atomic, and one JSON parameter carries many rows", async () => {
     const db = e.DB_ACCOUNTS;
+    await scratch();
     await expect(
       db.batch([
-        db.prepare("INSERT INTO grants (repo, agent, role) VALUES ('b/r', 'a', 'reader')"),
-        db.prepare("INSERT INTO grants (repo, agent, role) VALUES ('b/r', 'a', 'writer')"),
+        db.prepare("INSERT INTO scratch (repo, agent, role) VALUES ('b/r', 'a', 'reader')"),
+        db.prepare("INSERT INTO scratch (repo, agent, role) VALUES ('b/r', 'a', 'writer')"),
       ]),
     ).rejects.toThrow();
-    expect(await db.prepare("SELECT count(*) AS n FROM grants WHERE repo = 'b/r'").first("n")).toBe(0);
+    expect(await db.prepare("SELECT count(*) AS n FROM scratch WHERE repo = 'b/r'").first("n")).toBe(0);
     const rows = Array.from({ length: 2000 }, (_, i) => ["b/r", `a${i}`, "reader"]);
     const [, n] = await db.batch([
-      db.prepare("INSERT INTO grants (repo, agent, role) SELECT value->>0, value->>1, value->>2 FROM json_each(?)").bind(JSON.stringify(rows)),
-      db.prepare("SELECT count(*) AS n FROM grants WHERE repo = 'b/r'"),
+      db.prepare("INSERT INTO scratch (repo, agent, role) SELECT value->>0, value->>1, value->>2 FROM json_each(?)").bind(JSON.stringify(rows)),
+      db.prepare("SELECT count(*) AS n FROM scratch WHERE repo = 'b/r'"),
     ]);
     expect(n.results).toEqual([{ n: 2000 }]);
-    await db.prepare("DELETE FROM grants WHERE repo = 'b/r'").run();
+    await db.prepare("DELETE FROM scratch WHERE repo = 'b/r'").run();
   });
 
   it("DO SQL triggers capture changed keys in the same transaction (the mirror's outbox)", async () => {
