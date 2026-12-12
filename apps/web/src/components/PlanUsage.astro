@@ -85,7 +85,7 @@ const hid = `${id ?? "plan"}-h`;
   </dl>
   <p class="plan-note">
     A CI minute is a minute of one job running, rounded up per job.
-    Past 80% and 100% of what the plan includes, githost says so here, in your notifications and on every push.
+    Past 80% and 100% of what the plan includes, githost says so here, in your notifications and on every push.{" "}
     {p.ci_minutes.refused_at !== null && <>New CI runs wait from {num(p.ci_minutes.refused_at)} minutes; jobs already running always finish. </>}
     {p.storage.refused_at_bytes !== null && <>Pushes wait from {bytes(p.storage.refused_at_bytes)} stored. </>}
     Pushes never count against minutes. Clones, fetches and the API keep working, and nothing is deleted.
@@ -104,9 +104,9 @@ const hid = `${id ?? "plan"}-h`;
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
-  /* A limit's share as a thin neutral bar (design-director, 2026-12-11): ink on the inset surface,
+  /* A limit's share as a thin neutral bar (design-director, 2026-12-11): ink on a hairline-colored track (the inset surface vanishes on a dark sheet),
      square ends, no warning colors as it fills; the text carries the number. */
-  .plan-bar { display: block; width: 12rem; height: 4px; background: var(--bg-inset); }
+  .plan-bar { display: block; width: 12rem; height: 4px; background: var(--border-default); }
   .plan-bar > span { display: block; height: 100%; background: var(--fg-default); }
   .plan-note { margin: 0; max-width: 46rem; font-size: var(--text-meta); color: var(--fg-muted); }
   @media (max-width: 33.99rem) {

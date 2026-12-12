@@ -184,6 +184,10 @@ const MODES: { value: JoinMode; label: string; hint: string }[] = [
   </div>
 </SettingsLayout>
 <style>
+  /* The chosen mode marked as .choice marks it (components.css), not in the browser's blue. */
+  .join-choice input {
+    accent-color: var(--fg-accent);
+  }
   .join-modes {
     border: 0;
     margin: 0;
