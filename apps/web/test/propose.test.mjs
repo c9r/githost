@@ -29,6 +29,12 @@ test("not offered: older than a day, the default branch, deleted, moved since, a
   assert.deepEqual(r.shown, []);
 });
 
+test("not offered: a branch whose tip is already a pull request's head, merged or open", () => {
+  const log = [push("a1", "qa1", A, 1000), push("fresh", "qa1", B, 2000)];
+  const r = recentPushes("qa1", log, [{ name: "refs/heads/a1", oid: A, pull: 1 }, { name: "refs/heads/fresh", oid: B }], [], "main", now);
+  assert.deepEqual(r.shown.map((p) => p.branch), ["fresh"]);
+});
+
 test("three shown, the rest counted; nobody signed in sees none", () => {
   const log = ["a", "b", "c", "d", "e"].map((b, i) => push(b, "rhea", A, 1000 * (i + 1)));
   const r = recentPushes("rhea", log, refs({ a: A, b: A, c: A, d: A, e: A }), [], "main", now);
