@@ -268,7 +268,7 @@ export const RULES = [
   { re: /^agents\.[^.]+\.repos$/, kind: "ignore", why: "the agents list carries no repos since tenants 4b; agent.<name> does" },
   // collab queue polish (624af9d5): a merged pull request keeps its commit count in the list,
   // where 0.1.0 answered null once it merged.
-  { re: /^repos\.[^.]+\.pulls\.\d+\.commits$/, kind: "gte", why: "a merged pull request keeps its commit count since queue polish (was null)" },
+  { re: /^repos\.[^.]+\.pulls?\.\d+(\.one)?\.commits$/, kind: "filled", why: "a merged pull request keeps its commit count since queue polish 624af9d5 (was null)" },
   { re: /^repos\.[^.]+\.log\.\d+\.reason$/, kind: "becomes", to: (v) => (v === "review" ? "pull_request" : v), why: "the log's reason review is pull_request since 0.1.0" },
 ];
 
@@ -308,6 +308,7 @@ export function compare(before, after, rules = RULES) {
     if (a === b) return;
     if (r?.kind === "becomes" && b === r.to(a)) return;
     if (r?.kind === "gte" && b !== null && b !== undefined && (a === null || cmp(b, a) >= 0)) return;
+    if (r?.kind === "filled" && a === null && b !== null && b !== undefined) return;
     out.push(`${path}: ${show(a)} → ${show(b)}`);
   }
   walk(before, after, "");
