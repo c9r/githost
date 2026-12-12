@@ -43,6 +43,7 @@ export function shots(s: Seed): Shot[] {
     { id: "needs-you-flash", title: "Needs you, after an action failed", path: "/?failed=%E2%80%9CCache%20lookups%20for%20an%20hour%E2%80%9D%3A%20The%20target%20branch%20moved%20while%20merging.%20Try%20again." },
     { id: "repos", title: "Repositories", path: "/repos" },
     { id: "repo", title: "Repository front page: files and README (atlas)", path: "/acceptance/atlas" },
+    { id: "record", title: "Record home: a record repository (orbit, .githost/config)", path: "/acceptance/orbit/record" },
     { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
     { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
     { id: "releases", title: "Releases", path: "/acceptance/atlas/releases" },
