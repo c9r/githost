@@ -95,6 +95,8 @@ describe("plans in the Account DO", () => {
       expect(full?.message).toMatch(/largest: o\/big 1 kB, o\/small 1 kB/);
       expect(full?.message).toMatch(/Nothing stored has been removed/);
       expect(PlansOps.storageRefusal(E, sql, who, 5000).message).toMatch(/This push would add 5 kB/);
+      // Uploads (M6): room checked against the same figure; refused only past refused_at.
+      expect(PlansOps.storageRoom(E, sql, who, 1, "artifact")?.message).toMatch(/This artifact upload would add 1 kB/);
       // Hovering just below a level sends no new notice; falling well below and rising again does.
       expect(PlansOps.setRepoStorage(E, sql, who, "r2", "o/small", 380, 4, april).notices, "980: still level 100").toEqual([]);
       expect(PlansOps.setRepoStorage(E, sql, who, "r2", "o/small", 450, 5, april).notices, "back to 1050: no repeat").toEqual([]);

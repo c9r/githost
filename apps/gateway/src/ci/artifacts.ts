@@ -31,6 +31,7 @@ import type { CiCtx, Route } from "./api";
 import { type DispatchScope, type ScopeNames, scopeCovers, scopedCi } from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { branchOf, iso, nodeId } from "./shape";
+import * as PlansCi from "../plans/plans-ci";
 import type { CiError, CiStore } from "./store";
 import { retentionDays } from "./retention";
 
@@ -232,6 +233,9 @@ export async function artifactOp(s: CiStore, op: string, args: Record<string, un
   const now = Date.now();
   switch (op) {
     case "artifactCreate": {
+      // Plans (M6): room in the owner's storage, before anything is reserved.
+      const refused = await PlansCi.uploadRefusal(s.sql, s.env, n("size"), "artifact");
+      if (refused) return err(403, refused);
       const out = create(s, { jobId: n("jobId"), name: String(args.name ?? ""), size: n("size"), digest: args.digest, retentionDays: args.retentionDays, overwrite: args.overwrite === true }, now);
       if (!isErr(out)) await s.armWatchdog();
       return out;
