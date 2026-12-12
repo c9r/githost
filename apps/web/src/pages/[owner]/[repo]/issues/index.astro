@@ -13,9 +13,10 @@ import SubNav from "../../../../components/SubNav.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
-import IssueState from "../../../../components/collab/IssueState.astro";
+import ListRow from "../../../../components/collab/ListRow.astro";
+import ListSheet from "../../../../components/collab/ListSheet.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { kindOf, ms } from "../../../../lib/collab";
+import { kindOf, ms, ownersOf } from "../../../../lib/collab";
 import { issuePath, newIssuePath, repoIssuesPath, type ListFilter, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 
@@ -71,13 +72,14 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
     </PageHeader>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
-    <div class="filters">
-      <SubNav label="Issue state" items={[
+    {filtered && <p class="small">Showing issues {desc}. <a href={repoIssuesPath(name, { state: f.state })}>Clear filters</a></p>}
+    <ListSheet caption={caption} empty={list.items.length === 0}>
+      <SubNav slot="tabs" label="Issue state" items={[
         { label: "Open", href: at({ state: "open" }), icon: "issue-opened", count: nOpen, current: f.state === "open" },
         { label: "Closed", href: at({ state: "closed" }), icon: "issue-closed", count: nClosed, current: f.state === "closed" },
         { label: "All", href: at({ state: "all" }), current: f.state === "all" },
       ]} />
-      <div class="filter-menus">
+      <div slot="filters" class="filter-menus">
         <Menu label={f.label ? `Label: ${f.label}` : "Label"} caret align="end" summaryClass="btn btn-sm">
           <p class="menu-head">Filter by label</p>
           <ul class="menu-list">
@@ -103,49 +105,34 @@ const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Cl
           </ul>
         </Menu>
       </div>
-    </div>
-    {filtered && <p class="small">Showing issues {desc}. <a href={repoIssuesPath(name, { state: f.state })}>Clear filters</a></p>}
-
-    {list.items.length === 0 ? (
-      <Blankslate level={2} icon="issue-opened" title={filtered ? "No issues match these filters" : f.state === "closed" ? "No closed issues" : "No open issues"}>
+      <Blankslate slot="empty" level={2} icon="issue-opened" title={filtered ? "No issues match these filters" : f.state === "closed" ? "No closed issues" : "No open issues"}>
         {filtered ? "Try another label, assignee or milestone, or clear the filters." : <>Open one here, or through the API: <code>POST /api/repos/{name}/issues</code>.</>}
       </Blankslate>
-    ) : (
-      <section class="box" aria-labelledby="list-h">
-        <h2 id="list-h" class="box-header box-title">{caption}</h2>
-        <ul class="box-rows">
-          {list.items.map((i) => (
-            <li class="box-row issue-row">
-              <IssueState state={i.state} reason={i.state_reason} size="sm" />
-              <div class="box-row-main">
-                <p class="issue-title"><a href={issuePath(name, i.number)}>{i.title}</a>{i.labels.map((l) => <> <IssueLabel label={l} href={at({ label: l.name })} /></>)}</p>
-                <p class="box-row-meta">
-                  #{i.number} {i.state === "open" ? "opened" : "closed"} <Time at={ms(i.state === "open" ? i.created_at : (i.closed_at ?? i.updated_at))} /> by <Who name={i.user.login} kind={kindOf(i.user)} size={16} showKind />
-                  {i.milestone && <> · <a href={at({ milestone: String(i.milestone.number) })}>{i.milestone.title}</a></>}
-                </p>
-              </div>
-              <div class="box-row-side issue-side">
-                {i.assignees.length > 0 && <span class="assignees" title={`Assigned to ${i.assignees.map((a) => a.login).join(", ")}`}><span class="sr-only">Assigned to {i.assignees.map((a) => a.login).join(", ")}</span>{i.assignees.slice(0, 3).map((a) => <IdentityMark name={a.login} kind={kindOf(a)} size={20} />)}</span>}
-                {i.comments > 0 && <a class="comments" href={`${issuePath(name, i.number)}#comments`}><Icon name="comment" />{i.comments}<span class="sr-only"> comments</span></a>}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-    )}
+      {list.items.map((i) => (
+        <ListRow kind="issue" class="issue-row" state={i.state} reason={i.state_reason} href={issuePath(name, i.number)} title={i.title}>
+          <Fragment slot="labels">{i.labels.map((l) => <IssueLabel label={l} href={at({ label: l.name })} />)}</Fragment>
+          <Fragment slot="meta">
+            <span>#{i.number}</span><span aria-hidden="true">·</span>
+            <span>{i.state === "open" ? "opened" : "closed"} <Time at={ms(i.state === "open" ? i.created_at : (i.closed_at ?? i.updated_at))} /></span><span>by</span>
+            <Who name={i.user.login} kind={kindOf(i.user)} size={16} forWhom={ownersOf(undefined, [i.user]).get(i.user.login)} />
+            {i.milestone && <><span aria-hidden="true">·</span><a href={at({ milestone: String(i.milestone.number) })}><Icon name="milestone" />{i.milestone.title}</a></>}
+          </Fragment>
+          {i.assignees.length > 0 || i.comments > 0 ? (
+            <Fragment slot="side">
+              {i.assignees.length > 0 && <span class="people" title={`Assigned to ${i.assignees.map((a) => a.login).join(", ")}`}><span class="sr-only">Assigned to {i.assignees.map((a) => a.login).join(", ")}</span>{i.assignees.slice(0, 3).map((a) => <IdentityMark name={a.login} kind={kindOf(a)} size={20} />)}</span>}
+              {i.comments > 0 && <a class="comments" href={`${issuePath(name, i.number)}#comments`}><Icon name="comment" />{i.comments}<span class="sr-only"> comments</span></a>}
+            </Fragment>
+          ) : null}
+        </ListRow>
+      ))}
+    </ListSheet>
     <Pagination label="Issue pages" newest={pageNo > 2 ? repoIssuesPath(name, f) : undefined} newer={list.prev ? repoIssuesPath(name, { ...f, page: list.prev }) : undefined} older={list.next ? repoIssuesPath(name, { ...f, page: list.next }) : undefined} />
   </div>
 </Layout>
 <style>
-  .filters { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: space-between; align-items: center; }
   .filter-menus { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-  .box-header.box-title { margin: 0; font-size: var(--text-sm); }
-  .issue-row { align-items: flex-start; }
-  .issue-title { margin: 0; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
-  .issue-title a { color: var(--fg-default); }
-  .box-row-meta { margin: var(--space-1) 0 0; }
-  .issue-side { display: flex; align-items: center; gap: var(--space-3); }
-  .assignees { display: inline-flex; gap: 2px; }
-  .comments { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; }
+  .people { display: inline-flex; gap: 2px; }
+  .comments { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; font-size: var(--text-sm); text-decoration: none; }
+  .comments:hover { color: var(--fg-default); }
   .menu-list .kind { margin-left: auto; }
 </style>

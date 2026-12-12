@@ -10,6 +10,7 @@ import { fitting, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
 import { backoff, DEFAULT_BACKOFF, deliveryConsumer, sign } from "../src/hooks/deliver";
+import { hookTargetRefusal } from "../src/hooks/target";
 import type { DeliveryMessage } from "../src/hooks/store";
 
 const ADMIN = { authorization: "Bearer test-admin" };
@@ -546,17 +547,86 @@ describe("webhooks", () => {
     const P = "/api/v3/repos/acceptance/hooked/hooks";
     const bad = await call("POST", P, { config: { url: "ftp://x" } });
     expect(bad.status).toBe(422);
-    const c = await call("POST", P, { name: "web", active: false, events: ["push"], config: { url: "http://127.0.0.1:9/hook", content_type: "json", secret: "s3" } });
+    const c = await call("POST", P, { name: "web", active: false, events: ["push"], config: { url: "http://hooks.example.com/hook", content_type: "json", secret: "s3" } });
     expect(c.status).toBe(201);
-    expect(c.json).toMatchObject({ type: "Repository", name: "web", active: false, events: ["push"], config: { url: "http://127.0.0.1:9/hook", content_type: "json", secret: "********" } });
+    expect(c.json).toMatchObject({ type: "Repository", name: "web", active: false, events: ["push"], config: { url: "http://hooks.example.com/hook", content_type: "json", secret: "********" } });
     expect(c.json.deliveries_url).toMatch(/\/api\/v3\/repos\/acceptance\/hooked\/hooks\/\d+\/deliveries$/);
     expect((await call("GET", P, undefined, rita.auth)).status).toBe(404);
     expect((await call("GET", P)).json.length).toBe(1);
     const e = await call("PATCH", `${P}/${c.json.id}`, { add_events: ["pull_request"], remove_events: ["push"] });
     expect(e.json.events).toEqual(["pull_request"]);
-    expect((await call("GET", `${P}/${c.json.id}/config`)).json).toEqual({ content_type: "json", insecure_ssl: "0", url: "http://127.0.0.1:9/hook", secret: "********" });
+    expect((await call("GET", `${P}/${c.json.id}/config`)).json).toEqual({ content_type: "json", insecure_ssl: "0", url: "http://hooks.example.com/hook", secret: "********" });
     expect((await call("DELETE", `${P}/${c.json.id}`)).status).toBe(204);
     expect((await call("GET", `${P}/${c.json.id}`)).status).toBe(404);
+  });
+
+  it("refuses webhook targets inside the operator's network, unless the operator allows them", async () => {
+    const no = {};
+    const ok = (u: string) => hookTargetRefusal(new URL(u), no);
+    for (const u of [
+      "http://127.0.0.1/x", "http://127.1/x", "http://2130706433/x", "http://0x7f000001/x", "http://0177.0.0.1/x", "http://0.0.0.0/x",
+      "http://10.1.2.3/x", "http://172.16.0.1/x", "http://172.31.255.255/x", "http://192.168.1.1/x", "http://169.254.169.254/latest/meta-data",
+      "http://100.64.0.1/x", "http://224.0.0.1/x", "http://[::1]/x", "http://[::]/x", "http://[fd00::1]/x", "http://[fe80::1]/x",
+      "http://[::ffff:127.0.0.1]/x", "http://[::ffff:10.0.0.1]/x", "http://[64:ff9b::a00:1]/x", "http://[2002:a00:1::]/x",
+      "http://localhost:8787/internal/packs/x", "http://LOCALHOST./x", "http://api.localhost/x", "http://printer.local/x", "http://gateway.internal/x", "http://intranet/x",
+    ])
+      expect(ok(u), u).not.toBeNull();
+    for (const u of ["https://hooks.example.com/in", "http://203.0.113.0.example.org/x", "http://8.8.8.8/x", "http://172.32.0.1/x", "http://[2606:4700::1111]/x", "https://hooks.test:8443/a?b=c"])
+      expect(ok(u), u).toBeNull();
+    expect(hookTargetRefusal(new URL("ftp://hooks.example.com/"), no)).toMatch(/http/);
+    // The operator's general setting: private targets allowed (an internal CI server).
+    expect(hookTargetRefusal(new URL("http://10.1.2.3/x"), { WEBHOOK_PRIVATE_TARGETS: "allow" })).toBeNull();
+
+    expect((await call("POST", "/api/repos", { name: "hooktargets", writers: [] })).status).toBe(201);
+    const P = "/api/v3/repos/acceptance/hooktargets/hooks";
+    for (const url of ["http://127.0.0.1:8787/internal/packs/x", "http://[::1]/", "http://169.254.169.254/", "http://localhost/"]) {
+      const r = await call("POST", P, { config: { url, content_type: "json" } });
+      expect([r.status, r.json.message], url).toEqual([422, expect.stringMatching(/^Validation Failed: config\.url /)]);
+    }
+    const h = await call("POST", P, { active: false, config: { url: "https://hooks.example.com/in", content_type: "json" } });
+    expect(h.status).toBe(201);
+    expect((await call("PATCH", `${P}/${h.json.id}/config`, { url: "http://10.0.0.1/" })).status).toBe(422);
+    expect((await call("PATCH", `${P}/${h.json.id}`, { config: { url: "http://192.168.0.1/" } })).status).toBe(422);
+  });
+
+  it("a hook saved with an inside URL isn't delivered; responses are read only as far as the log keeps; errors name nothing", async () => {
+    await call("POST", "/api/repos", { name: "inside", writers: [] });
+    const stub = repoStub(env, "acceptance/inside");
+    await stub.update({ repo: "inside", name: "pusher", kind: "agent" }, [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }], false);
+    const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
+    // Saved before this check existed (straight through the DO): refused at delivery, not retried.
+    const inside = (await stub.createHook("acceptance/inside", { name: "web", active: true, events: ["push"], config: { url: "http://127.0.0.1:8788/health", content_type: "json", insecure_ssl: "0", secret: null } })) as { id: number };
+    let sent = 0;
+    let pulled = 0;
+    let mode: "stream" | "throw" = "stream";
+    const send = (async () => {
+      sent++;
+      if (mode === "throw") throw new Error("connect ECONNREFUSED 10.9.8.7:5432");
+      // An endless body: the delivery must stop reading once the log has what it keeps.
+      const body = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(65536).fill(120)); } });
+      return new Response(body, { status: 200 });
+    }) as typeof fetch;
+    const e = { ...(env as unknown as Env), HOOK_BACKOFF: undefined };
+    const msg = (hook: number, guid: string): DeliveryMessage => ({ repo: "acceptance/inside", hook, seq, event: "push", action: null, guid });
+    const m1 = fakeMessage(msg(inside.id, "21111111-2222-5333-8444-555555555555"), 1);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m1]), e, send);
+    expect([sent, m1.acked, m1.retried]).toEqual([0, true, null]);
+    const D = `/api/v3/repos/acceptance/inside/hooks/${inside.id}/deliveries`;
+    expect((await call("GET", D)).json[0]).toMatchObject({ status_code: 0, status: expect.stringMatching(/^refused: the URL is not a public address/) });
+    // The operator allows private targets: delivered; an endless body is cut at the excerpt.
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [fakeMessage(msg(inside.id, "31111111-2222-5333-8444-555555555555"), 1)]), { ...e, WEBHOOK_PRIVATE_TARGETS: "allow" }, send);
+    expect(sent).toBe(1);
+    expect(pulled).toBeLessThan(8);
+    const full = (await call("GET", `${D}/${(await call("GET", D)).json[0].id}`)).json;
+    expect(full.response.payload.length).toBe(4096);
+    // A connection error says only that it failed: not which port or host answered.
+    const pub = (await stub.createHook("acceptance/inside", { name: "web", active: true, events: ["push"], config: { url: "https://hooks.example.com/in", content_type: "json", insecure_ssl: "0", secret: null } })) as { id: number };
+    mode = "throw";
+    const m3 = fakeMessage(msg(pub.id, "41111111-2222-5333-8444-555555555555"), 1);
+    await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m3]), e, send);
+    expect(m3.retried).toEqual({ delaySeconds: 60 });
+    const last = (await call("GET", `/api/v3/repos/acceptance/inside/hooks/${pub.id}/deliveries`)).json[0];
+    expect(last.status).toBe("failed to connect");
   });
 
   it("delivers signed, GitHub-shaped requests; retries 5xx with backoff, gives up after five; logs every attempt", async () => {

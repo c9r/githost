@@ -198,7 +198,7 @@ const remote = (repo, a) => `http://${a.name}:${encodeURIComponent(a.token)}@127
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1", GITHOST_AUDIT: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const child = spawn("pnpm", ["acceptance:serve"], { cwd: root, env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, HOOK_BACKOFF: "1,1,1,1,1", GITHOST_AUDIT: "1", WEBHOOK_PRIVATE_TARGETS: "allow" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   serverPid = child.pid;
   child.stderr.pipe(log);
   await new Promise((resolve, reject) => {
