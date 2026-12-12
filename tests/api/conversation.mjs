@@ -144,5 +144,16 @@ export async function run(t) {
     const hit = found.items.find((x) => x.number === is.number);
     eq([hit?.user.type, hit?.user.agent_owner], ["Bot", tm1.name], "search item");
     eq("agent_owner" in (await ok("GET", `${V}/pulls/${pr.number}`, as(own))).user, false, "a person's pull request: none");
+    // A pull request the bot opens by pushing to refs/for: the push path's actor carries the owner too.
+    const work = join(tmp, "cv");
+    await git(work, "checkout", "-q", "-b", "bot-change", "main");
+    writeFileSync(join(work, "b.txt"), "from the bot\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-qm", "bot change");
+    const u = new URL(made.url);
+    await git(work, "push", "-q", `http://${botLogin}:${encodeURIComponent(bot.token)}@127.0.0.1:${u.port}${u.pathname}`, "HEAD:refs/for/main%topic=bot-change");
+    const pulls = await ok("GET", `${V}/pulls?state=open&per_page=100`, as(own));
+    const bp = pulls.find((x) => x.user.login === botLogin);
+    eq([bp?.user.type, bp?.user.agent_owner], ["Bot", tm1.name], "pull request opened through refs/for");
   });
 }
