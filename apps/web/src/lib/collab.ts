@@ -336,6 +336,8 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
       call<{ sha: string; merged: boolean; message: string; merge_method?: string }>("PUT", `${repo(r)}/pulls/${n(p)}/merge`, undefined, b),
     /** "Merge when ready" on a queue base: auto-merge, which joins the queue once it's ready. */
     mergeWhenReady: (r: string, p: number | string) => call<Pull>("PUT", `${repo(r)}/pulls/${n(p)}/auto-merge`, undefined, {}),
+    /** Into the queue now (enqueuePullRequest), or 422 with what keeps it out. */
+    enqueue: (r: string, p: number | string, expected?: string) => call<QueueEntry>("PUT", `${repo(r)}/pulls/${n(p)}/queue`, undefined, expected ? { expected_head_sha: expected } : {}),
     /** Out of the queue (an entry) or off auto-merge (still waiting to join). */
     dequeue: (r: string, p: number | string, queued: boolean) => call<unknown>("DELETE", `${repo(r)}/pulls/${n(p)}/${queued ? "queue" : "auto-merge"}`),
     /** A branch's merge queue, its entries in order (one subrequest). */

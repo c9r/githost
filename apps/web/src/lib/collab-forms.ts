@@ -120,9 +120,16 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
     case "enqueue": {
       // "Merge when ready" (a merge queue base): auto-merge on; the pull request joins the queue
       // as soon as it's ready, which may be at once.
+      // Ready now: straight into line (enqueuePullRequest). Not yet (422, what's missing): auto-merge,
+      // which puts it in line once it is.
+      const head = String(form.get("head") ?? "");
+      const entry = await api.enqueue(repo, n, /^[0-9a-f]{40}$/.test(head) ? head : undefined).catch((e) => {
+        if (e instanceof ApiError && e.status === 422) return null;
+        throw e;
+      });
+      if (entry) return { done: `Added to the ${entry.base_ref} merge queue, ${ordinal(entry.position)} in line.`, anchor: "merge" };
       const p = await api.mergeWhenReady(repo, n);
-      const base = p.base.ref;
-      return { done: p.merge_queue_entry ? `Added to the ${base} merge queue, ${ordinal(p.merge_queue_entry.position)} in line.` : `It joins the ${base} merge queue once it's ready.`, anchor: "merge" };
+      return { done: `It joins the ${p.base.ref} merge queue once it's ready.`, anchor: "merge" };
     }
     case "dequeue": {
       const queued = String(form.get("queued") ?? "") === "1";
