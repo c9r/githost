@@ -251,6 +251,36 @@ await check("required stops, down: refuses to go back across a contract, says re
   setRecord(st, "acme-packs", { version: head, commit: head });
 });
 
+await check("rollback floor: the record carries the latest contract; an older checkout that doesn't list it still refuses to go below it", () => {
+  const child = execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", `${head}^{tree}`, "-p", head, "-m", "newer contract"], { encoding: "utf8" }).trim();
+  const st = join(dir, "acme-state.json");
+  const run = (name, stops) => {
+    try {
+      selfhost(name, acmeArgs, { GITHOST_SELFHOST_STOPS: stops });
+    } catch (e) {
+      return e.message;
+    }
+    return null;
+  };
+  // Recorded: a run past a contract records it as the floor.
+  setRecord(st, "acme-packs", { version: head, commit: head });
+  assert(run("floor-record", `${rev("HEAD~2")}:${rev("HEAD~1")}`) === null, "a run at the far side of a contract was refused");
+  assert(record(st, "acme-packs").floor?.commit === rev("HEAD~1"), `floor not recorded: ${JSON.stringify(record(st, "acme-packs").floor)}`);
+  // Kept: a checkout that lists no contract keeps the floor a newer release wrote.
+  assert(run("floor-keep", rev("HEAD~2")) === null, "a run above the floor was refused");
+  assert(record(st, "acme-packs").floor?.commit === rev("HEAD~1"), "a checkout that lists fewer contracts dropped the floor");
+  // Refused: the instance runs a newer release whose contract (the child) this checkout doesn't list.
+  setRecord(st, "acme-packs", { version: "v9.9.9", commit: child, floor: { version: "v9.9.9", commit: child } });
+  const below = run("floor-below", rev("HEAD~2"));
+  assert(below && /before v9\.9\.9/.test(below) && /restore from a point in time/.test(below), `going below the recorded floor wasn't refused: ${below}`);
+  assert(record(st, "acme-packs").commit === child, "a refused run changed the record");
+  // A floor this checkout can't resolve: fetch first.
+  setRecord(st, "acme-packs", { version: head, commit: head, floor: { version: "v9.9.9", commit: "e".repeat(40) } });
+  const unknown = run("floor-unknown", rev("HEAD~2"));
+  assert(unknown && /git fetch --tags/.test(unknown), `an unknown floor wasn't refused: ${unknown}`);
+  setRecord(st, "acme-packs", { version: head, commit: head });
+});
+
 await check("unused resources: listed after a release drops them, carried until pruned; --prune needs --yes, deletes exactly those", () => {
   const withLegacy = structuredClone(production);
   withLegacy.d1_databases = [...(withLegacy.d1_databases ?? []), { binding: "DB_LEGACY", database_name: "githost-legacy", database_id: "00000000-0000-0000-0000-000000000000" }];
