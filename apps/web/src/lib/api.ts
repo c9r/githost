@@ -474,7 +474,8 @@ export interface SearchIssue {
   title: string;
   state: "open" | "closed";
   state_reason: string | null;
-  user: { login: string } | null;
+  /** `agent_owner`: an agent's person, where the API gives it ("builder-7 for ines"). */
+  user: { login: string; agent_owner?: string | null } | null;
   labels: { name: string; color: string }[];
   comments: number;
   created_at: string;
