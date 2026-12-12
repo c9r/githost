@@ -43,8 +43,9 @@ const mk = async (name, kind = "agent", admin, owner) => api("POST", "/api/princ
 await mk("ines", "human");
 const planner = await mk("planner", "agent", false, "ines"), builder = await mk("builder-7", "agent", false, "ines"), docs = await mk("docs-writer"); await mk("auditor");
 const human = await mk("rhea", "human", true);
-await api("POST", "/api/repos", { name: "atlas", writers: ["planner", "builder-7", "docs-writer"], readers: ["auditor"] });
-await api("POST", "/api/repos", { name: "ledger", writers: [{ name: "builder-7", refs: ["refs/heads/agents/builder-7/**", "refs/for/**"] }], readers: ["auditor", "planner"] });
+// ines writes where her agents do: an agent does at most what its person can (V2).
+await api("POST", "/api/repos", { name: "atlas", writers: ["planner", "builder-7", "docs-writer", "ines"], readers: ["auditor"] });
+await api("POST", "/api/repos", { name: "ledger", writers: [{ name: "builder-7", refs: ["refs/heads/agents/builder-7/**", "refs/for/**"] }, "ines"], readers: ["auditor", "planner"] });
 // The API doc: a table and a sequence diagram, so the Markdown preview (and mermaid in it) has something to show.
 const API_TAIL = "\n## Parameters\n\n| Name | Required | Meaning |\n| --- | --- | --- |\n| `q` | yes | The place to look up, as written. |\n\n## A lookup\n\n```mermaid\nsequenceDiagram\n  participant A as Routing agent\n  participant S as atlas\n  A->>S: GET /?q=Zürich\n  S-->>A: 200 {name, lat, lon}\n```\n";
 const A = join(WORK, "atlas"); git(WORK, "clone", "-q", url("atlas", planner), A); git(A, "checkout", "-q", "-b", "main");
@@ -284,7 +285,7 @@ for (let t = Date.now(); Date.now() - t < 15_000; await new Promise((r) => setTi
 }
 // An empty repository with a long name: no branches, no reviews, no log.
 await clock(5);
-await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2"], readers: ["auditor"] });
+await api("POST", "/api/repos", { name: "quarterly-close-reconciliation-and-audit-trail", writers: ["builder-7", "migration-planner-for-legacy-billing-v2", "ines"], readers: ["auditor"] });
 // Not the real clock yet: what follows (Rhea's agents, Scout's push) happens two minutes before the story's end,
 // so its times read "2 min ago" like the rest, never "just now" (and repeat under SEED_NOW).
 await clock(2);
@@ -323,7 +324,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
 // pull requests in line, the first's merge group built and its check running, for the queue page
 // and a queued pull request's merge box. Nobody posts the groups' checks, so they stay in line.
 {
-  await api("POST", "/api/repos", { name: "relay", writers: ["planner", "builder-7"], readers: ["auditor"] });
+  await api("POST", "/api/repos", { name: "relay", writers: ["planner", "builder-7", "ines"], readers: ["auditor"] });
   const Q = join(WORK, "relay"); git(WORK, "clone", "-q", url("relay", planner), Q); git(Q, "checkout", "-q", "-b", "main");
   commit(Q, planner, "Start the relay", { "README.md": "# relay\n\nForwards routing requests between regions.\n" }, ago(60));
   git(Q, "push", "-q", "origin", "main");

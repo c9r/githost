@@ -91,7 +91,8 @@ export async function seed({ base, admin, work, log = (s) => process.stderr.writ
   m.org = { login: "uporg", owners: ["hal"], members: ["ada", "bot-b"], teams: { core: ["ada", "bot-b"] } };
 
   // ---- Repositories ----
-  await api("POST", "/acceptance/repos", { name: "upa", writers: ["bot-a", "bot-b"], readers: ["hal", "rot"] });
+  // hal writes where his agent bot-b does: since V2 an agent does at most what its person can.
+  await api("POST", "/acceptance/repos", { name: "upa", writers: ["bot-a", "bot-b", "hal"], readers: ["rot"] });
   await api("POST", "/api/repos", { name: "svc", owner: "uporg" }, hal.token);
   await api("PUT", `/api/repos/${encodeURIComponent("uporg/svc")}/teams/core`, { role: "write" }, hal.token);
   const upa = { name: "upa", full: "acceptance/upa", api: "upa", v3: "/api/v3/repos/acceptance/upa", git: "upa" };

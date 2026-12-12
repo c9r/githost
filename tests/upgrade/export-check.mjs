@@ -9,7 +9,7 @@ import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo,
 import { compare, snapshot } from "./snapshot.mjs";
 
 /** The seed's grants on upa (seed.mjs): a restore keeps the target's access, so they're granted again. */
-const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "read", rot: "read" };
+const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "write", rot: "read" };
 
 /**
  * What legitimately differs in a restored copy, beside its name: its own repository id, its
