@@ -1,7 +1,7 @@
 // V2-2 (program agents-tree.md "V2-2 revocation, as decided"): a revoke reaches everything below,
 // pushed from each Account DO's own children list. A small subtree stops before the revoke
 // answers; a wide one stops a page per alarm on every DO at once, in about its depth in hops.
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
@@ -89,6 +89,22 @@ describe("a revoke reaches everything below", () => {
     console.log(`cascade 20×2: revoke answered in ${answered} ms; all 40 below refused after ${stopped} ms`);
     expect(live).toBe(0);
     expect(stopped).toBeLessThan(15_000);
+  });
+
+  it("a child that reaches its creator's list after the revoke (made in the race) is revoked within an alarm hop", async () => {
+    const ines = await user("rr-ines");
+    await ok("POST", "/api/v3/user/agents", { login: "rr-a" }, ines);
+    expect((await call("DELETE", "/api/v3/user/agents/rr-a", undefined, ines)).status).toBe(204);
+    // Its cascade has run and cleared; then a child it made in the race arrives in its list.
+    const late = (await ok("POST", "/api/v3/user/agents", { login: "rr-late" }, ines)) as J;
+    const lateT = await tokenFor("rr-late");
+    expect(await me(lateT)).toBe(200);
+    const e = env as unknown as { ACCOUNT: DurableObjectNamespace };
+    const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("rr-a")) as unknown as { addChild(id: number, login: string): Promise<void> };
+    await stub.addChild(Number(late.id), "rr-late");
+    const t0 = Date.now();
+    while ((await me(lateT)) === 200 && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 50));
+    expect(await me(lateT)).toBe(401);
   });
 
   it("an administrator's revoke of a person reaches the agents they made", async () => {
