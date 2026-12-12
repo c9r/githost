@@ -964,7 +964,8 @@ doesn't parse leaves every place out, and `config_error` names the line. Unknown
 
 **When it's computed.** The engine computes the summary after ref updates, never on a read. The
 first update arms a pass 1.5 s ahead, and later updates in that window ride along. The summary
-trails a push by a second or two, and `computed_at` says when it was built. Every walk is capped,
+trails a push by a second or two, and `computed_at` says when it was built. A repository that had branches before
+records existed (an upgrade, a restore) is computed on its first read, which answers `pending`. Every walk is capped,
 so a large repository gets a partial answer (`capped`, `branches_truncated`, a null `last`), never
 a slow one.
 
