@@ -17,7 +17,7 @@ import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { pruneCiEvents } from "./ci/events";
 import { ARCHIVE_AFTER_MS, archiveChecks, expireCiLogs, pruneArtifactRows, pruneCacheRows, retentionDays } from "./ci/retention";
-import { CiStore, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
+import { CiStore, bumpCiVersion, ciAlarm, ciOp, forgetSchema, jobLive, markSchemaReady } from "./ci/store";
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
 import * as exp from "./repo/export";
@@ -1043,6 +1043,12 @@ export class Repo extends DurableObject<Env> {
       touchState(this.sql);
       // No queue step survives a restore: every merge queue group is built again (docs/BACKUP.md).
       this.ctx.storage.transactionSync(() => queue.restored(this.db, Date.now()));
+      // Nor does any CI run in flight: each ends cancelled, saying so (CiStore.restored). The CI
+      // store takes this repository's name, which a restore under a new name changes.
+      this.ctx.storage.transactionSync(() => {
+        new CiStore(this.ctx.storage, this.env, this.meta("full_name") ?? "").restored(Date.now());
+        bumpCiVersion(this.sql);
+      });
       await this.flush();
       // The restored rows keep their own times: what's already past a window goes now.
       await this.retention(Date.now());
