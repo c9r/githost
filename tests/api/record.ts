@@ -534,4 +534,125 @@ export async function run(t: Helpers) {
       "the answered ask is gone (and the root's, rewritten without the section)",
     );
   });
+
+  await check(
+    "record: a board reads the issue index, by column and rank, rolled up from the projects below",
+    async () => {
+      const board = (p, auth) =>
+        call(
+          "GET",
+          `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+          auth ? { auth } : undefined,
+        );
+      eq(
+        (await board()).status,
+        404,
+        "no board: without `issues:` and `board:`",
+      );
+      await git(work, "checkout", "-q", "main");
+      put(
+        ".githost/config",
+        "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, review, done]\n",
+      );
+      const issue = (p, front, body = "") =>
+        put(p, `---\n${front}\n---\n${body}`);
+      issue(
+        "issues/root-1.md",
+        "title: Name the host\nstate: todo\nrank: a1",
+        "# ignored: the title wins\n",
+      );
+      issue(
+        "issues/root-2.md",
+        "state: todo\nrank: a0\nassignees: [ana]\nlabels: ui",
+        "# Pick the palette\n",
+      );
+      issue(
+        "projects/beta/issues/b-1.md",
+        "state: doing\nrank: a0",
+        "# Measure the gauge\n",
+      );
+      issue(
+        "projects/beta/parts/gauge/issues/g-1.md",
+        "state: blocked",
+        "# Calibrate\n",
+      );
+      issue("projects/beta/issues/b-2.md", "rank: a0", "# No state yet\n");
+      const i1 = await commit("issues", stranger);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const b = (
+        await poll(
+          () => board(),
+          (x) => x.status === 200 && x.json.built_from === i1,
+          "the board",
+        )
+      ).json;
+      eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
+      const cols = (x) =>
+        x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
+      eq(
+        cols(b),
+        [
+          [null, 1, ["No state yet"]],
+          ["todo", 2, ["Pick the palette", "Name the host"]],
+          ["doing", 1, ["Measure the gauge"]],
+          ["review", 0, []],
+          ["done", 0, []],
+          ["blocked", 1, ["Calibrate"]],
+        ],
+        "No state first, the listed columns in order (even empty), then values in use; cards by rank",
+      );
+      const card = b.columns[1].cards[0];
+      eq(
+        [card.path, card.project, card.rank, card.assignees, card.labels],
+        ["issues/root-2.md", "", "a0", ["ana"], ["ui"]],
+        "a card",
+      );
+      const beta = (await board("projects/beta")).json;
+      eq(
+        cols(beta)
+          .filter((c) => c[1])
+          .map((c) => c[2]),
+        [["No state yet"], ["Measure the gauge"], ["Calibrate"]],
+        "beta's board rolls up the gauge's issues, not the root's",
+      );
+      eq((await board("projects/nope")).status, 404, "no such project");
+      eq(
+        (await board(undefined, bearer(kim))).status,
+        200,
+        "a reader reads it",
+      );
+      eq(
+        (await board(undefined, bearer(out))).status,
+        404,
+        "an outsider doesn't",
+      );
+      // A drag: one issue's rank and column change; the next push's diff moves it.
+      issue("issues/root-1.md", "title: Name the host\nstate: doing\nrank: Zz");
+      const i2 = await commit("move: name the host", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const b2 = (
+        await poll(
+          () => board(),
+          (x) => x.status === 200 && x.json.built_from === i2,
+          "after the drag",
+        )
+      ).json;
+      eq(
+        b2.columns.find((c) => c.value === "doing").cards.map((k) => k.title),
+        ["Name the host", "Measure the gauge"],
+        "moved, and ranked first (Zz < a0)",
+      );
+      eq(
+        b2.columns.find((c) => c.value === "todo").cards.map((k) => k.title),
+        ["Pick the palette"],
+        "gone from todo",
+      );
+      expect(
+        !(await rec()).notes.some(
+          (n) => n.path.includes("/issues/") || n.path.startsWith("issues/"),
+        ),
+        "issues aren't notes",
+      );
+    },
+  );
 }

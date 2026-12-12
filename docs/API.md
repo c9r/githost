@@ -1131,6 +1131,46 @@ lines and fenced code are skipped. An answered ask leaves when its line does. `l
 file's last change where the record knows it (the root's status document, the project's last),
 else null. A project's page shows the lines of it and the projects below it.
 
+### `GET /api/repos/:repo/record/board[?project=<path>]`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most). A board is a view over issue files: nothing is stored but the files. It needs two keys in
+`.githost/config`:
+
+```yaml
+issues: issues/          # each project's issue folder: any *.md under <project>/issues/ is an issue
+board:
+  column: state          # the front-matter key a board groups by
+  order: rank            # the front-matter key it orders by: a fractional-index string, compared as a string
+  columns: [todo, doing, review, done]   # listed first, in order, even when empty
+```
+
+An issue's project is the project whose issue folder holds the file, so a board for a project
+rolls up its issues and those of every project below it. Card fields have fixed front-matter
+names: `title` (else the file's first heading, else its name), `assignees` and `labels` (a string
+or a list). 404 without `issues:` and `board: {column, order}`, or when `project` names no project.
+
+```ts
+type Card = { path: string; project: string; title: string; column: string | null; rank: string | null;
+              assignees: string[]; labels: string[]; updated: string /* when the index last saw it change */ };
+type Board = {
+  project: string; column: string; order: string;
+  pending: boolean;            // the index is being rebuilt: the cards are its last complete build
+  built_from: string | null;   // the commit the index was built from
+  columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */ }[];
+};
+```
+
+Columns: "No state" (`value: null`) first when any issue lacks the column key, then the listed
+columns in order, then other values in use, sorted. Within a column, cards come by `order`,
+then unranked ones newest first; `count` is the column's full size. A list where a single value
+belongs reads as its first item.
+
+**The issue index.** The record pass keeps an index of every issue file's front matter in the
+Repo DO, with no engine call of its own: each push's diff updates it (at most 500 issue files,
+each with the front-matter keys it changed, so a watch can tell a reorder from a move), and a
+larger push, a new `issues:` folder or a change in the projects rebuilds it in pages of 500 files,
+one alarm turn each (`pending` meanwhile). Issue files aren't notes.
+
 ## Overlaps: who else is changing these files (ours; GitHub has none)
 
 Two agents changing the same file learn of each other when they push, before either opens a pull

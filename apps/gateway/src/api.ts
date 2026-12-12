@@ -630,6 +630,29 @@ async function repoRoutes(
       ).map(shownLogRow),
     );
   }
+  if (a === "record" && b === "board" && m === "GET") {
+    // A board (repo/record.ts readBoard, docs/API.md "The board"): one Repo DO read of the issue
+    // index, a project's issues and those below it, in columns of at most 50 cards.
+    need(c, "contents:read");
+    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const r = await c.stub.recordBoard(project);
+    if (!r)
+      fail(
+        404,
+        "this repository has no record: add .githost/config to its default branch",
+      );
+    if (r === "no-project")
+      fail(
+        404,
+        `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`,
+      );
+    if (r === "no-board")
+      fail(
+        404,
+        "no board: add `issues:` and `board: {column, order}` to .githost/config",
+      );
+    return json(r);
+  }
   if (a === "record" && !b && m === "GET") {
     // The record (repo/record.ts, docs/API.md "Record"): one Repo DO read, computed after ref
     // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For you"

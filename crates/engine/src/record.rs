@@ -135,7 +135,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
     r.limits(DETECT_TREES, DETECT_ENTRIES);
     let (detected, projects_truncated) = r.detect(head, &markers, &globs)?;
-    let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone() };
+    let places = Places { status: r.first_file(head, "", &status_names)?, status_names: status_names.clone(), projects: detected.clone(), issues: names("issues").first().cloned() };
     // The issue index (record/issues.rs): asked for with every pass, so it costs no engine call of
     // its own. `summary: false` asks for the index alone (a rebuild's later pages).
     let issues = match names("issues").first() {
@@ -270,6 +270,8 @@ struct Places {
     status_names: Vec<String>,
     /// Project directories ("" for the root), sorted.
     projects: Vec<String>,
+    /// `issues:`: the folder in each project whose *.md files are issues (not notes).
+    issues: Option<String>,
 }
 
 impl Places {
@@ -305,6 +307,11 @@ impl Places {
             return None;
         }
         self.project_of(project)
+    }
+
+    /// An issue file (record/issues.rs): issues have their own view, the board.
+    fn is_issue(&self, path: &str) -> bool {
+        self.issues.as_deref().is_some_and(|i| issues::project_of(path, i, &self.projects).is_some())
     }
 
     /// A status file: the status document, or any file with a `status:` name (projects' and others').
@@ -672,7 +679,7 @@ impl Rec<'_> {
                     if out.notes.len() >= NOTES {
                         break;
                     }
-                    if new.is_some() && path.ends_with(".md") && !hidden(path) && !places.is_status(path) && seen_notes.insert(path.clone()) {
+                    if new.is_some() && path.ends_with(".md") && !hidden(path) && !places.is_status(path) && !places.is_issue(path) && seen_notes.insert(path.clone()) {
                         out.notes.push((path.clone(), id));
                     }
                 }
@@ -1047,6 +1054,9 @@ mod tests {
                 .collect();
             record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
         };
+        // Issue files aren't notes.
+        let notes: Vec<String> = run(&r, "refs/heads/main", &[])["notes"].as_array().unwrap().iter().map(|n| n["path"].as_str().unwrap().to_string()).collect();
+        assert_eq!(notes, vec!["projects/web/notes.md"]);
         // No index yet: a rebuild, one page.
         let i = ask(Value::Null);
         assert_eq!(i["mode"], "page");
