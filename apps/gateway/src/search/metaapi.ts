@@ -270,7 +270,7 @@ function issueItem(origin: string, x: IssueRow & { repo: string }, repository: R
     id: x.number,
     number: x.number,
     title: x.title,
-    user: authorUser(ctx, x.author, x.author_kind, { id: x.author_id, owner: x.author_owner }),
+    user: authorUser(ctx, x.author, x.author_kind, { id: x.author_id, owner: x.author_owner, ownerType: x.author_owner_type }),
     labels: x.labels.map((l) => ({ name: l.name, color: l.color, url: `${api}/labels/${encodeURIComponent(l.name)}`, default: false })),
     state: x.state,
     state_reason: x.state_reason,

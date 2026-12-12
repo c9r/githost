@@ -27,7 +27,19 @@ export interface AccountLike {
   createdAt?: number | null;
   /** A Bot's owner (our addition: `agent_owner`). */
   owner?: string | null;
+  /** That owner's type: null when not known (kept before v0.3.1, or the owner renamed or deleted). */
+  ownerType?: "User" | "Bot" | "Organization" | null;
   bio?: string | null;
+}
+
+/** Our `agent_owner`: a Bot's owner, {login, type} (type null when not known), or null. */
+export interface AgentOwner {
+  login: string;
+  type: "User" | "Bot" | "Organization" | null;
+}
+
+export function agentOwner(owner: string | null | undefined, type?: "User" | "Bot" | "Organization" | null | undefined): AgentOwner | null {
+  return owner ? { login: owner, type: type ?? null } : null;
 }
 
 /** GitHub's "simple user" (owner, actor, collaborator...). */
@@ -54,7 +66,7 @@ export function simpleUser(origin: string, a: AccountLike) {
     received_events_url: `${users}/received_events`,
     type: a.type,
     site_admin: !!a.siteAdmin,
-    ...(a.type === "Bot" ? { agent_owner: a.owner ?? null } : {}),
+    ...(a.type === "Bot" ? { agent_owner: agentOwner(a.owner, a.ownerType) } : {}),
   };
 }
 

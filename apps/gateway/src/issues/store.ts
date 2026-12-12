@@ -40,6 +40,8 @@ export type IssueRow = {
   /** Kept at write (collab/2): the author's account id, and a Bot author's owner. Null on older rows. */
   authorId: number | null;
   authorOwner: string | null;
+  /** That owner's type (collab/3); null on older rows. */
+  authorOwnerType?: "User" | "Bot" | "Organization" | null;
   state: "open" | "closed";
   stateReason: string | null;
   locked: number;
@@ -50,7 +52,7 @@ export type IssueRow = {
   closedBy: string | null;
   closedByKind: Kind | null;
 };
-const ISSUE_COLS = `number, pull, title, body, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, state, state_reason AS stateReason, locked, milestone,
+const ISSUE_COLS = `number, pull, title, body, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, author_owner_type AS authorOwnerType, state, state_reason AS stateReason, locked, milestone,
   created_at AS createdAt, updated_at AS updatedAt, closed_at AS closedAt, closed_by AS closedBy, closed_by_kind AS closedByKind`;
 
 export type LabelRow = { id: number; name: string; color: string; description: string | null };
@@ -94,6 +96,8 @@ export type CommentRow = {
   /** The author's account id and, for a Bot, its owner's login, kept at write (null on older rows). */
   authorId: number | null;
   authorOwner: string | null;
+  /** That owner's type (collab/3); null on older rows. */
+  authorOwnerType?: "User" | "Bot" | "Organization" | null;
   body: string;
   at: number;
   updatedAt: number | null;
@@ -117,7 +121,7 @@ export type CommentRow = {
   /** The thread's state, for any of its comments (the root's resolved_at). */
   threadResolvedAt: number | null;
 };
-export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, body, at, updated_at AS updatedAt, path, line, side,
+export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, author_owner_type AS authorOwnerType, body, at, updated_at AS updatedAt, path, line, side,
   start_line AS startLine, start_side AS startSide, commit_id AS commitId, original_commit_id AS originalCommitId,
   original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision, diff_hunk AS diffHunk,
   resolved_at AS resolvedAt, resolved_by AS resolvedBy, resolved_by_kind AS resolvedByKind,
@@ -389,7 +393,7 @@ export function nextNumber(sql: SqlStorage): number {
 export function insertIssue(db: Db, a: Actor, p: { title: string; body: string; pull: boolean; milestone?: number | null }, now: number): number {
   const n = nextNumber(db.sql);
   db.sql.exec(
-    "INSERT INTO issues (number, pull, title, body, author, author_kind, author_id, author_owner, state, milestone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+    "INSERT INTO issues (number, pull, title, body, author, author_kind, author_id, author_owner, author_owner_type, state, milestone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
     n,
     p.pull ? 1 : 0,
     p.title,
@@ -398,6 +402,7 @@ export function insertIssue(db: Db, a: Actor, p: { title: string; body: string; 
     a.kind,
     a.id ?? null,
     a.kind === "agent" ? (a.owner ?? null) : null,
+    a.kind === "agent" && a.owner ? (a.ownerType ?? null) : null,
     p.milestone ?? null,
     now,
     now,
@@ -601,8 +606,8 @@ export function addComment(db: Db, a: Actor, n: number, body: string, now: numbe
   if (issue.locked) refuse(403, "issue is locked");
   const revision = issue.pull ? (db.sql.exec<{ revision: number }>("SELECT revision FROM reviews WHERE id = ?", n).toArray()[0]?.revision ?? 0) : 0;
   db.sql.exec(
-    "INSERT INTO comments (review, author, author_kind, author_id, author_owner, body, path, line, revision, at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
-    n, a.name, a.kind, a.id ?? null, a.kind === "agent" ? (a.owner ?? null) : null, body, revision, now,
+    "INSERT INTO comments (review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
+    n, a.name, a.kind, a.id ?? null, a.kind === "agent" ? (a.owner ?? null) : null, a.kind === "agent" && a.owner ? (a.ownerType ?? null) : null, body, revision, now,
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   touch(db.sql, n, now);

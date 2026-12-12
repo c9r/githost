@@ -199,7 +199,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
     const send = (event: string, r: ReturnType<typeof repo>, it: Involved) =>
       inbox.deliver({ login: "si-u", event, repo: r, subject: { type: "Issue", number: it.number, title: it.title, url: "/x" }, involved: it, at: Date.now() });
     expect(await send("e1", repo("si-api", 101), item(1, "Quokka sighting", { author: "si-u", labels: [{ name: "bug", color: "f00" }] }))).toBe(true);
-    await send("e2", repo("si-api", 101), item(2, "Bot work", { author: "si-ubot", author_kind: "agent", author_id: 990002, author_owner: "si-u", state: "closed" }));
+    await send("e2", repo("si-api", 101), item(2, "Bot work", { author: "si-ubot", author_kind: "agent", author_id: 990002, author_owner: "si-u", author_owner_type: "User", state: "closed" }));
     await send("e3", repo("si-secret", 102), item(1, "Quokka secret", { author: "si-u" }));
     // An older snapshot never replaces a newer one.
     await send("e4", repo("si-api", 101), item(1, "Stale title", { author: "si-u", updated_at: 0 }));
@@ -219,7 +219,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
     expect(await titles("author:si-ubot is:open")).toEqual([]);
     // The agent's item names its owner, as issues do; a person's has no agent_owner.
     const users = ((await (await get("author:si-ubot")).json()) as { items: { user: Record<string, unknown> }[] }).items.map((i) => i.user);
-    expect(users).toMatchObject([{ login: "si-ubot", type: "Bot", agent_owner: "si-u" }]);
+    expect(users).toMatchObject([{ login: "si-ubot", type: "Bot", agent_owner: { login: "si-u", type: "User" } }]);
     const mine = ((await (await get("involves:@me author:@me")).json()) as { items: { user: Record<string, unknown> }[] }).items[0].user;
     expect([mine.type, "agent_owner" in mine]).toEqual(["User", false]);
     // Someone else's login, no person at all, or no credential.

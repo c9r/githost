@@ -21,11 +21,11 @@ type Json = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 
 function agent(a: Json): OwnedAgent {
-  const owner = a.agent_owner as Json | string | null | undefined;
+  const owner = a.agent_owner as Json | null | undefined;
   return {
     login: str(a.login) ?? "?",
     name: str(a.name),
-    owner: typeof owner === "string" ? owner : str(owner?.login),
+    owner: str(owner?.login),
     createdAt: typeof a.created_at === "string" ? Date.parse(a.created_at) : null,
     revoked: a.revoked === true,
     // Asked of platform (2026-12-10): what it reaches and when it last pushed, in the list itself.

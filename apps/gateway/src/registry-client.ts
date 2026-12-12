@@ -15,7 +15,8 @@ export const MAX_LOGINS = 1000;
 
 export function accountsQuery(logins: string[]): Query<AccountRef[]> {
   return {
-    sql: "SELECT id, login, type, owner FROM accounts WHERE login_lc IN (SELECT lower(value) FROM json_each(?))",
+    // The owner's type by a self-join: always the owner's current row, null once it's renamed or deleted.
+    sql: "SELECT a.id, a.login, a.type, a.owner, o.type AS ownerType FROM accounts a LEFT JOIN accounts o ON o.login_lc = lower(a.owner) WHERE a.login_lc IN (SELECT lower(value) FROM json_each(?))",
     params: [JSON.stringify(logins.slice(0, MAX_LOGINS))],
   };
 }

@@ -27,6 +27,8 @@ export interface Subject {
   owner: string | null;
   /** That owner's account id, when known (the author rule matches by it). */
   ownerId?: number | null;
+  /** That owner's type, when known (`agent_owner.type`). */
+  ownerType?: "User" | "Bot" | "Organization" | null;
   /** Memberships; only the repository owner's org needs to be loaded. Keyed by org login (any case). */
   orgs: Record<string, { role: "member" | "owner"; teams: string[]; slugs?: string[] }>;
   /** null: a session or full-access credential. */

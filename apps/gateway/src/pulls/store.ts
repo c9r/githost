@@ -44,7 +44,7 @@ export const reviewRef = (id: number) => `refs/reviews/${id}`;
 export const pullRef = (id: number) => `refs/pull/${id}/head`;
 
 /** Title and description come from the issue part. */
-export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.topic, r.author, r.author_kind AS authorKind, r.author_id AS authorId, r.author_owner AS authorOwner, r.state, r.head, r.base, r.revision,
+export const REVIEW_COLS = `r.id, i.title, i.body AS description, r.target, r.topic, r.author, r.author_kind AS authorKind, r.author_id AS authorId, r.author_owner AS authorOwner, r.author_owner_type AS authorOwnerType, r.state, r.head, r.base, r.revision,
   r.merged_oid AS mergedOid, r.merged_by AS mergedBy, r.created_at AS createdAt, r.updated_at AS updatedAt, r.waiting_on AS waitingOn`;
 export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
 
@@ -400,7 +400,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   );
   db.sql.exec("INSERT INTO revisions VALUES (?, 1, ?, ?, ?, ?)", n, p.head, baseOrNull, a.name, now);
   // The author's id and Bot owner: the author rule (auth/can.ts isAuthorish) for every review path.
-  db.sql.exec("UPDATE reviews SET author_id = ?, author_owner = ? WHERE id = ?", a.id ?? null, a.owner ?? null, n);
+  db.sql.exec("UPDATE reviews SET author_id = ?, author_owner = ?, author_owner_type = ? WHERE id = ?", a.id ?? null, a.owner ?? null, a.owner ? (a.ownerType ?? null) : null, n);
   const ref = reviewRef(n);
   db.apply(a, { ref, old: db.cur(ref), new: p.head }, "review", now);
   record(db, a, mustIssue(db.sql, n), "pull_request", "opened", { head: p.head, base: p.target, head_ref: p.headRef, ...(p.headRepo ? { head_repo: p.headRepo } : {}) }, now, {
@@ -563,8 +563,9 @@ export type VerdictRow = {
   /** The reviewer's account id and, for a Bot, its owner's login (null on older rows). */
   byId?: number | null;
   byOwner?: string | null;
+  byOwnerType?: "User" | "Bot" | "Organization" | null;
 };
-export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, by_id AS byId, by_owner AS byOwner";
+export const VERDICT_COLS = "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, by_id AS byId, by_owner AS byOwner, by_owner_type AS byOwnerType";
 
 export function verdicts(sql: SqlStorage, n: number, page: number, perPage: number): { items: VerdictRow[]; total: number } {
   return {
@@ -629,8 +630,8 @@ export function submitReview(
   );
   const id = db.sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
   db.sql.exec(
-    "UPDATE verdicts SET by_id = ?, by_owner = ?, by_owner_id = ?, delegated_by = ? WHERE id = ?",
-    a.id ?? null, a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null, id,
+    "UPDATE verdicts SET by_id = ?, by_owner = ?, by_owner_id = ?, by_owner_type = ?, delegated_by = ? WHERE id = ?",
+    a.id ?? null, a.owner ?? null, a.owner ? (a.ownerId ?? null) : null, a.owner ? (a.ownerType ?? null) : null, p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null, id,
   );
   db.sql.exec("DELETE FROM pull_reviewers WHERE pull = ? AND login = ?", n, a.name);
   // A review submitted directly answers the reviewer's open review decision too.
@@ -701,13 +702,14 @@ export function lineComment(db: PullDb, a: Actor, r: PullRow, c: LineComment, re
     db.sql.exec<{ revision: number }>("SELECT revision FROM revisions WHERE review = ? AND head = ? ORDER BY revision DESC LIMIT 1", r.id, commit).toArray()[0]
       ?.revision ?? refuse(422, "commit_id is not a head of this pull request");
   db.sql.exec(
-    `INSERT INTO comments (review, author, author_kind, author_id, author_owner, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
-       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO comments (review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
+       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     r.id,
     a.name,
     a.kind,
     a.id ?? null,
     a.kind === "agent" ? (a.owner ?? null) : null,
+    a.kind === "agent" && a.owner ? (a.ownerType ?? null) : null,
     c.body,
     path,
     line,
