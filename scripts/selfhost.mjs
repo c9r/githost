@@ -127,6 +127,7 @@ say(`  ${origin}, resources named ${cfg.prefix}-*, images ${cfg.images.from === 
 // ---- 2. Account ----
 
 step("Cloudflare account");
+const givenAccount = cfg.accountId;
 const wr = dryRun ? recordingWrangler({ stateFile: flags.state, accountId: cfg.accountId }) : realWrangler({ accountId: cfg.accountId });
 if (dryRun) mkdirSync(join(flags.state, ".."), { recursive: true });
 const who = await wr.run(["whoami", "--json"]);
@@ -146,7 +147,8 @@ if (!cfg.accountId) {
 }
 wr.setAccount(cfg.accountId);
 say(`  ${accounts.find((a) => a.id === cfg.accountId)?.name ?? ""} (${cfg.accountId})`);
-if (saveConfig(flags.config, cfg)) say(`  saved ${relative(process.cwd(), flags.config) || flags.config}`);
+// A dry run's account is pretend: it never saves one, so the real run that follows asks the real login.
+if (saveConfig(flags.config, dryRun ? { ...cfg, accountId: givenAccount } : cfg)) say(`  saved ${relative(process.cwd(), flags.config) || flags.config}`);
 
 // Stops the dry run's registries and removes the secrets file whatever happens next.
 const cleanup = [];
@@ -265,15 +267,20 @@ try {
     let src, dst, dstBase = `https://${CF_REGISTRY}`;
     let sourceBase = `https://${cfg.images.source.split("/")[0]}`;
     const sourcePath = cfg.images.source.split("/").slice(1).join("/");
+    // A private package (GHCR): a token with read:packages, for the registry's token endpoint only.
+    // Never written anywhere; the username is the package's owner unless GITHOST_GHCR_USER says otherwise.
+    const ghcrToken = process.env.GITHOST_GHCR_TOKEN;
+    const sourceAuth = ghcrToken ? { token: `${process.env.GITHOST_GHCR_USER || sourcePath.split("/")[0]}:${ghcrToken}` } : undefined;
+    if (ghcrToken) say(`  pulling from ${cfg.images.source} with GITHOST_GHCR_TOKEN`);
     if (dryRun) {
       // Stand-ins for the source registry (GHCR) and the account's registry.
-      src = await startRegistry({ auth: "bearer" });
+      src = await startRegistry({ auth: "bearer", tokenBasic: sourceAuth?.token });
       dst = await startRegistry({ auth: { basic: `${creds.username ?? "v1"}:${creds.password}` } });
       cleanup.push(src.close, dst.close);
       sourceBase = src.base;
       dstBase = dst.base;
     }
-    const from = registry(sourceBase);
+    const from = registry(sourceBase, { auth: sourceAuth });
     const to = registry(dstBase, { auth: { basic: `${creds.username ?? "v1"}:${creds.password}` } });
     for (const img of res.images) {
       const dockerfile = relative(root, join(root, "apps/gateway", img.dockerfile));
@@ -293,7 +300,7 @@ try {
         });
       } catch (e) {
         if (/^no image /.test(e.message))
-          fail(`${e.message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it). Wait for it, or build it yourself with --images docker (needs Docker).`);
+          fail(`${e.message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/SELFHOST.md "Container images", or build it yourself with --images docker (needs Docker).`);
         throw e;
       }
       images[`${img.className}/${img.key}`] = `${CF_REGISTRY}/${dstRepo}@${digest}`;

@@ -47,13 +47,13 @@ const eqSet = (a, b, what) => {
 };
 
 /** One dry run; returns its log (wrangler commands, what it created, which secrets it set). */
-function selfhost(name, args) {
+function selfhost(name, args, env = {}) {
   const logFile = join(dir, `${name}.log.json`);
   const out = join(dir, `${name}.out`);
   try {
     execFileSync(process.execPath, [join(root, "scripts/selfhost.mjs"), "--dry-run", ...(built ? ["--no-build"] : []), ...args], {
       cwd: root,
-      env: { ...process.env, GITHOST_SELFHOST_LOG: logFile },
+      env: { ...process.env, GITHOST_SELFHOST_LOG: logFile, ...env },
       stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: 64 << 20,
     });
@@ -149,9 +149,19 @@ check("--rotate: replaces exactly the secrets named; refuses ones it can't make"
   assert(refused, "--rotate of a provider's secret wasn't refused");
 });
 
+check("private images: GITHOST_GHCR_TOKEN reaches the source registry's token endpoint, and nothing keeps it", () => {
+  const token = "ghp_dryrunonly0123456789";
+  const r = selfhost("acme-private", acmeArgs, { GITHOST_GHCR_TOKEN: token, GITHOST_GHCR_USER: "acme-bot" });
+  eqSet(r.put, ["SETUP_TOKEN"], "secrets set");
+  for (const f of [acmeCfg, join(dir, "acme-state.json"), join(root, "apps/gateway/wrangler.selfhost-dry-run.jsonc")])
+    assert(!readFileSync(f, "utf8").includes(token), `the token was written to ${f}`);
+});
+
 check("the instance config keeps what it was given, and other projects' keys", () => {
   const cfg = parseJsonc(readFileSync(acmeCfg, "utf8"));
-  assert(cfg.host === "code.acme.dev" && cfg.prefix === "acme" && cfg.acceptance === true && /^[0-9a-f]{32}$/.test(cfg.accountId), JSON.stringify(cfg));
+  assert(cfg.host === "code.acme.dev" && cfg.prefix === "acme" && cfg.acceptance === true, JSON.stringify(cfg));
+  // The dry run's account is pretend: saved, it would stop the real run that follows.
+  assert(!("accountId" in cfg), `the dry run saved its pretend account: ${cfg.accountId}`);
   assert(cfg.signin.oidc.name === "Okta" && cfg.rateLimitNamespace === "4242", "settings lost");
 });
 
