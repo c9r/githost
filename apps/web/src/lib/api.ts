@@ -82,6 +82,8 @@ export interface Ref {
   protected: boolean;
   /** Whether the viewer may push to this ref directly (platform; optional until it ships). */
   viewerCanPush?: boolean;
+  /** On a branch: the pull request (open, closed or merged) whose head is this branch's tip. */
+  pull?: number;
 }
 export interface LogEntry {
   seq: number;
