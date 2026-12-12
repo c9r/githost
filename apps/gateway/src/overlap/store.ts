@@ -325,6 +325,9 @@ function announce(sql: SqlStorage, emit: Emit, repo: string, ref: string, p: Pus
       )
       .toArray();
     if (!shared.length) continue;
+    // One agent's (or person's) own branches overlapping: nobody else to tell. The pusher saw the
+    // `remote:` line; an event would only be noise in their own inbox.
+    if (shared.every((s) => s.agent === p.name)) continue;
     const [a, b] = ref < other ? [ref, other] : [other, ref];
     const before = new Set(JSON.parse(sql.exec<{ paths: string }>("SELECT paths FROM overlap_seen WHERE a = ? AND b = ?", a, b).toArray()[0]?.paths ?? "[]") as string[]);
     if (shared.every((s) => before.has(s.path))) continue;
