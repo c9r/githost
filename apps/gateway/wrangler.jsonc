@@ -10,7 +10,6 @@
       { "name": "REPO", "class_name": "Repo" },
       { "name": "SEARCH", "class_name": "Search" },
       { "name": "ACCOUNT", "class_name": "Account" },
-      { "name": "INDEX", "class_name": "Index" },
       { "name": "INBOX", "class_name": "Inbox" },
       { "name": "TENANT", "class_name": "Tenant" }
     ]
@@ -23,12 +22,15 @@
     { "tag": "v4", "new_sqlite_classes": ["Search"] },
     // Accounts (users, bots, orgs) moved out of the Registry (MODEL.md §1).
     { "tag": "v5", "new_sqlite_classes": ["Account"] },
-    // The cross-repository index, fed by the `index` queue (src/events/index-do.ts).
+    // The cross-repository index, fed by the `index` queue, until the tenants (deleted in v9).
     { "tag": "v6", "new_sqlite_classes": ["Index"] },
     // Notification inboxes, one per account, until the Account DO holds them.
     { "tag": "v7", "new_sqlite_classes": ["Inbox"] },
     // One per tenant, a root project (src/tenant.ts; program reads.md "Tenants").
-    { "tag": "v8", "new_sqlite_classes": ["Tenant"] }
+    { "tag": "v8", "new_sqlite_classes": ["Tenant"] },
+    // The Index's tables live in the tenants since v0.1.0, which filled them (docs/UPGRADING.md,
+    // "Required stops"); v0.2.0 deletes the class and its data.
+    { "tag": "v9", "deleted_classes": ["Index"] }
   ],
   // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
   // out with one sendBatch per downstream queue. Batches are bounded so every consumer's
@@ -73,8 +75,7 @@
   // copy its writer DO mirrors to (src/mirror.ts). Migrations: one directory per database,
   // applied by the writer DO on first use (src/d1migrate.ts). Local ids are placeholders.
   "d1_databases": [
-    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "local-accounts" },
-    { "binding": "DB_INDEX", "database_name": "githost-index", "database_id": "local-index" }
+    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "local-accounts" }
   ],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
   "rules": [

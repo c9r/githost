@@ -17,8 +17,9 @@ export interface Query<T> {
   readonly __rows?: T;
 }
 
-export type Database = "accounts" | "index";
-const BINDING = { accounts: "DB_ACCOUNTS", index: "DB_INDEX" } as const satisfies Record<Database, string>;
+// One database since v0.2.0: the index's (DB_INDEX) went with the Index DO; its tenants hold that now.
+export type Database = "accounts";
+const BINDING = { accounts: "DB_ACCOUNTS" } as const satisfies Record<Database, string>;
 type D1Env = { [K in (typeof BINDING)[Database]]: D1Database };
 
 export const BOOKMARK_HEADER = "x-githost-bookmark";
@@ -32,12 +33,12 @@ interface ReadCtx {
 }
 const als = new AsyncLocalStorage<ReadCtx>();
 
-/** `accounts=<bookmark>,index=<bookmark>`: the header, both ways. */
+/** `accounts=<bookmark>`: the header, both ways (an older client's `index=` is ignored). */
 function parse(h: string | null): Partial<Record<Database, string>> {
   const out: Partial<Record<Database, string>> = {};
   for (const part of (h ?? "").split(",")) {
     const [k, v] = part.trim().split("=");
-    if ((k === "accounts" || k === "index") && v && /^[0-9a-f-]{1,200}$/i.test(v)) out[k] = v;
+    if (k === "accounts" && v && /^[0-9a-f-]{1,200}$/i.test(v)) out[k] = v;
   }
   return out;
 }

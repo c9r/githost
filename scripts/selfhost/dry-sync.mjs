@@ -19,7 +19,7 @@ export async function startSyncStandIn(token, spec = "") {
       return send(404, { error: "not found" });
     calls++;
     const left = Math.max(0, pages - calls);
-    send(200, { accounts: { pending: 0 }, index: { pending: left * 200 }, pending: left * 200 });
+    send(200, { accounts: { pending: left * 200 }, pending: left * 200 });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return {

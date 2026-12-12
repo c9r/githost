@@ -1,6 +1,6 @@
 // The upgrade test's seed (tests/upgrade/run.mjs): write a little of everything githost stores into a
 // fresh host, through the API and git only, using endpoints that exist at the pinned old commit
-// (1e8d7149). Returns a JSON-serializable manifest of what it made, for snapshot.mjs.
+// (tests/upgrade/baseline.json). Returns a JSON-serializable manifest of what it made, for snapshot.mjs.
 //
 //   seed({ base, admin, work }) → manifest
 //     base:  "http://127.0.0.1:PORT"; admin: the ACCEPTANCE_TOKEN; work: a scratch dir for clones.

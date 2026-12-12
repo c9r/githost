@@ -11,16 +11,13 @@ const tables = async (db: D1Database) =>
   (await db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name").all<{ name: string }>()).results.map((r) => r.name);
 
 describe("D1 migrations", () => {
-  it("the Registry and the Index bring their databases up to the bundled files on first use", async () => {
+  it("the Registry brings its database up to the bundled files on first use", async () => {
     const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
     await reg.accounts(["acceptance"]);
     expect(await tables(e.DB_ACCOUNTS)).toEqual(expect.arrayContaining(["accounts", "repos", "grants", "agents"]));
     await runInDurableObject(reg, (_i, state) => expect(d1Version(state.storage.sql, "accounts")).toBe(D1_MIGRATIONS.accounts.length));
-    const ix = e.INDEX.get(e.INDEX.idFromName("index"));
-    await runInDurableObject(ix, (_i, state) => expect(d1Version(state.storage.sql, "index")).toBe(D1_MIGRATIONS.index.length));
-    expect(await tables(e.DB_INDEX)).toEqual(
-      expect.arrayContaining(["feed", "repos", "access", "review_index", "accounts", "org_members", "org_base", "teams", "team_members", "team_grants"]),
-    );
+    // One database since v0.2.0: DB_INDEX went with the Index DO.
+    expect(Object.keys(D1_MIGRATIONS)).toEqual(["accounts"]);
   });
 
   it("splits files at statement ends, without comments", () => {
@@ -97,8 +94,7 @@ describe("D1 in the subrequest budget", () => {
 
 describe("sync() (after a deploy: src/mirror-sync.ts)", () => {
   it("each writer applies its D1 migrations and reports nothing pending, idempotently", async () => {
-    for (const stub of [e.REGISTRY.get(e.REGISTRY.idFromName("registry")), e.INDEX.get(e.INDEX.idFromName("index"))])
-      for (let i = 0; i < 2; i++) expect(await stub.sync()).toMatchObject({ pending: 0, pruning: false });
-    expect(await e.DB_INDEX.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'feed'").first("n")).toBe(1);
+    const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
+    for (let i = 0; i < 2; i++) expect(await reg.sync()).toMatchObject({ pending: 0, pruning: false });
   });
 });

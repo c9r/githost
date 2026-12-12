@@ -302,7 +302,7 @@ await check("sync: pages until pending 0; stops, saying rerun, when the token ru
       if (s === "down") throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
       if (s) return { ok: false, status: s, text: async () => "not found" };
       const left = Math.max(0, pages - calls);
-      return { ok: true, status: 200, json: async () => ({ accounts: { pending: 0 }, index: { pending: left }, pending: left }) };
+      return { ok: true, status: 200, json: async () => ({ accounts: { pending: left }, pending: left }) };
     };
     f.calls = () => calls;
     return f;
@@ -314,7 +314,7 @@ await check("sync: pages until pending 0; stops, saying rerun, when the token ru
   // Done in many pages.
   let f = route(400);
   const done = await migrate("https://h", "t", { expiresAt: 30 * 60_000, fetch: f, now, sleep });
-  assert(f.calls() === 400 && done.some(([k]) => k === "index"), `pages: ${f.calls()}`);
+  assert(f.calls() === 400 && done.some(([k]) => k === "accounts"), `pages: ${f.calls()}`);
   // A backfill longer than the token: 10 s a page, 30 minutes of token, 10,000 pages.
   clock = 0;
   f = route(10_000);

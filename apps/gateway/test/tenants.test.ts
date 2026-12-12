@@ -3,7 +3,7 @@
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
-import { indexStub, repoStub, tenantStub } from "../src/env";
+import { repoStub, tenantStub } from "../src/env";
 import { orgIdentity, type QueueBody, repoIdentity } from "../src/events/emit";
 import { indexConsumer, TENANTS_PER_BATCH } from "../src/events/queue";
 import registry0004 from "../migrations/registry/0004-tenants.sql";
@@ -87,7 +87,7 @@ describe("tenants in the directory", () => {
   });
 });
 
-// Step 2: each tenant's index, written by the `index` consumer and backfilled from the Index.
+// Step 2: each tenant's index, written by the `index` consumer.
 const ev = (rid: number, full: string, seq: number, type: string, action: string | null, payload: Record<string, unknown>, tenant?: number) =>
   ({ seq, id: `${rid}:${seq}`, repo: { id: rid, full_name: full, visibility: "private", ...(tenant ? { tenant } : {}) }, type, action, actor: { id: 5, login: "mo", type: "User" }, at: new Date().toISOString(), payload }) as unknown as QueueBody;
 const orgEv = (id: number, login: string, seq: number, type: string, action: string, payload: Record<string, unknown>) =>
@@ -152,40 +152,6 @@ describe("each tenant's index", () => {
     await indexConsumer(again.batch, e);
     expect(again.retried).toEqual([]);
     expect(await rows(owner, "SELECT id, repo FROM repos")).toEqual([{ id: 7400, repo: "tr-own/r" }]);
-    // Nothing writes the Index any more (step 4's expand): the tenants are the store.
-    const ix = await runInDurableObject(indexStub(e), (_i, s) => s.storage.sql.exec<{ id: number }>("SELECT id FROM repos WHERE id BETWEEN 7300 AND 7401 ORDER BY id").toArray().map((r) => r.id));
-    expect(ix).toEqual([]);
-  });
-
-  it("the backfill copies the Index's rows to each tenant, by owner, in bounded pages, without undoing newer writes", async () => {
-    const boss = await call<{ name: string; token: string }>("POST", "/api/users", { login: "tb-boss" });
-    await call("POST", "/api/orgs", { login: "tb-org", owners: ["tb-boss"] });
-    const T = await idOf("tb-org");
-    const B = await idOf("tb-boss");
-    void boss;
-    const full = "tb-org/old";
-    await indexStub(e).ingest([
-      orgEv(T, "tb-org", 1, "organization", "member_added", { membership: { user: { login: "mem" }, role: "member" } }),
-      ev(7501, full, 1, "repository", "created", { collaborators: [{ login: "rob", role: "write", refs: null }] }),
-      ev(7501, full, 2, "push", null, { ref: "refs/heads/main" }),
-      state(7501, full, 3),
-      ev(7502, "tb-boss/mine", 1, "repository", "created", { collaborators: [] }),
-    ]);
-    // A newer state already reached the tenant: the backfill's older copy doesn't undo it.
-    await tenantStub(e, T).ingest(T, [state(7501, full, 5)]);
-    // The post-deploy sync (src/mirror-sync.ts) drives it a page a call, pending until it's done.
-    await indexStub(e).restartTenantBackfill();
-    let pending = 1;
-    for (let i = 0; i < 50 && pending; i++) pending = (await indexStub(e).sync()).pending;
-    expect(pending).toBe(0);
-    expect((await indexStub(e).tenantBackfill()).left).toBe(false);
-    expect(await rows(T, "SELECT id, repo, state_v, refs FROM repos WHERE id = 7501")).toEqual([{ id: 7501, repo: full, state_v: 5, refs: 5 }]);
-    expect(await rows(T, "SELECT login, role FROM access WHERE rid = 7501")).toEqual([{ login: "rob", role: "writer" }]);
-    expect(await rows(T, "SELECT login, role FROM org_members WHERE login = 'mem'")).toEqual([{ login: "mem", role: "member" }]);
-    expect(await rows(T, "SELECT rid, type FROM feed WHERE rid = 7501")).toEqual([{ rid: 7501, type: "ref.updated" }]);
-    expect(await rows(T, "SELECT v FROM review_index WHERE rid = 7501")).toEqual([{ v: 5 }]);
-    expect(await rows(B, "SELECT id FROM repos WHERE id = 7502")).toEqual([{ id: 7502 }]);
-    expect(await rows(T, "SELECT id FROM repos WHERE id = 7502")).toEqual([]);
   });
 });
 

@@ -113,7 +113,7 @@ always, since workerd keeps no history. docs/BACKUP.md, "On a bad day".
 `{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
 
 ### `POST /api/admin/mirror/sync` (admin)
-→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}, "index": {…the same}}`. `index`'s `pending` also counts the backfill of each org's and person's store (Tenant) from the old index, one page a call. The call to make after every
+→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}` (v0.1.0 also had `index`, its backfill of the tenants). The call to make after every
 deploy (docs/DEPLOY.md): it wakes each D1 writer, applies its migrations and copies one bounded
 batch of its rows to the read copy. Repeat until `pending` is 0; until then reads may see a
 partial copy. Site administrators with a session or a full-access token; fine-grained tokens
@@ -2139,7 +2139,7 @@ adds one (the caller's Account DO), and the built-in `acceptance` org one more o
 `after` cursor (the last repository of the page), so every page costs one index read; follow
 `next` (`octokit.paginate`, `gh api --paginate`). `page` alone reaches the first 1000.
 
-What a list holds comes from the cross-repository index (the Index DO, one call):
+What a list holds comes from one tenant (one Tenant DO call: the org's, or the caller's own home):
 - **All of an account's repositories:**
   - for the account itself;
   - for an org's owners (`admin`);
@@ -2457,7 +2457,7 @@ shown, so the index keeps only what a query filters on. `incomplete_results` is 
 the commit walk is behind the default branch. 3 subrequests for one repository (credential
 check, the repository, the engine), 7 for five.
 
-Repository search answers in 3 subrequests: the caller's Account DO and the Index (which
+Repository search answers in 3 subrequests: the caller's Account DO and their home Tenant (which
 repositories they read; at most 500, past that `incomplete_results`) and one query of the
 accounts database (the Registry's names and their search facts, mirrored).
 `repo:` (at most 5) must name readable repositories (422 otherwise); the access check then

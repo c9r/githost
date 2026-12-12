@@ -6,14 +6,14 @@ An instance holds people's repositories, issues and history. An upgrade that los
 
 | Store | What changes it | Where the version is recorded |
 |---|---|---|
-| Durable Object SQLite (Repo, Account, Registry, Index, Inbox, Search) | each class's migration list, applied by the object itself on start (`src/migrate.ts`) | `_migrations` in each object |
+| Durable Object SQLite (Repo, Account, Registry, Tenant, Inbox, Search) | each class's migration list, applied by the object itself on start (`src/migrate.ts`) | `_migrations` in each object |
 | R2 layout (where a repository's bytes live) | `R2_LAYOUT` in `src/layout.ts`, moved by the Repo DO's alarm in pages | `meta.r2_layout` in each Repo DO |
 | D1 databases | numbered `.sql` files per database under `apps/gateway/migrations/<database>/`, applied by the one Durable Object that writes that database | `_migrations` in that writer object |
 | Durable Object classes themselves | `exports` in `apps/gateway/wrangler.production.jsonc` (see below) | Cloudflare |
 
 ## Durable Object SQLite
 
-Each class keeps its tables by *aspect*: the Repo DO holds `core` (refs, ref log, packs), `collab`, `ci`, `provenance`, `access`, `decisions`, `releases`, `forks`, `events`, `hooks`, `rate`, `protection` and `queue` (the merge queue's entries). Every aspect has its own numbered, append-only list of migrations. Each migration is an object `{aspect, version, name, sql}`, where `sql` is a `.sql` file imported as text, or `{aspect, version, name, run}` for a backfill that needs code. The class's list (`REPO_MIGRATIONS` in `src/repo/schema.ts`; `ACCOUNT_MIGRATIONS`, `REGISTRY_MIGRATIONS`, `INDEX_MIGRATIONS`, `INBOX_MIGRATIONS` and `SEARCH_MIGRATIONS` beside their classes) is every aspect's entries, in the order they apply.
+Each class keeps its tables by *aspect*: the Repo DO holds `core` (refs, ref log, packs), `collab`, `ci`, `provenance`, `access`, `decisions`, `releases`, `forks`, `events`, `hooks`, `rate`, `protection` and `queue` (the merge queue's entries). Every aspect has its own numbered, append-only list of migrations. Each migration is an object `{aspect, version, name, sql}`, where `sql` is a `.sql` file imported as text, or `{aspect, version, name, run}` for a backfill that needs code. The class's list (`REPO_MIGRATIONS` in `src/repo/schema.ts`; `ACCOUNT_MIGRATIONS`, `REGISTRY_MIGRATIONS`, `TENANT_MIGRATIONS`, `INBOX_MIGRATIONS` and `SEARCH_MIGRATIONS` beside their classes) is every aspect's entries, in the order they apply.
 
 On every start, the object calls `applyAspectMigrations(ctx.storage, LIST)`. It reads `_migrations` (one SELECT), runs each entry it hasn't recorded, in order, and records it. Each entry runs in its own transaction together with its record, so it happens whole or not at all, and once per object. An object that sits idle through three releases applies all three releases' entries, in order, the next time it wakes.
 
@@ -51,7 +51,7 @@ Each D1 database has exactly one Durable Object that writes it, and that object 
 
 - **Readers stay one release behind.** Workers read D1 directly, but a migration runs only when its writer wakes, and reads never wake it. So after a deploy, `pnpm selfhost` calls the D1 sync (`POST /-/setup/migrate`, with its run's SETUP_TOKEN; an administrator can call the same at `POST /api/admin/mirror/sync`) until nothing is pending, before it reports success (`scripts/serve.mjs` does the same before "ready"). Even so, don't make a read path depend on a column in the same release that adds it.
 - **A re-seed opens a window.** The first deploy of a mirror, or a migration that re-queues rows (the `mirror` aspect's seed), leaves D1 empty or partial until sync reports `pending: 0`. Reads in that window see the partial copy; none falls back to the DO.
-- **A mirrored table changes in three places, in one landing.** A column added to a table the writer mirrors to D1 (`src/mirror.ts`; `REGISTRY_MIRROR`, `INDEX_MIRROR`) needs its DO migration entry, its `d1-<database>` file and its `MirrorTable` `cols`. The mirror's triggers come from the key columns in code and are recreated on every start.
+- **A mirrored table changes in three places, in one landing.** A column added to a table the writer mirrors to D1 (`src/mirror.ts`; `REGISTRY_MIRROR`) needs its DO migration entry, its `d1-<database>` file and its `MirrorTable` `cols`. The mirror's triggers come from the key columns in code and are recreated on every start.
 
 ## R2
 
@@ -67,7 +67,19 @@ To change the layout, bump `R2_LAYOUT` and add a migration that marks repositori
 - **To rename a class**, keep the old name with `"state": "renamed", "renamed_to": "New"` and add the new name. Its data moves.
 - The local `wrangler.jsonc` keeps its own `migrations` array for Miniflare. When a class is added, renamed or deleted, change both files.
 
-Source: Cloudflare, *Durable Objects migrations* (developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/), read 2026-12-11.
+- **A deletion is one-way.** Cloudflare doesn't roll a Worker back across a class's lifecycle change, and it doesn't say what declaring a deleted name again does. A release that deletes a class can't be rolled back with Cloudflare's rollback. Neither can `pnpm selfhost` on the release before it. That's why a deletion comes only after a required stop (below), once nothing reads the class.
+
+Source: Cloudflare, *Durable Object class exports* (developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/), read 2026-12-11 and 2026-12-12.
+
+## Required stops
+
+Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.mjs` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one (docs/SELFHOST.md, "Upgrades").
+
+| Stop | What it moves | The contract after it |
+|---|---|---|
+| **v0.1.0** | The cross-repository index (feed, repository lists, pull request index, org members, teams, grants) from the singleton Index DO and `DB_INDEX` into each org's and person's Tenant DO. The post-deploy sync (`POST /-/setup/migrate`, or `POST /api/admin/mirror/sync`) fills the tenants a page at a time and reports `pending` until it's done. | **v0.2.0** deletes the `Index` class (`"state": "deleted"`; local tag `v9`) and its data, and unbinds `DB_INDEX`. |
+
+To add a stop: the expand reads and writes nothing from the old home, its sync moves the old home's data and reports `pending` until it's done, and its tag goes in `REQUIRED_STOPS` in the release that contracts. The upgrade suite (`tests/upgrade`, below) pins the stop as its baseline when the contract lands. The stop seeds the state and serves it again after the contract, so the contract can't lose anything the stop still serves.
 
 ## How upgrades are proven
 
@@ -75,7 +87,7 @@ The gate's `upgrade` suite (`tests/upgrade/run.mjs`) checks the whole path, not 
 
 1. An older githost, the commit pinned in `tests/upgrade/baseline.json`, is built and served with a fresh state. It's seeded through its own API and git: people, agents (one with a rotated token, one revoked), a fine-grained token, an org and team, repositories with branches and tags, issues with labels, a milestone, assignees, comments and reactions, a merged and an open pull request with reviews and line comments, branch protection, releases with an asset, statuses, a check run with an annotation, a real workflow run, and a webhook. Everything it serves is recorded (`snapshot.mjs`).
 2. This code serves a copy of that state. Everything recorded must still be there and unchanged (newer code may add fields).
-3. The baseline serves the state this code migrated, and everything must match again. This proves a rollback works.
+3. The baseline serves the state this code migrated, and everything must match again. This proves a rollback works. (Past a class deletion, it proves the data stays readable to the older code, but Cloudflare won't roll back across the deletion: see "Durable Object classes".)
 4. This code serves the state once more and takes writes: a push, a comment, a new pull request numbered after the seeded ones, and a new agent and repository. Then `schema.mjs` compares, class by class, the SQLite of objects made fresh with the ones upgraded. A difference means a shipped migration was edited.
 
 The first run in a checkout builds and seeds the baseline, which takes minutes. The result is cached under `target/upgrade/`, or under `GITHOST_UPGRADE_CACHE`. After that, the suite takes about 20 seconds. **When a release is tagged, re-pin:** put the tag's commit in `baseline.json`. The seed may only use what the baseline serves.

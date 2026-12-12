@@ -9,9 +9,11 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Secrets:** secrets added, removed or to rotate.
 - **Config:** new or changed settings in `githost.config.jsonc` or the generated wrangler config.
 
-## Unreleased
+## Unreleased (v0.2.0)
 
-Nothing yet.
+- **Action — required stop: run v0.1.0 first.** This release deletes the `Index` Durable Object class and its data. v0.1.0 moved everything the Index held into each org's and person's Tenant, and its post-deploy sync reported `pending` until that was done. `pnpm selfhost` refuses to deploy this release on an instance that hasn't run v0.1.0. If you deploy by hand, deploy v0.1.0, call `POST /api/admin/mirror/sync` until `pending` is 0, and only then deploy this.
+- **Migrations:** the `Index` class is deleted (`exports`: `"state": "deleted"`; local migration tag `v9`), and the `githost-index` D1 database is no longer bound. Cloudflare won't roll back across a class deletion, so this release can't be rolled back to v0.1.0 (docs/UPGRADING.md, "Durable Object classes"). Once you're running it, the database is unused: `pnpm selfhost --prune` deletes it (or `wrangler d1 delete <prefix>-index` by hand).
+- **API:** `POST /api/admin/mirror/sync` answers `{"pending", "accounts": {…}}`; the `index` member is gone.
 
 ## v0.1.1 (2026-12-12, 678ec944)
 
