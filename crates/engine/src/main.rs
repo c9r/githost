@@ -756,7 +756,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     let mut header = Vec::with_capacity(12);
     (&mut body).take(12).read_to_end(&mut header)?;
     let mut res = ReceiveRes::default();
-    let mut new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<()>>>)> = None;
+    let mut new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<u64>>>)> = None;
     if header.len() == 12 && u32::from_be_bytes(header[8..12].try_into()?) == 0 {
         std::io::copy(&mut body, &mut std::io::sink())?;
     } else if !header.is_empty() {
@@ -777,13 +777,17 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
                 let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(16);
                 let url = format!("{}/internal/packs/{}", cfg.gateway, r.key);
                 let secret = cfg.secret.clone();
-                let put = std::thread::spawn(move || -> Res<()> {
-                    let mut body = ChannelReader { rx, buf: Vec::new(), at: 0 };
+                let put = std::thread::spawn(move || -> Res<u64> {
+                    let mut body = ChannelReader { rx, buf: Vec::new(), at: 0, sent: 0 };
                     ureq::put(&url)
                         .header("x-githost-secret", &secret)
                         .header("content-length", &len.to_string())
                         .send(ureq::SendBody::from_reader(&mut body))?;
-                    Ok(())
+                    // What R2 stored is what went through the channel: exactly the declared length, or not trusted.
+                    if body.sent != len {
+                        return Err(format!("streamed {} bytes, declared {len}", body.sent).into());
+                    }
+                    Ok(body.sent)
                 });
                 let mut tee = Tee { inner: std::io::Cursor::new(header).chain(&mut body), tx: Some(tx) };
                 let o = index_in(&stage.join("objects/pack"), &mut BufReader::with_capacity(1 << 20, &mut tee));
@@ -813,7 +817,10 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     if let Some((key, o, put @ None)) = &mut new_pack {
         if let Some(data) = o.data_path.clone() {
             let (cfg2, key) = (cfg.clone(), key.clone());
-            *put = Some(std::thread::spawn(move || upload(&cfg2, &key, &data)));
+            *put = Some(std::thread::spawn(move || {
+                upload(&cfg2, &key, &data)?;
+                Ok(std::fs::metadata(&data)?.len())
+            }));
         }
     }
     let mut duplicates = 0u32;
@@ -898,10 +905,18 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     let stage = staging(cfg, repo, &r.key);
     // The upload, started while the pack arrived or during the check, finishes here. A streamed
     // put that failed is retried once from the staged file.
-    let uploaded = |key: &str, o: &gix_pack::bundle::write::Outcome, put: Option<std::thread::JoinHandle<Res<()>>>| -> Res<()> {
+    let uploaded = |key: &str, o: &gix_pack::bundle::write::Outcome, put: Option<std::thread::JoinHandle<Res<u64>>>| -> Res<()> {
         let joined = put.map(|h| h.join().unwrap_or_else(|_| Err("upload thread panicked".into())));
+        let staged = std::fs::metadata(o.data_path.as_ref().ok_or("no pack path")?)?.len();
         match joined {
-            Some(Ok(())) => Ok(()),
+            // R2 holds exactly the staged pack's bytes only if as many went up as gix staged: the
+            // streamed bytes are the request's, the staged file is what gix wrote (the same pack
+            // with no-thin, but checked rather than assumed).
+            Some(Ok(n)) if n == staged => Ok(()),
+            Some(Ok(n)) => {
+                eprintln!("upload {key}: streamed {n} bytes, staged {staged}; uploading the staged file");
+                upload(cfg, key, o.data_path.as_ref().ok_or("no pack path")?)
+            }
             Some(Err(e)) => {
                 eprintln!("upload {key}: streamed put failed ({e}); uploading the staged file");
                 upload(cfg, key, o.data_path.as_ref().ok_or("no pack path")?)
@@ -950,7 +965,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
 }
 
 /// A refused pack's upload, started before the check: let it finish, then delete the object.
-fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<()>>>)>) {
+fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::Outcome, Option<std::thread::JoinHandle<Res<u64>>>)>) {
     if let Some((key, _, Some(put))) = new_pack {
         put.join().ok();
         delete_object(cfg, &key);
@@ -1001,6 +1016,8 @@ struct ChannelReader {
     rx: std::sync::mpsc::Receiver<Vec<u8>>,
     buf: Vec<u8>,
     at: usize,
+    /// Bytes handed to the put so far.
+    sent: u64,
 }
 
 impl Read for ChannelReader {
@@ -1014,6 +1031,7 @@ impl Read for ChannelReader {
         let n = out.len().min(self.buf.len() - self.at);
         out[..n].copy_from_slice(&self.buf[self.at..self.at + n]);
         self.at += n;
+        self.sent += n as u64;
         Ok(n)
     }
 }
