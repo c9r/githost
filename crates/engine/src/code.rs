@@ -102,6 +102,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             "highlight" => api::highlight(cfg, &g, o)?,
             "readme" => readme(&g, o)?,
             "branches" => Out::Json(200, branches(&g, o)?),
+            // The record summary (record.rs), for the Repo DO after ref updates.
+            "record" => Out::Json(200, super::record::record(&g, o)?),
             // CI's dispatch: a commit's workflow files, read here so the runner fetches nothing
             // for a push without any (LANDING #107).
             "workflows" => Out::Json(200, workflows(&g, o)?),
