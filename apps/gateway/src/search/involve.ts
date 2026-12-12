@@ -1,7 +1,8 @@
 // Involvement search (projects/platform/notebooks/search.md, S3): the issues and pull requests a
 // person is involved in, across repositories, from that person's own Inbox DO, with no global
-// table. The Repo DO's outbox puts a snapshot of the item (`involved`) on each issue and pull
-// request event (events/emit.ts); the notify consumer sends it to everyone the item involves and
+// table. The Repo DO's outbox puts a snapshot of the item (`involved`) on an issue or pull
+// request event when the index would see a change (involveChanged; events/emit.ts); the notify
+// consumer sends it to everyone the item involves and
 // to the owners of the agents among them (events/notify.ts); each Inbox DO keeps one row per item
 // (migrations/inbox/0003-involve.sql) and answers author:, assignee:, mentions:, commenter:,
 // review-requested:, involves:, is:, label:, draft: and title words for its principal.
@@ -58,6 +59,40 @@ export function involvedOf(sql: SqlStorage, numbers: number[]): Involved[] {
       mentions: list("SELECT login FROM issue_mentions WHERE issue = ? ORDER BY login LIMIT ?"),
     };
   });
+}
+
+/**
+ * How far updated_at (and the comment count) may move before an event sends the item again on
+ * that alone: involvement search's `updated` sort and filters, and `comments`, are accurate to
+ * this. Every event sent its snapshot to everyone involved before, so 100 comments on an issue
+ * with 12 people made 1,200 Inbox writes; now they make one.
+ */
+export const INVOLVE_STEP_MS = 3_600_000;
+
+/** A snapshot's fields that matter to the index, without the ones that move on every event. */
+function digestOf(it: Involved): string {
+  const { updated_at: _u, comments: _c, ...rest } = it;
+  return JSON.stringify(rest);
+}
+
+/** Of `items`, those to send: never sent, changed in a field the index uses, or an hour newer. */
+export function involveChanged(sql: SqlStorage, items: Involved[]): Involved[] {
+  if (!items.length) return [];
+  const sent = new Map(
+    sql
+      .exec<{ issue: number; digest: string; updated_at: number }>("SELECT issue, digest, updated_at FROM _involve_sent WHERE issue IN (SELECT value FROM json_each(?))", JSON.stringify(items.map((i) => i.number)))
+      .toArray()
+      .map((r) => [r.issue, r]),
+  );
+  return items.filter((it) => {
+    const s = sent.get(it.number);
+    return !s || s.digest !== digestOf(it) || it.updated_at - s.updated_at >= INVOLVE_STEP_MS;
+  });
+}
+
+/** Record `items` as sent (after the send succeeded, so a failed one goes again). */
+export function involveSent(sql: SqlStorage, items: Involved[]): void {
+  for (const it of items) sql.exec("INSERT OR REPLACE INTO _involve_sent (issue, digest, updated_at) VALUES (?, ?, ?)", it.number, digestOf(it), it.updated_at);
 }
 
 /** The issue or pull request an event is about, if any (it carries a snapshot). */

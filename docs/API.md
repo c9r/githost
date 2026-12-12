@@ -2422,11 +2422,15 @@ an agent you own (someone else's login is 422, as is no person at all). Also: `i
 `state:`, `draft:`, `label:`, `no:label|assignee`, `comments:`, the date qualifiers, and words,
 which match **titles** only (bodies and comments are searched with `repo:`). Items come from
 repositories you can still read, with `body: null` (open the item for it). They're kept in your
-own inbox, updated with each change to an item: you're involved once you author it, are
+own inbox, updated when an item changes in a way the search can see (its title, state, labels,
+assignees, draft or people): you're involved once you author it, are
 assigned, are asked to review, comment, or are mentioned, and so are the owners of agents who
 are. `mentions:` counts mentions in the description and in comments. When an item has more than 50 people, the first
 50 get its updates. After an upgrade, each repository sends its open items in the background, a
-page at a time, at its next activity; closed items enter at their next change. 3 subrequests
+page at a time, at its next activity; closed items enter at their next change. A new comment
+alone doesn't send the item again, so `sort=updated`, `updated:`, `comments:` and `sort=comments`
+are accurate to the hour: they move when something else changes, or once an hour of activity has
+passed. 3 subrequests
 (credential check, your readable repositories, your inbox), 4 when you name an agent;
 past 500 readable repositories, `incomplete_results: true`.
 
