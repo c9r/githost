@@ -58,6 +58,13 @@ test("the scan: the tracked tree and the commits being landed, by file:line and 
     assert.equal(hits.length, 2, hits.join("\n"));
     assert.match(hits[0], /^notes\.md:2: home path: /);
     assert.match(hits[1], /^commit [0-9a-f]{8}: program folder: /);
+    // The likeliest slip: a home path in a commit message alone, the tree clean.
+    git("rm", "-q", "notes.md");
+    git("commit", "-q", "-m", `tidy\n\nran the gate in ${U}ana/src/githost`);
+    git("branch", "-f", "base", "HEAD~1");
+    const msg = checkPaths(dir, "base");
+    assert.equal(msg.length, 1, msg.join("\n"));
+    assert.match(msg[0], /^commit [0-9a-f]{8}: home path: ran the gate in /);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
