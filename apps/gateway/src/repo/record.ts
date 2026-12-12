@@ -166,6 +166,19 @@ export function bumpRecordGen(sql: SqlStorage): void {
   sql.exec("INSERT INTO meta (k, v) VALUES ('record_gen', '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1");
 }
 /**
+ * The first record of a repository that had branches before records existed (an upgrade, a
+ * restore): no summary, no ref update counted, but branches. Counts one, so the summary is stale
+ * and computed; true when it did. Called on reads (GET /record, the repository's GET), not on
+ * every DO write, so an untouched repository arms nothing.
+ */
+export function recordFirst(sql: SqlStorage): boolean {
+  if (recordGen(sql) > 0 || sql.exec("SELECT 1 FROM record_summary WHERE id = 1").toArray().length) return false;
+  if (!sql.exec("SELECT 1 FROM refs WHERE name LIKE 'refs/heads/%' LIMIT 1").toArray().length) return false;
+  bumpRecordGen(sql);
+  return true;
+}
+
+/**
  * True when the stored summary is older than the refs. A repository whose refs never moved has
  * nothing to summarize: not stale, so nothing is armed (its alarm stays its other passes').
  */
