@@ -15,6 +15,21 @@ export const MAX_DIFF_PIXELS = 0;
  * Also hides the caret and scrollbars, stops animations and transitions, and turns off font smoothing.
  */
 export async function normalize(page, { now, mask = [] }) {
+  // Islands first: one that hydrates after this would re-render its rows from the wall clock (raw
+  // relative times, unmasked ids) under a mark that says the page is normalized. client:visible
+  // islands wait to be seen, so each is scrolled to in turn; Astro drops `ssr` once it has hydrated.
+  await page.evaluate(async () => {
+    const islands = [...document.querySelectorAll("astro-island[ssr]")];
+    if (!islands.length) return;
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    for (const el of islands) {
+      el.scrollIntoView({ block: "center" });
+      for (let i = 0; el.hasAttribute("ssr") && i < 600; i++) await frame();
+      if (el.hasAttribute("ssr")) throw new Error(`an island never hydrated: ${el.getAttribute("component-url")}`);
+    }
+    window.scrollTo(0, 0);
+    await frame(); await frame();
+  });
   await page.evaluate(({ now, mask }) => {
     const relative = (ms) => {
       const s = Math.round((now - ms) / 1000);
