@@ -3,12 +3,11 @@
 // with `?for=<agent>`, the tokens of an agent you own. List, generate (`?new=1`; the secret is
 // shown once, in this response, never in a URL), revoke (`?confirm=revoke&id=`). The API decides
 // who may manage whose tokens: a refusal is a 404 here, as for any page you can't see.
-import Blankslate from "../../components/Blankslate.astro";
-import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
 import CloneUrl from "../../components/CloneUrl.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
+import Icon from "../../components/Icon.astro";
 import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
@@ -94,37 +93,42 @@ const isAgent = !!agent || me?.kind === "agent";
     )}
 
     {showForm && (
-      <Box title="New token" level={2} id="new">
-        <form method="post" action={here} class="stack token-form">
-          {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
-          <div class="field">
-            <label for="token-name">Name</label>
-            <input id="token-name" name="name" type="text" required maxlength="100" autocomplete="off" placeholder="ci-deploy, laptop, review-bot" />
-            <span class="hint">What it's for, so you know what breaks if you revoke it.</span>
-          </div>
-          <div class="field">
-            <label for="token-expires">Expiration</label>
-            <select id="token-expires" name="expires">
-              {DAYS.map((d) => <option value={String(d)} selected={d === 90}>{d} days</option>)}
-              {isAgent && <option value="never">No expiration (agents only)</option>}
-            </select>
-          </div>
-          <fieldset>
-            <legend>Repository access</legend>
-            <label class="choice"><input type="radio" name="repositories" value="all" checked /> All repositories {whose} can reach</label>
-            <label class="choice"><input type="radio" name="repositories" value="selected" /> Only these repositories</label>
-            <div class="field token-repos">
-              <label for="token-repos" class="sr-only">Repositories</label>
-              <textarea id="token-repos" name="repos" class="mono" rows="3" placeholder="acceptance/atlas" aria-describedby="token-repos-hint"></textarea>
-              <span class="hint" id="token-repos-hint">One <code>owner/name</code> per line, used with “Only these repositories”.</span>
+      <section class="set-sec" aria-labelledby="new-h" id="new">
+        <h2 id="new-h">New token</h2>
+        <form method="post" action={here} class="set-sheet">
+          <div class="set-body">
+            {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+            <div class="token-two">
+              <div class="field">
+                <label for="token-name">Name</label>
+                <input id="token-name" name="name" type="text" required maxlength="100" autocomplete="off" placeholder="ci-deploy, laptop, review-bot" aria-describedby="token-name-hint" />
+                <span class="hint" id="token-name-hint">What it's for, so you know what breaks if you revoke it.</span>
+              </div>
+              <div class="field">
+                <label for="token-expires">Expiration</label>
+                <select id="token-expires" name="expires">
+                  {DAYS.map((d) => <option value={String(d)} selected={d === 90}>{d} days</option>)}
+                  {isAgent && <option value="never">No expiration (agents only)</option>}
+                </select>
+              </div>
             </div>
-          </fieldset>
-          <fieldset>
-            <legend>Permissions</legend>
+            <fieldset class="token-set">
+              <legend>Repository access</legend>
+              <label class="token-choice"><input type="radio" name="repositories" value="all" checked /> All repositories {whose} can reach</label>
+              <label class="token-choice"><input type="radio" name="repositories" value="selected" /> Only these repositories</label>
+              <div class="field token-repos">
+                <label for="token-repos" class="sr-only">Repositories</label>
+                <textarea id="token-repos" name="repos" class="mono" rows="2" placeholder="acceptance/atlas" aria-describedby="token-repos-hint"></textarea>
+                <span class="hint" id="token-repos-hint">One <code>owner/name</code> per line, used with “Only these repositories”.</span>
+              </div>
+            </fieldset>
+          </div>
+          <fieldset class="token-set token-perms-set">
+            <legend class="token-perms-h">Permissions</legend>
             <ul class="token-perms">
               {TOKEN_PERMISSIONS.map((p) => (
                 <li>
-                  <label for={`perm-${p.key}`}>{p.label} <span class="hint">{p.hint}</span></label>
+                  <label for={`perm-${p.key}`}><span class="token-perm-name">{p.label}</span> <span class="token-perm-hint">{p.hint}</span></label>
                   <select id={`perm-${p.key}`} name={`perm-${p.key}`}>
                     <option value="">No access</option>
                     <option value="read" selected={p.key === "metadata"}>Read</option>
@@ -134,58 +138,119 @@ const isAgent = !!agent || me?.kind === "agent";
               ))}
             </ul>
           </fieldset>
-          <div class="row">
-            <Button type="submit" variant="primary" name="action" value="create">Generate token</Button>
+          <div class="set-foot">
+            <p class="set-foot-note">Never more than {whose === "your account" ? "you" : whose} may do.</p>
             <Button href={here}>Cancel</Button>
+            <Button type="submit" variant="primary" name="action" value="create">Generate token</Button>
           </div>
         </form>
-      </Box>
+      </section>
     )}
 
-    {confirming && (
-      <Confirm id="revoke" title={`Revoke “${confirming.name}”?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
-        Anything using it is refused from its next request: git and the API alike. This can't be undone; generate a new token to restore access.
-        <input slot="fields" type="hidden" name="id" value={confirming.id} />
-      </Confirm>
-    )}
-
-    <section aria-labelledby="tokens-h" class="stack-sm">
-      <h2 id="tokens-h">{agent ? `${agent}'s tokens` : "Your tokens"}</h2>
-      {tokens.length === 0 ? (
-        <Blankslate icon="key" title="No tokens yet">Generate one for each place that needs access, so you can revoke one without breaking the others.</Blankslate>
-      ) : (
-        <Box flush>
-          <ul class="box-rows">
+    <section aria-labelledby="tokens-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="tokens-h">{agent ? `${agent}'s tokens` : "Your tokens"}</h2>
+        {tokens.length > 0 && <p class="set-count">{tokens.filter((t) => !t.revokedAt).length} active</p>}
+      </div>
+      <div class="set-sheet">
+        {tokens.length === 0 ? (
+          <p class="set-empty"><Icon name="key" /> No tokens yet. Generate one for each place that needs access, so you can revoke one without breaking the others.</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="tokens-h">
             {tokens.map((t) => {
               const expired = t.expiresAt !== null && t.expiresAt <= now;
+              const dead = !!t.revokedAt || expired;
               return (
-                <li class="box-row token-row">
-                  <span class="box-row-main">
-                    <strong>{t.name}</strong> {t.revokedAt ? <Label size="sm" variant="danger">revoked</Label> : expired ? <Label size="sm" variant="attention">expired</Label> : null}
-                    <span class="box-row-meta token-meta">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : t.repositories.join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</span>
-                    <span class="box-row-meta token-meta">
-                      {t.expiresAt === null ? "Never expires" : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} /></>}
-                      {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
-                    </span>
-                  </span>
-                  {!t.revokedAt && <span class="box-row-side"><Button size="sm" variant="outline-danger" href={withQ({ confirm: "revoke", id: t.id })}>Revoke…</Button></span>}
+                <li class:list={["token-row", { dead }]}>
+                  <div class="set-row">
+                    <div class="set-who">
+                      <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
+                      <div class="set-row-main">
+                        <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt ? <Label size="sm" variant="danger">revoked</Label> : expired ? <Label size="sm" variant="attention">expired</Label> : null}</p>
+                        <p class="set-row-d token-what">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : t.repositories.join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</p>
+                        <p class="set-row-d">
+                          {t.expiresAt === null ? "Never expires" : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} /></>}
+                          {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
+                        </p>
+                      </div>
+                    </div>
+                    {!t.revokedAt && confirming !== t && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: t.id })} aria-label={`Revoke ${t.name}`}>Revoke…</Button></div>}
+                  </div>
+                  {confirming === t && (
+                    <Confirm id="revoke" title={`Revoke “${t.name}”?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>
+                      Anything using it is refused from its next request: git and the API alike. This can't be undone; generate a new token to restore access.
+                      <input slot="fields" type="hidden" name="id" value={t.id} />
+                    </Confirm>
+                  )}
                 </li>
               );
             })}
           </ul>
-        </Box>
-      )}
+        )}
+      </div>
     </section>
   </div>
 </SettingsLayout>
 <style>
   .token-once { display: block; margin-bottom: var(--space-2); }
-  .token-meta { display: block; }
-  .token-perms { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
-  .token-perms li { display: grid; grid-template-columns: minmax(0, 1fr) 11rem; gap: var(--space-3); align-items: center; }
-  .token-perms label .hint { display: block; }
-  .token-repos { margin-top: var(--space-2); }
-  @media (max-width: 30rem) {
-    .token-perms li { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .token-two {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 12rem;
+    gap: var(--space-4);
+    align-items: start;
+  }
+  .token-two .field, .token-repos { margin: 0; }
+  .token-set {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .token-set legend {
+    padding: 0;
+    margin-bottom: var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: var(--fw-medium);
+  }
+  .token-choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .token-repos { padding-left: calc(var(--space-2) + 16px); }
+  .token-perms-set { border-top: 1px solid var(--border-default); }
+  .token-perms-set > legend.token-perms-h {
+    float: left;
+    width: 100%;
+    margin: 0;
+    padding: var(--space-3) var(--card-pad);
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .token-perms { clear: both; list-style: none; margin: 0; padding: 0; }
+  .token-perms li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 11rem;
+    gap: var(--space-3);
+    align-items: center;
+    padding: var(--space-2) var(--card-pad);
+  }
+  .token-perms li + li { border-top: 1px solid var(--border-muted); }
+  .token-perms label { font-size: var(--text-sm); }
+  .token-perm-name { font-weight: var(--fw-medium); }
+  .token-perm-hint { display: block; color: var(--fg-muted); font-size: var(--text-meta); }
+  .token-name { font-size: var(--text-body); }
+  .token-what { overflow-wrap: anywhere; }
+  .dead .token-name { color: var(--fg-muted); }
+  @media (max-width: 33.99rem) {
+    .token-two { grid-template-columns: minmax(0, 1fr); }
+    .token-perms li { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding-inline: var(--space-4); }
+    .token-perms-set > legend.token-perms-h { padding-inline: var(--space-4); }
+    .set-foot { flex-wrap: wrap; }
+    .set-foot-note { flex-basis: 100%; }
   }
 </style>

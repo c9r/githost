@@ -2,8 +2,8 @@
 // administrators' POST /api/v3/search/reindex. Commits and issues are per repository, for the
 // repositories `repo:` names (src/search/scoped.ts): Account DO 1 (verify) + ≤5 Repo DO (access
 // and the query, one call each) + for commits engine 1 (display data from git) = ≤7.
-// Repositories: Account DO 1 + Index 1 (readable repositories) + DB_ACCOUNTS 1 (repos_fts,
-// src/search/repos.ts) = 3; with repo: the readable check is authorizeAll's instead of the Index's.
+// Repositories: Account DO 1 + the caller's Tenant 1 (readable repositories) + DB_ACCOUNTS 1 (repos_fts,
+// src/search/repos.ts) = 3; with repo: the readable check is authorizeAll's instead of the Tenant's.
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import { invalid, intParam, links } from "./api";
@@ -15,6 +15,9 @@ import { apiUrl, handleOf, htmlUrl, repoObject } from "./names";
 import type { IssueRow, Page, RepoSearchReq } from "./repo";
 import { askRepos, CANNOT, MAX_REPO_QUALIFIERS, mergePage, missingScope, withMe } from "./scoped";
 import { type SearchEnv, canReposEach, caller, readableNames } from "./seam";
+import { readableEach } from "../auth/readable";
+import { lookupAccounts } from "../registry-client";
+import { inboxStub } from "../events/notify";
 
 /** Readable repositories one request filters to; past that, `incomplete_results`. */
 export const MAX_READABLE = 500;
@@ -56,8 +59,9 @@ export async function metaApi(req: Request, env: SearchEnv, url: URL, kind: "rep
   const offset = (page - 1) * per;
   if (kind === "repositories") return repositories(req, env, url, parsed, { sort, order, offset, per, page });
 
-  // Commits and issues: per repository, for the repositories repo: names (src/search/scoped.ts).
-  if (!parsed.repos) return missingScope(kind);
+  // Commits and issues: per repository, for the repositories repo: names (src/search/scoped.ts);
+  // issues without repo: but about the caller or its agents, from the caller's Inbox DO.
+  if (!parsed.repos) return kind === "issues" && parsed.people.length ? involvement(req, env, url, parsed, { sort, order, offset, per, page }) : missingScope(kind);
   const one = new Set(parsed.repos).size === 1;
   // One repository pages itself; several each return their first offset + per, merged here.
   const p: Page = one ? { offset, limit: per, sort, order } : { offset: 0, limit: offset + per, sort, order };
@@ -180,6 +184,45 @@ async function repositories(
     score: x.score,
   }));
   return page_(req, url, origin, o.page, o.per, r.total, more, items);
+}
+
+/**
+ * GET /search/issues without repo:, for the caller's own involvement (search/involve.ts): every
+ * person qualifier must be @me, the caller, or an agent the caller owns. Verify + the readable
+ * repositories (one DB_INDEX query) + DB_ACCOUNTS 1 (only when a login other than the caller's
+ * is named) + the caller's Inbox DO: ≤4. Repositories past MAX_READABLE: incomplete_results.
+ */
+async function involvement(
+  req: Request, env: SearchEnv, url: URL, parsed: MetaQuery, o: { sort: string | null; order: "asc" | "desc"; offset: number; per: number; page: number },
+): Promise<Response> {
+  if (parsed.owners) return missingScope("issues");
+  const page = await readableEach(env, req, ["issues:read", "pulls:read"], { limit: MAX_READABLE });
+  const s = page.subject;
+  if (s.type === "Anonymous") return json({ message: "Requires authentication" }, 401);
+  const me = s.login.toLowerCase();
+  const q: MetaQuery = { ...parsed, people: parsed.people.map((p) => ({ ...p, login: p.login === "@me" ? me : p.login.toLowerCase() })) };
+  const others = [...new Set(q.people.map((p) => p.login).filter((l) => l !== me))];
+  if (others.length) {
+    const mine = new Set((await lookupAccounts(env, others)).filter((a) => a.type === "Bot" && a.owner?.toLowerCase() === me).map((a) => a.login.toLowerCase()));
+    if (others.some((l) => !mine.has(l))) return missingScope("issues");
+  }
+  const issues = (page.repos["issues:read"] ?? []).map((r) => handleOf(r.full_name));
+  const pulls = (page.repos["pulls:read"] ?? []).map((r) => handleOf(r.full_name));
+  const kinds = { issues: !parsed.is.includes("pr"), pulls: !parsed.is.includes("issue") };
+  // Issues from repositories whose issues the caller reads, pull requests from those whose pulls it reads.
+  const ask = (k: "issues" | "pulls") =>
+    inboxStub(env, me).searchInvolved(q, k === "issues" ? issues : pulls, { issues: k === "issues", pulls: k === "pulls" }, { offset: 0, limit: o.offset + o.per, sort: o.sort, order: o.order });
+  const same = issues.length === pulls.length && issues.every((n, i) => n === pulls[i]);
+  const parts = same
+    ? [await inboxStub(env, me).searchInvolved(q, issues, kinds, { offset: o.offset, limit: o.per, sort: o.sort, order: o.order })]
+    : await Promise.all([kinds.issues ? ask("issues") : null, kinds.pulls ? ask("pulls") : null].filter((x) => x !== null));
+  const total = parts.reduce((n, r) => n + r.total, 0);
+  const col = o.sort === "created" ? "created_at" : o.sort === "comments" ? "comments" : "updated_at";
+  const dir = o.order === "asc" ? 1 : -1;
+  const rows = same ? parts[0].rows : mergePage(parts.map((r) => r.rows), (a, b) => dir * (a[col] - b[col]), o.offset, o.per);
+  const origin = publicOrigin(env, url);
+  const items = rows.map((x) => issueItem(origin, { ...x, body: "", score: 1 }, repoObject(origin, x.repo)));
+  return page_(req, url, origin, o.page, o.per, total, page.next !== null, items);
 }
 
 /** A GitHub issue search item (the issue object, with `pull_request` for pull requests, and `score`). */
