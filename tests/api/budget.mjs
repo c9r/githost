@@ -73,6 +73,8 @@ export const CEILINGS = {
   "GET /api/repos/{r}/record": 4,
   // A board (src/repo/record.ts readBoard): authorize ≤3 + 1 Repo DO read of the issue index.
   "GET /api/repos/{r}/record/board": 4,
+  // One decision (src/repo/record.ts readDecision): authorize ≤3 + 1 Repo DO read of the index, its pusher joined there.
+  "GET /api/repos/{r}/decisions/{path}": 4,
   "GET /api/v3/notifications": 2,
   "GET /api/v3/notifications/count": 2,
   "GET /api/v3/notifications/threads/{id}": 2,
@@ -234,11 +236,13 @@ export function routeOf(method, path) {
       .replace(/^\/orgs\/[^/]+/, "/orgs/{org}")
       .replace(/\/teams\/[^/]+/, "/teams/{t}")
       .replace(/\/(members|grants)\/[^/]+/, "/$1/{u}")
-      .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}");
+      .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}")
+      .replace(/^(\/repos\/\{r\}\/decisions)\/.+$/, "$1/{path}");
     const platform =
       /^\/(session|me|principals|users|agents|orgs|events|instance|signin)(\/|$)/.test(s) ||
       /^\/admin\/(orgs\/\{org\}\/members|repos\/\{r\}\/grants)\/\{u\}$/.test(s) ||
-      /^\/repos(\/\{r\}(\/(grants|teams|protected|log|record|events)(\/|$)|$))?$/.test(s);
+      /^\/repos(\/\{r\}(\/(grants|teams|protected|log|record|events)(\/|$)|$))?$/.test(s) ||
+      /^\/repos\/\{r\}\/(record\/board|decisions\/\{path\})$/.test(s);
     return platform ? `${method} /api${s}` : null;
   }
   // git: the auth path (authorize's calls) is platform's; the transport is code's.
@@ -432,10 +436,10 @@ export async function budgetChecks({ BASE, TOKEN, call, ok, check, expect, eq, u
     expect(a.status === 201, `acceptance agent ${a.status}`);
     const log = await call("GET", `/acceptance/repos/${name}/log`, admin);
     expect(log.status === 200, `log ${log.status}`);
-    for (const path of [`/api/repos/${name}`, `/api/repos/${name}/log?limit=1000`, `/api/repos/${encodeURIComponent(big)}`, `/api/repos/${encodeURIComponent(big)}/events?limit=100`, `/api/repos/${name}/record`, `/api/repos/${name}/record?project=projects/x`, `/api/repos/${name}/record/board`, `/api/repos/${encodeURIComponent(big)}/record`]) {
+    for (const path of [`/api/repos/${name}`, `/api/repos/${name}/log?limit=1000`, `/api/repos/${encodeURIComponent(big)}`, `/api/repos/${encodeURIComponent(big)}/events?limit=100`, `/api/repos/${name}/record`, `/api/repos/${name}/record?project=projects/x`, `/api/repos/${name}/record/board`, `/api/repos/${name}/decisions/decisions/x.md`, `/api/repos/${encodeURIComponent(big)}/record`]) {
       const g = await call("GET", path, admin);
       // A repository without .githost/ has no record (404), nor projects, at the same cost as one with.
-      expect(g.status === 200 || (/\/record(\/board)?(\?|$)/.test(path) && g.status === 404), `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`);
+      expect(g.status === 200 || (/\/(record(\/board)?(\?|$)|decisions\/)/.test(path) && g.status === 404), `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`);
     }
     const st = await fetch(`${BASE}/${name}.git/info/refs?service=git-receive-pack`, { headers: { authorization: basic(agents[99]).auth } });
     await st.arrayBuffer();
