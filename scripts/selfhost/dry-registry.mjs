@@ -10,8 +10,11 @@ const sha = (b) => `sha256:${createHash("sha256").update(b).digest("hex")}`;
 const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
 const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
 
-/** auth: "bearer" (GHCR-like) or { basic: "user:pass" } (Cloudflare-like). */
-export async function startRegistry({ auth }) {
+/**
+ * auth: "bearer" (GHCR-like) or { basic: "user:pass" } (Cloudflare-like). tokenBasic: with "bearer",
+ * the token endpoint takes only these Basic credentials, like a private GHCR package.
+ */
+export async function startRegistry({ auth, tokenBasic }) {
   const blobs = new Map();
   const manifests = new Map(); // `${repo}@${ref}` -> { bytes, type }
   const uploads = new Map();
@@ -23,6 +26,8 @@ export async function startRegistry({ auth }) {
       res.writeHead(status, headers);
       res.end(body);
     };
+    if (url.pathname === "/token" && tokenBasic && req.headers.authorization !== `Basic ${Buffer.from(tokenBasic).toString("base64")}`)
+      return send(401, "unauthorized");
     if (url.pathname === "/token") return send(200, JSON.stringify({ token: "dry-run-token" }), { "content-type": "application/json" });
     const h = req.headers.authorization ?? "";
     const okAuth = auth === "bearer" ? h === "Bearer dry-run-token" : h === `Basic ${Buffer.from(auth.basic).toString("base64")}`;

@@ -89,8 +89,10 @@ const isIndex = (t) => t === MANIFEST_TYPES[0] || t === MANIFEST_TYPES[1];
 const sha256 = (buf) => `sha256:${createHash("sha256").update(buf).digest("hex")}`;
 
 /**
- * A registry client. `base` is "https://ghcr.io"; `auth` is `{ basic: "user:pass" }`, or omitted for
- * anonymous pulls, which follow a 401's `WWW-Authenticate: Bearer` challenge to a token.
+ * A registry client. `base` is "https://ghcr.io"; `auth` is `{ basic: "user:pass" }` (sent on every
+ * request, as Cloudflare's registry takes it), `{ token: "user:pass" }` (sent only to the token
+ * endpoint a 401's `WWW-Authenticate: Bearer` challenge names, as GHCR takes a personal access token
+ * for a private package), or omitted for anonymous pulls through the same challenge.
  */
 export function registry(base, { auth, fetch: f = fetch } = {}) {
   let bearer = null;
@@ -99,6 +101,13 @@ export function registry(base, { auth, fetch: f = fetch } = {}) {
     ...(auth?.basic ? { authorization: `Basic ${Buffer.from(auth.basic).toString("base64")}` } : {}),
     ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
   });
+  // A refusal while pulling: say what fixes it (pushes to Cloudflare's registry use basic auth).
+  const denied = (status) =>
+    (status !== 401 && status !== 403) || auth?.basic
+      ? ""
+      : auth?.token
+        ? " (the registry refused GITHOST_GHCR_TOKEN: it needs read:packages, from a user who can see the package)"
+        : " (a private package needs GITHOST_GHCR_TOKEN)";
   async function call(method, path, init = {}) {
     const url = /^https?:/.test(path) ? path : `${base}${path}`;
     let res = await f(url, { method, ...init, headers: headers(init.headers) });
@@ -110,8 +119,9 @@ export function registry(base, { auth, fetch: f = fetch } = {}) {
       const t = new URL(params.realm);
       if (params.service) t.searchParams.set("service", params.service);
       if (params.scope) t.searchParams.set("scope", params.scope);
-      const tr = await f(t);
-      if (!tr.ok) throw new Error(`${base}: token ${tr.status}`);
+      const tr = await f(t, auth?.token ? { headers: { authorization: `Basic ${Buffer.from(auth.token).toString("base64")}` } } : {});
+      if (!tr.ok)
+        throw new Error(`${base}: token ${tr.status}${denied(tr.status)}`);
       const tj = await tr.json();
       bearer = tj.token ?? tj.access_token;
       res = await f(url, { method, ...init, headers: headers(init.headers) });
@@ -123,7 +133,7 @@ export function registry(base, { auth, fetch: f = fetch } = {}) {
     async manifest(repo, ref) {
       const res = await call("GET", `/v2/${repo}/manifests/${ref}`, { headers: { accept: MANIFEST_TYPES.join(", ") } });
       if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`${base}/v2/${repo}/manifests/${ref}: ${res.status}`);
+      if (!res.ok) throw new Error(`${base}/v2/${repo}/manifests/${ref}: ${res.status}${denied(res.status)}`);
       const bytes = Buffer.from(await res.arrayBuffer());
       const type = (res.headers.get("content-type") ?? JSON.parse(bytes).mediaType ?? "").split(";")[0];
       return { bytes, type, digest: sha256(bytes) };
