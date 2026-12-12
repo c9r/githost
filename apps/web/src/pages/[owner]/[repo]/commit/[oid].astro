@@ -64,7 +64,8 @@ const body = bodyOf(c.message);
   .ch-ids > div { display: contents; }
   .ch-ids dt { color: var(--fg-muted); }
   .ch-ids dd { margin: 0; }
-  .ch-ids dd.mono { font-size: var(--text-xs); }
+  /* The full id wraps on a phone rather than running past the card. */
+  .ch-ids dd.mono { font-size: var(--text-xs); overflow-wrap: anywhere; min-width: 0; }
   pre.message { margin: 0; padding: var(--space-3) var(--card-pad); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; color: var(--fg-default); background: var(--bg-subtle); border: 1px solid var(--border-muted); border-radius: var(--radius-md); white-space: pre-wrap; }
   @media (max-width: 47.99rem) { .ch-card { grid-template-columns: minmax(0, 1fr); } .ch-title { font-size: var(--text-xl); } }
   /* Commit bodies are hard-wrapped by their authors; on phones keep their lines and scroll,
