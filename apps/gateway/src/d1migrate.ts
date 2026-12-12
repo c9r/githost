@@ -10,6 +10,7 @@
 
 import { appliedMigrations, recordMigration } from "./migrate";
 import accounts0001 from "../migrations/d1-accounts/0001-registry.sql";
+import accounts0002 from "../migrations/d1-accounts/0002-repos-fts.sql";
 import index0001 from "../migrations/d1-index/0001-index.sql";
 
 export interface D1Migration {
@@ -20,7 +21,10 @@ export interface D1Migration {
 
 /** Each database's files, in order (versions from 1, climbing by 1). */
 export const D1_MIGRATIONS = {
-  accounts: [{ version: 1, name: "registry", sql: accounts0001 }],
+  accounts: [
+    { version: 1, name: "registry", sql: accounts0001 },
+    { version: 2, name: "repos-fts", sql: accounts0002 },
+  ],
   index: [{ version: 1, name: "index", sql: index0001 }],
 } as const satisfies Record<string, readonly D1Migration[]>;
 

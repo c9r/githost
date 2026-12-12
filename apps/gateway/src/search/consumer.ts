@@ -1,7 +1,7 @@
 // The search queue's consumer: builds each repository's code index and commit index, which live
 // in its own Repo DO (src/search/repo.ts). Per `{repo}` message, at most 7 subrequests: Repo DO
-// manifest + state, the Search DO (the repository's row, and its old manifest to adopt; until
-// S2/S4), engine index, Repo DO swap, R2 delete, and the commit walk's first message: 7. Per `{repo, kind: "commits"}`, at most 7: Repo DO
+// manifest + state, the Search DO (its old manifest to adopt, while the Repo DO has none; until
+// S4), engine index, Repo DO swap, R2 delete, and the commit walk's first message: 7. Per `{repo, kind: "commits"}`, at most 7: Repo DO
 // state + walk, two steps of engine log + Repo DO insert, and a re-enqueue if the walk isn't
 // done. Batches hold at most 2 messages (wrangler.jsonc), so an invocation makes at most 14 of
 // its 16. Issue and pull request text needs no queue: the Repo DO's triggers index it as it's
@@ -11,7 +11,6 @@ import { repoStub } from "../env";
 import type { EngineCommit } from "./meta";
 import type { CommitWalk, Manifest, Segment } from "./repo";
 import { type IndexMessage, type SearchMessage, work } from "./message";
-import { fullOf, ownerOf } from "./names";
 import { type SearchEnv, repoFullName, searchStub } from "./seam";
 
 export const MAX_BATCH = 2;
@@ -35,31 +34,25 @@ export const LOG_PAGES = 2;
 const tipOf = (st: RepoState) => (st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined);
 
 /**
- * The Search DO's part of an index run, one call while search moves into the Repo DO: the
- * repository's row for repository search (until it moves to DB_ACCOUNTS repos_fts, S2), and the
- * code manifest the repository had there, adopted as the base of its first index in the Repo DO
- * so nothing is rebuilt and its segments stay referenced. Remove with the Search class
- * (projects/platform/notebooks/search.md, "Removing the Search DO").
+ * The code manifest a repository had in the Search DO, adopted as the base of its first index in
+ * the Repo DO so nothing is rebuilt and its segments stay referenced; asked only while the Repo DO
+ * has none. Remove with the Search class (projects/platform/notebooks/search.md, "Removing the
+ * Search DO"). Repository search's row moved to the Registry (S2: registry.ts repo_facts).
  */
-async function searchDoPart(env: SearchEnv, repo: string, st: RepoState, at: number): Promise<Manifest | null> {
+async function adoptedManifest(env: SearchEnv, repo: string): Promise<Manifest | null> {
   if (!env.SEARCH) return null;
-  const tip = tipOf(st);
-  const old = (await searchStub(env).upsertRepoAndManifest({
-    repo, owner: ownerOf(repo).toLowerCase(), name: fullOf(repo).split("/")[1], description: null,
-    default_branch: st.head ? st.head.replace(/^refs\/heads\//, "") : null,
-    created_at: at, pushed_at: tip ? at : null,
-  })) as (Manifest & { repo?: string }) | null;
+  const old = (await searchStub(env).manifest(repo)) as (Manifest & { repo?: string }) | null;
   return old ? { indexed: old.indexed, segments: old.segments, updatedAt: old.updatedAt, stats: old.stats } : null;
 }
 
 /** Index `repo`'s code at its current default-branch tip, if the index isn't there already. */
-export async function indexRepo(env: SearchEnv, repo: string, at = Date.now()): Promise<{ outcome: IndexOutcome; st: RepoState }> {
+export async function indexRepo(env: SearchEnv, repo: string): Promise<{ outcome: IndexOutcome; st: RepoState }> {
   const stub = repoStub(env, repoFullName(repo));
   const [here, st] = await Promise.all([stub.codeManifest() as Promise<Manifest | null>, stub.stateFor([])]);
-  const adopted = await searchDoPart(env, repo, st, at);
   const tip = tipOf(st);
   if (!tip) return { outcome: "empty", st };
   if (here?.indexed === tip) return { outcome: "current", st };
+  const adopted = here ? null : await adoptedManifest(env, repo);
   // Compare-and-swap against what the Repo DO holds (null), whatever base the engine started from.
   const base = here ?? adopted;
   const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/search/index`, {
@@ -87,9 +80,9 @@ export async function indexRepo(env: SearchEnv, repo: string, at = Date.now()): 
   return { outcome: r.swapped ? "indexed" : "raced", st };
 }
 
-/** Code (and the repository's row), then start the commit walk if there's a branch. */
-async function indexAll(env: SearchEnv, repo: string, at: number): Promise<IndexOutcome> {
-  const { outcome, st } = await indexRepo(env, repo, at);
+/** Code, then start the commit walk if there's a branch. */
+async function indexAll(env: SearchEnv, repo: string): Promise<IndexOutcome> {
+  const { outcome, st } = await indexRepo(env, repo);
   if (tipOf(st)) await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
   return outcome;
 }
@@ -141,13 +134,15 @@ export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv
     const key = `${w.kind === "commits" ? "c" : w.kind === "deleted" ? "d" : "r"}:${w.repo}`;
     byRepo.set(key, [...(byRepo.get(key) ?? []), { m, w }]);
   }
-  for (const [key, items] of byRepo) {
+  // Deletions first: a repository deleted and made again within one batch must not adopt the old
+  // one's Search DO manifest (adoptedManifest) before the drop.
+  for (const [key, items] of [...byRepo].sort(([a], [b]) => Number(b.startsWith("d:")) - Number(a.startsWith("d:")))) {
     const repo = key.slice(2);
     const msgs = items.map((i) => i.m);
     try {
       if (key.startsWith("d:")) {
-        // A deleted repository: its Search DO rows, a page per call, re-enqueued while rows remain
-        // (until S2/S4; the Repo DO's own index went with its wipe).
+        // A deleted repository: its Search DO rows (the manifest a new one mustn't adopt), a page
+        // per call, re-enqueued while rows remain (until S4; the Repo DO's own index went with its wipe).
         if (env.SEARCH && (await searchStub(env).dropRepo(repo))) await env.SEARCH_INDEX?.send({ repo, kind: "deleted" });
         for (const m of msgs) m.ack();
         continue;
@@ -157,8 +152,7 @@ export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv
         for (const m of msgs) m.ack();
         continue;
       }
-      const at = Math.max(...items.map((i) => Number(i.w.at) || i.m.timestamp.getTime()));
-      const outcome = await indexAll(env, repo, at);
+      const outcome = await indexAll(env, repo);
       // Lost a race with another indexer: index again from the manifest that won.
       if (outcome === "raced") for (const m of msgs) m.retry({ delaySeconds: 1 });
       else for (const m of msgs) m.ack();
