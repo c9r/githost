@@ -108,7 +108,7 @@ function outEvent(r: EventRow): OutEvent {
  * Types the feed leaves out: access changes, duplicates of `push`, and CI's per-job and per-check
  * churn (webhooks get those; the feed keeps `workflow_run`).
  */
-const NOT_IN_FEED = new Set(["repository", "member", "create", "delete", "workflow_job", "check_run", "check_suite", "status"]);
+export const NOT_IN_FEED = new Set(["repository", "member", "create", "delete", "workflow_job", "check_run", "check_suite", "status"]);
 
 /**
  * How the feed (`/api/events`, `/api/repos/:r/events`) shows an envelope: `push` is today's
