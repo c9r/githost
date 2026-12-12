@@ -11,10 +11,14 @@ import { shortRef, whoName, type RecordActivity } from "../../lib/record";
 interface Props {
   repo: string;
   rows: RecordActivity[];
+  /** The default branch's short name; its changes belong to the root project, `root`. */
+  base: string;
+  root: string;
 }
-const { repo, rows } = Astro.props;
+const { repo, rows, base, root } = Astro.props;
 const place = (branch: string) => {
   const b = shortRef(branch);
+  if (b === base) return root;
   return b.startsWith("project/") ? b.slice("project/".length) : b;
 };
 const groups = new Map<string, Map<string, RecordActivity[]>>();
