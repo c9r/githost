@@ -275,7 +275,7 @@ pre.cmd {
   padding: var(--space-2) var(--space-3);
   background: var(--bg-subtle);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   text-align: left;
   overflow-x: auto;
   position: relative; /* contains its absolutely placed sr-only text, so that can't widen the page */
@@ -295,7 +295,7 @@ pre.cmd {
 .file {
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   overflow: clip; /* clip, not hidden: hidden would make it a scroller and keep its header from sticking */
 }
 .file > header {
@@ -321,7 +321,7 @@ pre.cmd {
 .fd-stat { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; font-family: var(--font-mono); font-size: var(--text-xs); }
 .fd-stat .adds, .fd-stat .dels { font-weight: var(--fw-medium); }
 .fd-bar { display: inline-flex; gap: 2px; margin-left: var(--space-1); }
-.fd-b { width: 8px; height: 8px; border-radius: 2px; background: var(--bg-neutral); }
+.fd-b { width: 8px; height: 8px; border-radius: 2px; /* spacing: a data mark (a diff-stat block), not a corner */ background: var(--bg-neutral); }
 .fd-a { background: var(--bg-success-emphasis); }
 .fd-d { background: var(--bg-danger-emphasis); }
 .file .body {
@@ -431,7 +431,7 @@ table.code tr.note td {
   top: 0.4rem;
   width: 0.7rem;
   height: 0.7rem;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--bg-canvas);
   border: 2px solid var(--border-control);
 }
@@ -446,7 +446,7 @@ table.code tr.note td {
 .timeline .card {
   background: var(--bg-canvas);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   padding: var(--space-3) var(--space-4);
   margin-top: var(--space-1);
 }
@@ -571,7 +571,7 @@ table.code tr.note td {
   font-size: 85%;
   padding: 0.2em 0.4em;
   background: var(--bg-neutral);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
 }
 .markdown pre {
   padding: var(--space-4);
@@ -581,7 +581,7 @@ table.code tr.note td {
   line-height: 1.45;
   background: var(--bg-inset);
   border: 1px solid var(--border-muted);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
 }
 .markdown pre code {
   padding: 0;

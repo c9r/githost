@@ -220,12 +220,12 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
 <style>
   /* The merge station sits in the conversation's gutter (styles/components/conversation.css): its
      state on the rail, the panel beside it. */
-  .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-sm); color: var(--fg-on-emphasis); background: var(--bg-neutral); box-shadow: 0 0 0 4px var(--bg-page); } /* ringed in the page, as every node on the rail, so the rail stops at its edge */
+  .station-icon { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-control); color: var(--fg-on-emphasis); background: var(--bg-neutral); box-shadow: 0 0 0 4px var(--bg-page); } /* ringed in the page, as every node on the rail, so the rail stops at its edge */
   .station-icon.tone-success { background: var(--bg-success-emphasis); }
   .station-icon.tone-danger { background: var(--bg-danger-emphasis); }
   .station-icon.tone-done { background: var(--bg-done-emphasis); }
   .station-icon.tone-attention { background: var(--bg-attention-emphasis); }
-  .station-card { border: 1px solid var(--border-default); border-radius: var(--radius-card); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
+  .station-card { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
   .station-card :global(> *) { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
   .station-card :global(> * + *) { border-top: 1px solid var(--border-muted); }
   .station-card { border-color: color-mix(in oklab, var(--station-tone, var(--fg-attention)) 30%, var(--border-default)); }
@@ -243,7 +243,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
   .ds-add { color: var(--fg-success); }
   .ds-del { color: var(--fg-danger); }
   .ds-bar { display: inline-flex; gap: 2px; margin-left: auto; }
-  .ds-b { width: 9px; height: 9px; border-radius: 2px; background: var(--bg-neutral); }
+  .ds-b { width: 9px; height: 9px; border-radius: 2px; /* spacing: a data mark (a diff-stat block), not a corner */ background: var(--bg-neutral); }
   .ds-add.ds-b, .ds-b.ds-add { background: var(--bg-success-emphasis); }
   .ds-b.ds-del { background: var(--bg-danger-emphasis); }
   .ds-meta { font-size: var(--text-meta); color: var(--fg-muted); }
