@@ -28,6 +28,9 @@ export interface NotifySpec {
     reason: "author" | "assign" | "comment" | "mention" | "review_requested" | "team_mention" | "state_change" | "ci_activity" | "manual" | "delegated" | "account" | "invitation" | "subscribed";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean;
+    /** This participant's own subject, and so its own thread (collab.overlap: each side is told
+     *  about the other branch); the event's `subject` otherwise. */
+    subject?: NotifySpec["subject"];
   }[];
 }
 

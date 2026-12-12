@@ -379,10 +379,12 @@ export async function receivePack(
   // Overlap (V3): other branches changing the same files, from the Repo DO's index, at no extra
   // call. Informational: up to 3 lines and a link per pushed ref (overlap/store.ts remoteLines).
   const origin_ = publicOrigin(env, new URL(req.url));
-  const overlapLink = (ref: string) => `${origin_}/api/v3/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/overlaps?ref=${encodeURIComponent(ref)}`;
+  // The link is a page (a person opens it from the terminal); agents get the API through the events.
+  const site = repoHtmlUrl(origin_, repo);
+  const defaultBranch = start.head ? start.head.ref.replace(/^refs\/heads\//, "") : null;
   const overlapNotes: string[] = [];
   const pushedAt = Date.now();
-  for (const o of applied.overlaps) overlapNotes.push(...remoteLines(o, overlapLink(o.ref), pushedAt));
+  for (const o of applied.overlaps) overlapNotes.push(...remoteLines(o, site, defaultBranch, pushedAt));
   if (pack && !kept && reviews.length && !(atomic && updates.some((u) => results.get(u.ref)))) {
     // Reviews read the pushed objects; record the pack before opening them.
     await stub.addPack(pack.key, pack.objects, pack.bytes, pack.duplicates, pack.agent, pack.known, pack.commits, actor, session);
@@ -419,7 +421,7 @@ export async function receivePack(
         for (const c of reviews) results.set(c.ref, null);
         const base = repoHtmlUrl(publicOrigin(env, new URL(req.url)), repo);
         opened.forEach((o, i) => proposed.push(`${o.created ? "Opened" : "Updated"} pull request #${o.id} (${reviews[i].ref}): ${base}/pull/${o.id}`));
-        for (const o of opened) if (o.overlap) overlapNotes.push(...remoteLines(o.overlap, overlapLink(o.overlap.ref), pushedAt));
+        for (const o of opened) if (o.overlap) overlapNotes.push(...remoteLines(o.overlap, site, defaultBranch, pushedAt));
       } catch (e) {
         for (const c of reviews) results.set(c.ref, `pull request failed: ${(e as Error).message}`);
       }
