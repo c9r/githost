@@ -13,6 +13,7 @@
  * Slot `fields` goes inside the form, above the buttons: GitHub's "type the name to confirm"
  * input for what can't be undone (the page checks the typed value; `required` is only a hint).
  */
+import Icon from "./Icon.astro";
 interface Props {
   title: string;
   /** Where the form posts. */
@@ -34,14 +35,19 @@ interface Props {
 const { title, action, name = "action", value, confirm, cancel, neutral = false, id, focus = true, level = 3 } = Astro.props;
 const H = `h${level}` as "h2" | "h3" | "h4";
 ---
-<div class:list={["confirm", "stack-sm", { "confirm-neutral": neutral }]} id={id} role="group" aria-labelledby={`${id ?? "confirm"}-t`} tabindex="-1" {...(focus ? { "data-focus-on-load": "" } : {})}>
-  <H id={`${id ?? "confirm"}-t`}>{title}</H>
-  <p><slot /></p>
-  <form method="post" action={action} class:list={[Astro.slots.has("fields") ? "stack-sm" : "row"]}>
-    {Astro.slots.has("fields") && <slot name="fields" />}
-    <div class="row">
-    <button class:list={["btn", neutral ? "btn-primary" : "btn-danger"]} type="submit" name={name} value={value}>{confirm}</button>
-    <a class="btn" href={cancel}>Cancel</a>
-    </div>
-  </form>
+<div class:list={["confirm", { "confirm-neutral": neutral }]} id={id} role="group" aria-labelledby={`${id ?? "confirm"}-t`} tabindex="-1" {...(focus ? { "data-focus-on-load": "" } : {})}>
+  <div class="confirm-head">
+    <Icon name={neutral ? "info" : "alert"} />
+    <H id={`${id ?? "confirm"}-t`} class="confirm-title">{title}</H>
+  </div>
+  <div class="confirm-body">
+    <p class="confirm-text"><slot /></p>
+    <form method="post" action={action} class="confirm-form">
+      {Astro.slots.has("fields") && <slot name="fields" />}
+      <div class="confirm-acts">
+        <button class:list={["btn", neutral ? "btn-primary" : "btn-danger"]} type="submit" name={name} value={value}>{confirm}</button>
+        <a class="btn" href={cancel}>Cancel</a>
+      </div>
+    </form>
+  </div>
 </div>

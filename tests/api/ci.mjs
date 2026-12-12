@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { staleBinary } from "../../scripts/build.mjs";
 
 // crypto_box_seal, as `gh secret set` does it, from the gateway's own dependencies.
 const gw = join(dirname(fileURLToPath(import.meta.url)), "../../apps/gateway");
@@ -1105,6 +1106,9 @@ export async function ciChecks(t) {
     console.log(`SKIP ci: end to end (no ${bin})`);
     return;
   }
+  // A runner built from other sources would test other code: fail, as serve refuses to start it.
+  const stale = staleBinary("githost-runner", bin);
+  if (stale) throw new Error(stale);
   const E = `e2e${stamp}`;
   await ok("POST", "/api/repos", { body: { name: E, writers: [alice.name], readers: [rita.name] } });
   const NT = `nt${stamp}`; // failure notifications: two writers

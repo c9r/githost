@@ -1,0 +1,17 @@
+---
+/**
+ * A sign-in provider's mark, in ink (currentColor): GitHub's, a "G" for Google, the sign-in glyph
+ * for an organization's own OIDC. Decorative: the provider's name always sits beside it.
+ *
+ * @example <ProviderMark id="github" />
+ */
+import Icon from "./Icon.astro";
+interface Props {
+  id: string;
+  size?: number;
+}
+const { id, size = 18 } = Astro.props;
+---
+<span class="provider-mark" style={`--pm:${size}px`} aria-hidden="true">
+  {id === "github" ? <Icon name="mark-github" size={size} /> : id === "google" ? <span class="provider-letter">G</span> : <Icon name="sign-in" size={size} />}
+</span>

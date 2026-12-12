@@ -6,7 +6,7 @@ import Box from "../../components/Box.astro";
 import Button from "../../components/Button.astro";
 import Confirm from "../../components/Confirm.astro";
 import Flash from "../../components/Flash.astro";
-import Label from "../../components/Label.astro";
+import Icon from "../../components/Icon.astro";
 import Time from "../../components/Time.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
@@ -57,9 +57,10 @@ for (const e of feed.events) {
 const everywhere = !!p.admin || p.kind === "admin";
 const tabs = PROFILE_TABS.map((t) => ({ label: t.label, href: profileTabPath(name, t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? p.repos.length : null }));
 const labels = [...(p.admin ? [{ text: "administrator" }] : []), ...(p.revoked ? [{ text: "revoked", variant: "danger" as const }] : [])];
+const ROLE: Record<string, string> = { reader: "Reads", writer: "Writes", admin: "Administers" };
 const creds = `${profileTabPath(name)}#credentials`;
 ---
-<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? undefined} owner={account?.owner ?? undefined} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={p.name} kind={account?.type ?? p.kind} name={account?.name ?? undefined} owner={account?.owner && account.owner !== "acceptance" ? account.owner : undefined} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
     <dt>Repositories</dt><dd>{everywhere ? "all" : p.repos.length}</dd>
@@ -76,28 +77,27 @@ const creds = `${profileTabPath(name)}#credentials`;
   )}
 
   {tab === "overview" && (
-    <div class="stack-lg">
-      <section aria-labelledby="work-h" class="stack-sm">
-        <h2 id="work-h">Recent work</h2>
+    <div class="pf">
+      <section aria-labelledby="work-h" class="pf-sec">
+        <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {name}'s latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}</span>}</div>
         {counts.size === 0 ? (
           <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
         ) : (
           <>
-            <ul class="work">{[...counts.values()].map(({ words, n }) => <li><strong>{n}</strong> <span class="muted">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
-            <p class="hint">In {name}'s latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}.</p>
+            <ul class="pf-stats">{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
+            <p class="pf-stats-note">In {name}'s latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}.</p>
           </>
         )}
       </section>
       {feed.events.length > 0 && (
-        <section aria-labelledby="act-h" class="stack-sm">
-          <div class="section-head"><h2 id="act-h">Latest activity</h2><a class="small" href={profileTabPath(name, "activity")}>All activity</a></div>
-          <ActivityFeed client:visible initial={feed.events.slice(-10)} cursor={feed.cursor} agent={name} />
+        <section aria-labelledby="act-h" class="pf-sec">
+          <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={profileTabPath(name, "activity")}>All activity</a></div>
+          <ActivityFeed client:visible live initial={feed.events.slice(-10)} cursor={feed.cursor} agent={name} label={`${name}'s latest events, newest first`} />
         </section>
       )}
       {(isAdmin || isSelf) && (
-        <section id="credentials" aria-labelledby="cred-h" class="stack-sm">
-          <h2 id="cred-h">Credentials</h2>
-          <p class="muted">{p.revoked ? `${name}'s token is revoked. Rotating issues a new one and restores access.` : `${name} authenticates to git and the API with a token.`}</p>
+        <section id="credentials" aria-labelledby="cred-h" class="pf-sec">
+          <div class="pf-head"><h2 id="cred-h">Credentials</h2></div>
           {confirm === "rotate" ? (
             <Confirm id="rotate" title={`Rotate ${name}'s token?`} action={here} value="rotate" confirm="Yes, rotate the token" cancel={creds} neutral>
               The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end. The new token is shown once; hand it to the agent.
@@ -107,10 +107,18 @@ const creds = `${profileTabPath(name)}#credentials`;
               Every git and API request with it is refused from now on and its sessions end. Its name, grants and attributed history stay. Rotating later restores access.
             </Confirm>
           ) : (
-            <div class="row">
-              <Button href={`${here}?confirm=rotate#credentials`} icon="key">{p.revoked ? "Issue a new token…" : "Rotate token…"}</Button>
-              {isAdmin && !isSelf && !p.revoked && <Button variant="outline-danger" href={`${here}?confirm=revoke#credentials`}>Revoke access…</Button>}
-            </div>
+            <ul class="pf-creds">
+              <li>
+                <div><p class="pf-cred-h">Token</p><p class="pf-cred-d">{p.revoked ? `Revoked: nothing ${name} holds works. A new token restores access.` : isSelf ? "You authenticate to git and the API with a token. Rotating ends it and your sessions, including this one, and shows the new one once." : `${name} authenticates to git and the API with a token. Rotating ends it and its sessions, and shows the new one once.`}</p></div>
+                <Button href={`${here}?confirm=rotate#credentials`} icon="key">{p.revoked ? "Issue a new token…" : "Rotate token…"}</Button>
+              </li>
+              {isAdmin && !isSelf && !p.revoked && (
+                <li>
+                  <div><p class="pf-cred-h">Revoke access</p><p class="pf-cred-d">Refuses every request from {name} until a new token is issued. Its name, grants and history stay.</p></div>
+                  <Button variant="outline-danger" href={`${here}?confirm=revoke#credentials`}>Revoke access…</Button>
+                </li>
+              )}
+            </ul>
           )}
         </section>
       )}
@@ -127,7 +135,7 @@ const creds = `${profileTabPath(name)}#credentials`;
         <Box flush>
           <ul class="box-rows">
             {p.repos.map((r) => (
-              <li class="box-row"><span class="box-row-main"><a href={repoPath(r.name)}>{r.name}</a></span><span class="box-row-side"><Label size="sm">{r.role}</Label></span></li>
+              <li class="box-row pf-repo"><Icon name="repo" /><span class="box-row-main"><a href={repoPath(r.name)}>{r.name}</a></span><span class="box-row-side pf-role">{ROLE[r.role] ?? r.role}</span></li>
             ))}
           </ul>
         </Box>
@@ -141,13 +149,41 @@ const creds = `${profileTabPath(name)}#credentials`;
       {feed.events.length === 0 ? (
         <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
       ) : (
-        <ActivityFeed client:visible initial={feed.events} cursor={feed.cursor} agent={name} />
+        <ActivityFeed client:visible live initial={feed.events} cursor={feed.cursor} agent={name} label={`${name}'s events, newest first`} />
       )}
     </section>
   )}
 </ProfileLayout>
 <style>
+  .pf-stats-note {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+  }
   .profile-flash { margin-bottom: var(--space-4); }
-  .work { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
-  .work strong { font-size: var(--text-lg); font-variant-numeric: tabular-nums; }
+  .pf { display: flex; flex-direction: column; gap: var(--space-6); }
+  .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
+  .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .pf-head h2 { margin: 0; font-size: var(--text-md); }
+  .pf-sub { font-size: var(--text-meta); color: var(--fg-muted); margin-right: auto; }
+  .pf-more { font-size: var(--text-meta); color: var(--fg-muted); }
+  /* What it did lately, counted: a strip of figures on one sheet, each with its words under it. */
+  .pf-stats { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  /* Hairlines between figures however they wrap: each draws its left and top edge, and the sheet clips the outer ones. */
+  .pf-stats li { flex: 1 1 9rem; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--card-pad); box-shadow: -1px -1px 0 var(--border-muted); }
+  .pf-num { font-size: var(--text-xl); font-weight: var(--fw-medium); line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .pf-what { font-size: var(--text-meta); color: var(--fg-muted); }
+  .pf-creds { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .pf-creds li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4) var(--card-pad); }
+  .pf-creds li + li { border-top: 1px solid var(--border-muted); }
+  .pf-creds p { margin: 0; }
+  .pf-cred-h { font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .pf-cred-d { font-size: var(--text-meta); color: var(--fg-muted); max-width: 38rem; }
+  .pf-repo { display: flex; align-items: center; gap: var(--space-3); }
+  .pf-repo > :global(svg) { color: var(--fg-muted); flex: none; }
+  .pf-repo a { font-weight: var(--fw-medium); font-size: var(--text-body); }
+  .pf-role { font-size: var(--text-meta); color: var(--fg-muted); }
+  @media (max-width: 33.99rem) {
+    .pf-creds li { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+  }
 </style>

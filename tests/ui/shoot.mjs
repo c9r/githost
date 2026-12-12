@@ -62,7 +62,11 @@ export async function normalize(page, { now, mask = [] }) {
   }, { now, mask });
   await page.evaluate(() => document.fonts.ready);
   // Content still being drawn on the client (a Markdown diagram) says so with aria-busy: wait, bounded.
-  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 15000 }).catch(() => {});
+  // Still busy at the bound fails the capture rather than shooting the half-drawn page (a cold
+  // server's first mermaid chunk once came after 15 s, and the shot showed the diagram's source).
+  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 30000 }).catch(() => {
+    throw new Error("still aria-busy after 30 s: content drawn on the client never finished");
+  });
   await settle(page);
 }
 

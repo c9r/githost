@@ -1,0 +1,117 @@
+---
+/**
+ * The branch picker: one button showing the current branch or tag that opens a list of the
+ * repository's branches and tags. Each is a link, so choosing one navigates. It's a native
+ * <details> (a Menu: Enter or Space opens it, Escape closes it and returns focus), and it works
+ * without JavaScript: the whole list shows and scrolls. With JavaScript a filter field at its top
+ * narrows the list as you type. Styles: styles/components/branch-picker.css.
+ *
+ * @example
+ * <BranchPicker current="main" defaultBranch="main" branches={["main", "docs/folding"]} tags={["v1.0.0"]}
+ *   href={(ref) => treePath(name, ref)} all={branchesPath(name)} />
+ */
+import Icon from "./Icon.astro";
+interface Props {
+  /** The ref shown: a short name ("main", "v1.0.0") or a full one ("refs/tags/v1.0.0"), or a commit id. */
+  current: string;
+  /** Short branch names. */
+  branches: string[];
+  /** Short tag names. */
+  tags?: string[];
+  defaultBranch?: string | null;
+  /** Where choosing a ref goes: given "main" or "refs/tags/v1.0.0". */
+  href: (ref: string) => string;
+  /** A link to every branch (the branches page), at the list's foot. */
+  all?: string;
+  /** What the list is for, as its heading and the button's accessible description. */
+  label?: string;
+  align?: "start" | "end";
+  /** Render open (the component library shows it this way). */
+  open?: boolean;
+  class?: string;
+}
+const { current, branches, tags = [], defaultBranch = null, href, all, label = "Switch branches or tags", align = "start", open = false, class: cls } = Astro.props;
+const short = current.replace(/^refs\/(heads|tags)\//, "");
+const isTag = current.startsWith("refs/tags/") || (!branches.includes(short) && tags.includes(short));
+const isCommit = !isTag && !branches.includes(short) && /^[0-9a-f]{7,40}$/.test(short);
+const shown = isCommit ? short.slice(0, 8) : short;
+const id = `bp-${Math.random().toString(36).slice(2, 8)}`;
+---
+<details class:list={["menu", "bpick", cls]} data-menu data-bpick open={open}>
+  <summary class="btn btn-sm has-caret bpick-btn" aria-describedby={`${id}-k`}>
+    <Icon name={isTag ? "tag" : isCommit ? "git-commit" : "git-branch"} />
+    <span class="bpick-cur"><span class="sr-only">{isTag ? "Tag" : isCommit ? "Commit" : "Branch"}: </span>{shown}</span>
+    <Icon name="triangle-down" class="caret" />
+  </summary>
+  <div class:list={["menu-panel", "bpick-panel", `align-${align}`]}>
+    <p class="bpick-title" id={`${id}-k`}>{label}</p>
+    <div class="bpick-find" hidden>
+      <label for={`${id}-q`} class="sr-only">Filter branches and tags</label>
+      <input id={`${id}-q`} type="search" class="bpick-q" placeholder="Filter branches and tags" autocomplete="off" spellcheck="false" />
+    </div>
+    <div class="bpick-lists">
+      <p class="bpick-h" id={`${id}-b`}>Branches</p>
+      <ul class="menu-list" aria-labelledby={`${id}-b`}>
+        {branches.map((b) => (
+          <li data-name={b.toLowerCase()}>
+            <a href={href(b)} aria-current={!isTag && b === short ? "page" : undefined}>
+              <Icon name="check" class="bpick-check" />
+              <span class="bpick-name">{b}</span>
+              {b === defaultBranch && <span class="bpick-default">default</span>}
+            </a>
+          </li>
+        ))}
+      </ul>
+      {tags.length > 0 && <>
+        <p class="bpick-h" id={`${id}-t`}>Tags</p>
+        <ul class="menu-list" aria-labelledby={`${id}-t`}>
+          {tags.map((t) => (
+            <li data-name={t.toLowerCase()}>
+              <a href={href(`refs/tags/${t}`)} aria-current={isTag && t === short ? "page" : undefined}>
+                <Icon name="check" class="bpick-check" />
+                <span class="bpick-name">{t}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </>}
+      <p class="bpick-none" role="status" hidden>Nothing matches.</p>
+    </div>
+    {all && <p class="bpick-foot"><a href={all}>View all branches</a></p>}
+  </div>
+</details>
+<script>
+  // The filter: shown only with JavaScript; narrows both lists as you type, and says when nothing matches.
+  for (const d of document.querySelectorAll<HTMLDetailsElement>("details[data-bpick]")) {
+    const find = d.querySelector<HTMLElement>(".bpick-find");
+    const q = d.querySelector<HTMLInputElement>(".bpick-q");
+    const none = d.querySelector<HTMLElement>(".bpick-none");
+    if (!find || !q || !none) continue;
+    find.hidden = false;
+    const apply = () => {
+      const s = q.value.trim().toLowerCase();
+      let any = false;
+      for (const ul of d.querySelectorAll<HTMLElement>(".bpick-lists .menu-list")) {
+        let shown = 0;
+        for (const li of ul.querySelectorAll<HTMLElement>("li")) {
+          const hit = !s || (li.dataset.name ?? "").includes(s);
+          li.hidden = !hit;
+          if (hit) shown++;
+        }
+        ul.hidden = shown === 0;
+        const h = ul.previousElementSibling as HTMLElement | null;
+        if (h?.classList.contains("bpick-h")) h.hidden = shown === 0;
+        any ||= shown > 0;
+      }
+      none.hidden = any;
+    };
+    q.addEventListener("input", apply);
+    // Enter in the filter goes to the first match.
+    q.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      d.querySelector<HTMLAnchorElement>(".bpick-lists li:not([hidden]) a")?.click();
+    });
+    d.addEventListener("toggle", () => { if (d.open) q.focus(); });
+  }
+</script>
