@@ -14,6 +14,8 @@ import Ref from "../../../components/Ref.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import RecentPushes from "../../../components/collab/RecentPushes.astro";
+import Blankslate from "../../../components/Blankslate.astro";
+import { COPY } from "../../../lib/brand-copy";
 import Layout from "../../../layouts/Layout.astro";
 import { ApiError, type Commit, type Readme, type Tree } from "../../../lib/api";
 import {
@@ -89,9 +91,10 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
   <div class="cols">
     <div class="stack-lg main">
       {!tree ? (
-        viewerCan(repo, "contents:write")
-          ? <div class="empty stack"><p>This repository is empty. Create the first branch by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
-          : <p class="empty">This repository is empty. A writer creates the first branch by pushing.</p>
+        <Blankslate icon="git-commit" title={COPY.emptyRepo.title} level={2}>
+          {COPY.emptyRepo.body}
+          {viewerCan(repo, "contents:write") && <Fragment slot="action"><pre class="cmd"><code>git push {url} HEAD:main</code></pre></Fragment>}
+        </Blankslate>
       ) : (
         <>
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
