@@ -1,0 +1,213 @@
+---
+/**
+ * The Record home of one project: where it stands, its projects, latest changes, recent notes,
+ * For you and who's doing what. `path` is the project's directory, the repository's root by
+ * default; today's summary is the root's, and a project directory's page will pass its path
+ * (projects become any directory with a STATUS.md or PLAN.md). Who is always the commit's author,
+ * never whoever pushed it. Copy: program project/brand messaging/home-copy.md.
+ */
+import Blankslate from "../Blankslate.astro";
+import Box from "../Box.astro";
+import Icon from "../Icon.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import Unset from "./Unset.astro";
+import ForYou from "./ForYou.astro";
+import Changes from "./Changes.astro";
+import type { Readme } from "../../lib/api";
+import { blobPath, branchesPath, commitPath, comparePath, treePath } from "../../lib/format";
+import { isByline, plain, shortRef, whoName, type Record } from "../../lib/record";
+
+interface Props {
+  /** The repository ("owner/name"). */
+  repo: string;
+  record: Record;
+  /** The status document as the engine renders it, or null to show its text. */
+  statusHtml: Readme | null;
+  /** The project's directory; "" is the root. */
+  path?: string;
+}
+const { repo: name, record, statusHtml, path = "" } = Astro.props;
+const places = record.places;
+const ref = shortRef(record.ref ?? "main");
+const at = (c: { date: string }) => Date.parse(c.date);
+// A long status is shown to a reading height: projects and notes stay within reach, on a phone too.
+const long = (record.status?.markdown.length ?? 0) > 1400;
+const projectOfBranch = (b: string) => (shortRef(b).startsWith("project/") ? shortRef(b).slice("project/".length) : null);
+const ahead = (n: number, capped: boolean) => (capped ? "1000+" : String(n));
+// Who's doing what: each author's newest commit, and where it was.
+const seen = new Set<string>();
+const doing = record.activity.filter((a) => {
+  const k = whoName(a.author);
+  if (seen.has(k)) return false;
+  seen.add(k);
+  return true;
+}).slice(0, 8);
+const notes = record.notes.slice(0, 6);
+const changes = record.activity.slice(0, 10);
+const moreChanges = record.activity.slice(10);
+const projects = record.projects ?? [];
+const moreProjects = Math.max(0, projects.length - 8);
+const moreBranches = record.branches_total - record.branches.length;
+---
+  {record.pending ? (
+    <Blankslate icon="book" title="Putting the record together" level={2}>Back in a moment.</Blankslate>
+  ) : (
+  <>
+  {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record shows no places: {record.config_error}</p>}
+  <div class="cols">
+    <div class="stack-lg main">
+      {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-phone-h" class="phone-only" />}
+      {places.status ? (<section class="stack" aria-labelledby="stands-h">
+        <div class="section-head">
+          <h2 id="stands-h">Where it stands</h2>
+          {record.computed_at && <span class="small muted">Updated <Time at={record.computed_at} /></span>}
+        </div>
+        {!record.status ? (
+          <Blankslate icon="file" title="No status yet" level={3}>{places.status} appears here once it's written, with who last changed it.</Blankslate>
+        ) : (
+          <Box title={record.status.path} id="status" flush>
+            <Fragment slot="actions"><a class="small" href={blobPath(name, ref, record.status.path)}>View file</a></Fragment>
+            {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} /> · changed <Time at={at(record.status.last)} /></p>}
+                        {statusHtml ? <article class:list={["markdown status-body", { long }]} set:html={statusHtml.html} /> : <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre>}
+            {record.plan && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{plain(record.plan.heading)}</a></p>}
+            {long && <p class="small status-more"><a href={blobPath(name, ref, record.status.path)}>Read the whole status</a></p>}
+          </Box>
+        )}
+      </section>) : <Unset key="status" example="STATUS.md" what="Where it stands: the file that says where the work is" />}
+
+      {record.for_you.length === 0 && <p class="small muted nothing">Nothing in the status or plans is set aside for you.</p>}
+
+      {places.projects.length > 0 ? (<section class="stack" aria-labelledby="projects-h">
+        <div class="section-head"><h2 id="projects-h">Projects</h2><a class="small" href={branchesPath(name)}>Branches</a></div>
+        <p class="muted small lede">Work in progress, one branch per project.</p>
+        {projects.length === 0 ? (
+          <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder in {places.projects.join(", ")} appears here as a project, with its <code>project/&lt;name&gt;</code> branch and who's working in it.</Blankslate>
+        ) : (
+          <ul class="box box-rows projects" aria-labelledby="projects-h">
+            {projects.slice(0, 8).map((p) => { const last = p.last ?? p.branch?.last ?? null; const line = [p.branch?.status_line, p.status_line].find((l) => l && !isByline(l)) ?? null; return (
+              <li class="box-row project">
+                <div class="p-head">
+                  <a class="p-name" href={treePath(name, ref, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
+                  <span class="people">{p.authors.map((a) => <Who name={whoName(a)} kind={a.kind === "unknown" ? null : a.kind} forWhom={a.owner} link={false} />)}</span>
+                </div>
+                {line && <p class="p-status clamp">{plain(line)}</p>}
+                {p.plan && <p class="p-plan small"><span class="muted">Plan:</span> <a href={blobPath(name, ref, p.plan.path)}>{plain(p.plan.heading)}</a></p>}
+                <p class="small muted p-last">
+                  {p.branch ? (
+                    <>
+                      <a href={comparePath(name, ref, p.branch.name)}>{shortRef(p.branch.name).slice("project/".length)}</a>, {p.branch.ahead > 0 || p.branch.capped ? `${ahead(p.branch.ahead, p.branch.capped)} ahead of ${ref}` : `even with ${ref}`}
+                      {" · "}
+                    </>
+                  ) : null}
+                  {last?.subject && <a class="subject" href={commitPath(name, last.sha)}>{last.subject}</a>}
+                  {last && <>{last.subject && " · "}<Time at={at(last)} /></>}
+                </p>
+              </li>
+            );})}
+            {moreProjects > 0 && <li class="box-row small muted">and {moreProjects} more {moreProjects === 1 ? "project" : "projects"}</li>}
+          </ul>
+        )}
+      </section>) : <Unset key="projects" example="projects/" what="Projects: a folder of folders, one per project" />}
+
+      {record.activity.length > 0 && (
+        <section class="stack" aria-labelledby="changes-h">
+          <h2 id="changes-h">Latest changes</h2>
+          <p class="muted small lede">What changed lately, by project and who wrote it, newest first.</p>
+          <div class="box box-pad">
+            <Changes repo={name} rows={changes} />
+            {moreChanges.length > 0 && (
+              <details class="more">
+                <summary class="small">{moreChanges.length} more</summary>
+                <div class="more-body"><Changes repo={name} rows={moreChanges} /></div>
+              </details>
+            )}
+          </div>
+        </section>
+      )}
+
+      <section class="stack" aria-labelledby="notes-h">
+        <h2 id="notes-h">Recent notes</h2>
+        <p class="muted small lede">Notes and decisions changed lately, newest first.</p>
+        {notes.length === 0 ? (
+          <Blankslate icon="file" title="No notes changed lately" level={3}>When a Markdown file changes on the default branch, it appears here.</Blankslate>
+        ) : (
+          <ul class="box box-rows notes" aria-labelledby="notes-h">
+            {notes.map((n) => (
+              <li class="box-row note">
+                <Icon name="file" class="muted" />
+                <div class="note-main">
+                  <a class="note-title" href={blobPath(name, ref, n.path)}>{n.heading}</a>
+                  <div class="small muted"><span class="mono path">{n.path}</span> · <Who name={whoName(n.last.author)} kind={n.last.author.kind === "unknown" ? null : n.last.author.kind} forWhom={n.last.author.owner} link={false} size={16} /> · <Time at={at(n.last)} /></div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+
+    <aside class="stack-lg" aria-label="For you, and who's doing what">
+      {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-h" class="wide-only" />}
+      <section class="panel panel-pad stack" aria-labelledby="doing-h">
+        <h2 id="doing-h">Who's doing what</h2>
+        {doing.length === 0 ? <p class="muted small">No pushes lately. When a person or agent pushes, they appear here with where they're working.</p> : (
+          <ul class="rec-list">
+            {doing.map((a) => (
+              <li>
+                <Who name={whoName(a.author)} kind={a.author.kind === "unknown" ? null : a.author.kind} forWhom={a.author.owner} link={false} />
+                <span class="muted small"> in {projectOfBranch(a.branch) ?? shortRef(a.branch)}</span>
+                {a.subject && <div class="small"><a class="subject" href={commitPath(name, a.sha)}>{a.subject}</a></div>}
+                <div class="small muted"><Time at={at(a)} /></div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {moreBranches > 0 && <p class="small muted"><a href={branchesPath(name)}>and {moreBranches} more {moreBranches === 1 ? "branch" : "branches"}</a></p>}
+      </section>
+    </aside>
+  </div>
+  </>
+  )}
+
+<style>
+  .lede { margin: 0; }
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+  .pad { padding: var(--space-3) var(--space-5) 0; margin: 0; }
+  .status-body { padding: var(--space-4) var(--space-5); overflow-wrap: anywhere; margin: 0; white-space: normal; }
+  pre.status-body { white-space: pre-wrap; }
+  .status-body.long { max-height: 30rem; overflow: hidden; mask-image: linear-gradient(to bottom, #000 80%, transparent); }
+  .status-more { margin: 0; padding: 0 var(--space-5) var(--space-4); }
+  @media (max-width: 47.99rem) { .status-body.long { max-height: 24rem; } }
+  .projects, .notes { list-style: none; margin: 0; padding: 0; }
+  .project { display: block; }
+  .p-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .p-name { font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-2); }
+  .p-name :global(.dir-icon) { color: var(--fg-muted); }
+  .people { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+  .p-status { margin: var(--space-1) 0 0; }
+  .p-plan { margin: var(--space-1) 0 0; }
+  .p-last { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+  .subject { color: inherit; }
+  .note { display: flex; gap: var(--space-3); align-items: flex-start; }
+  .note :global(.octicon) { margin-top: 0.2rem; flex: none; }
+  .note-main { min-width: 0; }
+  .note-title { font-weight: 600; }
+  .path { overflow-wrap: anywhere; }
+  .rec-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+  .rec-list li { overflow-wrap: anywhere; }
+  .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .p-status.clamp { -webkit-line-clamp: 2; line-clamp: 2; }
+  .more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
+  .more > .rec-list { margin-top: var(--space-3); }
+  .box-pad { padding: var(--space-4) var(--space-5); }
+  .more-body { margin-top: var(--space-4); }
+  .nothing { margin: 0; }
+  /* One column (phones, narrow windows): For you leads when it has rows (it's what needs the reader); the sidebar's copy is for wider screens. */
+  .cols :global(.phone-only) { display: none; }
+  @media (max-width: 63.24rem) {
+    .cols :global(.phone-only) { display: flex; }
+    .cols :global(.wide-only) { display: none; }
+  }
+  aside .panel > h2 { margin-bottom: 0; }
+</style>
