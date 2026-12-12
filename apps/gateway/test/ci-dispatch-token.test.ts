@@ -1,5 +1,5 @@
 // The runner's credentials (src/ci/dispatchtoken.ts) and the Repo DO's check of what a dispatch
-// token may name (dispatchScope in src/ci/store.ts). The routes' wiring is in tests/api/ci.mjs.
+// token may name (dispatchScope in src/ci/store.ts). The routes' wiring is in tests/api/ci.ts.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { mintDispatchToken, runnerSecret, verifyDispatchToken, MAX_DISPATCH_TOKEN_MS } from "../src/ci/dispatchtoken";

@@ -1,5 +1,5 @@
 // CI state in the Repo DO (src/ci/store.ts): the watchdog and the required-checks helper.
-// The API end to end is in tests/api/ci.mjs.
+// The API end to end is in tests/api/ci.ts.
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";

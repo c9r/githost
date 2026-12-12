@@ -1,6 +1,6 @@
 // The /api/v3 router and platform's endpoints (docs/API.md, "REST API v3"), driven by real
 // GitHub clients: @octokit/rest with baseUrl <host>/api/v3, and the `gh` CLI (`gh api`).
-// Run from run.mjs.
+// Run from run.ts.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -9,12 +9,23 @@ import { arch, platform } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Octokit } from "@octokit/rest";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Helpers } from "./types.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const GH_VERSION = "2.106.1";
 
-function run(cmd, args, env = {}) {
-  return new Promise((resolve) =>
+interface RunResult { code: number | string; stdout: string; stderr: string }
+/** What a failed Octokit call carries (status, GitHub's body). */
+interface Failed { status?: number; message: string; response?: { data?: { message?: string; documentation_url?: string } } }
+/** GitHub's error body. */
+interface GhError { message?: string; documentation_url?: string }
+interface Account { name: string; token: string }
+interface TokenRow { id: number; token?: string }
+interface AgentRow { login: string; repos_count: number; pushed_at: string | null }
+
+function run(cmd: string, args: string[], env: Record<string, string> = {}) {
+  return new Promise<RunResult>((resolve) =>
     execFile(cmd, args, { env: { ...process.env, ...env }, maxBuffer: 16 << 20 }, (err, stdout, stderr) =>
       resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
     ),
@@ -55,29 +66,30 @@ async function findGh() {
     chmodSync(bin, 0o755);
     return bin;
   } catch (e) {
-    console.log(`note: no gh binary (${e.message}); the gh checks are skipped`);
+    console.log(`note: no gh binary (${(e as Error).message}); the gh checks are skipped`);
     return null;
   }
 }
 
-export async function v3Checks(t) {
-  const { BASE, call, ok, check, expect, eq, mk, R: stamp, TOKEN } = t;
+export async function v3Checks(t: Helpers) {
+  const { BASE, call, ok, check, eq, mk, R: stamp, TOKEN } = t;
+  const expect: Helpers["expect"] = t.expect;
   const R = `v3${stamp}`;
   const alice = await mk("v3-alice"); // writer
   const rita = await mk("v3-rita"); // reader
   const olga = await mk("v3-olga"); // outsider
   await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name], readers: [rita.name] } });
   const baseUrl = `${BASE}/api/v3`;
-  const kit = (token) => new Octokit({ baseUrl, ...(token ? { auth: token } : {}), log: { debug() {}, info() {}, warn() {}, error() {} } });
+  const kit = (token: string | null) => new Octokit({ baseUrl, ...(token ? { auth: token } : {}), log: { debug() {}, info() {}, warn() {}, error() {} } });
   const asAlice = kit(alice.token);
   const asRita = kit(rita.token);
   const asOlga = kit(olga.token);
   const asAdmin = kit(TOKEN);
-  const status = async (p) => {
+  const status = async (p: Promise<{ status: number }>) => {
     try {
       return (await p).status;
     } catch (e) {
-      return e.status ?? `error ${e.message}`;
+      return (e as Failed).status ?? `error ${(e as Failed).message}`;
     }
   };
 
@@ -91,7 +103,7 @@ export async function v3Checks(t) {
 
   await check("v3: GET /user refuses anonymous (401) and bad tokens (401 Bad credentials)", async () => {
     eq(await status(kit(null).rest.users.getAuthenticated()), 401, "anonymous");
-    const r = await call("GET", "/api/v3/user", { auth: "Bearer nope" });
+    const r = await call<GhError>("GET", "/api/v3/user", { auth: "Bearer nope" });
     eq([r.status, r.json?.message], [401, "Bad credentials"], "bad token");
     expect(typeof r.json?.documentation_url === "string", "documentation_url");
   });
@@ -103,20 +115,20 @@ export async function v3Checks(t) {
     eq(data.clone_url, `${BASE}/${R}.git`, "clone_url");
     expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(data.created_at), `created_at ${data.created_at}`);
     eq((await asRita.rest.repos.get({ owner: "acceptance", repo: R })).data.permissions, { admin: false, maintain: false, push: false, triage: false, pull: true }, "reader permissions");
-    eq((await asAdmin.rest.repos.get({ owner: "acceptance", repo: R })).data.permissions.admin, true, "admin");
+    eq((await asAdmin.rest.repos.get({ owner: "acceptance", repo: R })).data.permissions!.admin, true, "admin");
   });
 
   await check("v3: outsiders get 404 for a private repository, anonymous callers 401", async () => {
     eq(await status(asOlga.rest.repos.get({ owner: "acceptance", repo: R })), 404, "outsider");
     eq(await status(asOlga.rest.repos.get({ owner: "nobody", repo: R })), 404, "unknown owner");
     eq(await status(kit(null).rest.repos.get({ owner: "acceptance", repo: R })), 401, "anonymous");
-    const r = await call("GET", `/api/v3/repos/acceptance/${R}`, { auth: `Bearer ${olga.token}` });
+    const r = await call<GhError>("GET", `/api/v3/repos/acceptance/${R}`, { auth: `Bearer ${olga.token}` });
     eq(r.json?.message, "Not Found", "message");
   });
 
   await check("v3: CI and search routes go through the router (readers read, can't write)", async () => {
     eq(await status(asRita.rest.actions.listWorkflowRunsForRepo({ owner: "acceptance", repo: R })), 200, "reader lists runs");
-    const w = await call("POST", `/api/v3/repos/acceptance/${R}/statuses/${"a".repeat(40)}`, { auth: `Bearer ${rita.token}`, body: { state: "success", context: "x" } });
+    const w = await call<GhError>("POST", `/api/v3/repos/acceptance/${R}/statuses/${"a".repeat(40)}`, { auth: `Bearer ${rita.token}`, body: { state: "success", context: "x" } });
     eq(w.status, 403, "reader can't write a status");
     expect(w.json?.message && w.json?.documentation_url, `shape ${w.text}`);
     eq(await status(asOlga.rest.actions.listWorkflowRunsForRepo({ owner: "acceptance", repo: R })), 404, "outsider");
@@ -126,7 +138,7 @@ export async function v3Checks(t) {
   });
 
   await check("v3: unknown paths 404 and wrong methods 405, GitHub-shaped", async () => {
-    const r = await call("GET", "/api/v3/no/such/thing", { auth: `Bearer ${alice.token}` });
+    const r = await call<GhError>("GET", "/api/v3/no/such/thing", { auth: `Bearer ${alice.token}` });
     eq([r.status, r.json?.message], [404, "Not Found"], "404");
     const m = await call("DELETE", "/api/v3/user", { auth: `Bearer ${alice.token}` });
     eq(m.status, 405, "405");
@@ -135,8 +147,8 @@ export async function v3Checks(t) {
 
   // Profiles and organizations, read side: an owner (uma), a member (mo) on base role read, and
   // an outsider (olga); three org repositories and one of uma's own.
-  const uma = await ok("POST", "/api/users", { body: { login: `v3-uma-${stamp}` } });
-  const mo = await ok("POST", "/api/users", { body: { login: `v3-mo-${stamp}` } });
+  const uma = await ok<Account>("POST", "/api/users", { body: { login: `v3-uma-${stamp}` } });
+  const mo = await ok<Account>("POST", "/api/users", { body: { login: `v3-mo-${stamp}` } });
   const org = `v3-org-${stamp}`;
   const asUma = kit(uma.token);
   const asMo = kit(mo.token);
@@ -158,7 +170,7 @@ export async function v3Checks(t) {
     eq([u.login, u.type, u.site_admin, typeof u.id], [uma.name, "User", false, "number"], "user");
     expect(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(u.created_at), `created_at ${u.created_at}`);
     const b = (await asOlga.rest.users.getByUsername({ username: alice.name })).data;
-    eq([b.login, b.type, b.agent_owner], [alice.name, "Bot", { login: "acceptance", type: "Organization" }], "bot (an administrator's agent: the acceptance org's)");
+    eq([b.login, b.type, (b as { agent_owner?: unknown }).agent_owner], [alice.name, "Bot", { login: "acceptance", type: "Organization" }], "bot (an administrator's agent: the acceptance org's)");
     const o = (await anon.rest.users.getByUsername({ username: org })).data;
     eq([o.login, o.type], [org, "Organization"], "org");
     eq(await status(anon.rest.users.getByUsername({ username: `nobody-${stamp}` })), 404, "unknown");
@@ -166,8 +178,8 @@ export async function v3Checks(t) {
 
   await check("v3: orgs.get: anyone sees the org; members also their role and the base permission", async () => {
     const m = (await asMo.rest.orgs.get({ org })).data;
-    eq([m.login, m.type, m.viewer_role, m.default_repository_permission], [org, "Organization", "member", "read"], "member");
-    eq((await asUma.rest.orgs.get({ org })).data.viewer_role, "owner", "owner");
+    eq([m.login, m.type, (m as { viewer_role?: string }).viewer_role, m.default_repository_permission], [org, "Organization", "member", "read"], "member");
+    eq(((await asUma.rest.orgs.get({ org })).data as { viewer_role?: string }).viewer_role, "owner", "owner");
     const o = (await asOlga.rest.orgs.get({ org })).data;
     eq([o.login, "viewer_role" in o, "default_repository_permission" in o], [org, false, false], "outsider");
     eq((await anon.rest.orgs.get({ org })).status, 200, "anonymous");
@@ -177,17 +189,17 @@ export async function v3Checks(t) {
   await check("v3: org and user repositories, paged with Link, only what the viewer reads", async () => {
     const first = await asMo.rest.repos.listForOrg({ org, per_page: 2 });
     eq(first.data.map((r) => r.name), ["a1", "a2"], "page 1");
-    expect(/rel="next"/.test(first.headers.link ?? "") && /after=/.test(first.headers.link), `link ${first.headers.link}`);
+    expect(/rel="next"/.test(first.headers.link ?? "") && /after=/.test(first.headers.link!), `link ${first.headers.link}`);
     eq(first.data[0].permissions, { admin: false, maintain: false, push: false, triage: false, pull: true }, "member: base role read");
     eq(first.data[0].full_name, `${org}/a1`, "full_name");
     const all = await asMo.paginate(asMo.rest.repos.listForOrg, { org, per_page: 2 });
     eq(all.map((r) => r.name), ["a1", "a2", "a3"], "paginate");
-    eq((await asUma.rest.repos.listForOrg({ org })).data[0].permissions.admin, true, "owner: admin");
+    eq((await asUma.rest.repos.listForOrg({ org })).data[0].permissions!.admin, true, "owner: admin");
     eq((await asOlga.rest.repos.listForOrg({ org })).data, [], "outsider sees none");
     eq((await anon.rest.repos.listForOrg({ org })).data, [], "anonymous sees none");
     eq((await asUma.rest.repos.listForUser({ username: uma.name })).data.map((r) => [r.full_name, r.visibility]), [[`${uma.name}/own`, "private"], [`${uma.name}/pub`, "public"]], "own repos");
     const others = (await asMo.rest.repos.listForUser({ username: uma.name })).data;
-    eq(others.map((r) => [r.name, r.permissions.pull, r.permissions.push]), [["pub", true, false]], "someone else's: the public one only");
+    eq(others.map((r) => [r.name, r.permissions!.pull, r.permissions!.push]), [["pub", true, false]], "someone else's: the public one only");
     eq((await anon.rest.repos.listForUser({ username: uma.name })).data.map((r) => r.name), ["pub"], "anonymous: public only");
     eq((await asMo.rest.repos.listForUser({ username: org })).data.length, 3, "users/:org/repos");
     const mine = (await asUma.rest.repos.listForAuthenticatedUser({ per_page: 100 })).data.map((r) => r.full_name);
@@ -227,8 +239,8 @@ export async function v3Checks(t) {
   await check("v3: GET /user/orgs lists the caller's organizations with their ids and role", async () => {
     const mine = (await asMo.rest.orgs.listForAuthenticatedUser()).data;
     const o = (await anon.rest.orgs.get({ org })).data;
-    eq(mine.map((x) => [x.login, x.id, x.role]), [[org, o.id, "member"]], "member");
-    eq((await asUma.rest.orgs.listForAuthenticatedUser()).data.find((x) => x.login === org)?.role, "admin", "owner is admin");
+    eq(mine.map((x) => [x.login, x.id, (x as { role?: string }).role]), [[org, o.id, "member"]], "member");
+    eq(((await asUma.rest.orgs.listForAuthenticatedUser()).data.find((x) => x.login === org) as { role?: string } | undefined)?.role, "admin", "owner is admin");
     eq((await asOlga.rest.orgs.listForAuthenticatedUser()).data, [], "outsider");
     eq(await status(anon.rest.orgs.listForAuthenticatedUser()), 401, "anonymous");
   });
@@ -236,14 +248,14 @@ export async function v3Checks(t) {
   await check("v3: org writes: base permission, memberships, teams, team members and team repo grants", async () => {
     // The base permission reaches every member at once.
     eq((await asUma.rest.orgs.update({ org, default_repository_permission: "write" })).data.default_repository_permission, "write", "patch");
-    eq((await asMo.rest.repos.get({ owner: org, repo: "a1" })).data.permissions.push, true, "base write");
+    eq((await asMo.rest.repos.get({ owner: org, repo: "a1" })).data.permissions!.push, true, "base write");
     await asUma.rest.orgs.update({ org, default_repository_permission: "read" });
     eq(await status(asMo.rest.orgs.update({ org, default_repository_permission: "admin" })), 403, "members can't");
     eq(await status(asOlga.rest.orgs.update({ org, default_repository_permission: "admin" })), 404, "outsiders get 404");
     // Memberships: owners add at once (no invitations); members can't; the role reads as GitHub's.
     eq(await status(asMo.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" })), 403, "member adds");
     const m = (await asUma.rest.orgs.setMembershipForUser({ org, username: olga.name, role: "member" })).data;
-    eq([m.state, m.role, m.user.login, m.organization.login], ["pending", "member", olga.name, org], "membership: an invitation");
+    eq([m.state, m.role, m.user!.login, m.organization.login], ["pending", "member", olga.name, org], "membership: an invitation");
     eq((await asOlga.rest.orgs.updateMembershipForAuthenticatedUser({ org, state: "active" })).data.state, "active", "accepted");
     eq((await asMo.rest.orgs.checkMembershipForUser({ org, username: olga.name })).status, 204, "is a member");
     eq((await asOlga.rest.orgs.getMembershipForUser({ org, username: uma.name })).data.role, "admin", "owner reads as admin");
@@ -258,10 +270,10 @@ export async function v3Checks(t) {
     eq((await asMo.rest.teams.getMembershipForUserInOrg({ org, team_slug: "platform-team", username: olga.name })).data.state, "active", "team membership");
     eq(await status(asMo.rest.teams.getMembershipForUserInOrg({ org, team_slug: "platform-team", username: mo.name })), 404, "not on the team");
     eq((await asUma.rest.teams.addOrUpdateRepoPermissionsInOrg({ org, team_slug: "platform-team", owner: org, repo: "a2", permission: "push" })).status, 204, "team repo grant");
-    eq((await asOlga.rest.repos.get({ owner: org, repo: "a2" })).data.permissions.push, true, "push through the team");
+    eq((await asOlga.rest.repos.get({ owner: org, repo: "a2" })).data.permissions!.push, true, "push through the team");
     // Leaving: the team grant goes with the membership.
     eq((await asUma.rest.teams.removeMembershipForUserInOrg({ org, team_slug: "platform-team", username: olga.name })).status, 204, "off the team");
-    eq((await asOlga.rest.repos.get({ owner: org, repo: "a2" })).data.permissions.push, false, "team grant gone, base read left");
+    eq((await asOlga.rest.repos.get({ owner: org, repo: "a2" })).data.permissions!.push, false, "team grant gone, base read left");
     eq((await asOlga.rest.orgs.removeMember({ org, username: olga.name })).status, 204, "a member leaves by themselves");
     eq(await status(asOlga.rest.repos.get({ owner: org, repo: "a2" })), 404, "not a member: 404");
     eq((await asUma.rest.teams.deleteInOrg({ org, team_slug: "platform-team" })).status, 204, "team deleted");
@@ -271,7 +283,7 @@ export async function v3Checks(t) {
   await check("v3: creating repositories: POST /user/repos and /orgs/:org/repos (owners only)", async () => {
     const mine = await asMo.rest.repos.createForAuthenticatedUser({ name: "made", private: true, description: "made by mo" });
     eq([mine.data.description, (await asMo.rest.repos.get({ owner: mo.name, repo: "made" })).data.description], ["made by mo", "made by mo"], "created with a description");
-    eq([mine.status, mine.data.full_name, mine.data.private, mine.data.permissions.admin], [201, `${mo.name}/made`, true, true], "user repo");
+    eq([mine.status, mine.data.full_name, mine.data.private, mine.data.permissions!.admin], [201, `${mo.name}/made`, true, true], "user repo");
     eq((await asMo.rest.repos.get({ owner: mo.name, repo: "made" })).data.id, mine.data.id, "same id");
     eq(await status(asMo.rest.repos.createForAuthenticatedUser({ name: "made" })), 422, "name taken");
     eq(await status(asMo.rest.repos.createInOrg({ org, name: "nope" })), 403, "members can't create in the org");
@@ -284,11 +296,11 @@ export async function v3Checks(t) {
     const own = { owner: uma.name, repo: "own" };
     // Threat review H6: a person is invited, and has nothing until they accept.
     const added = await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] });
-    eq([added.status, added.data.permissions, added.data.invitee.login, added.data.inviter.login, added.data.expired], [201, "write", mo.name, uma.name, false], "invited");
+    eq([added.status, added.data.permissions, added.data.invitee!.login, added.data.inviter!.login, added.data.expired], [201, "write", mo.name, uma.name, false], "invited");
     eq(await status(asMo.rest.repos.get(own)), 404, "nothing before accepting");
     const again = await asUma.rest.repos.addCollaborator({ ...own, username: mo.name, permission: "push", ref_patterns: ["refs/heads/feature/*"] });
     eq([again.status, again.data.id], [201, added.data.id], "again: the same invitation");
-    eq((await asUma.rest.repos.listInvitations(own)).data.map((i) => [i.id, i.invitee.login]), [[added.data.id, mo.name]], "the repository's invitations");
+    eq((await asUma.rest.repos.listInvitations(own)).data.map((i) => [i.id, i.invitee!.login]), [[added.data.id, mo.name]], "the repository's invitations");
     eq(await status(asMo.rest.repos.listInvitations(own)), 404, "the invitee doesn't list the repository's");
     const mine = (await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data;
     eq(mine.map((i) => [i.id, i.repository.full_name, i.permissions]), [[added.data.id, `${uma.name}/own`, "write"]], "the invitee's invitations");
@@ -297,7 +309,7 @@ export async function v3Checks(t) {
     const inbox = (await asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true })).data;
     expect(inbox.some((n) => n.subject.type === "RepositoryInvitation" && n.reason === "invitation" && n.repository.full_name === `${uma.name}/own`), `no invitation notification in ${JSON.stringify(inbox.map((n) => [n.subject.type, n.reason]))}`);
     // A fine-grained token can't accept: it's the invitee's own act.
-    const fine = await ok("POST", "/api/v3/user/tokens", { auth: `Bearer ${mo.token}`, body: { name: "fine", repositories: [`${org}/a1`], permissions: { contents: "read" } } });
+    const fine = await ok<{ token: string }>("POST", "/api/v3/user/tokens", { auth: `Bearer ${mo.token}`, body: { name: "fine", repositories: [`${org}/a1`], permissions: { contents: "read" } } });
     eq(await status(kit(fine.token).rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: added.data.id })), 403, "a fine-grained token can't accept");
     eq((await asMo.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: added.data.id })).status, 204, "accepted");
     eq((await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data, [], "accepted: no longer pending");
@@ -319,17 +331,17 @@ export async function v3Checks(t) {
     const ib = await asUma.rest.repos.addCollaborator({ ...own, username: moBot, permission: "pull" });
     eq(ib.status, 201, "mo's agent is invited, not added");
     const forMo = (await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data;
-    eq(forMo.map((i) => [i.id, i.invitee.login]), [[ib.data.id, moBot]], "its owner lists it, with the invitee");
+    eq(forMo.map((i) => [i.id, i.invitee!.login]), [[ib.data.id, moBot]], "its owner lists it, with the invitee");
     eq(await status(asOlga.request("GET /users/{username}/repository_invitations", { username: moBot })), 404, "nobody else reads an agent's");
     eq((await asMo.rest.repos.acceptInvitationForAuthenticatedUser({ invitation_id: ib.data.id })).status, 204, "its owner accepts for it");
     eq((await asUma.rest.repos.getCollaboratorPermissionLevel({ ...own, username: moBot })).data.permission, "read", "the agent reads now");
     eq((await asMo.rest.repos.listInvitationsForAuthenticatedUser()).data, [], "and it's gone from the owner's list");
     const list = (await asUma.rest.repos.listCollaborators(own)).data;
     const m = list.find((x) => x.login === mo.name);
-    eq([m?.role_name, m?.permissions.push, m?.ref_patterns], ["write", true, ["refs/heads/feature/*"]], "listed");
+    eq([m?.role_name, m?.permissions!.push, (m as { ref_patterns?: unknown } | undefined)?.ref_patterns], ["write", true, ["refs/heads/feature/*"]], "listed");
     eq((await asMo.rest.repos.checkCollaborator({ ...own, username: mo.name })).status, 204, "check");
     eq(await status(asMo.rest.repos.checkCollaborator({ ...own, username: olga.name })), 404, "not one");
-    const perm = async (username) => (await asMo.rest.repos.getCollaboratorPermissionLevel({ ...own, username })).data;
+    const perm = async (username: string) => (await asMo.rest.repos.getCollaboratorPermissionLevel({ ...own, username })).data;
     eq([(await perm(mo.name)).permission, (await perm(uma.name)).permission, (await perm(olga.name)).permission], ["write", "admin", "none"], "permission");
     eq(await status(asMo.rest.repos.addCollaborator({ ...own, username: olga.name })), 403, "a writer can't add");
     eq(await status(asOlga.rest.repos.addCollaborator({ ...own, username: olga.name })), 404, "an outsider sees nothing");
@@ -357,7 +369,7 @@ export async function v3Checks(t) {
     eq(await status(asMo.rest.orgs.updateMembershipForAuthenticatedUser({ org: io, state: "active" })), 404, "declined: gone");
     await asUma.rest.orgs.setMembershipForUser({ org: io, username: mo.name });
     const [pend] = (await asUma.request("GET /orgs/{org}/invitations", { org: io })).data;
-    eq((await asUma.request("DELETE /orgs/{org}/invitations/{invitation_id}", { org: io, invitation_id: pend.id })).status, 204, "cancelled");
+    eq((await asUma.request("DELETE /orgs/{org}/invitations/{invitation_id}", { org: io, invitation_id: pend.id as number })).status, 204, "cancelled");
     eq(await status(asMo.rest.orgs.getMembershipForAuthenticatedUser({ org: io })), 404, "cancelled: gone");
     // The org's own agent joins at once.
     const bot = `v3-iob-${stamp}`;
@@ -368,7 +380,7 @@ export async function v3Checks(t) {
   await check("v3: PATCH and DELETE a repository; its teams; its events, newest first with Link", async () => {
     const own = { owner: uma.name, repo: "own" };
     eq((await asUma.rest.repos.update({ ...own, visibility: "public" })).data.visibility, "public", "made public");
-    eq((await anon.rest.repos.get(own)).data.permissions.pull, true, "anonymous reads it");
+    eq((await anon.rest.repos.get(own)).data.permissions!.pull, true, "anonymous reads it");
     eq((await asUma.rest.repos.update({ ...own, private: true })).data.private, true, "private again");
     eq(await status(anon.rest.repos.get(own)), 401, "anonymous: 401 again");
     eq(await status(asUma.rest.repos.update({ ...own, homepage: "x" })), 422, "unsupported field");
@@ -377,7 +389,7 @@ export async function v3Checks(t) {
     eq((await asUma.rest.repos.update({ ...own, description: "uma's own" })).data.description, "uma's own", "description set");
     eq((await asUma.rest.repos.get(own)).data.description, "uma's own", "description read back");
     eq((await asUma.rest.repos.update({ ...own, description: "" })).data.description, null, "description cleared");
-    eq(await status(asUma.rest.repos.update({ ...own, description: 5 })), 422, "description must be a string");
+    eq(await status(asUma.rest.repos.update({ ...own, description: 5 as never })), 422, "description must be a string"); // deliberately not a string: the 422 is the point
     // Default branch: must exist; HEAD follows it. The acceptance repository has main and bob/x.
     const acc = { owner: "acceptance", repo: stamp };
     eq(await status(asAdmin.rest.repos.update({ ...acc, default_branch: "no-such-branch" })), 422, "default_branch must exist");
@@ -396,7 +408,7 @@ export async function v3Checks(t) {
     const p1 = await asMo.rest.teams.listReposInOrg({ org, team_slug: "ops", per_page: 1 });
     expect(/rel="next"/.test(p1.headers.link ?? ""), `team repos link ${p1.headers.link}`);
     const trs = await asMo.paginate(asMo.rest.teams.listReposInOrg, { org, team_slug: "ops", per_page: 1 });
-    eq(trs.map((r) => [r.full_name, r.role_name, r.permissions.maintain, r.permissions.push]), [[`${org}/a1`, "maintain", true, true], [`${org}/a2`, "read", false, false]], "team repos");
+    eq(trs.map((r) => [r.full_name, r.role_name, r.permissions!.maintain, r.permissions!.push]), [[`${org}/a1`, "maintain", true, true], [`${org}/a2`, "read", false, false]], "team repos");
     eq(trs[0].id, (await asMo.rest.repos.get({ owner: org, repo: "a1" })).data.id, "team repo id is the repository's");
     eq(await status(asOlga.rest.teams.listReposInOrg({ org, team_slug: "ops" })), 404, "outsider: 404");
     eq(await status(asMo.rest.teams.listReposInOrg({ org, team_slug: "nope" })), 404, "no such team");
@@ -405,8 +417,8 @@ export async function v3Checks(t) {
     eq(ev.data.length, 2, "a page");
     expect(/rel="next"/.test(ev.headers.link ?? ""), `link ${ev.headers.link}`);
     const all = await asAdmin.paginate(asAdmin.rest.activity.listRepoEvents, { owner: "acceptance", repo: stamp, per_page: 100 });
-    expect(all.some((e) => e.type === "PushEvent" && e.payload.ref?.startsWith("refs/")), `no PushEvent in ${[...new Set(all.map((e) => e.type))]}`);
-    expect(all.every((e, i) => i === 0 || Date.parse(all[i - 1].created_at) >= Date.parse(e.created_at)), "newest first");
+    expect(all.some((e) => e.type === "PushEvent" && (e.payload as { ref?: string }).ref?.startsWith("refs/")), `no PushEvent in ${[...new Set(all.map((e) => e.type))]}`);
+    expect(all.every((e, i) => i === 0 || Date.parse(all[i - 1].created_at!) >= Date.parse(e.created_at!)), "newest first");
     eq(await status(asOlga.rest.activity.listRepoEvents({ owner: "acceptance", repo: stamp })), 404, "outsider");
     // Deleting: admins only; the acceptance repositories never.
     eq(await status(asMo.rest.repos.delete({ owner: org, repo: "a3" })), 403, "a reader can't delete");
@@ -418,12 +430,12 @@ export async function v3Checks(t) {
 
   // ---- Octokit over every platform endpoint the checks above don't reach (docs/API.md) ----
   // The error a call fails with: status plus GitHub's body ({message, documentation_url}).
-  const failure = async (p) => {
+  const failure = async (p: Promise<unknown>) => {
     try {
       await p;
       return null;
     } catch (e) {
-      return { status: e.status, message: e.response?.data?.message, doc: e.response?.data?.documentation_url };
+      return { status: (e as Failed).status, message: (e as Failed).response?.data?.message, doc: (e as Failed).response?.data?.documentation_url };
     }
   };
 
@@ -435,7 +447,7 @@ export async function v3Checks(t) {
       ["404 an unknown user", () => anon.rest.users.getByUsername({ username: `nobody-${stamp}` }), 404],
       ["422 an invalid repository name", () => asUma.rest.repos.createInOrg({ org, name: "bad name!" }), 422],
       ["422 an unknown default branch", () => asUma.rest.repos.update({ owner: org, repo: "a1", default_branch: "nope" }), 422],
-    ]) {
+    ] as const) {
       const f = await failure(p());
       expect(f && f.status === want && typeof f.message === "string" && f.message.length > 0 && /^https:\/\/docs\.github\.com\//.test(f.doc ?? ""), `${what}: ${JSON.stringify(f)}`);
     }
@@ -457,8 +469,8 @@ export async function v3Checks(t) {
       ["repos.listCollaborators", asUma.rest.repos.listCollaborators, { owner: org, repo: "a1" }],
       ["repos.listTeams", asMo.rest.repos.listTeams, { owner: org, repo: "a1" }],
       ["activity.listRepoEvents", asAdmin.rest.activity.listRepoEvents, { owner: "acceptance", repo: stamp }],
-    ];
-    const key = (x) => x.id ?? x.login ?? x.full_name ?? x.slug;
+    ] as const;
+    const key = (x: { id?: unknown; login?: unknown; full_name?: unknown; slug?: unknown }) => x.id ?? x.login ?? x.full_name ?? x.slug;
     for (const [what, fn, params] of lists) {
       const whole = (await asAdmin.paginate(fn, { ...params, per_page: 100 })).map(key);
       const paged = (await asAdmin.paginate(fn, { ...params, per_page: 1 })).map(key);
@@ -484,14 +496,14 @@ export async function v3Checks(t) {
     const left = await asMo.paginate(asMo.rest.teams.listReposInOrg, { org, team_slug: "ops", per_page: 100 });
     expect(!left.some((r) => r.name === "a3"), `a3 still on ops: ${left.map((r) => r.name)}`);
     // Fine-grained tokens (ours: no Octokit method, so octokit.request with the route).
-    const made = (await asUma.request("POST /user/tokens", { name: "octo", permissions: { metadata: "read" }, repositories: [`${org}/a1`] })).data;
+    const made = (await asUma.request("POST /user/tokens", { name: "octo", permissions: { metadata: "read" }, repositories: [`${org}/a1`] })).data as TokenRow & { repositories: string[] };
     expect(typeof made.token === "string" && made.repositories[0] === `${org}/a1`, `token ${JSON.stringify(made)}`);
     const viaToken = new Octokit({ baseUrl, auth: made.token, log: { debug() {}, info() {}, warn() {}, error() {} } });
     eq((await viaToken.rest.repos.get({ owner: org, repo: "a1" })).data.full_name, `${org}/a1`, "the token reads its repository");
     eq(await status(viaToken.rest.repos.get({ owner: org, repo: "a2" })), 404, "and not another");
-    const mine = (await asUma.request("GET /user/tokens")).data;
+    const mine = (await asUma.request("GET /user/tokens")).data as TokenRow[];
     expect(mine.some((t) => t.id === made.id && !("token" in t)), "listed, secret not shown");
-    eq((await asAdmin.request("GET /users/{login}/tokens", { login: uma.name })).data.some((t) => t.id === made.id), true, "an admin lists them");
+    eq(((await asAdmin.request("GET /users/{login}/tokens", { login: uma.name })).data as TokenRow[]).some((t) => t.id === made.id), true, "an admin lists them");
     eq((await asUma.request("DELETE /user/tokens/{id}", { id: made.id })).status, 204, "revoked");
     eq(await status(viaToken.rest.users.getAuthenticated()), 401, "a revoked token is refused");
   });
@@ -501,8 +513,8 @@ export async function v3Checks(t) {
     const [b1, b2] = [`uma-b1-${R}`, `uma-b2-${R}`];
     for (const login of [b1, b2]) eq((await asUma.request("POST /user/agents", { login })).status, 201, `created ${login}`);
     await asUma.rest.repos.addCollaborator({ owner: org, repo: "a1", username: b1, permission: "push" });
-    const all = await t.until(async () => await asUma.paginate("GET /user/agents", { per_page: 1 }), (l) => l.find((a) => a.login === b1)?.repos_count === 1, "index: agent grants");
-    const [x1, x2] = [all.find((a) => a.login === b1), all.find((a) => a.login === b2)];
+    const all = await t.until(async () => (await asUma.paginate("GET /user/agents", { per_page: 1 })) as AgentRow[], (l) => l.find((a) => a.login === b1)?.repos_count === 1, "index: agent grants");
+    const [x1, x2] = [all.find((a) => a.login === b1)!, all.find((a) => a.login === b2)!];
     eq([x1.repos_count, x1.pushed_at, x2.repos_count, x2.pushed_at], [1, null, 0, null], "per agent, across pages");
     await asUma.rest.repos.removeCollaborator({ owner: org, repo: "a1", username: b1 });
   });
@@ -511,36 +523,36 @@ export async function v3Checks(t) {
     // uma mentions mo in an issue on a1 (mo reads it through the org's base role).
     await asUma.rest.issues.create({ owner: org, repo: "a1", title: "ping", body: `@${mo.name} please look` });
     const list = await t.until(async () => (await asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, per_page: 50 })).data, (l) => l.some((n) => n.repository.full_name === `${org}/a1`), "inbox: octokit");
-    const n = list.find((x) => x.repository.full_name === `${org}/a1`);
+    const n = list.find((x) => x.repository.full_name === `${org}/a1`)!;
     eq([n.reason, n.unread, n.subject.title], ["mention", true, "ping"], "the thread");
-    eq((await asMo.rest.activity.getThread({ thread_id: n.id })).data.id, n.id, "getThread");
+    eq((await asMo.rest.activity.getThread({ thread_id: Number(n.id) })).data.id, n.id, "getThread");
     const repoList = (await asMo.rest.activity.listRepoNotificationsForAuthenticatedUser({ owner: org, repo: "a1", all: true })).data;
     expect(repoList.some((x) => x.id === n.id), "listed for the repository");
     const count = async () => (await asMo.request("GET /notifications/count")).data.unread;
     const before = await count();
-    eq((await asMo.rest.activity.markThreadAsRead({ thread_id: n.id })).status, 205, "markThreadAsRead");
+    eq((await asMo.rest.activity.markThreadAsRead({ thread_id: Number(n.id) })).status, 205, "markThreadAsRead");
     eq(await count(), before - 1, "count after read");
-    eq((await asMo.rest.activity.getThread({ thread_id: n.id })).data.unread, false, "read");
+    eq((await asMo.rest.activity.getThread({ thread_id: Number(n.id) })).data.unread, false, "read");
     const rr = await asMo.rest.activity.markRepoNotificationsAsRead({ owner: org, repo: "a1" });
     expect(rr.status === 202 || rr.status === 205, `markRepoNotificationsAsRead ${rr.status}`);
     const ra = await asMo.rest.activity.markNotificationsAsRead();
     expect(ra.status === 202 || ra.status === 205, `markNotificationsAsRead ${ra.status}`);
     eq(await count(), 0, "all read");
-    eq((await asMo.rest.activity.markThreadAsDone({ thread_id: n.id })).status, 204, "markThreadAsDone");
-    eq(await status(asOlga.rest.activity.getThread({ thread_id: n.id })), 404, "someone else's thread");
+    eq((await asMo.rest.activity.markThreadAsDone({ thread_id: Number(n.id) })).status, 204, "markThreadAsDone");
+    eq(await status(asOlga.rest.activity.getThread({ thread_id: Number(n.id) })), 404, "someone else's thread");
   });
 
   await check("v3 (octokit): repository webhooks: create, list, get, update, config, ping, deliveries, redeliver, delete", async () => {
     const own = { owner: uma.name, repo: "own" };
     // A receiver that answers 200 (pings are delivered at once).
-    const got = [];
+    const got: (string | string[] | undefined)[] = [];
     const recv = createServer((req, res) => {
       got.push(req.headers["x-github-event"]);
       req.resume();
       req.on("end", () => res.end("ok"));
     });
-    await new Promise((r) => recv.listen(0, "127.0.0.1", r));
-    const url = `http://127.0.0.1:${recv.address().port}`;
+    await new Promise<void>((r) => recv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(recv.address() as AddressInfo).port}`;
     try {
       const hook = (await asUma.rest.repos.createWebhook({ ...own, config: { url: `${url}/hook`, content_type: "json" }, events: ["push"] })).data;
       expect(Number.isInteger(hook.id) && hook.active === true, `hook ${JSON.stringify(hook)}`);
@@ -568,44 +580,44 @@ export async function v3Checks(t) {
   // ---- Conditional requests (docs/API.md, "Conditional requests") ----
   await check("v3 (octokit): conditional requests: ETag, If-None-Match → 304 when unchanged, 200 after a change", async () => {
     const own = { owner: uma.name, repo: "own" };
-    const notModified = async (p) => {
+    const notModified = async (p: Promise<{ status: number }>) => {
       try {
         const r = await p;
         return r.status;
       } catch (e) {
-        return e.status;
+        return (e as Failed).status;
       }
     };
     // Representative routes, each twice back to back: the second, with the first's ETag, is a 304.
     for (const [what, call1] of [
-      ["users.getAuthenticated", (h) => asUma.rest.users.getAuthenticated({ headers: h })],
-      ["users.getByUsername", (h) => asUma.rest.users.getByUsername({ username: mo.name, headers: h })],
-      ["orgs.get", (h) => asMo.rest.orgs.get({ org, headers: h })],
-      ["repos.listForOrg", (h) => asMo.rest.repos.listForOrg({ org, per_page: 2, headers: h })],
-      ["repos.get", (h) => asUma.rest.repos.get({ ...own, headers: h })],
-      ["teams.list", (h) => asMo.rest.teams.list({ org, headers: h })],
-      ["repos.listCollaborators", (h) => asUma.rest.repos.listCollaborators({ owner: org, repo: "a1", headers: h })],
-      ["activity.listRepoEvents", (h) => asAdmin.rest.activity.listRepoEvents({ owner: "acceptance", repo: stamp, per_page: 5, headers: h })],
-      ["activity.listNotificationsForAuthenticatedUser", (h) => asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, headers: h })],
-      ["issues.listForRepo (collab's)", (h) => asMo.rest.issues.listForRepo({ owner: org, repo: "a1", state: "all", headers: h })],
-    ]) {
+      ["users.getAuthenticated", (h: Record<string, string>) => asUma.rest.users.getAuthenticated({ headers: h })],
+      ["users.getByUsername", (h: Record<string, string>) => asUma.rest.users.getByUsername({ username: mo.name, headers: h })],
+      ["orgs.get", (h: Record<string, string>) => asMo.rest.orgs.get({ org, headers: h })],
+      ["repos.listForOrg", (h: Record<string, string>) => asMo.rest.repos.listForOrg({ org, per_page: 2, headers: h })],
+      ["repos.get", (h: Record<string, string>) => asUma.rest.repos.get({ ...own, headers: h })],
+      ["teams.list", (h: Record<string, string>) => asMo.rest.teams.list({ org, headers: h })],
+      ["repos.listCollaborators", (h: Record<string, string>) => asUma.rest.repos.listCollaborators({ owner: org, repo: "a1", headers: h })],
+      ["activity.listRepoEvents", (h: Record<string, string>) => asAdmin.rest.activity.listRepoEvents({ owner: "acceptance", repo: stamp, per_page: 5, headers: h })],
+      ["activity.listNotificationsForAuthenticatedUser", (h: Record<string, string>) => asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, headers: h })],
+      ["issues.listForRepo (collab's)", (h: Record<string, string>) => asMo.rest.issues.listForRepo({ owner: org, repo: "a1", state: "all", headers: h })],
+    ] as const) {
       const first = await call1({});
       const tag = first.headers.etag;
       expect(/^W\/"[A-Za-z0-9_-]{22}"$/.test(tag ?? ""), `${what}: etag ${tag}`);
       expect(/private/.test(first.headers["cache-control"] ?? "") && /Authorization/.test(first.headers.vary ?? ""), `${what}: cache-control ${first.headers["cache-control"]}, vary ${first.headers.vary}`);
-      eq(await notModified(call1({ "if-none-match": tag })), 304, `${what}: unchanged → 304`);
+      eq(await notModified(call1({ "if-none-match": tag! })), 304, `${what}: unchanged → 304`);
       eq(await notModified(call1({ "if-none-match": `W/"other", ${tag}` })), 304, `${what}: a list of tags`);
       eq(await notModified(call1({ "if-none-match": 'W/"other"' })), 200, `${what}: another tag → 200`);
     }
     // A 304 on a page of a list keeps its Link; HEAD answers as GET does, without a body.
     const page1 = await asMo.rest.repos.listForOrg({ org, per_page: 1 });
     expect(/rel="next"/.test(page1.headers.link ?? ""), `link ${page1.headers.link}`);
-    const p304 = await fetch(`${BASE}/api/v3/orgs/${org}/repos?per_page=1`, { headers: { authorization: `Bearer ${mo.token}`, "if-none-match": page1.headers.etag } });
+    const p304 = await fetch(`${BASE}/api/v3/orgs/${org}/repos?per_page=1`, { headers: { authorization: `Bearer ${mo.token}`, "if-none-match": page1.headers.etag! } });
     eq([p304.status, p304.headers.get("link"), await p304.text()], [304, page1.headers.link, ""], "a 304 keeps the Link");
     const head = await fetch(`${BASE}/api/v3/repos/${org}/a1`, { method: "HEAD", headers: { authorization: `Bearer ${mo.token}` } });
     const get = await asMo.rest.repos.get({ owner: org, repo: "a1" });
     eq([head.status, head.headers.get("etag"), await head.text()], [200, get.headers.etag, ""], "HEAD: GET's status and tag, no body");
-    const head304 = await fetch(`${BASE}/api/v3/repos/${org}/a1`, { method: "HEAD", headers: { authorization: `Bearer ${mo.token}`, "if-none-match": get.headers.etag } });
+    const head304 = await fetch(`${BASE}/api/v3/repos/${org}/a1`, { method: "HEAD", headers: { authorization: `Bearer ${mo.token}`, "if-none-match": get.headers.etag! } });
     eq(head304.status, 304, "HEAD with a matching tag");
     eq((await fetch(`${BASE}/api/v3/repos/${org}/a1`, { method: "HEAD" })).status, 401, "HEAD anonymous: 401 as GET");
     // After a change, the old tag gets the new answer.
@@ -622,33 +634,33 @@ export async function v3Checks(t) {
   });
 
   await check("v3 (octokit): polling: notifications and repo events answer If-Modified-Since and If-None-Match from their version", async () => {
-    const raw = (path, who, h = {}) => fetch(`${BASE}/api/v3${path}`, { headers: { authorization: `Bearer ${who.token}`, ...h } });
+    const raw = (path: string, who: { token: string }, h: Record<string, string> = {}) => fetch(`${BASE}/api/v3${path}`, { headers: { authorization: `Bearer ${who.token}`, ...h } });
     // Last-Modified is sent once its second has passed (a later change can't share it).
     const first = await t.until(() => raw("/notifications?all=true", mo), (r) => r.headers.get("last-modified") !== null, "last-modified");
     const lm = first.headers.get("last-modified");
     const tag = first.headers.get("etag");
     eq(first.headers.get("x-poll-interval"), "60", "X-Poll-Interval");
-    eq((await raw("/notifications?all=true", mo, { "if-modified-since": lm })).status, 304, "If-Modified-Since: unchanged");
-    eq((await raw("/notifications?all=true", mo, { "if-none-match": tag })).status, 304, "If-None-Match: unchanged");
-    const viaOcto = await asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, headers: { "if-modified-since": lm } }).catch((e) => e);
+    eq((await raw("/notifications?all=true", mo, { "if-modified-since": lm! })).status, 304, "If-Modified-Since: unchanged");
+    eq((await raw("/notifications?all=true", mo, { "if-none-match": tag! })).status, 304, "If-None-Match: unchanged");
+    const viaOcto = await asMo.rest.activity.listNotificationsForAuthenticatedUser({ all: true, headers: { "if-modified-since": lm! } }).catch((e: Failed) => e);
     eq(viaOcto.status, 304, "Octokit with If-Modified-Since");
     // A new mention changes the inbox: the old validators get the new list.
     await asUma.rest.issues.create({ owner: org, repo: "a1", title: "ping again", body: `@${mo.name}` });
-    const changed = await t.until(() => raw("/notifications?all=true", mo, { "if-modified-since": lm }), (r) => r.status === 200, "inbox changed");
-    expect((await changed.json()).some((n) => n.subject.title === "ping again"), "the new thread");
-    eq((await raw("/notifications?all=true", mo, { "if-none-match": tag })).status, 200, "the old tag: 200");
+    const changed = await t.until(() => raw("/notifications?all=true", mo, { "if-modified-since": lm! }), (r) => r.status === 200, "inbox changed");
+    expect(((await changed.json()) as { subject: { title: string } }[]).some((n) => n.subject.title === "ping again"), "the new thread");
+    eq((await raw("/notifications?all=true", mo, { "if-none-match": tag! })).status, 200, "the old tag: 200");
     // Repo events: the newest event is the version; a 304 skips the actors' Registry call.
     const ev = await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN });
     const evTag = ev.headers.get("etag");
-    const ev304 = await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN }, { "if-none-match": evTag });
+    const ev304 = await raw(`/repos/acceptance/${stamp}/events?per_page=5`, { token: TOKEN }, { "if-none-match": evTag! });
     eq(ev304.status, 304, "events: unchanged");
     expect(Number(ev304.headers.get("x-githost-subrequests")) < Number(ev.headers.get("x-githost-subrequests")), `events 304 costs less: ${ev304.headers.get("x-githost-subrequests")} vs ${ev.headers.get("x-githost-subrequests")}`);
     // Events made since actor ids were kept need no Registry call: a 200 costs what its 304 does.
     const a1 = await raw(`/repos/${org}/a1/events?per_page=5`, uma);
     const a1n = Number(a1.headers.get("x-githost-subrequests"));
-    const a1j = await a1.json();
+    const a1j = (await a1.json()) as { actor: { id: number } }[];
     expect(a1j.length > 0 && a1j.every((e) => Number.isInteger(e.actor.id) && e.actor.id > 0), `actor ids: ${JSON.stringify(a1j.map((e) => e.actor))}`);
-    const a1304 = await raw(`/repos/${org}/a1/events?per_page=5`, uma, { "if-none-match": a1.headers.get("etag") });
+    const a1304 = await raw(`/repos/${org}/a1/events?per_page=5`, uma, { "if-none-match": a1.headers.get("etag")! });
     eq([a1304.status, Number(a1304.headers.get("x-githost-subrequests"))], [304, a1n], "a1 events: the 200 makes no Registry call");
     eq(a1j[0].actor.id, (await asUma.rest.users.getByUsername({ username: uma.name })).data.id, "the actor's id is the account's");
     const evLm = ev.headers.get("last-modified");
@@ -667,11 +679,11 @@ export async function v3Checks(t) {
       ["/notifications", mo], [`/repos/${org}/a1/notifications`, mo], ["/user/tokens", uma],
       [`/repos/${org}/a1/issues`, mo], [`/repos/${org}/a1/pulls`, mo], [`/repos/${org}/a1/labels`, mo],
       [`/repos/${org}/a1/actions/runs`, mo], [`/repos/${org}/a1/hooks`, uma],
-    ];
+    ] as const;
     const moving = [];
     for (const [p, who] of paths) {
       const a = await call("GET", `/api/v3${p}`, { auth: `Bearer ${who.token}` });
-      const b = await call("GET", `/api/v3${p}`, { auth: `Bearer ${who.token}`, headers: a.headers.get("etag") ? { "if-none-match": a.headers.get("etag") } : {} });
+      const b = await call("GET", `/api/v3${p}`, { auth: `Bearer ${who.token}`, headers: a.headers.get("etag") ? { "if-none-match": a.headers.get("etag")! } : {} });
       if (a.status !== 200) moving.push(`${p}: ${a.status}`);
       else if (b.status !== 304) moving.push(`${p}: ${b.status} (${a.text === b.text ? "same body" : "body changed"})`);
     }
@@ -684,8 +696,8 @@ export async function v3Checks(t) {
   const gh = await findGh();
   if (!gh) return;
   const host = new URL(BASE).host;
-  const ghEnv = (token) => ({ GH_HOST: host, GH_ENTERPRISE_TOKEN: token, GH_CONFIG_DIR: join(t.tmp, "gh-config"), GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1", NO_COLOR: "1" });
-  const ghApi = (token, ...args) => run(gh, ["api", ...args], ghEnv(token));
+  const ghEnv = (token: string) => ({ GH_HOST: host, GH_ENTERPRISE_TOKEN: token, GH_CONFIG_DIR: join(t.tmp, "gh-config"), GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1", NO_COLOR: "1" });
+  const ghApi = (token: string, ...args: string[]) => run(gh, ["api", ...args], ghEnv(token));
 
   await check("v3: gh api user (GH_HOST + GH_ENTERPRISE_TOKEN, full http URL)", async () => {
     const r = await ghApi(alice.token, `${baseUrl}/user`, "--jq", ".login");
