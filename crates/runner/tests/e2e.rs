@@ -1290,7 +1290,7 @@ fn no_sandbox_refuses_jobs_visibly() {
     let fake = Fake::start(&repos);
     let sha = commit(&repos, "acme/ns", &[(".github/workflows/n.yml", "on: push\njobs:\n  hello:\n    runs-on: x\n    steps:\n      - run: echo ran-anyway\n")]);
     let data = root.join("data");
-    let sb = Sandbox::probe(false, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
+    let sb = Sandbox::probe(githost_runner::exec::Fallback::Refuse, &data.join("probe"), vec![data.clone()], vec![], false).unwrap();
     let refused = sb.refusal().is_some();
     let base = shared(&fake, &data);
     let c = &base.cfg;
