@@ -145,17 +145,12 @@ export function pullJson(c: C, d: PullData, live: Live = stored(d), reviewers: {
 }
 
 /** The pull request's author on a queue row: an agent with its owner (`agent_owner`), so the row can say whom it acts for. */
-function queueUser(c: C, pr: NonNullable<ListedEntry["pr"]>) {
-  const u = authorUser(c, pr.author, pr.authorKind as Parameters<typeof authorUser>[2], { id: null, owner: null });
-  return pr.authorKind === "agent" && pr.owner ? { ...u, agent_owner: pr.owner } : u;
-}
-
 /** A merge queue entry (GitHub's MergeQueueEntry, in REST's spelling). */
 export function queueEntryJson(c: C, e: Entry & { position: number; pr?: ListedEntry["pr"]; checks?: ListedEntry["checks"] }) {
   return {
     // In the branch's list (GET /merge-queue): the pull request's title and author, and the
     // group head's required checks (state, and which fail or haven't reported).
-    ...(e.pr !== undefined ? { title: e.pr?.title ?? null, user: e.pr ? queueUser(c, e.pr) : null } : {}),
+    ...(e.pr !== undefined ? { title: e.pr?.title ?? null, user: e.pr ? authorUser(c, e.pr.author, e.pr.authorKind as Parameters<typeof authorUser>[2], { id: e.pr.authorId, owner: e.pr.owner }) : null } : {}),
     ...(e.checks !== undefined ? { checks: e.checks } : {}),
     pull_number: e.pull,
     position: e.position,
