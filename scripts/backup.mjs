@@ -232,7 +232,7 @@ const ACCOUNTS_FORMAT = 1;
 
 /**
  * Export the instance's accounts (an administrator's token) into `file`, one JSON line each:
- * profile, an org's members and teams, sign-in identities. Never a token, session or secret.
+ * profile, an org's members and teams, sign-in identities, the plan set for it. Never a token, session or secret.
  * One bounded request per account (and per page of an org's members). Returns the count.
  */
 export async function exportAccounts(c, file) {
@@ -248,6 +248,12 @@ export async function exportAccounts(c, file) {
   for await (const page of pages(c, "/api/admin/export/accounts?limit=500")) {
     for (const item of page) {
       const a = await c.json("GET", `/api/admin/accounts/${encodeURIComponent(item.name)}`);
+      // The plan set for it, if plans are configured (404 when they aren't) and one was set (else the default).
+      if (a.type !== "Bot") {
+        const r = await c.req("GET", `/api/v3/admin/accounts/${encodeURIComponent(a.login)}/plan`, { ok: [200, 404] });
+        if (r.status === 200) a.plan = (await r.json()).assignment ?? null;
+        else await r.arrayBuffer();
+      }
       if (a.type === "Organization") {
         const org = `/api/orgs/${encodeURIComponent(a.login)}`;
         a.members = [];
@@ -314,6 +320,7 @@ export async function restoreAccounts(c, file) {
       await step(a, `team ${t.slug}`, () => c.json("POST", `${org}/teams`, { body: { name: t.name, slug: t.slug } }));
       for (const l of t.members) await step(a, `team ${t.slug} member ${l}`, () => c.json("PUT", `${org}/teams/${encodeURIComponent(t.slug)}/members/${encodeURIComponent(l)}`));
     }
+    if (a.plan) await step(a, `plan ${a.plan.plan}`, () => c.json("PUT", `/api/v3/admin/accounts/${encodeURIComponent(a.login)}/plan`, { body: a.plan }));
     if (a.rateLimit) await step(a, "rate limit", () => c.json("PATCH", `/api/v3/admin/users/${encodeURIComponent(a.login)}/rate_limit`, { body: { rate_limit: a.rateLimit } }));
     for (const id of a.identities ?? []) await step(a, `identity ${id.provider}`, () => c.json("POST", `/api/admin/accounts/${encodeURIComponent(a.login)}/identities`, { body: id }));
     if (a.revoked) await step(a, "revoke", () => c.req("DELETE", `/api/principals/${encodeURIComponent(a.login)}/token`, { ok: [204] }));

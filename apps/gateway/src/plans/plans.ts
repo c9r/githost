@@ -94,4 +94,6 @@ export interface UsageView {
   readonly warnings: readonly Warning[];
   /** Operators only (site administrators): git engine minutes this account's pushes kept running. */
   readonly engineMinutes?: number;
+  /** Operators only: the plan set for this account (null: the configured default), for backups. */
+  readonly assignment?: { readonly plan: string; readonly source: string | null; readonly reason: string | null; readonly changedAt: number | null } | null;
 }
