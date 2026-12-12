@@ -1602,22 +1602,22 @@ Errors: 403 (not yours to make, the author rule, a missing role), 409 (already d
 
 ## Rate limits
 
-`/api/v3` and `/api/graphql` are rate limited as GitHub's are, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own. Git (`info/refs`, `git-upload-pack`, `git-receive-pack`), the acceptance endpoints and the UI's `/api/*` routes are never limited. Neither is browsing, which has its own page-view limit (below). The browser's own calls (islands, with the session cookie) count as API calls.
+Every authenticated request is rate limited as GitHub's API is, with GitHub's headers and refusals, so GitHub's clients (Octokit's `@octokit/plugin-throttling`, gh) back off on their own: `/api/v3`, `/api/graphql`, the legacy `/api/*` routes, and git (`info/refs`, `git-upload-pack`, `git-receive-pack`), each request 1 against `core`. Anonymous requests count against their IP's limit. So do credentials that don't verify, and a token whose login no account could have is refused before anything looks it up. Git's refusals are plain text, which git prints. The acceptance endpoints are never limited. Browsing has its own page-view limit (below): the web UI's reads aren't charged as API calls, but its writes (every form post) are, toward the secondary limit too. The browser's own calls (islands, with the session cookie, such as a running job's log) count as API calls, never as page views.
 
 **Limits.**
 
 | Resource | Who | Limit |
 |---|---|---|
-| `core` (every `/api/v3` request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
+| `core` (every `/api/v3`, legacy `/api/*` and git request) | a person or agent, all its tokens and sessions together | 5,000 an hour |
 | `graphql` (points) | the same | 5,000 points an hour |
 | `core` | a job's `GITHUB_TOKEN` (calls from workflow steps; docs/CI.md) | 1,000 an hour, per job |
 | `core` | anonymous, per IP | 60 a minute (see below) |
-| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3`; GraphQL mutations) | 80 a minute and 500 an hour |
+| secondary | a person or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 | none | the administrator token (`$ACCEPTANCE_TOKEN`) | exempt |
 
 The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted.
 
-**Headers** on every `/api/v3` answer, and on every `/api/graphql` answer past parsing and planning:
+**Headers** on every `/api/v3` answer, on legacy `/api/*` and git answers that checked a credential, and on every `/api/graphql` answer past parsing and planning:
 
 - `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Used`;
 - `X-RateLimit-Reset` (epoch seconds);

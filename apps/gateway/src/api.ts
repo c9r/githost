@@ -1,4 +1,5 @@
 import { provenanceJson } from "./provenance/shape";
+import { RateLimited } from "./auth/meter";
 import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
@@ -954,6 +955,8 @@ async function routeOrError(req: Request, env: Env, url: URL): Promise<Response>
     return await route(req, env, url);
   } catch (e) {
     if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
+    // A rate-limit refusal is the meter's to answer (index.ts limited()).
+    if (e instanceof RateLimited) throw e;
     console.error(e);
     return json({ error: "internal error" }, 500);
   }
