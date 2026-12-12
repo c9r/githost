@@ -365,11 +365,12 @@ export class Repo extends DurableObject<Env> {
     return out;
   }
 
-  setCollaborator(c: Collaborator, by: Actor = SYSTEM): Promise<Role | null> {
+  /** `restore`: an administrator's restore of a backup (PUT /api/admin/repos/:repo/grants/:login); its event says so. */
+  setCollaborator(c: Collaborator, by: Actor = SYSTEM, restore = false): Promise<Role | null> {
     return this.accessChange(by, () => setCollaborator(this.sql, c), (prev) => ({
       type: "member",
       action: prev ? "edited" : "added",
-      payload: { member: { login: c.login, type: c.type }, role: c.role, refs: c.refs, changes: { permission: { from: prev, to: c.role } } },
+      payload: { member: { login: c.login, type: c.type }, role: c.role, refs: c.refs, changes: { permission: { from: prev, to: c.role } }, ...(restore ? { restore: true } : {}) },
     }));
   }
 

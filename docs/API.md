@@ -85,6 +85,17 @@ recorded it, with its times (milliseconds), so they sign in through their provid
 `404` if no person has that login; `409` if the identity signs in as another account, or the person
 already has as many identities as allowed.
 
+### `PUT /api/admin/orgs/:org/members/:login` (admin)
+`{"role": "member"|"owner"}` → `{"login", "role", "restore": true}`. Restores an organization's
+member as a backup recorded them: added at once, where the owners' `PUT /api/orgs/:org/members/:login`
+invites anyone who isn't the org's or the inviter's own agent (organization invitations, below).
+The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
+
+### `PUT /api/admin/repos/:repo/grants/:login` (admin)
+`{"role", "refs"?}` → `{"name", "role", "permission", "refs", "restore": true}`. Restores a
+repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
+them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both (docs/BACKUP.md).
+
 ### `POST /api/admin/pitr` (admin)
 `{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
 "name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time

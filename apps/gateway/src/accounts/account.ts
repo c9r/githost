@@ -1031,8 +1031,12 @@ export class Account extends DurableObject<Env> {
     return events;
   }
 
-  setMember(login: string, role: "member" | "owner", by: EventActor = SYSTEM): Promise<void> {
-    return this.change(by, () => ({ out: undefined, events: this.upsertMembers([{ login, role }]) }));
+  /** `restore`: an administrator's restore of a backup (PUT /api/admin/orgs/:org/members/:login); its event says so. */
+  setMember(login: string, role: "member" | "owner", by: EventActor = SYSTEM, restore = false): Promise<void> {
+    return this.change(by, () => {
+      const events = this.upsertMembers([{ login, role }]);
+      return { out: undefined, events: restore ? events.map((e) => ({ ...e, payload: { ...e.payload, restore: true } })) : events };
+    });
   }
 
   /** Several at once (org creation): one call however many. */
