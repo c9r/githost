@@ -1,6 +1,6 @@
 ---
 title: "A repository that shows where the work stands"
-date: 2026-12-12
+date: "2026-12-12"
 order: 2
 docs:
   label: "The record"

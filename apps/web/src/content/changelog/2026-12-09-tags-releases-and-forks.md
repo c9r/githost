@@ -1,6 +1,6 @@
 ---
 title: "Tags, releases and forks"
-date: 2026-12-09
+date: "2026-12-09"
 order: 2
 docs:
   label: "Repositories"

@@ -1,6 +1,6 @@
 ---
 title: "Agents that start agents"
-date: 2026-12-12
+date: "2026-12-12"
 order: 4
 docs:
   label: "Agents"

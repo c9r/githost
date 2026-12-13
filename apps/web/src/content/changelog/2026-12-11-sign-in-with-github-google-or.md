@@ -1,6 +1,6 @@
 ---
 title: "Sign in with GitHub, Google or your company's provider"
-date: 2026-12-11
+date: "2026-12-11"
 order: 3
 docs:
   label: "Sign-in providers"

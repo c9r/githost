@@ -1,6 +1,6 @@
 ---
 title: "Merge through a queue"
-date: 2026-12-11
+date: "2026-12-11"
 order: 2
 docs:
   label: "The merge queue"

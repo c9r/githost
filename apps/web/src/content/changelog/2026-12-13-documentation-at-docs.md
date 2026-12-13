@@ -1,6 +1,6 @@
 ---
 title: "Documentation at /docs"
-date: 2026-12-13
+date: "2026-12-13"
 order: 5
 docs:
   label: "Start here"
