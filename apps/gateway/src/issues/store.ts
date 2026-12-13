@@ -5,6 +5,7 @@ import { withdrawReview } from "../repo/decisions";
 import { type Ref, closingReferences, isLocal, references } from "./refs";
 import type { Kind } from "../registry";
 import type { Actor } from "../repo";
+import type { FacetChange } from "../events/emit";
 
 export interface Db {
   sql: SqlStorage;
@@ -474,6 +475,118 @@ function pullPayload(sql: SqlStorage, n: number) {
   };
 }
 
+/** FNV-1a, 32 bits, as hex: a short, stable stand-in for a long value in a facet. */
+function digest(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/**
+ * What an issue or pull request event changes of its subject's state, as facets in reason terms
+ * (events/slots.ts): the comment count, a field, open or closed. Each facet comes with its value
+ * before the event, so a change and its undoing net to nothing. Assignment and review requests
+ * are the participant's own (`record`'s `mine`); an edited comment changes nothing by itself (a
+ * mention in it does). Undefined: the event is news by itself (opened, reviewed, merged, …).
+ */
+function subjectState(
+  sql: SqlStorage,
+  issue: IssueRow,
+  type: string,
+  action: string,
+  extra: Record<string, unknown>,
+): FacetChange | undefined {
+  const n = issue.number;
+  if (type === "issue_comment" || type === "pull_request_review_comment") {
+    if (action !== "created" && action !== "deleted")
+      return { now: {}, was: {} };
+    const c = sql
+      .exec<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM comments WHERE review = ?",
+        n,
+      )
+      .one().c;
+    return {
+      now: { comments: String(c) },
+      was: { comments: String(action === "created" ? c - 1 : c + 1) },
+    };
+  }
+  const labels = () =>
+    sql
+      .exec<{ name: string }>(
+        "SELECT l.name FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = ? ORDER BY l.name",
+        n,
+      )
+      .toArray()
+      .map((r) => r.name);
+  const row = sql
+    .exec<{
+      title: string;
+      body: string;
+      state: string;
+      milestone: number | null;
+    }>("SELECT title, body, state, milestone FROM issues WHERE number = ?", n)
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  switch (action) {
+    case "assigned":
+    case "unassigned":
+    case "review_requested":
+    case "review_request_removed":
+      return { now: {}, was: {} };
+    case "edited": {
+      const changes = (extra.changes ?? {}) as {
+        title?: { from?: unknown } | undefined;
+        body?: { from?: unknown } | undefined;
+      };
+      const now: Record<string, string> = {};
+      const was: Record<string, string> = {};
+      if (typeof changes.title?.from === "string") {
+        now.title = digest(row.title);
+        was.title = digest(changes.title.from);
+      }
+      if (typeof changes.body?.from === "string") {
+        now.body = digest(row.body);
+        was.body = digest(changes.body.from);
+      }
+      return { now, was };
+    }
+    case "labeled":
+    case "unlabeled": {
+      const name = (extra.label as { name?: unknown } | undefined)?.name;
+      const ls = labels();
+      const before =
+        typeof name !== "string"
+          ? ls
+          : action === "labeled"
+            ? ls.filter((l) => l !== name)
+            : [...ls, name].sort();
+      return {
+        now: { labels: JSON.stringify(ls) },
+        was: { labels: JSON.stringify(before) },
+      };
+    }
+    case "milestoned":
+    case "demilestoned":
+      // The caller passes the issue as it was before the milestone moved.
+      return {
+        now: { milestone: String(row.milestone ?? "") },
+        was: { milestone: String(issue.milestone ?? "") },
+      };
+    case "closed":
+    case "reopened":
+      return {
+        now: { state: row.state === "closed" ? "closed" : "open" },
+        was: { state: action === "closed" ? "open" : "closed" },
+      };
+    default:
+      return undefined;
+  }
+}
+
 export function record(
   db: Db,
   a: Actor,
@@ -488,6 +601,8 @@ export function record(
     reason?: Reason | undefined;
     also?: [string, Reason][] | undefined;
     self?: string | undefined;
+    /** Participants' own state in the subject (events/slots.ts): an assignee's `assigned`. */
+    mine?: [string, FacetChange][] | undefined;
   } = {},
 ): void {
   const participants = new Map<string, Reason>();
@@ -523,6 +638,7 @@ export function record(
   // and anyone already a participant keeps their own reason, as on GitHub.
   for (const t of teamMentions(opts.text))
     if (!participants.has(t)) participants.set(t, "team_mention");
+  const state = subjectState(db.sql, issue, type, action, extra);
   // Every attributed change to an issue or pull request moves its updated_at (search indexes by it).
   db.sql.exec(
     "UPDATE issues SET updated_at = MAX(updated_at, ?) WHERE number = ?",
@@ -547,13 +663,18 @@ export function record(
           number: issue.number,
           title: issue.title,
         },
-        participants: [...participants].map(([login, reason]) => ({
-          login,
-          reason,
-          ...(selfReason !== undefined && login === a.name
-            ? { self: true }
-            : {}),
-        })),
+        participants: [...participants].map(([login, reason]) => {
+          const mine = opts.mine?.find(([l]) => l === login)?.[1];
+          return {
+            login,
+            reason,
+            ...(selfReason !== undefined && login === a.name
+              ? { self: true }
+              : {}),
+            ...(mine !== undefined ? { state: mine } : {}),
+          };
+        }),
+        ...(state !== undefined ? { state } : {}),
       },
     },
     now,
@@ -780,6 +901,11 @@ export function assignIssue(
       "unassigned",
       { assignee: w.login, assignee_kind: w.kind, ...ctx.extra },
       now,
+      {
+        // Told too, so assigned-then-unassigned nets to nothing (events/slots.ts).
+        also: [[w.login, "assign"]],
+        mine: [[w.login, { now: { assigned: "0" }, was: { assigned: "1" } }]],
+      },
     );
   }
   for (const w of add) {
@@ -799,6 +925,7 @@ export function assignIssue(
       now,
       {
         reason: "assign",
+        mine: [[w.login, { now: { assigned: "1" }, was: { assigned: "0" } }]],
         ...(ctx.self === w.login
           ? { self: w.login, also: [[w.login, "assign"]] }
           : {}),

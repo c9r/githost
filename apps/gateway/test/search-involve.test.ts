@@ -401,7 +401,10 @@ describe("the notify consumer, decision events", () => {
       // Each event's deliveries in recipient order (events/notify.ts keyOf).
       ["bot1", null, 4],
       ["kim", "delegated", 4],
+      // The actor's look at each subject (events/slots.ts).
+      ["lee", null, null],
       ["kim", "delegated", null],
+      ["lee", null, null],
     ]);
   });
 });
