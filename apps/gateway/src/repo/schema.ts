@@ -20,6 +20,7 @@ import ci0002 from "../../migrations/ci/0002-run-title.sql";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import ci0003 from "../../migrations/ci/0003-retention.sql";
 import access0002 from "../../migrations/access/0002-invitations.sql";
+import access0003 from "../../migrations/access/0003-team-grants-team-id.sql";
 import ci0004 from "../../migrations/ci/0004-archive.sql";
 import search0001 from "../../migrations/search/0001-repo.sql";
 import search0002 from "../../migrations/search/0002-involve.sql";
@@ -216,4 +217,10 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "core", version: 4, name: "merged-oid", sql: core0004 },
   { aspect: "watches", version: 1, name: "watches", sql: watches0001 },
   { aspect: "watches", version: 2, name: "reorders", sql: watches0002 },
+  {
+    aspect: "access",
+    version: 3,
+    name: "team-grants-team-id",
+    sql: access0003,
+  },
 ];

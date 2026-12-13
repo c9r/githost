@@ -770,6 +770,64 @@ export function linkHeader(
   return out.length > 0 ? out.join(", ") : null;
 }
 
+/**
+ * Paging for a list read by key from SQL (a login, a slug): `after`, the last key of the page
+ * before (the Link's next carries it), or GitHub's `page`, which skips `offset` rows.
+ */
+export interface KeyPaging extends Paging {
+  after: string;
+  offset: number;
+}
+
+export function keyPaging(url: URL, def = 30): KeyPaging {
+  const p = paging(url, def);
+  const after = url.searchParams.get("after") ?? "";
+  return { ...p, after, offset: after === "" ? (p.page - 1) * p.perPage : 0 };
+}
+
+/**
+ * The page from `rows`, read perPage + 1 past the cursor: the page, and the key the next page
+ * starts after (null: this is the last).
+ */
+export function keyPage<T>(
+  rows: T[],
+  p: KeyPaging,
+  key: (row: T) => string,
+): { page: T[]; next: string | null } {
+  const page = rows.slice(0, p.perPage);
+  const last = page.at(-1);
+  return {
+    page,
+    next: rows.length > p.perPage && last !== undefined ? key(last) : null,
+  };
+}
+
+/**
+ * A key-paged list's JSON page with its Link header: asked by `page`, GitHub's page links; asked
+ * `after` a key, next continues after `next` and first starts over.
+ */
+export function keyPageResponse(
+  c: Pick<V3Ctx, "url" | "origin">,
+  p: KeyPaging,
+  items: unknown[],
+  next: string | null,
+): Response {
+  if (p.after === "") return pageResponse(c, p, items, next !== null);
+  const at = (after: string | null) => {
+    const u = new URL(c.url.pathname + c.url.search, c.origin);
+    u.searchParams.set("per_page", String(p.perPage));
+    u.searchParams.delete("page");
+    if (after === null) u.searchParams.delete("after");
+    else u.searchParams.set("after", after);
+    return `<${u.href}>`;
+  };
+  const link = [
+    ...(next !== null ? [`${at(next)}; rel="next"`] : []),
+    `${at(null)}; rel="first"`,
+  ].join(", ");
+  return ghJson(items, 200, { link });
+}
+
 /** A JSON page with its Link header. */
 export function pageResponse(
   c: Pick<V3Ctx, "url" | "origin">,

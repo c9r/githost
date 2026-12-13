@@ -34,7 +34,8 @@ Ends the current session. `204`.
 `{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"human"|"admin", "admin": bool}`
 
 ### `GET /api/me/orgs`
-`[{"org", "role": "member"|"owner"}]`: the organizations the caller belongs to (at most 500).
+`[{"org", "role": "member"|"owner"}]`: the organizations the caller belongs to, by login:
+`?limit=` of them (500 when not given, at most 500) `after` the login `?after=`.
 
 ### `POST /api/principals` (admin)
 `{"name", "kind": "agent"|"human", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",

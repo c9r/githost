@@ -123,7 +123,7 @@ export const PROTECTION_SCHEMA = `
 
 const key = (p: string) => normalizePattern(p);
 
-/** Every protected pattern with its rule, in `protected` order. */
+/** Every protected pattern with its rule, in `protected` order: each pattern's row read by key. */
 export function listRules(
   sql: SqlStorage,
   protectedPatterns: string[],
@@ -138,7 +138,8 @@ export function listRules(
     updated_by: string | null;
     updated_at: number | null;
   }>(
-    `SELECT pattern, rule, updated_by, updated_at FROM protection LIMIT ${MAX_RULES * 2}`,
+    "SELECT pattern, rule, updated_by, updated_at FROM protection WHERE pattern IN (SELECT value FROM json_each(?))",
+    JSON.stringify(protectedPatterns.map(key)),
   ))
     rows.set(r.pattern, r);
   return protectedPatterns.map((pattern) => {
@@ -189,14 +190,10 @@ export function putRule(
 
 /** `PUT /protected` replaced the list: forget the rules of patterns no longer on it. */
 export function pruneRules(sql: SqlStorage, protectedPatterns: string[]): void {
-  const keep = new Set(protectedPatterns.map(key));
-  for (const r of sql
-    .exec<{ pattern: string }>(
-      `SELECT pattern FROM protection LIMIT ${MAX_RULES * 2}`,
-    )
-    .toArray())
-    if (!keep.has(r.pattern))
-      sql.exec("DELETE FROM protection WHERE pattern = ?", r.pattern);
+  sql.exec(
+    "DELETE FROM protection WHERE pattern NOT IN (SELECT value FROM json_each(?))",
+    JSON.stringify(protectedPatterns.map(key)),
+  );
 }
 
 // ---- which rule applies ----
@@ -209,9 +206,9 @@ export function effectiveRule(
   return mostSpecific(ref, rules);
 }
 
-/** What can() and the push hook need of each rule (auth/can.ts `RepoPolicy.protection`). */
+/** What can() and the push hook need of each rule (auth/can.ts `RepoPolicy.protection`): every one. */
 export function protectionSummary(rules: StoredRule[]): ProtectionSummary[] {
-  return rules.slice(0, MAX_RULES).map(({ pattern, rule: r }) => ({
+  return rules.map(({ pattern, rule: r }) => ({
     pattern,
     pr: r.reviews !== null,
     bypass: r.bypass,

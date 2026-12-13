@@ -395,15 +395,18 @@ export function withdrawReview(
       login === null
         ? db.sql
             .exec<{ id: number }>(
-              "SELECT * FROM decisions WHERE subject = ? AND kind != 'run_approval' AND state = 'open' ORDER BY id LIMIT 50",
+              "SELECT * FROM decisions WHERE subject = ? AND kind != 'run_approval' AND state = 'open' ORDER BY id LIMIT ?",
               n,
+              MAX_OPEN_PER_SUBJECT,
             )
             .toArray()
         : db.sql
             .exec<{ id: number }>(
-              "SELECT * FROM decisions WHERE kind = 'review' AND subject = ? AND state = 'open' AND lower(holder_login) = ? LIMIT 10",
+              // Every one: a subject has at most MAX_OPEN_PER_SUBJECT open (ask refuses past it).
+              "SELECT * FROM decisions WHERE kind = 'review' AND subject = ? AND state = 'open' AND lower(holder_login) = ? LIMIT ?",
               n,
               login.toLowerCase(),
+              MAX_OPEN_PER_SUBJECT,
             )
             .toArray();
   } catch {
@@ -988,10 +991,12 @@ export function settleBy(
 ): void {
   const ids = db.sql
     .exec<{ id: number }>(
-      "SELECT id FROM decisions WHERE kind = ? AND subject = ? AND state = 'open' AND lower(holder_login) = ? LIMIT 10",
+      // Every one: a subject has at most MAX_OPEN_PER_SUBJECT open (ask refuses past it).
+      "SELECT id FROM decisions WHERE kind = ? AND subject = ? AND state = 'open' AND lower(holder_login) = ? LIMIT ?",
       kind,
       subject,
       holderLogin.toLowerCase(),
+      MAX_OPEN_PER_SUBJECT,
     )
     .toArray();
   for (const { id } of ids) {

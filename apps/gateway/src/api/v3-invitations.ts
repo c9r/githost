@@ -29,6 +29,8 @@ import {
   ghFail,
   ghJson,
   noContent,
+  pageResponse,
+  paging,
   type Route,
   type V3Ctx,
 } from "./v3";
@@ -560,22 +562,32 @@ const heldOrg = (h: OrgInvitationHeld): OrgRef => ({
 });
 
 /**
- * `GET /user/memberships/orgs`: the caller's memberships, active then pending (theirs and their
- * agents'; `?state=` narrows); or an agent's (`/users/:agent/…`, pending only). 1–2 calls (2 more for an agent's).
+ * `GET /user/memberships/orgs`: the caller's memberships, pending (theirs and their agents', at
+ * most MAX_HELD_INVITATIONS, read whole) then active (by org, the page's share read from the
+ * caller's Account DO); `?state=` narrows. Or an agent's (`/users/:agent/…`, pending only).
+ * Paged by `page`/`per_page` (100 a page by default). 1–3 calls (2 more for an agent's).
  */
 async function listUserMemberships(c: V3Ctx): Promise<Response> {
   if (c.subject.id === 0) ghFail(401, "Requires authentication");
   const who = await invitee(c);
   const state = c.url.searchParams.get("state");
   const me = accountStub(c.env, who.login);
-  const pending =
+  // 100 a page unless asked: every pending invitation (at most MAX_HELD_INVITATIONS) on the first.
+  const p = paging(c.url, MAX_HELD_INVITATIONS);
+  const from = (p.page - 1) * p.perPage;
+  const held =
     state === "active"
       ? []
       : (await me.heldOrgInvitations()).filter((h) => mayAnswerOrg(h, who));
-  const active =
+  const pending = held.slice(from, from + p.perPage);
+  // The active ones fill the page past the pending: one past it, to know whether there's more.
+  const room = p.perPage - pending.length;
+  const rows =
     state === "pending" || c.params.username !== undefined
       ? []
-      : await me.memberships();
+      : await me.memberships("", room + 1, Math.max(0, from - held.length));
+  const active = rows.slice(0, room);
+  const more = held.length > from + p.perPage || rows.length > room;
   const ids =
     active.length > 0
       ? new Map(
@@ -587,20 +599,25 @@ async function listUserMemberships(c: V3Ctx): Promise<Response> {
           ).map((a) => [a.login.toLowerCase(), a.id]),
         )
       : new Map<string, number>();
-  return ghJson([
-    ...active.map((m) =>
-      membershipShape(
-        c.origin,
-        { id: ids.get(m.org.toLowerCase()) ?? 0, login: m.org },
-        who,
-        m.role,
-        "active",
+  return pageResponse(
+    c,
+    p,
+    [
+      ...pending.map((h) =>
+        membershipShape(c.origin, heldOrg(h), h.invitee, h.role, "pending"),
       ),
-    ),
-    ...pending.map((h) =>
-      membershipShape(c.origin, heldOrg(h), h.invitee, h.role, "pending"),
-    ),
-  ]);
+      ...active.map((m) =>
+        membershipShape(
+          c.origin,
+          { id: ids.get(m.org.toLowerCase()) ?? 0, login: m.org },
+          who,
+          m.role,
+          "active",
+        ),
+      ),
+    ],
+    more,
+  );
 }
 
 const mayAnswerOrg = (
@@ -640,11 +657,9 @@ async function getUserMembership(c: V3Ctx): Promise<Response> {
     );
   const m =
     c.params.username === undefined
-      ? (await accountStub(c.env, who.login).memberships()).find(
-          (x) => x.org.toLowerCase() === (c.params.org ?? "").toLowerCase(),
-        )
-      : undefined;
-  if (m === undefined) return ghFail(404, "Not Found");
+      ? await accountStub(c.env, who.login).membership(c.params.org ?? "")
+      : null;
+  if (m === null) return ghFail(404, "Not Found");
   const [o] = await lookupAccounts(c.env, [m.org]);
   return ghJson(
     membershipShape(

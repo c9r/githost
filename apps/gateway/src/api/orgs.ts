@@ -38,11 +38,14 @@ const memberRole = (v: unknown): "member" | "owner" =>
       ? "owner"
       : fail(400, "role must be member or owner");
 
-/** `?limit=`: 100 when unset or 0, at most 500. */
-const limitParam = (url: URL): number => {
-  const n = intParam(url.searchParams.get("limit"), 100, 500);
-  return n === 0 ? 100 : n;
+/** `?limit=`: `def` (100) when unset or 0, at most 500. */
+const limitParam = (url: URL, def = 100): number => {
+  const n = intParam(url.searchParams.get("limit"), def, 500);
+  return n === 0 ? def : n;
 };
+
+/** The teams GET /api/orgs/:org lists (the first, by slug); `teamsMore` says there are more (GET …/teams?after= pages them). */
+const ORG_TEAMS_LISTED = 500;
 
 export async function orgRoutes(
   req: Request,
@@ -148,7 +151,9 @@ export async function orgRoutes(
     if (isMember) {
       out.baseRole = p.baseRole ?? "none";
       out.role = view.membership?.role ?? (me.siteAdmin ? "admin" : null);
-      out.teams = await org.teams();
+      const teams = await org.teams("", ORG_TEAMS_LISTED + 1);
+      out.teams = teams.slice(0, ORG_TEAMS_LISTED);
+      if (teams.length > ORG_TEAMS_LISTED) out.teamsMore = true;
     }
     return json(out);
   }
@@ -207,7 +212,13 @@ export async function orgRoutes(
   if (a === "teams") {
     if (b === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
-      return json(await org.teams());
+      // By slug, `after` the last one; 500 when no limit is asked, all there was before paging.
+      return json(
+        await org.teams(
+          url.searchParams.get("after") ?? "",
+          limitParam(url, 500),
+        ),
+      );
     }
     if (b === undefined && m === "POST") {
       manage();
@@ -236,7 +247,11 @@ export async function orgRoutes(
     }
     if (b !== undefined && c === "members" && d === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
-      const ms = await org.teamMembers(b);
+      const ms = await org.teamMembers(
+        b,
+        url.searchParams.get("after") ?? "",
+        limitParam(url, 500),
+      );
       return ms === null ? fail(404, "no such team") : json(ms);
     }
     if (

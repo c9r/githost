@@ -4,12 +4,15 @@
 import { association, refScopes, roleOf } from "../auth/can";
 import { repoHtmlUrl, repoName, repoRef } from "../accounts/names";
 import { teamsOf } from "../pulls/owners";
-import { kindOf } from "../auth/authorize";
 import { conditional, GhError, type Route, type V3Ctx } from "../api/v3";
-import type { Kind } from "../registry";
 import { matchesAny } from "../patterns";
 import { pullRoutes } from "../pulls/routes";
-import { ApiError, type CollabCtx, type Route as CollabRoute } from "./http";
+import {
+  ApiError,
+  assignableHere,
+  type CollabCtx,
+  type Route as CollabRoute,
+} from "./http";
 import { issueRoutes } from "./routes";
 
 /** The router's context as the handlers know it. */
@@ -17,7 +20,6 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
   const p = c.policy!;
   const ref = repoRef(repoName(p.owner, p.name), p.id);
   const enc = (s: string) => encodeURIComponent(s);
-  let collab: Promise<{ login: string; kind: Kind }[]> | null = null;
   return {
     env: c.env,
     req: c.req,
@@ -53,21 +55,10 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
         c,
         `${version}\n${JSON.stringify([roleOf(c.subject, p), refScopes(c.subject, p), c.subject.token, teamsOf(c.subject, p.owner)])}`,
       ),
-    collaborators: () =>
-      (collab ??= c.repo.accessInfo().then((i) => {
-        // The repository's direct collaborators (bounded: accessInfo lists at most 500).
-        const out = (i?.collaborators ?? []).map((g) => ({
-          login: g.login,
-          kind: kindOf(g.type),
-        }));
-        const me = c.actor.name;
-        if (
-          me !== "" &&
-          !out.some((x) => x.login.toLowerCase() === me.toLowerCase())
-        )
-          out.push({ login: me, kind: c.actor.kind });
-        return out;
-      })),
+    ...assignableHere(
+      c.repo,
+      c.actor.name !== "" ? { login: c.actor.name, kind: c.actor.kind } : null,
+    ),
     apiBase: `${c.origin}/api/v3/repos/${enc(p.owner)}/${enc(p.name)}`,
     htmlBase: repoHtmlUrl(c.origin, p),
     origin: c.origin,

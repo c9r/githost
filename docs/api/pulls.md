@@ -247,7 +247,8 @@ name it: only the commit it landed as does. One Repo DO read (`pulls:read`).
 #### `POST /api/repos/:repo/pulls`
 `{"title", "head": branch|"owner:branch", "base": branch, "body"?, "draft"?, "head_repo"?:
 "owner/name"}` → `201 pull`. Both branches must exist and differ; one open pull request per
-(head, base) (422 otherwise).
+(head, base) (422 otherwise). At most 100 open pull requests from one branch of the repository,
+so a push to it moves every one's head: opening or reopening one more is `422`.
 
 **From a fork.** `"head": "<owner>:<branch>"`, where `<owner>` isn't this repository's owner,
 names that owner's fork of the same name. `"head_repo": "<owner>/<name>"` names any fork in
@@ -454,7 +455,9 @@ null.
 need write access in the base's scope and never the author; COMMENT is open to readers.
 `commit_id`, if given, must be the current head. Pending (unsubmitted) reviews aren't
 supported: `event` is required. These are the reviews API's verdicts: APPROVE is `approve`,
-REQUEST_CHANGES `reject`. PUT edits the body (its author).
+REQUEST_CHANGES `reject`. PUT edits the body (its author). At most 100 people approve or request
+changes on one pull request, so the merge check reads every one's latest verdict: a new one past
+them is `422` (COMMENT still works, and those who did may again).
 
 #### `PUT /api/repos/:repo/pulls/:number/reviews/:id/dismissals`
 `{"message"}` (write access) → the review, now `DISMISSED`; the state falls back to the
