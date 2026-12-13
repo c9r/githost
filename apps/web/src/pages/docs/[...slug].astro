@@ -51,7 +51,7 @@ const toc =
         })
     : [];
 ---
-<Layout title={page.id === "index" ? "Docs" : `${page.title} · Docs`} description={page.description} crumbs={page.id === "index" ? [] : crumbs}>
+<Layout title={page.id === "index" ? "Docs" : `${page.title} · Docs`} description={page.description} readerHeader="Docs" crumbs={page.id === "index" ? [] : crumbs}>
   <div class:list={["docs", { "has-toc": toc.length > 0 }]}>
     <aside class="docs-side">
       <DocsSearch />

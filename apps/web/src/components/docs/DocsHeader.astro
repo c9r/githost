@@ -1,0 +1,21 @@
+---
+/**
+ * The header on the docs' prerendered pages, as a server island (Layout's `readerHeader`): the
+ * page is a static file, and this asks for the header after it, so a signed-in reader gets the
+ * app's own header (sections, search, create, bell, avatar) and a signed-out one the reader's
+ * (Sign in in their place). The middleware looks up who's signed in for it: the shell's usual two
+ * calls, and none signed out. The prerendered fallback is the signed-out header, the same height
+ * and with the same width kept for the right-hand group, so the swap moves nothing.
+ */
+import AppHeader from "../AppHeader.astro";
+
+interface Props {
+  /** The page's path (inside the island, Astro.url is the island's own). */
+  path: string;
+  label: string;
+}
+const { path, label } = Astro.props;
+// Who's signed in differs by cookie: never shared from a cache.
+Astro.response.headers.set("cache-control", "private, no-store");
+---
+<AppHeader reader label={label} path={path} />

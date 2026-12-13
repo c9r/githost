@@ -14,7 +14,7 @@ const words = (Astro.locals.docsMissing ?? "")
   .filter((w) => w !== "")
   .join(" ");
 ---
-<Layout title="No such docs page" crumbs={[{ label: "Docs", href: "/docs" }]}>
+<Layout readerHeader="Docs" title="No such docs page" crumbs={[{ label: "Docs", href: "/docs" }]}>
   <ErrorState status={404} title="No docs page at this address" icon="search">
     <p>It may have moved when the docs were reorganized. Search for it, or start from the docs home.</p>
     <DocsSearch q={words} id="docs-q-missing" />

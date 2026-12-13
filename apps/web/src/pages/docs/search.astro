@@ -19,7 +19,7 @@ Astro.response.headers.set("cache-control", "public, max-age=300");
 // The sections that have pages, for the empty state.
 const start = SECTIONS.filter((s) => index.pages.some((p) => p.href === docsHref(s.key)));
 ---
-<Layout title={q === "" ? "Search the docs" : `${q} · Search the docs`} crumbs={[{ label: "Docs", href: "/docs" }, { label: "Search" }]}>
+<Layout readerHeader="Docs" title={q === "" ? "Search the docs" : `${q} · Search the docs`} crumbs={[{ label: "Docs", href: "/docs" }, { label: "Search" }]}>
   <div class="docs-searchpage" data-docs-search-page>
     <PageHeader title="Search the docs" description={result !== undefined ? (result.total === 0 ? `Nothing in the docs matches “${q}”.` : `${result.total} ${result.total === 1 ? "section" : "sections"} ${result.partial ? "match some of" : "match"} “${q}”.`) : "Every page of githost's documentation."} />
     <DocsSearch q={q} id="docs-q-page" />
