@@ -563,7 +563,9 @@ export function individual(
   // ground fades to nothing thinner than that (a fine-line creature read as a dim smudge at 32px). In
   // drawing units, through the creature's scale; by day, and on larger tiles, every line is as drawn.
   const floor =
-    !day && size <= 40 ? (NIGHT_LINE_PX * 100) / size / (small ? 1.22 : 1.08) : 0;
+    !day && size <= 40
+      ? (NIGHT_LINE_PX * 100) / size / (small ? 1.22 : 1.08)
+      : 0;
   /** A line's width: as drawn (`as`, its text today), or the night floor where that is wider. */
   const sw = (w: number, as = String(w)): string => (floor > w ? f(floor) : as);
   const pick = Math.floor(r() * 5);
