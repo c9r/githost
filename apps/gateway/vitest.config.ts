@@ -48,6 +48,8 @@ export default defineConfig({
           }),
           VAPID_SUBJECT: "mailto:push-tests@githost.test",
           PUSH_ORIGINS: push.origin,
+          // Every invocation is held to its ceiling, as serve holds it (src/budget.ts, src/counted.ts).
+          SUBREQUEST_BUDGET: "enforce",
         },
       },
     }),

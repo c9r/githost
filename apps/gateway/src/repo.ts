@@ -34,6 +34,7 @@ import { pruneCiEvents } from "./ci/events";
 import {
   ARCHIVE_AFTER_MS,
   archiveChecks,
+  archiveDue,
   expireCiLogs,
   pruneArtifactRows,
   pruneCacheRows,
@@ -217,7 +218,9 @@ const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 export const COMMIT_MAX_EDITS = 100;
 export const COMMIT_MAX_BYTES = 1 << 20;
 /** Builds per commit before giving up on a branch that keeps moving under it. */
-const COMMIT_TRIES = 5;
+// Each try is at most 7 subrequests (engine dirs, the pack, the push and its flush, a lost pack's
+// delete): 4 keep commitFiles within CEILINGS.Repo.
+const COMMIT_TRIES = 4;
 
 /** One file of a server-side commit: new content (null deletes), its mode, and the blob last read. */
 export interface FileEdit {
@@ -1803,16 +1806,27 @@ export class Repo extends CountedDurableObject<Env> {
     // The record summary's compute gets a turn of its own (repo/record.ts): this invocation is then
     // engine 1 + D1 ≤ 1 and nothing else, and everything below runs on the next turn, at once. So
     // the record adds nothing to the other turns' subrequests, whatever else is due.
-    const recordAt =
-      this.sql
-        .exec<{ due: number }>(
-          "SELECT due FROM _retention WHERE pass = 'record'",
-        )
-        .toArray()[0]?.due ?? null;
+    const recordAt = this.passDue("record");
     if (recordAt !== null && recordAt <= Date.now()) {
       await retain(this.ctx.storage, "record", Date.now(), (t) =>
         this.recordPass(t),
       );
+      await this.ctx.storage.setAlarm(Date.now());
+      return;
+    }
+    // So does a page of check runs' archive (ci/retention.ts: ≤ ARCHIVE_PAGE R2 puts), scheduled
+    // by retention() below. Its next page waits a second, so the other turn runs between pages.
+    const archiveAt = this.passDue("ci_archive");
+    if (archiveAt !== null && archiveAt <= Date.now()) {
+      await retain(this.ctx.storage, "ci_archive", Date.now(), async (t) => {
+        const next = await archiveChecks(
+          this.ctx.storage,
+          this.env.PACKS,
+          this.meta("key") ?? "",
+          t,
+        );
+        return next === null ? null : Math.max(next, t + 1000);
+      });
       await this.ctx.storage.setAlarm(Date.now());
       return;
     }
@@ -1860,13 +1874,20 @@ export class Repo extends CountedDurableObject<Env> {
     exp.expireExportState(this.sql, Date.now());
     await this.retention(Date.now());
     // A record compute due later (or due now, armed meanwhile) keeps the alarm set for its turn.
-    const recordNext =
+    const recordNext = this.passDue("record");
+    if (recordNext !== null) await this.alarmBy(recordNext);
+  }
+
+  /** When a pass of _retention (src/retention.ts) is next due, or null when it has no row. */
+  private passDue(pass: string): number | null {
+    return (
       this.sql
         .exec<{ due: number }>(
-          "SELECT due FROM _retention WHERE pass = 'record'",
+          "SELECT due FROM _retention WHERE pass = ?",
+          pass,
         )
-        .toArray()[0]?.due ?? null;
-    if (recordNext !== null) await this.alarmBy(recordNext);
+        .toArray()[0]?.due ?? null
+    );
   }
 
   /** One record compute; due again shortly if refs moved while it ran, else done (null). */
@@ -2087,13 +2108,9 @@ export class Repo extends CountedDurableObject<Env> {
     await retain(this.ctx.storage, "overlap_stale", now, (t) =>
       this.ctx.storage.transactionSync(() => ov.sweepStale(this.sql, t)),
     );
+    // Only when check runs are next due to be archived: the archive is a turn of its own (alarm).
     await retain(this.ctx.storage, "ci_archive", now, (t) =>
-      archiveChecks(
-        this.ctx.storage,
-        this.env.PACKS,
-        this.meta("key") ?? "",
-        t,
-      ),
+      archiveDue(this.sql, t),
     );
     // Not retention, but the same bounded pages: the search index's backfill after the upgrade.
     await retain(this.ctx.storage, "search_fts", now, (t) =>
@@ -2260,7 +2277,8 @@ export class Repo extends CountedDurableObject<Env> {
 
   /**
    * One page of a deleted repository's R2 objects: list ≤1000 under the first due prefix and
-   * delete them in one call (2 subrequests), then come back while any remain.
+   * delete them in one call (2 subrequests; 3 with a ledger release first), then come back while
+   * any remain.
    */
   private async sweep(): Promise<void> {
     const now = Date.now();

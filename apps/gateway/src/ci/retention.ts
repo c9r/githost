@@ -228,14 +228,23 @@ export async function archiveChecks(
         );
     });
   }
-  if (rows.length === ARCHIVE_PAGE) return now;
+  return rows.length === ARCHIVE_PAGE ? now : archiveDue(sql, now);
+}
+
+/**
+ * When archiveChecks next has a page to archive: now, the time the oldest unarchived check run
+ * turns 90 days old, or null when there's none. Local SQL only: the Repo alarm's other turn
+ * schedules the archive's own turn with it (repo.ts).
+ */
+export function archiveDue(sql: SqlStorage, now: number): number | null {
+  if (!hasCi(sql)) return null;
   const oldest =
     sql
       .exec<{ t: number | null }>(
         "SELECT completed_at AS t FROM ci_checks WHERE archived_at IS NULL AND completed_at IS NOT NULL ORDER BY completed_at, id LIMIT 1",
       )
       .toArray()[0]?.t ?? null;
-  return oldest === null ? null : oldest + ARCHIVE_AFTER_MS;
+  return oldest === null ? null : Math.max(now, oldest + ARCHIVE_AFTER_MS);
 }
 
 /** A check run's archived output.text and steps: one R2 get (undefined if it had none). */

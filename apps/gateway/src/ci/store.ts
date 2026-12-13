@@ -85,7 +85,8 @@ const WATCHDOG_BATCH = 20;
 const DISPATCH_KEEP_MS = 7 * 24 * 3600_000;
 /**
  * Dispatches the runner hasn't taken (down, starting, refusing) wait in ci_dispatches as
- * `pending`; the Repo DO's alarm sends at most this many per invocation (one subrequest each).
+ * `pending`; the Repo DO's alarm sends at most this many per invocation (two subrequests each with plans on:
+ * the Account's admitCompute and the dispatch).
  */
 export const DISPATCH_RETRY_BATCH = 4;
 /** Backoff between tries of a pending dispatch: 15 s, 30 s, 1 min, 2 min, then every 5 min. */

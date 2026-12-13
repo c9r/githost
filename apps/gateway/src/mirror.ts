@@ -22,7 +22,8 @@
 //
 // Subrequests (the DO's own, never the Worker request's): one batch() per drain page, one query
 // per prune page; a write drains at most MIRROR_PAGES_PER_FLUSH pages, the alarm
-// MIRROR_PAGES_PER_ALARM pages of either, then re-arms.
+// MIRROR_PAGES_PER_ALARM rounds, each a drain page and, when that empties the outbox, a prune page
+// (≤ 16), then re-arms. Within CEILINGS.Registry with the D1 migrations' catch-up (≤ 9, once).
 
 import { SIZE_WARN_BYTES } from "./storagewatch";
 import type { Migration } from "./migrate";
