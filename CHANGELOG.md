@@ -11,6 +11,14 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.6.2 (2026-12-13, 81564cd2)
+
+- **UI:** each project in a record has its own page at `/<owner>/<repo>/record/<path>`: its status, its sub-projects and its changes. The name's "i" takes Host Grotesk 600's own dot, the last of the stones. No action needed.
+- **Config — record:** projects are directories: any directory with a `status:` or `plan:` file is a project, at any depth, narrowed by `projects: {include: [globs], exclude: [globs]}`. The old `projects: [folders/]` list is ignored with a warning; drop it. See docs/using/record.md.
+- **API:** in the record summary, a project is a directory with its own status document, nested as deep as it goes, and `GET /api/repos/:repo/record?project=<path>` is a project's page: its status and plan, the projects below it, and its activity on any branch. Walks are bounded, and a summary that stopped early says so (`projects_truncated`). **Migrations:** Repo migration record/2. No action needed. A "For you" heading may also be followed by a colon or a space ("For you: review").
+- **Behavior — API and UI:** a project's branch defaults to `project/{name}` when `.githost/config` has no `branch:`; `branch: none` turns it off. A record recomputes on its next push. No action needed.
+- **API:** a branch's ahead and behind say which walk stopped early (`ahead_capped`, `behind_capped`; `capped` is still either), so a branch far behind the default branch shows its own count. No action needed.
+
 ## v0.6.1 (2026-12-13, 9de2f3a8)
 
 - **UI:** githost's mark is the curl-G, beside the name in the header, leading the phone drawer, and as the favicon, app icons, social card and README header; the stones are gone, and the front page is set in type for now. The name reads "githost", lowercase, wherever a person reads it. Panels sit on their own surface rather than inside borders, links are softer, and focus is a ring with a halo, buttons included. No action needed.
@@ -23,10 +31,6 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Behavior — git:** a push's overlap lines (`remote: … is also changed by …`) leave out the pusher's own other branches; `GET …/overlaps` still lists them. A mirror's sync identity, which pushes every branch, no longer hears about its own. No action needed.
 - **Action — setup:** before it deploys over an instance, `pnpm selfhost` refuses when an account holds a login the release reserves, naming each one, since githost treats a reserved login as no account's (404 everywhere, no sign-in). `--accept-reserved` deploys anyway, once you've moved what those accounts need. See docs/selfhost/upgrading.md, "Logins a release reserves".
 - **Development:** the TypeScript is stricter: one base tsconfig carries `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noImplicitReturns` and `noUnusedLocals` for every project, including the gateway's tests, and the gateway's source has no `any` and no `as unknown as`. No action needed.
-- **Setup:** before it deploys over an instance, `pnpm selfhost` refuses when an account holds a login the release reserves, naming each one, since githost treats a reserved login as no account's (404 everywhere, no sign-in). `--accept-reserved` deploys anyway, once you've moved what those accounts need. See docs/SELFHOST.md, "Logins a release reserves".
-- **API:** in the record summary, a project is a directory with its own status document, nested as deep as it goes, and `GET /api/repos/:repo/record?project=<path>` is a project's page: its status and plan, the projects below it, and its activity on any branch. Walks are bounded, and a summary that stopped early says so (`projects_truncated`). **Migrations:** Repo migration record/2. No action needed. A "For you" heading may also be followed by a colon or a space ("For you: review").
-- **Behavior — API and UI:** a project's branch defaults to `project/{name}` when `.githost/config` has no `branch:`; `branch: none` turns it off. A record recomputes on its next push. No action needed.
-- **API:** a branch's ahead and behind say which walk stopped early (`ahead_capped`, `behind_capped`; `capped` is still either), so a branch far behind the default branch shows its own count. No action needed.
 
 ## v0.5.3 (2026-12-12, 858bcda4)
 
