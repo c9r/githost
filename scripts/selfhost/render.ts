@@ -34,7 +34,11 @@ export interface Template {
   r2_buckets?: { bucket_name: string }[];
   queues?: {
     producers?: { queue: string }[];
-    consumers?: { queue: string; dead_letter_queue?: string | undefined }[];
+    consumers?: {
+      queue: string;
+      max_batch_size?: number;
+      dead_letter_queue?: string | undefined;
+    }[];
   };
   containers?: {
     class_name: string;

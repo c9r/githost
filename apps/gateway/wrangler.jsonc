@@ -10,8 +10,8 @@
       { "name": "REPO", "class_name": "Repo" },
       { "name": "ACCOUNT", "class_name": "Account" },
       { "name": "INBOX", "class_name": "Inbox" },
-      { "name": "TENANT", "class_name": "Tenant" }
-    ]
+      { "name": "TENANT", "class_name": "Tenant" },
+    ],
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Registry", "Repo"] },
@@ -31,12 +31,17 @@
     // "Required stops"); v0.2.0 deletes the class and its data.
     { "tag": "v9", "deleted_classes": ["Index"] },
     // v0.3.0: the Search DO, off every path since S4 (v0.2.0), and its data.
-    { "tag": "v10", "deleted_classes": ["Search"] }
+    { "tag": "v10", "deleted_classes": ["Search"] },
   ],
   // Events (MODEL.md §5, src/events/queue.ts): Repo DOs send to githost-events; the router fans
-  // out to the downstream queues. Each consumer's max_batch_size is what one invocation takes whole
-  // inside its subrequest ceiling (BATCHES, src/index.ts, checked against this file by
-  // test/batches.test.ts), so no message is retried for capacity. max_batch_timeout 0: deliver as soon as anything is there.
+  // out to the downstream queues. max_batch_timeout 0: deliver as soon as anything is there.
+  // Batch sizes here are larger than production's on purpose. Production's (wrangler.production.jsonc,
+  // and the self-hosted render of it) are what one invocation takes whole inside its subrequest
+  // ceiling (BATCHES, src/index.ts), so nothing is retried for capacity; it gets its throughput from
+  // the platform running batches concurrently. Miniflare drains one batch at a time per queue, so
+  // here events, index, notify and ci keep larger batches and retry what's past a consumer's cap
+  // after 1 s, as they did before production's were sized. test/batches.test.ts checks both; program
+  // projects/platform/notebooks/events.md has the measurements.
   "queues": {
     "producers": [
       { "binding": "EVENTS", "queue": "githost-events" },
@@ -48,36 +53,99 @@
       { "binding": "HOOKS_QUEUE", "queue": "githost-hooks" },
       { "binding": "HOOK_DELIVERIES", "queue": "githost-hook-deliveries" },
       // Search (owned by the search stream): the router sends it `push` envelopes.
-      { "binding": "SEARCH_INDEX", "queue": "githost-search" }
+      { "binding": "SEARCH_INDEX", "queue": "githost-search" },
     ],
     "consumers": [
-      { "queue": "githost-events", "max_batch_size": 4, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
-      { "queue": "githost-index", "max_batch_size": 6, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      {
+        "queue": "githost-events",
+        "max_batch_size": 50,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
+      {
+        "queue": "githost-index",
+        "max_batch_size": 100,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
       // Owned by the ci stream (src/ci/consumer.ts).
-      { "queue": "githost-ci", "max_batch_size": 8, "max_batch_timeout": 0, "max_retries": 5, "dead_letter_queue": "githost-dead" },
+      {
+        "queue": "githost-ci",
+        "max_batch_size": 10,
+        "max_batch_timeout": 0,
+        "max_retries": 5,
+        "dead_letter_queue": "githost-dead",
+      },
       // collab (src/pulls/consumer.ts): pushes to branches with outgoing fork pull requests.
-      { "queue": "githost-collab", "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
-      // Notifications: ≤ 6 events, in ≤ 6 tenants → ≤ 300 deliveries; deliveries: one inbox call each.
-      { "queue": "githost-notify", "max_batch_size": 6, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
-      { "queue": "githost-notify-deliver", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      {
+        "queue": "githost-collab",
+        "max_batch_size": 1,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
+      // Notifications (production: ≤ 6 events, in ≤ 6 tenants); deliveries: one inbox call each.
+      {
+        "queue": "githost-notify",
+        "max_batch_size": 10,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
+      {
+        "queue": "githost-notify-deliver",
+        "max_batch_size": 10,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
       // Webhooks: ≤ 5 events (one Repo DO call per repository) → deliveries; each delivery is
       // build + fetch + record, 4 per batch. Retries carry their own backoff (src/hooks/deliver.ts).
-      { "queue": "githost-hooks", "max_batch_size": 5, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
-      { "queue": "githost-hook-deliveries", "max_batch_size": 4, "max_batch_timeout": 0, "max_retries": 10, "dead_letter_queue": "githost-dead" },
+      {
+        "queue": "githost-hooks",
+        "max_batch_size": 5,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
+      {
+        "queue": "githost-hook-deliveries",
+        "max_batch_size": 4,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
       // Search (src/search/consumer.ts): batches of at most 2 keep an invocation within 10 subrequests.
-      { "queue": "githost-search", "max_batch_size": 2, "max_batch_timeout": 1, "max_retries": 10 }
-    ]
+      {
+        "queue": "githost-search",
+        "max_batch_size": 2,
+        "max_batch_timeout": 1,
+        "max_retries": 10,
+      },
+    ],
   },
   // The web UI (apps/web) serves every path that isn't git, /api, /acceptance or /internal.
   "services": [{ "binding": "WEB", "service": "githost-web" }],
   // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/selfhost/deploy.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
-  "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
+  "ratelimits": [
+    {
+      "name": "ANON_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 60, "period": 60 },
+    },
+  ],
   // Global reads (program reads.md): D1 databases scoped by what belongs together, each a read
   // copy its writer DO mirrors to (src/mirror.ts). Migrations: one directory per database,
   // applied by the writer DO on first use (src/d1migrate.ts). Local ids are placeholders.
   "d1_databases": [
-    { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "local-accounts" }
+    {
+      "binding": "DB_ACCOUNTS",
+      "database_name": "githost-accounts",
+      "database_id": "local-accounts",
+    },
   ],
   // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,
   // sandboxed (no network, no bindings), one Loader call per push that matches.
@@ -87,8 +155,8 @@
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
     // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).
     { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true },
-    { "type": "Text", "globs": ["**/*.html"], "fallthrough": true }
+    { "type": "Text", "globs": ["**/*.html"], "fallthrough": true },
   ],
   // Set at dev time with --var (see scripts/serve.ts); secrets in production.
-  "vars": { "ENGINE_URL": "http://127.0.0.1:8788", "RUNNER_URL": "" }
+  "vars": { "ENGINE_URL": "http://127.0.0.1:8788", "RUNNER_URL": "" },
 }

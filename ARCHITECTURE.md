@@ -168,7 +168,7 @@ A push or merge that moves a repository's default branch, a created repository, 
 
 ## Events and queues (`src/events/`)
 
-Program repository, `projects/platform/MODEL.md` §5. Queues (`wrangler.jsonc`; Miniflare's locally, `max_batch_timeout: 0`). Each consumer's `max_batch_size` is what one invocation takes whole inside its cost (`BATCHES` in `src/index.ts`, held equal to both wrangler configs by `test/batches.test.ts`), so no message is retried for capacity, and a retry means a failure:
+Program repository, `projects/platform/MODEL.md` §5. Queues (`wrangler.production.jsonc`, and a self-hosted instance's render of it; `wrangler.jsonc` and Miniflare's locally, `max_batch_timeout: 0`). In production each consumer's `max_batch_size` is what one invocation takes whole inside its cost (`BATCHES` in `src/index.ts`; `test/batches.test.ts` holds the production config to it, `tests/selfhost` the render), so no message is retried for capacity, and a retry means a failure. The platform runs a queue's batches concurrently, so small batches cost no throughput there. Locally the batches for events, index, notify and ci are larger on purpose: Miniflare drains one batch at a time per queue, so production's sizes would make a burst of events take many times longer to land. Past a consumer's cap those messages are retried after 1 s (program `projects/platform/notebooks/events.md`). The table gives production's sizes:
 
 | queue | producer | consumer | cost per invocation |
 |---|---|---|---|

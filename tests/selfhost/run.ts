@@ -221,6 +221,22 @@ await check(
         "wrangler.selfhost-dry-run-first.jsonc wrangler.selfhost-dry-run.json wrangler.selfhost-dry-run.jsonc",
       `deploy order: ${deploys(r1).join(",")}`,
     );
+    // Each consumer's batch is production's (apps/gateway/test/batches.test.ts holds the template
+    // to the code's BATCHES): a self-hosted instance is a production too.
+    const sizes = (t: Template) =>
+      Object.fromEntries(
+        (t.queues?.consumers ?? []).map((c) => [
+          c.queue.replace(/^[^-]+(?=-)/, "githost"),
+          c.max_batch_size,
+        ]),
+      );
+    const rendered = generated<Template>(
+      "apps/gateway/wrangler.selfhost-dry-run.jsonc",
+    );
+    assert(
+      JSON.stringify(sizes(rendered)) === JSON.stringify(sizes(production)),
+      `rendered batch sizes ${JSON.stringify(sizes(rendered))}, production's ${JSON.stringify(sizes(production))}`,
+    );
     const first = generated<Template>(
       "apps/gateway/wrangler.selfhost-dry-run-first.jsonc",
     );
