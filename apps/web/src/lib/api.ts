@@ -10,7 +10,12 @@ import {
   type ListPage,
   type Pull,
 } from "./collab";
-import type { Board, DecisionPage, Record as RecordSummary } from "./record";
+import type {
+  Board,
+  DecisionPage,
+  FileConversation,
+  Record as RecordSummary,
+} from "./record";
 
 export type Kind = "agent" | "human" | "admin";
 export type Role = "reader" | "writer" | "admin";
@@ -1551,6 +1556,28 @@ export function api(
       call<DecisionPage>(
         "GET",
         `${repo(r)}/decisions/${path.split("/").map(seg).join("/")}`,
+      ),
+    /** An issue file's conversation (docs/api/record.md "Conversations, one model"): 404 when there's no issue at `path`. */
+    fileConversation: (r: string, path: string) =>
+      call<FileConversation>(
+        "GET",
+        `${repo(r)}/conversations/${seg(`file:${path}`)}`,
+      ),
+    /** Comment on an issue file: a commit as the caller, beside it. */
+    commentOnFile: (r: string, path: string, markdown: string) =>
+      call<{ entry: string; commit: { sha: string } | null }>(
+        "POST",
+        `${repo(r)}/conversations/${seg(`file:${path}`)}/entries`,
+        undefined,
+        { markdown },
+      ),
+    /** Close or reopen an issue file: its state key set in place, as the caller. */
+    setFileState: (r: string, path: string, state: "open" | "closed") =>
+      call<{ commit: { sha: string } | null }>(
+        "PATCH",
+        `${repo(r)}/conversations/${seg(`file:${path}`)}`,
+        undefined,
+        { state },
       ),
     /** A commit githost makes for the caller (docs/api/code.md, POST …/files): 409 when a `base` is stale. */
     commitFiles: (

@@ -188,6 +188,77 @@ export type Board = {
   /** The page's issue folder's README. */
   description: Description | null;
 };
+/** Who wrote or did something in a conversation: from the commit, for an issue file (docs/api/record.md "Conversations, one model"). */
+export type ConversationWho = {
+  login: string | null;
+  name: string;
+  /** null when githost can't tell (a commit whose email claims no account). */
+  kind: "human" | "agent" | null;
+  /** Who pushed the commit, when that isn't the author and githost saw the push. */
+  pushed_by: string | null;
+};
+/** One entry: the issue's own text (the opening, its id the issue file's path), or a comment (its file's path). */
+export type ConversationEntry = {
+  id: string;
+  author: ConversationWho | null;
+  at: string | null;
+  markdown: string;
+  /** Cut at 16 KiB: the whole file is at its path. */
+  truncated: boolean;
+};
+/** GET /api/repos/:repo/conversations/file:<path>: an issue file, its entries, its parent and children. */
+export type FileConversation = {
+  subject: {
+    id: string;
+    title: string;
+    state: "open" | "closed";
+    /** The schema's state key's value: its board column. */
+    column: string | null;
+    assignees: string[];
+    labels: string[];
+    author: ConversationWho | null;
+    created: string | null;
+    updated: string;
+    comments: number;
+    path: string | null;
+    project: string | null;
+    branch: string | null;
+    front: { [key: string]: string | string[] };
+  };
+  /** The opening first (first page only), then comments in order. */
+  entries: ConversationEntry[];
+  /** The issue it names as its parent; null without one. */
+  parent: {
+    path: string;
+    found: boolean;
+    title: string | null;
+    state: "open" | "closed" | null;
+    moved_to: string | null;
+  } | null;
+  children: {
+    /** Its subtree, at any depth; `closed` of them done. */
+    total: number;
+    counts: { [state: string]: number };
+    closed: number;
+    /** Direct children, ≤ 50 by path. */
+    items: {
+      id: string;
+      title: string;
+      state: "open" | "closed";
+      column: string | null;
+      assignees: string[];
+    }[];
+    more: boolean;
+    stale: { count: number; paths: string[] };
+  } | null;
+  count: number;
+  next: string | null;
+  pending: boolean;
+  viewer: { write: boolean; comment: boolean; triage: boolean };
+};
+/** An issue file's page: /<owner>/<repo>/issues/file/<path>. */
+export const issueFilePath = (repo: string, path: string) =>
+  `${repoPath(repo)}/issues/file/${path.split("/").map(encodeURIComponent).join("/")}`;
 /** A project's board: /<owner>/<repo>/board, or /board/<project>. */
 export const boardPath = (repo: string, project = "") =>
   `${repoPath(repo)}/board${project !== "" ? `/${project.split("/").map(encodeURIComponent).join("/")}` : ""}`;

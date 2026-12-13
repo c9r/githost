@@ -1,7 +1,6 @@
 ---
 /**
- * One issue file on a board: its title, linking to the file where it was read (its project's
- * branch, or the default branch), then what a person scans for: whose it is, its labels, the
+ * One issue file on a board: its title, linking to its issue page, then what a person scans for: whose it is, its labels, the
  * project below the page's it comes from, the branch when it isn't the default, and when it last
  * changed. Yours are marked, so a person finds their own in a column at a glance. The whole card
  * is the link (its title stretched over it), so the names on it are text, not links of their own.
@@ -13,13 +12,12 @@ import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import { titleOf } from "../../lib/board-order";
-import { blobPath } from "../../lib/format";
-import { shortRef, type Card } from "../../lib/record";
+import { issueFilePath, shortRef, type Card } from "../../lib/record";
 
 interface Props {
   repo: string;
   card: Card;
-  /** The default branch, for a card read from it. */
+  /** The default branch (a card on another names its branch). */
   base: string;
   /** The board's project ("" for the root): a card from below it names its project. */
   page: string;
@@ -47,7 +45,7 @@ interface Props {
     lane?: { from: string | null; to: string[] } | undefined;
   };
 }
-const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, steer } = Astro.props;
+const { repo, card, page, me, next = false, nextWord = "Next", stateWord, steer } = Astro.props;
 const branch = card.branch !== null ? shortRef(card.branch) : null;
 const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").toLowerCase() === me.toLowerCase());
 // The project as the page names it: relative to the board's, and nothing when it's the board's own.
@@ -56,7 +54,7 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
 ---
 <li class:list={["board-card", { mine, steer: steer !== undefined, next }]}>
   {next && <p class="board-next"><span class="board-next-t">{nextWord}</span></p>}
-  <a class="board-card-t" href={blobPath(repo, branch ?? base, card.path)}>{card.title}</a>
+  <a class="board-card-t" href={issueFilePath(repo, card.path)}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   <p class="board-card-m small muted">
     {stateWord !== undefined && <span class="board-state">{stateWord} ·</span>}

@@ -1,0 +1,205 @@
+---
+/**
+ * An issue file's page: /<owner>/<repo>/issues/file/<path>. The issue as its conversation reads it
+ * (docs/api/record.md "Conversations, one model"): the issue it's part of above its title, its
+ * state, whose it is and who opened it, its text, its children by state with how many are done,
+ * then its comments. When it's closed, the newest comment by an assignee is how it closed, and it
+ * says so: that's the assignee's account, not a check githost ran. Whoever may write to its branch
+ * comments, closes and reopens it here, each a commit as them.
+ */
+import Layout from "../../../../../layouts/Layout.astro";
+import Breadcrumbs from "../../../../../components/Breadcrumbs.astro";
+import Button from "../../../../../components/Button.astro";
+import Flash from "../../../../../components/Flash.astro";
+import Icon from "../../../../../components/Icon.astro";
+import Label from "../../../../../components/Label.astro";
+import PageHeader from "../../../../../components/PageHeader.astro";
+import StateLabel from "../../../../../components/StateLabel.astro";
+import Time from "../../../../../components/Time.astro";
+import Who from "../../../../../components/Who.astro";
+import Comment from "../../../../../components/collab/Comment.astro";
+import Body from "../../../../../components/collab/Body.astro";
+import type { User } from "../../../../../lib/collab";
+import { after, failure } from "../../../../../lib/collab-forms";
+import { titleOf } from "../../../../../lib/board-order";
+import { blobPath, plural, repoParam } from "../../../../../lib/format";
+import { nested } from "../../../../../lib/nest";
+import { flash, load } from "../../../../../lib/page";
+import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation } from "../../../../../lib/record";
+
+const name = repoParam(Astro.params);
+const path = (Astro.params.path ?? "").replace(/^\/+/, "");
+const { api } = Astro.locals;
+const here = issueFilePath(name, path);
+if (!path.endsWith(".md")) return Astro.rewrite("/404");
+
+// Comment, close or reopen: a commit as the caller on the issue's branch. A comment goes first, so
+// "Close with comment" reads as the comment, then the close.
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData().catch(() => null);
+  const text = String(form?.get("markdown") ?? "").trim();
+  const act = String(form?.get("action") ?? "");
+  const state = act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
+  if (form === null || (text === "" && state === undefined)) return Astro.redirect(after(here, { failed: "Write a comment, or close or reopen the issue." }), 303);
+  try {
+    if (text !== "") await api.commentOnFile(name, path, text);
+    if (state !== undefined) await api.setFileState(name, path, state);
+    return Astro.redirect(after(here, { done: state === "closed" ? "Closed." : state === "open" ? "Reopened." : "Commented." }), 303);
+  } catch (e) {
+    return Astro.redirect(after(here, { failed: failure(e) }), 303);
+  }
+}
+
+const data = await load(Astro, () => Promise.all([api.repo(name), api.fileConversation(name, path)]));
+if (data instanceof Response) return data;
+const [repo, conv] = data as [Awaited<ReturnType<typeof api.repo>>, FileConversation];
+const { subject, parent, children, viewer } = conv;
+const base = shortRef(repo.defaultBranch ?? "main");
+const branch = subject.branch !== null ? shortRef(subject.branch) : base;
+const project = subject.project ?? "";
+// The issue's text as the file renders (headings and lists, its own title left to the page's h1).
+const doc = await api.readme(name, { ref: branch, path }).catch(() => null);
+const [opening, ...comments] = conv.entries;
+const note = flash(Astro.url);
+
+const login = (a: string) => a.replace(/^@/, "");
+const same = (a: string, b: string) => login(a).toLowerCase() === login(b).toLowerCase();
+const userOf = (w: ConversationWho | null): User => ({ login: w?.login ?? w?.name ?? "unknown", type: w?.kind === "agent" ? "Bot" : "User" });
+// How it closed: the newest comment by one of its assignees, once it's closed.
+const closing = subject.state === "closed" ? comments.findLast((c) => c.author?.login != null && subject.assignees.some((a) => same(a, c.author?.login ?? ""))) : undefined;
+// Its "Done when" is the assignee's to judge: githost runs no check named there.
+const doneWhen = /^#{1,6}\s+done when\b/im.test(opening?.markdown ?? "");
+// Children: the open ones first, as on the board; then the done.
+const kids = children !== null ? [...children.items.filter((k) => k.state === "open"), ...children.items.filter((k) => k.state === "closed")] : [];
+const done = children?.closed ?? 0;
+const total = children?.total ?? 0;
+const childPath = (id: string) => issueFilePath(name, id.replace(/^file:/, ""));
+const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : (name.split("/").pop() ?? name);
+const crumbs = [
+  { label: "Record", href: recordPath(name) },
+  ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
+  { label: "Board", href: boardPath(name, project) },
+];
+const created = subject.created !== null ? Date.parse(subject.created) : NaN;
+---
+<Layout title={`${subject.title} · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true } }}>
+  <article class="issue stack-lg">
+    <div class="stack-sm">
+      <Breadcrumbs items={crumbs} />
+      {parent !== null && (
+        <p class="issue-parent small">
+          <Icon name="issue-opened" /> Part of{" "}
+          {parent.found ? <a href={issueFilePath(name, parent.path)}>{parent.title ?? parent.path}</a>
+          : parent.moved_to !== null ? <><code>{parent.path}</code> <span>(moved to <a href={issueFilePath(name, parent.moved_to)}>{parent.moved_to}</a>)</span></>
+          : <><code>{parent.path}</code> <span>(not found)</span></>}
+          {parent.state === "closed" && <span>· closed</span>}
+        </p>
+      )}
+      <PageHeader title={subject.title}>
+        <Fragment slot="status"><StateLabel kind="issue" state={subject.state} label={subject.column !== null ? titleOf(subject.column) : undefined} /></Fragment>
+        <Fragment slot="description">
+          {subject.assignees.length > 0 ? subject.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={login(a)} size={16} link={false} /></>) : "No one assigned"}
+          {subject.author !== null && <> · opened by <Who name={userOf(subject.author).login} kind={subject.author.kind} size={16} link={false} /></>}
+          {Number.isFinite(created) && <>{" "}<Time at={created} /></>}
+          {" "}· <code>{path}</code>
+        </Fragment>
+        <Fragment slot="actions"><Button size="sm" href={blobPath(name, branch, path)}>View file</Button></Fragment>
+      </PageHeader>
+    </div>
+
+    {note !== null && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {conv.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the issue as last read.</p>}
+
+    <div class="issue-cols">
+      <div class="stack-lg issue-main">
+        {opening !== undefined && (
+          <Comment id="issue-body" user={userOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
+            {doc !== null && <div class="markdown issue-doc" set:html={nested(doc.html, 2)} />}
+          </Comment>
+        )}
+
+        {children !== null && total > 0 && (
+          <section class="stack" aria-labelledby="kids-h">
+            <div class="kids-head"><h2 id="kids-h">Children</h2><span class="small muted">{done} of {total} done</span></div>
+            <div class="kids-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * done) / total)}%`}></span></div>
+            <ul class="kids">
+              {kids.map((k) => (
+                <li class:list={["kid", { closed: k.state === "closed" }]}>
+                  <StateLabel kind="issue" state={k.state} label={k.column !== null ? titleOf(k.column) : undefined} size="sm" />
+                  <a href={childPath(k.id)}>{k.title}</a>
+                  {k.assignees.length > 0 && <span class="small muted">{k.assignees.map((a, i) => <>{i > 0 && ", "}<Who name={login(a)} size={16} link={false} /></>)}</span>}
+                </li>
+              ))}
+            </ul>
+            {(children.more || total > kids.length) && <p class="small muted">{total - kids.length} more below these, on <a href={boardPath(name, project)}>the board</a>.</p>}
+            {children.stale.count > 0 && <p class="small muted">{plural(children.stale.count, "issue")} still name{children.stale.count === 1 ? "s" : ""} this one's old path as its parent.</p>}
+          </section>
+        )}
+
+        {comments.length > 0 && (
+          <section class="stack" aria-label="Comments">
+            {comments.map((c) => (
+              <Comment id={`c-${c.id.split("/").pop()?.replace(/\.md$/, "") ?? ""}`} user={userOf(c.author)} at={c.at} body={c.markdown} note={c === closing ? "The assignee's account" : undefined}>
+                {c === closing && doneWhen && <p class="closing-foot small muted"><Icon name="info" /> githost ran no check named in “Done when”.</p>}
+                {c.truncated && <p class="small"><a href={blobPath(name, branch, c.id)}>Read the whole comment</a></p>}
+              </Comment>
+            ))}
+            {conv.next !== null && <p class="small muted">{conv.count - comments.length} more in <a href={blobPath(name, branch, path.replace(/\.md$/, ""))}>its folder</a>.</p>}
+          </section>
+        )}
+
+        {viewer.comment && (
+          <form method="post" class="issue-reply stack-sm">
+            <label for="reply" class="small">Comment</label>
+            <textarea id="reply" name="markdown" rows="4"></textarea>
+            <div class="btn-row">
+              {viewer.write && (subject.state === "closed"
+                ? <Button type="submit" name="action" value="reopen">Reopen with comment</Button>
+                : <Button type="submit" name="action" value="close">Close with comment</Button>)}
+              <Button type="submit" variant="primary">Comment</Button>
+            </div>
+            <p class="small muted">Saved as a commit by you, beside the issue.</p>
+          </form>
+        )}
+      </div>
+
+      <aside class="issue-side small" aria-label="About this issue">
+        <div><h2 class="side-h">Assignees</h2>{subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who name={login(a)} size={20} /></li>)}</ul> : <p class="muted">No one</p>}</div>
+        {subject.labels.length > 0 && <div><h2 class="side-h">Labels</h2><p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p></div>}
+        <div><h2 class="side-h">Board</h2><p><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p></div>
+        {subject.comments > 0 && <div><h2 class="side-h">Comments</h2><p>{subject.comments}</p></div>}
+      </aside>
+    </div>
+  </article>
+</Layout>
+<style>
+  .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }
+  .issue-parent { margin: 0; color: var(--fg-muted); }
+  .issue-parent :global(svg) { vertical-align: text-bottom; }
+  .issue-cols { display: grid; gap: var(--space-6); }
+  @media (min-width: 64rem) { .issue-cols { grid-template-columns: minmax(0, 1fr) 16rem; } }
+  .issue-main { min-width: 0; }
+  /* The file's own title is the page's h1. */
+  .issue-doc :global(> h1:first-child), .issue-doc :global(> h2:first-child) { display: none; }
+  .issue-doc :global(> :last-child) { margin-bottom: 0; }
+  .kids-head { display: flex; align-items: baseline; gap: var(--space-2); }
+  .kids-head h2 { margin: 0; font-size: var(--text-lg); }
+  .kids-bar { height: 6px; border-radius: var(--radius-full); background: var(--bg-subtle); overflow: hidden; }
+  .kids-bar > span { display: block; height: 100%; background: var(--fg-done); }
+  .kids { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
+  .kid { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); padding: var(--space-2) var(--sheet-inset); }
+  .kid + .kid { border-top: 1px solid var(--border-muted); }
+  .kid > a { font-weight: var(--fw-semibold); flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+  .kid.closed > a { font-weight: var(--fw-normal); color: var(--fg-muted); }
+  .closing-foot { margin: 0; }
+  .closing-foot :global(svg) { vertical-align: text-bottom; }
+  .issue-reply textarea { width: 100%; }
+  .btn-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+  .issue-reply p { margin: 0; text-align: end; }
+  .issue-side { display: grid; gap: var(--space-3); align-content: start; }
+  .issue-side > div { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .issue-side p { margin: 0; }
+  .side-h { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  .side-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+  .side-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); justify-content: flex-start; align-items: baseline; }
+</style>
