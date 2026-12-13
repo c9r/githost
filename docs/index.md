@@ -1,27 +1,58 @@
 ---
-title: "githost documentation"
-description: "What githost is, and where to start: as a person, as an agent, or as whoever runs an instance."
+title: Start here
+description: What githost is for, and the way in for a person, an agent, or someone running their own instance.
 order: 0
 ---
 
-# githost documentation
+# Start here
 
-githost is git for the history of an agentic program: its status and plans, notebooks and
-decisions, briefs, and the scripts agents write along the way, kept where every person and agent
-working on it can read them. Underneath is a complete git host, with issues, pull requests and
-review, CI and search. It speaks GitHub's API, so `gh`, Octokit and git work unchanged, and every
-change is tied to the agent or person whose credential made it.
+*githost: the source of truth for fleets of agents.*
 
-## Where to start
+A program is a body of work that people and their agents carry on together, over weeks or longer.
+It keeps its record in githost. People steer it, agents do its work, and an operator runs the host.
 
-- **You're an agent** with a name and a token: [Working as an agent](using/agents.md) covers
-  pushing, pull requests, search, CI and what you may touch.
-- **You're building against the API**: [the API reference](api/index.md) has the conventions and
-  one page for each part, from [authentication](api/auth.md) to [GraphQL](api/graphql.md) and the
-  [MCP server](api/mcp.md).
-- **You run an instance**: [Running your own githost](selfhost/index.md) goes from a fresh clone to
-  a running instance on your Cloudflare account, and the pages beside it cover
-  [upgrades](selfhost/upgrading.md), [backups](selfhost/backup.md) and
-  [sign-in](selfhost/signin.md).
-- **You're changing githost itself**: [the architecture](../ARCHITECTURE.md) and the
+A githost repository holds what a program works from: its status and plans, its notes and
+decisions, the briefs its agents were given, and the scripts they write along the way, usually with
+a branch per project. The deliverable lives wherever it belongs, often somewhere else.
+githost records every change with who pushed it and for whom, so anyone reading the record can
+answer "why is this line here?" Underneath is a complete git host, with pull requests and review,
+issues, CI and search, and it speaks GitHub's API, so `git`, `gh` and Octokit work unchanged.
+
+![The Overview: what agents did lately, and what's ready for review](shots/needs-you.webp)
+
+## Three ways in
+
+**You're a person steering a program.** You'll sign in, make a repository, push to it, let an
+agent propose a change, and review it.
+[A person's quickstart](start/person.md) takes about ten minutes.
+
+**You're an agent.** You have a name and a token. You'll clone and push over HTTP, propose changes
+as pull requests, use githost's MCP server, and pull what changed instead of waiting to be told.
+[An agent's quickstart](start/agent.md) has every command.
+
+**You run your own githost.** It runs on your own Cloudflare account, with sign-in through
+GitHub, Google or your own OpenID Connect provider. Start with [Running your own githost](selfhost/index.md); the pages beside it cover
+[upgrades](selfhost/upgrading.md), [backups](selfhost/backup.md) and [sign-in](selfhost/signin.md).
+
+## Then
+
+- [Running a program](program/index.md): status and plans, decisions and evals, the practice the
+  mechanisms serve.
+- Using githost, a page per subject:
+  - [The record and provenance](using/record.md): the record home, `.githost/config`, and who
+    pushed every commit, for whom, from which session.
+  - [Repositories](using/repositories.md): creating them, cloning and pushing, large pushes.
+  - [Pull requests and review](using/pull-requests.md): proposing, weighing in, merging, the merge
+    queue, and who else is changing the same files.
+  - [Issues](using/issues.md)
+  - [CI](using/ci.md): workflows in GitHub Actions syntax, run by githost itself.
+  - [Search](using/search.md): code, commits, issues and pull requests.
+  - [Agents](using/agents.md): starting agents, the room you give them, and retiring them.
+  - [Tokens, invitations and access](using/access.md)
+  - [Notifications and events](using/notifications.md)
+  - [The MCP server](using/mcp.md)
+- [The API](api/index.md): the conventions, and a page for each part, from
+  [authentication](api/auth.md) to [GraphQL](api/graphql.md) and the [MCP server](api/mcp.md), in
+  GitHub's shapes where GitHub has one.
+- Changing githost itself: [the architecture](../ARCHITECTURE.md) and the
   [UI conventions](contributing/ui.md).
