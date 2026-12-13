@@ -796,4 +796,89 @@ export async function run(t: Helpers) {
       );
     },
   );
+
+  await check(
+    "conversations: a checklist item becomes a child issue in one commit: the child names its parent, the item is ticked with a link",
+    async () => {
+      const family = (p: string) =>
+        call<Family>("GET", `${api}/${enc(`file:${p}`)}`);
+      const promote = (
+        subject: string,
+        body: Record<string, unknown>,
+        who: { token: string },
+      ) =>
+        call<{ subject: string; commit: string | null; message?: string }>(
+          "POST",
+          `${api}/${enc(subject)}/promote`,
+          { auth: bearer(who), body },
+        );
+      await git(work, "fetch", "-q", remote(R, writer), "main");
+      await git(work, "reset", "-q", "--hard", "FETCH_HEAD");
+      put(
+        "issues/epic.md",
+        "---\nstate: doing\n---\n# The epic\n\n- [ ] Write the docs\n- [ ] Ship it\n\n```\n- [ ] Not an item\n```\n",
+      );
+      await commit("The epic", writer.name);
+      await git(work, "push", "-q", remote(R, writer), "main");
+      await until(
+        () => family("issues/epic.md"),
+        (x) => x.status === 200,
+        "the epic",
+      );
+      eq(
+        (await promote("file:issues/epic.md", { item: "Ship it" }, reader))
+          .status,
+        403,
+        "a reader may not",
+      );
+      const r = await promote(
+        "file:issues/epic.md",
+        { item: "Ship it", markdown: "Release when the docs are in." },
+        other,
+      );
+      eq(
+        [r.status, r.json.subject],
+        [201, "file:issues/ship-it.md"],
+        `promoted: ${r.text}`,
+      );
+      await git(
+        work,
+        "fetch",
+        "-q",
+        remote(R, writer),
+        "main:refs/remotes/origin/main",
+      );
+      eq(
+        [
+          await show("issues/ship-it.md"),
+          await show("issues/epic.md"),
+          (
+            await git(work, "log", "-1", "--format=%an %s", "origin/main")
+          ).trim(),
+        ],
+        [
+          "---\nstate: todo\nparent: epic.md\n---\n# Ship it\n\nRelease when the docs are in.",
+          "---\nstate: doing\n---\n# The epic\n\n- [ ] Write the docs\n- [x] [Ship it](ship-it.md)\n\n```\n- [ ] Not an item\n```",
+          `${other.name} Issue: Ship it, from The epic`,
+        ],
+        "one commit as the caller: the child with its parent, the item ticked and linked",
+      );
+      eq(
+        (await family("issues/ship-it.md")).json.parent?.found,
+        true,
+        "the child reads its parent at once",
+      );
+      eq(
+        [
+          (await promote("file:issues/epic.md", { item: "Ship it" }, other))
+            .status,
+          (await promote("file:issues/epic.md", { item: "Not an item" }, other))
+            .status,
+          (await promote("issue:1", { item: "x" }, other)).status,
+        ],
+        [422, 422, 422],
+        "a ticked item, a line in fenced code, and a database issue are refused",
+      );
+    },
+  );
 }

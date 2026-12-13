@@ -421,6 +421,8 @@ export type FileTarget = {
   closed: string | null;
   /** A new issue's column value (record.ts issueKeys); null when the schema lists none. */
   opened: string | null;
+  /** The schema's parent key (`parent` unless x-githost renames it). */
+  parent: string;
 };
 
 /** The issue file's branch, or null when the index doesn't hold it. One read. */
@@ -441,6 +443,7 @@ export function issueTarget(sql: SqlStorage, path: string): FileTarget | null {
         column: keys.column,
         closed: keys.closed,
         opened: keys.opened,
+        parent: keys.parent,
       };
 }
 
@@ -459,6 +462,7 @@ export function newIssueTarget(
     column: keys.column,
     closed: keys.closed,
     opened: keys.opened,
+    parent: keys.parent,
   };
   if (project === "") return { dir: keys.folder, ref: null, ...common };
   const p = sql

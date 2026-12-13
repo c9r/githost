@@ -231,6 +231,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call issue": 4, // GET /api/repos/{r}/conversations/{subject}
   "MCP tools/call open_issue": 7, // POST …/conversations: the target, then ≤ 3 commits (a taken name the next)
   "MCP tools/call comment": 7, // POST …/conversations/{subject}/entries: the same
+  "MCP tools/call promote": 8, // POST …/conversations/{subject}/promote: as PATCH
   "MCP tools/call decision": 4, // GET /api/repos/{r}/decisions/{path}
   "MCP tools/call ask_decision": 5, // POST …/files, one new file
   // The owner's connector: githost as the OAuth authorization server for /mcp (oauth/oauth.ts).

@@ -42,6 +42,7 @@ const TOOLS = [
   "issue",
   "open_issue",
   "comment",
+  "promote",
   "repos",
   "record",
   "project",
@@ -69,6 +70,7 @@ const TOOLS = [
 const WRITES = [
   "open_issue",
   "comment",
+  "promote",
   "commit_files",
   "ask_decision",
   "decide",
@@ -558,6 +560,19 @@ export async function run(t: Helpers): Promise<void> {
         markdown: "Me too.",
       });
       expect(refused.isError === true, "a reader may not comment on a file");
+      // promote: a checklist item the issue doesn't have is refused, naming it.
+      const { out: noItem } = await tool(w, "promote", {
+        repo,
+        subject: first,
+        item: "No such item",
+      });
+      expect(
+        noItem.isError === true &&
+          /no unticked checklist item "No such item"/.test(
+            noItem.content[0]?.text ?? "",
+          ),
+        `promote: ${noItem.content[0]?.text}`,
+      );
       const { out: opened } = await tool<{ subject: string }>(w, "open_issue", {
         repo,
         title: "Second card",

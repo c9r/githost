@@ -591,6 +591,14 @@ subrequests at most).
   422 when the schema lists none); reopening sets its first (`todo` by default), as a new issue
   gets, and leaves it alone when the schema lists none. Every other line of the file stays as it was. 200 `{subject, commit}`
   (`commit` null when nothing changed).
+- `POST …/conversations/<subject>/promote` with `{item, title?, markdown?}` makes an issue file's
+  checklist item a child issue, in one commit as the caller: a new issue file beside the parent
+  (named from `title`, which defaults to the item's text), with the first state value and the
+  schema's parent key naming the parent (`parent: epic.md`), and the parent's first unticked item
+  reading `item` (`- [ ] Ship it`, compared trimmed) ticked and linked to it
+  (`- [x] [Ship it](ship-it.md)`). Items in fenced code don't count. The parent's blob is
+  compare-and-swapped, and a taken child name takes the next (`-2`), once, then 409. 422 when
+  there's no such unticked item, or for a database issue. 201 `{subject, commit}`: the child.
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at

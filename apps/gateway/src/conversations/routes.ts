@@ -23,6 +23,7 @@ import { issueRoutes } from "../issues/routes";
 import type { CommitResult, FileEdit } from "../repo";
 import {
   commentPath,
+  tickItem,
   commentText,
   frontFirst,
   issuePath,
@@ -370,6 +371,65 @@ export const conversationRoutes: Route[] = [
           return reply({ subject: `file:${id.path}`, commit: r.ok.commit });
         // The file changed under us: read it again at the tip the commit found.
         if (r.conflict === undefined) return fail(r.status, r.error);
+        tip = r.conflict.tip;
+      }
+      return fail(409, `${id.path} keeps changing: try again`);
+    },
+  },
+  {
+    // A checklist item made a child issue: the child's file with its parent named, and the item
+    // ticked with a link to it, in one commit as the caller.
+    method: "POST",
+    pattern: "/conversations/:subject/promote",
+    action: "issues:read",
+    async handler(c) {
+      const id = subjectOf(c);
+      const v = await body(c.req);
+      const item = str(v.item, "item", 1024).trim();
+      if (item === "") fail(422, "item cannot be blank");
+      const title = (optStr(v.title, "title", 256) ?? item).trim();
+      if (title === "") fail(422, "title cannot be blank");
+      const markdown = optStr(v.markdown, "markdown") ?? "";
+      if (id.kind === "issue")
+        return fail(
+          422,
+          "only an issue file's checklist items become child issues: a child names its parent with parent: in its file",
+        );
+      const t = await writable(c, { path: id.path });
+      let tip = t.tip ?? fail(404, `no issue at ${id.path}`);
+      const slash = id.path.lastIndexOf("/");
+      const dir = id.path.slice(0, slash);
+      const parent = id.path.slice(slash + 1);
+      let n = 1;
+      for (let tries = 0; tries < 2; tries++) {
+        const { text, oid } = await fileAt(c, t, id.path, tip);
+        const child = issuePath(dir, title, n);
+        const ticked =
+          tickItem(text, item, child.slice(slash + 1)) ??
+          fail(422, `${id.path} has no unticked checklist item "${item}"`);
+        const r = await commitAs(
+          c,
+          { ...t, tip },
+          [
+            {
+              path: child,
+              content: enc.encode(
+                issueText(title, markdown, {
+                  ...(t.opened === null ? {} : { [t.column]: t.opened }),
+                  [t.parent]: parent,
+                }),
+              ),
+              base: null,
+            },
+            { path: id.path, content: enc.encode(ticked), base: oid },
+          ],
+          `Issue: ${title}, from ${t.title}`,
+        );
+        if ("ok" in r)
+          return reply({ subject: `file:${child}`, commit: r.ok.commit }, 201);
+        if (r.conflict === undefined) return fail(r.status, r.error);
+        // The child's name was taken, or the parent changed: try the next name at the new tip.
+        if (r.conflict.paths.some((p) => p.path === child)) n++;
         tip = r.conflict.tip;
       }
       return fail(409, `${id.path} keeps changing: try again`);
