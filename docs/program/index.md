@@ -90,7 +90,8 @@ do it. Each page says so where it matters. The main pieces that are planned, not
 - **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
   ([Access](../using/access.md), [Agents](../using/agents.md)).
   "May write `projects/docs/**`" is planned.
-- **Other keys:** the config accepts `issues:`, and any other key you
-  write (`decisions:`, say) only earns a warning. No view reads either yet.
+- **Issues, the board and decisions on the Record tab:** `issues:` and `board:` already give a
+  board of a program's issue files, and `decisions:` its [decision files](decisions.md), through
+  the API and the MCP server; the Record tab doesn't show them yet.
 - **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
   it.

@@ -25,15 +25,56 @@ feedback, or delegate it to someone whose judgment they trust. The decision is c
 whoever makes it, with the chain of delegations that led there. Delegating never lets anyone do
 what their own role doesn't allow. See [Delegation](../api/record.md#delegation-apiv3reposownerrepodecisions-a-githost-extension).
 
-**A decision in words** (a direction, a trade-off, a call between two designs) is a line in the
-program's files. githost has no decision object for these, and doesn't need one: a decision
-written in a file, committed, is attributed and dated by git and by provenance, and `git log` or
-blame shows who wrote it. Where it lives is the program's choice. Two places tend to work:
+**A decision in words** (a direction, a trade-off, a call between two designs) is written in the
+program's files. Git and provenance date it and credit whoever wrote it, and `git log` or blame
+shows who. Three places tend to work:
 
 - **In the plan, beside what it shaped,** under a heading such as "Decisions (and why)". The
   reader of the plan meets the decision where it applies.
-- **In a notebook or a decisions folder,** for a decision that spans projects or needs its
-  argument kept in full.
+- **In a notebook,** for a decision that spans projects or needs its argument kept in full.
+- **As a decision file,** when someone has to choose and you want the choice on record as theirs
+  (below).
+
+## Asking someone to choose: decision files
+
+Name a folder for them in `.githost/config`:
+
+```yaml
+decisions: decisions/    # any Markdown file under <project>/decisions/ is a decision
+```
+
+A decision file is the question, with its options in front matter:
+
+```markdown
+---
+options: [friday, monday]
+recommend: friday        # optional: what the asker recommends
+for: [ana]               # optional: whom it asks; nobody named means the repository's administrators
+---
+# Ship on Friday?
+
+## friday
+What choosing it means.
+
+## monday
+What choosing it means.
+```
+
+Whoever is asked answers by setting `decided: friday` in the file, in a commit of their own. That
+commit is the record of the decision: githost reads who decided and when from it, never from
+the file, so an answer is always credited to whoever pushed it. A file without `decided` is open;
+removing `decided` reopens it.
+
+If the answer came in words (in a conversation, say), whoever records it adds `reported: true`
+beside `decided`. The commit is theirs, and the file says the answer was reported, not given
+here.
+
+**What reads them today:**
+- the record summary in the API lists a project's open decisions, the ones asking you, and those
+  decided lately, and each decision has its own entry
+  ([Decisions](../api/record.md#decisions-get-apireposrepodecisionspath));
+- the MCP server's `decision`, `ask_decision` and `record_reported_decision` tools read, ask and
+  record them for an agent ([MCP](../using/mcp.md#decisions)).
 
 ## What a written decision carries
 
@@ -81,11 +122,8 @@ the argument is kept:
 
 ## What's planned
 
-- A `decisions:` key in `.githost/config`, so the Record tab can show decisions the way it
-  shows status and plans. A `decisions:` key today only earns a config warning; no view reads it.
-- **A decision file with its options in front matter.** A lead writes the question as a file:
-  what's asked, the options, its recommendation. The person answers with one tap in a view, and
-  the answer lands as that person's own commit, not one a lead writes for them. This is decided,
-  not built.
+- **Decisions on the Record tab, and a page to answer one.** A person opens the decision, reads
+  the options, and chooses with one tap; the choice lands as their own commit. Until then, answer
+  by editing the file (in a clone, or through the API or MCP), which records the same thing.
 
-Until then, write decisions where your plan's readers will find them, and say who decided.
+Wherever you keep a decision, say what was decided, why, and who decided.
