@@ -62,7 +62,7 @@ export async function expireCiLogs(
   now: number,
 ): Promise<number | null> {
   const sql = storage.sql;
-  if (!hasCi(sql) || !key) return null;
+  if (!hasCi(sql) || key === "") return null;
   const keep = retentionDays(sql) * DAY;
   const rows = sql
     .exec<{
@@ -80,16 +80,16 @@ export async function expireCiLogs(
   const page: typeof rows = [];
   let annotations = 0;
   for (const r of rows) {
-    if (page.length && annotations + r.ann_stored > ANNOTATION_PAGE) break;
+    if (page.length > 0 && annotations + r.ann_stored > ANNOTATION_PAGE) break;
     page.push(r);
     annotations += r.ann_stored;
   }
-  if (page.length) {
+  if (page.length > 0) {
     const keys = page
       .filter((r) => r.log_job === null && r.log_stored === 1)
       .map((r) => logKey(key, r.id));
     // R2 first: a failed delete leaves the rows unexpired, and the pass runs again (retain).
-    if (keys.length) await packs.delete(keys);
+    if (keys.length > 0) await packs.delete(keys);
     const ids = JSON.stringify(page.map((r) => r.id));
     storage.transactionSync(() => {
       sql.exec(
@@ -185,7 +185,7 @@ export async function archiveChecks(
   now: number,
 ): Promise<number | null> {
   const sql = storage.sql;
-  if (!hasCi(sql) || !key) return null;
+  if (!hasCi(sql) || key === "") return null;
   const rows = sql
     .exec<{
       id: number;
@@ -198,14 +198,16 @@ export async function archiveChecks(
       ARCHIVE_PAGE,
     )
     .toArray();
-  if (rows.length) {
+  if (rows.length > 0) {
     for (const r of rows) {
       if (r.log_job !== null) continue;
-      const text = r.output
-        ? ((JSON.parse(r.output) as { text?: string | null }).text ?? null)
-        : null;
+      const text =
+        r.output !== null
+          ? ((JSON.parse(r.output) as { text?: string | null | undefined })
+              .text ?? null)
+          : null;
       const steps =
-        r.steps && r.steps.length > INLINE_STEPS
+        r.steps !== null && r.steps.length > INLINE_STEPS
           ? (JSON.parse(r.steps) as unknown[])
           : null;
       if (text === null && steps === null) continue;
@@ -236,12 +238,12 @@ export async function archiveChecks(
   return oldest === null ? null : oldest + ARCHIVE_AFTER_MS;
 }
 
-/** A check run's archived output.text and steps: one R2 get (null if it had none). */
+/** A check run's archived output.text and steps: one R2 get (undefined if it had none). */
 export async function readCheckArchive(
   packs: R2Bucket,
   key: string,
   c: { id: number; log_job: number | null },
-): Promise<CheckArchive | null> {
+): Promise<CheckArchive | undefined> {
   const obj = await packs.get(checkArchiveKey(key, c.log_job ?? c.id));
-  return obj ? ((await obj.json()) as CheckArchive) : null;
+  return obj !== null ? await obj.json<CheckArchive>() : undefined;
 }

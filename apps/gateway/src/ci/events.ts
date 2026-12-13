@@ -18,11 +18,11 @@ const PAGE = 2_000;
  */
 export function pruneCiEvents(sql: SqlStorage, now: number): number | null {
   if (
-    !sql
+    sql
       .exec(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ci_events'",
       )
-      .toArray().length
+      .toArray().length === 0
   )
     return null;
   const { through, next } = prunePrefix(sql, {
@@ -64,7 +64,7 @@ export interface CiEvent {
   actor: { login: string; type: string };
   payload: Record<string, unknown>;
   /** Who hears about it in their notifications (platform's notify consumer), and why. */
-  notify?: NotifySpec;
+  notify?: NotifySpec | undefined;
 }
 
 export function emit(sql: SqlStorage, ev: CiEvent, at = Date.now()): void {
@@ -85,7 +85,7 @@ export function emit(sql: SqlStorage, ev: CiEvent, at = Date.now()): void {
       type: ev.actor.type === "Bot" ? "Bot" : "User",
     },
     payload: ev.payload,
-    ...(ev.notify ? { notify: ev.notify } : {}),
+    ...(ev.notify !== undefined ? { notify: ev.notify } : {}),
     at,
   });
 }

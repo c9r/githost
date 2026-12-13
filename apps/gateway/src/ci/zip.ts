@@ -7,7 +7,8 @@ const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    for (let k = 0; k < 8; k++)
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     t[n] = c >>> 0;
   }
   return t;
@@ -74,7 +75,7 @@ export function zipStream(
         put(name);
         let crc = 0;
         let n = 0;
-        if (e.body) {
+        if (e.body !== null) {
           const r = e.body.getReader();
           for (;;) {
             const { done, value } = await r.read();

@@ -41,15 +41,17 @@ export const MAX_LOG = 64 * 2 ** 20;
 
 const bad = (status: number, error: string) => json({ error }, status);
 
-/** Read at most `max` bytes of body, or null if it is longer. */
+/** Read at most `max` bytes of body, or undefined if it is longer. */
 export async function readCapped(
   req: Request,
   max: number,
-): Promise<Uint8Array | null> {
+): Promise<Uint8Array | undefined> {
   const declared = Number(req.headers.get("content-length") ?? NaN);
-  if (declared > max) return null;
-  if (!req.body) return new Uint8Array();
-  const reader = req.body.getReader();
+  if (declared > max) return undefined;
+  if (req.body === null) return new Uint8Array();
+  // workers-types types a request body's chunks `any`; they are bytes.
+  const reader =
+    req.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const chunks: Uint8Array[] = [];
   let n = 0;
   for (;;) {
@@ -58,7 +60,7 @@ export async function readCapped(
     n += value.byteLength;
     if (n > max) {
       await reader.cancel();
-      return null;
+      return undefined;
     }
     chunks.push(value);
   }
@@ -72,10 +74,10 @@ async function jsonBody(
   req: Request,
 ): Promise<Record<string, unknown> | Response> {
   const b = await readCapped(req, MAX_JSON);
-  if (!b) return bad(413, `body exceeds ${MAX_JSON} bytes`);
+  if (b === undefined) return bad(413, `body exceeds ${MAX_JSON} bytes`);
   try {
-    const v = JSON.parse(new TextDecoder().decode(b));
-    if (v && typeof v === "object" && !Array.isArray(v))
+    const v: unknown = JSON.parse(new TextDecoder().decode(b));
+    if (typeof v === "object" && v !== null && !Array.isArray(v))
       return v as Record<string, unknown>;
   } catch {
     // fall through
@@ -92,7 +94,7 @@ const isTime = (v: unknown) =>
   v === null ||
   (typeof v === "string" && Number.isFinite(Date.parse(v)));
 
-function validUpdate(v: Record<string, unknown>): string | null {
+function validUpdate(v: Record<string, unknown>): string | undefined {
   if (!STATUSES.includes(v.status as string))
     return "status must be queued, in_progress or completed";
   if (
@@ -101,7 +103,10 @@ function validUpdate(v: Record<string, unknown>): string | null {
     !(RUN_CONCLUSIONS as readonly string[]).includes(v.conclusion as string)
   )
     return "bad conclusion";
-  if (v.status === "completed" && !v.conclusion)
+  if (
+    v.status === "completed" &&
+    (v.conclusion === undefined || v.conclusion === null)
+  )
     return "a completed job needs a conclusion";
   if (!isTime(v.startedAt) || !isTime(v.completedAt))
     return "times must be ISO 8601";
@@ -110,8 +115,8 @@ function validUpdate(v: Record<string, unknown>): string | null {
     return `steps must be a list of at most ${MAX_STEPS}`;
   for (const s of steps as Record<string, unknown>[]) {
     if (
-      !s ||
       typeof s !== "object" ||
+      s === null ||
       !Number.isInteger(s.number) ||
       typeof s.name !== "string" ||
       !STATUSES.includes(s.status as string)
@@ -126,7 +131,7 @@ function validUpdate(v: Record<string, unknown>): string | null {
     (!Array.isArray(v.annotations) || v.annotations.length > 200)
   )
     return "annotations must be a list of at most 200";
-  return null;
+  return undefined;
 }
 
 export async function ciInternal(
@@ -148,7 +153,7 @@ export async function ciInternal(
     /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(
       path,
     );
-  if (g) {
+  if (g !== null) {
     const [, owner, name, op] = g;
     if (owner === undefined || name === undefined)
       return bad(404, "repository not found");
@@ -156,11 +161,11 @@ export async function ciInternal(
       decodeURIComponent(owner),
       decodeURIComponent(name),
     );
-    if (!doName || !scopeCovers(scope, doName))
+    if (doName === undefined || !scopeCovers(scope, doName))
       return bad(404, "repository not found");
     // The engine stores the repository under its id (r<id>); its Repo DO knows it.
     const part = await repoStub(env, doName).policy(null);
-    if (!part) return bad(404, "repository not found");
+    if (part === null) return bad(404, "repository not found");
     const ref = repoRef(parseRepo(doName)!, part.id);
     // Read-only: the runner checks out; it never pushes through this door.
     if (op === "info/refs" && m === "GET") {
@@ -177,7 +182,7 @@ export async function ciInternal(
   // asks before it fetches, so a push without workflows fetches nothing (LANDING #107).
   const w =
     /^\/internal\/ci\/workflows\/([^/]+)\/([^/]+)\/([0-9a-f]{40})$/.exec(path);
-  if (w && m === "GET") {
+  if (w !== null && m === "GET") {
     const [, owner, name, commit] = w;
     if (owner === undefined || name === undefined || commit === undefined)
       return bad(404, "repository not found");
@@ -185,11 +190,11 @@ export async function ciInternal(
       decodeURIComponent(owner),
       decodeURIComponent(name),
     );
-    if (!doName || !scopeCovers(scope, doName))
+    if (doName === undefined || !scopeCovers(scope, doName))
       return bad(404, "repository not found");
     const stub = repoStub(env, doName);
     const part = await stub.policy(null);
-    if (!part) return bad(404, "repository not found");
+    if (part === null) return bad(404, "repository not found");
     const ref = repoRef(parseRepo(doName)!, part.id);
     // The pack list, not state(): state() reads every ref (code-lead; as receivePack, #98).
     const packs = (await stub.packList()).map((p) => p.key);
@@ -204,18 +209,19 @@ export async function ciInternal(
   if (path === "/internal/ci/runs" && m === "POST") {
     const v = await jsonBody(req);
     if (v instanceof Response) return v;
-    const r = typeof v.repo === "string" ? splitRepo(v.repo) : null;
-    const doName = r && repoDoName(r.owner, r.name);
-    if (!r || !doName || !scopeCovers(scope, doName))
+    const r = typeof v.repo === "string" ? splitRepo(v.repo) : undefined;
+    const doName = r !== undefined ? repoDoName(r.owner, r.name) : undefined;
+    if (r === undefined || doName === undefined || !scopeCovers(scope, doName))
       return bad(404, "repository not found");
-    if (scope && v.dispatchId !== scope.d)
+    if (scope !== undefined && v.dispatchId !== scope.d)
       return bad(403, "dispatchId isn't this token's dispatch");
     const jobs = v.jobs;
-    if (!Array.isArray(jobs) || !jobs.length || jobs.length > MAX_JOBS)
+    if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS)
       return bad(400, `jobs must be a list of 1..${MAX_JOBS}`);
     for (const j of jobs as Record<string, unknown>[])
       if (
-        !j ||
+        typeof j !== "object" ||
+        j === null ||
         typeof j.key !== "string" ||
         typeof j.name !== "string" ||
         !(
@@ -251,7 +257,7 @@ export async function ciInternal(
       "event",
       "actor",
     ])
-      if (typeof v[k] !== "string" || !v[k].length)
+      if (typeof v[k] !== "string" || v[k] === "")
         return bad(400, `${k} is required`);
     if (!/^[0-9a-f]{40}$/.test(v.sha as string))
       return bad(400, "sha must be a commit id");
@@ -276,22 +282,26 @@ export async function ciInternal(
         ref: v.ref,
         event: v.event,
         actor: v.actor,
-        runId: v.runId ?? null,
+        runId: v.runId ?? undefined,
         jobs: (
           jobs as {
             key: string;
             name: string;
-            needs?: string[];
-            permissions?: Record<string, string> | null;
+            needs?: string[] | undefined;
+            permissions?: Record<string, string> | null | undefined;
           }[]
         ).map((j) => ({
           key: j.key,
           name: j.name,
           needs: j.needs ?? [],
-          permissions: j.permissions ?? null,
+          permissions: j.permissions ?? undefined,
         })),
         concurrency,
-        title: typeof v.title === "string" ? v.title.slice(0, 256) : null,
+        // An empty subject is none.
+        title:
+          typeof v.title === "string" && v.title !== ""
+            ? v.title.slice(0, 256)
+            : undefined,
       },
       { register: true },
     );
@@ -306,7 +316,7 @@ export async function ciInternal(
     /^\/internal\/ci\/(jobs|logs)\/([^/]+)\/([^/]+)\/(\d+)(?:\/(\d+))?$/.exec(
       path,
     );
-  if (j) {
+  if (j !== null) {
     const [, kind, owner, name, idStr, seqStr] = j;
     if (owner === undefined || name === undefined)
       return bad(404, "repository not found");
@@ -314,25 +324,30 @@ export async function ciInternal(
       decodeURIComponent(owner),
       decodeURIComponent(name),
     );
-    if (!doName || !scopeCovers(scope, doName))
+    if (doName === undefined || !scopeCovers(scope, doName))
       return bad(404, "repository not found");
     const full = fullName(decodeURIComponent(owner), decodeURIComponent(name));
     const id = Number(idStr);
     const ci = scopedCi(env, doName, scope);
     const $ = { job: id };
 
-    if (kind === "jobs" && !seqStr && m === "POST") {
+    if (kind === "jobs" && seqStr === undefined && m === "POST") {
       const v = await jsonBody(req);
       if (v instanceof Response) return v;
       const why = validUpdate(v);
-      if (why) return bad(400, why);
-      return out(await ci("jobUpdate", { repo: full, id, update: v }, $));
+      if (why !== undefined) return bad(400, why);
+      // The runner may send null for what it has none of: none is absent here.
+      const update = Object.fromEntries(
+        Object.entries(v).filter(([, x]) => x !== null),
+      );
+      return out(await ci("jobUpdate", { repo: full, id, update }, $));
     }
 
-    if (kind === "logs" && seqStr && m === "POST") {
+    if (kind === "logs" && seqStr !== undefined && m === "POST") {
       const seq = Number(seqStr);
       const body = await readCapped(req, MAX_LOG_PART);
-      if (!body) return bad(413, `a log part is at most ${MAX_LOG_PART} bytes`);
+      if (body === undefined)
+        return bad(413, `a log part is at most ${MAX_LOG_PART} bytes`);
       const res = (await ci("logStored", { repo: full, id, seq }, $)) as
         | { cancel: boolean; store: boolean; key: string }
         | CiError;
@@ -344,9 +359,9 @@ export async function ciInternal(
       return json({ cancel: res.cancel });
     }
 
-    if (kind === "logs" && !seqStr && m === "PUT") {
+    if (kind === "logs" && seqStr === undefined && m === "PUT") {
       const len = Number(req.headers.get("content-length"));
-      if (!req.body || !Number.isInteger(len) || len < 0)
+      if (req.body === null || !Number.isInteger(len) || len < 0)
         return bad(411, "a whole log needs a content-length");
       if (len > MAX_LOG)
         return bad(
@@ -364,7 +379,7 @@ export async function ciInternal(
       await env.PACKS.put(logKey(allowed.key, id), req.body, {
         httpMetadata: { contentType: "text/plain; charset=utf-8" },
       });
-      const done = (await ci("logStored", { repo: full, id, seq: null }, $)) as
+      const done = (await ci("logStored", { repo: full, id }, $)) as
         | { cancel: boolean; store: boolean; key: string }
         | CiError;
       if (isErr(done)) return out(done);

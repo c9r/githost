@@ -28,12 +28,12 @@ export type Annotation = {
   path: string;
   start_line: number;
   end_line: number;
-  start_column: number | null;
-  end_column: number | null;
+  start_column: number | undefined;
+  end_column: number | undefined;
   annotation_level: Level;
-  title: string | null;
+  title: string | undefined;
   message: string;
-  raw_details: string | null;
+  raw_details: string | undefined;
 };
 
 export const ANNOTATIONS_SCHEMA = `
@@ -63,38 +63,42 @@ const err = (status: number, message: string): CiError => ({
   message,
 });
 
-const str = (v: unknown, max: number): string | null =>
-  typeof v === "string" ? (v.length > max ? v.slice(0, max) : v) : null;
-const pos = (v: unknown): number | null =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null;
+const str = (v: unknown, max: number): string | undefined =>
+  typeof v === "string" ? (v.length > max ? v.slice(0, max) : v) : undefined;
+const pos = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
 
 /**
  * One annotation as GitHub's API takes it, or why not. `strict` (the v3 API) refuses what's
  * wrong; the runner's are clipped instead (a workflow can print anything).
  */
 export function annotation(v: unknown, strict: boolean): Annotation | string {
-  if (!v || typeof v !== "object") return "each annotation must be an object";
+  if (typeof v !== "object" || v === null)
+    return "each annotation must be an object";
   const a = v as Record<string, unknown>;
   const path = typeof a.path === "string" ? a.path.replace(/^\.?\/+/, "") : "";
-  if (!path || path.length > 1024)
+  if (path === "" || path.length > 1024)
     return "annotation path is required (a file in the repository)";
   const start = pos(a.start_line);
-  if (start === null) return "annotation start_line must be a positive integer";
+  if (start === undefined)
+    return "annotation start_line must be a positive integer";
   const end = a.end_line === undefined && !strict ? start : pos(a.end_line);
-  if (end === null || end < start)
+  if (end === undefined || end < start)
     return "annotation end_line must be an integer at least start_line";
   const level = a.annotation_level;
   if (!(LEVELS as readonly unknown[]).includes(level))
     return `annotation_level must be one of ${LEVELS.join(", ")}`;
   const message =
-    typeof a.message === "string" && a.message.length ? a.message : null;
-  if (message === null) return "annotation message is required";
+    typeof a.message === "string" && a.message.length > 0
+      ? a.message
+      : undefined;
+  if (message === undefined) return "annotation message is required";
   if (strict && message.length > 65_535)
     return "annotation message must be at most 64 KB";
   // Columns only on one line (GitHub ignores them otherwise).
-  let sc = start === end ? pos(a.start_column) : null;
-  let ec = start === end ? pos(a.end_column) : null;
-  if (sc !== null && ec !== null && ec < sc) [sc, ec] = [ec, sc];
+  let sc = start === end ? pos(a.start_column) : undefined;
+  let ec = start === end ? pos(a.end_column) : undefined;
+  if (sc !== undefined && ec !== undefined && ec < sc) [sc, ec] = [ec, sc];
   if (
     strict &&
     ((a.title !== undefined &&
@@ -138,14 +142,14 @@ export function appendAnnotations(
   list: Annotation[],
   dropped = 0,
 ): void {
-  if (!list.length && !dropped) return;
+  if (list.length === 0 && dropped === 0) return;
   const row = sql
     .exec<{ s: number }>(
       "SELECT ann_stored AS s FROM ci_checks WHERE id = ?",
       checkId,
     )
     .toArray()[0];
-  if (!row) return;
+  if (row === undefined) return;
   const room = Math.max(0, MAX_PER_CHECK - row.s);
   const keep = list.slice(0, room);
   for (const a of keep)
@@ -155,12 +159,12 @@ export function appendAnnotations(
       a.path,
       a.start_line,
       a.end_line,
-      a.start_column,
-      a.end_column,
+      a.start_column ?? null,
+      a.end_column ?? null,
       a.annotation_level,
-      a.title,
+      a.title ?? null,
       a.message,
-      a.raw_details,
+      a.raw_details ?? null,
     );
   const over = list.length - keep.length + Math.max(0, Math.floor(dropped));
   sql.exec(
@@ -236,7 +240,7 @@ export function listAnnotations(
       checkId,
     )
     .toArray()[0];
-  if (!c) return err(404, "check run not found");
+  if (c === undefined) return err(404, "check run not found");
   // Gone with the log (ci/retention.ts): say so, rather than answer an empty list.
   if (c.expired_at !== null && c.ann_stored + c.ann_dropped > 0)
     return err(
@@ -266,15 +270,15 @@ export function annotationsForSha(
   sql: SqlStorage,
   html: string,
   sha: string,
-  path: string | null,
+  path: string | undefined,
   limit: number,
   offset: number,
 ) {
   const latest = `c.head_sha = ? AND (
     (c.kind = 'check' AND c.id = (SELECT MAX(d.id) FROM ci_checks d WHERE d.head_sha = c.head_sha AND d.name = c.name AND d.kind = 'check'))
     OR (c.kind = 'job' AND c.attempt = (SELECT attempt FROM ci_runs WHERE id = c.run_id)))`;
-  const pathCond = path === null ? "" : " AND a.path = ?";
-  const args: unknown[] = path === null ? [sha] : [sha, path];
+  const pathCond = path === undefined ? "" : " AND a.path = ?";
+  const args: unknown[] = path === undefined ? [sha] : [sha, path];
   const total = sql
     .exec<{ n: number }>(
       `SELECT COUNT(*) AS n FROM ci_annotations a JOIN ci_checks c ON c.id = a.check_id WHERE ${latest}${pathCond}`,
