@@ -624,7 +624,16 @@ subrequests at most).
   `<project>/<issues folder>/<slug>.md` (`-2`, `-3` when the name is taken), front matter with the
   state's first value in the project's schema (`todo` by default; none when the schema lists none), the assignees and labels, then `# Title` and the body, on the project's branch when it has one,
   with the message `Issue: <title>`. A repository without `issues:` opens a database issue.
-  201 `{subject, commit}` (`commit` null for a database issue).
+  201 `{subject, commit, similar}` (`commit` null for a database issue).
+  `{issues: [{title, markdown?, assignees?, labels?}], project?}` opens up to 20 in one commit as
+  the caller (`Issues: <title>; <title>…`), each named as above (two with one title take `-2`), and
+  answers 201 `{subjects, commit, similar}`, one `similar` list per issue. Several issues are always
+  files: a repository without `issues:` answers 422.
+  `similar` lists, for each new issue, up to 5 open issue files (any project) whose titles share
+  the most significant words with its title: two or more, or every word of a shorter title
+  (`page loads are slow on mobile` finds `Slow page loads`). It's read from the index in the same
+  Repo DO call the open already makes, so it costs nothing, and it's a hint: the issue is opened
+  either way. Check it, and close yours as a duplicate if one is. A database issue's is `[]`.
 - `POST …/conversations/<subject>/entries` with `{markdown}` comments: the file
   `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
   A second comment the same day, or two at once, takes the next name (`-2`): both land. 201

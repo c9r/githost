@@ -1997,11 +1997,16 @@ export class Repo extends CountedDurableObject<Env> {
    * issue's folder (`project`), its branch resolved, that branch's tip, and the packs to read it
    * from. Null when the index doesn't hold the issue, or the repository has no `issues:` there.
    */
-  conversationTarget(to: { path: string } | { project: string }):
+  conversationTarget(
+    to: { path: string } | { project: string },
+    /** New issues' titles: the open issues like each (conversations/read.ts similarIssues). */
+    titles: string[] = [],
+  ):
     | (Omit<convRead.FileTarget, "ref"> & {
         ref: string;
         tip: string | null;
         packs: string[];
+        similar: convRead.Similar[][];
       })
     | null {
     const t =
@@ -2017,6 +2022,7 @@ export class Repo extends CountedDurableObject<Env> {
       ref,
       tip: s.refs.find((r) => r.name === ref)?.oid ?? null,
       packs: s.packs,
+      similar: convRead.similarIssues(this.sql, titles),
     };
   }
 
