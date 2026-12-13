@@ -183,6 +183,8 @@ export async function mergePullNow(
       name: actor.name,
       email: `${actor.name}@githost`,
       author: { name: p.author, email: `${p.author}@githost` },
+      // The host's clock (the ref log's and events'), not the engine machine's.
+      now: Math.floor(Date.now() / 1000),
       // Provenance: a squash appends the pull's stored sessions with its commits' trailers.
       ...(m.method === "squash" ? { sessions: s.sessions } : {}),
     });

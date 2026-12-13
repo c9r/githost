@@ -813,6 +813,8 @@ async function applySuggestions(
     name: c.actor.name,
     email: `${c.actor.name}@githost`,
     coAuthors: authors.map((a) => ({ name: a, email: `${a}@githost` })),
+    // The host's clock (the ref log's and events'), not the engine machine's.
+    now: Math.floor(Date.now() / 1000),
   });
   if (out.pack.objects > 0)
     await c.stub.addPack(
