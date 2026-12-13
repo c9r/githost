@@ -322,13 +322,19 @@ each push's range, else in history from the tip, walking at most 500 and 2000 co
 neither reaches it, `decided_by` is null and `known` false. Decision files go into the issue
 index (above) with its caps, aren't notes and aren't cards.
 
-Who asked comes from pushes the same way: `asked_by` is whoever pushed the push that first brought
-the file into the record (null when the record first met it in a rebuild, or githost didn't see
-the push). **Feedback** is text added under a `## Feedback` heading by someone other than the
-asker, with the decision left open: `feedback` names who pushed it and when, until the asker
-next changes the file (revising the question or the options) or it's decided. While it's set,
-the decision is in the asker's `for_you` too, as well as the deciders'. Feedback leaves `for:`
-alone: `for:` says who may decide.
+Who asked and who left feedback come from commit authors, as `decided_by` does, so a mirror that
+pushes everyone's commits as one identity still names the right people. `asked_by` is the author
+of the commit that added the file: the engine finds it in the push that brought the file in, and
+in history (the same walks, within the same caps) when the index is rebuilt; null when neither
+reaches it. **Feedback** is text added under a `## Feedback` heading by someone other than the
+asker, with the decision left open: `feedback` is the author of the newest commit whose Feedback
+section grew, until the asker next changes the file (revising the question or the options) or
+it's decided. "Someone other than the asker" compares the logins the authors' emails claim, and
+their names when either claims none. Each names the author's claimed login (null when the email
+claims no account), their name, the commit's author time, and `pushed_by`: who pushed the
+commit, when that isn't the author (null otherwise, or when githost didn't see the push). While
+feedback is set, the decision is in the asker's `for_you` too, as well as the deciders'. Feedback
+leaves `for:` alone: `for:` says who may decide.
 
 ```ts
 type DecidedBy = { sha: string; at: string; author: Who; pusher: { login: string; kind: string; at: string } | null };
@@ -338,9 +344,10 @@ type Decision = {
   decided: string | null; reported: boolean; updated: string;
   decided_by: DecidedBy | null;   // null while open, or when the walks didn't reach the commit
   known: boolean;
-  asked_by: { login: string; at: string } | null;   // the pusher who first brought the file in
-  feedback: { by: string; at: string } | null;      // feedback waiting on the asker, while open
+  asked_by: Asker | null;   // the author of the commit that added the file
+  feedback: Asker | null;   // feedback waiting on the asker, while open
 };
+type Asker = { login: string | null; name: string; at: string; pushed_by: string | null };
 type Decisions = {   // on the record summary's pages
   open: Decision[]; open_total: number;   // ≤ 20, newest first
   for_you: Decision[];                     // of those, the ones waiting on this viewer: asking them, or their own with feedback

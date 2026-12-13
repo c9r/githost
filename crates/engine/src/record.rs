@@ -1162,6 +1162,34 @@ mod tests {
         assert_eq!(i["mode"], "page");
         assert_eq!(file(&i, "decisions/ship.md")["decided_by"]["sha"], json!(set.to_string()));
         assert_eq!(file(&i, "decisions/ship.md")["decided_by"]["subject"], "decide ship");
+        // A rebuild also finds who asked: the commit that added each decision.
+        assert_eq!(file(&i, "decisions/ship.md")["asked_by"]["subject"], "ask");
+        assert_eq!(file(&i, "decisions/ship.md").get("feedback_by"), None, "a rebuild doesn't look for feedback");
+        // A push: one author adds a decision, another adds feedback, the first edits the options.
+        let base = i["built_from"].as_str().unwrap().to_string();
+        let by = |who: &str, path: &str, content: &str, msg: &str| {
+            r.write(path, content);
+            r.git(&["add", "-A"]);
+            r.git(&["commit", "-q", &format!("--author={who} <{who}@agents.invalid>"), "-m", msg]);
+            r.head()
+        };
+        let asked = by("ana", "decisions/budget.md", "---\noptions: [a, b]\n---\n# Budget\n", "ask budget");
+        let fed = by("bo", "decisions/budget.md", "---\noptions: [a, b]\n---\n# Budget\n\n## Feedback\nWhy not c?\n", "feedback");
+        by("ana", "decisions/budget.md", "---\noptions: [a, b, c]\n---\n# Budget\n\n## Feedback\nWhy not c?\n", "add c");
+        let i = ask(json!({"from": base, "sig": sig}));
+        assert_eq!(i["mode"], "diff");
+        let budget = file(&i, "decisions/budget.md");
+        assert_eq!((budget["asked_by"]["sha"].clone(), budget["asked_by"]["author"]["email"].clone()), (json!(asked.to_string()), json!("ana@agents.invalid")));
+        assert_eq!((budget["feedback_by"]["sha"].clone(), budget["feedback_by"]["author"]["email"].clone()), (json!(fed.to_string()), json!("bo@agents.invalid")));
+        assert_eq!(budget["changed_by"]["subject"], "add c", "the newest change");
+        assert_eq!(budget.get("new"), None, "an internal mark");
+        // A changed decision isn't asked again, and one whose feedback didn't grow has no feedback_by.
+        let base = i["built_from"].as_str().unwrap().to_string();
+        by("ana", "decisions/budget.md", "---\noptions: [a, b, c]\nrecommend: c\n---\n# Budget\n\n## Feedback\nWhy not c?\n", "recommend c");
+        let i = ask(json!({"from": base, "sig": sig}));
+        let budget = file(&i, "decisions/budget.md");
+        assert_eq!((budget.get("asked_by"), budget.get("feedback_by"), budget["feedback_added"].clone()), (None, None, json!(false)));
+        assert_eq!(budget["changed_by"]["subject"], "recommend c");
     }
 
     #[test]

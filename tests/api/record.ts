@@ -78,8 +78,14 @@ interface Decision {
     author: Author;
     pusher: { login: string } | null;
   } | null;
-  asked_by: { login: string; at: string } | null;
-  feedback: { by: string; at: string } | null;
+  asked_by: Asker | null;
+  feedback: Asker | null;
+}
+interface Asker {
+  login: string | null;
+  name: string;
+  at: string;
+  pushed_by: string | null;
 }
 interface Decisions {
   open: Decision[];
@@ -981,8 +987,12 @@ export async function run(t: Helpers) {
         )
       ).json!;
       eq(
-        [withFeedback.asked_by?.login, withFeedback.feedback?.by === sync.name],
-        [sync.name, false],
+        [
+          withFeedback.asked_by?.login,
+          withFeedback.asked_by?.pushed_by,
+          withFeedback.feedback?.login === sync.name,
+        ],
+        [sync.name, null, false],
         "asked by sync; the feedback is someone else's",
       );
       eq(await mine(), [owner], "it waits on the asker");
@@ -1000,6 +1010,70 @@ export async function run(t: Helpers) {
         [(await one(owner, bearer(sync))).json!.feedback, await mine()],
         [null, []],
         "the asker's revision answers it",
+      );
+      // A mirror: sync pushes every commit, but the authors are who asked and who answered.
+      await git(work, "pull", "-q", remote(R, sync), "main");
+      const mirrored = "projects/beta/decisions/mirror.md";
+      const anaLogin = ana.login ?? ana.name;
+      const anaAuthor = `Ana <${anaLogin}@agents.invalid>`;
+      put(
+        mirrored,
+        `---\noptions: [x, y]\nfor: [${anaLogin}]\n---\n# Which?\n`,
+      );
+      await commit("Ask which", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const askedM = (
+        await poll(
+          () => one(mirrored, bearer(sync)),
+          (x) => x.status === 200,
+          "mirrored ask",
+        )
+      ).json!;
+      eq(
+        [
+          askedM.asked_by?.login,
+          askedM.asked_by?.name,
+          askedM.asked_by?.pushed_by,
+          askedM.feedback,
+        ],
+        [botLogin, "Bot", sync.name, null],
+        "asked by the commit's author, pushed by the mirror",
+      );
+      put(
+        mirrored,
+        `---\noptions: [x, y]\nfor: [${anaLogin}]\n---\n# Which?\n\n## Feedback\nWhat is y?\n`,
+      );
+      await commit("Feedback on which", anaAuthor);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const fedM = (
+        await poll(
+          () => one(mirrored, bearer(sync)),
+          (x) => x.json?.feedback !== null && x.json?.feedback !== undefined,
+          "mirrored feedback",
+        )
+      ).json!;
+      eq(
+        [fedM.asked_by?.login, fedM.feedback?.login, fedM.feedback?.pushed_by],
+        [botLogin, anaLogin, sync.name],
+        "the feedback is the other author's, though sync pushed both",
+      );
+      put(
+        mirrored,
+        `---\noptions: [x, y, z]\nfor: [${anaLogin}]\n---\n# Which?\n\n## Feedback\nWhat is y?\n\n## z\nNeither.\n`,
+      );
+      await commit("Add z", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const revisedM = (
+        await poll(
+          () => one(mirrored, bearer(sync)),
+          (x) => x.json?.options.length === 3,
+          "mirrored revision",
+        )
+      ).json!;
+      eq(
+        [revisedM.asked_by?.login, revisedM.feedback],
+        [botLogin, null],
+        "the asking author's revision answers it",
       );
     },
   );

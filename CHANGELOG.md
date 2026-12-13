@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** a decision's `asked_by` and `feedback` come from commit authors, not pushers, so a mirror that pushes everyone's commits as one identity names the right people: `asked_by` is the author of the commit that added the file, and `feedback` the author of the newest commit that added text under `## Feedback`. Each is now `{login, name, at, pushed_by}` (was `{login, at}` and `{by, at}`), with `pushed_by` set when someone else pushed the commit. A rebuilt index finds its askers in history too. **Migrations:** Repo migration record/6; the first record pass after it rebuilds the issue index. **Action — API clients:** read `feedback.login` where you read `feedback.by`.
+
 ## v0.7.0 (2026-12-13, efb70f68)
 
 - **API:** a decision says who asked it (`asked_by`: the pusher of the push that first brought it into the record) and whether feedback waits on the asker (`feedback`: text someone else added under `## Feedback`, until the asker next changes the file); the asker's `for_you` lists their decisions with feedback. **Migrations:** Repo migration record/5. No action needed.
