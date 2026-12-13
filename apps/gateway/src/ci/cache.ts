@@ -65,7 +65,7 @@ const err = (status: number, message: string): CiError => ({
   message,
 });
 const isErr = (v: unknown): v is CiError =>
-  !!v && typeof v === "object" && "$error" in v;
+  v !== null && typeof v === "object" && "$error" in v;
 
 export const cacheKey = (key: string, id: number) => `ci/${key}/cache/${id}`;
 
@@ -85,25 +85,23 @@ type CacheRow = {
 // ---- scopes ----
 
 /** The default branch as the repository answers it (repo.ts state(): the chosen one while it exists, else main, master, the first). */
-export function defaultBranch(sql: SqlStorage): string | null {
+export function defaultBranch(sql: SqlStorage): string | undefined {
   try {
     const has = (n: string) =>
       sql.exec("SELECT 1 FROM refs WHERE name = ?", n).toArray().length > 0;
     const chosen = sql
       .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'default_branch'")
       .toArray()[0]?.v;
-    if (chosen && has(chosen)) return chosen;
+    if (chosen !== undefined && has(chosen)) return chosen;
     for (const n of ["refs/heads/main", "refs/heads/master"])
       if (has(n)) return n;
-    return (
-      sql
-        .exec<{ name: string }>(
-          "SELECT name FROM refs WHERE name LIKE 'refs/heads/%' ORDER BY name LIMIT 1",
-        )
-        .toArray()[0]?.name ?? null
-    );
+    return sql
+      .exec<{ name: string }>(
+        "SELECT name FROM refs WHERE name LIKE 'refs/heads/%' ORDER BY name LIMIT 1",
+      )
+      .toArray()[0]?.name;
   } catch {
-    return null; // no git tables (unit tests that register runs directly)
+    return undefined; // no git tables (unit tests that register runs directly)
   }
 }
 
@@ -113,7 +111,7 @@ function scopes(
   jobId: number,
 ): { write: string; read: string[]; runId: number } | CiError {
   const j = s.checkRow(jobId);
-  if (!j || j.kind !== "job") return err(404, "job not found");
+  if (j === undefined || j.kind !== "job") return err(404, "job not found");
   const r = s.runRow(j.run_id!)!;
   if (r.status === "completed") return err(409, "this job's run has finished");
   const d = JSON.parse(
@@ -125,9 +123,9 @@ function scopes(
       .one().d,
   ) as Dispatch;
   const read = [r.ref];
-  if (d.pr?.baseRef) read.push(`refs/heads/${d.pr.baseRef}`);
+  if (d.pr?.baseRef !== undefined) read.push(`refs/heads/${d.pr.baseRef}`);
   const def = defaultBranch(s.sql);
-  if (def) read.push(def);
+  if (def !== undefined) read.push(def);
   return { write: r.ref, read: [...new Set(read)], runId: r.id };
 }
 
@@ -147,7 +145,7 @@ function lookup(
   const sc = scopes(s, a.jobId);
   if (isErr(sc)) return sc;
   const keys = Array.isArray(a.keys) ? a.keys : [];
-  if (!keys.length || keys.length > 10 || !keys.every(validKey))
+  if (keys.length === 0 || keys.length > 10 || !keys.every(validKey))
     return err(400, "keys: 1..10 keys of 1..512 characters, no commas");
   if (!validVersion(a.version))
     return err(400, "version must be 64 hex digits");
@@ -172,7 +170,7 @@ function lookup(
                 `${k}\u{10ffff}`,
               )
               .toArray()[0];
-      if (hit) {
+      if (hit !== undefined) {
         s.sql.exec(
           "UPDATE ci_caches SET accessed_at = ? WHERE id = ?",
           now,
@@ -203,7 +201,7 @@ function download(s: CiStore, jobId: number, id: number) {
       id,
     )
     .toArray()[0];
-  if (!c || !sc.read.includes(c.scope))
+  if (c === undefined || !sc.read.includes(c.scope))
     return err(404, "cache entry not found");
   return { key: cacheKey(s.key, id), size: c.size };
 }
@@ -245,15 +243,16 @@ function reserve(
       `a cache entry is at most ${cap} bytes (this repository's cache in all)`,
     );
   return s.storage.transactionSync(() => {
-    const taken = s.sql
-      .exec(
-        "SELECT 1 FROM ci_caches WHERE scope = ? AND version = ? AND key = ? AND (status = 'ready' OR (status = 'uploading' AND created_at > ?))",
-        sc.write,
-        a.version,
-        a.key,
-        now - STALE_UPLOAD_MS,
-      )
-      .toArray().length;
+    const taken =
+      s.sql
+        .exec(
+          "SELECT 1 FROM ci_caches WHERE scope = ? AND version = ? AND key = ? AND (status = 'ready' OR (status = 'uploading' AND created_at > ?))",
+          sc.write,
+          a.version,
+          a.key,
+          now - STALE_UPLOAD_MS,
+        )
+        .toArray().length > 0;
     if (taken)
       return err(
         409,
@@ -309,7 +308,7 @@ function done(s: CiStore, id: number, jobId: number, size: number) {
   const c = s.sql
     .exec<CacheRow>("SELECT * FROM ci_caches WHERE id = ?", id)
     .toArray()[0];
-  if (!c || c.job_id !== jobId || c.status !== "uploading")
+  if (c === undefined || c.job_id !== jobId || c.status !== "uploading")
     return err(404, "no such upload");
   if (size !== c.size) {
     s.sql.exec("UPDATE ci_caches SET status = 'failed' WHERE id = ?", id);
@@ -349,11 +348,11 @@ function list(
 ) {
   const where = ["status = 'ready'"];
   const args: unknown[] = [];
-  if (typeof a.ref === "string" && a.ref) {
+  if (typeof a.ref === "string" && a.ref !== "") {
     where.push("scope = ?");
     args.push(a.ref);
   }
-  if (typeof a.key === "string" && a.key) {
+  if (typeof a.key === "string" && a.key !== "") {
     where.push("key >= ? AND key < ?");
     args.push(a.key, `${a.key}\u{10ffff}`);
   }
@@ -392,7 +391,7 @@ function remove(s: CiStore, a: Record<string, unknown>) {
   else {
     if (!validKey(a.key)) return err(422, "key is required");
     rows = (
-      typeof a.ref === "string" && a.ref
+      typeof a.ref === "string" && a.ref !== ""
         ? s.sql.exec<CacheRow>(
             "SELECT * FROM ci_caches WHERE key = ? AND scope = ? AND status = 'ready' LIMIT ?",
             a.key,
@@ -406,7 +405,7 @@ function remove(s: CiStore, a: Record<string, unknown>) {
           )
     ).toArray();
   }
-  if (!rows.length) return err(404, "Not Found");
+  if (rows.length === 0) return err(404, "Not Found");
   for (const c of rows)
     s.sql.exec(
       "UPDATE ci_caches SET status = 'deleted', deleted_at = ? WHERE id = ?",
@@ -420,8 +419,10 @@ function remove(s: CiStore, a: Record<string, unknown>) {
 }
 
 /** This repository's cap: its usage policy (PATCH actions/cache/usage-policy), else MAX_CACHE_BYTES. */
-export const capOf = (s: CiStore) =>
-  Number(s.meta("cache_max_bytes")) || MAX_CACHE_BYTES;
+export const capOf = (s: CiStore) => {
+  const set = Number(s.meta("cache_max_bytes"));
+  return set === 0 || Number.isNaN(set) ? MAX_CACHE_BYTES : set;
+};
 
 export async function cacheOp(
   s: CiStore,
@@ -450,7 +451,7 @@ export async function cacheOp(
         n("size"),
         "cache entry",
       );
-      if (refused) return err(403, refused);
+      if (refused !== null) return err(403, refused);
       return reserve(
         s,
         {
@@ -491,9 +492,10 @@ export async function cacheOp(
       const bytes = args.bytes;
       if (bytes !== undefined) {
         if (
+          typeof bytes !== "number" ||
           !Number.isSafeInteger(bytes) ||
-          (bytes as number) < 1 ||
-          (bytes as number) > MAX_CACHE_BYTES
+          bytes < 1 ||
+          bytes > MAX_CACHE_BYTES
         )
           return err(422, `the limit is 1..${MAX_CACHE_BYTES} bytes`);
         s.setMeta("cache_max_bytes", String(bytes));
@@ -517,7 +519,7 @@ const b64url = (b: Uint8Array) =>
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
-const unb64url = (s: string): string | null => {
+const unb64url = (s: string): string | undefined => {
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
       Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
@@ -525,7 +527,7 @@ const unb64url = (s: string): string | null => {
       ),
     );
   } catch {
-    return null;
+    return undefined;
   }
 };
 async function mac(
@@ -574,25 +576,28 @@ async function open(
   full: string,
   id: number,
   jobId: number,
-): Promise<{ key: string; uploadId: string; maxParts: number } | null> {
-  const [k, u, p, m, extra] = token.split(".");
-  if (!k || !u || !p || !m || extra !== undefined) return null;
+): Promise<{ key: string; uploadId: string; maxParts: number } | undefined> {
+  // Four non-empty parts, no more.
+  const [, k, u, p, m] =
+    /^([^.]+)\.([^.]+)\.([^.]+)\.([^.]+)$/.exec(token) ?? [];
+  if (k === undefined || u === undefined || p === undefined || m === undefined)
+    return undefined;
   const key = unb64url(k);
   const uploadId = unb64url(u);
   const maxParts = Number(p);
   if (
-    key === null ||
-    uploadId === null ||
+    key === undefined ||
+    uploadId === undefined ||
     !Number.isSafeInteger(maxParts) ||
     !new RegExp(`^ci/r\\d+/cache/${id}$`).test(key)
   )
-    return null;
+    return undefined;
   return timingSafeEqual(
     m,
     await mac(env, key, uploadId, maxParts, full, id, jobId),
   )
     ? { key, uploadId, maxParts }
-    : null;
+    : undefined;
 }
 
 // ---- the runner's door ----
@@ -602,16 +607,29 @@ const bad = (status: number, message: string) =>
 const out = (v: unknown) => (isErr(v) ? bad(v.$error, v.message) : json(v));
 async function smallJson(
   req: Request,
-): Promise<Record<string, unknown> | null> {
+): Promise<Record<string, unknown> | undefined> {
   const text = await req.text();
-  if (text.length > 1 << 20) return null;
+  if (text.length > 1 << 20) return undefined;
   try {
-    const v = JSON.parse(text);
-    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+    const v: unknown = JSON.parse(text);
+    return isRecord(v) && !Array.isArray(v) ? v : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
+
+const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null;
+
+/** Parts as the runner sends them to complete an upload: `[{partNumber, etag}]`. */
+const wellFormedParts = (p: unknown): p is R2UploadedPart[] =>
+  Array.isArray(p) &&
+  p.every(
+    (x: unknown) =>
+      isRecord(x) &&
+      Number.isInteger(x.partNumber) &&
+      typeof x.etag === "string",
+  );
 
 /** `/internal/ci/caches/<o>/<n>/<jobId>/...` */
 export async function cacheInternal(
@@ -628,7 +646,7 @@ export async function cacheInternal(
   const owner = decodeURIComponent(o);
   const name = decodeURIComponent(n);
   const doName = repoDoName(owner, name);
-  if (!doName || !scopeCovers(scope, doName))
+  if (doName === undefined || !scopeCovers(scope, doName))
     return bad(404, "repository not found");
   const full = fullName(owner, name);
   const jobId = Number(job);
@@ -636,12 +654,12 @@ export async function cacheInternal(
   const scoped = scopedCi(env, doName, scope);
   const ci = (op: string, args: Record<string, unknown>) =>
     scoped(op, { repo: full, ...args }, { job: jobId });
-  const rest = tail ? tail.split("/") : [];
+  const rest = tail !== undefined ? tail.split("/") : [];
   const method = req.method;
 
   if (rest.length === 0 && method === "POST") {
     const v = await smallJson(req);
-    if (!v) return bad(400, "body must be a JSON object");
+    if (v === undefined) return bad(400, "body must be a JSON object");
     const r = await ci("cacheReserve", {
       jobId,
       key: v.key,
@@ -656,7 +674,7 @@ export async function cacheInternal(
       maxParts: number;
       evicted: string[];
     };
-    if (c.evicted.length) await env.PACKS.delete(c.evicted);
+    if (c.evicted.length > 0) await env.PACKS.delete(c.evicted);
     const up = await env.PACKS.createMultipartUpload(c.key);
     return json(
       {
@@ -678,7 +696,7 @@ export async function cacheInternal(
   }
   if (rest.length === 1 && rest[0] === "lookup" && method === "POST") {
     const v = await smallJson(req);
-    if (!v) return bad(400, "body must be a JSON object");
+    if (v === undefined) return bad(400, "body must be a JSON object");
     return out(
       await ci("cacheLookup", { jobId, keys: v.keys, version: v.version }),
     );
@@ -689,7 +707,7 @@ export async function cacheInternal(
     const r = await ci("cacheDownload", { jobId, id });
     if (isErr(r)) return out(r);
     const obj = await env.PACKS.get((r as { key: string }).key);
-    if (!obj) return bad(404, "the cache entry's archive is missing");
+    if (obj === null) return bad(404, "the cache entry's archive is missing");
     return new Response(obj.body, {
       headers: {
         "content-type": "application/octet-stream",
@@ -702,13 +720,14 @@ export async function cacheInternal(
     const part = Number(rest[2]);
     const token = req.headers.get("x-githost-upload-id");
     const len = Number(req.headers.get("content-length"));
-    if (!token) return bad(400, "x-githost-upload-id is required");
-    if (!req.body || !(Number.isInteger(len) && len > 0))
+    if (token === null || token === "")
+      return bad(400, "x-githost-upload-id is required");
+    if (req.body === null || !(Number.isInteger(len) && len > 0))
       return bad(411, "a part needs a content-length");
     if (len > CACHE_PART)
       return bad(413, `a part is at most ${CACHE_PART} bytes`);
     const up = await opened(token);
-    if (!up)
+    if (up === undefined)
       return bad(403, "x-githost-upload-id isn't this cache entry's upload");
     // The reservation's size, in parts: nothing past it is taken (the cap was checked there).
     if (!Number.isInteger(part) || part < 1 || part > up.maxParts)
@@ -725,10 +744,11 @@ export async function cacheInternal(
     method === "POST"
   ) {
     const v = await smallJson(req);
-    if (!v || typeof v.uploadId !== "string")
+    if (v === undefined || typeof v.uploadId !== "string")
       return bad(400, "uploadId is required");
     const up = await opened(v.uploadId);
-    if (!up) return bad(403, "uploadId isn't this cache entry's upload");
+    if (up === undefined)
+      return bad(403, "uploadId isn't this cache entry's upload");
     const upload = env.PACKS.resumeMultipartUpload(up.key, up.uploadId);
     if (rest[1] === "abort") {
       await upload.abort().catch(() => {});
@@ -736,12 +756,9 @@ export async function cacheInternal(
     }
     const parts = v.parts;
     if (
-      !Array.isArray(parts) ||
-      !parts.length ||
-      parts.length > up.maxParts ||
-      !parts.every(
-        (x) => Number.isInteger(x?.partNumber) && typeof x?.etag === "string",
-      )
+      !wellFormedParts(parts) ||
+      parts.length === 0 ||
+      parts.length > up.maxParts
     )
       return bad(
         400,
@@ -838,7 +855,8 @@ export function cacheRoutes(h: ApiHelpers, R: string): Route[] {
           string,
           unknown
         > | null;
-        if (!v || typeof v !== "object") h.fail(400, "Problems parsing JSON");
+        if (v === null || typeof v !== "object")
+          h.fail(400, "Problems parsing JSON");
         const gb = v.repo_cache_size_limit_in_gb;
         const bytes =
           v.repo_cache_size_limit_in_bytes ??

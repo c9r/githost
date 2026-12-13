@@ -73,7 +73,10 @@ describe("dispatches in flight per repository", () => {
           c.dispatchId,
         );
         const sent: string[] = [];
-        const send = async (d: Dispatch) => (sent.push(d.dispatchId), null);
+        const send = async (d: Dispatch) => (
+          sent.push(d.dispatchId),
+          undefined
+        );
         await s.retryDispatches(send, now);
         expect(sent).toEqual([]);
         const row = sql

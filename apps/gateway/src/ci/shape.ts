@@ -13,7 +13,7 @@ export type RunRow = {
   attempt: number;
   dispatch_id: string;
   /** The PR's title (pull_request) or the head commit's subject (push), when known. */
-  title?: string | null;
+  title: string | null;
   event: string;
   sha: string;
   ref: string;
@@ -25,15 +25,16 @@ export type RunRow = {
   conclusion: string | null;
   suite_id: number;
   cancel_requested: number;
-  approved_by?: string | null;
-  approved_at?: number | null;
+  approved_by: string | null;
+  approved_at: number | null;
   created_at: number;
   updated_at: number;
   run_started_at: number;
-  dispatch_state?: string | null;
-  dispatch_tries?: number | null;
-  dispatch_next_at?: number | null;
-  dispatch_error?: string | null;
+  /** From the LEFT JOIN on the run's dispatch: null when it has none. */
+  dispatch_state: string | null;
+  dispatch_tries: number | null;
+  dispatch_next_at: number | null;
+  dispatch_error: string | null;
 };
 
 export type CheckRow = {
@@ -63,19 +64,18 @@ export type CheckRow = {
   log_parts: number;
   log_stored: number;
   /** Annotations stored, and those counted past the cap (ci/annotations.ts). */
-  ann_stored?: number;
-  ann_dropped?: number;
+  ann_stored: number;
+  ann_dropped: number;
   /** When its log and annotations expired (ci/retention.ts), or null. */
-  expired_at?: number | null;
+  expired_at: number | null;
   /** When its output.text and steps moved to R2 (ci/retention.ts), or null. */
-  archived_at?: number | null;
-  /** Joined from the run, for jobs. */
-  workflow_name?: string | null;
+  archived_at: number | null;
+  /** Joined from the run, for jobs: null for a check run an agent posted. */
+  workflow_name: string | null;
   /** Joined from the run, for jobs: the event that triggered it. */
-  run_event?: string | null;
-  run_attempt?: number | null;
+  run_event: string | null;
   /** Joined from ci_summaries: the job's GITHUB_STEP_SUMMARY, if it wrote one. */
-  summary_bytes?: number | null;
+  summary_bytes: number | null;
 };
 
 export interface SuiteRow {
@@ -152,10 +152,8 @@ export const repository = (b: Base) => ({
   url: b.api,
 });
 
-export const iso = (ms: number | null | undefined): string | null =>
-  ms === null || ms === undefined
-    ? null
-    : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+export const iso = (ms: number | null): string | null =>
+  ms === null ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** An opaque id, for kinds GraphQL doesn't have (artifacts). */
 export const nodeId = (kind: string, id: number) =>
@@ -214,7 +212,7 @@ export function workflow(b: Base, w: WorkflowRow) {
 export function displayTitle(
   r: Pick<RunRow, "workflow_name" | "title">,
 ): string {
-  return r.title || r.workflow_name;
+  return r.title === null || r.title === "" ? r.workflow_name : r.title;
 }
 
 export function run(b: Base, r: RunRow) {
@@ -256,15 +254,15 @@ export function run(b: Base, r: RunRow) {
     // Ours: a re-run or cancel has been asked for and the runner hasn't acted on it yet.
     cancel_requested: r.cancel_requested === 1,
     // Ours: who approved this fork run that waited for approval (conclusion action_required), and when.
-    approved_by: r.approved_by ? { login: r.approved_by } : null,
-    approved_at: iso(r.approved_at ?? null),
+    approved_by: r.approved_by !== null ? { login: r.approved_by } : null,
+    approved_at: iso(r.approved_at),
     // Ours: the runner hasn't taken this run yet (down or starting); githost keeps trying.
     waiting_for_runner:
       r.dispatch_state === "pending"
         ? {
             tries: r.dispatch_tries ?? 0,
             next_try_at: iso(r.dispatch_next_at),
-            last_error: r.dispatch_error ?? null,
+            last_error: r.dispatch_error,
           }
         : null,
   };
@@ -274,9 +272,9 @@ interface Step {
   number: number;
   name: string;
   status: string;
-  conclusion?: string | null;
-  startedAt?: string | null;
-  completedAt?: string | null;
+  conclusion?: string | null | undefined;
+  startedAt?: string | null | undefined;
+  completedAt?: string | null | undefined;
 }
 
 /**
@@ -289,7 +287,7 @@ export function closeSteps(
   conclusion: string,
   at: string,
 ): string | null {
-  if (!raw) return raw;
+  if (raw === null) return raw;
   const s = JSON.parse(raw) as Step[];
   return JSON.stringify(
     s.map((x) =>
@@ -307,7 +305,7 @@ export function closeSteps(
 }
 
 export function steps(raw: string | null) {
-  const s = raw ? (JSON.parse(raw) as Step[]) : [];
+  const s = raw === null ? [] : (JSON.parse(raw) as Step[]);
   return s.map((x) => ({
     name: x.name,
     status: x.status,
@@ -343,7 +341,7 @@ export function job(b: Base, j: CheckRow) {
     runner_name: null,
     runner_group_id: null,
     runner_group_name: null,
-    workflow_name: j.workflow_name ?? null,
+    workflow_name: j.workflow_name,
     // Ours: where the log is, and whether it is whole yet (else read the live parts).
     logs_url: `${url}/logs`,
     // `expired_at`: when the log was deleted, its retention past (docs/selfhost/retention.md); null while kept.
@@ -351,30 +349,28 @@ export function job(b: Base, j: CheckRow) {
       complete: j.log_stored === 1,
       parts: j.log_parts,
       live_url: `${url}/logs/live`,
-      expired_at: j.expired_at ? iso(j.expired_at) : null,
+      expired_at: iso(j.expired_at),
     },
     // Ours: the job's key in the workflow, and the keys it waits for (the run's job graph).
     key: j.job_key,
-    needs: j.needs ? (JSON.parse(j.needs) as string[]) : [],
+    needs: j.needs === null ? [] : (JSON.parse(j.needs) as string[]),
     // Ours: when it was archived, past 90 days (docs/selfhost/retention.md). Steps over 8 KB moved then: a list
     // shows `steps: []` for those; GET the job for them (one R2 read). Null until then.
-    archived_at: j.archived_at ? iso(j.archived_at) : null,
+    archived_at: iso(j.archived_at),
     // Ours: the job's step summary (markdown), or null if it wrote none.
-    summary_url:
-      j.summary_bytes === null || j.summary_bytes === undefined
-        ? null
-        : `${url}/summary`,
+    summary_url: j.summary_bytes === null ? null : `${url}/summary`,
   };
 }
 
 export function checkRun(b: Base, c: CheckRow) {
-  const out = c.output
-    ? (JSON.parse(c.output) as {
-        title?: string;
-        summary?: string;
-        text?: string;
-      })
-    : {};
+  const out =
+    c.output === null
+      ? {}
+      : (JSON.parse(c.output) as {
+          title?: string | undefined;
+          summary?: string | undefined;
+          text?: string | null | undefined;
+        });
   const isJob = c.kind === "job";
   return {
     id: c.id,
@@ -397,18 +393,18 @@ export function checkRun(b: Base, c: CheckRow) {
       summary: out.summary ?? null,
       text: out.text ?? null,
       // Every annotation reported, including those past the per-check-run cap (counted, not stored).
-      annotations_count: (c.ann_stored ?? 0) + (c.ann_dropped ?? 0),
+      annotations_count: c.ann_stored + c.ann_dropped,
       annotations_url: `${b.api}/check-runs/${c.id}/annotations`,
       // Ours: how many of them weren't stored (GET annotations_url lists the rest).
-      annotations_dropped: c.ann_dropped ?? 0,
+      annotations_dropped: c.ann_dropped,
       // Ours: when the annotations expired with the log (docs/selfhost/retention.md); annotations_count still
       // says how many there were. Null while they're kept.
-      annotations_expired_at: c.expired_at ? iso(c.expired_at) : null,
+      annotations_expired_at: iso(c.expired_at),
     },
     name: c.name,
     // Ours: when output.text moved to the archive, past 90 days (docs/selfhost/retention.md). A list then shows
     // `output.text: null`; GET the check run for it (one R2 read). Null while it's in the row.
-    archived_at: c.archived_at ? iso(c.archived_at) : null,
+    archived_at: iso(c.archived_at),
     check_suite: { id: c.suite_id },
     app: isJob
       ? ACTIONS_APP
@@ -423,9 +419,7 @@ export function checkRun(b: Base, c: CheckRow) {
     creator: user(c.creator, c.creator_type),
     workflow_run_id: c.run_id,
     // Ours, for jobs: the workflow's name and the run's event (GraphQL's checkSuite.workflowRun).
-    ...(isJob
-      ? { workflow_name: c.workflow_name ?? null, event: c.run_event ?? null }
-      : {}),
+    ...(isJob ? { workflow_name: c.workflow_name, event: c.run_event } : {}),
   };
 }
 
@@ -434,7 +428,7 @@ export function checkSuite(b: Base, s: SuiteRow) {
   return {
     id: s.id,
     node_id: ciNode(b, "CheckSuite", s.id),
-    head_branch: s.head_branch ? branchOf(s.head_branch) : null,
+    head_branch: s.head_branch === null ? null : branchOf(s.head_branch),
     head_sha: s.head_sha,
     status: s.status,
     conclusion: s.conclusion,

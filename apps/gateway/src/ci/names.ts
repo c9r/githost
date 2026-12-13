@@ -3,9 +3,9 @@
 
 import { parseRepo } from "../accounts/names";
 
-/** The Repo DO name for `owner/name` (its full name; repoStub lowercases), or null if no such repository can exist. */
-export function repoDoName(owner: string, name: string): string | null {
-  return parseRepo(`${owner}/${name}`)?.full ?? null;
+/** The Repo DO name for `owner/name` (its full name; repoStub lowercases), or undefined if no such repository can exist. */
+export function repoDoName(owner: string, name: string): string | undefined {
+  return parseRepo(`${owner}/${name}`)?.full;
 }
 
 /** `owner/name` as shown in URLs and payloads. */
@@ -14,12 +14,13 @@ export const fullName = (owner: string, name: string) => `${owner}/${name}`;
 /** Accept `owner/name`, or a flat name (an acceptance repository). */
 export function splitRepo(
   repo: string,
-): { owner: string; name: string } | null {
-  const [first, second, ...rest] = repo.split("/");
-  if (first !== undefined && second === undefined)
-    return { owner: "acceptance", name: first };
-  if (!rest.length && first && second) return { owner: first, name: second };
-  return null;
+): { owner: string; name: string } | undefined {
+  const parts = repo.split("/");
+  if (parts.length === 1) return { owner: "acceptance", name: repo };
+  // Exactly two non-empty segments; the defaults are never taken (the length says both are there).
+  const [owner = "", name = ""] = parts;
+  if (parts.length === 2 && owner !== "" && name !== "") return { owner, name };
+  return undefined;
 }
 
 /**

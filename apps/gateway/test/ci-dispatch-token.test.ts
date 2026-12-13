@@ -25,15 +25,15 @@ describe("dispatch tokens", () => {
     });
     expect(
       await verifyDispatchToken(E, tok, t0 + MAX_DISPATCH_TOKEN_MS),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       await verifyDispatchToken(
         { INTERNAL_SECRET: "j".repeat(64) },
         tok,
         t0 + 1,
       ),
-    ).toBeNull();
-    expect(await verifyDispatchToken({}, tok, t0 + 1)).toBeNull();
+    ).toBeUndefined();
+    expect(await verifyDispatchToken({}, tok, t0 + 1)).toBeUndefined();
     const [body, mac] = tok.split(".");
     if (mac === undefined)
       throw new Error(`no "." in the dispatch token: ${tok}`);
@@ -42,18 +42,18 @@ describe("dispatch tokens", () => {
     ).replace(/=+$/, "");
     expect(
       await verifyDispatchToken(E, `ghr_${forged}.${mac}`, t0 + 1),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       await verifyDispatchToken(E, `${body}.${mac.slice(0, -1)}A`, t0 + 1),
-    ).toBeNull();
-    expect(await mintDispatchToken({}, "ana/app", "d1")).toBeNull();
+    ).toBeUndefined();
+    expect(await mintDispatchToken({}, "ana/app", "d1")).toBeUndefined();
   });
 
   it("the runner's own secret is derived, and is neither INTERNAL_SECRET nor a token", async () => {
     const s = await runnerSecret(E);
     expect(s.length).toBeGreaterThanOrEqual(32);
     expect(s).not.toContain(E.INTERNAL_SECRET);
-    expect(await verifyDispatchToken(E, s)).toBeNull();
+    expect(await verifyDispatchToken(E, s)).toBeUndefined();
     expect(await runnerSecret({})).toBe("");
     // A container's door: its dispatch's own secret, unlike the native runner's and any other dispatch's.
     const d1 = await runnerSecret(E, "d1");
@@ -95,25 +95,27 @@ describe("dispatchScope", () => {
       const s = (args: Record<string, unknown>, at = now) =>
         dispatchScope(sql, args, at);
 
-      expect(s({ $dispatch: "mine", $job: 11 })).toBeNull();
+      expect(s({ $dispatch: "mine", $job: 11 })).toBeUndefined();
       expect(s({ $dispatch: "mine", $job: 12 })).toMatch(/job/);
-      expect(s({ $dispatch: "mine", $run: 1 })).toBeNull();
+      expect(s({ $dispatch: "mine", $run: 1 })).toBeUndefined();
       expect(s({ $dispatch: "mine", $run: 2 })).toMatch(/run/);
-      expect(s({ $dispatch: "mine", $artifact: 21 })).toBeNull();
+      expect(s({ $dispatch: "mine", $artifact: 21 })).toBeUndefined();
       expect(s({ $dispatch: "mine", $artifact: 22 })).toMatch(/artifact/);
       expect(s({ $dispatch: "mine", $job: "11 OR 1=1" })).toMatch(/job/);
       // Naming nothing is refused: a new route can't forget to say what it touches.
       expect(s({ $dispatch: "mine" })).toMatch(/names/);
       // Registering: its own runs; a re-run only of the run its dispatch was made for.
-      expect(s({ $dispatch: "mine", $register: true })).toBeNull();
+      expect(s({ $dispatch: "mine", $register: true })).toBeUndefined();
       expect(s({ $dispatch: "mine", $register: true, runId: 2 })).toMatch(
         /run/,
       );
-      expect(s({ $dispatch: "rerun", $register: true, runId: 2 })).toBeNull();
+      expect(
+        s({ $dispatch: "rerun", $register: true, runId: 2 }),
+      ).toBeUndefined();
       // An unknown dispatch (forged id, or swept after its keep time) and an ended one: nothing.
       expect(s({ $dispatch: "nope", $register: true })).toMatch(/known/);
       expect(s({ $dispatch: "done", $run: 3 })).toMatch(/ended/);
-      expect(s({ $dispatch: "done", $run: 3 }, now - 1)).toBeNull();
+      expect(s({ $dispatch: "done", $run: 3 }, now - 1)).toBeUndefined();
       // Its last run completes: the grace for final uploads, then it ends.
       sql.exec(
         "UPDATE ci_runs SET status = 'completed', updated_at = ? WHERE id = 1",
@@ -121,7 +123,7 @@ describe("dispatchScope", () => {
       );
       expect(
         s({ $dispatch: "mine", $job: 11 }, now + SCOPE_GRACE_MS - 1),
-      ).toBeNull();
+      ).toBeUndefined();
       expect(
         s({ $dispatch: "mine", $job: 11 }, now + SCOPE_GRACE_MS + 1),
       ).toMatch(/ended/);

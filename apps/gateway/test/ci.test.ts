@@ -475,8 +475,10 @@ describe("sealed boxes and log archives", () => {
     const other = newKeyPair();
     expect(
       sealOpen(seal(m, other.publicKey), kp.publicKey, kp.secretKey),
-    ).toBeNull();
-    expect(sealOpen(new Uint8Array(10), kp.publicKey, kp.secretKey)).toBeNull();
+    ).toBeUndefined();
+    expect(
+      sealOpen(new Uint8Array(10), kp.publicKey, kp.secretKey),
+    ).toBeUndefined();
   });
 
   it("writes a ZIP whose central directory matches its entries", async () => {
@@ -558,7 +560,7 @@ describe("pending dispatches (no runner yet)", () => {
       const sent: string[] = [];
       expect(
         await s.retryDispatches(
-          async (d) => (sent.push(d.dispatchId), null),
+          async (d) => (sent.push(d.dispatchId), undefined),
           Date.now() + 60_000,
         ),
       ).toBe(1);
@@ -1287,9 +1289,9 @@ describe("R2 keys under the repository's storage key", () => {
       uploadId: "r2-upload-xyz",
     });
     // Another repository, artifact or job, another secret, or any edit: refused.
-    expect(await openUpload(e, tok, "acme/other", 3, 9)).toBeNull();
-    expect(await openUpload(e, tok, "acme/widgets", 4, 9)).toBeNull();
-    expect(await openUpload(e, tok, "acme/widgets", 3, 8)).toBeNull();
+    expect(await openUpload(e, tok, "acme/other", 3, 9)).toBeUndefined();
+    expect(await openUpload(e, tok, "acme/widgets", 4, 9)).toBeUndefined();
+    expect(await openUpload(e, tok, "acme/widgets", 3, 8)).toBeUndefined();
     expect(
       await openUpload(
         { ...e, INTERNAL_SECRET: "other" },
@@ -1298,15 +1300,19 @@ describe("R2 keys under the repository's storage key", () => {
         3,
         9,
       ),
-    ).toBeNull();
+    ).toBeUndefined();
     const [k, u, mac] = tok.split(".");
     const forged = `${btoa("ci/r7/artifacts/3.zip").replace(/=+$/, "")}.${u}.${mac}`;
-    expect(await openUpload(e, forged, "acme/widgets", 3, 9)).toBeNull();
-    expect(await openUpload(e, `${k}.${u}`, "acme/widgets", 3, 9)).toBeNull();
+    expect(await openUpload(e, forged, "acme/widgets", 3, 9)).toBeUndefined();
+    expect(
+      await openUpload(e, `${k}.${u}`, "acme/widgets", 3, 9),
+    ).toBeUndefined();
     expect(
       await openUpload(e, `${k}.${u}.${mac}x`, "acme/widgets", 3, 9),
-    ).toBeNull();
-    expect(await openUpload(e, "garbage", "acme/widgets", 3, 9)).toBeNull();
+    ).toBeUndefined();
+    expect(
+      await openUpload(e, "garbage", "acme/widgets", 3, 9),
+    ).toBeUndefined();
   });
 });
 
