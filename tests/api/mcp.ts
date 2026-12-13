@@ -1238,14 +1238,23 @@ export async function run(t: Helpers): Promise<void> {
     "mcp: bad arguments are tool errors, not protocol errors",
     async () => {
       const { out: a } = await tool<ToolError>(rd, "read_file", {
-        repo: "no-slash",
+        repo: "a/b/c",
         path: "x",
       });
       eq(
         [a.isError, a.structuredContent.error],
-        [true, 'repo must be "owner/name"'],
+        [
+          true,
+          'repo must be "owner/name" (or a bare name for an acceptance repository)',
+        ],
         "repo shape",
       );
+      // A bare name reads as REST reads it: the acceptance org's repository.
+      const { out: bare } = await tool(rd, "read_file", {
+        repo: repo.split("/")[1],
+        path: "STATUS.md",
+      });
+      eq(bare.isError, undefined, "a bare acceptance name");
       const { out: b } = await tool(rd, "log", { repo, limit: 1000 });
       eq(b.isError, true, "limit out of range");
       const { out: c } = await tool<ToolError>(rd, "read_file", {

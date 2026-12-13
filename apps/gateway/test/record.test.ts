@@ -4,7 +4,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
-import { commentSort } from "../src/repo/record";
+import { commentSort, frontMatter } from "../src/repo/record";
 
 let k = 0;
 const fresh = async () => {
@@ -114,5 +114,24 @@ describe("a comment's place in its conversation (commentSort)", () => {
       commentSort("issues/a/2026-12-01-x.md", day + 86_400_000) <
         commentSort("issues/a/2026-12-02-y.md", day),
     ).toBe(true);
+  });
+});
+
+describe("front matter as the engine reads it (frontMatter, issues.rs front_matter)", () => {
+  it("reads strings and lists, skips nested, inline maps and block scalars, drops empty keys", () => {
+    // issues.rs's own case, reads_front_matter_leniently: the two readers must agree.
+    const t =
+      "---\ntitle: \"Fix: the board\"\nstate: doing\nrank: a0V\nassignees: [ana, 'bo']\nlabels:\n  - ui\n  - a11y\nmeta:\n  nested: skipped\nowner: {name: ana}\nnotes: |\n  block\nempty:\n---\n# Heading\n\nBody.\n";
+    const { front, body } = frontMatter(t);
+    expect(front).toEqual({
+      title: "Fix: the board",
+      state: "doing",
+      rank: "a0V",
+      assignees: ["ana", "bo"],
+      labels: ["ui", "a11y"],
+    });
+    expect(body).toBe("# Heading\n\nBody.\n");
+    expect(frontMatter("# No front matter\n").front).toEqual({});
+    expect(frontMatter("---\nstate: x\n").front).toEqual({});
   });
 });

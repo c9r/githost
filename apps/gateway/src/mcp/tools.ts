@@ -118,10 +118,15 @@ function repoOf(
 ):
   | { owner: string; name: string; full: string; api: string; page: string }
   | string {
-  const r = str(a, "repo");
+  // A bare name is the acceptance org's repository, as REST's /api/repos/<name> reads it.
+  const given = str(a, "repo");
+  const r =
+    given !== undefined && /^[A-Za-z0-9._-]+$/.test(given)
+      ? fullOf(given)
+      : given;
   const [, owner, name] = (r !== undefined ? REPO.exec(r) : null) ?? [];
   if (r === undefined || owner === undefined || name === undefined)
-    return `repo must be "owner/name"`;
+    return `repo must be "owner/name" (or a bare name for an acceptance repository)`;
   return {
     owner,
     name,
@@ -152,7 +157,11 @@ const S = {
     description:
       "Just the top: the status line, projects, what's asked of you and decisions; no status document, notes, branches or activity.",
   },
-  repo: { type: "string", description: 'The repository, "owner/name".' },
+  repo: {
+    type: "string",
+    description:
+      'The repository, "owner/name" (a bare name is an acceptance repository, as in REST).',
+  },
   ref: {
     type: "string",
     description: "A branch, tag or commit id. Default: the default branch.",

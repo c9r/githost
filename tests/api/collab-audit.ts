@@ -487,4 +487,65 @@ export async function collabAudit(t: Helpers) {
       expect(xref, "cross-referenced from another repository (queue)");
     },
   );
+
+  await check(
+    "collab: conversations at their worst cases for the audit (a taken name retried, a moved file re-read)",
+    async () => {
+      const C = `${R}-conv-audit`;
+      const writer = await mk("audconv");
+      await ok("POST", "/api/repos", {
+        body: { name: C, writers: [writer.name], readers: [] },
+      });
+      const w = join(tmp, "conv-audit");
+      await git(tmp, "init", "-q", "-b", "main", w);
+      const put = (f: string, s: string) => {
+        mkdirSync(dirname(join(w, f)), { recursive: true });
+        writeFileSync(join(w, f), s);
+      };
+      const day = new Date().toISOString().slice(0, 10);
+      put(".githost/config", "status: STATUS.md\nissues: issues/\n");
+      put("STATUS.md", "# Audit\n");
+      put("issues/a.md", "---\nstate: todo\n---\n# A\n");
+      // Taken names: the next comment and the next issue each retry once.
+      put(`issues/a/${day}-${writer.name}.md`, "First.\n");
+      put("issues/b.md", "# B\n");
+      await git(w, "add", ".");
+      await git(w, "commit", "-qm", "conversations");
+      await git(w, "push", "-q", remote(C, writer), "main");
+      const api = `/api/repos/${C}/conversations`;
+      const subject = encodeURIComponent("file:issues/a.md");
+      const as = { auth: bearer(writer) };
+      for (let i = 0; i < 100; i++) {
+        if ((await call("GET", `${api}/${subject}`, as)).status === 200) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      eq((await call("GET", `${api}?state=all`, as)).status, 200, "list");
+      eq((await call("GET", `${api}/${subject}`, as)).status, 200, "read");
+      eq(
+        (
+          await call("POST", `${api}/${subject}/entries`, {
+            ...as,
+            body: { markdown: "x" },
+          })
+        ).status,
+        201,
+        "comment, its name taken once",
+      );
+      eq(
+        (await call("POST", api, { ...as, body: { title: "B" } })).status,
+        201,
+        "open, its name taken once",
+      );
+      eq(
+        (
+          await call("PATCH", `${api}/${subject}`, {
+            ...as,
+            body: { state: "closed" },
+          })
+        ).status,
+        200,
+        "close",
+      );
+    },
+  );
 }

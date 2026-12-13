@@ -946,6 +946,69 @@ function keptAdder(
   };
 }
 
+/**
+ * One index file's row, as a diff or a rebuild's page writes it (applyIssues), and as a commit
+ * githost made notes it (noteCommitted): `at` and `builtFrom` are the pass's, or the commit's.
+ */
+function putIssueFile(
+  sql: SqlStorage,
+  table: string,
+  f: Exclude<RawIssueFile, { deleted: true }>,
+  at: number,
+  builtFrom: string,
+  who: (a: RawAuthor) => Who,
+): void {
+  const d = f.kind === "decision" ? f : undefined;
+  const by = d?.decided_by ?? undefined;
+  // An issue's or comment's adding commit is kept where a decision's asker is: its author and time.
+  const added =
+    f.kind === "issue" || f.kind === "comment"
+      ? (f.added_by ?? undefined)
+      : undefined;
+  const asks =
+    d !== undefined
+      ? asksOf(sql, d, who)
+      : added !== undefined
+        ? {
+            asked: {
+              sha: added.sha,
+              at: added.at,
+              author: who(added.author),
+            },
+            feedback: undefined,
+          }
+        : // Not looked for, or not found: the adding commit it was indexed with.
+          keptAdder(sql, f.path);
+  sql.exec(
+    `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    f.path,
+    f.project,
+    f.title,
+    JSON.stringify(f.front),
+    at,
+    builtFrom,
+    f.changed_keys === undefined ? null : JSON.stringify(f.changed_keys),
+    f.kind,
+    d?.oid ?? null,
+    // A body cut at its cap ends with U+0000, which the read strips (`body_truncated`).
+    f.body + (f.body_truncated ? "\u0000" : ""),
+    by?.sha ?? null,
+    by?.at ?? null,
+    by === undefined ? null : JSON.stringify(who(by.author)),
+    d?.known === false ? 0 : 1,
+    asks.asked?.sha ?? null,
+    asks.asked?.at ?? null,
+    asks.asked === undefined ? null : JSON.stringify(asks.asked.author),
+    asks.feedback?.sha ?? null,
+    asks.feedback?.at ?? null,
+    asks.feedback === undefined ? null : JSON.stringify(asks.feedback.author),
+    f.kind === "decision" ? null : (f.branch ?? null),
+    f.kind === "comment" ? f.issue : null,
+    f.kind === "comment" ? commentSort(f.path, asks.asked?.at ?? at) : null,
+  );
+}
+
 /** Folds the engine's answer into the index (inside the compute's transaction). Exported for test/record-counts.test.ts. */
 export function applyIssues(
   sql: SqlStorage,
@@ -958,57 +1021,8 @@ export function applyIssues(
     feedDecisions(sql, "all");
     return;
   }
-  const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) => {
-    const d = f.kind === "decision" ? f : undefined;
-    const by = d?.decided_by ?? undefined;
-    // An issue's or comment's adding commit is kept where a decision's asker is: its author and time.
-    const added =
-      f.kind === "issue" || f.kind === "comment"
-        ? (f.added_by ?? undefined)
-        : undefined;
-    const asks =
-      d !== undefined
-        ? asksOf(sql, d, who)
-        : added !== undefined
-          ? {
-              asked: {
-                sha: added.sha,
-                at: added.at,
-                author: who(added.author),
-              },
-              feedback: undefined,
-            }
-          : // Not looked for, or not found: the adding commit it was indexed with.
-            keptAdder(sql, f.path);
-    sql.exec(
-      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      f.path,
-      f.project,
-      f.title,
-      JSON.stringify(f.front),
-      i.at,
-      i.built_from,
-      f.changed_keys === undefined ? null : JSON.stringify(f.changed_keys),
-      f.kind,
-      d?.oid ?? null,
-      // A body cut at its cap ends with U+0000, which the read strips (`body_truncated`).
-      f.body + (f.body_truncated ? "\u0000" : ""),
-      by?.sha ?? null,
-      by?.at ?? null,
-      by === undefined ? null : JSON.stringify(who(by.author)),
-      d?.known === false ? 0 : 1,
-      asks.asked?.sha ?? null,
-      asks.asked?.at ?? null,
-      asks.asked === undefined ? null : JSON.stringify(asks.asked.author),
-      asks.feedback?.sha ?? null,
-      asks.feedback?.at ?? null,
-      asks.feedback === undefined ? null : JSON.stringify(asks.feedback.author),
-      f.kind === "decision" ? null : (f.branch ?? null),
-      f.kind === "comment" ? f.issue : null,
-      f.kind === "comment" ? commentSort(f.path, asks.asked?.at ?? i.at) : null,
-    );
-  };
+  const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) =>
+    putIssueFile(sql, table, f, i.at, i.built_from, who);
   const sources = JSON.stringify(i.sources);
   if (i.mode === "diff") {
     for (const f of i.files) {
@@ -2382,4 +2396,237 @@ export function issueKeys(sql: SqlStorage, project = ""): IssueKeys | null {
     closed: s?.state.closed ?? null,
     opened: values[0] ?? null,
   };
+}
+
+// ---- a commit githost made, noted at once (conversations/routes.ts; read-your-writes) ----
+
+const FRONT_BYTES = 16 * 1024;
+const FRONT_KEYS = 50;
+const VALUE_CHARS = 500;
+const BODY_BYTES = 16 * 1024;
+
+/** record.rs `truncate`: at most `n` characters, with "…" when cut. */
+function truncateChars(s: string, n: number): string {
+  // Code points, as Rust's chars are (not grapheme clusters).
+  const cs = Array.from(s);
+  return cs.length > n ? `${cs.slice(0, n).join("")}…` : s;
+}
+const unquoted = (s: string): string =>
+  s.length >= 2 &&
+  ((s.startsWith('"') && s.endsWith('"')) ||
+    (s.startsWith("'") && s.endsWith("'")))
+    ? s.slice(1, -1)
+    : s;
+
+/**
+ * A file's front matter and the rest, read exactly as issues.rs `front_matter` reads it: top-level
+ * strings, `[a, b]` and `- item` lists; nested maps, inline maps and block scalars skipped; at most
+ * FRONT_KEYS keys of VALUE_CHARS characters; a key with no value and no items left out.
+ */
+export function frontMatter(text: string): { front: Front; body: string } {
+  const out: Record<string, string | string[]> = {};
+  const rest = text.startsWith("---\n")
+    ? text.slice(4)
+    : text.startsWith("---\r\n")
+      ? text.slice(5)
+      : undefined;
+  if (rest === undefined) return { front: {}, body: text };
+  const found = rest.indexOf("\n---");
+  const end = found >= 0 ? found + 1 : rest.startsWith("---") ? 0 : -1;
+  if (end < 0) return { front: {}, body: text };
+  const nl = rest.indexOf("\n", end);
+  const bodyAt = nl < 0 ? rest.length : nl + 1;
+  let listKey: string | undefined;
+  const lines = rest.slice(0, end).split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  for (const line of lines) {
+    const l = line.trimEnd();
+    if (l.trim() === "" || l.trimStart().startsWith("#")) continue;
+    const start = l.trimStart();
+    if (start.startsWith("- ") && (l.startsWith(" ") || l.startsWith("-"))) {
+      const list = listKey === undefined ? undefined : out[listKey];
+      if (Array.isArray(list))
+        list.push(truncateChars(unquoted(start.slice(2).trim()), VALUE_CHARS));
+      continue;
+    }
+    listKey = undefined;
+    if (l.startsWith(" ") || l.startsWith("\t")) continue;
+    const at = l.indexOf(":");
+    if (at < 0) continue;
+    const k = l.slice(0, at).trim();
+    const v = l.slice(at + 1).trim();
+    if (k === "" || Object.keys(out).length >= FRONT_KEYS) continue;
+    if (v === "") {
+      out[k] = [];
+      listKey = k;
+    } else if (v.startsWith("[") && v.endsWith("]")) {
+      out[k] = v
+        .slice(1, -1)
+        .split(",")
+        .map((x) => unquoted(x.trim()))
+        .filter((x) => x !== "")
+        .map((x) => truncateChars(x, VALUE_CHARS));
+    } else if (!"|>{&*!".includes(v.charAt(0))) {
+      out[k] = truncateChars(unquoted(v), VALUE_CHARS);
+    }
+  }
+  for (const [k, v] of Object.entries(out))
+    if (Array.isArray(v) && v.length === 0) delete out[k];
+  return { front: out, body: rest.slice(Math.min(bodyAt, rest.length)) };
+}
+
+/** issues.rs `title`: `title`, else the first heading, else the file name without `.md`. */
+function titleOf(front: Front, body: string, path: string): string {
+  const t = front["title"];
+  const heading = body
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l.startsWith("#"))
+    ?.replace(/^#+/, "")
+    .trim();
+  const name = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+  return truncateChars(
+    typeof t === "string"
+      ? t
+      : heading !== undefined && heading !== ""
+        ? heading
+        : name,
+    VALUE_CHARS,
+  );
+}
+
+/** issues.rs `body`: the text after the front matter, at most BODY_BYTES, and whether it was cut. */
+function bodyOf(text: string): { body: string; cut: boolean } {
+  const body = frontMatter(text).body;
+  const bytes = new TextEncoder().encode(body);
+  if (bytes.length <= BODY_BYTES) return { body, cut: false };
+  // A cut inside a character drops it, as floor_char_boundary does.
+  return {
+    body: new TextDecoder()
+      .decode(bytes.slice(0, BODY_BYTES))
+      .replace(/�$/, ""),
+    cut: true,
+  };
+}
+
+/** A commit githost made on someone's behalf, and the index files it wrote. */
+export type Noted = {
+  sha: string;
+  /** Its time, ms. */
+  at: number;
+  author: Who;
+  /** The project branch it went on; null for the default branch. */
+  branch: string | null;
+  files: { path: string; text: string }[];
+};
+
+/**
+ * Read-your-writes for a commit githost made (conversations/routes.ts), in the same Repo DO call
+ * that committed it: its issue and comment files go into the index through the same row writer as
+ * a diff (putIssueFile), the schema counts moved as a diff moves them. Meta isn't touched, so the
+ * next record pass still diffs from its own tip and overwrites these rows with what it reads. A
+ * file that isn't an issue or a comment on an indexed issue is left for that pass.
+ */
+export function noteCommitted(sql: SqlStorage, n: Noted): void {
+  const keys = issueKeys(sql);
+  if (keys === null || keys.folder === null) return;
+  const folder = keys.folder;
+  const who = () => n.author;
+  const added = {
+    sha: n.sha,
+    subject: "",
+    at: n.at,
+    author: { name: n.author.name, email: n.author.email },
+  };
+  const branch = n.branch ?? undefined;
+  for (const f of n.files) {
+    const head = frontMatter(text16(f.text));
+    const { front } = head;
+    const { body, cut } = bodyOf(f.text);
+    const title = titleOf(front, head.body, f.path);
+    const dir = f.path.slice(0, f.path.lastIndexOf("/"));
+    const parent = sql
+      .exec<{ project: string }>(
+        "SELECT project FROM record_issues WHERE path = ? AND kind = 'issue'",
+        `${dir}.md`,
+      )
+      .toArray()[0];
+    if (parent !== undefined) {
+      putIssueFile(
+        sql,
+        "record_issues",
+        {
+          path: f.path,
+          project: parent.project,
+          kind: "comment",
+          issue: `${dir}.md`,
+          title,
+          front,
+          branch,
+          body,
+          body_truncated: cut,
+          added_by: added,
+        },
+        n.at,
+        n.sha,
+        who,
+      );
+      continue;
+    }
+    const was = sql
+      .exec<{ project: string; front: string }>(
+        "SELECT project, front FROM record_issues WHERE path = ? AND kind = 'issue'",
+        f.path,
+      )
+      .toArray()[0];
+    // A new issue's project: the deepest one whose issue folder holds it.
+    const project =
+      was?.project ??
+      sql
+        .exec<{ path: string }>(
+          `SELECT path FROM record_projects
+           WHERE substr(?, 1, length(CASE path WHEN '' THEN ? ELSE path || '/' || ? END) + 1) = (CASE path WHEN '' THEN ? ELSE path || '/' || ? END) || '/'
+           ORDER BY length(path) DESC LIMIT 1`,
+          f.path,
+          folder,
+          folder,
+          folder,
+          folder,
+        )
+        .toArray()[0]?.path;
+    // A README describes its folder: never an issue (issues.rs is_readme).
+    const readme =
+      f.path.slice(f.path.lastIndexOf("/") + 1).toLowerCase() === "readme.md";
+    if (project === undefined || readme) continue;
+    if (was !== undefined)
+      countsAdjust(sql, was.project, JSON.parse(was.front) as Front, -1);
+    putIssueFile(
+      sql,
+      "record_issues",
+      {
+        path: f.path,
+        project,
+        kind: "issue",
+        title,
+        front,
+        branch,
+        body,
+        body_truncated: cut,
+        // An existing issue keeps the adding commit it was indexed with (keptAdder).
+        ...(was === undefined ? { added_by: added } : {}),
+      },
+      n.at,
+      n.sha,
+      who,
+    );
+    countsAdjust(sql, project, front, 1);
+  }
+}
+
+/** The first FRONT_BYTES of a text, as issues.rs reads front matter and the title from. */
+function text16(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  return bytes.length <= FRONT_BYTES
+    ? text
+    : new TextDecoder().decode(bytes.slice(0, FRONT_BYTES));
 }
