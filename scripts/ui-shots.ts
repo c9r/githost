@@ -275,7 +275,7 @@ const ROWS_PER_TARGET = 6;
 const THEMES: ("light" | "dark")[] = ["light", "dark"];
 // The README's hero is the Overview at 1024 wide: its two columns reflow to a width that reads in
 // GitHub's 880px README column, where a 1440 page would be shrunk to illegible.
-const WIDTHS = README ? [1440, 1024, 390] : [1440, 390];
+const WIDTHS = README || CHANGELOG ? [1440, 1024, 390] : [1440, 390];
 // Interaction-state targets (see stateShots below).
 const STATE_TARGETS = [
   {
@@ -529,10 +529,10 @@ const CHANGELOG_SHOTS: {
   to: string;
   pad?: number | undefined;
 }[] = [
-  { id: "board", width: 1440, el: ".board-cols", to: "board", pad: 24 },
+  { id: "board", width: 1024, el: ".board-cols", to: "board", pad: 24 },
   {
     id: "project",
-    width: 1440,
+    width: 1024,
     el: ".project-head, section[aria-labelledby=stands-h]",
     to: "project",
     pad: 24,
@@ -552,22 +552,15 @@ const CHANGELOG_SHOTS: {
     pad: 16,
   },
   {
-    id: "repo-settings-access",
-    width: 1440,
-    el: "section[aria-labelledby=direct-h]",
-    to: "access",
-    pad: 16,
-  },
-  {
     id: "job-failed",
-    width: 1440,
+    width: 1024,
     el: "section[aria-labelledby=log-h]",
     to: "run",
     pad: 24,
   },
   {
     id: "pull-branch",
-    width: 1440,
+    width: 1024,
     // What it opened with, then the timeline to its first review (a suggestion and its reply).
     el: "#issue-body, .conv-list > li:nth-child(-n+3)",
     to: "pull",

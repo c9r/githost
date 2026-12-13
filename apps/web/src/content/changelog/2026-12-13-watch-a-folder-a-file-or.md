@@ -7,9 +7,9 @@ docs:
   href: "/docs/using/notifications"
 shot:
   name: watch
-  alt: "The top right of the geocoding project's page: the Watch button, and For you with an issue waiting."
-  width: 632
-  height: 395
+  alt: "The geocoding project's Board and Watch buttons, and For you below them: a decision on reverse lookups, and an issue in Doing."
+  width: 688
+  height: 664
   narrow: true
 ---
 
