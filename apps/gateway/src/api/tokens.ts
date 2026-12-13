@@ -13,7 +13,8 @@ import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json } from "../env";
 import { body, fail, optStr, patterns } from "./http";
 
-const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+const iso = (ms: number | null) =>
+  ms === null ? null : new Date(ms).toISOString();
 
 export function tokenJson(t: TokenRow, secret?: string) {
   return {
@@ -32,11 +33,20 @@ export function tokenJson(t: TokenRow, secret?: string) {
 }
 
 function permissions(v: unknown): Record<string, "read" | "write"> {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return fail(422, "permissions must be an object, e.g. {\"contents\": \"write\"}");
+  if (!v || typeof v !== "object" || Array.isArray(v))
+    return fail(
+      422,
+      'permissions must be an object, e.g. {"contents": "write"}',
+    );
   const out: Record<string, "read" | "write"> = {};
   for (const [k, lvl] of Object.entries(v as Record<string, unknown>)) {
-    if (!(TOKEN_PERMISSIONS as readonly string[]).includes(k)) fail(422, `unknown permission ${k}; one of ${TOKEN_PERMISSIONS.join(", ")}`);
-    if (lvl !== "read" && lvl !== "write") fail(422, `permission ${k} must be read or write`);
+    if (!(TOKEN_PERMISSIONS as readonly string[]).includes(k))
+      fail(
+        422,
+        `unknown permission ${k}; one of ${TOKEN_PERMISSIONS.join(", ")}`,
+      );
+    if (lvl !== "read" && lvl !== "write")
+      fail(422, `permission ${k} must be read or write`);
     out[k] = lvl as "read" | "write";
   }
   return out;
@@ -44,40 +54,72 @@ function permissions(v: unknown): Record<string, "read" | "write"> {
 
 function repositories(v: unknown): string[] | "all" {
   if (v === undefined || v === "all") return "all";
-  if (!Array.isArray(v) || v.length > 100 || !v.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x)))
-    return fail(422, 'repositories must be "all" or a list of at most 100 "owner/name"');
+  if (
+    !Array.isArray(v) ||
+    v.length > 100 ||
+    !v.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x))
+  )
+    return fail(
+      422,
+      'repositories must be "all" or a list of at most 100 "owner/name"',
+    );
   return v as string[];
 }
 
 /** `parts`: the path after `/api/v3/`. Null if it isn't a token path. */
-export async function tokenRoutes(req: Request, env: Env, auth: Authenticated, parts: string[]): Promise<Response | null> {
+export async function tokenRoutes(
+  req: Request,
+  env: Env,
+  auth: Authenticated,
+  parts: string[],
+): Promise<Response | null> {
   let login: string;
   let rest: string[];
   if (parts[0] === "user" && parts[1] === "tokens") {
     rest = parts.slice(2);
-    if (!auth.account) fail(auth.subject.siteAdmin ? 422 : 401, auth.subject.siteAdmin ? "the administrator token has no tokens of its own" : "requires authentication");
+    if (!auth.account)
+      fail(
+        auth.subject.siteAdmin ? 422 : 401,
+        auth.subject.siteAdmin
+          ? "the administrator token has no tokens of its own"
+          : "requires authentication",
+      );
     login = auth.account!.login;
   } else if (parts[0] === "users" && parts[1] && parts[2] === "tokens") {
     rest = parts.slice(3);
     login = parts[1];
   } else return null;
   if (!auth.principal) fail(401, "requires authentication");
-  if (auth.subject.token) fail(403, "fine-grained tokens can't manage tokens; use a session or a full-access token");
+  if (auth.subject.token)
+    fail(
+      403,
+      "fine-grained tokens can't manage tokens; use a session or a full-access token",
+    );
   const stub = accountStub(env, login);
-  const target = auth.account && auth.account.login.toLowerCase() === login.toLowerCase() ? auth.account : await stub.profile();
+  const target =
+    auth.account && auth.account.login.toLowerCase() === login.toLowerCase()
+      ? auth.account
+      : await stub.profile();
   if (!target || target.type === "Organization") fail(404, "not found");
-  const self = auth.account?.login.toLowerCase() === target!.login.toLowerCase();
+  const self =
+    auth.account?.login.toLowerCase() === target!.login.toLowerCase();
   if (!self && !auth.subject.siteAdmin) {
     // A Bot's owner manages it; for an org-owned Bot, the org's owners do.
     const owner = target!.type === "Bot" ? target!.owner : null;
-    let ok = !!owner && owner.toLowerCase() === auth.subject.login.toLowerCase();
+    let ok =
+      !!owner && owner.toLowerCase() === auth.subject.login.toLowerCase();
     // V2: so do its ancestors (an agent that made it, and up), by id: a lead mints its worker's token.
-    if (!ok && target!.type === "Bot") ok = target!.chain.some((l) => l.id === auth.subject.id);
-    if (!ok && owner) ok = (await accountStub(env, owner).ownerView(auth.subject.login))?.membership?.role === "owner";
+    if (!ok && target!.type === "Bot")
+      ok = target!.chain.some((l) => l.id === auth.subject.id);
+    if (!ok && owner)
+      ok =
+        (await accountStub(env, owner).ownerView(auth.subject.login))
+          ?.membership?.role === "owner";
     if (!ok) fail(404, "not found");
   }
   const m = req.method;
-  if (rest.length === 0 && m === "GET") return json((await stub.listTokens()).map((t) => tokenJson(t)));
+  if (rest.length === 0 && m === "GET")
+    return json((await stub.listTokens()).map((t) => tokenJson(t)));
   if (rest.length === 0 && m === "POST") {
     // Revocation is sticky: an owner restores the agent first (POST …/agents/:login/restore).
     if (target!.revokedAt !== null) fail(409, "agent revoked");
@@ -85,25 +127,33 @@ export async function tokenRoutes(req: Request, env: Env, auth: Authenticated, p
     const now = Date.now();
     let expiresAt: number | null;
     if (v.expires_at === null && target!.type === "Bot") expiresAt = null;
-    else if (v.expires_at === undefined || v.expires_at === null) expiresAt = target!.type === "Bot" ? null : now + DEFAULT_TOKEN_MS;
+    else if (v.expires_at === undefined || v.expires_at === null)
+      expiresAt = target!.type === "Bot" ? null : now + DEFAULT_TOKEN_MS;
     else {
       expiresAt = Date.parse(String(v.expires_at));
-      if (!Number.isFinite(expiresAt) || expiresAt <= now) fail(422, "expires_at must be an ISO 8601 time in the future");
+      if (!Number.isFinite(expiresAt) || expiresAt <= now)
+        fail(422, "expires_at must be an ISO 8601 time in the future");
     }
-    if (expiresAt !== null && expiresAt > now + MAX_TOKEN_MS) fail(422, "a token lives at most a year");
+    if (expiresAt !== null && expiresAt > now + MAX_TOKEN_MS)
+      fail(422, "a token lives at most a year");
     const out = await stub.createToken({
       name: optStr(v.name, "name", 200) ?? "",
       full: false,
       permissions: permissions(v.permissions),
       repositories: repositories(v.repositories),
-      refs: v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs"),
+      refs:
+        v.refs === undefined || v.refs === null
+          ? null
+          : patterns(v.refs, "refs"),
       expiresAt,
     });
     if (!out) fail(404, "not found");
     return json(tokenJson(out!.row, out!.token), 201);
   }
   if (rest.length === 1 && m === "DELETE") {
-    return (await stub.revokeToken(rest[0])) ? new Response(null, { status: 204 }) : fail(404, "no such token");
+    return (await stub.revokeToken(rest[0]))
+      ? new Response(null, { status: 204 })
+      : fail(404, "no such token");
   }
   return fail(404, "not found");
 }

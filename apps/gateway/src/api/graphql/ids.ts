@@ -26,7 +26,9 @@ const PREFIX = {
 } as const;
 
 export type NodeType = keyof typeof PREFIX;
-const TYPE_OF = Object.fromEntries(Object.entries(PREFIX).map(([t, p]) => [p, t as NodeType]));
+const TYPE_OF = Object.fromEntries(
+  Object.entries(PREFIX).map(([t, p]) => [p, t as NodeType]),
+);
 
 export interface NodeRef {
   type: NodeType;
@@ -37,17 +39,27 @@ export interface NodeRef {
   key: string;
 }
 
-const b64u = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64u = (s: string) =>
+  btoa(String.fromCharCode(...new TextEncoder().encode(s)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 function unb64u(s: string): string | null {
   try {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+      Uint8Array.from(bin, (ch) => ch.charCodeAt(0)),
+    );
   } catch {
     return null;
   }
 }
 
-export function nodeId(type: NodeType, repo: { id: number; owner: string; name: string }, key: string | number = ""): string {
+export function nodeId(
+  type: NodeType,
+  repo: { id: number; owner: string; name: string },
+  key: string | number = "",
+): string {
   return `${PREFIX[type]}_${b64u(`${repo.id}:${repo.owner}/${repo.name}${key === "" ? "" : `:${key}`}`)}`;
 }
 
@@ -58,5 +70,11 @@ export function parseNodeId(id: string): NodeRef | null {
   const s = unb64u(m[2]);
   const p = s && /^(\d+):([^/:]+)\/([^/:]+)(?::(.+))?$/.exec(s);
   if (!p) return null;
-  return { type: TYPE_OF[m[1]], repoId: Number(p[1]), owner: p[2], name: p[3], key: p[4] ?? "" };
+  return {
+    type: TYPE_OF[m[1]],
+    repoId: Number(p[1]),
+    owner: p[2],
+    name: p[3],
+    key: p[4] ?? "",
+  };
 }

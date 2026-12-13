@@ -3,7 +3,15 @@ import { repoHtmlUrl } from "../accounts/names";
 import { authorUser, type CollabCtx, iso, user } from "./http";
 import { nodeId } from "../api/graphql/ids";
 import type { Kind } from "../registry";
-import type { CommentData, IssueData, IssueEventRow, LabelRow, MilestoneRow, ReactionCounts, ReactionRow } from "./store";
+import type {
+  CommentData,
+  IssueData,
+  IssueEventRow,
+  LabelRow,
+  MilestoneRow,
+  ReactionCounts,
+  ReactionRow,
+} from "./store";
 
 type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "node">;
 
@@ -61,7 +69,11 @@ export function issueJson(c: C, i: IssueData) {
     state_reason: i.stateReason,
     title: i.title,
     body: i.body || null,
-    user: authorUser(c, i.author, i.authorKind, { id: i.authorId, owner: i.authorOwner, ownerType: i.authorOwnerType }),
+    user: authorUser(c, i.author, i.authorKind, {
+      id: i.authorId,
+      owner: i.authorOwner,
+      ownerType: i.authorOwnerType,
+    }),
     labels: i.labels.map((l) => labelJson(c, l)),
     assignee: assignees[0] ?? null,
     assignees,
@@ -98,7 +110,11 @@ export function commentJson(c: C, m: CommentData) {
     html_url: `${c.htmlBase}/issues/${m.issue}#issuecomment-${m.id}`,
     issue_url: `${c.apiBase}/issues/${m.issue}`,
     body: m.body,
-    user: authorUser(c, m.author, m.authorKind, { id: m.authorId, owner: m.authorOwner, ownerType: m.authorOwnerType }),
+    user: authorUser(c, m.author, m.authorKind, {
+      id: m.authorId,
+      owner: m.authorOwner,
+      ownerType: m.authorOwnerType,
+    }),
     created_at: iso(m.at),
     updated_at: iso(m.updatedAt ?? m.at),
     author_association: "COLLABORATOR",
@@ -107,36 +123,108 @@ export function commentJson(c: C, m: CommentData) {
 }
 
 export function reactionJson(c: C, r: ReactionRow) {
-  return { id: r.id, node_id: btoa(`REA_${r.id}`), user: user(c, r.user, r.userKind), content: r.content, created_at: iso(r.at) };
+  return {
+    id: r.id,
+    node_id: btoa(`REA_${r.id}`),
+    user: user(c, r.user, r.userKind),
+    content: r.content,
+    created_at: iso(r.at),
+  };
 }
 
 /** `live`: this repository's cross-reference sources as they are now (issues/store.ts issueEvents). */
-export function issueEventJson(c: C, e: IssueEventRow, live?: Map<number, IssueData>) {
+export function issueEventJson(
+  c: C,
+  e: IssueEventRow,
+  live?: Map<number, IssueData>,
+) {
   const d = JSON.parse(e.data) as Record<string, unknown>;
   return {
     id: e.id,
     node_id: btoa(`IE_${e.id}`),
     url: `${c.apiBase}/issues/events/${e.id}`,
     actor: user(c, e.actor, e.actorKind),
-    event: e.event === "synchronize" ? "head_ref_force_pushed" : e.event === "opened" ? "opened" : e.event,
-    commit_id: (d.commit_id as string | undefined) ?? (d.merge_commit_sha as string | undefined) ?? (d.after as string | undefined) ?? null,
+    event:
+      e.event === "synchronize"
+        ? "head_ref_force_pushed"
+        : e.event === "opened"
+          ? "opened"
+          : e.event,
+    commit_id:
+      (d.commit_id as string | undefined) ??
+      (d.merge_commit_sha as string | undefined) ??
+      (d.after as string | undefined) ??
+      null,
     commit_url: null,
     created_at: iso(e.at),
     ...(d.label ? { label: d.label } : {}),
-    ...(d.assignee ? { assignee: user(c, d.assignee as string, (d.assignee_kind as Kind | undefined) ?? null) } : {}),
-    ...(d.requested_reviewer ? { requested_reviewer: user(c, d.requested_reviewer as string, (d.requested_reviewer_kind as Kind | undefined) ?? null) } : {}),
-    ...(d.changes && (d.changes as Record<string, unknown>).title ? { rename: { from: ((d.changes as Record<string, { from: string }>).title).from } } : {}),
-    ...(d.milestone !== undefined ? { milestone: { number: d.milestone } } : {}),
+    ...(d.assignee
+      ? {
+          assignee: user(
+            c,
+            d.assignee as string,
+            (d.assignee_kind as Kind | undefined) ?? null,
+          ),
+        }
+      : {}),
+    ...(d.requested_reviewer
+      ? {
+          requested_reviewer: user(
+            c,
+            d.requested_reviewer as string,
+            (d.requested_reviewer_kind as Kind | undefined) ?? null,
+          ),
+        }
+      : {}),
+    ...(d.changes && (d.changes as Record<string, unknown>).title
+      ? {
+          rename: {
+            from: (d.changes as Record<string, { from: string }>).title.from,
+          },
+        }
+      : {}),
+    ...(d.milestone !== undefined
+      ? { milestone: { number: d.milestone } }
+      : {}),
     ...(d.state_reason !== undefined ? { state_reason: d.state_reason } : {}),
-    ...(d.pull_request !== undefined ? { pull_request: { number: d.pull_request, url: `${c.apiBase}/pulls/${d.pull_request}` } } : {}),
-    ...(e.event === "cross-referenced" && d.source ? { source: crossSource(c, d.source as CrossSource, live) } : {}),
-    ...(e.event.startsWith("review_thread_") ? { thread_id: d.thread_id, path: d.path } : {}),
+    ...(d.pull_request !== undefined
+      ? {
+          pull_request: {
+            number: d.pull_request,
+            url: `${c.apiBase}/pulls/${d.pull_request}`,
+          },
+        }
+      : {}),
+    ...(e.event === "cross-referenced" && d.source
+      ? { source: crossSource(c, d.source as CrossSource, live) }
+      : {}),
+    ...(e.event.startsWith("review_thread_")
+      ? { thread_id: d.thread_id, path: d.path }
+      : {}),
     // githost (delegation, repo/decisions.ts): decision_asked, _delegated, _decided, _taken_back, _reopened.
-    ...(e.event.startsWith("decision_") ? { decision: decisionEventJson(c, d) } : {}),
+    ...(e.event.startsWith("decision_")
+      ? { decision: decisionEventJson(c, d) }
+      : {}),
     // The merge queue (pulls/queue.ts): GraphQL's AddedToMergeQueueEvent and RemovedFromMergeQueueEvent fields.
-    ...(e.event === "added_to_merge_queue" && d.enqueuer ? { enqueuer: user(c, d.enqueuer as string, null) } : {}),
-    ...(e.event === "removed_from_merge_queue" ? { reason: d.reason ?? null, detail: d.detail ?? null, before_commit: d.before_commit ? { sha: d.before_commit } : null } : {}),
-    ...(e.event === "review_requested" && d.delegated_by ? { delegated_by: user(c, d.delegated_by as string, (d.delegated_by_kind as Kind | undefined) ?? null) } : {}),
+    ...(e.event === "added_to_merge_queue" && d.enqueuer
+      ? { enqueuer: user(c, d.enqueuer as string, null) }
+      : {}),
+    ...(e.event === "removed_from_merge_queue"
+      ? {
+          reason: d.reason ?? null,
+          detail: d.detail ?? null,
+          before_commit: d.before_commit ? { sha: d.before_commit } : null,
+        }
+      : {}),
+    ...(e.event === "review_requested" && d.delegated_by
+      ? {
+          delegated_by: user(
+            c,
+            d.delegated_by as string,
+            (d.delegated_by_kind as Kind | undefined) ?? null,
+          ),
+        }
+      : {}),
     issue_number: e.issue,
   };
 }
@@ -144,14 +232,24 @@ export function issueEventJson(c: C, e: IssueEventRow, live?: Map<number, IssueD
 type U = { login: string; type: string };
 /** A decision's timeline entry: who holds it, the chain as users, the note, and the outcome. */
 function decisionEventJson(c: C, d: Record<string, unknown>) {
-  const u = (x: unknown) => (x && typeof x === "object" ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "human") : null);
-  const chain = (Array.isArray(d.chain) ? d.chain : []) as { from: U; to: U; note: string | null }[];
+  const u = (x: unknown) =>
+    x && typeof x === "object"
+      ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "human")
+      : null;
+  const chain = (Array.isArray(d.chain) ? d.chain : []) as {
+    from: U;
+    to: U;
+    note: string | null;
+  }[];
   return {
     id: d.decision,
     kind: d.kind,
     holder: u(d.holder),
     delegated_to: u(d.delegated_to),
-    note: (d.delegate_note as string | undefined) ?? (d.note as string | undefined) ?? null,
+    note:
+      (d.delegate_note as string | undefined) ??
+      (d.note as string | undefined) ??
+      null,
     chain: chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note })),
     decided_by: u(d.decided_by),
     outcome: d.outcome ?? null,
@@ -159,7 +257,13 @@ function decisionEventJson(c: C, d: Record<string, unknown>) {
   };
 }
 
-type CrossSource = { type: string; number: number; title: string; pull: boolean; repo: string };
+type CrossSource = {
+  type: string;
+  number: number;
+  title: string;
+  pull: boolean;
+  repo: string;
+};
 
 /** GitHub's `source` of a cross-referenced timeline event: the issue (or pull request) that named this one. */
 function crossSource(c: C, s: CrossSource, live?: Map<number, IssueData>) {
@@ -169,7 +273,14 @@ function crossSource(c: C, s: CrossSource, live?: Map<number, IssueData>) {
   // From this repository: GitHub's whole issue as it is now (state, state_reason, closed_at, and
   // a pull request's merged_at), so a reader can tell the reference has since merged or closed.
   const now = live?.get(s.number);
-  if (now) return { type: "issue", issue: { ...issueJson(c, now), repository: { full_name: s.repo, url: api } } };
+  if (now)
+    return {
+      type: "issue",
+      issue: {
+        ...issueJson(c, now),
+        repository: { full_name: s.repo, url: api },
+      },
+    };
   return {
     type: "issue",
     issue: {

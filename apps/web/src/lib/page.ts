@@ -2,12 +2,16 @@ import type { AstroGlobal } from "astro";
 import { ApiError } from "./api";
 
 /** Run API loads; a 404 (or "not visible to you") renders the not-found page. */
-export async function load<T>(Astro: AstroGlobal, fn: () => Promise<T>): Promise<T | Response> {
+export async function load<T>(
+  Astro: AstroGlobal,
+  fn: () => Promise<T>,
+): Promise<T | Response> {
   try {
     return await fn();
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return Astro.rewrite("/404");
-    if (e instanceof ApiError && e.status === 401) return Astro.redirect("/signin", 303);
+    if (e instanceof ApiError && e.status === 401)
+      return Astro.redirect("/signin", 303);
     throw e;
   }
 }

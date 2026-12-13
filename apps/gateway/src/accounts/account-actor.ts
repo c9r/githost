@@ -12,11 +12,19 @@ export interface AccountAccess {
 }
 
 /** The message's aspect decides who handles it; an unknown prefix is an error, not an ack. */
-async function receiveAccountMessage(access: AccountAccess, message: Queue.Message, row: Queue.Row): Promise<Queue.Receipt> {
+async function receiveAccountMessage(
+  access: AccountAccess,
+  message: Queue.Message,
+  row: Queue.Row,
+): Promise<Queue.Receipt> {
   const aspect = message.type.slice(0, message.type.indexOf("/"));
   switch (aspect) {
     case "billing":
-      return BillingActor.receive(access.billing(), message as BillingActor.Message, row);
+      return BillingActor.receive(
+        access.billing(),
+        message as BillingActor.Message,
+        row,
+      );
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }

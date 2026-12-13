@@ -34,31 +34,98 @@ export interface AutoMerge {
 export const AUTO_MERGE_SCAN = 20;
 
 export function autoMergeOf(sql: SqlStorage, n: number): AutoMerge | null {
-  const r = sql.exec<{ a: string | null }>("SELECT auto_merge AS a FROM reviews WHERE id = ?", n).toArray()[0];
+  const r = sql
+    .exec<{ a: string | null }>(
+      "SELECT auto_merge AS a FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
   return r?.a ? (JSON.parse(r.a) as AutoMerge) : null;
 }
 
 /** Enable (or re-enable, replacing the enabler and method). Then it's due if nothing blocks. */
-export function enableAutoMerge(db: PullDb, a: Actor, n: number, o: { method: AutoMerge["method"]; title: string | null; message: string | null; admin: boolean; id: number | null }, now: number): AutoMerge {
+export function enableAutoMerge(
+  db: PullDb,
+  a: Actor,
+  n: number,
+  o: {
+    method: AutoMerge["method"];
+    title: string | null;
+    message: string | null;
+    admin: boolean;
+    id: number | null;
+  },
+  now: number,
+): AutoMerge {
   const issue = mustIssue(db.sql, n);
-  const r = db.sql.exec<{ state: string; draft: number }>("SELECT state, draft FROM reviews WHERE id = ?", n).toArray()[0];
+  const r = db.sql
+    .exec<{ state: string; draft: number }>(
+      "SELECT state, draft FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
   if (!issue.pull || !r) refuse(404, "pull request not found");
   if (r.state === "merged") refuse(422, "Pull request is already merged");
   if (issue.state === "closed") refuse(422, "Pull request is closed");
-  if (r.draft) refuse(422, "Pull request is in draft state: mark it ready for review first");
-  const am: AutoMerge = { by: a.name, byKind: a.kind, id: o.id, admin: o.admin, method: o.method, title: o.title, message: o.message, at: now };
-  db.sql.exec("UPDATE reviews SET auto_merge = ?, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?", JSON.stringify(am), n);
-  record(db, a, issue, "pull_request", "auto_merge_enabled", { auto_merge: { merge_method: o.method } }, now, { timeline: false });
+  if (r.draft)
+    refuse(
+      422,
+      "Pull request is in draft state: mark it ready for review first",
+    );
+  const am: AutoMerge = {
+    by: a.name,
+    byKind: a.kind,
+    id: o.id,
+    admin: o.admin,
+    method: o.method,
+    title: o.title,
+    message: o.message,
+    at: now,
+  };
+  db.sql.exec(
+    "UPDATE reviews SET auto_merge = ?, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",
+    JSON.stringify(am),
+    n,
+  );
+  record(
+    db,
+    a,
+    issue,
+    "pull_request",
+    "auto_merge_enabled",
+    { auto_merge: { merge_method: o.method } },
+    now,
+    { timeline: false },
+  );
   timeline(db, a, n, "auto_merge_enabled", { merge_method: o.method }, now);
   autoMergeDue(db.sql, n, now);
   return am;
 }
 
 /** Disable, saying why; nothing if it wasn't on. `a`: who disabled it (or whose act did). */
-export function disableAutoMerge(db: PullDb, a: Actor, n: number, reason: string, now: number, extra: Record<string, unknown> = {}): boolean {
+export function disableAutoMerge(
+  db: PullDb,
+  a: Actor,
+  n: number,
+  reason: string,
+  now: number,
+  extra: Record<string, unknown> = {},
+): boolean {
   if (!autoMergeOf(db.sql, n)) return false;
-  db.sql.exec("UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?", n);
-  record(db, a, mustIssue(db.sql, n), "pull_request", "auto_merge_disabled", { reason, ...extra }, now, { timeline: false });
+  db.sql.exec(
+    "UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",
+    n,
+  );
+  record(
+    db,
+    a,
+    mustIssue(db.sql, n),
+    "pull_request",
+    "auto_merge_disabled",
+    { reason, ...extra },
+    now,
+    { timeline: false },
+  );
   timeline(db, a, n, "auto_merge_disabled", { reason, ...extra }, now);
   // On a queue base, auto-merge is how it entered: turning it off takes it out (gh pr merge --disable-auto).
   dequeue(db, a, n, "MANUAL", now, reason);
@@ -74,25 +141,49 @@ export function disableAutoMerge(db: PullDb, a: Actor, n: number, reason: string
 export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
   try {
     const r = sql
-      .exec<{ auto: string | null; due: string | null; head: string; target: string; state: string; draft: number }>(
+      .exec<{
+        auto: string | null;
+        due: string | null;
+        head: string;
+        target: string;
+        state: string;
+        draft: number;
+      }>(
         "SELECT auto_merge AS auto, auto_merge_due AS due, head, target, state, draft FROM reviews WHERE id = ?",
         n,
       )
       .toArray()[0];
-    if (!r?.auto || r.state === "merged" || r.state === "closed" || r.draft) return false;
+    if (!r?.auto || r.state === "merged" || r.state === "closed" || r.draft)
+      return false;
     const am = JSON.parse(r.auto) as AutoMerge & { decision?: number };
     // Enabled by approving a merge decision: only while that decision holds for this head (canDecide).
-    if (am.decision && !mergeDecisionHolds(sql, am.decision, r.head)) return false;
-    const tip = sql.exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target).toArray()[0]?.oid ?? null;
+    if (am.decision && !mergeDecisionHolds(sql, am.decision, r.head))
+      return false;
+    const tip =
+      sql
+        .exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", r.target)
+        .toArray()[0]?.oid ?? null;
     const token = `${r.head}:${tip ?? ZERO_ID}`;
     if (r.due === token) return false;
     // A merge queue on the base: "merge when ready" means enter the queue when ready (gh pr merge
     // --auto on a queue base). One `enqueue` step, which the collab consumer applies.
-    if (queueOf(sql, r.target)) return enqueueDue(sql, n, am, r.head, r.target, token, now);
+    if (queueOf(sql, r.target))
+      return enqueueDue(sql, n, am, r.head, r.target, token, now);
     const g = gate(sql, n, { name: am.by, admin: am.admin }, tip);
     if (!g || g.blockers.length) return false;
     sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);
-    emitRaw(sql, { type: "collab.auto_merge", action: null, actor: actorOf(am.by, am.byKind), payload: { number: n, head: r.head, tip: tip ?? ZERO_ID, id: am.id ?? null }, at: now });
+    emitRaw(sql, {
+      type: "collab.auto_merge",
+      action: null,
+      actor: actorOf(am.by, am.byKind),
+      payload: {
+        number: n,
+        head: r.head,
+        tip: tip ?? ZERO_ID,
+        id: am.id ?? null,
+      },
+      at: now,
+    });
     return true;
   } catch (e) {
     console.error(`pulls: autoMergeDue #${n}: ${(e as Error).message}`);
@@ -101,12 +192,23 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
 }
 
 /** The same for pull requests with auto-merge on that a change touches (bounded). */
-export function autoMergeDueWhere(sql: SqlStorage, where: "all" | { target: string } | { head: string }, now: number): void {
+export function autoMergeDueWhere(
+  sql: SqlStorage,
+  where: "all" | { target: string } | { head: string },
+  now: number,
+): void {
   try {
     const [w, args]: [string, unknown[]] =
-      where === "all" ? ["", []] : "target" in where ? ["AND target = ?", [where.target]] : ["AND head = ?", [where.head]];
+      where === "all"
+        ? ["", []]
+        : "target" in where
+          ? ["AND target = ?", [where.target]]
+          : ["AND head = ?", [where.head]];
     const ids = sql
-      .exec<{ id: number }>(`SELECT id FROM reviews WHERE auto_merge IS NOT NULL AND state NOT IN ('merged', 'closed') ${w} ORDER BY id LIMIT ${AUTO_MERGE_SCAN}`, ...args)
+      .exec<{ id: number }>(
+        `SELECT id FROM reviews WHERE auto_merge IS NOT NULL AND state NOT IN ('merged', 'closed') ${w} ORDER BY id LIMIT ${AUTO_MERGE_SCAN}`,
+        ...args,
+      )
       .toArray();
     for (const { id } of ids) autoMergeDue(sql, id, now);
   } catch {
@@ -115,16 +217,27 @@ export function autoMergeDueWhere(sql: SqlStorage, where: "all" | { target: stri
 }
 
 /** GitHub's `auto_merge` object on a pull request. */
-export function autoMergeJson(am: AutoMerge | null, user: (login: string, kind: Kind) => unknown) {
+export function autoMergeJson(
+  am: AutoMerge | null,
+  user: (login: string, kind: Kind) => unknown,
+) {
   if (!am) return null;
-  const d = am as AutoMerge & { delegatedBy?: { login: string; kind: Kind }[]; decision?: number };
+  const d = am as AutoMerge & {
+    delegatedBy?: { login: string; kind: Kind }[];
+    decision?: number;
+  };
   return {
     enabled_by: user(am.by, am.byKind),
     merge_method: am.method,
     commit_title: am.title,
     commit_message: am.message,
     // githost (delegation): enabled by approving a merge decision, delegated by these.
-    ...(d.decision ? { decision: d.decision, delegated_by: (d.delegatedBy ?? []).map((x) => user(x.login, x.kind)) } : {}),
+    ...(d.decision
+      ? {
+          decision: d.decision,
+          delegated_by: (d.delegatedBy ?? []).map((x) => user(x.login, x.kind)),
+        }
+      : {}),
   };
 }
 
@@ -142,9 +255,18 @@ export function pusherMayMerge(sql: SqlStorage, login: string): boolean {
     if (login === "admin") return true;
     const m = readMeta(sql);
     if (!m || m.owner.toLowerCase() === login.toLowerCase()) return true;
-    const c = sql.exec<{ role: string }>("SELECT role FROM collaborators WHERE login_lc = ?", login.toLowerCase()).toArray()[0];
+    const c = sql
+      .exec<{ role: string }>(
+        "SELECT role FROM collaborators WHERE login_lc = ?",
+        login.toLowerCase(),
+      )
+      .toArray()[0];
     if (c && ["write", "maintain", "admin"].includes(c.role)) return true;
-    const teams = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM team_grants WHERE team_id IS NOT NULL").one().n;
+    const teams = sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM team_grants WHERE team_id IS NOT NULL",
+      )
+      .one().n;
     if (m.ownerType === "Organization" || teams > 0) return true;
     return false;
   } catch {

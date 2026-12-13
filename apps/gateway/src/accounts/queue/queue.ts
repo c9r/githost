@@ -25,4 +25,6 @@ export interface Message {
 }
 
 /** What a receiver says about a message: done (delete it), or try again at `at`. */
-export type Receipt = { readonly done: true } | { readonly done: false; readonly retryAt: number };
+export type Receipt =
+  | { readonly done: true }
+  | { readonly done: false; readonly retryAt: number };

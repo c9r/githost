@@ -26,7 +26,13 @@ import { artifactInternal } from "./artifacts";
 import { cacheInternal } from "./cache";
 import { concurrencyInternal, notifyCancels, parseGroup } from "./concurrency";
 import { liveKey, logKey, repoDoName, splitRepo, fullName } from "./names";
-import { type CiError, isErr, MAX_JOBS, MAX_STEPS, RUN_CONCLUSIONS } from "./store";
+import {
+  type CiError,
+  isErr,
+  MAX_JOBS,
+  MAX_STEPS,
+  RUN_CONCLUSIONS,
+} from "./store";
 import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
 
 export const MAX_JSON = 1 << 20;
@@ -36,7 +42,10 @@ export const MAX_LOG = 64 * 2 ** 20;
 const bad = (status: number, error: string) => json({ error }, status);
 
 /** Read at most `max` bytes of body, or null if it is longer. */
-export async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
+export async function readCapped(
+  req: Request,
+  max: number,
+): Promise<Uint8Array | null> {
   const declared = Number(req.headers.get("content-length") ?? NaN);
   if (declared > max) return null;
   if (!req.body) return new Uint8Array();
@@ -59,78 +68,133 @@ export async function readCapped(req: Request, max: number): Promise<Uint8Array 
   return out;
 }
 
-async function jsonBody(req: Request): Promise<Record<string, unknown> | Response> {
+async function jsonBody(
+  req: Request,
+): Promise<Record<string, unknown> | Response> {
   const b = await readCapped(req, MAX_JSON);
   if (!b) return bad(413, `body exceeds ${MAX_JSON} bytes`);
   try {
     const v = JSON.parse(new TextDecoder().decode(b));
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+    if (v && typeof v === "object" && !Array.isArray(v))
+      return v as Record<string, unknown>;
   } catch {
     // fall through
   }
   return bad(400, "body must be a JSON object");
 }
 
-const out = (v: unknown, ok = 200) => (isErr(v) ? bad((v as CiError).$error, (v as CiError).message) : json(v, ok));
+const out = (v: unknown, ok = 200) =>
+  isErr(v) ? bad((v as CiError).$error, (v as CiError).message) : json(v, ok);
 
 const STATUSES = ["queued", "in_progress", "completed"];
-const isTime = (v: unknown) => v === undefined || v === null || (typeof v === "string" && Number.isFinite(Date.parse(v)));
+const isTime = (v: unknown) =>
+  v === undefined ||
+  v === null ||
+  (typeof v === "string" && Number.isFinite(Date.parse(v)));
 
 function validUpdate(v: Record<string, unknown>): string | null {
-  if (!STATUSES.includes(v.status as string)) return "status must be queued, in_progress or completed";
-  if (v.conclusion !== undefined && v.conclusion !== null && !(RUN_CONCLUSIONS as readonly string[]).includes(v.conclusion as string)) return "bad conclusion";
-  if (v.status === "completed" && !v.conclusion) return "a completed job needs a conclusion";
-  if (!isTime(v.startedAt) || !isTime(v.completedAt)) return "times must be ISO 8601";
+  if (!STATUSES.includes(v.status as string))
+    return "status must be queued, in_progress or completed";
+  if (
+    v.conclusion !== undefined &&
+    v.conclusion !== null &&
+    !(RUN_CONCLUSIONS as readonly string[]).includes(v.conclusion as string)
+  )
+    return "bad conclusion";
+  if (v.status === "completed" && !v.conclusion)
+    return "a completed job needs a conclusion";
+  if (!isTime(v.startedAt) || !isTime(v.completedAt))
+    return "times must be ISO 8601";
   const steps = v.steps ?? [];
-  if (!Array.isArray(steps) || steps.length > MAX_STEPS) return `steps must be a list of at most ${MAX_STEPS}`;
+  if (!Array.isArray(steps) || steps.length > MAX_STEPS)
+    return `steps must be a list of at most ${MAX_STEPS}`;
   for (const s of steps as Record<string, unknown>[]) {
-    if (!s || typeof s !== "object" || !Number.isInteger(s.number) || typeof s.name !== "string" || !STATUSES.includes(s.status as string)) return "bad step";
-    if (!isTime(s.startedAt) || !isTime(s.completedAt)) return "step times must be ISO 8601";
+    if (
+      !s ||
+      typeof s !== "object" ||
+      !Number.isInteger(s.number) ||
+      typeof s.name !== "string" ||
+      !STATUSES.includes(s.status as string)
+    )
+      return "bad step";
+    if (!isTime(s.startedAt) || !isTime(s.completedAt))
+      return "step times must be ISO 8601";
   }
   // ::error/::warning/::notice since the last report (the runner sends ≤ 50 at a time).
-  if (v.annotations !== undefined && (!Array.isArray(v.annotations) || v.annotations.length > 200)) return "annotations must be a list of at most 200";
+  if (
+    v.annotations !== undefined &&
+    (!Array.isArray(v.annotations) || v.annotations.length > 200)
+  )
+    return "annotations must be a list of at most 200";
   return null;
 }
 
-export async function ciInternal(req: Request, env: Env, url: URL, scope: DispatchScope): Promise<Response> {
+export async function ciInternal(
+  req: Request,
+  env: Env,
+  url: URL,
+  scope: DispatchScope,
+): Promise<Response> {
   const path = url.pathname;
   const m = req.method;
-  if (/^\/internal\/ci\/(artifacts|summaries)\//.test(path)) return artifactInternal(req, env, url, scope);
-  if (path.startsWith("/internal/ci/caches/")) return cacheInternal(req, env, url, scope);
-  if (path.startsWith("/internal/ci/concurrency/")) return concurrencyInternal(req, env, url, scope);
+  if (/^\/internal\/ci\/(artifacts|summaries)\//.test(path))
+    return artifactInternal(req, env, url, scope);
+  if (path.startsWith("/internal/ci/caches/"))
+    return cacheInternal(req, env, url, scope);
+  if (path.startsWith("/internal/ci/concurrency/"))
+    return concurrencyInternal(req, env, url, scope);
 
-  const g = /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(path);
+  const g =
+    /^\/internal\/ci\/git\/([^/]+)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack)$/.exec(
+      path,
+    );
   if (g) {
-    const doName = repoDoName(decodeURIComponent(g[1]), decodeURIComponent(g[2]));
-    if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
+    const doName = repoDoName(
+      decodeURIComponent(g[1]),
+      decodeURIComponent(g[2]),
+    );
+    if (!doName || !scopeCovers(scope, doName))
+      return bad(404, "repository not found");
     // The engine stores the repository under its id (r<id>); its Repo DO knows it.
     const part = await repoStub(env, doName).policy(null);
     if (!part) return bad(404, "repository not found");
     const ref = repoRef(parseRepo(doName)!, part.id);
     // Read-only: the runner checks out; it never pushes through this door.
     if (g[3] === "info/refs" && m === "GET") {
-      if (url.searchParams.get("service") !== "git-upload-pack") return new Response("read-only: upload-pack only\n", { status: 403 });
+      if (url.searchParams.get("service") !== "git-upload-pack")
+        return new Response("read-only: upload-pack only\n", { status: 403 });
       return infoRefs(env, ref, "git-upload-pack", wantsV2(req));
     }
-    if (g[3] === "git-upload-pack" && m === "POST") return uploadPack(env, ref, req);
+    if (g[3] === "git-upload-pack" && m === "POST")
+      return uploadPack(env, ref, req);
     return bad(404, "not found");
   }
 
   // A commit's workflow files, read by the engine (its tree and blob reads, capped): the runner
   // asks before it fetches, so a push without workflows fetches nothing (LANDING #107).
-  const w = /^\/internal\/ci\/workflows\/([^/]+)\/([^/]+)\/([0-9a-f]{40})$/.exec(path);
+  const w =
+    /^\/internal\/ci\/workflows\/([^/]+)\/([^/]+)\/([0-9a-f]{40})$/.exec(path);
   if (w && m === "GET") {
-    const doName = repoDoName(decodeURIComponent(w[1]), decodeURIComponent(w[2]));
-    if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
+    const doName = repoDoName(
+      decodeURIComponent(w[1]),
+      decodeURIComponent(w[2]),
+    );
+    if (!doName || !scopeCovers(scope, doName))
+      return bad(404, "repository not found");
     const stub = repoStub(env, doName);
     const part = await stub.policy(null);
     if (!part) return bad(404, "repository not found");
     const ref = repoRef(parseRepo(doName)!, part.id);
     // The pack list, not state(): state() reads every ref (code-lead; as receivePack, #98).
     const packs = (await stub.packList()).map((p) => p.key);
-    const res = await codeEngine(env, ref.key, "workflows", packs, { commit: w[3] });
-    if (!res.ok) return bad(res.status === 404 ? 404 : 502, `engine: ${res.status}`);
-    return new Response(res.body, { headers: { "content-type": "application/json" } });
+    const res = await codeEngine(env, ref.key, "workflows", packs, {
+      commit: w[3],
+    });
+    if (!res.ok)
+      return bad(res.status === 404 ? 404 : 502, `engine: ${res.status}`);
+    return new Response(res.body, {
+      headers: { "content-type": "application/json" },
+    });
   }
 
   if (path === "/internal/ci/runs" && m === "POST") {
@@ -138,42 +202,95 @@ export async function ciInternal(req: Request, env: Env, url: URL, scope: Dispat
     if (v instanceof Response) return v;
     const r = typeof v.repo === "string" ? splitRepo(v.repo) : null;
     const doName = r && repoDoName(r.owner, r.name);
-    if (!r || !doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
-    if (scope && v.dispatchId !== scope.d) return bad(403, "dispatchId isn't this token's dispatch");
+    if (!r || !doName || !scopeCovers(scope, doName))
+      return bad(404, "repository not found");
+    if (scope && v.dispatchId !== scope.d)
+      return bad(403, "dispatchId isn't this token's dispatch");
     const jobs = v.jobs;
-    if (!Array.isArray(jobs) || !jobs.length || jobs.length > MAX_JOBS) return bad(400, `jobs must be a list of 1..${MAX_JOBS}`);
+    if (!Array.isArray(jobs) || !jobs.length || jobs.length > MAX_JOBS)
+      return bad(400, `jobs must be a list of 1..${MAX_JOBS}`);
     for (const j of jobs as Record<string, unknown>[])
-      if (!j || typeof j.key !== "string" || typeof j.name !== "string" || !(j.needs === undefined || (Array.isArray(j.needs) && j.needs.every((x) => typeof x === "string"))))
+      if (
+        !j ||
+        typeof j.key !== "string" ||
+        typeof j.name !== "string" ||
+        !(
+          j.needs === undefined ||
+          (Array.isArray(j.needs) &&
+            j.needs.every((x) => typeof x === "string"))
+        )
+      )
         return bad(400, "each job needs a key, a name, and needs: [key]");
     for (const j of jobs as Record<string, unknown>[]) {
       const p = j.permissions;
       if (p === undefined || p === null) continue;
-      if (typeof p !== "object" || Array.isArray(p) || Object.entries(p).some(([k, l]) => !(JOB_PERMISSIONS as readonly string[]).includes(k) || (l !== "read" && l !== "write")))
-        return bad(400, `a job's permissions map ${JOB_PERMISSIONS.join(", ")} to read or write`);
+      if (
+        typeof p !== "object" ||
+        Array.isArray(p) ||
+        Object.entries(p).some(
+          ([k, l]) =>
+            !(JOB_PERMISSIONS as readonly string[]).includes(k) ||
+            (l !== "read" && l !== "write"),
+        )
+      )
+        return bad(
+          400,
+          `a job's permissions map ${JOB_PERMISSIONS.join(", ")} to read or write`,
+        );
     }
-    for (const k of ["dispatchId", "workflowPath", "workflowName", "sha", "ref", "event", "actor"])
-      if (typeof v[k] !== "string" || !(v[k] as string).length) return bad(400, `${k} is required`);
-    if (!/^[0-9a-f]{40}$/.test(v.sha as string)) return bad(400, "sha must be a commit id");
-    if (v.runId !== undefined && v.runId !== null && !Number.isInteger(v.runId)) return bad(400, "runId must be an integer");
-    if (v.title !== undefined && v.title !== null && typeof v.title !== "string") return bad(400, "title must be a string");
+    for (const k of [
+      "dispatchId",
+      "workflowPath",
+      "workflowName",
+      "sha",
+      "ref",
+      "event",
+      "actor",
+    ])
+      if (typeof v[k] !== "string" || !(v[k] as string).length)
+        return bad(400, `${k} is required`);
+    if (!/^[0-9a-f]{40}$/.test(v.sha as string))
+      return bad(400, "sha must be a commit id");
+    if (v.runId !== undefined && v.runId !== null && !Number.isInteger(v.runId))
+      return bad(400, "runId must be an integer");
+    if (
+      v.title !== undefined &&
+      v.title !== null &&
+      typeof v.title !== "string"
+    )
+      return bad(400, "title must be a string");
     const concurrency = parseGroup(v.concurrency);
     if (typeof concurrency === "string") return bad(400, concurrency);
-    const res = await scopedCi(env, doName, scope)("register", {
-      repo: fullName(r.owner, r.name),
-      dispatchId: v.dispatchId,
-      workflowPath: v.workflowPath,
-      workflowName: v.workflowName,
-      sha: v.sha,
-      ref: v.ref,
-      event: v.event,
-      actor: v.actor,
-      runId: v.runId ?? null,
-      jobs: (jobs as { key: string; name: string; needs?: string[]; permissions?: Record<string, string> | null }[]).map((j) => ({
-        key: j.key, name: j.name, needs: j.needs ?? [], permissions: j.permissions ?? null,
-      })),
-      concurrency,
-      title: typeof v.title === "string" ? v.title.slice(0, 256) : null,
-    }, { register: true });
+    const res = await scopedCi(env, doName, scope)(
+      "register",
+      {
+        repo: fullName(r.owner, r.name),
+        dispatchId: v.dispatchId,
+        workflowPath: v.workflowPath,
+        workflowName: v.workflowName,
+        sha: v.sha,
+        ref: v.ref,
+        event: v.event,
+        actor: v.actor,
+        runId: v.runId ?? null,
+        jobs: (
+          jobs as {
+            key: string;
+            name: string;
+            needs?: string[];
+            permissions?: Record<string, string> | null;
+          }[]
+        ).map((j) => ({
+          key: j.key,
+          name: j.name,
+          needs: j.needs ?? [],
+          permissions: j.permissions ?? null,
+        })),
+        concurrency,
+        title: typeof v.title === "string" ? v.title.slice(0, 256) : null,
+      },
+      { register: true },
+    );
     if (isErr(res)) return out(res);
     await notifyCancels(env, res);
     const { cancelRuns: _, ...rest } = res as Record<string, unknown>;
@@ -181,11 +298,18 @@ export async function ciInternal(req: Request, env: Env, url: URL, scope: Dispat
     return json({ ...rest, serverUrl: env.PUBLIC_ORIGIN ?? url.origin }, 201);
   }
 
-  const j = /^\/internal\/ci\/(jobs|logs)\/([^/]+)\/([^/]+)\/(\d+)(?:\/(\d+))?$/.exec(path);
+  const j =
+    /^\/internal\/ci\/(jobs|logs)\/([^/]+)\/([^/]+)\/(\d+)(?:\/(\d+))?$/.exec(
+      path,
+    );
   if (j) {
     const [, kind, owner, name, idStr, seqStr] = j;
-    const doName = repoDoName(decodeURIComponent(owner), decodeURIComponent(name));
-    if (!doName || !scopeCovers(scope, doName)) return bad(404, "repository not found");
+    const doName = repoDoName(
+      decodeURIComponent(owner),
+      decodeURIComponent(name),
+    );
+    if (!doName || !scopeCovers(scope, doName))
+      return bad(404, "repository not found");
     const full = fullName(decodeURIComponent(owner), decodeURIComponent(name));
     const id = Number(idStr);
     const ci = scopedCi(env, doName, scope);
@@ -203,24 +327,40 @@ export async function ciInternal(req: Request, env: Env, url: URL, scope: Dispat
       const seq = Number(seqStr);
       const body = await readCapped(req, MAX_LOG_PART);
       if (!body) return bad(413, `a log part is at most ${MAX_LOG_PART} bytes`);
-      const res = (await ci("logStored", { repo: full, id, seq }, $)) as { cancel: boolean; store: boolean; key: string } | CiError;
+      const res = (await ci("logStored", { repo: full, id, seq }, $)) as
+        | { cancel: boolean; store: boolean; key: string }
+        | CiError;
       if (isErr(res)) return out(res);
-      if (res.store) await env.PACKS.put(liveKey(res.key, id, seq), body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
+      if (res.store)
+        await env.PACKS.put(liveKey(res.key, id, seq), body, {
+          httpMetadata: { contentType: "text/plain; charset=utf-8" },
+        });
       return json({ cancel: res.cancel });
     }
 
     if (kind === "logs" && !seqStr && m === "PUT") {
       const len = Number(req.headers.get("content-length"));
-      if (!req.body || !Number.isInteger(len) || len < 0) return bad(411, "a whole log needs a content-length");
-      if (len > MAX_LOG) return bad(413, `a whole log is at most ${MAX_LOG} bytes; truncate it with a line saying so`);
-      const allowed = (await ci("logAllowed", { repo: full, id }, $)) as { ok: boolean; cancel: boolean; key: string } | CiError;
+      if (!req.body || !Number.isInteger(len) || len < 0)
+        return bad(411, "a whole log needs a content-length");
+      if (len > MAX_LOG)
+        return bad(
+          413,
+          `a whole log is at most ${MAX_LOG} bytes; truncate it with a line saying so`,
+        );
+      const allowed = (await ci("logAllowed", { repo: full, id }, $)) as
+        | { ok: boolean; cancel: boolean; key: string }
+        | CiError;
       if (isErr(allowed)) return out(allowed);
       if (!allowed.ok) {
         await req.body.cancel();
         return json({ cancel: true });
       }
-      await env.PACKS.put(logKey(allowed.key, id), req.body, { httpMetadata: { contentType: "text/plain; charset=utf-8" } });
-      const done = (await ci("logStored", { repo: full, id, seq: null }, $)) as { cancel: boolean; store: boolean; key: string } | CiError;
+      await env.PACKS.put(logKey(allowed.key, id), req.body, {
+        httpMetadata: { contentType: "text/plain; charset=utf-8" },
+      });
+      const done = (await ci("logStored", { repo: full, id, seq: null }, $)) as
+        | { cancel: boolean; store: boolean; key: string }
+        | CiError;
       if (isErr(done)) return out(done);
       return json({ cancel: done.cancel, store: done.store }, 201);
     }

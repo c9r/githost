@@ -66,7 +66,16 @@ export interface Limits {
   web: number;
 }
 
-export const DEFAULTS: Limits = { core: 5000, graphql: 5000, minute: 80, hour: 500, windowS: 3600, job: 1000, anon: 60, web: 2000 };
+export const DEFAULTS: Limits = {
+  core: 5000,
+  graphql: 5000,
+  minute: 80,
+  hour: 500,
+  windowS: 3600,
+  job: 1000,
+  anon: 60,
+  web: 2000,
+};
 
 /** Caps on an account's limits (null: the defaults). Owners set core and graphql on their agents; a site administrator sets any, on anyone. */
 export interface Caps {
@@ -77,7 +86,12 @@ export interface Caps {
   writes_per_hour?: number;
 }
 
-const CAP_FIELDS = { core: "core", graphql: "graphql", writes_per_minute: "minute", writes_per_hour: "hour" } as const;
+const CAP_FIELDS = {
+  core: "core",
+  graphql: "graphql",
+  writes_per_minute: "minute",
+  writes_per_hour: "hour",
+} as const;
 
 const cache = new Map<string, Limits>();
 
@@ -114,16 +128,41 @@ export function ensureRateTables(sql: SqlStorage): void {
 const sec = (ms: number) => Math.floor(ms / 1000);
 
 /** A bucket's state at `now` (an expired or missing row is a fresh window, not yet written). */
-function read(sql: SqlStorage, k: string, limit: number, now: number, windowS: number): Bucket {
-  const r = sql.exec<{ reset: number; used: number }>("SELECT reset, used FROM rate WHERE k = ?", k).toArray()[0];
+function read(
+  sql: SqlStorage,
+  k: string,
+  limit: number,
+  now: number,
+  windowS: number,
+): Bucket {
+  const r = sql
+    .exec<{ reset: number; used: number }>(
+      "SELECT reset, used FROM rate WHERE k = ?",
+      k,
+    )
+    .toArray()[0];
   const live = r && r.reset > sec(now);
   const used = live ? r.used : 0;
-  return { limit, used, remaining: Math.max(0, limit - used), reset: live ? r.reset : sec(now) + windowS };
+  return {
+    limit,
+    used,
+    remaining: Math.max(0, limit - used),
+    reset: live ? r.reset : sec(now) + windowS,
+  };
 }
 
 function add(sql: SqlStorage, k: string, b: Bucket, cost: number): Bucket {
-  sql.exec("INSERT INTO rate (k, reset, used) VALUES (?, ?, ?) ON CONFLICT (k) DO UPDATE SET reset = excluded.reset, used = excluded.used", k, b.reset, b.used + cost);
-  return { ...b, used: b.used + cost, remaining: Math.max(0, b.limit - b.used - cost) };
+  sql.exec(
+    "INSERT INTO rate (k, reset, used) VALUES (?, ?, ?) ON CONFLICT (k) DO UPDATE SET reset = excluded.reset, used = excluded.used",
+    k,
+    b.reset,
+    b.used + cost,
+  );
+  return {
+    ...b,
+    used: b.used + cost,
+    remaining: Math.max(0, b.limit - b.used - cost),
+  };
 }
 
 /**
@@ -132,15 +171,35 @@ function add(sql: SqlStorage, k: string, b: Bucket, cost: number): Bucket {
  */
 export function charge(
   sql: SqlStorage,
-  o: { limits: Limits; caps: Caps | null; tokenId: string | null; meter: Meter; now?: number; prefix?: string; secondary?: boolean; jobLimit?: number },
+  o: {
+    limits: Limits;
+    caps: Caps | null;
+    tokenId: string | null;
+    meter: Meter;
+    now?: number;
+    prefix?: string;
+    secondary?: boolean;
+    jobLimit?: number;
+  },
 ): RateState {
   const now = o.now ?? Date.now();
   const { limits, meter } = o;
   const prefix = o.prefix ?? "";
-  const limitOf = (r: Resource) => o.jobLimit ?? Math.min((r === "web" ? undefined : o.caps?.[r]) ?? limits[r], Number.MAX_SAFE_INTEGER);
+  const limitOf = (r: Resource) =>
+    o.jobLimit ??
+    Math.min(
+      (r === "web" ? undefined : o.caps?.[r]) ?? limits[r],
+      Number.MAX_SAFE_INTEGER,
+    );
   const state: RateState = {
     core: read(sql, `${prefix}core`, limitOf("core"), now, limits.windowS),
-    graphql: read(sql, `${prefix}graphql`, limitOf("graphql"), now, limits.windowS),
+    graphql: read(
+      sql,
+      `${prefix}graphql`,
+      limitOf("graphql"),
+      now,
+      limits.windowS,
+    ),
     web: read(sql, `${prefix}web`, limitOf("web"), now, limits.windowS),
     resource: meter.resource,
     refused: null,
@@ -157,11 +216,25 @@ export function charge(
   const secondary = (o.secondary ?? true) && meter.write;
   if (secondary) {
     sql.exec("DELETE FROM rate_writes WHERE at <= ?", now - 3_600_000);
-    const minute = sql.exec<{ n: number; first: number | null }>("SELECT COUNT(*) AS n, MIN(at) AS first FROM rate_writes WHERE at > ?", now - 60_000).one();
-    const hour = sql.exec<{ n: number; first: number | null }>("SELECT COUNT(*) AS n, MIN(at) AS first FROM rate_writes").one();
+    const minute = sql
+      .exec<{ n: number; first: number | null }>(
+        "SELECT COUNT(*) AS n, MIN(at) AS first FROM rate_writes WHERE at > ?",
+        now - 60_000,
+      )
+      .one();
+    const hour = sql
+      .exec<{ n: number; first: number | null }>(
+        "SELECT COUNT(*) AS n, MIN(at) AS first FROM rate_writes",
+      )
+      .one();
     const perMinute = o.caps?.writes_per_minute ?? limits.minute;
     const perHour = o.caps?.writes_per_hour ?? limits.hour;
-    const over = minute.n >= perMinute ? (minute.first ?? now) + 60_000 : hour.n >= perHour ? (hour.first ?? now) + 3_600_000 : null;
+    const over =
+      minute.n >= perMinute
+        ? (minute.first ?? now) + 60_000
+        : hour.n >= perHour
+          ? (hour.first ?? now) + 3_600_000
+          : null;
     if (over !== null) {
       state.refused = "secondary";
       state.retryAfter = Math.max(1, Math.ceil((over - now) / 1000));
@@ -170,7 +243,12 @@ export function charge(
     sql.exec("INSERT INTO rate_writes (at) VALUES (?)", now);
   }
   if (meter.cost > 0) {
-    state[meter.resource] = add(sql, `${prefix}${meter.resource}`, b, meter.cost);
+    state[meter.resource] = add(
+      sql,
+      `${prefix}${meter.resource}`,
+      b,
+      meter.cost,
+    );
     if (o.tokenId) {
       const k = `${prefix}${meter.resource}:t:${o.tokenId}`;
       add(sql, k, read(sql, k, b.limit, now, limits.windowS), meter.cost);
@@ -180,11 +258,30 @@ export function charge(
 }
 
 /** A charge after the answer (a conditional request that answered 200): never refused. */
-export function chargeLate(sql: SqlStorage, o: { limits: Limits; caps: Caps | null; tokenId: string | null; resource: Resource; cost: number; prefix?: string; jobLimit?: number }): void {
+export function chargeLate(
+  sql: SqlStorage,
+  o: {
+    limits: Limits;
+    caps: Caps | null;
+    tokenId: string | null;
+    resource: Resource;
+    cost: number;
+    prefix?: string;
+    jobLimit?: number;
+  },
+): void {
   const now = Date.now();
   const prefix = o.prefix ?? "";
-  const limit = o.jobLimit ?? (o.resource === "web" ? undefined : o.caps?.[o.resource]) ?? o.limits[o.resource];
-  add(sql, `${prefix}${o.resource}`, read(sql, `${prefix}${o.resource}`, limit, now, o.limits.windowS), o.cost);
+  const limit =
+    o.jobLimit ??
+    (o.resource === "web" ? undefined : o.caps?.[o.resource]) ??
+    o.limits[o.resource];
+  add(
+    sql,
+    `${prefix}${o.resource}`,
+    read(sql, `${prefix}${o.resource}`, limit, now, o.limits.windowS),
+    o.cost,
+  );
   if (o.tokenId) {
     const k = `${prefix}${o.resource}:t:${o.tokenId}`;
     add(sql, k, read(sql, k, limit, now, o.limits.windowS), o.cost);
@@ -192,40 +289,93 @@ export function chargeLate(sql: SqlStorage, o: { limits: Limits; caps: Caps | nu
 }
 
 /** The state without charging anything (GET /rate_limit's own numbers come from verify; this is for tests and the UI). */
-export function peek(sql: SqlStorage, limits: Limits, caps: Caps | null, now = Date.now()): Pick<RateState, "core" | "graphql"> {
+export function peek(
+  sql: SqlStorage,
+  limits: Limits,
+  caps: Caps | null,
+  now = Date.now(),
+): Pick<RateState, "core" | "graphql"> {
   return {
     core: read(sql, "core", caps?.core ?? limits.core, now, limits.windowS),
-    graphql: read(sql, "graphql", caps?.graphql ?? limits.graphql, now, limits.windowS),
+    graphql: read(
+      sql,
+      "graphql",
+      caps?.graphql ?? limits.graphql,
+      now,
+      limits.windowS,
+    ),
   };
 }
 
 /** What an exempt caller (the administrator token) sees: the defaults, never decreasing. */
-export function exempt(limits: Limits, resource: Resource, now = Date.now()): RateState {
-  const full = (limit: number): Bucket => ({ limit, used: 0, remaining: limit, reset: sec(now) + limits.windowS });
-  return { core: full(limits.core), graphql: full(limits.graphql), web: full(limits.web), resource, refused: null, retryAfter: 0 };
+export function exempt(
+  limits: Limits,
+  resource: Resource,
+  now = Date.now(),
+): RateState {
+  const full = (limit: number): Bucket => ({
+    limit,
+    used: 0,
+    remaining: limit,
+    reset: sec(now) + limits.windowS,
+  });
+  return {
+    core: full(limits.core),
+    graphql: full(limits.graphql),
+    web: full(limits.web),
+    resource,
+    refused: null,
+    retryAfter: 0,
+  };
 }
 
 /** An anonymous caller, from the ANON_LIMITER binding's answer (`ok`): per IP, per minute. */
-export function anonymous(limits: Limits, resource: Resource, ok: boolean, now = Date.now()): RateState {
-  const reset = (sec(now) - (sec(now) % 60)) + 60;
-  const b = (limit: number): Bucket => ({ limit, used: ok ? 0 : limit, remaining: ok ? limit : 0, reset });
-  return { core: b(limits.anon), graphql: b(0), web: b(0), resource, refused: ok ? null : "primary", retryAfter: Math.max(1, reset - sec(now)), anonymous: true };
+export function anonymous(
+  limits: Limits,
+  resource: Resource,
+  ok: boolean,
+  now = Date.now(),
+): RateState {
+  const reset = sec(now) - (sec(now) % 60) + 60;
+  const b = (limit: number): Bucket => ({
+    limit,
+    used: ok ? 0 : limit,
+    remaining: ok ? limit : 0,
+    reset,
+  });
+  return {
+    core: b(limits.anon),
+    graphql: b(0),
+    web: b(0),
+    resource,
+    refused: ok ? null : "primary",
+    retryAfter: Math.max(1, reset - sec(now)),
+    anonymous: true,
+  };
 }
 
 /**
  * Validate caps: positive integers, at most the defaults unless `admin` (a site administrator),
  * who alone may also set the secondary limit's.
  */
-export function validCaps(v: unknown, limits: Limits, admin: boolean): Caps | null | string {
+export function validCaps(
+  v: unknown,
+  limits: Limits,
+  admin: boolean,
+): Caps | null | string {
   if (v === null) return null;
-  if (!v || typeof v !== "object" || Array.isArray(v)) return "rate_limit must be an object {core, graphql} or null";
+  if (!v || typeof v !== "object" || Array.isArray(v))
+    return "rate_limit must be an object {core, graphql} or null";
   const out: Caps = {};
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     const field = CAP_FIELDS[k as keyof typeof CAP_FIELDS];
-    if (!field || (!admin && field !== "core" && field !== "graphql")) return `rate_limit has no field ${k}; use ${admin ? Object.keys(CAP_FIELDS).join(", ") : "core and graphql"}`;
+    if (!field || (!admin && field !== "core" && field !== "graphql"))
+      return `rate_limit has no field ${k}; use ${admin ? Object.keys(CAP_FIELDS).join(", ") : "core and graphql"}`;
     if (x === null || x === undefined) continue;
-    if (typeof x !== "number" || !Number.isInteger(x) || x < 1) return `rate_limit.${k} must be a positive integer`;
-    if (x > limits[field] && !admin) return `rate_limit.${k} can't exceed ${limits[field]} (the default); only a site administrator may raise it`;
+    if (typeof x !== "number" || !Number.isInteger(x) || x < 1)
+      return `rate_limit.${k} must be a positive integer`;
+    if (x > limits[field] && !admin)
+      return `rate_limit.${k} can't exceed ${limits[field]} (the default); only a site administrator may raise it`;
     out[k as keyof Caps] = x;
   }
   return Object.keys(out).length ? out : null;

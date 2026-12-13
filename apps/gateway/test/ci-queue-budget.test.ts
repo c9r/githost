@@ -17,12 +17,20 @@ const REPOS = 20;
 /** A push to repository `r % REPOS` (each one starts a run: a branch, a new commit). */
 const push = (i: number) => ({
   id: `qci${i}:${i + 2}`,
-  repo: { id: 800_000 + (i % REPOS), full_name: `qci-org/r${i % REPOS}`, visibility: "public" },
+  repo: {
+    id: 800_000 + (i % REPOS),
+    full_name: `qci-org/r${i % REPOS}`,
+    visibility: "public",
+  },
   type: "push",
   action: null,
   actor: { id: 1, login: "qci-actor", type: "Bot", kind: "agent" },
   at: new Date().toISOString(),
-  payload: { ref: `refs/heads/b${i}`, before: A, after: (i + 1).toString(16).padStart(40, "0") },
+  payload: {
+    ref: `refs/heads/b${i}`,
+    before: A,
+    after: (i + 1).toString(16).padStart(40, "0"),
+  },
 });
 
 describe("ci queue consumer: worst-case subrequests per invocation", () => {
@@ -54,14 +62,21 @@ describe("ci queue consumer: worst-case subrequests per invocation", () => {
         retryAll() {},
       } as unknown as MessageBatch<unknown>;
       const budget = new Budget(1000);
-      await runWith(budget, () => ciConsumer(batch, budgeted(env as unknown as Env, budget, BINDINGS)));
+      await runWith(budget, () =>
+        ciConsumer(batch, budgeted(env as unknown as Env, budget, BINDINGS)),
+      );
       per.push(budget.used);
-      expect(budget.used, `invocation ${runs + 1}: ${budget.used} subrequests`).toBeLessThanOrEqual(MAX_REPOS);
+      expect(
+        budget.used,
+        `invocation ${runs + 1}: ${budget.used} subrequests`,
+      ).toBeLessThanOrEqual(MAX_REPOS);
       left = retried;
     }
     expect(acked.size).toBe(N);
     // 20 repositories, 8 a run: three invocations.
     expect(per).toEqual([MAX_REPOS, MAX_REPOS, REPOS - 2 * MAX_REPOS]);
-    console.log(`ci consumer: subrequests per invocation ${per.join(", ")} (ceiling ${MAX_REPOS}: one Repo DO triggerDispatches per repository)`);
+    console.log(
+      `ci consumer: subrequests per invocation ${per.join(", ")} (ceiling ${MAX_REPOS}: one Repo DO triggerDispatches per repository)`,
+    );
   }, 30_000);
 });

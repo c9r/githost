@@ -17,7 +17,14 @@ function fakeEngine() {
       },
     }),
   };
-  return { calls, env: { ENGINE: ns, ENGINE_URL: "http://engine", INTERNAL_SECRET: "s" } as unknown as Env };
+  return {
+    calls,
+    env: {
+      ENGINE: ns,
+      ENGINE_URL: "http://engine",
+      INTERNAL_SECRET: "s",
+    } as unknown as Env,
+  };
 }
 
 const USER = { type: "User" } as const;
@@ -25,7 +32,11 @@ const USER = { type: "User" } as const;
 describe("prewarm", () => {
   it("never warms for an anonymous caller (crawlers of public repositories)", async () => {
     const { calls, env } = fakeEngine();
-    prewarm(budgeted(env, new Budget(16, true), { ENGINE: "durable-object" }), "r9000", { type: "Anonymous" });
+    prewarm(
+      budgeted(env, new Budget(16, true), { ENGINE: "durable-object" }),
+      "r9000",
+      { type: "Anonymous" },
+    );
     await new Promise((r) => setTimeout(r, 0));
     expect(calls).toEqual([]);
   });
@@ -38,7 +49,10 @@ describe("prewarm", () => {
     prewarm(e, "r9001", USER);
     prewarm(e, "r9002", USER);
     await new Promise((r) => setTimeout(r, 0));
-    expect(calls).toEqual(["r9001 POST /repos/r9001/warm", "r9002 POST /repos/r9002/warm"]);
+    expect(calls).toEqual([
+      "r9001 POST /repos/r9001/warm",
+      "r9002 POST /repos/r9002/warm",
+    ]);
     expect(b.used).toBe(2);
   });
 

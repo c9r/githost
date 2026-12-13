@@ -1,6 +1,11 @@
 export type DiffLine =
   | { t: "hunk"; text: string }
-  | { t: "ctx" | "add" | "del"; old: number | null; new: number | null; text: string }
+  | {
+      t: "ctx" | "add" | "del";
+      old: number | null;
+      new: number | null;
+      text: string;
+    }
   | { t: "meta"; text: string };
 
 /** Parse a unified diff's hunks (no file headers) into numbered lines. */
@@ -16,8 +21,10 @@ export function parsePatch(patch: string): DiffLine[] {
       o = Number(h[1]);
       n = Number(h[2]);
       out.push({ t: "hunk", text: line });
-    } else if (line.startsWith("+")) out.push({ t: "add", old: null, new: n++, text: line.slice(1) });
-    else if (line.startsWith("-")) out.push({ t: "del", old: o++, new: null, text: line.slice(1) });
+    } else if (line.startsWith("+"))
+      out.push({ t: "add", old: null, new: n++, text: line.slice(1) });
+    else if (line.startsWith("-"))
+      out.push({ t: "del", old: o++, new: null, text: line.slice(1) });
     else if (line.startsWith("\\")) out.push({ t: "meta", text: line });
     else out.push({ t: "ctx", old: o++, new: n++, text: line.slice(1) });
   }
@@ -32,14 +39,23 @@ export type Tokens = Array<[string, string]>;
  * looked up by old or new line number; a line's tokens are used only when they spell its text
  * exactly, so a stale or misaligned `hl` falls back to plain text.
  */
-export function tokenLookup(lines: DiffLine[], hl: (Tokens | null)[] | null | undefined) {
+export function tokenLookup(
+  lines: DiffLine[],
+  hl: (Tokens | null)[] | null | undefined,
+) {
   const byOld = new Map<number, Tokens>();
   const byNew = new Map<number, Tokens>();
   const at: (Tokens | null)[] = lines.map(() => null);
   if (hl)
     lines.forEach((l, i) => {
       const t = hl[i];
-      if (l.t === "hunk" || l.t === "meta" || !t || t.map((x) => x[1]).join("") !== l.text) return;
+      if (
+        l.t === "hunk" ||
+        l.t === "meta" ||
+        !t ||
+        t.map((x) => x[1]).join("") !== l.text
+      )
+        return;
       at[i] = t;
       if (l.old !== null) byOld.set(l.old, t);
       if (l.new !== null) byNew.set(l.new, t);
@@ -49,7 +65,8 @@ export function tokenLookup(lines: DiffLine[], hl: (Tokens | null)[] | null | un
     at: (i: number) => at[i] ?? null,
     /** Tokens for a line of the file by number, if they spell `text`. */
     line: (side: "old" | "new", n: number | null, text: string) => {
-      const t = n === null ? undefined : (side === "old" ? byOld : byNew).get(n);
+      const t =
+        n === null ? undefined : (side === "old" ? byOld : byNew).get(n);
       return t && t.map((x) => x[1]).join("") === text ? t : null;
     },
   };

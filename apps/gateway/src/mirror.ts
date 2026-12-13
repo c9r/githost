@@ -57,10 +57,13 @@ export interface MirrorStatus {
 
 export type RemirrorFilter = { table: string; where: string; args: unknown[] };
 
-const keyJson = (t: MirrorTable, row: "NEW" | "OLD") => `json_array(${t.key.map((k) => `${row}.${k}`).join(", ")})`;
+const keyJson = (t: MirrorTable, row: "NEW" | "OLD") =>
+  `json_array(${t.key.map((k) => `${row}.${k}`).join(", ")})`;
 /** `value->>0, value->>1, …` over json_each's rows. */
-const pick = (n: number) => Array.from({ length: n }, (_, i) => `value->>${i}`).join(", ");
-const tuple = (cols: readonly string[]) => (cols.length === 1 ? cols[0] : `(${cols.join(", ")})`);
+const pick = (n: number) =>
+  Array.from({ length: n }, (_, i) => `value->>${i}`).join(", ");
+const tuple = (cols: readonly string[]) =>
+  cols.length === 1 ? cols[0] : `(${cols.join(", ")})`;
 
 /**
  * The mirror's schema entries for a writer DO's migration list (src/migrate.ts), aspect "mirror":
@@ -70,18 +73,35 @@ const tuple = (cols: readonly string[]) => (cols.length === 1 ? cols[0] : `(${co
 export function mirrorMigrations(tables: readonly MirrorTable[]): Migration[] {
   return [
     { aspect: "mirror", version: 1, name: "outbox", sql: outbox0001 },
-    { aspect: "mirror", version: 2, name: "seed", run: (st) => seed(st.sql, tables) },
+    {
+      aspect: "mirror",
+      version: 2,
+      name: "seed",
+      run: (st) => seed(st.sql, tables),
+    },
     { aspect: "mirror", version: 3, name: "prune", sql: prune0003 },
   ];
 }
 
-function seed(sql: SqlStorage, tables: readonly MirrorTable[], only?: RemirrorFilter): number {
+function seed(
+  sql: SqlStorage,
+  tables: readonly MirrorTable[],
+  only?: RemirrorFilter,
+): number {
   let n = 0;
   for (const t of tables) {
     if (t.retired || (only && only.table !== t.name)) continue;
     // A table a later migration makes (mirror/2 runs before it on a fresh DO): that migration
     // queues its own rows (e.g. migrations/registry/0002-repo-facts.sql).
-    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", t.name).toArray().length) continue;
+    if (
+      !sql
+        .exec(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+          t.name,
+        )
+        .toArray().length
+    )
+      continue;
     n += sql.exec(
       `INSERT OR REPLACE INTO mirror_outbox (tbl, k) SELECT '${t.name}', json_array(${t.key.join(", ")}) FROM ${t.name} ${only ? `WHERE ${only.where}` : ""}`,
       ...(only?.args ?? []),
@@ -119,7 +139,12 @@ export class Mirror {
           .map((op) => {
             const name = `mirror_${t.name}_${op.toLowerCase()}`;
             // An update that changes the key moves the row: both keys go.
-            const body = op === "INSERT" ? put(t, keyJson(t, "NEW")) : op === "DELETE" ? put(t, keyJson(t, "OLD")) : put(t, keyJson(t, "OLD")) + " " + put(t, keyJson(t, "NEW"));
+            const body =
+              op === "INSERT"
+                ? put(t, keyJson(t, "NEW"))
+                : op === "DELETE"
+                  ? put(t, keyJson(t, "OLD"))
+                  : put(t, keyJson(t, "OLD")) + " " + put(t, keyJson(t, "NEW"));
             return `DROP TRIGGER IF EXISTS ${name}; CREATE TRIGGER ${name} AFTER ${op} ON ${t.name} BEGIN ${body} END;`;
           })
           .join("\n"),
@@ -130,7 +155,9 @@ export class Mirror {
 
   /** Keys waiting to reach D1. */
   pending(): number {
-    return this.ctx.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM mirror_outbox").one().n;
+    return this.ctx.storage.sql
+      .exec<{ n: number }>("SELECT count(*) AS n FROM mirror_outbox")
+      .one().n;
   }
 
   /**
@@ -164,7 +191,9 @@ export class Mirror {
   async alarm(): Promise<void> {
     for (let i = 0; i < MIRROR_PAGES_PER_ALARM; i++) {
       // A page drained (more may follow), or, with the outbox empty, a prune page.
-      const run = this.chain.then(async () => ((await this.drainPage()).empty ? this.prunePage() : true));
+      const run = this.chain.then(async () =>
+        (await this.drainPage()).empty ? this.prunePage() : true,
+      );
       this.chain = run.catch(() => {});
       let more = false;
       try {
@@ -181,7 +210,8 @@ export class Mirror {
 
   private async arm(delay = 0): Promise<void> {
     const at = await this.ctx.storage.getAlarm();
-    if (at === null || at > Date.now() + delay) await this.ctx.storage.setAlarm(Date.now() + delay);
+    if (at === null || at > Date.now() + delay)
+      await this.ctx.storage.setAlarm(Date.now() + delay);
   }
 
   /**
@@ -201,7 +231,9 @@ export class Mirror {
    */
   async prune(): Promise<{ queued: number }> {
     const queued = seed(this.ctx.storage.sql, this.tables);
-    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO mirror_prune (id, tbl, after, pruning, done_at) VALUES (1, 0, NULL, 1, NULL)");
+    this.ctx.storage.sql.exec(
+      "INSERT OR REPLACE INTO mirror_prune (id, tbl, after, pruning, done_at) VALUES (1, 0, NULL, 1, NULL)",
+    );
     await this.arm();
     return { queued };
   }
@@ -211,8 +243,17 @@ export class Mirror {
    * `limit`: D1 caps a database at 10 GB, so its split is due (program reads.md, storage audit).
    * The DO's own SQLite is warnIfLarge's (src/storagewatch.ts). No subrequest.
    */
-  d1SizeCheck(label: string, now = Date.now(), limit = SIZE_WARN_BYTES): string | null {
-    if (this.d1Bytes === null || this.d1Bytes <= limit || now - this.d1Warned < 86_400_000) return null;
+  d1SizeCheck(
+    label: string,
+    now = Date.now(),
+    limit = SIZE_WARN_BYTES,
+  ): string | null {
+    if (
+      this.d1Bytes === null ||
+      this.d1Bytes <= limit ||
+      now - this.d1Warned < 86_400_000
+    )
+      return null;
     this.d1Warned = now;
     const msg = `storage: ${label}'s D1 copy holds ${this.d1Bytes} bytes (past ${limit}): plan its split`;
     console.warn(msg);
@@ -220,8 +261,16 @@ export class Mirror {
   }
 
   status(): MirrorStatus {
-    const p = this.ctx.storage.sql.exec<{ pruning: number; done_at: number | null }>("SELECT pruning, done_at FROM mirror_prune WHERE id = 1").toArray()[0];
-    return { pending: this.pending(), pruning: !!p?.pruning, done_at: p?.done_at ?? null };
+    const p = this.ctx.storage.sql
+      .exec<{ pruning: number; done_at: number | null }>(
+        "SELECT pruning, done_at FROM mirror_prune WHERE id = 1",
+      )
+      .toArray()[0];
+    return {
+      pending: this.pending(),
+      pruning: !!p?.pruning,
+      done_at: p?.done_at ?? null,
+    };
   }
 
   /**
@@ -232,19 +281,29 @@ export class Mirror {
    */
   private async prunePage(): Promise<boolean> {
     const sql = this.ctx.storage.sql;
-    const cur = sql.exec<{ tbl: number; after: string | null }>("SELECT tbl, after FROM mirror_prune WHERE id = 1 AND pruning = 1").toArray()[0];
+    const cur = sql
+      .exec<{ tbl: number; after: string | null }>(
+        "SELECT tbl, after FROM mirror_prune WHERE id = 1 AND pruning = 1",
+      )
+      .toArray()[0];
     if (!cur) return false;
     const t = this.tables[cur.tbl];
     if (!t) {
-      sql.exec("UPDATE mirror_prune SET pruning = 0, done_at = ? WHERE id = 1", Date.now());
+      sql.exec(
+        "UPDATE mirror_prune SET pruning = 0, done_at = ? WHERE id = 1",
+        Date.now(),
+      );
       return false;
     }
     if (t.retired) {
-      sql.exec("UPDATE mirror_prune SET tbl = tbl + 1, after = NULL WHERE id = 1");
+      sql.exec(
+        "UPDATE mirror_prune SET tbl = tbl + 1, after = NULL WHERE id = 1",
+      );
       return true;
     }
     await this.ready();
-    const after: unknown[] | null = cur.after === null ? null : JSON.parse(cur.after);
+    const after: unknown[] | null =
+      cur.after === null ? null : JSON.parse(cur.after);
     const { results } = await this.db()
       .withSession("first-primary")
       .prepare(
@@ -258,15 +317,30 @@ export class Mirror {
        WHERE NOT EXISTS (SELECT 1 FROM ${t.name} WHERE ${tuple(t.key)} = ${tuple(t.key.map((_, i) => `j.value->>${i}`))})`,
       keys,
     );
-    if (results.length < MIRROR_KEYS) sql.exec("UPDATE mirror_prune SET tbl = tbl + 1, after = NULL WHERE id = 1");
-    else sql.exec("UPDATE mirror_prune SET after = ? WHERE id = 1", results[results.length - 1]!.k);
+    if (results.length < MIRROR_KEYS)
+      sql.exec(
+        "UPDATE mirror_prune SET tbl = tbl + 1, after = NULL WHERE id = 1",
+      );
+    else
+      sql.exec(
+        "UPDATE mirror_prune SET after = ? WHERE id = 1",
+        results[results.length - 1]!.k,
+      );
     return true;
   }
 
   /** One page: read the keys' current rows, send one batch, clear what was sent. */
-  private async drainPage(): Promise<{ empty: boolean; bookmark: string | null }> {
+  private async drainPage(): Promise<{
+    empty: boolean;
+    bookmark: string | null;
+  }> {
     const sql = this.ctx.storage.sql;
-    const page = sql.exec<{ n: number; tbl: string; k: string }>("SELECT n, tbl, k FROM mirror_outbox ORDER BY n LIMIT ?", MIRROR_KEYS).toArray();
+    const page = sql
+      .exec<{ n: number; tbl: string; k: string }>(
+        "SELECT n, tbl, k FROM mirror_outbox ORDER BY n LIMIT ?",
+        MIRROR_KEYS,
+      )
+      .toArray();
     if (!page.length) return { empty: true, bookmark: null };
     await this.ready();
     // Writes go to the primary whatever the session; the session gives the write's bookmark.
@@ -275,7 +349,9 @@ export class Mirror {
     const sent: number[] = [];
     let bytes = 0;
     // Keys of a table no longer mirrored (left from before its contract) have nowhere to go.
-    const mirrored = new Set(this.tables.filter((t) => !t.retired).map((t) => t.name));
+    const mirrored = new Set(
+      this.tables.filter((t) => !t.retired).map((t) => t.name),
+    );
     for (const r of page) if (!mirrored.has(r.tbl)) sent.push(r.n);
     for (const t of this.tables) {
       if (t.retired) continue;
@@ -295,7 +371,8 @@ export class Mirror {
       for (const r of mine) {
         const row = live.get(r.k);
         // Always at least one key per drain, however big its row.
-        if (sent.length && bytes + (row?.length ?? r.k.length) > MIRROR_BYTES) break;
+        if (sent.length && bytes + (row?.length ?? r.k.length) > MIRROR_BYTES)
+          break;
         bytes += row?.length ?? r.k.length;
         sent.push(r.n);
         if (row === undefined) gone.push(r.k);
@@ -304,16 +381,32 @@ export class Mirror {
       if (up.length)
         stmts.push(
           db
-            .prepare(`INSERT OR REPLACE INTO ${t.name} (${t.cols.join(", ")}) SELECT ${pick(t.cols.length)} FROM json_each(?)`)
+            .prepare(
+              `INSERT OR REPLACE INTO ${t.name} (${t.cols.join(", ")}) SELECT ${pick(t.cols.length)} FROM json_each(?)`,
+            )
             .bind(`[${up.join(",")}]`),
         );
       if (gone.length)
-        stmts.push(db.prepare(`DELETE FROM ${t.name} WHERE ${tuple(t.key)} IN (SELECT ${pick(t.key.length)} FROM json_each(?))`).bind(`[${gone.join(",")}]`));
+        stmts.push(
+          db
+            .prepare(
+              `DELETE FROM ${t.name} WHERE ${tuple(t.key)} IN (SELECT ${pick(t.key.length)} FROM json_each(?))`,
+            )
+            .bind(`[${gone.join(",")}]`),
+        );
       if (bytes > MIRROR_BYTES) break;
     }
-    if (stmts.length) this.d1Bytes = (await db.batch(stmts)).at(-1)?.meta.size_after ?? this.d1Bytes;
+    if (stmts.length)
+      this.d1Bytes =
+        (await db.batch(stmts)).at(-1)?.meta.size_after ?? this.d1Bytes;
     // Only the outbox rows read here: a key changed again meanwhile has a newer row, and stays.
-    sql.exec("DELETE FROM mirror_outbox WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(sent));
-    return { empty: sent.length === page.length && page.length < MIRROR_KEYS, bookmark: db.getBookmark() };
+    sql.exec(
+      "DELETE FROM mirror_outbox WHERE n IN (SELECT value FROM json_each(?))",
+      JSON.stringify(sent),
+    );
+    return {
+      empty: sent.length === page.length && page.length < MIRROR_KEYS,
+      bookmark: db.getBookmark(),
+    };
   }
 }

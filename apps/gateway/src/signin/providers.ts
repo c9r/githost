@@ -30,21 +30,67 @@ export function providers(env: Env): Provider[] {
   const out: Provider[] = [];
   // The flow's cookies are signed with AUTH_SECRET: without it, no provider can be used.
   if (!trim(env.AUTH_SECRET)) return out;
-  const gh = { id: trim(env.AUTH_GITHUB_CLIENT_ID), secret: trim(env.AUTH_GITHUB_CLIENT_SECRET) };
+  const gh = {
+    id: trim(env.AUTH_GITHUB_CLIENT_ID),
+    secret: trim(env.AUTH_GITHUB_CLIENT_SECRET),
+  };
   if (gh.id && gh.secret) {
-    const web = trim(env.AUTH_GITHUB_URL).replace(/\/+$/, "") || "https://github.com";
+    const web =
+      trim(env.AUTH_GITHUB_URL).replace(/\/+$/, "") || "https://github.com";
     // github.com's API is api.github.com; a GitHub Enterprise Server's is <origin>/api/v3.
-    const api = trim(env.AUTH_GITHUB_API_URL).replace(/\/+$/, "") || (web === "https://github.com" ? "https://api.github.com" : `${web}/api/v3`);
-    if (trusted(web) && trusted(api)) out.push({ id: "github", name: "GitHub", kind: "github", clientId: gh.id, clientSecret: gh.secret, web, api });
-    else console.warn("signin: AUTH_GITHUB_URL / AUTH_GITHUB_API_URL must be https; GitHub sign-in is off");
+    const api =
+      trim(env.AUTH_GITHUB_API_URL).replace(/\/+$/, "") ||
+      (web === "https://github.com"
+        ? "https://api.github.com"
+        : `${web}/api/v3`);
+    if (trusted(web) && trusted(api))
+      out.push({
+        id: "github",
+        name: "GitHub",
+        kind: "github",
+        clientId: gh.id,
+        clientSecret: gh.secret,
+        web,
+        api,
+      });
+    else
+      console.warn(
+        "signin: AUTH_GITHUB_URL / AUTH_GITHUB_API_URL must be https; GitHub sign-in is off",
+      );
   }
-  const go = { id: trim(env.AUTH_GOOGLE_CLIENT_ID), secret: trim(env.AUTH_GOOGLE_CLIENT_SECRET) };
-  if (go.id && go.secret && trusted(trim(env.AUTH_GOOGLE_ISSUER) || GOOGLE_ISSUER))
-    out.push({ id: "google", name: "Google", kind: "oidc", clientId: go.id, clientSecret: go.secret, issuer: trim(env.AUTH_GOOGLE_ISSUER) || GOOGLE_ISSUER });
-  const oi = { issuer: trim(env.AUTH_OIDC_ISSUER), id: trim(env.AUTH_OIDC_CLIENT_ID), secret: trim(env.AUTH_OIDC_CLIENT_SECRET) };
-  if (oi.issuer && oi.id && oi.secret && !trusted(oi.issuer)) console.warn("signin: AUTH_OIDC_ISSUER must be https; OIDC sign-in is off");
+  const go = {
+    id: trim(env.AUTH_GOOGLE_CLIENT_ID),
+    secret: trim(env.AUTH_GOOGLE_CLIENT_SECRET),
+  };
+  if (
+    go.id &&
+    go.secret &&
+    trusted(trim(env.AUTH_GOOGLE_ISSUER) || GOOGLE_ISSUER)
+  )
+    out.push({
+      id: "google",
+      name: "Google",
+      kind: "oidc",
+      clientId: go.id,
+      clientSecret: go.secret,
+      issuer: trim(env.AUTH_GOOGLE_ISSUER) || GOOGLE_ISSUER,
+    });
+  const oi = {
+    issuer: trim(env.AUTH_OIDC_ISSUER),
+    id: trim(env.AUTH_OIDC_CLIENT_ID),
+    secret: trim(env.AUTH_OIDC_CLIENT_SECRET),
+  };
+  if (oi.issuer && oi.id && oi.secret && !trusted(oi.issuer))
+    console.warn("signin: AUTH_OIDC_ISSUER must be https; OIDC sign-in is off");
   else if (oi.issuer && oi.id && oi.secret)
-    out.push({ id: "oidc", name: trim(env.AUTH_OIDC_NAME) || "Single sign-on", kind: "oidc", clientId: oi.id, clientSecret: oi.secret, issuer: oi.issuer });
+    out.push({
+      id: "oidc",
+      name: trim(env.AUTH_OIDC_NAME) || "Single sign-on",
+      kind: "oidc",
+      clientId: oi.id,
+      clientSecret: oi.secret,
+      issuer: oi.issuer,
+    });
   return out;
 }
 
@@ -61,7 +107,11 @@ export function issuerOf(p: Provider): string {
 function trusted(u: string): boolean {
   try {
     const x = new URL(u);
-    return x.protocol === "https:" || (x.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(x.hostname));
+    return (
+      x.protocol === "https:" ||
+      (x.protocol === "http:" &&
+        ["127.0.0.1", "localhost", "[::1]"].includes(x.hostname))
+    );
   } catch {
     return false;
   }

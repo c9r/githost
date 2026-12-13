@@ -20,26 +20,54 @@ const fullRef = (r: string) => (r.startsWith("refs/") ? r : `refs/heads/${r}`);
 async function listOverlaps(c: V3Ctx): Promise<Response> {
   const ref = c.url.searchParams.get("ref");
   const path = c.url.searchParams.get("path");
-  if (!ref && !path) ghFail(422, "ref or path is required", { errors: [{ resource: "Overlap", field: "ref", code: "missing_field" }] });
+  if (!ref && !path)
+    ghFail(422, "ref or path is required", {
+      errors: [{ resource: "Overlap", field: "ref", code: "missing_field" }],
+    });
   const per = Number(c.url.searchParams.get("per_page") ?? API_ROWS);
-  const limit = Number.isFinite(per) && per >= 1 ? Math.min(Math.floor(per), API_ROWS) : API_ROWS;
-  const rows = (await c.repo.overlaps({ ...(ref ? { ref: fullRef(ref) } : {}), ...(path ? { path } : {}) }, limit)) as Hit[];
+  const limit =
+    Number.isFinite(per) && per >= 1
+      ? Math.min(Math.floor(per), API_ROWS)
+      : API_ROWS;
+  const rows = (await c.repo.overlaps(
+    { ...(ref ? { ref: fullRef(ref) } : {}), ...(path ? { path } : {}) },
+    limit,
+  )) as Hit[];
   const html = repoHtmlUrl(c.origin, c.full!);
   return ghJson(rows.map((h) => overlapShape(c, html, h)));
 }
 
 export function overlapShape(c: V3Ctx, html: string, h: Hit) {
-  const branch = h.ref.startsWith("refs/heads/") ? h.ref.slice("refs/heads/".length) : null;
+  const branch = h.ref.startsWith("refs/heads/")
+    ? h.ref.slice("refs/heads/".length)
+    : null;
   const api = `${c.origin}/api/v3/repos/${encodeURIComponent(c.full!.owner)}/${encodeURIComponent(c.full!.name)}`;
   return {
     path: h.path,
     ref: h.ref,
     branch,
-    pull_request: h.pr === null ? null : { number: h.pr, url: `${api}/pulls/${h.pr}`, html_url: `${html}/pull/${h.pr}` },
+    pull_request:
+      h.pr === null
+        ? null
+        : {
+            number: h.pr,
+            url: `${api}/pulls/${h.pr}`,
+            html_url: `${html}/pull/${h.pr}`,
+          },
     agent: { login: h.agent, type: h.agent_kind === "agent" ? "Bot" : "User" },
-    on_behalf_of: h.agent_kind === "agent" && h.author !== h.agent ? { login: h.author } : null,
+    on_behalf_of:
+      h.agent_kind === "agent" && h.author !== h.agent
+        ? { login: h.author }
+        : null,
     pushed_at: iso(h.last_push_at),
   };
 }
 
-export const routes: Route[] = [{ method: "GET", pattern: `${R}/overlaps`, action: "contents:read", handler: listOverlaps }];
+export const routes: Route[] = [
+  {
+    method: "GET",
+    pattern: `${R}/overlaps`,
+    action: "contents:read",
+    handler: listOverlaps,
+  },
+];

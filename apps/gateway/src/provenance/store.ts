@@ -25,7 +25,11 @@ export type ProvRow = {
 };
 
 /** What a push carries for provenance (git.ts): its `-o session=`, and its trailer sessions. */
-export type PushProvenance = { session: string | null; trailers: string[]; truncated: boolean };
+export type PushProvenance = {
+  session: string | null;
+  trailers: string[];
+  truncated: boolean;
+};
 
 /** Most rows one provenance() read returns (the blame join: one per distinct commit shown). */
 export const MAX_JOIN = 2000;
@@ -80,7 +84,9 @@ export function migrateProvenance(sql: SqlStorage): void {
 }
 
 /** A stored chain column back to links; [] when absent or unreadable. */
-export function parseChain(s: string | null | undefined): { id: number; login: string; type: string }[] {
+export function parseChain(
+  s: string | null | undefined,
+): { id: number; login: string; type: string }[] {
   if (!s) return [];
   try {
     const v = JSON.parse(s);
@@ -91,10 +97,16 @@ export function parseChain(s: string | null | undefined): { id: number; login: s
 }
 
 /** An agent's chain as the API shows it: [{login, id, type}], creator first. */
-export const chainJson = (c: { id: number; login: string; type: string }[] | null | undefined) => (c ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
+export const chainJson = (
+  c: { id: number; login: string; type: string }[] | null | undefined,
+) => (c ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
 
 /** A Bot's owner, from the actor (authorize's account): login and id, or nulls. */
-const ownerOf = (a: Actor) => ({ owner: a.owner ?? null, owner_id: a.owner ? (a.ownerId ?? null) : null, chain: a.chain?.length ? JSON.stringify(a.chain) : null });
+const ownerOf = (a: Actor) => ({
+  owner: a.owner ?? null,
+  owner_id: a.owner ? (a.ownerId ?? null) : null,
+  chain: a.chain?.length ? JSON.stringify(a.chain) : null,
+});
 
 /**
  * Attribute commits to the push or merge that brought them in: the first one keeps them
@@ -103,17 +115,50 @@ const ownerOf = (a: Actor) => ({ owner: a.owner ?? null, owner_id: a.owner ? (a.
  * session lands only on rows this push inserts, or on rows its own pusher (same account id)
  * recorded: another writer can't attach "why" to someone else's commit (D7's identity rule).
  */
-export function recordCommits(sql: SqlStorage, oids: string[], a: Actor, seq: number | null, at: number, session: string | null = null, via: Via = "push"): void {
+export function recordCommits(
+  sql: SqlStorage,
+  oids: string[],
+  a: Actor,
+  seq: number | null,
+  at: number,
+  session: string | null = null,
+  via: Via = "push",
+): void {
   const o = ownerOf(a);
   for (const oid of oids) {
-    const had = sql.exec<{ agent_id: number | null; session: string | null }>("SELECT agent_id, session FROM commit_pushes WHERE oid = ?", oid).toArray()[0];
+    const had = sql
+      .exec<{ agent_id: number | null; session: string | null }>(
+        "SELECT agent_id, session FROM commit_pushes WHERE oid = ?",
+        oid,
+      )
+      .toArray()[0];
     if (!had) {
       sql.exec(
         "INSERT INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via, chain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        oid, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, session, session ? via : null, o.chain,
+        oid,
+        a.name,
+        seq,
+        at,
+        a.id ?? null,
+        a.kind,
+        o.owner,
+        o.owner_id,
+        session,
+        session ? via : null,
+        o.chain,
       );
-    } else if (session && had.session === null && had.agent_id !== null && had.agent_id === (a.id ?? null)) {
-      sql.exec("UPDATE commit_pushes SET session = ?, session_via = ? WHERE oid = ? AND session IS NULL", session, via, oid);
+    } else if (
+      session &&
+      had.session === null &&
+      had.agent_id !== null &&
+      had.agent_id === (a.id ?? null)
+    ) {
+      sql.exec(
+        "UPDATE commit_pushes SET session = ?, session_via = ? WHERE oid = ? AND session IS NULL",
+        session,
+        via,
+        oid,
+      );
     }
   }
 }
@@ -122,33 +167,65 @@ export function recordCommits(sql: SqlStorage, oids: string[], a: Actor, seq: nu
  * A server rewrite (rebase merge): each new commit carries its original's stored session, with
  * `origin` the original's oid; the merger is its pusher. Bounded by the engine's REBASE_LIMIT.
  */
-export function recordRewrites(sql: SqlStorage, pairs: [string, string][], a: Actor, seq: number | null, at: number): void {
+export function recordRewrites(
+  sql: SqlStorage,
+  pairs: [string, string][],
+  a: Actor,
+  seq: number | null,
+  at: number,
+): void {
   const o = ownerOf(a);
   for (const [old, neu] of pairs) {
-    const src = sql.exec<{ session: string | null }>("SELECT session FROM commit_pushes WHERE oid = ?", old).toArray()[0];
+    const src = sql
+      .exec<{ session: string | null }>(
+        "SELECT session FROM commit_pushes WHERE oid = ?",
+        old,
+      )
+      .toArray()[0];
     sql.exec(
       "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via, origin, chain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      neu, a.name, seq, at, a.id ?? null, a.kind, o.owner, o.owner_id, src?.session ?? null, src?.session ? "rebase" : null, old, o.chain,
+      neu,
+      a.name,
+      seq,
+      at,
+      a.id ?? null,
+      a.kind,
+      o.owner,
+      o.owner_id,
+      src?.session ?? null,
+      src?.session ? "rebase" : null,
+      old,
+      o.chain,
     );
   }
 }
 
 /** The columns ref_log rows gain: who (by id), for whom, the push's session option, and the agent's chain (V2). */
-export function refLogProvenance(a: Actor): [number | null, string | null, number | null, string | null, string | null] {
+export function refLogProvenance(
+  a: Actor,
+): [number | null, string | null, number | null, string | null, string | null] {
   const o = ownerOf(a);
   return [a.id ?? null, o.owner, o.owner_id, a.session ?? null, o.chain];
 }
 
 /** A squash commit made by a merge: its trailer sessions show `via: "squash"`. */
 export function markSquash(sql: SqlStorage, oid: string): void {
-  sql.exec("UPDATE commit_pushes SET session_via = 'squash' WHERE oid = ? AND session IS NULL", oid);
+  sql.exec(
+    "UPDATE commit_pushes SET session_via = 'squash' WHERE oid = ? AND session IS NULL",
+    oid,
+  );
 }
 
 /** The push event's (and webhook's) `provenance`: from the principal and the push being applied. */
 export function pushEventProvenance(a: Actor, p: PushProvenance | null) {
   const o = ownerOf(a);
   return {
-    pushed_by: { login: a.name, id: a.id ?? null, type: a.kind === "agent" ? "Bot" : "User", kind: a.kind },
+    pushed_by: {
+      login: a.name,
+      id: a.id ?? null,
+      type: a.kind === "agent" ? "Bot" : "User",
+      kind: a.kind,
+    },
     on_behalf_of: o.owner ? { login: o.owner, id: o.owner_id } : null,
     // V2: from its creator up to a person ([] for a person or a root agent).
     chain: chainJson(a.chain),
@@ -159,12 +236,25 @@ export function pushEventProvenance(a: Actor, p: PushProvenance | null) {
 }
 
 /** Stored provenance per oid (at most MAX_JOIN oids read; the caller says the rest were cut). */
-export function provenanceRows(sql: SqlStorage, oids: string[]): Record<string, ProvRow> {
+export function provenanceRows(
+  sql: SqlStorage,
+  oids: string[],
+): Record<string, ProvRow> {
   const out: Record<string, ProvRow> = {};
   for (const oid of oids.slice(0, MAX_JOIN)) {
     const r =
-      sql.exec<ProvRow>("SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq, chain FROM commit_pushes WHERE oid = ?", oid).toArray()[0] ??
-      sql.exec<ProvRow>("SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq, chain FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1", oid).toArray()[0];
+      sql
+        .exec<ProvRow>(
+          "SELECT agent, agent_id, coalesce(kind, 'agent') AS kind, owner, owner_id, session, session_via, origin, at, seq, chain FROM commit_pushes WHERE oid = ?",
+          oid,
+        )
+        .toArray()[0] ??
+      sql
+        .exec<ProvRow>(
+          "SELECT agent, agent_id, kind, owner, owner_id, session, CASE WHEN session IS NULL THEN NULL ELSE 'push' END AS session_via, NULL AS origin, at, seq, chain FROM ref_log WHERE new = ? ORDER BY seq LIMIT 1",
+          oid,
+        )
+        .toArray()[0];
     if (r) out[oid] = r;
   }
   return out;
@@ -174,37 +264,86 @@ export function provenanceRows(sql: SqlStorage, oids: string[]): Record<string, 
  * A push to a branch that open pull requests follow: their summary keeps the push's sessions
  * (option and trailers), at most MAX_PULL_SESSIONS each (then `truncated`).
  */
-export function recordPullSessions(sql: SqlStorage, ref: string, a: Actor, p: PushProvenance, at: number): void {
-  const urls: [string, Via][] = [...(p.session ? [[p.session, "push"] as [string, Via]] : []), ...p.trailers.map((u) => [u, "trailer"] as [string, Via])];
+export function recordPullSessions(
+  sql: SqlStorage,
+  ref: string,
+  a: Actor,
+  p: PushProvenance,
+  at: number,
+): void {
+  const urls: [string, Via][] = [
+    ...(p.session ? [[p.session, "push"] as [string, Via]] : []),
+    ...p.trailers.map((u) => [u, "trailer"] as [string, Via]),
+  ];
   if (!urls.length && !p.truncated) return;
   if (!ref.startsWith("refs/heads/")) return;
   const pulls = sql
-    .exec<{ id: number }>("SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' LIMIT 100", ref)
+    .exec<{ id: number }>(
+      "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' LIMIT 100",
+      ref,
+    )
     .toArray();
-  for (const { id } of pulls) addPullSessions(sql, id, urls, a, at, p.truncated);
+  for (const { id } of pulls)
+    addPullSessions(sql, id, urls, a, at, p.truncated);
 }
 
-export function addPullSessions(sql: SqlStorage, pull: number, urls: [string, Via][], a: Actor, at: number, truncated = false): void {
+export function addPullSessions(
+  sql: SqlStorage,
+  pull: number,
+  urls: [string, Via][],
+  a: Actor,
+  at: number,
+  truncated = false,
+): void {
   const o = ownerOf(a);
   let over = truncated;
   for (const [url, via] of urls) {
-    if (sql.exec("SELECT 1 FROM pull_sessions WHERE pull = ? AND url = ?", pull, url).toArray().length) continue;
-    const n = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM pull_sessions WHERE pull = ?", pull).one().n;
+    if (
+      sql
+        .exec(
+          "SELECT 1 FROM pull_sessions WHERE pull = ? AND url = ?",
+          pull,
+          url,
+        )
+        .toArray().length
+    )
+      continue;
+    const n = sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM pull_sessions WHERE pull = ?",
+        pull,
+      )
+      .one().n;
     if (n >= MAX_PULL_SESSIONS) {
       over = true;
       break;
     }
     sql.exec(
       "INSERT INTO pull_sessions (pull, url, agent, agent_id, owner, owner_id, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      pull, url, a.name, a.id ?? null, o.owner, o.owner_id, via, at,
+      pull,
+      url,
+      a.name,
+      a.id ?? null,
+      o.owner,
+      o.owner_id,
+      via,
+      at,
     );
   }
-  if (over) sql.exec("UPDATE reviews SET sessions_truncated = 1 WHERE id = ?", pull);
+  if (over)
+    sql.exec("UPDATE reviews SET sessions_truncated = 1 WHERE id = ?", pull);
 }
 
 /** The pull's stored sessions (for the squash's trailers): at most MAX_PULL_SESSIONS. */
 export function pullSessionUrls(sql: SqlStorage, pull: number): string[] {
-  return sql.exec<{ url: string }>("SELECT url FROM pull_sessions WHERE pull = ? ORDER BY at, url LIMIT ?", pull, MAX_PULL_SESSIONS).toArray().map((r) => r.url);
+  return sql
+    .exec<{ url: string }>(
+      "SELECT url FROM pull_sessions WHERE pull = ? ORDER BY at, url LIMIT ?",
+      pull,
+      MAX_PULL_SESSIONS,
+    )
+    .toArray()
+    .map((r) => r.url);
 }
 
 /** Most ref_log rows a pull's agent list reads. */
@@ -213,23 +352,56 @@ const AGENTS = (inner: string) =>
   `SELECT agent, max(agent_id) AS agent_id, max(owner) AS owner, max(owner_id) AS owner_id FROM (${inner}) GROUP BY agent ORDER BY min(seq) LIMIT ?`;
 const LIVE = "new != '0000000000000000000000000000000000000000'";
 /** (ref, from seq, limit): through the ref_log(ref, seq) index, ≤ PULL_AGENTS_SCAN rows. */
-export const PULL_AGENTS_FROM = AGENTS(`SELECT agent, agent_id, owner, owner_id, seq FROM ref_log WHERE ref = ? AND seq >= ? AND ${LIVE} ORDER BY seq LIMIT ${PULL_AGENTS_SCAN}`);
+export const PULL_AGENTS_FROM = AGENTS(
+  `SELECT agent, agent_id, owner, owner_id, seq FROM ref_log WHERE ref = ? AND seq >= ? AND ${LIVE} ORDER BY seq LIMIT ${PULL_AGENTS_SCAN}`,
+);
 /** (ref, limit): the branch's latest pushes. */
-export const PULL_AGENTS_LATEST = AGENTS(`SELECT agent, agent_id, owner, owner_id, seq FROM ref_log WHERE ref = ? AND ${LIVE} ORDER BY seq DESC LIMIT ${PULL_AGENTS_SCAN}`);
+export const PULL_AGENTS_LATEST = AGENTS(
+  `SELECT agent, agent_id, owner, owner_id, seq FROM ref_log WHERE ref = ? AND ${LIVE} ORDER BY seq DESC LIMIT ${PULL_AGENTS_SCAN}`,
+);
 
 export type PullProvenance = {
-  sessions: { url: string; via: Via; pushed_by: { login: string; id: number | null } }[];
-  agents: { login: string; id: number | null; on_behalf_of: { login: string; id: number | null } | null }[];
+  sessions: {
+    url: string;
+    via: Via;
+    pushed_by: { login: string; id: number | null };
+  }[];
+  agents: {
+    login: string;
+    id: number | null;
+    on_behalf_of: { login: string; id: number | null } | null;
+  }[];
   truncated: boolean;
 };
 
 /** A pull's summary: its sessions and the agents that pushed its head branch (since it opened). */
-export function pullProvenance(sql: SqlStorage, pull: { id: number; headRef: string | null; author: string; createdAt: number }): PullProvenance {
+export function pullProvenance(
+  sql: SqlStorage,
+  pull: {
+    id: number;
+    headRef: string | null;
+    author: string;
+    createdAt: number;
+  },
+): PullProvenance {
   const sessions = sql
-    .exec<{ url: string; via: Via; agent: string; agent_id: number | null }>("SELECT url, via, agent, agent_id FROM pull_sessions WHERE pull = ? ORDER BY at, url LIMIT ?", pull.id, MAX_PULL_SESSIONS)
+    .exec<{ url: string; via: Via; agent: string; agent_id: number | null }>(
+      "SELECT url, via, agent, agent_id FROM pull_sessions WHERE pull = ? ORDER BY at, url LIMIT ?",
+      pull.id,
+      MAX_PULL_SESSIONS,
+    )
     .toArray()
-    .map((r) => ({ url: r.url, via: r.via, pushed_by: { login: r.agent, id: r.agent_id } }));
-  type A = { agent: string; agent_id: number | null; owner: string | null; owner_id: number | null };
+    .map((r) => ({
+      url: r.url,
+      via: r.via,
+      pushed_by: { login: r.agent, id: r.agent_id },
+    }));
+  type A = {
+    agent: string;
+    agent_id: number | null;
+    owner: string | null;
+    owner_id: number | null;
+  };
   // The agents that pushed its head branch from the push that made its first head on (that
   // update's seq, found by `new`); a pull whose first head no update made (an older row): its
   // branch's latest pushes. Either way at most PULL_AGENTS_SCAN rows, through ref_log(ref, seq).
@@ -237,15 +409,34 @@ export function pullProvenance(sql: SqlStorage, pull: { id: number; headRef: str
     ? (sql
         .exec<{ seq: number | null }>(
           "SELECT min(seq) AS seq FROM ref_log WHERE new = (SELECT head FROM revisions WHERE review = ? ORDER BY revision LIMIT 1) AND ref = ?",
-          pull.id, pull.headRef,
+          pull.id,
+          pull.headRef,
         )
         .toArray()[0]?.seq ?? null)
     : null;
-  const rows = pull.headRef ? sql.exec<A>(from === null ? PULL_AGENTS_LATEST : PULL_AGENTS_FROM, pull.headRef, ...(from === null ? [] : [from]), MAX_PULL_AGENTS).toArray() : [];
-  const truncated = !!sql.exec<{ t: number }>("SELECT sessions_truncated AS t FROM reviews WHERE id = ?", pull.id).toArray()[0]?.t;
+  const rows = pull.headRef
+    ? sql
+        .exec<A>(
+          from === null ? PULL_AGENTS_LATEST : PULL_AGENTS_FROM,
+          pull.headRef,
+          ...(from === null ? [] : [from]),
+          MAX_PULL_AGENTS,
+        )
+        .toArray()
+    : [];
+  const truncated = !!sql
+    .exec<{ t: number }>(
+      "SELECT sessions_truncated AS t FROM reviews WHERE id = ?",
+      pull.id,
+    )
+    .toArray()[0]?.t;
   return {
     sessions,
-    agents: rows.map((r) => ({ login: r.agent, id: r.agent_id, on_behalf_of: r.owner ? { login: r.owner, id: r.owner_id } : null })),
+    agents: rows.map((r) => ({
+      login: r.agent,
+      id: r.agent_id,
+      on_behalf_of: r.owner ? { login: r.owner, id: r.owner_id } : null,
+    })),
     truncated,
   };
 }
@@ -258,23 +449,60 @@ export type AttachResult =
  * Attach a session to commits by API (D7): all or nothing. For every oid the caller must be its
  * recorded pusher, that pusher's owner (by id), or a repo admin; its session must still be null.
  */
-export function attachSessions(sql: SqlStorage, who: { id: number | null; admin: boolean }, oids: string[], session: string): AttachResult {
+export function attachSessions(
+  sql: SqlStorage,
+  who: { id: number | null; admin: boolean },
+  oids: string[],
+  session: string,
+): AttachResult {
   const rows = provenanceRows(sql, oids);
   const unknown = oids.filter((o) => !rows[o]);
-  if (unknown.length) return { ok: false, status: 422, message: "no recorded push for these commits", commits: unknown };
-  const mine = (r: ProvRow) => who.admin || (who.id !== null && (r.agent_id === who.id || r.owner_id === who.id));
+  if (unknown.length)
+    return {
+      ok: false,
+      status: 422,
+      message: "no recorded push for these commits",
+      commits: unknown,
+    };
+  const mine = (r: ProvRow) =>
+    who.admin ||
+    (who.id !== null && (r.agent_id === who.id || r.owner_id === who.id));
   const forbidden = oids.filter((o) => !mine(rows[o]));
-  if (forbidden.length) return { ok: false, status: 403, message: "only the commit's pusher, its owner or a repository admin may attach a session", commits: forbidden };
+  if (forbidden.length)
+    return {
+      ok: false,
+      status: 403,
+      message:
+        "only the commit's pusher, its owner or a repository admin may attach a session",
+      commits: forbidden,
+    };
   const taken = oids.filter((o) => rows[o].session !== null);
-  if (taken.length) return { ok: false, status: 422, message: "these commits already have a session (sessions are write-once)", commits: taken };
+  if (taken.length)
+    return {
+      ok: false,
+      status: 422,
+      message: "these commits already have a session (sessions are write-once)",
+      commits: taken,
+    };
   for (const oid of oids) {
     const r = rows[oid];
     // A commit known only from the ref log gets its own row, as its first push recorded it.
     sql.exec(
       "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      oid, r.agent, r.seq, r.at, r.agent_id, r.kind, r.owner, r.owner_id,
+      oid,
+      r.agent,
+      r.seq,
+      r.at,
+      r.agent_id,
+      r.kind,
+      r.owner,
+      r.owner_id,
     );
-    sql.exec("UPDATE commit_pushes SET session = ?, session_via = 'api' WHERE oid = ? AND session IS NULL", session, oid);
+    sql.exec(
+      "UPDATE commit_pushes SET session = ?, session_via = 'api' WHERE oid = ? AND session IS NULL",
+      session,
+      oid,
+    );
   }
   return { ok: true, commits: oids };
 }

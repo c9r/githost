@@ -1,5 +1,8 @@
 /** A comment body split into paragraphs, fenced code and ```suggestion blocks (no HTML). */
-export type BodyPart = { k: "text"; text: string } | { k: "code"; text: string; lang: string } | { k: "suggestion"; lines: string[] };
+export type BodyPart =
+  | { k: "text"; text: string }
+  | { k: "code"; text: string; lang: string }
+  | { k: "suggestion"; lines: string[] };
 
 export function splitBody(text: string): BodyPart[] {
   const out: BodyPart[] = [];
@@ -21,7 +24,8 @@ export function splitBody(text: string): BodyPart[] {
     const close = fence[1]!;
     const body: string[] = [];
     let j = i + 1;
-    while (j < lines.length && !lines[j]!.trim().startsWith(close)) body.push(lines[j++]!);
+    while (j < lines.length && !lines[j]!.trim().startsWith(close))
+      body.push(lines[j++]!);
     i = j;
     if (fence[2] === "suggestion") out.push({ k: "suggestion", lines: body });
     else out.push({ k: "code", text: body.join("\n"), lang: fence[2] ?? "" });
@@ -30,19 +34,27 @@ export function splitBody(text: string): BodyPart[] {
   return out;
 }
 
-export const hasSuggestion = (text: string | null | undefined) => !!text && splitBody(text).some((p) => p.k === "suggestion");
+export const hasSuggestion = (text: string | null | undefined) =>
+  !!text && splitBody(text).some((p) => p.k === "suggestion");
 
-export type Inline = { k: "text"; text: string } | { k: "code"; text: string } | { k: "ref"; text: string; n: number } | { k: "mention"; text: string; login: string };
+export type Inline =
+  | { k: "text"; text: string }
+  | { k: "code"; text: string }
+  | { k: "ref"; text: string; n: number }
+  | { k: "mention"; text: string; login: string };
 
 /** Inline `code`, #123 references and @name mentions in a paragraph; the rest stays text. */
 export function inline(text: string): Inline[] {
   const out: Inline[] = [];
-  const re = /`([^`\n]+)`|(?<![\w&])#(\d+)\b|(?<![\w.])@([A-Za-z0-9][\w.-]*[\w])/g;
+  const re =
+    /`([^`\n]+)`|(?<![\w&])#(\d+)\b|(?<![\w.])@([A-Za-z0-9][\w.-]*[\w])/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
-    if (m.index! > last) out.push({ k: "text", text: text.slice(last, m.index) });
+    if (m.index! > last)
+      out.push({ k: "text", text: text.slice(last, m.index) });
     if (m[1] !== undefined) out.push({ k: "code", text: m[1] });
-    else if (m[2] !== undefined) out.push({ k: "ref", text: m[0], n: Number(m[2]) });
+    else if (m[2] !== undefined)
+      out.push({ k: "ref", text: m[0], n: Number(m[2]) });
     else out.push({ k: "mention", text: m[0], login: m[3]! });
     last = m.index! + m[0].length;
   }

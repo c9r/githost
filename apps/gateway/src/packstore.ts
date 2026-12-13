@@ -15,14 +15,16 @@ export const PART = 64 << 20;
  * for one response) live under `tmp/`, where an R2 lifecycle rule expires any a failed
  * response left behind (docs/DEPLOY.md).
  */
-export const packKey = (key: string) => (/\/(fetch|archive)-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`);
+export const packKey = (key: string) =>
+  /\/(fetch|archive)-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`;
 
 /**
  * Pack keys are `<repo>/<id>.pack`. Archives the engine builds (src/code/archive.ts) share the
  * same door: `<repo>/archive-<tree>-<prefix hash>.(tar.gz|zip)`, kept under `tmp/` too.
  */
 export const validPackKey = (key: string) =>
-  /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) || /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
+  /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) ||
+  /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
 
 /** Chunk size readPack emits. */
 const SLICE = 1 << 20;
@@ -32,7 +34,12 @@ const SLICE = 1 << 20;
  * through a BYOB reader in 1 MiB `readAtLeast` steps: R2 bodies arrive in small chunks, and
  * handing those through a JS stream one at a time costs far more than the bytes.
  */
-export function readPack(env: Env, key: string, offset: number, length: number): ReadableStream<Uint8Array> {
+export function readPack(
+  env: Env,
+  key: string,
+  offset: number,
+  length: number,
+): ReadableStream<Uint8Array> {
   let reader: ReadableStreamBYOBReader | null = null;
   let left = length;
   return new ReadableStream<Uint8Array>(
@@ -40,13 +47,19 @@ export function readPack(env: Env, key: string, offset: number, length: number):
       async pull(c) {
         if (left <= 0) return c.close();
         if (!reader) {
-          const obj = await env.PACKS.get(packKey(key), { range: { offset, length } });
+          const obj = await env.PACKS.get(packKey(key), {
+            range: { offset, length },
+          });
           if (!obj) return c.error(new Error(`missing pack ${key}`));
           reader = obj.body.getReader({ mode: "byob" });
         }
         const want = Math.min(SLICE, left);
-        const { value, done } = await reader.readAtLeast(want, new Uint8Array(want));
-        if (done || !value?.byteLength) return c.error(new Error(`short pack ${key}`));
+        const { value, done } = await reader.readAtLeast(
+          want,
+          new Uint8Array(want),
+        );
+        if (done || !value?.byteLength)
+          return c.error(new Error(`short pack ${key}`));
         left -= value.byteLength;
         c.enqueue(value);
         if (left <= 0) c.close();
@@ -66,7 +79,9 @@ export function readPack(env: Env, key: string, offset: number, length: number):
  * each hop pays per piece: under CPU contention that, not the bytes, set the time. A stream
  * that isn't a byte stream (a decompressed body) passes through as it is.
  */
-export function sliced(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+export function sliced(
+  body: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
   let reader: ReadableStreamBYOBReader;
   try {
     reader = body.getReader({ mode: "byob" });
@@ -76,7 +91,10 @@ export function sliced(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Ar
   return new ReadableStream<Uint8Array>(
     {
       async pull(c) {
-        const { value, done } = await reader.readAtLeast(SLICE, new Uint8Array(SLICE));
+        const { value, done } = await reader.readAtLeast(
+          SLICE,
+          new Uint8Array(SLICE),
+        );
         if (value?.byteLength) c.enqueue(value);
         if (done) c.close();
       },
@@ -127,7 +145,11 @@ export function repackMax(env: { REPACK_MAX_BYTES?: string }): number {
  * repository of roughly (MAX_STREAM_PACKS / 2) × rMax / 2 bytes or more. A frozen pack's
  * unreachable objects are never collected by repacks; see the notebook's "frozen-pack rewrite".
  */
-export function repackPlan(packs: { bytes: number; duplicates: number }[], max = MAX_STREAM_PACKS, rMax = Infinity): number[] | null {
+export function repackPlan(
+  packs: { bytes: number; duplicates: number }[],
+  max = MAX_STREAM_PACKS,
+  rMax = Infinity,
+): number[] | null {
   const idx = packs.flatMap((p, i) => (p.bytes > rMax / 2 ? [] : [i]));
   const u = idx.map((i) => packs[i]);
   const n = u.length;
@@ -137,7 +159,11 @@ export function repackPlan(packs: { bytes: number; duplicates: number }[], max =
   let from = Math.min(n - 1, share - 1, firstDup < 0 ? n : firstDup);
   let tail = u.slice(from).reduce((a, p) => a + p.bytes, 0);
   while (tail > rMax && from < n - 1) tail -= u[from++].bytes;
-  while (from > 0 && u[from - 1].bytes < 2 * tail && tail + u[from - 1].bytes <= rMax) {
+  while (
+    from > 0 &&
+    u[from - 1].bytes < 2 * tail &&
+    tail + u[from - 1].bytes <= rMax
+  ) {
     from--;
     tail += u[from].bytes;
   }

@@ -17,7 +17,10 @@ const PLACEHOLDER = String.raw`(?:<[^>\s]*>|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\{[^}
 export const RULES: [what: string, re: RegExp][] = [
   // A segment that starts with <, $ or { is a placeholder: the name class can't begin with one.
   ["home path", /\/(?:Users|home)\/[A-Za-z0-9._-]+\//],
-  ["Windows profile path", new RegExp(String.raw`[A-Za-z]:\\Users\\(?!${PLACEHOLDER})`, "i")],
+  [
+    "Windows profile path",
+    new RegExp(String.raw`[A-Za-z]:\\Users\\(?!${PLACEHOLDER})`, "i"),
+  ],
   ["program folder", /(?:~\/)?\.agent-programs\b/], // paths-ok
   ["home checkout", /~\/Code\//], // paths-ok
   ["dogfood folder", /\.githost-dogfood/], // paths-ok
@@ -41,7 +44,13 @@ const CANDIDATES = String.raw`/(Users|home)/|[A-Za-z]:\\Users\\|\.agent-programs
  * (`base`..HEAD): `file:line: …` or `commit <sha>: …`. Empty: clean.
  */
 export function checkPaths(root: string, base = "origin/main"): string[] {
-  const git = (...a: string[]): string => execFileSync("git", a, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  const git = (...a: string[]): string =>
+    execFileSync("git", a, {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
   const out: string[] = [];
   let grep = "";
   try {
@@ -54,7 +63,10 @@ export function checkPaths(root: string, base = "origin/main"): string[] {
     const m = /^([^:]+):(\d+):(.*)$/.exec(l);
     if (!m) continue;
     const hits = pathHits(m[3]);
-    if (hits.length) out.push(`${m[1]}:${m[2]}: ${hits.join(", ")}: ${m[3].trim().slice(0, 160)}`);
+    if (hits.length)
+      out.push(
+        `${m[1]}:${m[2]}: ${hits.join(", ")}: ${m[3].trim().slice(0, 160)}`,
+      );
   }
   let log = "";
   try {
@@ -66,7 +78,10 @@ export function checkPaths(root: string, base = "origin/main"): string[] {
     const [sha, ...body] = c.split("\n");
     for (const line of body) {
       const hits = pathHits(line);
-      if (hits.length) out.push(`commit ${sha.slice(0, 8)}: ${hits.join(", ")}: ${line.trim().slice(0, 160)}`);
+      if (hits.length)
+        out.push(
+          `commit ${sha.slice(0, 8)}: ${hits.join(", ")}: ${line.trim().slice(0, 160)}`,
+        );
     }
   }
   return out;

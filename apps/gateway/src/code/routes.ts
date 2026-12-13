@@ -8,7 +8,14 @@ import { parseRepo, repoHtmlUrl } from "../accounts/names";
 import { type Env, json, publicOrigin, type repoStub } from "../env";
 import { commitPeople } from "../pulls/people";
 import { type ArchiveFormat, archiveResponse } from "./archive";
-import { codeEngine, codeJson, EngineError, type RepoState, resolveRef, shortRef } from "./engine";
+import {
+  codeEngine,
+  codeJson,
+  EngineError,
+  type RepoState,
+  resolveRef,
+  shortRef,
+} from "./engine";
 
 export interface CodeCtx {
   env: Env;
@@ -38,7 +45,19 @@ export interface Commit {
 }
 
 /** The areas this module answers under `/api/repos/:repo/`. */
-export const CODE_AREAS = new Set(["commits", "compare", "tree", "blob", "raw", "blame", "archive", "highlight", "readme", "branches", "tags"]);
+export const CODE_AREAS = new Set([
+  "commits",
+  "compare",
+  "tree",
+  "blob",
+  "raw",
+  "blame",
+  "archive",
+  "highlight",
+  "readme",
+  "branches",
+  "tags",
+]);
 
 class Fail extends Error {
   constructor(
@@ -60,19 +79,28 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const TREE_MAX = 10_000;
 const intParam = (v: string | null, def: number, max: number): number => {
   const n = v === null ? def : Number(v);
-  return Number.isInteger(n) && n >= 0 ? Math.min(n, max) : fail(400, "bad integer parameter");
+  return Number.isInteger(n) && n >= 0
+    ? Math.min(n, max)
+    : fail(400, "bad integer parameter");
 };
 
 /**
  * One Repo DO call: who pushed each commit (attribution beside authorship), and its provenance
  * (provenance/shape.ts: pusher and owner by id, and its sessions with the commit's trailers).
  */
-export async function withPushedBy(c: { stub: CodeCtx["stub"] }, commits: Commit[]) {
+export async function withPushedBy(
+  c: { stub: CodeCtx["stub"] },
+  commits: Commit[],
+) {
   if (!commits.length) return [];
   const rows = await c.stub.provenance(commits.map((x) => x.oid));
   return commits.map(({ tree: _tree, sessions, ...x }) => {
     const r = rows[x.oid];
-    return { ...x, pushedBy: r ? { agent: r.agent, at: r.at, seq: r.seq } : null, provenance: provenanceJson(r, sessions) };
+    return {
+      ...x,
+      pushedBy: r ? { agent: r.agent, at: r.at, seq: r.seq } : null,
+      provenance: provenanceJson(r, sessions),
+    };
   });
 }
 
@@ -80,20 +108,27 @@ export async function withPushedBy(c: { stub: CodeCtx["stub"] }, commits: Commit
  * Blame's commits gain `provenance` (one Repo DO call over the distinct commits shown, at most
  * MAX_JOIN; past it `provenance_truncated`). `ranges` lets an agent ask for one line.
  */
-export async function withBlameProvenance<T extends { commits: Record<string, object> }>(stub: CodeCtx["stub"], out: T): Promise<T & { provenance_truncated?: true }> {
+export async function withBlameProvenance<
+  T extends { commits: Record<string, object> },
+>(stub: CodeCtx["stub"], out: T): Promise<T & { provenance_truncated?: true }> {
   const oids = Object.keys(out.commits);
   if (!oids.length) return out;
   // The commits object is edited in place: the caller returns `out` (or this) as the response.
   const rows = await stub.provenance(oids.slice(0, MAX_JOIN));
   for (const oid of oids.slice(0, MAX_JOIN)) {
-    const x = out.commits[oid] as Record<string, unknown> & { sessions?: string[] };
+    const x = out.commits[oid] as Record<string, unknown> & {
+      sessions?: string[];
+    };
     const { sessions } = x;
     delete x.sessions;
     x.provenance = provenanceJson(rows[oid], sessions);
   }
   // Past the cap the rest have no provenance, and drop their raw `sessions` too: one shape.
-  for (const oid of oids.slice(MAX_JOIN)) delete (out.commits[oid] as { sessions?: string[] }).sessions;
-  return oids.length > MAX_JOIN ? { ...out, provenance_truncated: true as const } : out;
+  for (const oid of oids.slice(MAX_JOIN))
+    delete (out.commits[oid] as { sessions?: string[] }).sessions;
+  return oids.length > MAX_JOIN
+    ? { ...out, provenance_truncated: true as const }
+    : out;
 }
 
 function resolve(s: RepoState, ref: string | null) {
@@ -108,9 +143,16 @@ const INLINE = 1 << 20;
  * Read at most `cap` + 1 bytes of a body and the body's size, without holding more: the size
  * comes from content-length (and the rest is cancelled), or by counting the rest unkept.
  */
-async function readCapped(res: Response, cap: number): Promise<{ head: Uint8Array; size: number }> {
+async function readCapped(
+  res: Response,
+  cap: number,
+): Promise<{ head: Uint8Array; size: number }> {
   // The engine states the whole size (x-githost-size) and, asked for `head`, sends no more.
-  const declared = Number(res.headers.get("x-githost-size") ?? res.headers.get("content-length") ?? NaN);
+  const declared = Number(
+    res.headers.get("x-githost-size") ??
+      res.headers.get("content-length") ??
+      NaN,
+  );
   const chunks: Uint8Array[] = [];
   let kept = 0;
   let size = 0;
@@ -146,7 +188,10 @@ function blobOut(path: string, oid: string, data: Uint8Array, size: number) {
   if (size <= INLINE) {
     if (!binary) {
       try {
-        content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(data);
+        content = new TextDecoder("utf-8", {
+          fatal: true,
+          ignoreBOM: false,
+        }).decode(data);
       } catch {
         // not UTF-8: fall back to base64
       }
@@ -154,37 +199,63 @@ function blobOut(path: string, oid: string, data: Uint8Array, size: number) {
     if (content === null) {
       encoding = "base64";
       let s = "";
-      for (let i = 0; i < data.length; i += 0x8000) s += String.fromCharCode(...data.subarray(i, i + 0x8000));
+      for (let i = 0; i < data.length; i += 0x8000)
+        s += String.fromCharCode(...data.subarray(i, i + 0x8000));
       content = btoa(s);
     }
   }
-  return { path: path.replace(/^\/+|\/+$/g, ""), oid, size, binary, content, encoding };
+  return {
+    path: path.replace(/^\/+|\/+$/g, ""),
+    oid,
+    size,
+    binary,
+    content,
+    encoding,
+  };
 }
 
 /** Ranges as `1-10,20-30` → [[1,10],[20,30]]. */
 export function parseRanges(v: string | null): [number, number][] | null {
   if (!v) return null;
   return v.split(",").map((r) => {
-    const m = /^(\d+)(?:-(\d+))?$/.exec(r.trim()) ?? fail(400, "ranges must look like 1-10,20-30");
+    const m =
+      /^(\d+)(?:-(\d+))?$/.exec(r.trim()) ??
+      fail(400, "ranges must look like 1-10,20-30");
     const a = Number(m![1]);
     const b = m![2] ? Number(m![2]) : a;
-    return a >= 1 && b >= a ? ([a, b] as [number, number]) : fail(400, "ranges are 1-based, start <= end");
+    return a >= 1 && b >= a
+      ? ([a, b] as [number, number])
+      : fail(400, "ranges are 1-based, start <= end");
   });
 }
 
 /** Handles `rest` = [area, ...] under `/api/repos/:repo/`; null if not this module's. */
-export async function codeApi(req: Request, c: CodeCtx, url: URL, rest: string[]): Promise<Response | null> {
+export async function codeApi(
+  req: Request,
+  c: CodeCtx,
+  url: URL,
+  rest: string[],
+): Promise<Response | null> {
   const [a, b, ...more] = rest;
-  if (!CODE_AREAS.has(a) || (req.method !== "GET" && req.method !== "HEAD")) return null;
+  if (!CODE_AREAS.has(a) || (req.method !== "GET" && req.method !== "HEAD"))
+    return null;
   try {
     return await route(req, c, url, a, b, more);
   } catch (e) {
-    if (e instanceof Fail || e instanceof EngineError) return json({ error: e.message }, e.status);
+    if (e instanceof Fail || e instanceof EngineError)
+      return json({ error: e.message }, e.status);
     throw e;
   }
 }
 
-async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | undefined, more: string[]): Promise<Response | null> {
+async function route(
+  req: Request,
+  c: CodeCtx,
+  url: URL,
+  a: string,
+  b: string | undefined,
+  more: string[],
+): Promise<Response | null> {
   const { env, repo, key } = c;
   const q = url.searchParams;
 
@@ -192,7 +263,13 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const s = await c.state(b ? [] : [q.get("ref")]);
     if (b) {
       if (!HEX40.test(b) || more.length) fail(404, "unknown commit");
-      const commit = await codeJson<Commit & { files: unknown[] }>(env, key, "commit", s.packs, { oid: b });
+      const commit = await codeJson<Commit & { files: unknown[] }>(
+        env,
+        key,
+        "commit",
+        s.packs,
+        { oid: b },
+      );
       return json((await withPushedBy(c, [commit]))[0]);
     }
     if (!s.head && !q.get("ref")) return json([]);
@@ -201,12 +278,18 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const path = q.get("path");
     if (path !== null || q.get("cursor") !== null) {
       // History by path: bounded per request; the next page's cursor is in the Link header.
-      const h = await codeJson<{ commits: Commit[]; next: string | null }>(env, key, "history", s.packs, {
-        start: [oid],
-        path: path ?? "",
-        limit,
-        cursor: q.get("cursor") ?? undefined,
-      });
+      const h = await codeJson<{ commits: Commit[]; next: string | null }>(
+        env,
+        key,
+        "history",
+        s.packs,
+        {
+          start: [oid],
+          path: path ?? "",
+          limit,
+          cursor: q.get("cursor") ?? undefined,
+        },
+      );
       const res = json(await withPushedBy(c, h.commits));
       if (h.next) {
         const next = new URL(url);
@@ -215,7 +298,11 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
       }
       return res;
     }
-    const commits = await codeJson<Commit[]>(env, key, "log", s.packs, { start: [oid], limit, after: q.get("after") });
+    const commits = await codeJson<Commit[]>(env, key, "log", s.packs, {
+      start: [oid],
+      limit,
+      after: q.get("after"),
+    });
     return json(await withPushedBy(c, commits));
   }
 
@@ -223,15 +310,26 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const s = await c.state([q.get("base"), q.get("head")]);
     const base = resolve(s, q.get("base"));
     const head = resolve(s, q.get("head") ?? fail(400, "head is required"));
-    const cmp = await codeJson<{ commits: Commit[] } & Record<string, unknown>>(env, key, "compare", s.packs, {
-      base: base.oid,
-      head: head.oid,
-      page: intParam(q.get("page"), 1, 1_000_000) || 1,
-      perPage: intParam(q.get("per_page"), 250, 250) || 250,
-      // hl=1: files[] carry per-line highlighting tokens (docs/API.md, "Compare").
-      hl: q.get("hl") === "1",
+    const cmp = await codeJson<{ commits: Commit[] } & Record<string, unknown>>(
+      env,
+      key,
+      "compare",
+      s.packs,
+      {
+        base: base.oid,
+        head: head.oid,
+        page: intParam(q.get("page"), 1, 1_000_000) || 1,
+        perPage: intParam(q.get("per_page"), 250, 250) || 250,
+        // hl=1: files[] carry per-line highlighting tokens (docs/API.md, "Compare").
+        hl: q.get("hl") === "1",
+      },
+    );
+    return json({
+      ...cmp,
+      baseRef: base.ref,
+      headRef: head.ref,
+      commits: await withPushedBy(c, cmp.commits),
     });
-    return json({ ...cmp, baseRef: base.ref, headRef: head.ref, commits: await withPushedBy(c, cmp.commits) });
   }
 
   if ((a === "tree" || a === "blob" || a === "raw") && !b) {
@@ -241,15 +339,26 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     if (a === "tree") {
       // At most `limit` entries (default and most TREE_MAX); past it `truncated` (#103).
       const limit = intParam(q.get("limit"), TREE_MAX, TREE_MAX) || TREE_MAX;
-      const t = await codeJson<Record<string, unknown>>(env, key, "tree", s.packs, { commit: oid, path, recursive: q.get("recursive") === "1", limit });
+      const t = await codeJson<Record<string, unknown>>(
+        env,
+        key,
+        "tree",
+        s.packs,
+        { commit: oid, path, recursive: q.get("recursive") === "1", limit },
+      );
       return json({ ref, ...t });
     }
     // /api blob needs only INLINE + 1 bytes and the size; raw streams the whole file (#104).
-    const res = await codeEngine(env, key, "blob", s.packs, { commit: oid, path, ...(a === "blob" ? { head: INLINE + 1 } : {}) });
+    const res = await codeEngine(env, key, "blob", s.packs, {
+      commit: oid,
+      path,
+      ...(a === "blob" ? { head: INLINE + 1 } : {}),
+    });
     if (res.status === 404) fail(404, "file not found");
     if (!res.ok) fail(502, "engine error");
     const oidHdr = res.headers.get("x-githost-oid") ?? "";
-    if (a === "raw") return new Response(res.body, { headers: rawHeaders(path, oidHdr) });
+    if (a === "raw")
+      return new Response(res.body, { headers: rawHeaders(path, oidHdr) });
     // Past INLINE, content is null: the Worker never holds more than INLINE + 1 bytes of a blob.
     const { head, size } = await readCapped(res, INLINE);
     return json(blobOut(path, oidHdr, head, size));
@@ -261,21 +370,43 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
     const path = q.get("path") ?? "";
-    const h = await codeJson<Record<string, unknown>>(env, key, "highlight", s.packs, { commit: oid, path });
+    const h = await codeJson<Record<string, unknown>>(
+      env,
+      key,
+      "highlight",
+      s.packs,
+      { commit: oid, path },
+    );
     return json({ ref, path, ...h });
   }
 
   if (a === "readme" && !b) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
-    const out = await codeJson<Record<string, unknown>>(env, key, "readme", s.packs, { commit: oid, path: q.get("path") ?? "", file: true, links: readmeLinks(repo, ref) });
+    const out = await codeJson<Record<string, unknown>>(
+      env,
+      key,
+      "readme",
+      s.packs,
+      {
+        commit: oid,
+        path: q.get("path") ?? "",
+        file: true,
+        links: readmeLinks(repo, ref),
+      },
+    );
     return json({ ref, commit: oid, ...out });
   }
   if (a === "blame" && !b) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
     const path = q.get("path") || fail(400, "path is required");
-    const out = await codeJson<{ commits: Record<string, { author: { email: string } }> } & Record<string, unknown>>(env, key, "blame", s.packs, {
+    const out = await codeJson<
+      { commits: Record<string, { author: { email: string } }> } & Record<
+        string,
+        unknown
+      >
+    >(env, key, "blame", s.packs, {
       commit: oid,
       path,
       ranges: parseRanges(q.get("ranges")),
@@ -284,12 +415,18 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     // call, none when no email does. A claim, as on GitHub; provenance is the verified field
     // (one Repo DO call, beside it).
     const [person, joined] = await Promise.all([
-      commitPeople(env, publicOrigin(env, url), Object.values(out.commits).map((x) => x.author.email)),
+      commitPeople(
+        env,
+        publicOrigin(env, url),
+        Object.values(out.commits).map((x) => x.author.email),
+      ),
       withBlameProvenance(c.stub, out),
     ]);
     for (const x of Object.values(out.commits)) {
       const p = person(x.author.email);
-      (x as Record<string, unknown>).account = p ? { login: p.login, type: p.type } : null;
+      (x as Record<string, unknown>).account = p
+        ? { login: p.login, type: p.type }
+        : null;
     }
     return json({ ref, ...joined });
   }
@@ -303,9 +440,14 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const perPage = intParam(q.get("per_page"), 30, 100) || 30;
     const page = intParam(q.get("page"), 1, 100_000) || 1;
     const heads = s.refs.filter((r) => r.name.startsWith("refs/heads/"));
-    const base = s.head ? (s.refs.find((r) => r.name === s.head)?.oid ?? null) : null;
+    const base = s.head
+      ? (s.refs.find((r) => r.name === s.head)?.oid ?? null)
+      : null;
     const [out, pulls] = await Promise.all([
-      codeJson<{ total: number; branches: { name: string; author: { email: string } }[] }>(env, key, "branches", s.packs, {
+      codeJson<{
+        total: number;
+        branches: { name: string; author: { email: string } }[];
+      }>(env, key, "branches", s.packs, {
         base,
         default: s.head ?? null,
         tips: heads.map((r) => [r.name, r.oid]),
@@ -313,23 +455,55 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
         perPage,
       }),
       heads.length > 1
-        ? c.stub.pulls({ state: "open", head: null, base: null, sort: "updated", direction: "desc", page: 1, perPage: 100 })
+        ? c.stub.pulls({
+            state: "open",
+            head: null,
+            base: null,
+            sort: "updated",
+            direction: "desc",
+            page: 1,
+            perPage: 100,
+          })
         : Promise.resolve({ items: [], total: 0 }),
     ]);
-    const byHead = new Map<string, { number: number; title: string; state: string; draft: boolean }>();
+    const byHead = new Map<
+      string,
+      { number: number; title: string; state: string; draft: boolean }
+    >();
     for (const p of pulls.items)
       if (p.pull.headRef && !byHead.has(p.pull.headRef))
-        byHead.set(p.pull.headRef, { number: p.pull.id, title: p.issue.title, state: p.pull.state, draft: !!p.pull.draft });
-    const person = await commitPeople(env, publicOrigin(env, url), out.branches.map((x) => x.author.email));
+        byHead.set(p.pull.headRef, {
+          number: p.pull.id,
+          title: p.issue.title,
+          state: p.pull.state,
+          draft: !!p.pull.draft,
+        });
+    const person = await commitPeople(
+      env,
+      publicOrigin(env, url),
+      out.branches.map((x) => x.author.email),
+    );
     const pages = Math.max(1, Math.ceil(out.total / perPage));
     const res = json({
       default: s.head ?? null,
       total: out.total,
       page,
       perPage,
-      branches: out.branches.map((x) => ({ ...x, default: x.name === s.head, protected: c.isProtected?.(x.name) ?? false, account: ((p) => (p ? { login: p.login, type: p.type } : null))(person(x.author.email)), pull: byHead.get(x.name) ?? null })),
+      branches: out.branches.map((x) => ({
+        ...x,
+        default: x.name === s.head,
+        protected: c.isProtected?.(x.name) ?? false,
+        account: ((p) => (p ? { login: p.login, type: p.type } : null))(
+          person(x.author.email),
+        ),
+        pull: byHead.get(x.name) ?? null,
+      })),
     });
-    if (page < pages) res.headers.set("link", `<${url.pathname}?page=${page + 1}&per_page=${perPage}>; rel="next"`);
+    if (page < pages)
+      res.headers.set(
+        "link",
+        `<${url.pathname}?page=${page + 1}&per_page=${perPage}>; rel="next"`,
+      );
     return res;
   }
 
@@ -341,11 +515,25 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
     const perPage = intParam(q.get("per_page"), 30, 100) || 30;
     const page = intParam(q.get("page"), 1, 100_000) || 1;
     const tags = s.refs.filter((r) => r.name.startsWith("refs/tags/"));
-    const out = await codeJson<{ total: number; branches: { name: string; oid: string; author: { name: string; email: string; at: number }; committedAt: number }[] }>(
-      env, key, "branches", s.packs, { base: null, default: null, tips: tags.map((r) => [r.name, r.peeled ?? r.oid]), page, perPage },
-    );
+    const out = await codeJson<{
+      total: number;
+      branches: {
+        name: string;
+        oid: string;
+        author: { name: string; email: string; at: number };
+        committedAt: number;
+      }[];
+    }>(env, key, "branches", s.packs, {
+      base: null,
+      default: null,
+      tips: tags.map((r) => [r.name, r.peeled ?? r.oid]),
+      page,
+      perPage,
+    });
     const names = out.branches.map((x) => x.name.slice("refs/tags/".length));
-    const rel = new Map((await c.stub.releasesForTags(names)).map((r) => [r.tag, r]));
+    const rel = new Map(
+      (await c.stub.releasesForTags(names)).map((r) => [r.tag, r]),
+    );
     const pages = Math.max(1, Math.ceil(out.total / perPage));
     const res = json({
       total: out.total,
@@ -353,19 +541,41 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
       perPage,
       tags: out.branches.map((x, i) => {
         const r = rel.get(names[i]);
-        return { name: names[i], oid: x.oid, author: x.author, committedAt: x.committedAt, release: r ? { id: r.id, name: r.name, prerelease: !!r.prerelease } : null };
+        return {
+          name: names[i],
+          oid: x.oid,
+          author: x.author,
+          committedAt: x.committedAt,
+          release: r
+            ? { id: r.id, name: r.name, prerelease: !!r.prerelease }
+            : null,
+        };
       }),
     });
-    if (page < pages) res.headers.set("link", `<${url.pathname}?page=${page + 1}&per_page=${perPage}>; rel="next"`);
+    if (page < pages)
+      res.headers.set(
+        "link",
+        `<${url.pathname}?page=${page + 1}&per_page=${perPage}>; rel="next"`,
+      );
     return res;
   }
 
   if (a === "archive" && b && !more.length) {
     // /archive/<ref>.tar.gz | /archive/<ref>.zip (a ref with slashes: encode them as %2F)
-    const m = /^(.+)\.(tar\.gz|zip)$/.exec(b) ?? fail(404, "use archive/<ref>.tar.gz or archive/<ref>.zip");
+    const m =
+      /^(.+)\.(tar\.gz|zip)$/.exec(b) ??
+      fail(404, "use archive/<ref>.tar.gz or archive/<ref>.zip");
     const s = await c.state([m![1]]);
     const r = resolve(s, m![1]);
-    return archiveResponse(env, key, s.packs, r.oid, m![2] as ArchiveFormat, `${repo.replace("/", "-")}-${shortRef(r.ref, r.oid)}`, req.method);
+    return archiveResponse(
+      env,
+      key,
+      s.packs,
+      r.oid,
+      m![2] as ArchiveFormat,
+      `${repo.replace("/", "-")}-${shortRef(r.ref, r.oid)}`,
+      req.method,
+    );
   }
   return null;
 }
@@ -374,16 +584,35 @@ async function route(req: Request, c: CodeCtx, url: URL, a: string, b: string | 
  * Where a README's relative links go: the web UI's blob and tree pages at the ref, and raw bytes
  * for images. `{path}` is filled in by the engine.
  */
-export function readmeLinks(repo: string, ref: string): { blob: string; tree: string; raw: string } {
+export function readmeLinks(
+  repo: string,
+  ref: string,
+): { blob: string; tree: string; raw: string } {
   // Pages are /<owner>/<name>/… (repoHtmlUrl without an origin); the API takes the handle as one
   // encoded segment.
-  const page = repoHtmlUrl("", parseRepo(repo) ?? fail(404, "repository not found"));
+  const page = repoHtmlUrl(
+    "",
+    parseRepo(repo) ?? fail(404, "repository not found"),
+  );
   const api = encodeURIComponent(repo);
   const at = new URLSearchParams({ ref }).toString();
-  return { blob: `${page}/blob?${at}&path={path}`, tree: `${page}/tree?${at}&path={path}`, raw: `/api/repos/${api}/raw?${at}&path={path}` };
+  return {
+    blob: `${page}/blob?${at}&path={path}`,
+    tree: `${page}/tree?${at}&path={path}`,
+    raw: `/api/repos/${api}/raw?${at}&path={path}`,
+  };
 }
 
-const IMAGE_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", svg: "image/svg+xml", ico: "image/x-icon" };
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+  ico: "image/x-icon",
+};
 
 /**
  * Raw bytes are served as what they are only for images (so a README's images render); anything
@@ -397,7 +626,8 @@ export function rawHeaders(path: string, oid: string): HeadersInit {
     "x-content-type-options": "nosniff",
     // Other sites can't embed a private file through a signed-in viewer's cookie.
     "cross-origin-resource-policy": "same-origin",
-    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "content-security-policy":
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     etag: `"${oid}"`,
   };
 }

@@ -12,7 +12,17 @@ import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import { ACCEPTANCE_TENANT } from "../tenant";
 import { INDEX_DELAY_S } from "../search/seam";
-import { isOrgEvent, isRepoEvent, byteSize, MAX_BATCH_BYTES, MAX_BATCH_MESSAGES, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./emit";
+import {
+  isOrgEvent,
+  isRepoEvent,
+  byteSize,
+  MAX_BATCH_BYTES,
+  MAX_BATCH_MESSAGES,
+  type OrgEvent,
+  type QueueBody,
+  type RepoEvent,
+  type StateMessage,
+} from "./emit";
 import type { RepoFactsChange, VisibilityChange } from "../registry";
 import { registryWrite, tenantsOfLogins } from "../registry-client";
 
@@ -30,43 +40,83 @@ export const Q = {
 } as const;
 
 /** A queue producer binding (search's lives in its SearchEnv). */
-type Route = { binding: string; wants: (b: QueueBody) => boolean; delaySeconds?: number };
+type Route = {
+  binding: string;
+  wants: (b: QueueBody) => boolean;
+  delaySeconds?: number;
+};
 
-
-type PushPayload = { ref?: string; created?: boolean; deleted?: boolean; default_branch?: string | null; outgoing_pulls?: unknown[] };
+type PushPayload = {
+  ref?: string;
+  created?: boolean;
+  deleted?: boolean;
+  default_branch?: string | null;
+  outgoing_pulls?: unknown[];
+};
 
 export function collabWants(b: QueueBody): boolean {
   if (!isRepoEvent(b)) return false;
   if (b.type === "push") {
     const p = b.payload as PushPayload;
     if ((p.outgoing_pulls?.length ?? 0) > 0) return true;
-    return !p.created && !p.deleted && !!p.default_branch && p.ref === `refs/heads/${p.default_branch}`;
+    return (
+      !p.created &&
+      !p.deleted &&
+      !!p.default_branch &&
+      p.ref === `refs/heads/${p.default_branch}`
+    );
   }
   // A pull request's head (or its being reopened) is new: its code owners (pulls/owners.ts).
-  if (b.type === "pull_request") return b.action === "opened" || b.action === "synchronize" || b.action === "reopened";
+  if (b.type === "pull_request")
+    return (
+      b.action === "opened" ||
+      b.action === "synchronize" ||
+      b.action === "reopened"
+    );
   if (b.type === "repository" && b.action === "deleted") {
-    const l = (b.payload as { fork_links?: { outgoing_pulls?: unknown[]; incoming_forks?: unknown[] } }).fork_links;
-    return (l?.outgoing_pulls?.length ?? 0) + (l?.incoming_forks?.length ?? 0) > 0;
+    const l = (
+      b.payload as {
+        fork_links?: { outgoing_pulls?: unknown[]; incoming_forks?: unknown[] };
+      }
+    ).fork_links;
+    return (
+      (l?.outgoing_pulls?.length ?? 0) + (l?.incoming_forks?.length ?? 0) > 0
+    );
   }
   if (b.type === "collab.auto_merge") return true;
   // The merge queue's steps (pulls/queue.ts): one entry each.
   if (b.type === "collab.queue") return true;
-  return b.type === "collab.cross_reference_out" && b.repo.visibility === "public";
+  return (
+    b.type === "collab.cross_reference_out" && b.repo.visibility === "public"
+  );
 }
 
 /** Downstream queues and what each one gets (the envelope, unchanged). */
 export const ROUTES: Route[] = [
   { binding: "INDEX_QUEUE", wants: () => true },
-  { binding: "CI_QUEUE", wants: (b) => b.type === "push" || b.type === "pull_request" || b.type === "merge_group" },
+  {
+    binding: "CI_QUEUE",
+    wants: (b) =>
+      b.type === "push" ||
+      b.type === "pull_request" ||
+      b.type === "merge_group",
+  },
   // Collab (pulls/consumer.ts), from the envelope's data alone: pushes whose Repo DO named the
   // branch's outgoing fork pull requests; pushes that move the default branch (their commit
   // messages close and reference issues); a public repository's references to other ones.
   { binding: "COLLAB_QUEUE", wants: collabWants },
   // Notifications, and involvement snapshots for the involved people's Inbox DOs (search/involve.ts).
-  { binding: "NOTIFY_QUEUE", wants: (b) => isRepoEvent(b) && (!!b.notify?.participants.length || !!b.involved) },
+  {
+    binding: "NOTIFY_QUEUE",
+    wants: (b) =>
+      isRepoEvent(b) && (!!b.notify?.participants.length || !!b.involved),
+  },
   // Webhooks get GitHub's types only: our dotted feed types (ref.updated, collab.*, githost.*, and
   // any old `review.*` row still in a Repo DO) stay internal.
-  { binding: "HOOKS_QUEUE", wants: (b) => isRepoEvent(b) && !b.type.includes(".") },
+  {
+    binding: "HOOKS_QUEUE",
+    wants: (b) => isRepoEvent(b) && !b.type.includes("."),
+  },
   // Search indexes the default branch's code and commits: pushes that move it (merges included)
   // and a created repository. Issue and pull request text needs no queue (the Repo DO's triggers
   // index it as it's written), and a deleted repository's index goes with its Repo DO. Delayed
@@ -78,8 +128,16 @@ export const ROUTES: Route[] = [
       if (!isRepoEvent(b)) return false;
       if (b.type === "repository") return (b as RepoEvent).action === "created";
       if (b.type !== "push") return false;
-      const p = (b as RepoEvent).payload as { ref?: string; deleted?: boolean; default_branch?: string | null };
-      return !p.deleted && !!p.default_branch && p.ref === `refs/heads/${p.default_branch}`;
+      const p = (b as RepoEvent).payload as {
+        ref?: string;
+        deleted?: boolean;
+        default_branch?: string | null;
+      };
+      return (
+        !p.deleted &&
+        !!p.default_branch &&
+        p.ref === `refs/heads/${p.default_branch}`
+      );
     },
   },
 ];
@@ -88,7 +146,11 @@ export const ROUTES: Route[] = [
  * Take the longest prefix of a batch that fits one sendBatch (100 messages, 256 KB); retry
  * the rest. Producers already keep their batches under that, so the rest is rare.
  */
-export function fitting<T>(messages: readonly Message<T>[], limit = MAX_BATCH_MESSAGES, bytes = MAX_BATCH_BYTES): Message<T>[] {
+export function fitting<T>(
+  messages: readonly Message<T>[],
+  limit = MAX_BATCH_MESSAGES,
+  bytes = MAX_BATCH_BYTES,
+): Message<T>[] {
   const out: Message<T>[] = [];
   let total = 0;
   for (const m of messages) {
@@ -104,14 +166,25 @@ export function fitting<T>(messages: readonly Message<T>[], limit = MAX_BATCH_ME
 }
 
 /** `events`: one sendBatch per downstream queue, whatever the batch holds. */
-export async function router(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
+export async function router(
+  batch: MessageBatch<QueueBody>,
+  env: Env,
+): Promise<void> {
   const msgs = fitting(batch.messages);
   for (const r of ROUTES) {
     const q = (env as unknown as Record<string, Queue | undefined>)[r.binding];
     if (!q) continue;
     // Org events (membership, teams, base role) are the index's alone.
-    const bodies = msgs.map((m) => m.body).filter((b) => (r.binding === "INDEX_QUEUE" || !isOrgEvent(b)) && r.wants(b));
-    if (bodies.length) await q.sendBatch(bodies.map((body) => ({ body, contentType: "json" as const })), r.delaySeconds ? { delaySeconds: r.delaySeconds } : undefined);
+    const bodies = msgs
+      .map((m) => m.body)
+      .filter(
+        (b) => (r.binding === "INDEX_QUEUE" || !isOrgEvent(b)) && r.wants(b),
+      );
+    if (bodies.length)
+      await q.sendBatch(
+        bodies.map((body) => ({ body, contentType: "json" as const })),
+        r.delaySeconds ? { delaySeconds: r.delaySeconds } : undefined,
+      );
   }
 }
 
@@ -122,11 +195,19 @@ export const TENANTS_PER_BATCH = 6;
 
 /** The account a message's tenant is found by when it doesn't carry one: a repository's owner, or the organization (account) itself. */
 const ownerLogin = (b: QueueBody): string =>
-  (isOrgEvent(b) ? b.organization.login : (() => {
-    const full = (b as RepoEvent | StateMessage).repo.full_name;
-    return full.includes("/") ? full.slice(0, full.indexOf("/")) : "acceptance";
-  })()).toLowerCase();
-const carried = (b: QueueBody): number | undefined => (isOrgEvent(b) ? b.organization.tenant : (b as RepoEvent | StateMessage).repo.tenant);
+  (isOrgEvent(b)
+    ? b.organization.login
+    : (() => {
+        const full = (b as RepoEvent | StateMessage).repo.full_name;
+        return full.includes("/")
+          ? full.slice(0, full.indexOf("/"))
+          : "acceptance";
+      })()
+  ).toLowerCase();
+const carried = (b: QueueBody): number | undefined =>
+  isOrgEvent(b)
+    ? b.organization.tenant
+    : (b as RepoEvent | StateMessage).repo.tenant;
 
 /**
  * Logins a message may give a role to (grants, membership, a site admin's account), lowercased:
@@ -142,15 +223,20 @@ export function grantees(b: QueueBody): string[] {
     site_admin?: boolean;
   };
   const out: (string | undefined)[] = [];
-  if (b.type === "repository" && b.action === "created") out.push(...(p.collaborators ?? []).map((c) => c.login));
-  else if (b.type === "member" || b.type === "membership") out.push(p.member?.login);
+  if (b.type === "repository" && b.action === "created")
+    out.push(...(p.collaborators ?? []).map((c) => c.login));
+  else if (b.type === "member" || b.type === "membership")
+    out.push(p.member?.login);
   else if (b.type === "organization") out.push(p.membership?.user?.login);
   else if (b.type === "account" && p.site_admin) out.push(p.account?.login);
   return out.filter((l): l is string => !!l).map((l) => l.toLowerCase());
 }
 
 /** An account event of a site administrator: the built-in org's tenant gets it too (site admins administer its repositories). */
-const siteAdminEvent = (b: QueueBody) => isOrgEvent(b) && b.type === "account" && !!(b.payload as { site_admin?: boolean }).site_admin;
+const siteAdminEvent = (b: QueueBody) =>
+  isOrgEvent(b) &&
+  b.type === "account" &&
+  !!(b.payload as { site_admin?: boolean }).site_admin;
 
 /**
  * `index`: payloads the queue left out come back from their Repo DO; then each message goes to its
@@ -159,7 +245,10 @@ const siteAdminEvent = (b: QueueBody) => isOrgEvent(b) && b.type === "account" &
  * the directory, one D1 query for the batch; one whose owner isn't there (an account gone) has no
  * tenant to keep it, and only the Registry's copies below may still need it.
  */
-export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): Promise<void> {
+export async function indexConsumer(
+  batch: MessageBatch<QueueBody>,
+  env: Env,
+): Promise<void> {
   const fetched: { m: Message<QueueBody>; b: QueueBody }[] = [];
   let refetched = 0;
   for (const m of batch.messages) {
@@ -170,7 +259,9 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
         continue;
       }
       refetched++;
-      const full = (await repoStub(env, b.repo.full_name).event(b.seq)) as unknown as RepoEvent | null;
+      const full = (await repoStub(env, b.repo.full_name).event(
+        b.seq,
+      )) as unknown as RepoEvent | null;
       if (full) {
         fetched.push({ m, b: { ...b, payload: full.payload } });
         continue;
@@ -179,15 +270,28 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
     fetched.push({ m, b });
   }
   // Owners of messages without a tenant, and everyone a message may give a role to: one query.
-  const unknown = fetched.filter((x) => !carried(x.b)).map((x) => ownerLogin(x.b));
+  const unknown = fetched
+    .filter((x) => !carried(x.b))
+    .map((x) => ownerLogin(x.b));
   const people = fetched.flatMap((x) => grantees(x.b));
-  const looked = (unknown.length || people.length ? await tenantsOfLogins(env.DB_ACCOUNTS, [...unknown, ...people]) : null) ?? new Map<string, number>();
+  const looked =
+    (unknown.length || people.length
+      ? await tenantsOfLogins(env.DB_ACCOUNTS, [...unknown, ...people])
+      : null) ?? new Map<string, number>();
   const byTenant = new Map<number, QueueBody[]>();
   const ready: QueueBody[] = [];
   for (const { m, b } of fetched) {
     const t = carried(b) ?? looked.get(ownerLogin(b));
-    const to = t === undefined ? [] : siteAdminEvent(b) && t !== ACCEPTANCE_TENANT ? [t, ACCEPTANCE_TENANT] : [t];
-    if (to.filter((x) => !byTenant.has(x)).length + byTenant.size > TENANTS_PER_BATCH) {
+    const to =
+      t === undefined
+        ? []
+        : siteAdminEvent(b) && t !== ACCEPTANCE_TENANT
+          ? [t, ACCEPTANCE_TENANT]
+          : [t];
+    if (
+      to.filter((x) => !byTenant.has(x)).length + byTenant.size >
+      TENANTS_PER_BATCH
+    ) {
       m.retry({ delaySeconds: 1 });
       continue;
     }
@@ -203,12 +307,17 @@ export async function indexConsumer(batch: MessageBatch<QueueBody>, env: Env): P
     }
     return h;
   };
-  await Promise.all([...byTenant].map(([t, bodies]) => tenantStub(env, t).ingest(t, bodies, homesOf(bodies))));
+  await Promise.all(
+    [...byTenant].map(([t, bodies]) =>
+      tenantStub(env, t).ingest(t, bodies, homesOf(bodies)),
+    ),
+  );
   // Repository search's public facts in the directory: visibility changes and the facts state
   // messages carry (the newest per repository): one call, if any.
   const vis = visibilityChanges(ready);
   const facts = factChanges(ready);
-  if (vis.length || facts.length) await registryWrite(env, (r) => r.indexFacts(facts, vis));
+  if (vis.length || facts.length)
+    await registryWrite(env, (r) => r.indexFacts(facts, vis));
 }
 
 /** Repository search's facts from a batch's state messages: the newest `v` per repository id (S2). */
@@ -219,16 +328,28 @@ export function factChanges(bodies: readonly QueueBody[]): RepoFactsChange[] {
     const m = b as StateMessage;
     if (!m.registry || !m.repo.id) continue;
     const old = by.get(m.repo.id);
-    if (!old || old.v < m.v) by.set(m.repo.id, { id: m.repo.id, v: m.v, ...m.registry });
+    if (!old || old.v < m.v)
+      by.set(m.repo.id, { id: m.repo.id, v: m.v, ...m.registry });
   }
   return [...by.values()];
 }
 
 /** Repositories turned public or private in a batch (`publicized`/`privatized`), by event seq. */
-export function visibilityChanges(bodies: readonly QueueBody[]): VisibilityChange[] {
+export function visibilityChanges(
+  bodies: readonly QueueBody[],
+): VisibilityChange[] {
   const out: VisibilityChange[] = [];
   for (const b of bodies)
-    if (isRepoEvent(b) && b.type === "repository" && (b.action === "publicized" || b.action === "privatized") && b.repo.id)
-      out.push({ id: b.repo.id, seq: b.seq, public: b.action === "publicized" });
+    if (
+      isRepoEvent(b) &&
+      b.type === "repository" &&
+      (b.action === "publicized" || b.action === "privatized") &&
+      b.repo.id
+    )
+      out.push({
+        id: b.repo.id,
+        seq: b.seq,
+        public: b.action === "publicized",
+      });
   return out;
 }

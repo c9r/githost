@@ -59,21 +59,58 @@ export interface MenuLink {
 /** The "+" menu. Empty until a create page exists; the header hides the button while it is. */
 export function createMenu(me: Me): MenuLink[] {
   const all: MenuLink[] = [
-    { label: "New repository", href: newRepoPath(), icon: "repo", enabled: true },
-    { label: "New agent", href: `${settingsPath("agents")}?new=1`, icon: "cpu", enabled: FEATURES.userAgents },
-    { label: "New organization", href: "/organizations/new", icon: "organization", enabled: false },
+    {
+      label: "New repository",
+      href: newRepoPath(),
+      icon: "repo",
+      enabled: true,
+    },
+    {
+      label: "New agent",
+      href: `${settingsPath("agents")}?new=1`,
+      icon: "cpu",
+      enabled: FEATURES.userAgents,
+    },
+    {
+      label: "New organization",
+      href: "/organizations/new",
+      icon: "organization",
+      enabled: false,
+    },
   ];
   // The administrator token owns nothing: people and agents create repositories (POST /user/repos).
-  return all.filter((l) => l.enabled && (l.href !== newRepoPath() || me.kind !== "admin"));
+  return all.filter(
+    (l) => l.enabled && (l.href !== newRepoPath() || me.kind !== "admin"),
+  );
 }
 
 /** The avatar menu, after the "signed in as" header. Sign out is a form, rendered separately. */
 export function avatarMenu(me: Me): MenuLink[] {
   const all: MenuLink[] = [
-    { label: "Your profile", href: profilePath(me.name), icon: "person", enabled: true },
-    { label: "Your repositories", href: reposPath(), icon: "repo", enabled: true },
-    { label: "Your organizations", href: yourOrgsPath(), icon: "organization", enabled: FEATURES.orgs },
-    { label: "Notifications", href: notificationsPath(), icon: "bell", enabled: true },
+    {
+      label: "Your profile",
+      href: profilePath(me.name),
+      icon: "person",
+      enabled: true,
+    },
+    {
+      label: "Your repositories",
+      href: reposPath(),
+      icon: "repo",
+      enabled: true,
+    },
+    {
+      label: "Your organizations",
+      href: yourOrgsPath(),
+      icon: "organization",
+      enabled: FEATURES.orgs,
+    },
+    {
+      label: "Notifications",
+      href: notificationsPath(),
+      icon: "bell",
+      enabled: true,
+    },
     { label: "Settings", href: settingsPath(), icon: "gear", enabled: true },
   ];
   return all.filter((l) => l.enabled);
@@ -90,7 +127,13 @@ export interface RepoTabContext {
   record?: boolean;
 }
 
-export type RepoTabKey = "record" | "code" | "issues" | "pulls" | "actions" | "settings";
+export type RepoTabKey =
+  | "record"
+  | "code"
+  | "issues"
+  | "pulls"
+  | "actions"
+  | "settings";
 export interface RepoTab {
   key: RepoTabKey;
   label: string;
@@ -108,36 +151,124 @@ export interface RepoTab {
  */
 export const REPO_TABS: readonly RepoTab[] = [
   /** The repository read as a record: where it stands, its projects, who's working where, recent notes, For you. */
-  { key: "record", label: "Record", icon: "book", href: (r) => `${repoPath(r)}/record`, enabled: (c) => !!c.record },
+  {
+    key: "record",
+    label: "Record",
+    icon: "book",
+    href: (r) => `${repoPath(r)}/record`,
+    enabled: (c) => !!c.record,
+  },
   { key: "code", label: "Code", icon: "code", href: repoPath, enabled: true },
-  { key: "issues", label: "Issues", icon: "issue-opened", href: (r) => repoIssuesPath(r), count: (c) => c.openIssues, enabled: true },
-  { key: "pulls", label: "Pull requests", icon: "git-pull-request", href: repoPullsPath, count: (c) => c.openPulls, enabled: true },
-  { key: "actions", label: "Actions", icon: "play", href: repoActionsPath, enabled: true },
-  { key: "settings", label: "Settings", icon: "gear", href: (r) => repoSettingsPath(r), enabled: (c) => viewerCan(c, "settings:write") },
+  {
+    key: "issues",
+    label: "Issues",
+    icon: "issue-opened",
+    href: (r) => repoIssuesPath(r),
+    count: (c) => c.openIssues,
+    enabled: true,
+  },
+  {
+    key: "pulls",
+    label: "Pull requests",
+    icon: "git-pull-request",
+    href: repoPullsPath,
+    count: (c) => c.openPulls,
+    enabled: true,
+  },
+  {
+    key: "actions",
+    label: "Actions",
+    icon: "play",
+    href: repoActionsPath,
+    enabled: true,
+  },
+  {
+    key: "settings",
+    label: "Settings",
+    icon: "gear",
+    href: (r) => repoSettingsPath(r),
+    enabled: (c) => viewerCan(c, "settings:write"),
+  },
 ];
 
-export function repoTabs(ctx: RepoTabContext): (RepoTab & { url: string; n: number | null })[] {
-  return REPO_TABS.filter((t) => (typeof t.enabled === "function" ? t.enabled(ctx) : t.enabled)).map((t) => ({
+export function repoTabs(
+  ctx: RepoTabContext,
+): (RepoTab & { url: string; n: number | null })[] {
+  return REPO_TABS.filter((t) =>
+    typeof t.enabled === "function" ? t.enabled(ctx) : t.enabled,
+  ).map((t) => ({
     ...t,
     // In a record repository the code tab browses notes as much as code (brand home-copy): Files.
     label: t.key === "code" && ctx.record ? "Files" : t.label,
-    icon: t.key === "code" && ctx.record ? ("file-directory-fill" as const) : t.icon,
+    icon:
+      t.key === "code" && ctx.record
+        ? ("file-directory-fill" as const)
+        : t.icon,
     url: t.href(ctx.name),
     n: t.count?.(ctx) ?? null,
   }));
 }
 
 /** The Code tab's own sub-navigation. Files is the repository's front page (tree and README). */
-export type CodeViewKey = "files" | "branches" | "tags" | "releases" | "commits" | "compare" | "log";
+export type CodeViewKey =
+  | "files"
+  | "branches"
+  | "tags"
+  | "releases"
+  | "commits"
+  | "compare"
+  | "log";
 /** `enabled: false` hides a view until its page exists. */
-export const CODE_VIEWS: readonly { key: CodeViewKey; label: string; icon: IconName; href: (repo: string) => string; enabled: boolean }[] = [
-  { key: "files", label: "Files", icon: "file-directory-fill", href: repoPath, enabled: true },
-  { key: "branches", label: "Branches", icon: "git-branch", href: branchesPath, enabled: true },
+export const CODE_VIEWS: readonly {
+  key: CodeViewKey;
+  label: string;
+  icon: IconName;
+  href: (repo: string) => string;
+  enabled: boolean;
+}[] = [
+  {
+    key: "files",
+    label: "Files",
+    icon: "file-directory-fill",
+    href: repoPath,
+    enabled: true,
+  },
+  {
+    key: "branches",
+    label: "Branches",
+    icon: "git-branch",
+    href: branchesPath,
+    enabled: true,
+  },
   { key: "tags", label: "Tags", icon: "tag", href: tagsPath, enabled: true },
-  { key: "releases", label: "Releases", icon: "download", href: releasesPath, enabled: true },
-  { key: "commits", label: "Commits", icon: "git-commit", href: (r) => `${repoPath(r)}/commits`, enabled: true },
-  { key: "compare", label: "Compare", icon: "git-compare", href: (r) => `${repoPath(r)}/compare`, enabled: true },
-  { key: "log", label: "Ref log", icon: "history", href: (r) => `${repoPath(r)}/log`, enabled: true },
+  {
+    key: "releases",
+    label: "Releases",
+    icon: "download",
+    href: releasesPath,
+    enabled: true,
+  },
+  {
+    key: "commits",
+    label: "Commits",
+    icon: "git-commit",
+    href: (r) => `${repoPath(r)}/commits`,
+    enabled: true,
+  },
+  {
+    key: "compare",
+    label: "Compare",
+    icon: "git-compare",
+    href: (r) => `${repoPath(r)}/compare`,
+    enabled: true,
+  },
+  {
+    key: "log",
+    label: "Ref log",
+    icon: "history",
+    href: (r) => `${repoPath(r)}/log`,
+    enabled: true,
+  },
 ];
 
 /**
@@ -162,11 +293,34 @@ export const FEATURES = {
  * ways. Adding a top-level page? Add it here, and tell plat-accounts to reserve it. (`-`, for
  * /-/ui, can't be a login anyway: logins start with a letter or digit.)
  */
-export const TOP_LEVEL = ["-", "404", "429", "500", "activity", "agents", "notifications", "orgs", "pulls", "r", "repos", "reviews", "new", "search", "seen", "settings", "signin", "signout"] as const;
+export const TOP_LEVEL = [
+  "-",
+  "404",
+  "429",
+  "500",
+  "activity",
+  "agents",
+  "notifications",
+  "orgs",
+  "pulls",
+  "r",
+  "repos",
+  "reviews",
+  "new",
+  "search",
+  "seen",
+  "settings",
+  "signin",
+  "signout",
+] as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */
 export type ProfileTabKey = "overview" | "repositories" | "activity";
-export const PROFILE_TABS: readonly { key: ProfileTabKey; label: string; icon: IconName }[] = [
+export const PROFILE_TABS: readonly {
+  key: ProfileTabKey;
+  label: string;
+  icon: IconName;
+}[] = [
   { key: "overview", label: "Overview", icon: "book" },
   { key: "repositories", label: "Repositories", icon: "repo" },
   { key: "activity", label: "Activity", icon: "pulse" },
@@ -176,15 +330,35 @@ export const PROFILE_TABS: readonly { key: ProfileTabKey; label: string; icon: I
 export type OrgTabKey = "overview" | "people" | "teams" | "agents" | "settings";
 /** An org's tabs. Teams are for members only, as on GitHub (the API refuses outsiders). */
 /** An org's tabs for the viewer's role there: Teams for members, Settings for owners only. */
-export function orgTabs(org: string, role: "owner" | "member" | null): { key: OrgTabKey; label: string; icon: IconName; href: string }[] {
-  const all: { key: OrgTabKey; label: string; icon: IconName; href: string }[] = [
-    { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
-    { key: "people", label: "People", icon: "person", href: orgPeoplePath(org) },
-    { key: "teams", label: "Teams", icon: "people", href: teamPath(org) },
-    { key: "agents", label: "Agents", icon: "cpu", href: orgAgentsPath(org) },
-    { key: "settings", label: "Settings", icon: "gear", href: orgSettingsPath(org) },
-  ];
-  return all.filter((t) => (t.key === "teams" || t.key === "agents" ? role !== null : t.key === "settings" ? role === "owner" : true));
+export function orgTabs(
+  org: string,
+  role: "owner" | "member" | null,
+): { key: OrgTabKey; label: string; icon: IconName; href: string }[] {
+  const all: { key: OrgTabKey; label: string; icon: IconName; href: string }[] =
+    [
+      { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
+      {
+        key: "people",
+        label: "People",
+        icon: "person",
+        href: orgPeoplePath(org),
+      },
+      { key: "teams", label: "Teams", icon: "people", href: teamPath(org) },
+      { key: "agents", label: "Agents", icon: "cpu", href: orgAgentsPath(org) },
+      {
+        key: "settings",
+        label: "Settings",
+        icon: "gear",
+        href: orgSettingsPath(org),
+      },
+    ];
+  return all.filter((t) =>
+    t.key === "teams" || t.key === "agents"
+      ? role !== null
+      : t.key === "settings"
+        ? role === "owner"
+        : true,
+  );
 }
 
 /** Settings side navigation: one group per scope; entries show only when their page exists. */
@@ -198,24 +372,83 @@ export interface SettingsLink {
   group?: string;
 }
 /** The viewer's settings; `admin`: also the instance's (administrators only); `plans`: the host has plans (Me.plans), so "Plan" is listed. */
-export function userSettingsNav(viewer: { admin?: boolean; human?: boolean; plans?: boolean } = {}): SettingsLink[] {
+export function userSettingsNav(
+  viewer: { admin?: boolean; human?: boolean; plans?: boolean } = {},
+): SettingsLink[] {
   const all: SettingsLink[] = [
-    { key: "profile", label: "Profile", icon: "person", href: settingsPath("profile"), enabled: true },
-    { key: "sign-in", label: "Sign-in methods", icon: "shield-lock", href: settingsPath("sign-in"), enabled: viewer.human !== false },
-    { key: "tokens", label: "Tokens", icon: "key", href: settingsPath("tokens"), enabled: true },
-    { key: "agents", label: "Agents", icon: "cpu", href: settingsPath("agents"), enabled: FEATURES.userAgents },
-    { key: "plan", label: "Plan", icon: "pulse", href: settingsPath("plan"), enabled: !!viewer.plans },
+    {
+      key: "profile",
+      label: "Profile",
+      icon: "person",
+      href: settingsPath("profile"),
+      enabled: true,
+    },
+    {
+      key: "sign-in",
+      label: "Sign-in methods",
+      icon: "shield-lock",
+      href: settingsPath("sign-in"),
+      enabled: viewer.human !== false,
+    },
+    {
+      key: "tokens",
+      label: "Tokens",
+      icon: "key",
+      href: settingsPath("tokens"),
+      enabled: true,
+    },
+    {
+      key: "agents",
+      label: "Agents",
+      icon: "cpu",
+      href: settingsPath("agents"),
+      enabled: FEATURES.userAgents,
+    },
+    {
+      key: "plan",
+      label: "Plan",
+      icon: "pulse",
+      href: settingsPath("plan"),
+      enabled: !!viewer.plans,
+    },
     // The instance (administrators): who may join, invites, providers.
-    { key: "instance-sign-in", label: "Instance sign-in", icon: "shield-check", href: "/settings/instance/sign-in", enabled: !!viewer.admin, group: "Instance" },
+    {
+      key: "instance-sign-in",
+      label: "Instance sign-in",
+      icon: "shield-check",
+      href: "/settings/instance/sign-in",
+      enabled: !!viewer.admin,
+      group: "Instance",
+    },
   ];
   return all.filter((l) => l.enabled);
 }
 export type RepoSettingsKey = "general" | "access" | "branches";
-export function repoSettingsNav(repo: string): (SettingsLink & { key: RepoSettingsKey })[] {
+export function repoSettingsNav(
+  repo: string,
+): (SettingsLink & { key: RepoSettingsKey })[] {
   const all: (SettingsLink & { key: RepoSettingsKey })[] = [
-    { key: "general", label: "General", icon: "gear", href: repoSettingsPath(repo), enabled: true },
-    { key: "access", label: "Access", icon: "people", href: repoSettingsPath(repo, "access"), enabled: true },
-    { key: "branches", label: "Branches", icon: "git-branch", href: repoSettingsPath(repo, "branches"), enabled: true },
+    {
+      key: "general",
+      label: "General",
+      icon: "gear",
+      href: repoSettingsPath(repo),
+      enabled: true,
+    },
+    {
+      key: "access",
+      label: "Access",
+      icon: "people",
+      href: repoSettingsPath(repo, "access"),
+      enabled: true,
+    },
+    {
+      key: "branches",
+      label: "Branches",
+      icon: "git-branch",
+      href: repoSettingsPath(repo, "branches"),
+      enabled: true,
+    },
   ];
   return all.filter((l) => l.enabled);
 }

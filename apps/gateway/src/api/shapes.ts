@@ -5,7 +5,8 @@ import type { Role } from "../auth/actions";
 import { permissionsOf } from "./permissions";
 import { nodeId as gqlNodeId } from "./graphql/ids";
 
-export const iso = (ms: number | null | undefined): string | null => (ms == null ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z"));
+export const iso = (ms: number | null | undefined): string | null =>
+  ms == null ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** A stable numeric id for accounts that don't have one yet (today's Registry principals). */
 export function provisionalId(login: string): number {
@@ -14,10 +15,11 @@ export function provisionalId(login: string): number {
     h ^= ch.charCodeAt(0);
     h = Math.imul(h, 0x01000193) >>> 0;
   }
-  return (h & 0x3fffffff) || 1;
+  return h & 0x3fffffff || 1;
 }
 
-export const nodeId = (prefix: string, id: number) => btoa(`${prefix}_${id}`).replace(/=+$/, "");
+export const nodeId = (prefix: string, id: number) =>
+  btoa(`${prefix}_${id}`).replace(/=+$/, "");
 
 export interface AccountLike {
   id?: number;
@@ -39,7 +41,10 @@ export interface AgentOwner {
   type: "User" | "Bot" | "Organization" | null;
 }
 
-export function agentOwner(owner: string | null | undefined, type?: "User" | "Bot" | "Organization" | null | undefined): AgentOwner | null {
+export function agentOwner(
+  owner: string | null | undefined,
+  type?: "User" | "Bot" | "Organization" | null | undefined,
+): AgentOwner | null {
   return owner ? { login: owner, type: type ?? null } : null;
 }
 
@@ -51,7 +56,10 @@ export function simpleUser(origin: string, a: AccountLike) {
   return {
     login: a.login,
     id,
-    node_id: nodeId(a.type === "Organization" ? "O" : a.type === "Bot" ? "BOT" : "U", id),
+    node_id: nodeId(
+      a.type === "Organization" ? "O" : a.type === "Bot" ? "BOT" : "U",
+      id,
+    ),
     avatar_url: `${origin}/avatars/${encodeURIComponent(a.login)}`,
     gravatar_id: "",
     url: api,
@@ -67,7 +75,9 @@ export function simpleUser(origin: string, a: AccountLike) {
     received_events_url: `${users}/received_events`,
     type: a.type,
     site_admin: !!a.siteAdmin,
-    ...(a.type === "Bot" ? { agent_owner: agentOwner(a.owner, a.ownerType) } : {}),
+    ...(a.type === "Bot"
+      ? { agent_owner: agentOwner(a.owner, a.ownerType) }
+      : {}),
   };
 }
 
@@ -119,7 +129,11 @@ export function repoShape(origin: string, r: RepoLike) {
   const branch = r.defaultBranch?.replace(/^refs\/heads\//, "") ?? "main";
   return {
     id,
-    node_id: gqlNodeId("Repository", { id, owner: r.owner.login, name: r.name }),
+    node_id: gqlNodeId("Repository", {
+      id,
+      owner: r.owner.login,
+      name: r.name,
+    }),
     name: r.name,
     full_name: full,
     private: r.visibility !== "public",

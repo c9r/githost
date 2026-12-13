@@ -4,8 +4,13 @@ import { describe, expect, it } from "vitest";
 import { validateSession } from "../src/provenance/session";
 import vectors from "../../../tests/vectors/session-urls.json";
 
-type Input = string | { prefix?: string; repeat: string; times: number; suffix?: string };
-const input = (i: Input) => (typeof i === "string" ? i : `${i.prefix ?? ""}${i.repeat.repeat(i.times)}${i.suffix ?? ""}`);
+type Input =
+  | string
+  | { prefix?: string; repeat: string; times: number; suffix?: string };
+const input = (i: Input) =>
+  typeof i === "string"
+    ? i
+    : `${i.prefix ?? ""}${i.repeat.repeat(i.times)}${i.suffix ?? ""}`;
 
 describe("session URLs: the shared vectors", () => {
   it("accepts each valid case, normalized", () => {

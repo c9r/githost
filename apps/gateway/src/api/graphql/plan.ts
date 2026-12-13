@@ -30,7 +30,18 @@ import {
 } from "graphql";
 import { parseRepo, type RepoName } from "../../accounts/names";
 import { parseNodeId } from "./ids";
-import { CALLS, CALLS_AFTER, FREE_WITH, LEVEL_IMPLIES, levelSource, NEEDS, PROVIDES, SOURCE, type Source, STICKY } from "./sources";
+import {
+  CALLS,
+  CALLS_AFTER,
+  FREE_WITH,
+  LEVEL_IMPLIES,
+  levelSource,
+  NEEDS,
+  PROVIDES,
+  SOURCE,
+  type Source,
+  STICKY,
+} from "./sources";
 
 export const MAX_NODES = 100_000;
 export const MAX_DEPTH = 12;
@@ -48,8 +59,15 @@ export const MAX_REPOS = 3;
  * or by an "owner:branch" headRefName (planned as a fork whatever the owner: the dearer path).
  */
 export const isForkPull = (input: unknown): boolean => {
-  const i = (input ?? {}) as { headRepositoryId?: unknown; repositoryId?: unknown; headRefName?: unknown };
-  return (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId) || (typeof i.headRefName === "string" && i.headRefName.includes(":"));
+  const i = (input ?? {}) as {
+    headRepositoryId?: unknown;
+    repositoryId?: unknown;
+    headRefName?: unknown;
+  };
+  return (
+    (i.headRepositoryId != null && i.headRepositoryId !== i.repositoryId) ||
+    (typeof i.headRefName === "string" && i.headRefName.includes(":"))
+  );
 };
 
 export interface Plan {
@@ -71,14 +89,37 @@ export interface Plan {
 /** authorize()'s worst case for `n` repositories: the credential, each Repo DO, each owner. */
 export const authorizeCost = (n: number) => (n === 0 ? 1 : 1 + 2 * n);
 
-function err(type: string, message: string, node: FieldNode | null, path: (string | number)[]): GraphQLError {
-  return new GraphQLError(message, { nodes: node ? [node] : undefined, path: path.length ? path : undefined, extensions: { type } });
+function err(
+  type: string,
+  message: string,
+  node: FieldNode | null,
+  path: (string | number)[],
+): GraphQLError {
+  return new GraphQLError(message, {
+    nodes: node ? [node] : undefined,
+    path: path.length ? path : undefined,
+    extensions: { type },
+  });
 }
 
-export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDefinitionNode, variables: Record<string, unknown>): Plan {
+export function planOf(
+  schema: GraphQLSchema,
+  doc: DocumentNode,
+  op: OperationDefinitionNode,
+  variables: Record<string, unknown>,
+): Plan {
   const fragments = new Map<string, FragmentDefinitionNode>();
-  for (const d of doc.definitions) if (d.kind === Kind.FRAGMENT_DEFINITION) fragments.set(d.name.value, d);
-  const plan: Plan = { nodes: 0, depth: 0, repos: [], subrequests: 0, cost: 1, sources: [], errors: [] };
+  for (const d of doc.definitions)
+    if (d.kind === Kind.FRAGMENT_DEFINITION) fragments.set(d.name.value, d);
+  const plan: Plan = {
+    nodes: 0,
+    depth: 0,
+    repos: [],
+    subrequests: 0,
+    cost: 1,
+    sources: [],
+    errors: [],
+  };
   let requests = 0;
   const repoKeys = new Map<string, RepoName>();
   const sourceKeys = new Set<string>();
@@ -87,8 +128,15 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
   const addRepo = (rn: RepoName | null) => {
     if (rn) repoKeys.set(rn.full.toLowerCase(), rn);
   };
-  const value = (v: FieldNode["arguments"] extends readonly (infer A)[] | undefined ? A : never) => valueFromASTUntyped(v.value, variables);
-  const args = (f: FieldNode): Record<string, unknown> => Object.fromEntries((f.arguments ?? []).map((a) => [a.name.value, value(a)]));
+  const value = (
+    v: FieldNode["arguments"] extends readonly (infer A)[] | undefined
+      ? A
+      : never,
+  ) => valueFromASTUntyped(v.value, variables);
+  const args = (f: FieldNode): Record<string, unknown> =>
+    Object.fromEntries(
+      (f.arguments ?? []).map((a) => [a.name.value, value(a)]),
+    );
 
   /** Repositories named anywhere in an argument value: our node ids. */
   const scanIds = (v: unknown, depth = 0): void => {
@@ -96,47 +144,103 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
     if (typeof v === "string") {
       const n = parseNodeId(v);
       if (n) addRepo(parseRepo(`${n.owner}/${n.name}`));
-    } else if (Array.isArray(v)) v.slice(0, 50).forEach((x) => scanIds(x, depth + 1));
-    else if (v && typeof v === "object") Object.values(v).forEach((x) => scanIds(x, depth + 1));
+    } else if (Array.isArray(v))
+      v.slice(0, 50).forEach((x) => scanIds(x, depth + 1));
+    else if (v && typeof v === "object")
+      Object.values(v).forEach((x) => scanIds(x, depth + 1));
   };
 
-  const walk = (set: SelectionSetNode, type: GraphQLNamedType, mult: number, depth: number, path: (string | number)[], scope: string, onList: boolean, have: Set<string>) => {
+  const walk = (
+    set: SelectionSetNode,
+    type: GraphQLNamedType,
+    mult: number,
+    depth: number,
+    path: (string | number)[],
+    scope: string,
+    onList: boolean,
+    have: Set<string>,
+  ) => {
     plan.depth = Math.max(plan.depth, depth);
     for (const sel of set.selections) {
       if (sel.kind === Kind.INLINE_FRAGMENT) {
-        const t = sel.typeCondition ? (schema.getType(sel.typeCondition.name.value) ?? type) : type;
+        const t = sel.typeCondition
+          ? (schema.getType(sel.typeCondition.name.value) ?? type)
+          : type;
         walk(sel.selectionSet, t, mult, depth, path, scope, onList, have);
         continue;
       }
       if (sel.kind === Kind.FRAGMENT_SPREAD) {
         const fr = fragments.get(sel.name.value);
-        if (fr) walk(fr.selectionSet, schema.getType(fr.typeCondition.name.value) ?? type, mult, depth, path, scope, onList, have);
+        if (fr)
+          walk(
+            fr.selectionSet,
+            schema.getType(fr.typeCondition.name.value) ?? type,
+            mult,
+            depth,
+            path,
+            scope,
+            onList,
+            have,
+          );
         continue;
       }
       const f = sel;
       const name = f.name.value;
       if (name.startsWith("__")) continue; // introspection and __typename: static, no calls
       const fieldPath = [...path, f.alias?.value ?? name];
-      const owners: GraphQLNamedType[] = isAbstractType(type) ? [...schema.getPossibleTypes(type)] : [type];
-      const owner = owners.find((t) => (isObjectType(t) || isInterfaceType(t)) && t.getFields()[name]);
+      const owners: GraphQLNamedType[] = isAbstractType(type)
+        ? [...schema.getPossibleTypes(type)]
+        : [type];
+      const owner = owners.find(
+        (t) => (isObjectType(t) || isInterfaceType(t)) && t.getFields()[name],
+      );
       if (!owner || !(isObjectType(owner) || isInterfaceType(owner))) continue; // validation reports it
       const def = owner.getFields()[name];
       const a = args(f);
       // A fork's head (createPullRequest's headRepositoryId) is the REST route's to authorize, not ours.
-      const fork = owner.name === "Mutation" && name === "createPullRequest" && isForkPull(a.input);
-      for (const v of Object.values(fork ? { ...a, input: { ...(a.input as object), headRepositoryId: null } } : a)) scanIds(v);
-      if (type.name === "Query" && name === "repository" && typeof a.owner === "string" && typeof a.name === "string") addRepo(parseRepo(`${a.owner}/${a.name}`));
-      if (type.name === "Query" && name === "search" && typeof a.query === "string") for (const m of a.query.matchAll(/(?:^|\s)repo:(\S+)/g)) addRepo(parseRepo(m[1]));
+      const fork =
+        owner.name === "Mutation" &&
+        name === "createPullRequest" &&
+        isForkPull(a.input);
+      for (const v of Object.values(
+        fork
+          ? { ...a, input: { ...(a.input as object), headRepositoryId: null } }
+          : a,
+      ))
+        scanIds(v);
+      if (
+        type.name === "Query" &&
+        name === "repository" &&
+        typeof a.owner === "string" &&
+        typeof a.name === "string"
+      )
+        addRepo(parseRepo(`${a.owner}/${a.name}`));
+      if (
+        type.name === "Query" &&
+        name === "search" &&
+        typeof a.query === "string"
+      )
+        for (const m of a.query.matchAll(/(?:^|\s)repo:(\S+)/g))
+          addRepo(parseRepo(m[1]));
 
       // The calls this field makes: its own (CALLS), and loading a level its object lacks (NEEDS).
       const key = `${owner.name}.${name}`;
       const charge = (src: Source, k: string) => {
         if (onList && !src.batch) {
-          plan.errors.push(err("RESOURCE_LIMITS_EXCEEDED", `\`${key}\` can't be selected on more than one ${owner.name} per request; query one ${owner.name} at a time.`, f, fieldPath));
+          plan.errors.push(
+            err(
+              "RESOURCE_LIMITS_EXCEEDED",
+              `\`${key}\` can't be selected on more than one ${owner.name} per request; query one ${owner.name} at a time.`,
+              f,
+              fieldPath,
+            ),
+          );
           return;
         }
         // A batched source is one call for all its parents; elsewhere, one per object (and args).
-        const id = src.batch ? `${src.name}@${scope.replace(/\[\]/g, "")}` : `${src.name}@${scope}${k}`;
+        const id = src.batch
+          ? `${src.name}@${scope.replace(/\[\]/g, "")}`
+          : `${src.name}@${scope}${k}`;
         if (sourceKeys.has(id)) return;
         sourceKeys.add(id);
         routeCost += src.cost;
@@ -144,8 +248,16 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
       };
       const call = CALLS[key];
       const free = !!FREE_WITH[key] && have.has(FREE_WITH[key]);
-      if (call && !free) charge(SOURCE[fork ? "createForkPullRequest" : call], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
-      if (CALLS_AFTER[key] && (!call || free) && (a.after || a.before)) charge(SOURCE[CALLS_AFTER[key]], `/${f.alias?.value ?? name}${JSON.stringify(a)}`);
+      if (call && !free)
+        charge(
+          SOURCE[fork ? "createForkPullRequest" : call],
+          `/${f.alias?.value ?? name}${JSON.stringify(a)}`,
+        );
+      if (CALLS_AFTER[key] && (!call || free) && (a.after || a.before))
+        charge(
+          SOURCE[CALLS_AFTER[key]],
+          `/${f.alias?.value ?? name}${JSON.stringify(a)}`,
+        );
       const need = NEEDS[key];
       if (need && !have.has(need)) {
         const src = levelSource(owner.name, need);
@@ -156,58 +268,134 @@ export function planOf(schema: GraphQLSchema, doc: DocumentNode, op: OperationDe
       }
       let childScope = `${scope}/${f.alias?.value ?? name}${JSON.stringify(a)}`;
       // A connection's nodes/edges (and an edge's node) are the connection's objects: same levels.
-      const through = (type.name.endsWith("Connection") && (name === "nodes" || name === "edges")) || (type.name.endsWith("Edge") && name === "node");
-      const childHave = PROVIDES[key] ? new Set(PROVIDES[key]) : through ? have : new Set<string>();
+      const through =
+        (type.name.endsWith("Connection") &&
+          (name === "nodes" || name === "edges")) ||
+        (type.name.endsWith("Edge") && name === "node");
+      const childHave = PROVIDES[key]
+        ? new Set(PROVIDES[key])
+        : through
+          ? have
+          : new Set<string>();
       for (const l of STICKY) if (have.has(l)) childHave.add(l);
 
       const named = getNamedType(def.type);
       if (!f.selectionSet) continue;
       let childMult = mult;
       let childList = onList;
-      const paged = (f.selectionSet.selections ?? []).some((s) => s.kind !== Kind.FIELD || s.name.value === "nodes" || s.name.value === "edges");
+      const paged = (f.selectionSet.selections ?? []).some(
+        (s) =>
+          s.kind !== Kind.FIELD ||
+          s.name.value === "nodes" ||
+          s.name.value === "edges",
+      );
       if (named.name.endsWith("Connection") && paged) {
         const first = a.first ?? null;
         const last = a.last ?? null;
         const n = (first ?? last) as number | null;
         if (n === null || n === undefined) {
-          plan.errors.push(err("MISSING_PAGINATION_BOUNDARIES", `You must provide a \`first\` or \`last\` value to properly paginate the \`${name}\` connection.`, f, fieldPath));
+          plan.errors.push(
+            err(
+              "MISSING_PAGINATION_BOUNDARIES",
+              `You must provide a \`first\` or \`last\` value to properly paginate the \`${name}\` connection.`,
+              f,
+              fieldPath,
+            ),
+          );
           continue;
         }
-        for (const [k, v] of [["first", first], ["last", last]] as const)
-          if (v !== null && v !== undefined && (typeof v !== "number" || v < 0 || v > MAX_PAGE))
-            plan.errors.push(err("EXCESSIVE_PAGINATION", `Requesting ${v} records on the \`${name}\` connection exceeds the \`${k}\` limit of ${MAX_PAGE} records.`, f, fieldPath));
+        for (const [k, v] of [
+          ["first", first],
+          ["last", last],
+        ] as const)
+          if (
+            v !== null &&
+            v !== undefined &&
+            (typeof v !== "number" || v < 0 || v > MAX_PAGE)
+          )
+            plan.errors.push(
+              err(
+                "EXCESSIVE_PAGINATION",
+                `Requesting ${v} records on the \`${name}\` connection exceeds the \`${k}\` limit of ${MAX_PAGE} records.`,
+                f,
+                fieldPath,
+              ),
+            );
         requests += mult;
         childMult = mult * Math.max(1, Math.min(MAX_PAGE, Number(n) || 1));
         plan.nodes += childMult;
         childList = childList || Number(n) > 1;
         childScope += "[]";
-      } else if (def.type.toString().includes("[") && !(type.name.endsWith("Connection") && (name === "nodes" || name === "edges"))) {
+      } else if (
+        def.type.toString().includes("[") &&
+        !(
+          type.name.endsWith("Connection") &&
+          (name === "nodes" || name === "edges")
+        )
+      ) {
         // A plain list (not a connection): treat as up to a page of items.
         childList = true;
         childScope += "[]";
       }
-      walk(f.selectionSet, named, childMult, depth + 1, fieldPath, childScope, childList, childHave);
+      walk(
+        f.selectionSet,
+        named,
+        childMult,
+        depth + 1,
+        fieldPath,
+        childScope,
+        childList,
+        childHave,
+      );
     }
   };
 
-  const root = op.operation === "mutation" ? schema.getMutationType() : op.operation === "query" ? schema.getQueryType() : null;
+  const root =
+    op.operation === "mutation"
+      ? schema.getMutationType()
+      : op.operation === "query"
+        ? schema.getQueryType()
+        : null;
   if (!root) {
-    plan.errors.push(new GraphQLError(`${op.operation} operations are not supported`, { extensions: { type: "UNSUPPORTED" } }));
+    plan.errors.push(
+      new GraphQLError(`${op.operation} operations are not supported`, {
+        extensions: { type: "UNSUPPORTED" },
+      }),
+    );
     return plan;
   }
   walk(op.selectionSet, root, 1, 1, [], op.operation, false, new Set());
 
   plan.repos = [...repoKeys.values()];
-  if (plan.depth > MAX_DEPTH) plan.errors.push(new GraphQLError(`Query has depth of ${plan.depth}, which exceeds max depth of ${MAX_DEPTH}`, { extensions: { type: "MAX_DEPTH_EXCEEDED" } }));
+  if (plan.depth > MAX_DEPTH)
+    plan.errors.push(
+      new GraphQLError(
+        `Query has depth of ${plan.depth}, which exceeds max depth of ${MAX_DEPTH}`,
+        { extensions: { type: "MAX_DEPTH_EXCEEDED" } },
+      ),
+    );
   if (plan.nodes > MAX_NODES)
-    plan.errors.push(new GraphQLError(`This query requests up to ${plan.nodes} possible nodes which exceeds the maximum limit of ${MAX_NODES}.`, { extensions: { type: "MAX_NODE_LIMIT_EXCEEDED" } }));
+    plan.errors.push(
+      new GraphQLError(
+        `This query requests up to ${plan.nodes} possible nodes which exceeds the maximum limit of ${MAX_NODES}.`,
+        { extensions: { type: "MAX_NODE_LIMIT_EXCEEDED" } },
+      ),
+    );
   if (plan.repos.length > MAX_REPOS)
-    plan.errors.push(new GraphQLError(`This query touches ${plan.repos.length} repositories; at most ${MAX_REPOS} are allowed per request.`, { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } }));
+    plan.errors.push(
+      new GraphQLError(
+        `This query touches ${plan.repos.length} repositories; at most ${MAX_REPOS} are allowed per request.`,
+        { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } },
+      ),
+    );
   plan.subrequests = authorizeCost(plan.repos.length) + routeCost;
   plan.cost = Math.max(1, Math.round(requests / 100));
   if (plan.subrequests > MAX_PLAN)
     plan.errors.push(
-      new GraphQLError(`This query could make up to ${plan.subrequests} subrequests, more than the ${MAX_PLAN} a request may make; split it into smaller queries.`, { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } }),
+      new GraphQLError(
+        `This query could make up to ${plan.subrequests} subrequests, more than the ${MAX_PLAN} a request may make; split it into smaller queries.`,
+        { extensions: { type: "RESOURCE_LIMITS_EXCEEDED" } },
+      ),
     );
   return plan;
 }

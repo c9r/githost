@@ -39,14 +39,28 @@ const enc = new TextEncoder();
 const derived = new Map<string, Promise<CryptoKey>>();
 
 async function hmac(secret: string, label: string): Promise<Uint8Array> {
-  const k = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const k = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
   return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(label)));
 }
 
 function tokenKey(secret: string): Promise<CryptoKey> {
   let p = derived.get(secret);
   if (!p) {
-    p = hmac(secret, TOKEN_LABEL).then((raw) => crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]));
+    p = hmac(secret, TOKEN_LABEL).then((raw) =>
+      crypto.subtle.importKey(
+        "raw",
+        raw,
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign", "verify"],
+      ),
+    );
     derived.set(secret, p);
   }
   return p;
@@ -57,39 +71,85 @@ function tokenKey(secret: string): Promise<CryptoKey> {
  * With `dispatchId` (a Runner container, which serves that one dispatch): that dispatch's own, so
  * what a job might read in its container opens no other runner's door.
  */
-export async function runnerSecret(env: Pick<Env, "INTERNAL_SECRET">, dispatchId?: string): Promise<string> {
+export async function runnerSecret(
+  env: Pick<Env, "INTERNAL_SECRET">,
+  dispatchId?: string,
+): Promise<string> {
   if (!env.INTERNAL_SECRET) return "";
-  return b64url(await hmac(env.INTERNAL_SECRET, dispatchId === undefined ? RUNNER_LABEL : `${RUNNER_LABEL}/${dispatchId}`));
+  return b64url(
+    await hmac(
+      env.INTERNAL_SECRET,
+      dispatchId === undefined ? RUNNER_LABEL : `${RUNNER_LABEL}/${dispatchId}`,
+    ),
+  );
 }
 
-export const isDispatchToken = (s: string | null | undefined): s is string => typeof s === "string" && s.startsWith(DISPATCH_TOKEN_PREFIX);
+export const isDispatchToken = (s: string | null | undefined): s is string =>
+  typeof s === "string" && s.startsWith(DISPATCH_TOKEN_PREFIX);
 
 /** Sign a token for dispatch `d` of repository `repo` (its Repo DO name); null without INTERNAL_SECRET. */
-export async function mintDispatchToken(env: Pick<Env, "INTERNAL_SECRET">, repo: string, d: string, now = Date.now()): Promise<string | null> {
+export async function mintDispatchToken(
+  env: Pick<Env, "INTERNAL_SECRET">,
+  repo: string,
+  d: string,
+  now = Date.now(),
+): Promise<string | null> {
   if (!env.INTERNAL_SECRET) return null;
-  const claims: DispatchClaims = { v: 1, repo: repo.toLowerCase(), d, exp: now + MAX_DISPATCH_TOKEN_MS };
-  const body = DISPATCH_TOKEN_PREFIX + b64url(enc.encode(JSON.stringify(claims)));
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", await tokenKey(env.INTERNAL_SECRET), enc.encode(body)));
+  const claims: DispatchClaims = {
+    v: 1,
+    repo: repo.toLowerCase(),
+    d,
+    exp: now + MAX_DISPATCH_TOKEN_MS,
+  };
+  const body =
+    DISPATCH_TOKEN_PREFIX + b64url(enc.encode(JSON.stringify(claims)));
+  const mac = new Uint8Array(
+    await crypto.subtle.sign(
+      "HMAC",
+      await tokenKey(env.INTERNAL_SECRET),
+      enc.encode(body),
+    ),
+  );
   return `${body}.${b64url(mac)}`;
 }
 
 /** The claims of a valid, unexpired token, else null. Pure: no calls. Liveness is the Repo DO's. */
-export async function verifyDispatchToken(env: Pick<Env, "INTERNAL_SECRET">, token: string, now = Date.now()): Promise<DispatchClaims | null> {
-  if (!env.INTERNAL_SECRET || !isDispatchToken(token) || token.length > 2048) return null;
+export async function verifyDispatchToken(
+  env: Pick<Env, "INTERNAL_SECRET">,
+  token: string,
+  now = Date.now(),
+): Promise<DispatchClaims | null> {
+  if (!env.INTERNAL_SECRET || !isDispatchToken(token) || token.length > 2048)
+    return null;
   const dot = token.lastIndexOf(".");
   if (dot < 0) return null;
   const body = token.slice(0, dot);
   const mac = unb64url(token.slice(dot + 1));
   const raw = unb64url(body.slice(DISPATCH_TOKEN_PREFIX.length));
   if (!mac || !raw) return null;
-  if (!(await crypto.subtle.verify("HMAC", await tokenKey(env.INTERNAL_SECRET), mac, enc.encode(body)))) return null;
+  if (
+    !(await crypto.subtle.verify(
+      "HMAC",
+      await tokenKey(env.INTERNAL_SECRET),
+      mac,
+      enc.encode(body),
+    ))
+  )
+    return null;
   let c: DispatchClaims;
   try {
     c = JSON.parse(new TextDecoder().decode(raw));
   } catch {
     return null;
   }
-  if (!c || c.v !== 1 || typeof c.repo !== "string" || typeof c.d !== "string" || !c.d) return null;
+  if (
+    !c ||
+    c.v !== 1 ||
+    typeof c.repo !== "string" ||
+    typeof c.d !== "string" ||
+    !c.d
+  )
+    return null;
   if (!Number.isSafeInteger(c.exp) || c.exp <= now) return null;
   return c;
 }
@@ -101,7 +161,10 @@ export async function verifyDispatchToken(env: Pick<Env, "INTERNAL_SECRET">, tok
 export type DispatchScope = DispatchClaims | null;
 
 /** The fields a Repo DO ci() call carries for a scoped request: the dispatch and what it names. */
-export function scopeArgs(scope: DispatchScope, names: { job?: number; run?: number; artifact?: number; register?: true }): Record<string, unknown> {
+export function scopeArgs(
+  scope: DispatchScope,
+  names: { job?: number; run?: number; artifact?: number; register?: true },
+): Record<string, unknown> {
   if (!scope) return {};
   return {
     $dispatch: scope.d,
@@ -122,8 +185,10 @@ export type ScopeNames = Parameters<typeof scopeArgs>[1];
  */
 export function scopedCi(env: Env, doName: string, scope: DispatchScope) {
   const stub = repoStub(env, doName);
-  return (op: string, args: Record<string, unknown>, names: ScopeNames) => stub.ci(op, { ...args, ...scopeArgs(scope, names) });
+  return (op: string, args: Record<string, unknown>, names: ScopeNames) =>
+    stub.ci(op, { ...args, ...scopeArgs(scope, names) });
 }
 
 /** Is `doName` (the path's repository) the one the scope names? Always, for the gateway's own callers. */
-export const scopeCovers = (scope: DispatchScope, doName: string) => !scope || scope.repo === doName.toLowerCase();
+export const scopeCovers = (scope: DispatchScope, doName: string) =>
+  !scope || scope.repo === doName.toLowerCase();

@@ -26,68 +26,115 @@ export async function normalize(page, { now, mask = [], hide = [] }) {
     for (const el of islands) {
       el.scrollIntoView({ block: "center" });
       for (let i = 0; el.hasAttribute("ssr") && i < 600; i++) await frame();
-      if (el.hasAttribute("ssr")) throw new Error(`an island never hydrated: ${el.getAttribute("component-url")}`);
+      if (el.hasAttribute("ssr"))
+        throw new Error(
+          `an island never hydrated: ${el.getAttribute("component-url")}`,
+        );
     }
     window.scrollTo(0, 0);
-    await frame(); await frame();
+    await frame();
+    await frame();
   });
-  await page.evaluate(({ now, mask, hide }) => {
-    const relative = (ms) => {
-      const s = Math.round((now - ms) / 1000);
-      if (s < 45) return "just now";
-      const m = Math.round(s / 60);
-      if (m < 60) return `${m} min ago`;
-      const h = Math.round(m / 60);
-      if (h < 24) return `${h} h ago`;
-      const d = Math.round(h / 24);
-      if (d < 30) return `${d} d ago`;
-      return new Date(ms).toISOString().slice(0, 10);
-    };
-    for (const t of document.querySelectorAll("time[datetime]")) {
-      const at = Date.parse(t.getAttribute("datetime"));
-      // Only the relative ones: Time.astro's "long" dates are already fixed by the seed.
-      if (!Number.isNaN(at) && /^(just now|\d+ (min|h|d) ago|\d{4}-\d\d-\d\d)$/.test(t.textContent.trim())) t.textContent = relative(at);
-    }
-    // What the seed can't fix: the serve's port (clone URLs); ids of commits the host makes itself
-    // (merges: their time is the host's, to the second); a running job's elapsed time, measured
-    // from the seed's past against the wall clock (format.ts span(): always ≥ 10 h here); seconds in
-    // a run's minutes-long duration.
-    const fix = (t) => t
-      .replace(/\b(127\.0\.0\.1|localhost):\d+/g, "githost.test")
-      .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g, (m) => "0".repeat(m.length))
-      .replace(/\b\d{2,} h \d\d m\b/g, "1 h 00 m")
-      // A run's duration can land a second either side (the seed's host clock runs in real time).
-      .replace(/\b(\d+) m \d\d s\b/g, "$1 m 00 s");
-    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) { const v = fix(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; }
-    // An id that happens to be all digits ("64242990") has no letter to tell it from a number:
-    // inside a link to a commit, any 7–40 hex token is an id.
-    for (const a of document.querySelectorAll('a[href*="/commit/"], a[href*="/commits/"], a[href*="/tree/"], a[href*="/blob/"]'))
-      for (const t of [...a.childNodes].concat([...a.querySelectorAll("*")].flatMap((e) => [...e.childNodes])))
-        if (t.nodeType === 3 && /\b[0-9a-f]{7,40}\b/.test(t.nodeValue)) t.nodeValue = t.nodeValue.replace(/\b[0-9a-f]{7,40}\b/g, (m) => "0".repeat(m.length));
-    for (const el of document.querySelectorAll("input, textarea")) { const v = fix(el.value); if (v !== el.value) el.value = v; }
-    const style = document.createElement("style");
-    // Aliased text: the same layout and glyphs, but no anti-aliasing noise, and PNGs about 5x smaller
-    // (notebook gate.md). Shots are for machines; review pages with scripts/ui-shots.ts.
-    style.textContent = `*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; -webkit-font-smoothing: none !important; }
+  await page.evaluate(
+    ({ now, mask, hide }) => {
+      const relative = (ms) => {
+        const s = Math.round((now - ms) / 1000);
+        if (s < 45) return "just now";
+        const m = Math.round(s / 60);
+        if (m < 60) return `${m} min ago`;
+        const h = Math.round(m / 60);
+        if (h < 24) return `${h} h ago`;
+        const d = Math.round(h / 24);
+        if (d < 30) return `${d} d ago`;
+        return new Date(ms).toISOString().slice(0, 10);
+      };
+      for (const t of document.querySelectorAll("time[datetime]")) {
+        const at = Date.parse(t.getAttribute("datetime"));
+        // Only the relative ones: Time.astro's "long" dates are already fixed by the seed.
+        if (
+          !Number.isNaN(at) &&
+          /^(just now|\d+ (min|h|d) ago|\d{4}-\d\d-\d\d)$/.test(
+            t.textContent.trim(),
+          )
+        )
+          t.textContent = relative(at);
+      }
+      // What the seed can't fix: the serve's port (clone URLs); ids of commits the host makes itself
+      // (merges: their time is the host's, to the second); a running job's elapsed time, measured
+      // from the seed's past against the wall clock (format.ts span(): always ≥ 10 h here); seconds in
+      // a run's minutes-long duration.
+      const fix = (t) =>
+        t
+          .replace(/\b(127\.0\.0\.1|localhost):\d+/g, "githost.test")
+          .replace(
+            /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g,
+            (m) => "0".repeat(m.length),
+          )
+          .replace(/\b\d{2,} h \d\d m\b/g, "1 h 00 m")
+          // A run's duration can land a second either side (the seed's host clock runs in real time).
+          .replace(/\b(\d+) m \d\d s\b/g, "$1 m 00 s");
+      const walk = document.createTreeWalker(
+        document.body,
+        NodeFilter.SHOW_TEXT,
+      );
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const v = fix(n.nodeValue);
+        if (v !== n.nodeValue) n.nodeValue = v;
+      }
+      // An id that happens to be all digits ("64242990") has no letter to tell it from a number:
+      // inside a link to a commit, any 7–40 hex token is an id.
+      for (const a of document.querySelectorAll(
+        'a[href*="/commit/"], a[href*="/commits/"], a[href*="/tree/"], a[href*="/blob/"]',
+      ))
+        for (const t of [...a.childNodes].concat(
+          [...a.querySelectorAll("*")].flatMap((e) => [...e.childNodes]),
+        ))
+          if (t.nodeType === 3 && /\b[0-9a-f]{7,40}\b/.test(t.nodeValue))
+            t.nodeValue = t.nodeValue.replace(/\b[0-9a-f]{7,40}\b/g, (m) =>
+              "0".repeat(m.length),
+            );
+      for (const el of document.querySelectorAll("input, textarea")) {
+        const v = fix(el.value);
+        if (v !== el.value) el.value = v;
+      }
+      const style = document.createElement("style");
+      // Aliased text: the same layout and glyphs, but no anti-aliasing noise, and PNGs about 5x smaller
+      // (notebook gate.md). Shots are for machines; review pages with scripts/ui-shots.ts.
+      style.textContent = `*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; -webkit-font-smoothing: none !important; }
       html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }
       ${mask.length ? `${mask.join(", ")} { visibility: hidden !important; }` : ""}
       ${hide.length ? `${hide.join(", ")} { display: none !important; }` : ""}`;
-    document.head.append(style);
-    // A mark that this document was normalized: a page that reloads itself afterwards loses it.
-    document.documentElement.dataset.uiNormalized = String(now);
-  }, { now, mask, hide });
+      document.head.append(style);
+      // A mark that this document was normalized: a page that reloads itself afterwards loses it.
+      document.documentElement.dataset.uiNormalized = String(now);
+    },
+    { now, mask, hide },
+  );
   await page.evaluate(() => document.fonts.ready);
   // Content still being drawn on the client (a Markdown diagram) says so with aria-busy: wait, bounded.
   // Still busy at the bound fails the capture rather than shooting the half-drawn page (a cold
   // server's first mermaid chunk once came after 15 s, and the shot showed the diagram's source).
-  await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 30000 }).catch(() => {
-    throw new Error("still aria-busy after 30 s: content drawn on the client never finished");
-  });
+  await page
+    .waitForFunction(
+      () => !document.querySelector('[aria-busy="true"]'),
+      undefined,
+      { timeout: 30000 },
+    )
+    .catch(() => {
+      throw new Error(
+        "still aria-busy after 30 s: content drawn on the client never finished",
+      );
+    });
   await settle(page);
 }
 
-export const settle = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+export const settle = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r())),
+      ),
+  );
 
 /**
  * Every image the gate takes goes through capture(), counted. It is one frame of a DevTools
@@ -109,24 +156,43 @@ export async function capture(page, { clip, onFrame } = {}) {
   captures.n++;
   const vp = page.viewportSize();
   const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
-  const W = Math.round(vp.width * dpr), H = Math.round(vp.height * dpr);
+  const W = Math.round(vp.width * dpr),
+    H = Math.round(vp.height * dpr);
   let why = "no frame";
   const cdp = await page.context().newCDPSession(page);
   try {
     if (dpr > 1) {
-      const png = await zoomed(page, cdp, clip ?? { x: 0, y: 0, width: vp.width, height: vp.height }, vp, dpr, onFrame);
+      const png = await zoomed(
+        page,
+        cdp,
+        clip ?? { x: 0, y: 0, width: vp.width, height: vp.height },
+        vp,
+        dpr,
+        onFrame,
+      );
       if (png) return png;
       why = `no frame at ${dpr}x`;
       throw null;
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       const img = await agreedFrame(page, cdp, onFrame);
-      if (!img) { why = "no two frames agreed, or none came"; break; }
+      if (!img) {
+        why = "no two frames agreed, or none came";
+        break;
+      }
       // A window can't be narrower than 500px: a 390px viewport comes in a wider frame, the page at
       // its left. Crop to the viewport (or the clip).
       if (img.width >= W && img.height === H) {
-        const r = clip ? clipRect(clip, vp, dpr) : { x: 0, y: 0, width: W, height: H };
-        if (r.x === 0 && r.y === 0 && r.width === img.width && r.height === img.height) return PNG.sync.write(img);
+        const r = clip
+          ? clipRect(clip, vp, dpr)
+          : { x: 0, y: 0, width: W, height: H };
+        if (
+          r.x === 0 &&
+          r.y === 0 &&
+          r.width === img.width &&
+          r.height === img.height
+        )
+          return PNG.sync.write(img);
         const out = new PNG({ width: r.width, height: r.height });
         PNG.bitblt(img, out, r.x, r.y, r.width, r.height, 0, 0);
         return PNG.sync.write(out);
@@ -134,7 +200,14 @@ export async function capture(page, { clip, onFrame } = {}) {
       why = `frame ${img.width}x${img.height}, viewport ${W}x${H} device px`;
       // The window's surface isn't the viewport: make the window the viewport plus its chrome, once.
       const { windowId, bounds } = await cdp.send("Browser.getWindowForTarget");
-      await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal", width: bounds.width + Math.max(0, Math.ceil((W - img.width) / dpr)), height: bounds.height + Math.round((H - img.height) / dpr) } });
+      await cdp.send("Browser.setWindowBounds", {
+        windowId,
+        bounds: {
+          windowState: "normal",
+          width: bounds.width + Math.max(0, Math.ceil((W - img.width) / dpr)),
+          height: bounds.height + Math.round((H - img.height) / dpr),
+        },
+      });
       await settle(page);
     }
   } catch (e) {
@@ -144,9 +217,14 @@ export async function capture(page, { clip, onFrame } = {}) {
     // Detaching drops the device metrics this session set, Playwright's with them: have Playwright
     // put its own back (the page's size and devicePixelRatio).
     // (A same-size call is a no-op, hence the step through another size.)
-    if (dpr > 1) { await page.setViewportSize({ width: vp.width + 1, height: vp.height }); await page.setViewportSize(vp); }
+    if (dpr > 1) {
+      await page.setViewportSize({ width: vp.width + 1, height: vp.height });
+      await page.setViewportSize(vp);
+    }
   }
-  throw new Error(`capture: the screencast gave no usable frame (${why}); no screenshot is taken instead`);
+  throw new Error(
+    `capture: the screencast gave no usable frame (${why}); no screenshot is taken instead`,
+  );
 }
 
 /**
@@ -157,25 +235,59 @@ export async function capture(page, { clip, onFrame } = {}) {
  * than one frame comes in tiles.
  */
 async function zoomed(page, cdp, clip, vp, scale, onFrame) {
-  const { sx, sy } = await page.evaluate(() => ({ sx: window.scrollX, sy: window.scrollY }));
+  const { sx, sy } = await page.evaluate(() => ({
+    sx: window.scrollX,
+    sy: window.scrollY,
+  }));
   const r = { x: Math.max(0, clip.x), y: Math.max(0, clip.y) };
   r.width = Math.min(vp.width, clip.x + clip.width) - r.x;
   r.height = Math.min(vp.height, clip.y + clip.height) - r.y;
-  const out = new PNG({ width: Math.round(r.width * scale), height: Math.round(r.height * scale) });
+  const out = new PNG({
+    width: Math.round(r.width * scale),
+    height: Math.round(r.height * scale),
+  });
   const metrics = { width: vp.width, height: vp.height, mobile: false };
   try {
-    let tw = 0, th = 0;
-    for (let ty = 0; ty < r.height; ty += th) for (let tx = 0; tx < r.width; tx += tw) {
-      // The first tile learns the frame's size; later tiles fill it.
-      const w = tw || Math.min(r.width, 200), h = th || Math.min(r.height, 100);
-      await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, deviceScaleFactor: 1, viewport: { x: sx + r.x + tx, y: sy + r.y + ty, width: w, height: h, scale } });
-      await settle(page);
-      const img = await agreedFrame(page, cdp, onFrame);
-      if (!img) return null;
-      if (!tw) { tw = Math.floor(img.width / scale); th = Math.floor(img.height / scale); tx -= tw; continue; } // retake at full size
-      const cw = Math.min(img.width, out.width - Math.round(tx * scale)), ch = Math.min(img.height, out.height - Math.round(ty * scale));
-      PNG.bitblt(img, out, 0, 0, cw, ch, Math.round(tx * scale), Math.round(ty * scale));
-    }
+    let tw = 0,
+      th = 0;
+    for (let ty = 0; ty < r.height; ty += th)
+      for (let tx = 0; tx < r.width; tx += tw) {
+        // The first tile learns the frame's size; later tiles fill it.
+        const w = tw || Math.min(r.width, 200),
+          h = th || Math.min(r.height, 100);
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          ...metrics,
+          deviceScaleFactor: 1,
+          viewport: {
+            x: sx + r.x + tx,
+            y: sy + r.y + ty,
+            width: w,
+            height: h,
+            scale,
+          },
+        });
+        await settle(page);
+        const img = await agreedFrame(page, cdp, onFrame);
+        if (!img) return null;
+        if (!tw) {
+          tw = Math.floor(img.width / scale);
+          th = Math.floor(img.height / scale);
+          tx -= tw;
+          continue;
+        } // retake at full size
+        const cw = Math.min(img.width, out.width - Math.round(tx * scale)),
+          ch = Math.min(img.height, out.height - Math.round(ty * scale));
+        PNG.bitblt(
+          img,
+          out,
+          0,
+          0,
+          cw,
+          ch,
+          Math.round(tx * scale),
+          Math.round(ty * scale),
+        );
+      }
   } finally {
     await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
   }
@@ -183,14 +295,23 @@ async function zoomed(page, cdp, clip, vp, scale, onFrame) {
 }
 
 /** Whether the page still carries normalize()'s changes (it hasn't reloaded or been replaced since). */
-export const normalized = (page) => page.evaluate(() => !!document.documentElement.dataset.uiNormalized);
+export const normalized = (page) =>
+  page.evaluate(() => !!document.documentElement.dataset.uiNormalized);
 
 /** A clip (CSS px, viewport-relative) in device pixels, kept inside the viewport. */
 function clipRect(clip, vp, dpr) {
-  const x0 = Math.max(0, clip.x), y0 = Math.max(0, clip.y);
-  const x1 = Math.min(vp.width, clip.x + clip.width), y1 = Math.min(vp.height, clip.y + clip.height);
-  const x = Math.round(x0 * dpr), y = Math.round(y0 * dpr);
-  return { x, y, width: Math.max(1, Math.round(x1 * dpr) - x), height: Math.max(1, Math.round(y1 * dpr) - y) };
+  const x0 = Math.max(0, clip.x),
+    y0 = Math.max(0, clip.y);
+  const x1 = Math.min(vp.width, clip.x + clip.width),
+    y1 = Math.min(vp.height, clip.y + clip.height);
+  const x = Math.round(x0 * dpr),
+    y = Math.round(y0 * dpr);
+  return {
+    x,
+    y,
+    width: Math.max(1, Math.round(x1 * dpr) - x),
+    height: Math.max(1, Math.round(y1 * dpr) - y),
+  };
 }
 
 /**
@@ -202,12 +323,23 @@ function clipRect(clip, vp, dpr) {
  * `onFrame(i)` runs after each frame: the self-test plants a late raster with it.
  */
 async function agreedFrame(page, cdp, onFrame) {
-  let prev = null, empty = 0;
+  let prev = null,
+    empty = 0;
   for (let i = 0; i < AGREE_FRAMES; i++) {
     const img = await screencastFrame(page, cdp);
     captures.frames++;
-    if (!img) { if (++empty > 1) return null; i--; continue; }
-    if (prev && prev.width === img.width && prev.height === img.height && prev.data.equals(img.data)) return img;
+    if (!img) {
+      if (++empty > 1) return null;
+      i--;
+      continue;
+    }
+    if (
+      prev &&
+      prev.width === img.width &&
+      prev.height === img.height &&
+      prev.data.equals(img.data)
+    )
+      return img;
     if (prev) captures.retakes++;
     prev = img;
     await onFrame?.(i);
@@ -230,18 +362,26 @@ async function screencastFrame(page, cdp) {
       // The first frame at the right scroll offset can still lack tiles that are rasterized later
       // (a code block's box drawn, its text not yet): a frame is taken only once QUIET ms pass with
       // no newer one, so a later, complete frame replaces it.
-      let last = null, quiet;
-      const done = () => { clearTimeout(timer); ok(last && PNG.sync.read(Buffer.from(last, "base64"))); };
+      let last = null,
+        quiet;
+      const done = () => {
+        clearTimeout(timer);
+        ok(last && PNG.sync.read(Buffer.from(last, "base64")));
+      };
       const timer = setTimeout(done, 15_000);
       on = async (f) => {
-        await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+        await cdp
+          .send("Page.screencastFrameAck", { sessionId: f.sessionId })
+          .catch(() => {});
         if (Math.round(f.metadata.scrollOffsetY) !== y) return;
         last = f.data;
         clearTimeout(quiet);
         quiet = setTimeout(done, QUIET);
       };
       cdp.on("Page.screencastFrame", on);
-      cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 }).catch(() => ok(null));
+      cdp
+        .send("Page.startScreencast", { format: "png", everyNthFrame: 1 })
+        .catch(() => ok(null));
     });
   } finally {
     cdp.off("Page.screencastFrame", on);
@@ -253,7 +393,9 @@ const QUIET = 250;
 /** A full-page PNG at the page's devicePixelRatio: one capture when the page fits the viewport, else strips stitched. */
 export async function fullShot(page) {
   const vh = page.viewportSize().height;
-  const h = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
+  const h = await page.evaluate(() =>
+    Math.ceil(document.documentElement.scrollHeight),
+  );
   // Strips: every capture is a viewport-sized screencast frame, which holds no display-sleep
   // assertion, so their number costs the display nothing, and strips repeat exactly run to run.
   return h <= vh ? capture(page) : stripShot(page);
@@ -261,29 +403,49 @@ export async function fullShot(page) {
 
 /** The strip stitcher: one capture per window-height (sticky made static, fixed hidden after the first strip). */
 async function stripShot(page) {
-  const { h, vh, w, scale } = await page.evaluate(() => ({ h: Math.ceil(document.documentElement.scrollHeight), vh: window.innerHeight, w: window.innerWidth, scale: window.devicePixelRatio || 1 }));
-  await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "sticky") el.style.position = "static"; });
+  const { h, vh, w, scale } = await page.evaluate(() => ({
+    h: Math.ceil(document.documentElement.scrollHeight),
+    vh: window.innerHeight,
+    w: window.innerWidth,
+    scale: window.devicePixelRatio || 1,
+  }));
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll("body *"))
+      if (getComputedStyle(el).position === "sticky")
+        el.style.position = "static";
+  });
   const strips = [];
   for (let y = 0; y < h; y += vh) {
-    const at = await page.evaluate((y) => { window.scrollTo(0, y); return window.scrollY; }, y);
+    const at = await page.evaluate((y) => {
+      window.scrollTo(0, y);
+      return window.scrollY;
+    }, y);
     if (strips.length === 1)
-      await page.evaluate(() => { for (const el of document.querySelectorAll("body *")) if (getComputedStyle(el).position === "fixed") el.style.visibility = "hidden"; });
+      await page.evaluate(() => {
+        for (const el of document.querySelectorAll("body *"))
+          if (getComputedStyle(el).position === "fixed")
+            el.style.visibility = "hidden";
+      });
     await settle(page);
     strips.push({ at, data: (await capture(page)).toString("base64") });
   }
   await page.evaluate(() => window.scrollTo(0, 0));
-  const png = await page.evaluate(async ({ strips, w, h, scale }) => {
-    const c = document.createElement("canvas");
-    c.width = w * scale; c.height = h * scale;
-    const g = c.getContext("2d");
-    for (const s of strips) {
-      const img = new Image();
-      img.src = `data:image/png;base64,${s.data}`;
-      await img.decode();
-      g.drawImage(img, 0, s.at * scale);
-    }
-    return c.toDataURL("image/png");
-  }, { strips, w, h, scale });
+  const png = await page.evaluate(
+    async ({ strips, w, h, scale }) => {
+      const c = document.createElement("canvas");
+      c.width = w * scale;
+      c.height = h * scale;
+      const g = c.getContext("2d");
+      for (const s of strips) {
+        const img = new Image();
+        img.src = `data:image/png;base64,${s.data}`;
+        await img.decode();
+        g.drawImage(img, 0, s.at * scale);
+      }
+      return c.toDataURL("image/png");
+    },
+    { strips, w, h, scale },
+  );
   return Buffer.from(png.slice(png.indexOf(",") + 1), "base64");
 }
 
@@ -301,37 +463,86 @@ export const NOISE_DELTA = 16;
 
 /** Compare two PNGs: { ok, pixels (counted, noise excluded), noise, why, diff (PNG, or null when sizes differ) }. */
 export function compare(actualBuf, baselineBuf) {
-  const a = PNG.sync.read(actualBuf), b = PNG.sync.read(baselineBuf);
+  const a = PNG.sync.read(actualBuf),
+    b = PNG.sync.read(baselineBuf);
   if (a.width !== b.width || a.height !== b.height)
-    return { ok: false, pixels: null, why: `size ${a.width}x${a.height}, baseline ${b.width}x${b.height}`, diff: null };
-  const W = a.width, H = a.height;
+    return {
+      ok: false,
+      pixels: null,
+      why: `size ${a.width}x${a.height}, baseline ${b.width}x${b.height}`,
+      diff: null,
+    };
+  const W = a.width,
+    H = a.height;
   const diff = new PNG({ width: W, height: H });
-  const flagged = pixelmatch(a.data, b.data, diff.data, W, H, { threshold: THRESHOLD, includeAA: false, alpha: 0.2 });
-  if (!flagged) return { ok: true, pixels: 0, noise: 0, why: "0 pixels differ", diff: null };
-  const isDiff = (i) => diff.data[i * 4] === 255 && diff.data[i * 4 + 1] === 0 && diff.data[i * 4 + 2] === 0;
-  const delta = (i) => Math.max(Math.abs(a.data[i * 4] - b.data[i * 4]), Math.abs(a.data[i * 4 + 1] - b.data[i * 4 + 1]), Math.abs(a.data[i * 4 + 2] - b.data[i * 4 + 2]));
+  const flagged = pixelmatch(a.data, b.data, diff.data, W, H, {
+    threshold: THRESHOLD,
+    includeAA: false,
+    alpha: 0.2,
+  });
+  if (!flagged)
+    return {
+      ok: true,
+      pixels: 0,
+      noise: 0,
+      why: "0 pixels differ",
+      diff: null,
+    };
+  const isDiff = (i) =>
+    diff.data[i * 4] === 255 &&
+    diff.data[i * 4 + 1] === 0 &&
+    diff.data[i * 4 + 2] === 0;
+  const delta = (i) =>
+    Math.max(
+      Math.abs(a.data[i * 4] - b.data[i * 4]),
+      Math.abs(a.data[i * 4 + 1] - b.data[i * 4 + 1]),
+      Math.abs(a.data[i * 4 + 2] - b.data[i * 4 + 2]),
+    );
   const seen = new Uint8Array(W * H);
-  let pixels = 0, noise = 0;
+  let pixels = 0,
+    noise = 0;
   for (let i = 0; i < W * H; i++) {
     if (seen[i] || !isDiff(i)) continue;
-    const stack = [i], cluster = [];
+    const stack = [i],
+      cluster = [];
     seen[i] = 1;
     while (stack.length) {
-      const j = stack.pop(); cluster.push(j);
-      const x = j % W, y = (j - x) / W;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy, k = ny * W + nx;
-        if (nx >= 0 && ny >= 0 && nx < W && ny < H && !seen[k] && isDiff(k)) { seen[k] = 1; stack.push(k); }
-      }
+      const j = stack.pop();
+      cluster.push(j);
+      const x = j % W,
+        y = (j - x) / W;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx,
+            ny = y + dy,
+            k = ny * W + nx;
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H && !seen[k] && isDiff(k)) {
+            seen[k] = 1;
+            stack.push(k);
+          }
+        }
     }
-    if (cluster.length <= NOISE_CLUSTER && cluster.every((j) => delta(j) <= NOISE_DELTA)) noise += cluster.length;
+    if (
+      cluster.length <= NOISE_CLUSTER &&
+      cluster.every((j) => delta(j) <= NOISE_DELTA)
+    )
+      noise += cluster.length;
     else pixels += cluster.length;
   }
-  return { ok: pixels <= MAX_DIFF_PIXELS, pixels, noise, why: `${pixels} pixels differ${noise ? ` (+${noise} isolated noise pixels ignored)` : ""}`, diff: pixels ? PNG.sync.write(diff) : null };
+  return {
+    ok: pixels <= MAX_DIFF_PIXELS,
+    pixels,
+    noise,
+    why: `${pixels} pixels differ${noise ? ` (+${noise} isolated noise pixels ignored)` : ""}`,
+    diff: pixels ? PNG.sync.write(diff) : null,
+  };
 }
 
 /** Opens every closed <details> (menus, the phone drawer), so the DOM checks read their contents too. */
 export async function openDetails(page) {
-  await page.evaluate(() => { for (const d of document.querySelectorAll("details:not([open])")) d.open = true; });
+  await page.evaluate(() => {
+    for (const d of document.querySelectorAll("details:not([open])"))
+      d.open = true;
+  });
   await settle(page);
 }

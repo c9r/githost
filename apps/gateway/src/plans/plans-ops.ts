@@ -16,8 +16,24 @@
 // engine time pushes keep running, min(minutes since the repository's last push, ENGINE_IDLE_MS)
 // per push, at least 1. Reads are never charged.
 
-import { engineIdleMs, type Plan, periodEnd, periodOf, plansOf, refusedAt } from "./plans-config";
-import type { ComputeCharge, Notice, PlanChange, PlanChangeResult, PushAdmission, Refusal, UsageView, Warning } from "./plans";
+import {
+  engineIdleMs,
+  type Plan,
+  periodEnd,
+  periodOf,
+  plansOf,
+  refusedAt,
+} from "./plans-config";
+import type {
+  ComputeCharge,
+  Notice,
+  PlanChange,
+  PlanChangeResult,
+  PushAdmission,
+  Refusal,
+  UsageView,
+  Warning,
+} from "./plans";
 import * as PlansSql from "./plans-sql";
 
 /** Charge keys are kept this long; a repeated charge (a retried flush) arrives within minutes. */
@@ -27,10 +43,25 @@ const HYSTERESIS = 0.9;
 
 const lc = (login: string) => login.toLowerCase();
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 const monthName = (period: string) => MONTHS[Number(period.slice(5, 7)) - 1];
-const nextMonthDay = (period: string) => `${MONTHS[new Date(periodEnd(period)).getUTCMonth()]} 1`;
-const pct = (used: number, of: number) => (of > 0 ? Math.floor((used / of) * 100) : 100);
+const nextMonthDay = (period: string) =>
+  `${MONTHS[new Date(periodEnd(period)).getUTCMonth()]} 1`;
+const pct = (used: number, of: number) =>
+  of > 0 ? Math.floor((used / of) * 100) : 100;
 
 /** Bytes for people: "920 MB", "1.2 GB" (decimal units, as the plans are written). */
 export function formatBytes(n: number): string {
@@ -40,7 +71,11 @@ export function formatBytes(n: number): string {
 }
 
 /** The account's plan: its own if still configured, else the default. Plans must be on. */
-function currentPlan(env: object, sql: SqlStorage, account: string): { name: string; plan: Plan; grace: number } {
+function currentPlan(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+): { name: string; plan: Plan; grace: number } {
   const plans = plansOf(env)!;
   const own = PlansSql.selectAccount(sql, lc(account))?.plan;
   const name = own && plans.plans[own] ? own : plans.default;
@@ -48,12 +83,25 @@ function currentPlan(env: object, sql: SqlStorage, account: string): { name: str
 }
 
 /** Set the account's plan (billing, administrators). Setting the current plan changes nothing. */
-function applyPlan(env: object, sql: SqlStorage, account: string, change: PlanChange): PlanChangeResult {
+function applyPlan(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  change: PlanChange,
+): PlanChangeResult {
   const plans = plansOf(env);
-  if (!plans || !plans.plans[change.plan]) return { ok: false, error: "unknown plan" };
+  if (!plans || !plans.plans[change.plan])
+    return { ok: false, error: "unknown plan" };
   const row = PlansSql.selectAccount(sql, lc(account));
   if (row?.plan === change.plan) return { ok: true, plan: change.plan };
-  PlansSql.setPlan(sql, lc(account), change.plan, change.source, change.reason ?? null, change.at);
+  PlansSql.setPlan(
+    sql,
+    lc(account),
+    change.plan,
+    change.source,
+    change.reason ?? null,
+    change.at,
+  );
   return { ok: true, plan: change.plan };
 }
 
@@ -65,21 +113,39 @@ interface Meter {
   refusedAt: number;
 }
 
-function ciMeter(env: object, sql: SqlStorage, account: string, now: number): Meter | null {
+function ciMeter(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  now: number,
+): Meter | null {
   const { plan, grace } = currentPlan(env, sql, account);
   const included = plan.limits.ciMinutes;
   if (included === undefined) return null;
-  return { used: PlansSql.selectMinutes(sql, lc(account), periodOf(now)).ci, included, refusedAt: refusedAt(included, grace) };
+  return {
+    used: PlansSql.selectMinutes(sql, lc(account), periodOf(now)).ci,
+    included,
+    refusedAt: refusedAt(included, grace),
+  };
 }
 
-function storageMeter(env: object, sql: SqlStorage, account: string): Meter | null {
+function storageMeter(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+): Meter | null {
   const { plan, grace } = currentPlan(env, sql, account);
   const included = plan.limits.storage;
   if (included === undefined) return null;
-  return { used: PlansSql.selectAccount(sql, lc(account))?.storage_bytes ?? 0, included, refusedAt: refusedAt(included, grace) };
+  return {
+    used: PlansSql.selectAccount(sql, lc(account))?.storage_bytes ?? 0,
+    included,
+    refusedAt: refusedAt(included, grace),
+  };
 }
 
-const levelOf = (m: Meter): 0 | 80 | 100 => (m.used >= m.included ? 100 : m.used >= m.included * 0.8 ? 80 : 0);
+const levelOf = (m: Meter): 0 | 80 | 100 =>
+  m.used >= m.included ? 100 : m.used >= m.included * 0.8 ? 80 : 0;
 
 // ---- words ----
 
@@ -109,7 +175,12 @@ function ciWarning(m: Meter, label: string, now: number): Warning {
 }
 
 /** The account's warnings now: each metered limit it is past 80% of. */
-function warningsOf(env: object, sql: SqlStorage, account: string, now: number): Warning[] {
+function warningsOf(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  now: number,
+): Warning[] {
   const { plan } = currentPlan(env, sql, account);
   const out: Warning[] = [];
   const s = storageMeter(env, sql, account);
@@ -122,14 +193,24 @@ function warningsOf(env: object, sql: SqlStorage, account: string, now: number):
 /** "Delete repositories you no longer need (largest: a/b 600 MB, a/c 300 MB)". */
 function freeSpace(sql: SqlStorage, account: string): string {
   const big = PlansSql.selectLargest(sql, lc(account), 3);
-  const list = big.length ? ` (largest: ${big.map((r) => `${r.name} ${formatBytes(r.bytes)}`).join(", ")})` : "";
+  const list = big.length
+    ? ` (largest: ${big.map((r) => `${r.name} ${formatBytes(r.bytes)}`).join(", ")})`
+    : "";
   return `free space by deleting repositories, releases, artifacts or caches you no longer need${list}, or upgrade`;
 }
 
 /** What a storage refusal is about: a push, or an upload (a release asset, a CI artifact or cache entry). */
 export type StorageUse = "push" | "release asset" | "artifact" | "cache entry";
 
-function storageRefusalOf(sql: SqlStorage, account: string, name: string, plan: Plan, m: Meter, adding = 0, use: StorageUse = "push"): Refusal {
+function storageRefusalOf(
+  sql: SqlStorage,
+  account: string,
+  name: string,
+  plan: Plan,
+  m: Meter,
+  adding = 0,
+  use: StorageUse = "push",
+): Refusal {
   const it = use === "push" ? "push" : `${use} upload`;
   const message = adding
     ? `This ${it} would add ${formatBytes(adding)} to ${account}'s ${formatBytes(m.used)} of storage, past ${formatBytes(m.refusedAt)}, ` +
@@ -137,25 +218,58 @@ function storageRefusalOf(sql: SqlStorage, account: string, name: string, plan: 
     : `${account}'s storage is ${formatBytes(m.used)} of the ${formatBytes(m.included)} the ${plan.label} plan includes (${pct(m.used, m.included)}%), ` +
       `past ${formatBytes(m.refusedAt)}, so pushes and uploads are refused. To push again, ${freeSpace(sql, account)}. ` +
       `Nothing stored has been removed; clones, fetches and the API keep working.`;
-  return { code: "storage_limit", account, plan: name, planLabel: plan.label, used: m.used, included: m.included, refusedAt: m.refusedAt, message };
+  return {
+    code: "storage_limit",
+    account,
+    plan: name,
+    planLabel: plan.label,
+    used: m.used,
+    included: m.included,
+    refusedAt: m.refusedAt,
+    message,
+  };
 }
 
-function ciRefusalOf(account: string, name: string, plan: Plan, m: Meter, now: number): Refusal {
+function ciRefusalOf(
+  account: string,
+  name: string,
+  plan: Plan,
+  m: Meter,
+  now: number,
+): Refusal {
   const period = periodOf(now);
   const message =
     `${account} has used ${m.used} CI minutes in ${monthName(period)}, past ${m.refusedAt} (the ${plan.label} plan includes ${m.included}), ` +
     `so new CI runs are refused until ${nextMonthDay(period)} (UTC). Upgrade to run sooner. ` +
     `Jobs already running finish; pushes, clones and the API keep working.`;
-  return { code: "ci_minutes_limit", account, plan: name, planLabel: plan.label, used: m.used, included: m.included, refusedAt: m.refusedAt, message };
+  return {
+    code: "ci_minutes_limit",
+    account,
+    plan: name,
+    planLabel: plan.label,
+    used: m.used,
+    included: m.included,
+    refusedAt: m.refusedAt,
+    message,
+  };
 }
 
 // ---- pushes ----
 
 /** Record the engine minutes a push to `repo` (its storage key) keeps the engine running. Never limited. */
-function recordEngine(env: object, sql: SqlStorage, account: string, repo: string, now: number): void {
+function recordEngine(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  repo: string,
+  now: number,
+): void {
   const idle = Math.ceil(engineIdleMs(env) / 60_000);
   const last = PlansSql.selectLastPush(sql, lc(account), repo);
-  const minutes = last === undefined ? idle : Math.min(idle, Math.max(1, Math.ceil((now - last) / 60_000)));
+  const minutes =
+    last === undefined
+      ? idle
+      : Math.min(idle, Math.max(1, Math.ceil((now - last) / 60_000)));
   PlansSql.addMinutes(sql, lc(account), periodOf(now), "engine", minutes);
   PlansSql.setLastPush(sql, lc(account), repo, now);
 }
@@ -165,16 +279,30 @@ function recordEngine(env: object, sql: SqlStorage, account: string, repo: strin
  * where refusing starts; otherwise say how many bytes its pack may add, and any warnings.
  * Pushes are never refused or charged for time; their engine time is recorded for the operator.
  */
-function admitPush(env: object, sql: SqlStorage, account: string, repo: string, now: number): PushAdmission {
+function admitPush(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  repo: string,
+  now: number,
+): PushAdmission {
   const refused = pushCheck(env, sql, account);
   if (refused) return { ok: false, refusal: refused };
   recordEngine(env, sql, account, repo, now);
   const s = storageMeter(env, sql, account);
-  return { ok: true, storageLeft: s ? s.refusedAt - s.used : null, warnings: warningsOf(env, sql, account, now) };
+  return {
+    ok: true,
+    storageLeft: s ? s.refusedAt - s.used : null,
+    warnings: warningsOf(env, sql, account, now),
+  };
 }
 
 /** Would a push be refused now (storage past where refusing starts)? Records nothing. */
-function pushCheck(env: object, sql: SqlStorage, account: string): Refusal | null {
+function pushCheck(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+): Refusal | null {
   const s = storageMeter(env, sql, account);
   if (!s || s.used < s.refusedAt) return null;
   const { name, plan } = currentPlan(env, sql, account);
@@ -182,10 +310,20 @@ function pushCheck(env: object, sql: SqlStorage, account: string): Refusal | nul
 }
 
 /** The storage refusal for a pack of `bytes` that doesn't fit what admitPush left. */
-function storageRefusal(env: object, sql: SqlStorage, account: string, bytes: number, use: StorageUse = "push"): Refusal {
+function storageRefusal(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  bytes: number,
+  use: StorageUse = "push",
+): Refusal {
   const { name, plan, grace } = currentPlan(env, sql, account);
   const included = plan.limits.storage ?? 0;
-  const m = storageMeter(env, sql, account) ?? { used: 0, included, refusedAt: refusedAt(included, grace) };
+  const m = storageMeter(env, sql, account) ?? {
+    used: 0,
+    included,
+    refusedAt: refusedAt(included, grace),
+  };
   return storageRefusalOf(sql, account, name, plan, m, bytes, use);
 }
 
@@ -194,7 +332,13 @@ function storageRefusal(env: object, sql: SqlStorage, account: string, bytes: nu
  * it fits under where refusing starts (or storage is unlimited). Like a push, soft under
  * concurrency by at most one reservation each: the reservation counts once its repository reports.
  */
-function storageRoom(env: object, sql: SqlStorage, account: string, bytes: number, use: StorageUse): Refusal | null {
+function storageRoom(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  bytes: number,
+  use: StorageUse,
+): Refusal | null {
   const s = storageMeter(env, sql, account);
   if (!s || s.used + bytes <= s.refusedAt) return null;
   return storageRefusal(env, sql, account, bytes, use);
@@ -203,7 +347,12 @@ function storageRoom(env: object, sql: SqlStorage, account: string, bytes: numbe
 // ---- CI ----
 
 /** May a CI dispatch start? null when it may. Runs already going are never stopped. */
-function admitCompute(env: object, sql: SqlStorage, account: string, now: number): Refusal | null {
+function admitCompute(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  now: number,
+): Refusal | null {
   const c = ciMeter(env, sql, account, now);
   if (!c || c.used < c.refusedAt) return null;
   const { name, plan } = currentPlan(env, sql, account);
@@ -214,12 +363,19 @@ function admitCompute(env: object, sql: SqlStorage, account: string, now: number
  * Apply CI charges, each once by key, in the month it was incurred. Returns the minutes applied,
  * and the inbox notice to send if this crossed 80% or 100% of the plan's minutes (once a month each).
  */
-function chargeCompute(env: object, sql: SqlStorage, account: string, charges: readonly ComputeCharge[], now: number): { applied: number; notices: Notice[] } {
+function chargeCompute(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  charges: readonly ComputeCharge[],
+  now: number,
+): { applied: number; notices: Notice[] } {
   let applied = 0;
   for (const c of charges) {
     const minutes = Math.max(0, Math.ceil(c.minutes));
     if (!PlansSql.insertCharge(sql, lc(account), c.key, c.at)) continue;
-    if (minutes) PlansSql.addMinutes(sql, lc(account), periodOf(c.at), "ci", minutes);
+    if (minutes)
+      PlansSql.addMinutes(sql, lc(account), periodOf(c.at), "ci", minutes);
     applied += minutes;
   }
   PlansSql.pruneCharges(sql, lc(account), now - CHARGE_KEEP_MS);
@@ -228,10 +384,22 @@ function chargeCompute(env: object, sql: SqlStorage, account: string, charges: r
   const level = c ? levelOf(c) : 0;
   if (c && level) {
     // Both levels are recorded; only the highest new one is sent.
-    const fresh = ([80, 100] as const).filter((l) => l <= level && PlansSql.insertNotice(sql, lc(account), `ci:${l}:${periodOf(now)}`, now));
+    const fresh = ([80, 100] as const).filter(
+      (l) =>
+        l <= level &&
+        PlansSql.insertNotice(
+          sql,
+          lc(account),
+          `ci:${l}:${periodOf(now)}`,
+          now,
+        ),
+    );
     if (fresh.length) {
       const { plan } = currentPlan(env, sql, account);
-      notices.push({ key: `ci:${fresh[fresh.length - 1]}:${periodOf(now)}`, title: `${account}: ${ciWarning(c, plan.label, now).message}` });
+      notices.push({
+        key: `ci:${fresh[fresh.length - 1]}:${periodOf(now)}`,
+        title: `${account}: ${ciWarning(c, plan.label, now).message}`,
+      });
     }
   }
   return { applied, notices };
@@ -256,9 +424,17 @@ function setRepoStorage(
   now: number,
 ): { total: number; notices: Notice[] } {
   const cur = PlansSql.selectRepoStorage(sql, lc(account), repo);
-  if (cur && seq <= cur.seq) return { total: PlansSql.selectAccount(sql, lc(account))?.storage_bytes ?? 0, notices: [] };
+  if (cur && seq <= cur.seq)
+    return {
+      total: PlansSql.selectAccount(sql, lc(account))?.storage_bytes ?? 0,
+      notices: [],
+    };
   PlansSql.upsertRepoStorage(sql, lc(account), repo, name, bytes, seq);
-  const total = PlansSql.addStorage(sql, lc(account), bytes - (cur?.bytes ?? 0));
+  const total = PlansSql.addStorage(
+    sql,
+    lc(account),
+    bytes - (cur?.bytes ?? 0),
+  );
   const s = storageMeter(env, sql, account);
   if (!s) return { total, notices: [] };
   const was = PlansSql.selectAccount(sql, lc(account))?.storage_level ?? 0;
@@ -266,11 +442,23 @@ function setRepoStorage(
   if (now_ > was) {
     PlansSql.setStorageLevel(sql, lc(account), now_);
     const { plan } = currentPlan(env, sql, account);
-    return { total, notices: [{ key: `storage:${now_}:${now}`, title: `${account}: ${storageWarning(s, plan.label).message}` }] };
+    return {
+      total,
+      notices: [
+        {
+          key: `storage:${now_}:${now}`,
+          title: `${account}: ${storageWarning(s, plan.label).message}`,
+        },
+      ],
+    };
   }
   // Falling: a level clears only well below it, so storage hovering at a line sends no stream of notices.
   let level = was;
-  while (level && s.used < HYSTERESIS * (level === 100 ? s.included : 0.8 * s.included)) level = level === 100 ? 80 : 0;
+  while (
+    level &&
+    s.used < HYSTERESIS * (level === 100 ? s.included : 0.8 * s.included)
+  )
+    level = level === 100 ? 80 : 0;
   if (level !== was) PlansSql.setStorageLevel(sql, lc(account), level);
   return { total, notices: [] };
 }
@@ -278,25 +466,52 @@ function setRepoStorage(
 // ---- counts ----
 
 /** The plan's limit on `k` (repositories, agents: exact, no grace); undefined when there is none. */
-function limitOf(env: object, sql: SqlStorage, account: string, k: "repositories" | "agents"): number | undefined {
+function limitOf(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  k: "repositories" | "agents",
+): number | undefined {
   return currentPlan(env, sql, account).plan.limits[k];
 }
 
 /** A count refusal (repositories, agents) for an account at `count` of its limit. */
-function countRefusal(env: object, sql: SqlStorage, account: string, k: "repositories" | "agents", count: number): Refusal {
+function countRefusal(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  k: "repositories" | "agents",
+  count: number,
+): Refusal {
   const { name, plan } = currentPlan(env, sql, account);
   const max = plan.limits[k] ?? 0;
   const message =
     k === "repositories"
       ? `${account} owns ${count} repositories, as many as the ${plan.label} plan allows. Delete one you no longer need, or upgrade.`
       : `${account} has ${count} agents, as many as the ${plan.label} plan allows. Delete one you no longer need, or upgrade.`;
-  return { code: k === "repositories" ? "repositories_limit" : "agents_limit", account, plan: name, planLabel: plan.label, used: count, included: max, refusedAt: max, message };
+  return {
+    code: k === "repositories" ? "repositories_limit" : "agents_limit",
+    account,
+    plan: name,
+    planLabel: plan.label,
+    used: count,
+    included: max,
+    refusedAt: max,
+    message,
+  };
 }
 
 // ---- the view ----
 
 /** The account's plan and usage this month; `operator` adds the engine minutes. */
-function usageView(env: object, sql: SqlStorage, account: string, agents: number, now: number, operator = false): UsageView {
+function usageView(
+  env: object,
+  sql: SqlStorage,
+  account: string,
+  agents: number,
+  now: number,
+  operator = false,
+): UsageView {
   const { name, plan, grace } = currentPlan(env, sql, account);
   const period = periodOf(now);
   const m = PlansSql.selectMinutes(sql, lc(account), period);
@@ -305,11 +520,21 @@ function usageView(env: object, sql: SqlStorage, account: string, agents: number
   const l = plan.limits;
   return {
     account,
-    plan: { name, label: plan.label, description: plan.description ?? null, price: plan.price ?? null },
+    plan: {
+      name,
+      label: plan.label,
+      description: plan.description ?? null,
+      price: plan.price ?? null,
+    },
     period,
     periodStart: Date.UTC(y, mo - 1, 1),
     periodEnd: periodEnd(period),
-    ciMinutes: { used: m.ci, included: l.ciMinutes ?? null, refusedAt: l.ciMinutes === undefined ? null : refusedAt(l.ciMinutes, grace) },
+    ciMinutes: {
+      used: m.ci,
+      included: l.ciMinutes ?? null,
+      refusedAt:
+        l.ciMinutes === undefined ? null : refusedAt(l.ciMinutes, grace),
+    },
     storage: {
       bytes: row?.storage_bytes ?? 0,
       included: l.storage ?? null,
@@ -319,7 +544,17 @@ function usageView(env: object, sql: SqlStorage, account: string, agents: number
     agents: { count: agents, included: l.agents ?? null },
     warnings: warningsOf(env, sql, account, now),
     ...(operator
-      ? { engineMinutes: m.engine, assignment: row?.plan ? { plan: row.plan, source: row.source, reason: row.reason, changedAt: row.changed_at } : null }
+      ? {
+          engineMinutes: m.engine,
+          assignment: row?.plan
+            ? {
+                plan: row.plan,
+                source: row.source,
+                reason: row.reason,
+                changedAt: row.changed_at,
+              }
+            : null,
+        }
       : {}),
   };
 }

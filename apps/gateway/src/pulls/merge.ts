@@ -15,7 +15,13 @@ import type { MergeMethod } from "./store";
 export type Stub = ReturnType<typeof repoStub>;
 
 export interface MergeInput {
-  pull: { id: number; head: string; target: string; author: string; title: string };
+  pull: {
+    id: number;
+    head: string;
+    target: string;
+    author: string;
+    title: string;
+  };
   method: "merge" | "squash" | "rebase";
   title: string | null;
   message: string | null;
@@ -23,39 +29,105 @@ export interface MergeInput {
 
 export type MergeOutcome =
   | { ok: true; sha: string; method: MergeMethod }
-  | { ok: false; status: number; message: string; blockers?: Blocker[]; conflicts?: string[] };
+  | {
+      ok: false;
+      status: number;
+      message: string;
+      blockers?: Blocker[];
+      conflicts?: string[];
+    };
 
-type MethodState = { state: string; conflicts: string[]; conflictCommit?: string | null };
+type MethodState = {
+  state: string;
+  conflicts: string[];
+  conflictCommit?: string | null;
+};
 
-async function engine<T>(env: Env, key: string, action: string, payload: Record<string, unknown>): Promise<{ ok: true; v: T } | { ok: false; status: number; message: string }> {
-  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${key}/${action}`, {
-    method: "POST",
-    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+async function engine<T>(
+  env: Env,
+  key: string,
+  action: string,
+  payload: Record<string, unknown>,
+): Promise<
+  { ok: true; v: T } | { ok: false; status: number; message: string }
+> {
+  const res = await engineFetch(
+    env,
+    `${env.ENGINE_URL}/repos/${key}/${action}`,
+    {
+      method: "POST",
+      headers: {
+        "x-githost-secret": env.INTERNAL_SECRET ?? "",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    },
+  );
   const v = (await res.json()) as T & { error?: string; reason?: string };
-  if (!res.ok) return { ok: false, status: res.status === 404 || res.status === 409 ? res.status : 502, message: v.reason ?? v.error ?? `engine: ${res.status}` };
+  if (!res.ok)
+    return {
+      ok: false,
+      status: res.status === 404 || res.status === 409 ? res.status : 502,
+      message: v.reason ?? v.error ?? `engine: ${res.status}`,
+    };
   return { ok: true, v };
 }
 
 /** Merge `m.pull` as `actor` (who must already be allowed `pulls:merge` on its base). */
-export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Actor, who: Who, m: MergeInput): Promise<MergeOutcome> {
+export async function mergePullNow(
+  env: Env,
+  stub: Stub,
+  key: string,
+  actor: Actor,
+  who: Who,
+  m: MergeInput,
+): Promise<MergeOutcome> {
   const p = m.pull;
   let pre = await stub.prepareMerge(p.id, who, p.head);
-  if (!pre) return { ok: false, status: 409, message: "Head branch was modified. Review and try the merge again." };
+  if (!pre)
+    return {
+      ok: false,
+      status: 409,
+      message: "Head branch was modified. Review and try the merge again.",
+    };
   let methods: Methods | null = null;
   if (pre.needEngine && pre.tip) {
     // Strict checks or code owners not yet known for this head and tip: one dry run for both,
     // then the Repo DO notes the owners and evaluates the gate again.
     const tip = pre.tip;
-    const r = await engine<Methods & { owners?: Owners }>(env, key, "mergeability", { packs: pre.packs, ours: tip, theirs: p.head, owners: pre.needEngine.owners });
+    const r = await engine<Methods & { owners?: Owners }>(
+      env,
+      key,
+      "mergeability",
+      {
+        packs: pre.packs,
+        ours: tip,
+        theirs: p.head,
+        owners: pre.needEngine.owners,
+      },
+    );
     if (!r.ok) return r;
     const { owners, ...rest } = r.v;
     methods = rest;
-    pre = await stub.prepareMerge(p.id, who, p.head, { tip, methods, owners: owners ?? null });
-    if (!pre) return { ok: false, status: 409, message: "Head branch was modified. Review and try the merge again." };
+    pre = await stub.prepareMerge(p.id, who, p.head, {
+      tip,
+      methods,
+      owners: owners ?? null,
+    });
+    if (!pre)
+      return {
+        ok: false,
+        status: 409,
+        message: "Head branch was modified. Review and try the merge again.",
+      };
   }
-  if (pre.gate.blockers.length) return { ok: false, status: 405, message: "protected branch", blockers: pre.gate.blockers };
+  if (pre.gate.blockers.length)
+    return {
+      ok: false,
+      status: 405,
+      message: "protected branch",
+      blockers: pre.gate.blockers,
+    };
   const s = pre;
   const tip = pre.tip;
   let merged: string;
@@ -67,9 +139,16 @@ export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Act
   } else {
     const message =
       m.method === "squash"
-        ? `${m.title ?? `${p.title} (#${p.id})`}\n\n${m.message ?? ""}`.trimEnd() + "\n"
+        ? `${m.title ?? `${p.title} (#${p.id})`}\n\n${m.message ?? ""}`.trimEnd() +
+          "\n"
         : `${m.title ?? `Merge pull request #${p.id}: ${p.title}`}\n\n${m.message ?? `Into ${p.target.replace(/^refs\/heads\//, "")}, merged by ${actor.name}.`}\n`;
-    const r = await engine<{ method: string; oid: string | null; conflicts: string[]; pack?: { key: string; objects: number; bytes: number } | null; rewritten?: [string, string][] }>(env, key, "merge", {
+    const r = await engine<{
+      method: string;
+      oid: string | null;
+      conflicts: string[];
+      pack?: { key: string; objects: number; bytes: number } | null;
+      rewritten?: [string, string][];
+    }>(env, key, "merge", {
       packs: s.packs,
       key: `${key}/${Date.now()}-${crypto.randomUUID()}.pack`,
       ours: tip,
@@ -86,18 +165,64 @@ export async function mergePullNow(env: Env, stub: Stub, key: string, actor: Act
     });
     if (!r.ok) return r;
     const out = r.v;
-    if (out.method === "conflict") return { ok: false, status: 405, message: "Pull Request is not mergeable", conflicts: out.conflicts };
-    if (m.method !== "merge" && out.method === "merge") return { ok: false, status: 422, message: `merge_method ${m.method} is not supported by this engine yet` };
+    if (out.method === "conflict")
+      return {
+        ok: false,
+        status: 405,
+        message: "Pull Request is not mergeable",
+        conflicts: out.conflicts,
+      };
+    if (m.method !== "merge" && out.method === "merge")
+      return {
+        ok: false,
+        status: 422,
+        message: `merge_method ${m.method} is not supported by this engine yet`,
+      };
     // A rebase's new commits are recorded by stub.merge below, with their originals (provenance).
-    if (out.pack?.objects) await stub.addPack(out.pack.key, out.pack.objects, out.pack.bytes, 1, actor.name, undefined, out.oid && out.method !== "rebase" ? [out.oid] : [], actor);
+    if (out.pack?.objects)
+      await stub.addPack(
+        out.pack.key,
+        out.pack.objects,
+        out.pack.bytes,
+        1,
+        actor.name,
+        undefined,
+        out.oid && out.method !== "rebase" ? [out.oid] : [],
+        actor,
+      );
     rewritten = out.method === "rebase" ? (out.rewritten ?? []) : [];
     merged = out.oid!;
     done = out.method as MergeMethod;
   }
-  const res = await stub.merge(actor, p.id, { head: p.head, old: tip ?? ZERO_ID, merged, method: done, requireApproval: false, who, methods, rewritten });
-  if (res.error === "stale") return { ok: false, status: 409, message: "Base branch was modified. Try the merge again." };
-  if (res.error === "blocked") return { ok: false, status: 405, message: "protected branch", blockers: res.blockers ?? [] };
-  if (res.error) return { ok: false, status: 409, message: "Head branch was modified. Review and try the merge again." };
+  const res = await stub.merge(actor, p.id, {
+    head: p.head,
+    old: tip ?? ZERO_ID,
+    merged,
+    method: done,
+    requireApproval: false,
+    who,
+    methods,
+    rewritten,
+  });
+  if (res.error === "stale")
+    return {
+      ok: false,
+      status: 409,
+      message: "Base branch was modified. Try the merge again.",
+    };
+  if (res.error === "blocked")
+    return {
+      ok: false,
+      status: 405,
+      message: "protected branch",
+      blockers: res.blockers ?? [],
+    };
+  if (res.error)
+    return {
+      ok: false,
+      status: 409,
+      message: "Head branch was modified. Review and try the merge again.",
+    };
   return { ok: true, sha: merged, method: done };
 }
 

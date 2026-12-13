@@ -31,20 +31,32 @@ export const ACCEPTANCE_ORG = "acceptance";
 
 /** The error for a login that failed validLogin/validAcceptanceLogin: names a reserved one. */
 export const invalidLogin = (base: string, s: unknown): string =>
-  typeof s === "string" && RESERVED.has(s.toLowerCase()) ? `${base}: "${s}" is reserved` : base;
+  typeof s === "string" && RESERVED.has(s.toLowerCase())
+    ? `${base}: "${s}" is reserved`
+    : base;
 /** Whether `s` could be any account's login (a token's claimed login is checked before any DO call). */
-export const loginShaped = (s: string): boolean => LOGIN.test(s) || ACCEPTANCE_LOGIN.test(s);
-export const validLogin = (s: string): boolean => LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
-export const validAcceptanceLogin = (s: string): boolean => ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
+export const loginShaped = (s: string): boolean =>
+  LOGIN.test(s) || ACCEPTANCE_LOGIN.test(s);
+export const validLogin = (s: string): boolean =>
+  LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
+export const validAcceptanceLogin = (s: string): boolean =>
+  ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 
 export function validRepoName(name: string): boolean {
-  return /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/.test(name) && !name.endsWith(".git");
+  return (
+    /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$/.test(name) && !name.endsWith(".git")
+  );
 }
 
-export const validTeamSlug = (s: string): boolean => /^[a-z0-9][a-z0-9_-]{0,99}$/.test(s);
+export const validTeamSlug = (s: string): boolean =>
+  /^[a-z0-9][a-z0-9_-]{0,99}$/.test(s);
 
 export const slugify = (name: string): string =>
-  name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 100);
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 100);
 
 /**
  * A repository named by the old one-segment form or `owner/name`. The one-segment form means
@@ -63,12 +75,20 @@ export interface RepoName {
  * The repository's page in the UI, `<origin>/<owner>/<name>`, as GitHub's `html_url`. Every
  * html_url the gateway builds starts here; add `/pull/<n>`, `/issues/<n>`, … after it.
  */
-export const repoHtmlUrl = (origin: string, r: Pick<RepoName, "owner" | "name">): string =>
+export const repoHtmlUrl = (
+  origin: string,
+  r: Pick<RepoName, "owner" | "name">,
+): string =>
   `${origin}/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}`;
 
 export function repoName(owner: string, name: string): RepoName {
   const full = `${owner}/${name}`;
-  return { owner, name, full, handle: owner.toLowerCase() === ACCEPTANCE_ORG ? name : full };
+  return {
+    owner,
+    name,
+    full,
+    handle: owner.toLowerCase() === ACCEPTANCE_ORG ? name : full,
+  };
 }
 
 /** `x` or `owner/x` → the repository, or null if malformed. */
@@ -77,7 +97,11 @@ export function parseRepo(s: string): RepoName | null {
   if (i < 0) return validRepoName(s) ? repoName(ACCEPTANCE_ORG, s) : null;
   const owner = s.slice(0, i);
   const name = s.slice(i + 1);
-  if (!(LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) || !validRepoName(name)) return null;
+  if (
+    !(LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) ||
+    !validRepoName(name)
+  )
+    return null;
   return repoName(owner, name);
 }
 
@@ -93,4 +117,8 @@ export interface RepoRef extends RepoName {
   key: string;
 }
 
-export const repoRef = (r: RepoName, id: number): RepoRef => ({ ...r, id, key: storageKey(id) });
+export const repoRef = (r: RepoName, id: number): RepoRef => ({
+  ...r,
+  id,
+  key: storageKey(id),
+});

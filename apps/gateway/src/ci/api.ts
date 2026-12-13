@@ -7,19 +7,41 @@
 // (a whole log), or at most LIVE_PAGE R2 gets (live log parts). Never a loop over data.
 
 import type { Env } from "../env";
-import { conditional, linkHeader, paging as v3paging, type V3Ctx } from "../api/v3";
+import {
+  conditional,
+  linkHeader,
+  paging as v3paging,
+  type V3Ctx,
+} from "../api/v3";
 import { apiAnnotations } from "./annotations";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
 import { liveKey, logKey } from "./names";
 import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
-import { CHECK_CONCLUSIONS, type CiError, type Dispatch, isErr, MAX_SECRET_BYTES, MAX_VARIABLE_BYTES, STATUS_STATES } from "./store";
+import {
+  CHECK_CONCLUSIONS,
+  type CiError,
+  type Dispatch,
+  isErr,
+  MAX_SECRET_BYTES,
+  MAX_VARIABLE_BYTES,
+  STATUS_STATES,
+} from "./store";
 
-export type CiAction = "checks:read" | "checks:write" | "actions:read" | "actions:write" | "secrets:write" | "settings:write";
+export type CiAction =
+  | "checks:read"
+  | "checks:write"
+  | "actions:read"
+  | "actions:write"
+  | "secrets:write"
+  | "settings:write";
 
 /** What CI's handlers read of the router's context (api/v3.ts). */
-export type CiCtx = Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params" | "subject" | "repo" | "key">;
+export type CiCtx = Pick<
+  V3Ctx,
+  "env" | "req" | "url" | "origin" | "params" | "subject" | "repo" | "key"
+>;
 
 export interface Route {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -51,14 +73,28 @@ const fail = (status: number, message: string): never => {
 };
 
 export function errorResponse(status: number, message: string): Response {
-  return new Response(JSON.stringify({ message, documentation_url: DOCS, status: String(status) }), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
+  return new Response(
+    JSON.stringify({
+      message,
+      documentation_url: DOCS,
+      status: String(status),
+    }),
+    {
+      status,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    },
+  );
 }
 
-function jsonRes(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+function jsonRes(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+  });
 }
 
 const full = (c: CiCtx) => `${c.params.owner}/${c.params.repo}`;
@@ -66,7 +102,11 @@ const full = (c: CiCtx) => `${c.params.owner}/${c.params.repo}`;
 const rkey = (c: CiCtx): string => c.key ?? fail(404, "Not Found");
 
 /** One Repo DO call; a CiError becomes the HTTP error. */
-async function op<T>(c: CiCtx, name: string, args: Record<string, unknown> = {}): Promise<T> {
+async function op<T>(
+  c: CiCtx,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<T> {
   const v = await c.repo.ci(name, { repo: full(c), ...args });
   if (isErr(v)) fail((v as CiError).$error, (v as CiError).message);
   return v as T;
@@ -79,12 +119,33 @@ type Paged = Record<string, unknown> & { total_count: number };
  * "not modified" (no body) when the caller's If-None-Match already names it. The tag is the v3
  * router's conditional() tag, so its 304 and this one agree; a 304 keeps the Link header.
  */
-async function condPage(c: CiCtx, name: string, args: Record<string, unknown>, p: { limit: number; page: number }, render = (body: Paged) => page(c, body, p)): Promise<Response> {
-  const $cond = { who: c.subject?.login ?? "", url: `${c.url.pathname}${c.url.search}`, inm: c.req.headers.get("if-none-match") };
-  const v = await op<{ $version: string; $notModified?: true; total_count?: number; $body?: Paged }>(c, name, { ...args, $cond });
+async function condPage(
+  c: CiCtx,
+  name: string,
+  args: Record<string, unknown>,
+  p: { limit: number; page: number },
+  render = (body: Paged) => page(c, body, p),
+): Promise<Response> {
+  const $cond = {
+    who: c.subject?.login ?? "",
+    url: `${c.url.pathname}${c.url.search}`,
+    inm: c.req.headers.get("if-none-match"),
+  };
+  const v = await op<{
+    $version: string;
+    $notModified?: true;
+    total_count?: number;
+    $body?: Paged;
+  }>(c, name, { ...args, $cond });
   const cond = await conditional(c, v.$version);
   if (v.$notModified && cond.notModified) {
-    const link = linkHeader(c.url, c.origin, { page: p.page, perPage: p.limit }, false, Math.min(v.total_count ?? 0, MAX_OFFSET + p.limit));
+    const link = linkHeader(
+      c.url,
+      c.origin,
+      { page: p.page, perPage: p.limit },
+      false,
+      Math.min(v.total_count ?? 0, MAX_OFFSET + p.limit),
+    );
     if (link) cond.notModified.headers.set("link", link);
     return cond.notModified;
   }
@@ -106,13 +167,27 @@ function paging(c: CiCtx) {
   const { page: pg, perPage } = v3paging(c.url, PER_PAGE);
   const limit = Math.min(perPage, MAX_PER_PAGE);
   const offset = (pg - 1) * limit;
-  if (offset > MAX_OFFSET) fail(422, `page too deep: at most ${MAX_OFFSET} results are listed; narrow the query`);
+  if (offset > MAX_OFFSET)
+    fail(
+      422,
+      `page too deep: at most ${MAX_OFFSET} results are listed; narrow the query`,
+    );
   return { limit, offset, page: pg };
 }
 
 /** A list response with GitHub's Link header (the router's: prev, next, last, first, at the public origin). */
-function page(c: CiCtx, body: Record<string, unknown> & { total_count: number }, p: { limit: number; page: number }): Response {
-  const link = linkHeader(c.url, c.origin, { page: p.page, perPage: p.limit }, false, Math.min(body.total_count, MAX_OFFSET + p.limit));
+function page(
+  c: CiCtx,
+  body: Record<string, unknown> & { total_count: number },
+  p: { limit: number; page: number },
+): Response {
+  const link = linkHeader(
+    c.url,
+    c.origin,
+    { page: p.page, perPage: p.limit },
+    false,
+    Math.min(body.total_count, MAX_OFFSET + p.limit),
+  );
   return jsonRes(body, 200, link ? { link } : {});
 }
 
@@ -130,19 +205,29 @@ async function body(c: CiCtx): Promise<Record<string, unknown>> {
 }
 
 const optString = (v: unknown, field: string, max: number): string | null =>
-  v === undefined || v === null ? null : typeof v === "string" && v.length <= max ? v : fail(422, `${field} must be a string of at most ${max} characters`);
+  v === undefined || v === null
+    ? null
+    : typeof v === "string" && v.length <= max
+      ? v
+      : fail(422, `${field} must be a string of at most ${max} characters`);
 /** GitHub's cap on a check run's output.summary and output.text, and its 422 when it's passed. */
 export const MAX_OUTPUT_TEXT = 65_535;
 const outputText = (v: unknown, field: string): string | null => {
   if (v === undefined || v === null) return null;
   if (typeof v !== "string") return fail(422, `${field} must be a string`);
-  if (v.length > MAX_OUTPUT_TEXT) fail(422, `Invalid request.\n\nOnly ${MAX_OUTPUT_TEXT} characters are allowed; ${v.length} were supplied.`);
+  if (v.length > MAX_OUTPUT_TEXT)
+    fail(
+      422,
+      `Invalid request.\n\nOnly ${MAX_OUTPUT_TEXT} characters are allowed; ${v.length} were supplied.`,
+    );
   return v;
 };
 const optTime = (v: unknown, field: string): number | null => {
   if (v === undefined || v === null) return null;
   const t = typeof v === "string" ? Date.parse(v) : NaN;
-  return Number.isFinite(t) ? t : fail(422, `${field} must be an ISO 8601 timestamp`);
+  return Number.isFinite(t)
+    ? t
+    : fail(422, `${field} must be an ISO 8601 timestamp`);
 };
 
 /**
@@ -152,9 +237,19 @@ const optTime = (v: unknown, field: string): number | null => {
  */
 async function send(c: CiCtx, d: Dispatch): Promise<void> {
   // The repository has its most dispatches in flight: this one waits for the alarm (one call).
-  if (d.held) return void (await op(c, "dispatchFailed", { id: d.dispatchId, error: d.held }));
+  if (d.held)
+    return void (await op(c, "dispatchFailed", {
+      id: d.dispatchId,
+      error: d.held,
+    }));
   const error = await trySend(c.env, d);
-  if (error !== null && typeof error === "object") await op(c, "dispatchRefused", { id: d.dispatchId, message: error.refused, title: error.title, context: error.context });
+  if (error !== null && typeof error === "object")
+    await op(c, "dispatchRefused", {
+      id: d.dispatchId,
+      message: error.refused,
+      title: error.title,
+      context: error.context,
+    });
   else if (error === null) await op(c, "dispatchSent", { id: d.dispatchId });
   else await op(c, "dispatchFailed", { id: d.dispatchId, error });
 }
@@ -170,14 +265,31 @@ async function listRuns(c: CiCtx, workflow?: string): Promise<Response> {
     if (v) filter[k] = v;
   }
   if (workflow) filter.workflow = workflow;
-  return condPage(c, "listRuns", { filter, limit: p.limit, offset: p.offset }, p);
+  return condPage(
+    c,
+    "listRuns",
+    { filter, limit: p.limit, offset: p.offset },
+    p,
+  );
 }
 
 async function runJobs(c: CiCtx, attempt: number | null): Promise<Response> {
   const p = paging(c);
   const filter = c.url.searchParams.get("filter") ?? "latest";
-  if (filter !== "latest" && filter !== "all") fail(422, "filter must be latest or all");
-  return condPage(c, "runJobs", { id: idParam(c, "run_id"), all: filter === "all", attempt, limit: p.limit, offset: p.offset }, p);
+  if (filter !== "latest" && filter !== "all")
+    fail(422, "filter must be latest or all");
+  return condPage(
+    c,
+    "runJobs",
+    {
+      id: idParam(c, "run_id"),
+      all: filter === "all",
+      attempt,
+      limit: p.limit,
+      offset: p.offset,
+    },
+    p,
+  );
 }
 
 interface LogInfo {
@@ -192,14 +304,23 @@ interface LogInfo {
 
 /** 410 for a log past its retention: it's gone, and the answer says so (docs/RETENTION.md). */
 const logExpired = (days: number): never =>
-  fail(410, `This job's log has expired: this repository keeps logs ${days} days after a job completes.`);
+  fail(
+    410,
+    `This job's log has expired: this repository keeps logs ${days} days after a job completes.`,
+  );
 
 /** Live parts [from, from + LIVE_PAGE), concatenated; missing parts (a failed put) are skipped. */
-async function liveText(c: CiCtx, info: LogInfo, from: number): Promise<{ text: string; next: number }> {
+async function liveText(
+  c: CiCtx,
+  info: LogInfo,
+  from: number,
+): Promise<{ text: string; next: number }> {
   const to = Math.min(info.parts, from + LIVE_PAGE);
   const seqs = [];
   for (let s = from; s < to; s++) seqs.push(s);
-  const objs = await Promise.all(seqs.map((s) => c.env.PACKS.get(liveKey(rkey(c), info.job, s))));
+  const objs = await Promise.all(
+    seqs.map((s) => c.env.PACKS.get(liveKey(rkey(c), info.job, s))),
+  );
   const texts = await Promise.all(objs.map((o) => (o ? o.text() : "")));
   return { text: texts.join(""), next: Math.max(from, to) };
 }
@@ -212,7 +333,11 @@ async function jobLogs(c: CiCtx): Promise<Response> {
     const obj = await c.env.PACKS.get(logKey(rkey(c), info.job));
     if (obj)
       return new Response(obj.body, {
-        headers: { "content-type": "text/plain; charset=utf-8", "content-length": String(obj.size), "x-githost-log-complete": "true" },
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "content-length": String(obj.size),
+          "x-githost-log-complete": "true",
+        },
       });
   }
   // Not whole yet: the first page of live parts, and where to read on.
@@ -220,7 +345,11 @@ async function jobLogs(c: CiCtx): Promise<Response> {
   const more = new URL(`${c.url.pathname}/live`, c.origin);
   more.searchParams.set("after", String(next));
   return new Response(text, {
-    headers: { "content-type": "text/plain; charset=utf-8", "x-githost-log-complete": "false", link: `<${more.href}>; rel="next"` },
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "x-githost-log-complete": "false",
+      link: `<${more.href}>; rel="next"`,
+    },
   });
 }
 
@@ -229,7 +358,8 @@ async function jobLogsLive(c: CiCtx): Promise<Response> {
   const id = idParam(c, "job_id");
   const a = c.url.searchParams.get("after");
   const after = a === null ? 0 : Number(a);
-  if (!Number.isSafeInteger(after) || after < 0) fail(422, "after must be a part number");
+  if (!Number.isSafeInteger(after) || after < 0)
+    fail(422, "after must be a part number");
   const info = await op<LogInfo>(c, "logInfo", { id });
   if (info.expired) logExpired(info.days);
   const { text, next } = await liveText(c, info, after);
@@ -245,20 +375,31 @@ async function jobLogsLive(c: CiCtx): Promise<Response> {
 
 async function rerun(c: CiCtx, failedOnly: boolean): Promise<Response> {
   const id = idParam(c, "run_id");
-  const r = await op<{ dispatch: Dispatch }>(c, "rerun", { id, failedOnly, actor: c.subject });
+  const r = await op<{ dispatch: Dispatch }>(c, "rerun", {
+    id,
+    failedOnly,
+    actor: c.subject,
+  });
   await send(c, r.dispatch);
   return jsonRes({}, 201);
 }
 
 /** `POST actions/runs/{id}/approve`: a fork's run waiting for approval runs (writers only: actions:write). */
 async function approve(c: CiCtx): Promise<Response> {
-  const r = await op<{ dispatch: Dispatch }>(c, "approve", { id: idParam(c, "run_id"), actor: c.subject });
+  const r = await op<{ dispatch: Dispatch }>(c, "approve", {
+    id: idParam(c, "run_id"),
+    actor: c.subject,
+  });
   await send(c, r.dispatch);
   return jsonRes({}, 201);
 }
 
 async function cancel(c: CiCtx): Promise<Response> {
-  const r = await op<{ dispatchId: string; runId: number; pending: boolean }>(c, "cancel", { id: idParam(c, "run_id") });
+  const r = await op<{ dispatchId: string; runId: number; pending: boolean }>(
+    c,
+    "cancel",
+    { id: idParam(c, "run_id") },
+  );
   // A run no runner took has ended already; one that's running stops on the runner.
   if (!r.pending) await cancelRun(c.env, r.dispatchId, r.runId);
   return jsonRes({}, 202);
@@ -266,12 +407,19 @@ async function cancel(c: CiCtx): Promise<Response> {
 
 async function workflowDispatch(c: CiCtx): Promise<Response> {
   const v = await body(c);
-  const ref = typeof v.ref === "string" && v.ref ? v.ref : fail(422, "ref is required");
+  const ref =
+    typeof v.ref === "string" && v.ref ? v.ref : fail(422, "ref is required");
   const inputs = v.inputs ?? {};
-  if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) fail(422, "inputs must be an object");
+  if (!inputs || typeof inputs !== "object" || Array.isArray(inputs))
+    fail(422, "inputs must be an object");
   if (Object.keys(inputs as object).length > 25) fail(422, "at most 25 inputs");
   if (JSON.stringify(inputs).length > 65_535) fail(422, "inputs too large");
-  const d = await op<Dispatch>(c, "workflowDispatch", { workflow: c.params.workflow_id, ref, inputs, actor: c.subject });
+  const d = await op<Dispatch>(c, "workflowDispatch", {
+    workflow: c.params.workflow_id,
+    ref,
+    inputs,
+    actor: c.subject,
+  });
   await send(c, d);
   return new Response(null, { status: 204 });
 }
@@ -284,18 +432,40 @@ async function workflowDispatch(c: CiCtx): Promise<Response> {
  */
 async function runLogs(c: CiCtx): Promise<Response> {
   const id = idParam(c, "run_id");
-  const r = await op<{ run_number: number; attempt: number; jobs: { id: number; name: string; log_job: number; stored: boolean; expired: boolean }[] }>(c, "runLogs", {
+  const r = await op<{
+    run_number: number;
+    attempt: number;
+    jobs: {
+      id: number;
+      name: string;
+      log_job: number;
+      stored: boolean;
+      expired: boolean;
+    }[];
+  }>(c, "runLogs", {
     id,
     max: LOG_ZIP_JOBS,
   });
   const jobs = r.jobs.filter((j) => j.stored && !j.expired);
-  if (!jobs.length && r.jobs.some((j) => j.expired)) fail(410, "This run's logs have expired (docs/RETENTION.md).");
-  if (!jobs.length) fail(404, "no job of this run has a complete log yet; read live logs at actions/jobs/{id}/logs/live");
-  const objs = await Promise.all(jobs.map((j) => c.env.PACKS.get(logKey(rkey(c), j.log_job))));
+  if (!jobs.length && r.jobs.some((j) => j.expired))
+    fail(410, "This run's logs have expired (docs/RETENTION.md).");
+  if (!jobs.length)
+    fail(
+      404,
+      "no job of this run has a complete log yet; read live logs at actions/jobs/{id}/logs/live",
+    );
+  const objs = await Promise.all(
+    jobs.map((j) => c.env.PACKS.get(logKey(rkey(c), j.log_job))),
+  );
   const entries: ZipEntry[] = [];
   jobs.forEach((j, i) => {
     const o = objs[i];
-    if (o) entries.push({ name: `${i + 1}_${j.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")}.txt`, size: o.size, body: o.body });
+    if (o)
+      entries.push({
+        name: `${i + 1}_${j.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")}.txt`,
+        size: o.size,
+        body: o.body,
+      });
   });
   return new Response(zipStream(entries), {
     headers: {
@@ -309,8 +479,13 @@ async function runLogs(c: CiCtx): Promise<Response> {
 
 function secretName(c: CiCtx): string {
   const n = c.params.secret_name.toUpperCase();
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255) fail(422, "secret names are letters, digits and underscores, not starting with a digit");
-  if (n.startsWith("GITHUB_")) fail(422, "secret names must not start with GITHUB_");
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255)
+    fail(
+      422,
+      "secret names are letters, digits and underscores, not starting with a digit",
+    );
+  if (n.startsWith("GITHUB_"))
+    fail(422, "secret names must not start with GITHUB_");
   return n;
 }
 
@@ -320,13 +495,19 @@ async function putSecret(c: CiCtx): Promise<Response> {
   let args: Record<string, unknown>;
   if (v.encrypted_value !== undefined) {
     // GitHub's way (`gh secret set`): sealed to actions/secrets/public-key; opened in the DO.
-    if (typeof v.encrypted_value !== "string" || typeof v.key_id !== "string") fail(422, "encrypted_value and key_id must be strings");
-    if ((v.encrypted_value as string).length > (MAX_SECRET_BYTES * 4) / 3 + 128) fail(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
+    if (typeof v.encrypted_value !== "string" || typeof v.key_id !== "string")
+      fail(422, "encrypted_value and key_id must be strings");
+    if ((v.encrypted_value as string).length > (MAX_SECRET_BYTES * 4) / 3 + 128)
+      fail(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
     args = { name, encrypted: v.encrypted_value, keyId: v.key_id };
   } else {
     // Ours: the plain value, over HTTPS.
-    const value = typeof v.value === "string" ? v.value : fail(422, "send encrypted_value and key_id, or value (a string)");
-    if (new TextEncoder().encode(value).length > MAX_SECRET_BYTES) fail(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
+    const value =
+      typeof v.value === "string"
+        ? v.value
+        : fail(422, "send encrypted_value and key_id, or value (a string)");
+    if (new TextEncoder().encode(value).length > MAX_SECRET_BYTES)
+      fail(422, `a secret is at most ${MAX_SECRET_BYTES} bytes`);
     args = { name, value };
   }
   const r = await op<{ created: boolean }>(c, "putSecret", args);
@@ -336,20 +517,32 @@ async function putSecret(c: CiCtx): Promise<Response> {
 // ---- configuration variables (readable by readers, not masked: not for secrets) ----
 
 function variableName(raw: unknown): string {
-  const n = typeof raw === "string" ? raw.toUpperCase() : fail(422, "name is required");
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255) fail(422, "variable names are letters, digits and underscores, not starting with a digit");
-  if (n.startsWith("GITHUB_")) fail(422, "variable names must not start with GITHUB_");
+  const n =
+    typeof raw === "string" ? raw.toUpperCase() : fail(422, "name is required");
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255)
+    fail(
+      422,
+      "variable names are letters, digits and underscores, not starting with a digit",
+    );
+  if (n.startsWith("GITHUB_"))
+    fail(422, "variable names must not start with GITHUB_");
   return n;
 }
 function variableValue(raw: unknown): string {
-  const v = typeof raw === "string" ? raw : fail(422, "value is required (a string)");
-  if (new TextEncoder().encode(v).length > MAX_VARIABLE_BYTES) fail(422, `a variable is at most ${MAX_VARIABLE_BYTES} bytes`);
+  const v =
+    typeof raw === "string" ? raw : fail(422, "value is required (a string)");
+  if (new TextEncoder().encode(v).length > MAX_VARIABLE_BYTES)
+    fail(422, `a variable is at most ${MAX_VARIABLE_BYTES} bytes`);
   return v;
 }
 
 async function createVariable(c: CiCtx): Promise<Response> {
   const v = await body(c);
-  await op(c, "putVariable", { name: variableName(v.name), value: variableValue(v.value), create: true });
+  await op(c, "putVariable", {
+    name: variableName(v.name),
+    value: variableValue(v.value),
+    create: true,
+  });
   return jsonRes({}, 201);
 }
 
@@ -368,28 +561,42 @@ async function updateVariable(c: CiCtx): Promise<Response> {
 
 function checkFields(v: Record<string, unknown>, creating: boolean) {
   const out: Record<string, unknown> = {};
-  if (creating || v.name !== undefined) out.name = typeof v.name === "string" && v.name.length && v.name.length <= 255 ? v.name : fail(422, "name is required (1..255 characters)");
+  if (creating || v.name !== undefined)
+    out.name =
+      typeof v.name === "string" && v.name.length && v.name.length <= 255
+        ? v.name
+        : fail(422, "name is required (1..255 characters)");
   if (v.status !== undefined) {
-    if (!["queued", "in_progress", "completed"].includes(v.status as string)) fail(422, "status must be queued, in_progress or completed");
+    if (!["queued", "in_progress", "completed"].includes(v.status as string))
+      fail(422, "status must be queued, in_progress or completed");
     out.status = v.status;
   }
   if (v.conclusion !== undefined && v.conclusion !== null) {
-    if (!(CHECK_CONCLUSIONS as readonly string[]).includes(v.conclusion as string)) fail(422, `conclusion must be one of ${CHECK_CONCLUSIONS.join(", ")}`);
+    if (
+      !(CHECK_CONCLUSIONS as readonly string[]).includes(v.conclusion as string)
+    )
+      fail(422, `conclusion must be one of ${CHECK_CONCLUSIONS.join(", ")}`);
     out.conclusion = v.conclusion;
     out.status = "completed";
   }
-  if (out.status === "completed" && !out.conclusion && creating) fail(422, "conclusion is required when status is completed");
-  if (v.started_at !== undefined) out.started_at = optTime(v.started_at, "started_at");
-  if (v.completed_at !== undefined) out.completed_at = optTime(v.completed_at, "completed_at");
-  if (v.details_url !== undefined) out.details_url = optString(v.details_url, "details_url", 2048);
-  if (v.external_id !== undefined) out.external_id = optString(v.external_id, "external_id", 255);
+  if (out.status === "completed" && !out.conclusion && creating)
+    fail(422, "conclusion is required when status is completed");
+  if (v.started_at !== undefined)
+    out.started_at = optTime(v.started_at, "started_at");
+  if (v.completed_at !== undefined)
+    out.completed_at = optTime(v.completed_at, "completed_at");
+  if (v.details_url !== undefined)
+    out.details_url = optString(v.details_url, "details_url", 2048);
+  if (v.external_id !== undefined)
+    out.external_id = optString(v.external_id, "external_id", 255);
   if (v.output !== undefined && v.output !== null) {
     const o = v.output as Record<string, unknown>;
     if (typeof o !== "object") fail(422, "output must be an object");
     const title = optString(o.title, "output.title", 1024);
     const summary = outputText(o.summary, "output.summary");
     const text = outputText(o.text, "output.text");
-    if (title === null || summary === null) fail(422, "output needs a title and a summary");
+    if (title === null || summary === null)
+      fail(422, "output needs a title and a summary");
     out.output = JSON.stringify({ title, summary, text });
     // ≤ 50 per request, appended to those the check run has (ci/annotations.ts).
     const ann = apiAnnotations(o.annotations);
@@ -408,14 +615,27 @@ function splitAnnotations(f: Record<string, unknown>) {
 /** GET check-runs/:id/annotations: GitHub's plain array, paged with a Link header. */
 async function checkAnnotations(c: CiCtx): Promise<Response> {
   const p = paging(c);
-  const v = await op<{ total_count: number; annotations: unknown[] }>(c, "listAnnotations", { id: idParam(c, "check_run_id"), limit: p.limit, offset: p.offset });
-  const link = linkHeader(c.url, c.origin, { page: p.page, perPage: p.limit }, false, Math.min(v.total_count, MAX_OFFSET + p.limit));
+  const v = await op<{ total_count: number; annotations: unknown[] }>(
+    c,
+    "listAnnotations",
+    { id: idParam(c, "check_run_id"), limit: p.limit, offset: p.offset },
+  );
+  const link = linkHeader(
+    c.url,
+    c.origin,
+    { page: p.page, perPage: p.limit },
+    false,
+    Math.min(v.total_count, MAX_OFFSET + p.limit),
+  );
   return jsonRes(v.annotations, 200, link ? { link } : {});
 }
 
 async function createCheck(c: CiCtx): Promise<Response> {
   const v = await body(c);
-  const sha = typeof v.head_sha === "string" && /^[0-9a-f]{40}$/.test(v.head_sha) ? v.head_sha : fail(422, "head_sha must be a commit id");
+  const sha =
+    typeof v.head_sha === "string" && /^[0-9a-f]{40}$/.test(v.head_sha)
+      ? v.head_sha
+      : fail(422, "head_sha must be a commit id");
   const f = checkFields(v, true);
   const check = {
     name: f.name,
@@ -428,126 +648,346 @@ async function createCheck(c: CiCtx): Promise<Response> {
     external_id: (f.external_id as string) ?? null,
     output: (f.output as string) ?? null,
   };
-  return jsonRes(await op(c, "createCheck", { check, actor: c.subject, annotations: f.annotations ?? [] }), 201);
+  return jsonRes(
+    await op(c, "createCheck", {
+      check,
+      actor: c.subject,
+      annotations: f.annotations ?? [],
+    }),
+    201,
+  );
 }
 
 async function createStatus(c: CiCtx): Promise<Response> {
   const sha = c.params.sha;
   if (!/^[0-9a-f]{40}$/.test(sha)) fail(422, "sha must be a full commit id");
   const v = await body(c);
-  if (!(STATUS_STATES as readonly string[]).includes(v.state as string)) fail(422, `state must be one of ${STATUS_STATES.join(", ")}`);
+  if (!(STATUS_STATES as readonly string[]).includes(v.state as string))
+    fail(422, `state must be one of ${STATUS_STATES.join(", ")}`);
   const status = {
     state: v.state,
     target_url: optString(v.target_url, "target_url", 2048),
     description: optString(v.description, "description", 1024),
     context: optString(v.context, "context", 255) || "default",
   };
-  return jsonRes(await op(c, "createStatus", { sha, status, actor: c.subject }), 201);
+  return jsonRes(
+    await op(c, "createStatus", { sha, status, actor: c.subject }),
+    201,
+  );
 }
 
 function checkFilter(c: CiCtx) {
   const q = c.url.searchParams;
   const filter = q.get("filter") ?? "latest";
-  if (filter !== "latest" && filter !== "all") fail(422, "filter must be latest or all");
+  if (filter !== "latest" && filter !== "all")
+    fail(422, "filter must be latest or all");
   const status = q.get("status");
-  if (status && !["queued", "in_progress", "completed"].includes(status)) fail(422, "status must be queued, in_progress or completed");
-  return { check_name: q.get("check_name") ?? undefined, status: status ?? undefined, latest: filter === "latest" };
+  if (status && !["queued", "in_progress", "completed"].includes(status))
+    fail(422, "status must be queued, in_progress or completed");
+  return {
+    check_name: q.get("check_name") ?? undefined,
+    status: status ?? undefined,
+    latest: filter === "latest",
+  };
 }
 
 const R = "/repos/:owner/:repo";
-const list = (name: string, extra: (c: CiCtx) => Record<string, unknown> = () => ({})) => async (c: CiCtx) => {
-  const p = paging(c);
-  return page(c, await op(c, name, { ...extra(c), limit: p.limit, offset: p.offset }), p);
-};
+const list =
+  (name: string, extra: (c: CiCtx) => Record<string, unknown> = () => ({})) =>
+  async (c: CiCtx) => {
+    const p = paging(c);
+    return page(
+      c,
+      await op(c, name, { ...extra(c), limit: p.limit, offset: p.offset }),
+      p,
+    );
+  };
 function shaList(c: CiCtx): { shas: string[] } {
-  const shas = [...new Set(c.url.searchParams.getAll("sha").flatMap((v) => v.split(",")).filter(Boolean))];
+  const shas = [
+    ...new Set(
+      c.url.searchParams
+        .getAll("sha")
+        .flatMap((v) => v.split(","))
+        .filter(Boolean),
+    ),
+  ];
   if (shas.length > 100) fail(422, "at most 100 shas");
-  if (shas.some((s) => !/^[0-9a-f]{40}$/.test(s))) fail(422, "sha must be full 40-character commit ids");
+  if (shas.some((s) => !/^[0-9a-f]{40}$/.test(s)))
+    fail(422, "sha must be full 40-character commit ids");
   return { shas };
 }
 
 /** A list read answered conditionally (condPage). */
-const condList = (name: string, extra: (c: CiCtx) => Record<string, unknown> = () => ({})) => async (c: CiCtx) => {
-  const p = paging(c);
-  return condPage(c, name, { ...extra(c), limit: p.limit, offset: p.offset }, p);
-};
-const one = (name: string, extra: (c: CiCtx) => Record<string, unknown>) => async (c: CiCtx) => jsonRes(await op(c, name, extra(c)));
+const condList =
+  (name: string, extra: (c: CiCtx) => Record<string, unknown> = () => ({})) =>
+  async (c: CiCtx) => {
+    const p = paging(c);
+    return condPage(
+      c,
+      name,
+      { ...extra(c), limit: p.limit, offset: p.offset },
+      p,
+    );
+  };
+const one =
+  (name: string, extra: (c: CiCtx) => Record<string, unknown>) =>
+  async (c: CiCtx) =>
+    jsonRes(await op(c, name, extra(c)));
 const ref = (c: CiCtx) => ({ ref: c.params.ref });
 
 const table: Route[] = [
   // Actions
-  { method: "GET", pattern: `${R}/actions/runs`, action: "actions:read", handler: (c) => listRuns(c) },
-  { method: "GET", pattern: `${R}/actions/runs/:run_id`, action: "actions:read", handler: one("getRun", (c) => ({ id: idParam(c, "run_id") })) },
-  { method: "GET", pattern: `${R}/actions/runs/:run_id/jobs`, action: "actions:read", handler: (c) => runJobs(c, null) },
-  { method: "GET", pattern: `${R}/actions/runs/:run_id/attempts/:attempt/jobs`, action: "actions:read", handler: (c) => runJobs(c, idParam(c, "attempt")) },
-  { method: "POST", pattern: `${R}/actions/runs/:run_id/approve`, action: "actions:write", handler: approve },
-  { method: "POST", pattern: `${R}/actions/runs/:run_id/rerun`, action: "actions:write", handler: (c) => rerun(c, false) },
-  { method: "POST", pattern: `${R}/actions/runs/:run_id/rerun-failed-jobs`, action: "actions:write", handler: (c) => rerun(c, true) },
-  { method: "POST", pattern: `${R}/actions/runs/:run_id/cancel`, action: "actions:write", handler: cancel },
-  { method: "GET", pattern: `${R}/actions/runs/:run_id/logs`, action: "actions:read", handler: runLogs },
-  { method: "GET", pattern: `${R}/actions/jobs/:job_id`, action: "actions:read", handler: one("getJob", (c) => ({ id: idParam(c, "job_id") })) },
-  { method: "GET", pattern: `${R}/actions/jobs/:job_id/logs`, action: "actions:read", handler: jobLogs },
-  { method: "GET", pattern: `${R}/actions/jobs/:job_id/logs/live`, action: "actions:read", handler: jobLogsLive },
-  { method: "GET", pattern: `${R}/actions/workflows`, action: "actions:read", handler: list("listWorkflows") },
-  { method: "GET", pattern: `${R}/actions/workflows/:workflow_id`, action: "actions:read", handler: one("getWorkflow", (c) => ({ workflow: c.params.workflow_id })) },
-  { method: "GET", pattern: `${R}/actions/workflows/:workflow_id/runs`, action: "actions:read", handler: (c) => listRuns(c, c.params.workflow_id) },
-  { method: "POST", pattern: `${R}/actions/workflows/:workflow_id/dispatches`, action: "actions:write", handler: workflowDispatch },
+  {
+    method: "GET",
+    pattern: `${R}/actions/runs`,
+    action: "actions:read",
+    handler: (c) => listRuns(c),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/runs/:run_id`,
+    action: "actions:read",
+    handler: one("getRun", (c) => ({ id: idParam(c, "run_id") })),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/runs/:run_id/jobs`,
+    action: "actions:read",
+    handler: (c) => runJobs(c, null),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/runs/:run_id/attempts/:attempt/jobs`,
+    action: "actions:read",
+    handler: (c) => runJobs(c, idParam(c, "attempt")),
+  },
+  {
+    method: "POST",
+    pattern: `${R}/actions/runs/:run_id/approve`,
+    action: "actions:write",
+    handler: approve,
+  },
+  {
+    method: "POST",
+    pattern: `${R}/actions/runs/:run_id/rerun`,
+    action: "actions:write",
+    handler: (c) => rerun(c, false),
+  },
+  {
+    method: "POST",
+    pattern: `${R}/actions/runs/:run_id/rerun-failed-jobs`,
+    action: "actions:write",
+    handler: (c) => rerun(c, true),
+  },
+  {
+    method: "POST",
+    pattern: `${R}/actions/runs/:run_id/cancel`,
+    action: "actions:write",
+    handler: cancel,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/runs/:run_id/logs`,
+    action: "actions:read",
+    handler: runLogs,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/jobs/:job_id`,
+    action: "actions:read",
+    handler: one("getJob", (c) => ({ id: idParam(c, "job_id") })),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/jobs/:job_id/logs`,
+    action: "actions:read",
+    handler: jobLogs,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/jobs/:job_id/logs/live`,
+    action: "actions:read",
+    handler: jobLogsLive,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/workflows`,
+    action: "actions:read",
+    handler: list("listWorkflows"),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/workflows/:workflow_id`,
+    action: "actions:read",
+    handler: one("getWorkflow", (c) => ({ workflow: c.params.workflow_id })),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/workflows/:workflow_id/runs`,
+    action: "actions:read",
+    handler: (c) => listRuns(c, c.params.workflow_id),
+  },
+  {
+    method: "POST",
+    pattern: `${R}/actions/workflows/:workflow_id/dispatches`,
+    action: "actions:write",
+    handler: workflowDispatch,
+  },
   // Variables: GitHub's REST shape; readers read them (they're for configuration, not secrets).
-  { method: "GET", pattern: `${R}/actions/variables`, action: "actions:read", handler: list("listVariables") },
-  { method: "POST", pattern: `${R}/actions/variables`, action: "actions:write", handler: createVariable },
-  { method: "GET", pattern: `${R}/actions/variables/:name`, action: "actions:read", handler: one("getVariable", (c) => ({ name: variableName(c.params.name) })) },
-  { method: "PATCH", pattern: `${R}/actions/variables/:name`, action: "actions:write", handler: updateVariable },
+  {
+    method: "GET",
+    pattern: `${R}/actions/variables`,
+    action: "actions:read",
+    handler: list("listVariables"),
+  },
+  {
+    method: "POST",
+    pattern: `${R}/actions/variables`,
+    action: "actions:write",
+    handler: createVariable,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/variables/:name`,
+    action: "actions:read",
+    handler: one("getVariable", (c) => ({ name: variableName(c.params.name) })),
+  },
+  {
+    method: "PATCH",
+    pattern: `${R}/actions/variables/:name`,
+    action: "actions:write",
+    handler: updateVariable,
+  },
   {
     method: "DELETE",
     pattern: `${R}/actions/variables/:name`,
     action: "actions:write",
     handler: async (c) => {
-      const r = await op<{ deleted: boolean }>(c, "deleteVariable", { name: variableName(c.params.name) });
-      return r.deleted ? new Response(null, { status: 204 }) : fail(404, "Not Found");
+      const r = await op<{ deleted: boolean }>(c, "deleteVariable", {
+        name: variableName(c.params.name),
+      });
+      return r.deleted
+        ? new Response(null, { status: 204 })
+        : fail(404, "Not Found");
     },
   },
   // Secrets: names and dates only, ever.
-  { method: "GET", pattern: `${R}/actions/secrets`, action: "secrets:write", handler: list("listSecrets") },
-  { method: "GET", pattern: `${R}/actions/secrets/public-key`, action: "secrets:write", handler: one("publicKey", () => ({})) },
-  { method: "GET", pattern: `${R}/actions/secrets/:secret_name`, action: "secrets:write", handler: one("getSecret", (c) => ({ name: secretName(c) })) },
-  { method: "PUT", pattern: `${R}/actions/secrets/:secret_name`, action: "secrets:write", handler: putSecret },
+  {
+    method: "GET",
+    pattern: `${R}/actions/secrets`,
+    action: "secrets:write",
+    handler: list("listSecrets"),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/secrets/public-key`,
+    action: "secrets:write",
+    handler: one("publicKey", () => ({})),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/actions/secrets/:secret_name`,
+    action: "secrets:write",
+    handler: one("getSecret", (c) => ({ name: secretName(c) })),
+  },
+  {
+    method: "PUT",
+    pattern: `${R}/actions/secrets/:secret_name`,
+    action: "secrets:write",
+    handler: putSecret,
+  },
   {
     method: "DELETE",
     pattern: `${R}/actions/secrets/:secret_name`,
     action: "secrets:write",
     handler: async (c) => {
-      const r = await op<{ deleted: boolean }>(c, "deleteSecret", { name: secretName(c) });
-      return r.deleted ? new Response(null, { status: 204 }) : fail(404, "Not Found");
+      const r = await op<{ deleted: boolean }>(c, "deleteSecret", {
+        name: secretName(c),
+      });
+      return r.deleted
+        ? new Response(null, { status: 204 })
+        : fail(404, "Not Found");
     },
   },
   // Checks
-  { method: "POST", pattern: `${R}/check-runs`, action: "checks:write", handler: createCheck },
-  { method: "GET", pattern: `${R}/check-runs/:check_run_id`, action: "checks:read", handler: one("getCheck", (c) => ({ id: idParam(c, "check_run_id") })) },
+  {
+    method: "POST",
+    pattern: `${R}/check-runs`,
+    action: "checks:write",
+    handler: createCheck,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/check-runs/:check_run_id`,
+    action: "checks:read",
+    handler: one("getCheck", (c) => ({ id: idParam(c, "check_run_id") })),
+  },
   {
     method: "PATCH",
     pattern: `${R}/check-runs/:check_run_id`,
     action: "checks:write",
-    handler: async (c) => jsonRes(await op(c, "updateCheck", { id: idParam(c, "check_run_id"), ...splitAnnotations(checkFields(await body(c), false)), actor: c.subject })),
+    handler: async (c) =>
+      jsonRes(
+        await op(c, "updateCheck", {
+          id: idParam(c, "check_run_id"),
+          ...splitAnnotations(checkFields(await body(c), false)),
+          actor: c.subject,
+        }),
+      ),
   },
-  { method: "GET", pattern: `${R}/check-runs/:check_run_id/annotations`, action: "checks:read", handler: checkAnnotations },
+  {
+    method: "GET",
+    pattern: `${R}/check-runs/:check_run_id/annotations`,
+    action: "checks:read",
+    handler: checkAnnotations,
+  },
   // Ours: a commit's annotations, of its newest check run per name (the PR's Files tab).
   {
     method: "GET",
     pattern: `${R}/commits/:ref/check-annotations`,
     action: "checks:read",
-    handler: list("annotationsForSha", (c) => ({ ...ref(c), path: c.url.searchParams.get("path") || null })),
+    handler: list("annotationsForSha", (c) => ({
+      ...ref(c),
+      path: c.url.searchParams.get("path") || null,
+    })),
   },
-  { method: "GET", pattern: `${R}/commits/:ref/check-runs`, action: "checks:read", handler: condList("checksForRef", (c) => ({ ...ref(c), filter: checkFilter(c) })) },
-  { method: "GET", pattern: `${R}/commits/:ref/check-suites`, action: "checks:read", handler: condList("suitesForRef", ref) },
-  { method: "GET", pattern: `${R}/check-suites/:check_suite_id`, action: "checks:read", handler: one("getSuite", (c) => ({ id: idParam(c, "check_suite_id") })) },
+  {
+    method: "GET",
+    pattern: `${R}/commits/:ref/check-runs`,
+    action: "checks:read",
+    handler: condList("checksForRef", (c) => ({
+      ...ref(c),
+      filter: checkFilter(c),
+    })),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/commits/:ref/check-suites`,
+    action: "checks:read",
+    handler: condList("suitesForRef", ref),
+  },
+  {
+    method: "GET",
+    pattern: `${R}/check-suites/:check_suite_id`,
+    action: "checks:read",
+    handler: one("getSuite", (c) => ({ id: idParam(c, "check_suite_id") })),
+  },
   {
     method: "GET",
     pattern: `${R}/check-suites/:check_suite_id/check-runs`,
     action: "checks:read",
-    handler: list("checksForSuite", (c) => ({ id: idParam(c, "check_suite_id"), filter: checkFilter(c) })),
+    handler: list("checksForSuite", (c) => ({
+      id: idParam(c, "check_suite_id"),
+      filter: checkFilter(c),
+    })),
   },
   // Commit statuses
-  { method: "POST", pattern: `${R}/statuses/:sha`, action: "checks:write", handler: createStatus },
+  {
+    method: "POST",
+    pattern: `${R}/statuses/:sha`,
+    action: "checks:write",
+    handler: createStatus,
+  },
   {
     method: "GET",
     pattern: `${R}/commits/:ref/statuses`,
@@ -555,21 +995,42 @@ const table: Route[] = [
     // GitHub answers a bare array here; the count is in our Link header's last page.
     handler: async (c) => {
       const p = paging(c);
-      return condPage(c, "listStatuses", { ...ref(c), limit: p.limit, offset: p.offset }, p, (r) => {
-        const res = page(c, r, p);
-        return new Response(JSON.stringify(r.statuses), res);
-      });
+      return condPage(
+        c,
+        "listStatuses",
+        { ...ref(c), limit: p.limit, offset: p.offset },
+        p,
+        (r) => {
+          const res = page(c, r, p);
+          return new Response(JSON.stringify(r.statuses), res);
+        },
+      );
     },
   },
-  { method: "GET", pattern: `${R}/commits/:ref/status`, action: "checks:read", handler: condList("combinedStatus", ref) },
+  {
+    method: "GET",
+    pattern: `${R}/commits/:ref/status`,
+    action: "checks:read",
+    handler: condList("combinedStatus", ref),
+  },
   // Ours: rolled-up check state of many commits at once (?sha=…&sha=…, at most 100), for lists.
-  { method: "GET", pattern: `${R}/actions/commit-states`, action: "checks:read", handler: one("commitStates", shaList) },
+  {
+    method: "GET",
+    pattern: `${R}/actions/commit-states`,
+    action: "checks:read",
+    handler: one("commitStates", shaList),
+  },
   // Artifacts and job summaries (artifacts.ts)
   ...artifactRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
   // Caches (cache.ts)
   ...cacheRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
   // GitHub's artifact and log retention (ci/retention.ts, docs/RETENTION.md): 1..90 days.
-  { method: "GET", pattern: `${R}/actions/permissions/artifact-and-log-retention`, action: "actions:read", handler: async (c) => jsonRes(await op(c, "logRetention")) },
+  {
+    method: "GET",
+    pattern: `${R}/actions/permissions/artifact-and-log-retention`,
+    action: "actions:read",
+    handler: async (c) => jsonRes(await op(c, "logRetention")),
+  },
   {
     method: "PUT",
     pattern: `${R}/actions/permissions/artifact-and-log-retention`,
@@ -587,7 +1048,10 @@ const table: Route[] = [
     action: "actions:read",
     handler: async (c) => {
       const a = Number(c.url.searchParams.get("after") ?? 0);
-      const after = Number.isSafeInteger(a) && a >= 0 ? a : fail(422, "after must be a sequence number");
+      const after =
+        Number.isSafeInteger(a) && a >= 0
+          ? a
+          : fail(422, "after must be a sequence number");
       return jsonRes(await op(c, "events", { after, limit: MAX_PER_PAGE }));
     },
   },
@@ -607,7 +1071,13 @@ export const routes: Route[] = table.map((r) => ({
 }));
 
 /** Match `path` (after /api/v3) against a route pattern; params decoded. */
-export function matchRoute(method: string, path: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {
+export function matchRoute(
+  method: string,
+  path: string,
+):
+  | { route: Route; params: Record<string, string> }
+  | { allowed: string[] }
+  | null {
   const segs = path.split("/");
   const allowed: string[] = [];
   for (const route of routes) {
@@ -627,7 +1097,11 @@ export function matchRoute(method: string, path: string): { route: Route; params
       } else ok = ps[i] === segs[i];
     }
     if (!ok) continue;
-    if (route.method === method || (method === "HEAD" && route.method === "GET")) return { route, params };
+    if (
+      route.method === method ||
+      (method === "HEAD" && route.method === "GET")
+    )
+      return { route, params };
     allowed.push(route.method);
   }
   return allowed.length ? { allowed } : null;

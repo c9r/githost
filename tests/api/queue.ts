@@ -79,7 +79,9 @@ export async function mergeQueue(t: Helpers) {
   // CI's identity: a third writer, whose check posts trigger the landings. The queue's steps must
   // still act as each entry's enqueuer (the land step authorizes the event's actor).
   const carol = await mk("mqcarol");
-  await ok("POST", "/api/repos", { body: { name: R, writers: [alice.name, bob.name, carol.name], readers: [] } });
+  await ok("POST", "/api/repos", {
+    body: { name: R, writers: [alice.name, bob.name, carol.name], readers: [] },
+  });
   const api = (p: string) => `/api/repos/${R}${p}`;
   const v3 = (p: string) => `/api/v3/repos/acceptance/${R}${p}`;
   const work = join(tmp, "mq");
@@ -92,12 +94,20 @@ export async function mergeQueue(t: Helpers) {
     const n = Number(r.headers.get("x-githost-subrequests"));
     expect(n > 0 && n <= max, `${what}: ${n} subrequests`);
   };
-  const wait = async <T>(f: () => Promise<T>, okf: (v: T) => unknown, what: string, ms = 60_000): Promise<T> => {
+  const wait = async <T>(
+    f: () => Promise<T>,
+    okf: (v: T) => unknown,
+    what: string,
+    ms = 60_000,
+  ): Promise<T> => {
     const t0 = Date.now();
     for (;;) {
       const v = await f();
       if (okf(v)) return v;
-      if (Date.now() - t0 > ms) throw new Error(`${what}: not after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 400)}`);
+      if (Date.now() - t0 > ms)
+        throw new Error(
+          `${what}: not after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 400)}`,
+        );
       await new Promise((r) => setTimeout(r, 100));
     }
   };
@@ -108,12 +118,26 @@ export async function mergeQueue(t: Helpers) {
     await git(work, "add", ".");
     await git(work, "commit", "-qm", `add ${name}`);
     await git(work, "push", "-q", remote(R, who), name);
-    return ok<Pull>("POST", api("/pulls"), { auth: bearer(who), body: { title: `Add ${name}`, head: name, base: "main" } });
+    return ok<Pull>("POST", api("/pulls"), {
+      auth: bearer(who),
+      body: { title: `Add ${name}`, head: name, base: "main" },
+    });
   };
   /** CI's verdict at `sha`, as the CI service would post it. */
-  const ci = (sha: string, state: string) => ok("POST", v3(`/statuses/${sha}`), { auth: bearer(carol), body: { state, context: "ci" } });
-  const gql = async <T>(who: Principal, query: string, variables: Record<string, unknown>) => {
-    const r = await call<GraphqlBody<T>>("POST", "/api/graphql", { auth: `token ${who.token}`, body: { query, variables } });
+  const ci = (sha: string, state: string) =>
+    ok("POST", v3(`/statuses/${sha}`), {
+      auth: bearer(carol),
+      body: { state, context: "ci" },
+    });
+  const gql = async <T>(
+    who: Principal,
+    query: string,
+    variables: Record<string, unknown>,
+  ) => {
+    const r = await call<GraphqlBody<T>>("POST", "/api/graphql", {
+      auth: `token ${who.token}`,
+      body: { query, variables },
+    });
     eq(r.status, 200, `graphql ${r.text}`);
     expect(!r.json.errors, `graphql errors: ${JSON.stringify(r.json.errors)}`);
     return r.json.data;
@@ -121,141 +145,375 @@ export async function mergeQueue(t: Helpers) {
   // gh pr merge's own queries (cli/cli pkg/cmd/pr/merge): it reads isMergeQueueEnabled and, on a
   // queue base, always calls enablePullRequestAutoMerge.
   const ghView = (who: Principal, n: number) =>
-    gql<{ repository: { pullRequest: GhPull } }>(who, `query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { id,number,state,headRefOid,isInMergeQueue,isMergeQueueEnabled,mergeQueueEntry{position,state} } } }`, { owner: "acceptance", repo: R, pr_number: n }).then((d) => d.repository.pullRequest);
-  const ghAuto = (who: Principal, id: number) => gql(who, `mutation PullRequestAutoMerge($input:EnablePullRequestAutoMergeInput!){enablePullRequestAutoMerge(input: $input){clientMutationId}}`, { input: { pullRequestId: id, mergeMethod: "MERGE" } });
-  const queue = () => ok<Queue>("GET", v3("/merge-queue?branch=main"), { auth: bearer(bob) });
-  const pull = (n: number) => ok<Pull>("GET", api(`/pulls/${n}`), { auth: bearer(bob) });
-  const tip = async () => (await git(work, "ls-remote", remote(R, bob), "refs/heads/main")).split("\t")[0].trim();
+    gql<{ repository: { pullRequest: GhPull } }>(
+      who,
+      `query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { id,number,state,headRefOid,isInMergeQueue,isMergeQueueEnabled,mergeQueueEntry{position,state} } } }`,
+      { owner: "acceptance", repo: R, pr_number: n },
+    ).then((d) => d.repository.pullRequest);
+  const ghAuto = (who: Principal, id: number) =>
+    gql(
+      who,
+      `mutation PullRequestAutoMerge($input:EnablePullRequestAutoMergeInput!){enablePullRequestAutoMerge(input: $input){clientMutationId}}`,
+      { input: { pullRequestId: id, mergeMethod: "MERGE" } },
+    );
+  const queue = () =>
+    ok<Queue>("GET", v3("/merge-queue?branch=main"), { auth: bearer(bob) });
+  const pull = (n: number) =>
+    ok<Pull>("GET", api(`/pulls/${n}`), { auth: bearer(bob) });
+  const tip = async () =>
+    (await git(work, "ls-remote", remote(R, bob), "refs/heads/main"))
+      .split("\t")[0]
+      .trim();
   /** Play CI on every built group still waiting: `verdict(entry)` says success or failure. */
-  const groupOf = async (n: number) => (await wait(queue, (q) => q.entries.some((e) => e.pull_number === n && e.state === "AWAITING_CHECKS" && e.merge_group), `group for #${n}`)).entries.find((e) => e.pull_number === n)!.merge_group!;
+  const groupOf = async (n: number) =>
+    (
+      await wait(
+        queue,
+        (q) =>
+          q.entries.some(
+            (e) =>
+              e.pull_number === n &&
+              e.state === "AWAITING_CHECKS" &&
+              e.merge_group,
+          ),
+        `group for #${n}`,
+      )
+    ).entries.find((e) => e.pull_number === n)!.merge_group!;
 
-  await check("merge queue: a rule with merge_queue; GitHub-shaped rule and refusal of direct merges", async () => {
-    const r = await call<Protection>("PUT", api("/branches/main/protection"), {
-      body: {
-        required_status_checks: { strict: true, contexts: ["ci"] },
-        required_pull_request_reviews: null,
-        enforce_admins: true,
-        restrictions: null,
-        merge_queue: { check_response_timeout_minutes: 30, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "MERGE" },
-      },
-    });
-    eq(r.status, 200, `PUT protection ${r.text}`);
-    eq(r.json.merge_queue?.merge_method, "MERGE", "merge_queue stored");
-    const rules = await ok<Rule[]>("GET", api("/rules/branches/main"), { auth: bearer(bob) });
-    eq(rules.find((x) => x.type === "merge_queue")?.parameters?.max_entries_to_build, 5, "merge_queue rule");
-    const bad = await call("PUT", api("/branches/main/protection"), { body: { required_status_checks: null, merge_queue: { merge_method: "MERGE" } } });
-    eq(bad.status, 422, "merge_queue needs all seven parameters");
-  });
+  await check(
+    "merge queue: a rule with merge_queue; GitHub-shaped rule and refusal of direct merges",
+    async () => {
+      const r = await call<Protection>(
+        "PUT",
+        api("/branches/main/protection"),
+        {
+          body: {
+            required_status_checks: { strict: true, contexts: ["ci"] },
+            required_pull_request_reviews: null,
+            enforce_admins: true,
+            restrictions: null,
+            merge_queue: {
+              check_response_timeout_minutes: 30,
+              grouping_strategy: "ALLGREEN",
+              max_entries_to_build: 5,
+              max_entries_to_merge: 5,
+              min_entries_to_merge: 1,
+              min_entries_to_merge_wait_minutes: 0,
+              merge_method: "MERGE",
+            },
+          },
+        },
+      );
+      eq(r.status, 200, `PUT protection ${r.text}`);
+      eq(r.json.merge_queue?.merge_method, "MERGE", "merge_queue stored");
+      const rules = await ok<Rule[]>("GET", api("/rules/branches/main"), {
+        auth: bearer(bob),
+      });
+      eq(
+        rules.find((x) => x.type === "merge_queue")?.parameters
+          ?.max_entries_to_build,
+        5,
+        "merge_queue rule",
+      );
+      const bad = await call("PUT", api("/branches/main/protection"), {
+        body: {
+          required_status_checks: null,
+          merge_queue: { merge_method: "MERGE" },
+        },
+      });
+      eq(bad.status, 422, "merge_queue needs all seven parameters");
+    },
+  );
 
   let p1: Pull, p2: Pull;
-  await check("merge queue: two agents' pull requests enter through enablePullRequestAutoMerge (gh pr merge --auto) and land in order", async () => {
-    p1 = await branchPr("one", alice);
-    p2 = await branchPr("two", bob);
-    // Not ready yet (ci pending at the heads): auto-merge waits, nothing enters.
-    const v1 = await ghView(alice, p1.number);
-    eq([v1.isMergeQueueEnabled, v1.isInMergeQueue], [true, false], "gh sees a queue base");
-    const direct = await call<Blocked>("PUT", api(`/pulls/${p1.number}/merge`), { auth: bearer(alice), body: {} });
-    eq(direct.status, 405, `direct merge ${direct.text}`);
-    expect((direct.json.merge_blockers ?? []).some((b) => b.rule === "merge_queue"), `merge_queue blocker: ${direct.text}`);
-    await ghAuto(alice, v1.id);
-    await ghAuto(bob, (await ghView(bob, p2.number)).id);
-    eq((await pull(p1.number)).merge_queue_entry, null, "not in the queue before its checks pass");
-    // The heads' checks pass: each enters, #1 first.
-    await ci(p1.head.sha, "success");
-    await wait(() => pull(p1.number), (p) => p.merge_queue_entry, "#1 enters");
-    await ci(p2.head.sha, "success");
-    await wait(() => pull(p2.number), (p) => p.merge_queue_entry, "#2 enters");
-    const view = await ghView(alice, p1.number);
-    eq([view.isInMergeQueue, view.mergeQueueEntry?.position], [true, 1], "gh sees #1 queued first");
-    // The groups: #1 on main, #2 on #1's group, each on its gh-readonly-queue ref.
-    const base = await tip();
-    const g1 = await groupOf(p1.number);
-    const g2 = await groupOf(p2.number);
-    eq([g1.base_sha, g2.base_sha], [base, g1.head_sha], "groups chain");
-    expect(g1.head_ref === `refs/heads/gh-readonly-queue/main/pr-${p1.number}-${p1.head.sha}`, `head_ref ${g1.head_ref}`);
-    const ls = await git(work, "ls-remote", remote(R, bob), "refs/heads/gh-readonly-queue/*");
-    expect(ls.includes(g1.head_sha) && ls.includes(g2.head_sha), `groups readable: ${ls}`);
-    // Nobody pushes to a group's ref.
-    const push = await git(work, "push", remote(R, alice), `${p1.head.sha}:refs/heads/gh-readonly-queue/main/mine`).then(() => "pushed", (e: Error) => String(e.message));
-    expect(push.includes("merge queue"), `push to gh-readonly-queue: ${push}`);
-    // CI passes on #2's group first: it still waits for #1.
-    await ci(g2.head_sha, "success");
-    await new Promise((r) => setTimeout(r, 500));
-    eq((await pull(p2.number)).merged, false, "#2 waits for #1");
-    await ci(g1.head_sha, "success");
-    await wait(() => pull(p2.number), (p) => p.merged, "#2 merged");
-    const m1 = await pull(p1.number);
-    eq([m1.merged, m1.merge_commit_sha, m1.merged_by?.login], [true, g1.head_sha, alice.name], "#1 merged as its group, by its enqueuer");
-    eq((await pull(p2.number)).merge_commit_sha, g2.head_sha, "#2 merged as its group");
-    eq(await tip(), g2.head_sha, "main is #2's group");
-    // The repository's ref log, newest first: main's last two moves.
-    const log = (await ok<LogEntry[]>("GET", api("/log"))).filter((e) => e.ref === "refs/heads/main").slice(0, 2).reverse();
-    // Attributed to each enqueuer, not to carol, whose check posts triggered both landings.
-    eq(log.map((e) => [e.agent, e.old, e.new]), [[alice.name, base, g1.head_sha], [bob.name, g1.head_sha, g2.head_sha]], "main fast-forwarded twice, attributed");
-    eq((await pull(p2.number)).merged_by?.login, bob.name, "#2 merged by bob");
-    eq((await queue()).entries, [], "queue empty");
-    eq((await git(work, "ls-remote", remote(R, bob), "refs/heads/gh-readonly-queue/*")).trim(), "", "group refs gone");
-  });
+  await check(
+    "merge queue: two agents' pull requests enter through enablePullRequestAutoMerge (gh pr merge --auto) and land in order",
+    async () => {
+      p1 = await branchPr("one", alice);
+      p2 = await branchPr("two", bob);
+      // Not ready yet (ci pending at the heads): auto-merge waits, nothing enters.
+      const v1 = await ghView(alice, p1.number);
+      eq(
+        [v1.isMergeQueueEnabled, v1.isInMergeQueue],
+        [true, false],
+        "gh sees a queue base",
+      );
+      const direct = await call<Blocked>(
+        "PUT",
+        api(`/pulls/${p1.number}/merge`),
+        { auth: bearer(alice), body: {} },
+      );
+      eq(direct.status, 405, `direct merge ${direct.text}`);
+      expect(
+        (direct.json.merge_blockers ?? []).some(
+          (b) => b.rule === "merge_queue",
+        ),
+        `merge_queue blocker: ${direct.text}`,
+      );
+      await ghAuto(alice, v1.id);
+      await ghAuto(bob, (await ghView(bob, p2.number)).id);
+      eq(
+        (await pull(p1.number)).merge_queue_entry,
+        null,
+        "not in the queue before its checks pass",
+      );
+      // The heads' checks pass: each enters, #1 first.
+      await ci(p1.head.sha, "success");
+      await wait(
+        () => pull(p1.number),
+        (p) => p.merge_queue_entry,
+        "#1 enters",
+      );
+      await ci(p2.head.sha, "success");
+      await wait(
+        () => pull(p2.number),
+        (p) => p.merge_queue_entry,
+        "#2 enters",
+      );
+      const view = await ghView(alice, p1.number);
+      eq(
+        [view.isInMergeQueue, view.mergeQueueEntry?.position],
+        [true, 1],
+        "gh sees #1 queued first",
+      );
+      // The groups: #1 on main, #2 on #1's group, each on its gh-readonly-queue ref.
+      const base = await tip();
+      const g1 = await groupOf(p1.number);
+      const g2 = await groupOf(p2.number);
+      eq([g1.base_sha, g2.base_sha], [base, g1.head_sha], "groups chain");
+      expect(
+        g1.head_ref ===
+          `refs/heads/gh-readonly-queue/main/pr-${p1.number}-${p1.head.sha}`,
+        `head_ref ${g1.head_ref}`,
+      );
+      const ls = await git(
+        work,
+        "ls-remote",
+        remote(R, bob),
+        "refs/heads/gh-readonly-queue/*",
+      );
+      expect(
+        ls.includes(g1.head_sha) && ls.includes(g2.head_sha),
+        `groups readable: ${ls}`,
+      );
+      // Nobody pushes to a group's ref.
+      const push = await git(
+        work,
+        "push",
+        remote(R, alice),
+        `${p1.head.sha}:refs/heads/gh-readonly-queue/main/mine`,
+      ).then(
+        () => "pushed",
+        (e: Error) => String(e.message),
+      );
+      expect(
+        push.includes("merge queue"),
+        `push to gh-readonly-queue: ${push}`,
+      );
+      // CI passes on #2's group first: it still waits for #1.
+      await ci(g2.head_sha, "success");
+      await new Promise((r) => setTimeout(r, 500));
+      eq((await pull(p2.number)).merged, false, "#2 waits for #1");
+      await ci(g1.head_sha, "success");
+      await wait(
+        () => pull(p2.number),
+        (p) => p.merged,
+        "#2 merged",
+      );
+      const m1 = await pull(p1.number);
+      eq(
+        [m1.merged, m1.merge_commit_sha, m1.merged_by?.login],
+        [true, g1.head_sha, alice.name],
+        "#1 merged as its group, by its enqueuer",
+      );
+      eq(
+        (await pull(p2.number)).merge_commit_sha,
+        g2.head_sha,
+        "#2 merged as its group",
+      );
+      eq(await tip(), g2.head_sha, "main is #2's group");
+      // The repository's ref log, newest first: main's last two moves.
+      const log = (await ok<LogEntry[]>("GET", api("/log")))
+        .filter((e) => e.ref === "refs/heads/main")
+        .slice(0, 2)
+        .reverse();
+      // Attributed to each enqueuer, not to carol, whose check posts triggered both landings.
+      eq(
+        log.map((e) => [e.agent, e.old, e.new]),
+        [
+          [alice.name, base, g1.head_sha],
+          [bob.name, g1.head_sha, g2.head_sha],
+        ],
+        "main fast-forwarded twice, attributed",
+      );
+      eq(
+        (await pull(p2.number)).merged_by?.login,
+        bob.name,
+        "#2 merged by bob",
+      );
+      eq((await queue()).entries, [], "queue empty");
+      eq(
+        (
+          await git(
+            work,
+            "ls-remote",
+            remote(R, bob),
+            "refs/heads/gh-readonly-queue/*",
+          )
+        ).trim(),
+        "",
+        "group refs gone",
+      );
+    },
+  );
 
-  await check("merge queue: a failing group leaves; the one behind it is rebuilt without it and lands", async () => {
-    const a = await branchPr("three", alice);
-    const b = await branchPr("four", bob);
-    const c = await branchPr("five", alice);
-    for (const p of [a, b, c]) await ci(p.head.sha, "success");
-    // enqueuePullRequest straight away (ready), as each agent.
-    for (const [p, who] of [[a, alice], [b, bob], [c, alice]] as [Pull, Principal][]) {
-      const id = (await ghView(who, p.number)).id;
-      const d = await gql<Enqueued>(who, `mutation($input: EnqueuePullRequestInput!) { enqueuePullRequest(input: $input) { mergeQueueEntry { position state pullRequest { number } } } }`, { input: { pullRequestId: id, expectedHeadOid: p.head.sha } });
-      eq(d.enqueuePullRequest.mergeQueueEntry.pullRequest.number, p.number, "entry");
-    }
-    const base = await tip();
-    const ga = await groupOf(a.number);
-    const gb = await groupOf(b.number);
-    const gc = await groupOf(c.number);
-    eq([ga.base_sha, gb.base_sha, gc.base_sha], [base, ga.head_sha, gb.head_sha], "three groups chain");
-    await ci(gb.head_sha, "failure");
-    // #b leaves (CI_FAILURE, auto-merge off); #c is rebuilt on #a's group.
-    const gc2 = await wait(queue, (q) => q.entries.length === 2 && q.entries[1].merge_group && q.entries[1].merge_group.base_sha === ga.head_sha, "#c rebuilt").then((q) => q.entries[1].merge_group!);
-    expect(gc2.head_sha !== gc.head_sha, "a new group for #c");
-    const pb = await pull(b.number);
-    eq([pb.merged, pb.merge_queue_entry, pb.state], [false, null, "open"], "#b out of the queue, still open");
-    const tl = await ok<TimelineEvent[]>("GET", api(`/issues/${b.number}/timeline`), { auth: bearer(bob) });
-    const removed = tl.find((e) => e.event === "removed_from_merge_queue");
-    eq(removed?.reason, "CI_FAILURE", `timeline: ${JSON.stringify(tl.map((e) => e.event))}`);
-    await ci(ga.head_sha, "success");
-    await ci(gc2.head_sha, "success");
-    await wait(() => pull(c.number), (p) => p.merged, "#c merged");
-    eq([(await pull(a.number)).merged, await tip()], [true, gc2.head_sha], "#a then #c landed");
-  });
+  await check(
+    "merge queue: a failing group leaves; the one behind it is rebuilt without it and lands",
+    async () => {
+      const a = await branchPr("three", alice);
+      const b = await branchPr("four", bob);
+      const c = await branchPr("five", alice);
+      for (const p of [a, b, c]) await ci(p.head.sha, "success");
+      // enqueuePullRequest straight away (ready), as each agent.
+      for (const [p, who] of [
+        [a, alice],
+        [b, bob],
+        [c, alice],
+      ] as [Pull, Principal][]) {
+        const id = (await ghView(who, p.number)).id;
+        const d = await gql<Enqueued>(
+          who,
+          `mutation($input: EnqueuePullRequestInput!) { enqueuePullRequest(input: $input) { mergeQueueEntry { position state pullRequest { number } } } }`,
+          { input: { pullRequestId: id, expectedHeadOid: p.head.sha } },
+        );
+        eq(
+          d.enqueuePullRequest.mergeQueueEntry.pullRequest.number,
+          p.number,
+          "entry",
+        );
+      }
+      const base = await tip();
+      const ga = await groupOf(a.number);
+      const gb = await groupOf(b.number);
+      const gc = await groupOf(c.number);
+      eq(
+        [ga.base_sha, gb.base_sha, gc.base_sha],
+        [base, ga.head_sha, gb.head_sha],
+        "three groups chain",
+      );
+      await ci(gb.head_sha, "failure");
+      // #b leaves (CI_FAILURE, auto-merge off); #c is rebuilt on #a's group.
+      const gc2 = await wait(
+        queue,
+        (q) =>
+          q.entries.length === 2 &&
+          q.entries[1].merge_group &&
+          q.entries[1].merge_group.base_sha === ga.head_sha,
+        "#c rebuilt",
+      ).then((q) => q.entries[1].merge_group!);
+      expect(gc2.head_sha !== gc.head_sha, "a new group for #c");
+      const pb = await pull(b.number);
+      eq(
+        [pb.merged, pb.merge_queue_entry, pb.state],
+        [false, null, "open"],
+        "#b out of the queue, still open",
+      );
+      const tl = await ok<TimelineEvent[]>(
+        "GET",
+        api(`/issues/${b.number}/timeline`),
+        { auth: bearer(bob) },
+      );
+      const removed = tl.find((e) => e.event === "removed_from_merge_queue");
+      eq(
+        removed?.reason,
+        "CI_FAILURE",
+        `timeline: ${JSON.stringify(tl.map((e) => e.event))}`,
+      );
+      await ci(ga.head_sha, "success");
+      await ci(gc2.head_sha, "success");
+      await wait(
+        () => pull(c.number),
+        (p) => p.merged,
+        "#c merged",
+      );
+      eq(
+        [(await pull(a.number)).merged, await tip()],
+        [true, gc2.head_sha],
+        "#a then #c landed",
+      );
+    },
+  );
 
-  await check("merge queue: REBASE onto an unchanged base still builds a group of its own: the head's green checks don't count, the group's do", async () => {
-    await ok("PUT", api("/branches/main/protection"), {
-      body: {
-        required_status_checks: { strict: true, contexts: ["ci"] },
-        required_pull_request_reviews: null,
-        enforce_admins: true,
-        restrictions: null,
-        merge_queue: { check_response_timeout_minutes: 30, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "REBASE" },
-      },
-    });
-    const p = await branchPr("rebased", bob);
-    const base = await tip();
-    await ci(p.head.sha, "success");
-    await call("PUT", v3(`/pulls/${p.number}/queue`), { auth: bearer(bob), body: {} });
-    // The group: the head's commit replayed (a new committer), on main as it is.
-    const g = await groupOf(p.number);
-    expect(g.head_sha !== p.head.sha, `the group is a commit of its own, not the head (${g.head_sha})`);
-    eq(g.base_sha, base, "built on main");
-    await new Promise((r) => setTimeout(r, 500));
-    eq([(await pull(p.number)).merged, await tip()], [false, base], "the head's green check doesn't land it");
-    await ci(g.head_sha, "success");
-    const m = await wait(() => pull(p.number), (x) => x.merged, "rebased #p merged");
-    eq([m.merge_commit_sha, m.merged_by?.login, await tip()], [g.head_sha, bob.name, g.head_sha], "main fast-forwarded to the group it checked, by its enqueuer");
-    const log = await ok<LogEntry[]>("GET", api("/log"));
-    const made = log.find((e) => e.ref === `refs/heads/gh-readonly-queue/main/pr-${p.number}-${p.head.sha}` && e.old === "0".repeat(40));
-    eq([made?.new, made?.agent], [g.head_sha, bob.name], "the group's ref, by the enqueuer");
-    eq(log.find((e) => e.ref === "refs/heads/main")?.old, base, "main moved from its tip");
-  });
+  await check(
+    "merge queue: REBASE onto an unchanged base still builds a group of its own: the head's green checks don't count, the group's do",
+    async () => {
+      await ok("PUT", api("/branches/main/protection"), {
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: true,
+          restrictions: null,
+          merge_queue: {
+            check_response_timeout_minutes: 30,
+            grouping_strategy: "ALLGREEN",
+            max_entries_to_build: 5,
+            max_entries_to_merge: 5,
+            min_entries_to_merge: 1,
+            min_entries_to_merge_wait_minutes: 0,
+            merge_method: "REBASE",
+          },
+        },
+      });
+      const p = await branchPr("rebased", bob);
+      const base = await tip();
+      await ci(p.head.sha, "success");
+      await call("PUT", v3(`/pulls/${p.number}/queue`), {
+        auth: bearer(bob),
+        body: {},
+      });
+      // The group: the head's commit replayed (a new committer), on main as it is.
+      const g = await groupOf(p.number);
+      expect(
+        g.head_sha !== p.head.sha,
+        `the group is a commit of its own, not the head (${g.head_sha})`,
+      );
+      eq(g.base_sha, base, "built on main");
+      await new Promise((r) => setTimeout(r, 500));
+      eq(
+        [(await pull(p.number)).merged, await tip()],
+        [false, base],
+        "the head's green check doesn't land it",
+      );
+      await ci(g.head_sha, "success");
+      const m = await wait(
+        () => pull(p.number),
+        (x) => x.merged,
+        "rebased #p merged",
+      );
+      eq(
+        [m.merge_commit_sha, m.merged_by?.login, await tip()],
+        [g.head_sha, bob.name, g.head_sha],
+        "main fast-forwarded to the group it checked, by its enqueuer",
+      );
+      const log = await ok<LogEntry[]>("GET", api("/log"));
+      const made = log.find(
+        (e) =>
+          e.ref ===
+            `refs/heads/gh-readonly-queue/main/pr-${p.number}-${p.head.sha}` &&
+          e.old === "0".repeat(40),
+      );
+      eq(
+        [made?.new, made?.agent],
+        [g.head_sha, bob.name],
+        "the group's ref, by the enqueuer",
+      );
+      eq(
+        log.find((e) => e.ref === "refs/heads/main")?.old,
+        base,
+        "main moved from its tip",
+      );
+    },
+  );
 
   await check("merge queue: dequeue, and the routes' subrequests", async () => {
     // MERGE again: the group is a new commit whose required check nobody posts until after the
@@ -266,32 +524,72 @@ export async function mergeQueue(t: Helpers) {
         required_pull_request_reviews: null,
         enforce_admins: true,
         restrictions: null,
-        merge_queue: { check_response_timeout_minutes: 30, grouping_strategy: "ALLGREEN", max_entries_to_build: 5, max_entries_to_merge: 5, min_entries_to_merge: 1, min_entries_to_merge_wait_minutes: 0, merge_method: "MERGE" },
+        merge_queue: {
+          check_response_timeout_minutes: 30,
+          grouping_strategy: "ALLGREEN",
+          max_entries_to_build: 5,
+          max_entries_to_merge: 5,
+          min_entries_to_merge: 1,
+          min_entries_to_merge_wait_minutes: 0,
+          merge_method: "MERGE",
+        },
       },
     });
     const d = await branchPr("six", bob);
     await ci(d.head.sha, "success");
     const base = await tip();
-    const put = await call<Entry>("PUT", v3(`/pulls/${d.number}/queue`), { auth: bearer(bob), body: {} });
+    const put = await call<Entry>("PUT", v3(`/pulls/${d.number}/queue`), {
+      auth: bearer(bob),
+      body: {},
+    });
     eq(put.status, 200, `enqueue ${put.text}`);
     budget(put, "PUT queue");
     eq([put.json.position, put.json.state], [1, "QUEUED"], "entry");
-    const g = await call("GET", v3("/merge-queue?branch=main"), { auth: bearer(bob) });
+    const g = await call("GET", v3("/merge-queue?branch=main"), {
+      auth: bearer(bob),
+    });
     budget(g, "GET merge-queue");
     const group = await groupOf(d.number);
-    const del = await call("DELETE", v3(`/pulls/${d.number}/queue`), { auth: bearer(bob) });
+    const del = await call("DELETE", v3(`/pulls/${d.number}/queue`), {
+      auth: bearer(bob),
+    });
     eq(del.status, 200, `dequeue ${del.text}`);
     budget(del, "DELETE queue");
     // CI answers late, on a group that's gone: nothing lands.
     await ci(group.head_sha, "success");
     const pd = await pull(d.number);
-    eq([pd.merge_queue_entry, pd.merged, pd.state], [null, false, "open"], "out, unmerged, open");
-    const tl = await ok<TimelineEvent[]>("GET", api(`/issues/${d.number}/timeline`), { auth: bearer(bob) });
-    eq(tl.find((e) => e.event === "removed_from_merge_queue")?.reason, "MANUAL", "removed by hand");
+    eq(
+      [pd.merge_queue_entry, pd.merged, pd.state],
+      [null, false, "open"],
+      "out, unmerged, open",
+    );
+    const tl = await ok<TimelineEvent[]>(
+      "GET",
+      api(`/issues/${d.number}/timeline`),
+      { auth: bearer(bob) },
+    );
+    eq(
+      tl.find((e) => e.event === "removed_from_merge_queue")?.reason,
+      "MANUAL",
+      "removed by hand",
+    );
     eq(await tip(), base, "main untouched");
-    eq((await git(work, "ls-remote", remote(R, bob), "refs/heads/gh-readonly-queue/*")).trim(), "", "the group's ref is gone");
+    eq(
+      (
+        await git(
+          work,
+          "ls-remote",
+          remote(R, bob),
+          "refs/heads/gh-readonly-queue/*",
+        )
+      ).trim(),
+      "",
+      "the group's ref is gone",
+    );
     // Reads with the queue are as cheap as before.
-    const r = await call("GET", api(`/pulls/${d.number}`), { auth: bearer(bob) });
+    const r = await call("GET", api(`/pulls/${d.number}`), {
+      auth: bearer(bob),
+    });
     budget(r, "GET pull", 16);
   });
 }

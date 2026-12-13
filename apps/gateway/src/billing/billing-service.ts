@@ -34,16 +34,23 @@ export const STRIPE_EVENTS = [
   "invoice.payment_failed",
 ] as const;
 
-export async function billingRoutes(req: Request, env: Env, url: URL): Promise<Response> {
+export async function billingRoutes(
+  req: Request,
+  env: Env,
+  url: URL,
+): Promise<Response> {
   const cfg = BillingStripe.stripeConfig(env);
   if (!cfg) return json({ error: "not found" }, 404);
   try {
     const parts = url.pathname.split("/").slice(3).map(decodeURIComponent); // after /api/billing/
-    if (parts.length === 1 && parts[0] === "webhook" && req.method === "POST") return await webhook(req, env, cfg.webhookSecret);
-    if (parts[0] === "accounts" && parts[1] && parts.length <= 3) return await account(req, env, url, parts[1], parts[2] ?? null);
+    if (parts.length === 1 && parts[0] === "webhook" && req.method === "POST")
+      return await webhook(req, env, cfg.webhookSecret);
+    if (parts[0] === "accounts" && parts[1] && parts.length <= 3)
+      return await account(req, env, url, parts[1], parts[2] ?? null);
     return json({ error: "not found" }, 404);
   } catch (e) {
-    if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
+    if (e instanceof HttpError)
+      return json({ error: e.message, ...e.extra }, e.status);
     throw e;
   }
 }
@@ -51,15 +58,19 @@ export async function billingRoutes(req: Request, env: Env, url: URL): Promise<R
 // ---- the webhook ----
 
 type Obj = Record<string, unknown>;
-const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);
-const s = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const obj = (v: unknown): Obj | null =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null;
+const s = (v: unknown): string | null =>
+  typeof v === "string" && v ? v : null;
 
 /**
  * Where an event points: the account (from githost's own metadata, or Checkout's
  * client_reference_id), the customer on its object, and the subscription to re-read. Metadata is
  * only a pointer: the account checks the customer against the one it recorded (decision 8).
  */
-export function pointerOf(event: Obj): { login: string; ev: Billing.EventPointer } | null {
+export function pointerOf(
+  event: Obj,
+): { login: string; ev: Billing.EventPointer } | null {
   const id = s(event.id);
   const type = s(event.type);
   const o = obj(obj(event.data)?.object);
@@ -71,7 +82,9 @@ export function pointerOf(event: Obj): { login: string; ev: Billing.EventPointer
     if (o.mode !== "subscription") return null;
     meta = obj(o.metadata);
     login = s(o.client_reference_id) ?? s(meta?.[META_ACCOUNT]);
-    subscription = BillingStripe.idOf(o.subscription as string | { id: string } | null);
+    subscription = BillingStripe.idOf(
+      o.subscription as string | { id: string } | null,
+    );
   } else if (type.startsWith("customer.subscription.")) {
     meta = obj(o.metadata);
     subscription = s(o.id);
@@ -79,19 +92,43 @@ export function pointerOf(event: Obj): { login: string; ev: Billing.EventPointer
     // API 2025-03-31 on: the subscription and its metadata are under parent.subscription_details.
     const d = obj(obj(o.parent)?.subscription_details);
     meta = obj(d?.metadata);
-    subscription = BillingStripe.idOf(d?.subscription as string | { id: string } | null);
+    subscription = BillingStripe.idOf(
+      d?.subscription as string | { id: string } | null,
+    );
   }
   login ??= s(meta?.[META_ACCOUNT]);
   if (!login || !validLogin(login)) return null;
-  return { login, ev: { id, type, customer: BillingStripe.idOf(o.customer as string | { id: string } | null), subscription, accountId: s(meta?.[META_ACCOUNT_ID]) } };
+  return {
+    login,
+    ev: {
+      id,
+      type,
+      customer: BillingStripe.idOf(
+        o.customer as string | { id: string } | null,
+      ),
+      subscription,
+      accountId: s(meta?.[META_ACCOUNT_ID]),
+    },
+  };
 }
 
-async function webhook(req: Request, env: Env, secret: string): Promise<Response> {
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_EVENT_BYTES) return json({ error: "too large" }, 413);
+async function webhook(
+  req: Request,
+  env: Env,
+  secret: string,
+): Promise<Response> {
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_EVENT_BYTES)
+    return json({ error: "too large" }, 413);
   // The raw body, exactly as signed: verified before anything reads it.
   const payload = await req.text();
-  if (payload.length > MAX_EVENT_BYTES) return json({ error: "too large" }, 413);
-  const sig = await BillingSignature.verify(secret, req.headers.get("stripe-signature"), payload, Math.floor(Date.now() / 1000));
+  if (payload.length > MAX_EVENT_BYTES)
+    return json({ error: "too large" }, 413);
+  const sig = await BillingSignature.verify(
+    secret,
+    req.headers.get("stripe-signature"),
+    payload,
+    Math.floor(Date.now() / 1000),
+  );
   if (!sig.ok) return json({ error: `bad signature: ${sig.reason}` }, 400);
   let event: Obj | null;
   try {
@@ -101,10 +138,20 @@ async function webhook(req: Request, env: Env, secret: string): Promise<Response
   }
   if (!event) return json({ error: "not a Stripe event" }, 400);
   const type = s(event.type) ?? "";
-  if (!(STRIPE_EVENTS as readonly string[]).includes(type)) return json({ received: true, outcome: "ignored", reason: `githost doesn't use ${type}` });
+  if (!(STRIPE_EVENTS as readonly string[]).includes(type))
+    return json({
+      received: true,
+      outcome: "ignored",
+      reason: `githost doesn't use ${type}`,
+    });
   const p = pointerOf(event);
   // Not githost's (another product on the same Stripe account, or a one-off payment): nothing to do.
-  if (!p) return json({ received: true, outcome: "ignored", reason: "no githost account on the event" });
+  if (!p)
+    return json({
+      received: true,
+      outcome: "ignored",
+      reason: "no githost account on the event",
+    });
   // One call: the account checks, records and queues it, and answers at once; its alarm applies it.
   const r = await accountStub(env, p.login).acceptStripeEvent(p.ev);
   if (r.ok) return json({ received: true, ...r.value });
@@ -114,19 +161,35 @@ async function webhook(req: Request, env: Env, secret: string): Promise<Response
 
 // ---- an account's billing ----
 
-async function account(req: Request, env: Env, url: URL, login: string, action: string | null): Promise<Response> {
+async function account(
+  req: Request,
+  env: Env,
+  url: URL,
+  login: string,
+  action: string | null,
+): Promise<Response> {
   const auth = await authenticate(env, req);
-  if (auth.badCredentials || !auth.account) fail(401, "authentication required");
+  if (auth.badCredentials || !auth.account)
+    fail(401, "authentication required");
   csrf(req, url, auth);
   const me = auth.account!;
   // Paying is a person's act, with a session or a full-access token; never an agent's, nor a
   // fine-grained token's.
-  if (me.type !== "User" || auth.subject.token !== null) fail(403, "billing is for people signed in (or with a full-access token), not agents or scoped tokens");
+  if (me.type !== "User" || auth.subject.token !== null)
+    fail(
+      403,
+      "billing is for people signed in (or with a full-access token), not agents or scoped tokens",
+    );
   const self = me.login.toLowerCase() === login.toLowerCase();
   let isOrg = false;
   if (!self) {
     const view = await accountStub(env, login).ownerView(me.login);
-    if (!view || view.type !== "Organization" || view.membership?.role !== "owner") fail(404, "not found");
+    if (
+      !view ||
+      view.type !== "Organization" ||
+      view.membership?.role !== "owner"
+    )
+      fail(404, "not found");
     isOrg = true;
   }
   const stub = accountStub(env, login);
@@ -141,7 +204,11 @@ async function account(req: Request, env: Env, url: URL, login: string, action: 
   if (action === "checkout" && req.method === "POST") {
     const v = await body(req);
     const plan = str(v.plan, "plan", 100);
-    const r = await stub.billingCheckout({ plan, successUrl: `${page}?checkout=done`, cancelUrl: `${page}?checkout=canceled` });
+    const r = await stub.billingCheckout({
+      plan,
+      successUrl: `${page}?checkout=done`,
+      cancelUrl: `${page}?checkout=canceled`,
+    });
     return r.ok ? json(r.value, 201) : json({ error: r.error }, r.status);
   }
   if (action === "portal" && req.method === "POST") {

@@ -40,44 +40,88 @@ async function get<T>(api: Api, path: string): Promise<T | null> {
   try {
     return (await api.v3<T>(path)) ?? null;
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 401 || e.status === 404 || e.status === 501)) return null;
+    if (
+      e instanceof ApiError &&
+      (e.status === 401 || e.status === 404 || e.status === 501)
+    )
+      return null;
     throw e;
   }
 }
 
 export async function loadOrg(api: Api, org: string): Promise<Org | null> {
   const o = await get<Json>(api, `/orgs/${encodeURIComponent(org)}`);
-  if (!o || o.type !== undefined && o.type !== "Organization") return null;
+  if (!o || (o.type !== undefined && o.type !== "Organization")) return null;
   return {
     login: str(o.login) ?? org,
     name: str(o.name),
     description: str(o.description),
     createdAt: str(o.created_at) ? Date.parse(o.created_at as string) : null,
     publicRepos: num(o.public_repos),
-    viewerRole: o.viewer_role === "owner" || o.viewer_role === "member" ? o.viewer_role : null,
-    baseRole: o.default_repository_permission === "none" || o.default_repository_permission === "read" || o.default_repository_permission === "write" || o.default_repository_permission === "admin" ? o.default_repository_permission : null,
+    viewerRole:
+      o.viewer_role === "owner" || o.viewer_role === "member"
+        ? o.viewer_role
+        : null,
+    baseRole:
+      o.default_repository_permission === "none" ||
+      o.default_repository_permission === "read" ||
+      o.default_repository_permission === "write" ||
+      o.default_repository_permission === "admin"
+        ? o.default_repository_permission
+        : null,
   };
 }
 
 /** Members by login, owners marked (GitHub's members list has no role: owners are `role=admin`,
  *  a second subrequest). Outsiders get [] (no membership is public). */
-export async function loadOrgMembers(api: Api, org: string): Promise<OrgMember[] | null> {
+export async function loadOrgMembers(
+  api: Api,
+  org: string,
+): Promise<OrgMember[] | null> {
   const path = `/orgs/${encodeURIComponent(org)}/members`;
-  const [list, owners] = await Promise.all([get<Json[]>(api, `${path}?per_page=100`), get<Json[]>(api, `${path}?role=admin&per_page=100`)]);
+  const [list, owners] = await Promise.all([
+    get<Json[]>(api, `${path}?per_page=100`),
+    get<Json[]>(api, `${path}?role=admin&per_page=100`),
+  ]);
   const own = new Set((owners ?? []).map((m) => str(m.login)));
-  return list?.map((m) => ({ login: str(m.login) ?? "?", type: m.type === "Bot" ? "Bot" : "User", role: own.has(str(m.login)) ? "owner" : "member" })) ?? null;
+  return (
+    list?.map((m) => ({
+      login: str(m.login) ?? "?",
+      type: m.type === "Bot" ? "Bot" : "User",
+      role: own.has(str(m.login)) ? "owner" : "member",
+    })) ?? null
+  );
 }
 
 /** The organizations the signed-in account belongs to (GET /api/me/orgs). */
-export async function loadMyOrgs(api: Api): Promise<{ org: string; role: "owner" | "member" }[]> {
+export async function loadMyOrgs(
+  api: Api,
+): Promise<{ org: string; role: "owner" | "member" }[]> {
   if (!FEATURES.orgs) return [];
   const list = (await api.myOrgs()) as Json[];
-  return list.map((o) => ({ org: str(o.org) ?? "?", role: o.role === "owner" ? "owner" : "member" }));
+  return list.map((o) => ({
+    org: str(o.org) ?? "?",
+    role: o.role === "owner" ? "owner" : "member",
+  }));
 }
 
-export async function loadOrgTeams(api: Api, org: string): Promise<OrgTeam[] | null> {
-  const list = await get<Json[]>(api, `/orgs/${encodeURIComponent(org)}/teams?per_page=100`);
-  return list?.map((t) => ({ slug: str(t.slug) ?? "?", name: str(t.name) ?? str(t.slug) ?? "?", description: str(t.description), members: num(t.members_count), repos: num(t.repos_count) })) ?? null;
+export async function loadOrgTeams(
+  api: Api,
+  org: string,
+): Promise<OrgTeam[] | null> {
+  const list = await get<Json[]>(
+    api,
+    `/orgs/${encodeURIComponent(org)}/teams?per_page=100`,
+  );
+  return (
+    list?.map((t) => ({
+      slug: str(t.slug) ?? "?",
+      name: str(t.name) ?? str(t.slug) ?? "?",
+      description: str(t.description),
+      members: num(t.members_count),
+      repos: num(t.repos_count),
+    })) ?? null
+  );
 }
 
 // ---- Owners' changes (docs/API.md, "Organizations: members and teams (writes)"). The API
@@ -86,39 +130,103 @@ const o = (org: string) => `/orgs/${encodeURIComponent(org)}`;
 const s = encodeURIComponent;
 export type BaseRole = "none" | "read" | "write" | "admin";
 
-export async function setBaseRole(api: Api, org: string, role: BaseRole): Promise<void> {
+export async function setBaseRole(
+  api: Api,
+  org: string,
+  role: BaseRole,
+): Promise<void> {
   await api.v3send("PATCH", o(org), { default_repository_permission: role });
 }
 /**
  * Add a member, or change one's role. "invited": they have an invitation to accept first (GitHub's
  * `state: "pending"`); "added": a member now (agents the org or you own, and role changes).
  */
-export async function setMembership(api: Api, org: string, login: string, role: "member" | "owner"): Promise<"added" | "invited"> {
-  const r = await api.v3send<{ state?: string } | null>("PUT", `${o(org)}/memberships/${s(login)}`, { role: role === "owner" ? "admin" : "member" });
+export async function setMembership(
+  api: Api,
+  org: string,
+  login: string,
+  role: "member" | "owner",
+): Promise<"added" | "invited"> {
+  const r = await api.v3send<{ state?: string } | null>(
+    "PUT",
+    `${o(org)}/memberships/${s(login)}`,
+    { role: role === "owner" ? "admin" : "member" },
+  );
   return r?.state === "pending" ? "invited" : "added";
 }
-export async function removeMember(api: Api, org: string, login: string): Promise<void> {
+export async function removeMember(
+  api: Api,
+  org: string,
+  login: string,
+): Promise<void> {
   await api.v3send("DELETE", `${o(org)}/memberships/${s(login)}`);
 }
 /** Returns the new team's slug. */
-export async function createTeam(api: Api, org: string, name: string): Promise<string> {
+export async function createTeam(
+  api: Api,
+  org: string,
+  name: string,
+): Promise<string> {
   const t = await api.v3send<Json>("POST", `${o(org)}/teams`, { name });
   return str(t?.slug) ?? name;
 }
-export async function deleteTeam(api: Api, org: string, slug: string): Promise<void> {
+export async function deleteTeam(
+  api: Api,
+  org: string,
+  slug: string,
+): Promise<void> {
   await api.v3send("DELETE", `${o(org)}/teams/${s(slug)}`);
 }
-export async function loadTeamMembers(api: Api, org: string, slug: string): Promise<{ login: string; type: "User" | "Bot" }[] | null> {
-  const list = await get<Json[]>(api, `${o(org)}/teams/${s(slug)}/members?per_page=100`);
-  return list?.map((m) => ({ login: str(m.login) ?? "?", type: m.type === "Bot" ? "Bot" : "User" })) ?? null;
+export async function loadTeamMembers(
+  api: Api,
+  org: string,
+  slug: string,
+): Promise<{ login: string; type: "User" | "Bot" }[] | null> {
+  const list = await get<Json[]>(
+    api,
+    `${o(org)}/teams/${s(slug)}/members?per_page=100`,
+  );
+  return (
+    list?.map((m) => ({
+      login: str(m.login) ?? "?",
+      type: m.type === "Bot" ? "Bot" : "User",
+    })) ?? null
+  );
 }
-export async function setTeamMember(api: Api, org: string, slug: string, login: string): Promise<void> {
-  await api.v3send("PUT", `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`, {});
+export async function setTeamMember(
+  api: Api,
+  org: string,
+  slug: string,
+  login: string,
+): Promise<void> {
+  await api.v3send(
+    "PUT",
+    `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`,
+    {},
+  );
 }
-export async function removeTeamMember(api: Api, org: string, slug: string, login: string): Promise<void> {
-  await api.v3send("DELETE", `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`);
+export async function removeTeamMember(
+  api: Api,
+  org: string,
+  slug: string,
+  login: string,
+): Promise<void> {
+  await api.v3send(
+    "DELETE",
+    `${o(org)}/teams/${s(slug)}/memberships/${s(login)}`,
+  );
 }
 /** Grant a team one of the org's repositories (`name`, without the owner). */
-export async function grantTeamRepo(api: Api, org: string, slug: string, repo: string, permission: string): Promise<void> {
-  await api.v3send("PUT", `${o(org)}/teams/${s(slug)}/repos/${s(org)}/${s(repo)}`, { permission });
+export async function grantTeamRepo(
+  api: Api,
+  org: string,
+  slug: string,
+  repo: string,
+  permission: string,
+): Promise<void> {
+  await api.v3send(
+    "PUT",
+    `${o(org)}/teams/${s(slug)}/repos/${s(org)}/${s(repo)}`,
+    { permission },
+  );
 }

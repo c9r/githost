@@ -4,4 +4,9 @@ import type { APIRoute } from "astro";
 import { repoActionsPath, repoParam } from "../../../../../lib/format";
 
 export const GET: APIRoute = ({ params }) =>
-  new Response(null, { status: 301, headers: { location: `${repoActionsPath(repoParam(params))}?${new URLSearchParams({ workflow: params.file! })}` } });
+  new Response(null, {
+    status: 301,
+    headers: {
+      location: `${repoActionsPath(repoParam(params))}?${new URLSearchParams({ workflow: params.file! })}`,
+    },
+  });

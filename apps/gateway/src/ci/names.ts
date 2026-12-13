@@ -12,10 +12,13 @@ export function repoDoName(owner: string, name: string): string | null {
 export const fullName = (owner: string, name: string) => `${owner}/${name}`;
 
 /** Accept `owner/name`, or a flat name (an acceptance repository). */
-export function splitRepo(repo: string): { owner: string; name: string } | null {
+export function splitRepo(
+  repo: string,
+): { owner: string; name: string } | null {
   const parts = repo.split("/");
   if (parts.length === 1) return { owner: "acceptance", name: parts[0] };
-  if (parts.length === 2 && parts[0] && parts[1]) return { owner: parts[0], name: parts[1] };
+  if (parts.length === 2 && parts[0] && parts[1])
+    return { owner: parts[0], name: parts[1] };
   return null;
 }
 
@@ -25,7 +28,9 @@ export function splitRepo(repo: string): { owner: string; name: string } | null 
  * `ci/live/<key>/…` so one bucket lifecycle rule on `ci/live/` expires them (nothing deletes them by
  * request; R2 lifecycle prefixes can't wildcard). A repository's delete sweeps both prefixes.
  */
-export const liveKey = (key: string, jobId: number, seq: number) => `ci/live/${key}/${jobId}/${seq}`;
+export const liveKey = (key: string, jobId: number, seq: number) =>
+  `ci/live/${key}/${jobId}/${seq}`;
 export const logKey = (key: string, jobId: number) => `ci/${key}/logs/${jobId}`;
 /** A check run's output.text and steps past 90 days (ci/retention.ts): kept forever, exported. */
-export const checkArchiveKey = (key: string, checkId: number) => `ci/${key}/checks/${checkId}.json`;
+export const checkArchiveKey = (key: string, checkId: number) =>
+  `ci/${key}/checks/${checkId}.json`;

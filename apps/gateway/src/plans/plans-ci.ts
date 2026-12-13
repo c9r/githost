@@ -18,7 +18,13 @@ import type { ComputeCharge, Warning } from "./plans";
 const PAGE = 50;
 
 /** Record the charges for run `runId`'s attempt `attempt`, which just completed. No-op without plans. */
-function recordRun(sql: SqlStorage, env: object, repoKey: string, r: { runId: number; attempt: number }, now: number): void {
+function recordRun(
+  sql: SqlStorage,
+  env: object,
+  repoKey: string,
+  r: { runId: number; attempt: number },
+  now: number,
+): void {
   if (!plansOn(env)) return;
   // Each job rounded up on its own, summed: one charge per run attempt, applied once by its key.
   const { minutes, jobs } = sql
@@ -27,14 +33,19 @@ function recordRun(sql: SqlStorage, env: object, repoKey: string, r: { runId: nu
         // Not jobs carried from an earlier attempt (log_job), nor the "(runner)" job githost writes
         // for a run no runner took (refused, or never taken): no container ran those.
         "WHERE run_id = ? AND attempt = ? AND log_job IS NULL AND job_key IS NOT '(runner)' AND started_at IS NOT NULL AND completed_at IS NOT NULL",
-      r.runId, r.attempt,
+      r.runId,
+      r.attempt,
     )
     .one();
   if (!jobs || !minutes) return;
-  sql.exec(
-    "INSERT INTO plans_ci_charges (key, minutes, at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING RETURNING key",
-    `ci:${repoKey}:run:${r.runId}:${r.attempt}`, minutes, now,
-  ).toArray();
+  sql
+    .exec(
+      "INSERT INTO plans_ci_charges (key, minutes, at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING RETURNING key",
+      `ci:${repoKey}:run:${r.runId}:${r.attempt}`,
+      minutes,
+      now,
+    )
+    .toArray();
 }
 
 /**
@@ -42,11 +53,24 @@ function recordRun(sql: SqlStorage, env: object, repoKey: string, r: { runId: nu
  * Returns whether any remain (the caller arms its alarm to try again), and the owner's warnings
  * when the call was made.
  */
-async function flush(sql: SqlStorage, env: Env, owner: string | null): Promise<{ more: boolean; warnings: Warning[] | null }> {
+async function flush(
+  sql: SqlStorage,
+  env: Env,
+  owner: string | null,
+): Promise<{ more: boolean; warnings: Warning[] | null }> {
   if (!plansOn(env) || !owner) return { more: false, warnings: null };
-  const page = sql.exec<{ key: string; minutes: number; at: number }>("SELECT key, minutes, at FROM plans_ci_charges ORDER BY at, key LIMIT ?", PAGE).toArray();
+  const page = sql
+    .exec<{ key: string; minutes: number; at: number }>(
+      "SELECT key, minutes, at FROM plans_ci_charges ORDER BY at, key LIMIT ?",
+      PAGE,
+    )
+    .toArray();
   if (!page.length) return { more: false, warnings: null };
-  const charges: ComputeCharge[] = page.map((c) => ({ key: c.key, minutes: c.minutes, at: c.at }));
+  const charges: ComputeCharge[] = page.map((c) => ({
+    key: c.key,
+    minutes: c.minutes,
+    at: c.at,
+  }));
   let warnings: Warning[];
   try {
     warnings = await accountStub(env, owner).chargeCompute(charges);
@@ -54,8 +78,15 @@ async function flush(sql: SqlStorage, env: Env, owner: string | null): Promise<{
     console.error(`plans: CI charges for ${owner}: ${(e as Error).message}`);
     return { more: true, warnings: null };
   }
-  for (const c of page) sql.exec("DELETE FROM plans_ci_charges WHERE key = ? RETURNING key", c.key).toArray();
-  return { more: sql.exec("SELECT 1 FROM plans_ci_charges LIMIT 1").toArray().length > 0, warnings };
+  for (const c of page)
+    sql
+      .exec("DELETE FROM plans_ci_charges WHERE key = ? RETURNING key", c.key)
+      .toArray();
+  return {
+    more:
+      sql.exec("SELECT 1 FROM plans_ci_charges LIMIT 1").toArray().length > 0,
+    warnings,
+  };
 }
 
 /**
@@ -63,9 +94,16 @@ async function flush(sql: SqlStorage, env: Env, owner: string | null): Promise<{
  * null when it may, or plans are off; else the refusal's text, in the same words as git's and the
  * API's. One call to the owner's Account DO, from the Repo DO, only with plans.
  */
-async function uploadRefusal(sql: SqlStorage, env: Env, bytes: number, use: StorageUse): Promise<string | null> {
+async function uploadRefusal(
+  sql: SqlStorage,
+  env: Env,
+  bytes: number,
+  use: StorageUse,
+): Promise<string | null> {
   if (!plansOn(env) || !Number.isSafeInteger(bytes) || bytes <= 0) return null;
-  const owner = sql.exec<{ owner: string }>("SELECT owner FROM access_meta LIMIT 1").toArray()[0]?.owner;
+  const owner = sql
+    .exec<{ owner: string }>("SELECT owner FROM access_meta LIMIT 1")
+    .toArray()[0]?.owner;
   if (!owner) return null;
   const r = await accountStub(env, owner).storageRoom(bytes, use);
   return r ? gitLine(r, env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "") : null;

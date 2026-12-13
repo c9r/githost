@@ -15,12 +15,17 @@ const NOREPLY = /^(?:(\d+)\+)?([^@+\s]+)@users\.noreply\.(.+)$/;
 const OWN = /^([^@+\s]+)@githost$/;
 
 /** The login (and id, if the address carries one) an email names on this host, or null. */
-export function emailLogin(email: string, origin: string): { login: string; id: number | null } | null {
+export function emailLogin(
+  email: string,
+  origin: string,
+): { login: string; id: number | null } | null {
   const e = email.trim().toLowerCase();
   const m = NOREPLY.exec(e);
   if (m) {
     const u = new URL(origin);
-    return m[3] === u.host.toLowerCase() || m[3] === u.hostname.toLowerCase() ? { login: m[2], id: m[1] ? Number(m[1]) : null } : null;
+    return m[3] === u.host.toLowerCase() || m[3] === u.hostname.toLowerCase()
+      ? { login: m[2], id: m[1] ? Number(m[1]) : null }
+      : null;
   }
   const o = OWN.exec(e);
   return o && o[1] !== "githost" ? { login: o[1], id: null } : null;
@@ -32,7 +37,11 @@ export type Person = ReturnType<typeof simpleUser> | null;
  * For each email, the account it names (GitHub's simple user), or null. Emails beyond 1000
  * distinct logins stay null.
  */
-export async function commitPeople(env: Env, origin: string, emails: string[]): Promise<(email: string) => Person> {
+export async function commitPeople(
+  env: Env,
+  origin: string,
+  emails: string[],
+): Promise<(email: string) => Person> {
   const named = new Map<string, { login: string; id: number | null }>();
   for (const e of emails) {
     const k = e.trim().toLowerCase();
@@ -40,13 +49,25 @@ export async function commitPeople(env: Env, origin: string, emails: string[]): 
     const l = emailLogin(k, origin);
     if (l) named.set(k, l);
   }
-  const logins = [...new Set([...named.values()].map((l) => l.login))].slice(0, 1000);
+  const logins = [...new Set([...named.values()].map((l) => l.login))].slice(
+    0,
+    1000,
+  );
   const accounts = new Map<string, AccountRef>();
-  if (logins.length) for (const a of await lookupAccounts(env, logins)) accounts.set(a.login.toLowerCase(), a);
+  if (logins.length)
+    for (const a of await lookupAccounts(env, logins))
+      accounts.set(a.login.toLowerCase(), a);
   return (email) => {
     const l = named.get(email.trim().toLowerCase());
     const a = l && accounts.get(l.login);
-    if (!a || a.type === "Organization" || (l.id !== null && l.id !== a.id)) return null;
-    return simpleUser(origin, { id: a.id, login: a.login, type: a.type, owner: a.owner, ownerType: a.ownerType });
+    if (!a || a.type === "Organization" || (l.id !== null && l.id !== a.id))
+      return null;
+    return simpleUser(origin, {
+      id: a.id,
+      login: a.login,
+      type: a.type,
+      owner: a.owner,
+      ownerType: a.ownerType,
+    });
   };
 }

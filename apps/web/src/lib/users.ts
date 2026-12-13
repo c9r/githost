@@ -33,7 +33,13 @@ export interface AccountRepo {
   description: string | null;
   pushedAt: number | null;
   /** The viewer's permissions on it, when the API sends them. */
-  permissions: { admin: boolean; maintain: boolean; push: boolean; triage: boolean; pull: boolean } | null;
+  permissions: {
+    admin: boolean;
+    maintain: boolean;
+    push: boolean;
+    triage: boolean;
+    pull: boolean;
+  } | null;
 }
 
 type Json = Record<string, unknown>;
@@ -46,12 +52,16 @@ async function get<T>(api: Api, path: string): Promise<T | null> {
   try {
     return (await api.v3<T>(path)) ?? null;
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return null;
+    if (e instanceof ApiError && (e.status === 404 || e.status === 501))
+      return null;
     throw e;
   }
 }
 
-export async function loadAccount(api: Api, login: string): Promise<Account | null> {
+export async function loadAccount(
+  api: Api,
+  login: string,
+): Promise<Account | null> {
   const u = await get<Json>(api, `/users/${encodeURIComponent(login)}`);
   if (!u) return null;
   const owner = u.agent_owner as Json | null | undefined;
@@ -63,12 +73,27 @@ export async function loadAccount(api: Api, login: string): Promise<Account | nu
     bio: str(u.bio),
     createdAt: time(u.created_at),
     creator: str((u.creator as Json | null | undefined)?.login),
-    chain: Array.isArray(u.chain) ? (u.chain as Json[]).map((l) => str(l.login)).filter((l): l is string => !!l) : [],
-    narrowed: Array.isArray(u.narrowed)
-      ? (u.narrowed as Json[]).map((n) => ({ repo: str(n.repository) ?? "?", was: str(n.was) ?? "?", now: str(n.now), by: str(n.limited_by) ?? "?" }))
+    chain: Array.isArray(u.chain)
+      ? (u.chain as Json[])
+          .map((l) => str(l.login))
+          .filter((l): l is string => !!l)
       : [],
-    stopped: str((u.stopped as Json | null | undefined)?.org) ? { org: str((u.stopped as Json).org)! } : null,
-    cascade: (u.cascade as Json | null | undefined)?.kind === "revoke" || (u.cascade as Json | null | undefined)?.kind === "retire" ? { kind: (u.cascade as Json).kind as "revoke" | "retire" } : null,
+    narrowed: Array.isArray(u.narrowed)
+      ? (u.narrowed as Json[]).map((n) => ({
+          repo: str(n.repository) ?? "?",
+          was: str(n.was) ?? "?",
+          now: str(n.now),
+          by: str(n.limited_by) ?? "?",
+        }))
+      : [],
+    stopped: str((u.stopped as Json | null | undefined)?.org)
+      ? { org: str((u.stopped as Json).org)! }
+      : null,
+    cascade:
+      (u.cascade as Json | null | undefined)?.kind === "revoke" ||
+      (u.cascade as Json | null | undefined)?.kind === "retire"
+        ? { kind: (u.cascade as Json).kind as "revoke" | "retire" }
+        : null,
   };
 }
 
@@ -85,8 +110,15 @@ function repo(r: Json): AccountRepo {
 }
 
 /** The repositories of a user or agent, or of an organization, that the viewer can see. */
-export async function loadAccountRepos(api: Api, login: string, type: Account["type"] = "User"): Promise<AccountRepo[] | null> {
-  const base = type === "Organization" ? `/orgs/${encodeURIComponent(login)}` : `/users/${encodeURIComponent(login)}`;
+export async function loadAccountRepos(
+  api: Api,
+  login: string,
+  type: Account["type"] = "User",
+): Promise<AccountRepo[] | null> {
+  const base =
+    type === "Organization"
+      ? `/orgs/${encodeURIComponent(login)}`
+      : `/users/${encodeURIComponent(login)}`;
   const list = await get<Json[]>(api, `${base}/repos?per_page=100&sort=pushed`);
   return list?.map(repo) ?? null;
 }
@@ -94,8 +126,20 @@ export async function loadAccountRepos(api: Api, login: string, type: Account["t
 /** Creates a repository you own (`owner` null) or an organization's (POST /api/v3/user/repos or
  *  /orgs/:org/repos); its full name. 422 for a taken or invalid name, 403 for a member who isn't
  *  an owner. Not behind FEATURES.users: the endpoints are on main. */
-export async function createRepo(api: Api, owner: string | null, name: string, visibility: "private" | "public", description?: string): Promise<string> {
-  const path = owner ? `/orgs/${encodeURIComponent(owner)}/repos` : "/user/repos";
-  const r = await api.v3send<Json>("POST", path, { name, visibility, ...(description ? { description } : {}) });
+export async function createRepo(
+  api: Api,
+  owner: string | null,
+  name: string,
+  visibility: "private" | "public",
+  description?: string,
+): Promise<string> {
+  const path = owner
+    ? `/orgs/${encodeURIComponent(owner)}/repos`
+    : "/user/repos";
+  const r = await api.v3send<Json>("POST", path, {
+    name,
+    visibility,
+    ...(description ? { description } : {}),
+  });
   return str(r.full_name) ?? `${owner ?? "?"}/${name}`;
 }

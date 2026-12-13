@@ -29,13 +29,21 @@ function* files(dir: string): Generator<string> {
 /** The CSS of a file and where it starts: an .astro file contributes its <style> blocks. */
 function css(path: string, text: string): { code: string; offset: number }[] {
   if (path.endsWith(".css")) return [{ code: text, offset: 0 }];
-  return [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => ({ code: m[1] ?? "", offset: (m.index ?? 0) + m[0].indexOf(">") + 1 }));
+  return [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => ({
+    code: m[1] ?? "",
+    offset: (m.index ?? 0) + m[0].indexOf(">") + 1,
+  }));
 }
 
 const INLINE = /(^|;)\s*display\s*:\s*inline-(block|flex|grid)\b/;
-const CLIPS = /(^|;)\s*overflow(-[xy]|-block|-inline)?\s*:\s*(clip|hidden|auto|scroll)\b/;
+const CLIPS =
+  /(^|;)\s*overflow(-[xy]|-block|-inline)?\s*:\s*(clip|hidden|auto|scroll)\b/;
 
-export interface Flag { file: string; line: number; selector: string }
+export interface Flag {
+  file: string;
+  line: number;
+  selector: string;
+}
 
 export function scan(): Flag[] {
   const flags: Flag[] = [];
@@ -47,21 +55,36 @@ export function scan(): Flag[] {
       let src = code;
       for (let pass = 0; pass < 6; pass++) {
         let found = false;
-        src = src.replace(/([^{};]*)\{([^{}]*)\}/g, (all: string, prelude: string, body: string, at: number) => {
-          found = true;
-          const flat = body.replace(/\/\*[\s\S]*?\*\//g, "");
-          if (INLINE.test(flat) && CLIPS.test(flat) && !/baseline:/.test(body) && !/baseline:/.test(prelude)) {
-            // The selector is what follows the last comment (a comment with a `;` in it splits the prelude).
-            const sel = prelude.slice(prelude.lastIndexOf("*/") + 1).replace(/^\//, "");
-            const start = offset + at + prelude.length - sel.trimStart().length;
-            flags.push({
-              file: relative(ROOT, path),
-              line: text.slice(0, start).split("\n").length,
-              selector: sel.replace(/\/\*[\s\S]*?\*\//g, "").trim().replace(/\s+/g, " ").slice(-80),
-            });
-          }
-          return " ".repeat(all.length);
-        });
+        src = src.replace(
+          /([^{};]*)\{([^{}]*)\}/g,
+          (all: string, prelude: string, body: string, at: number) => {
+            found = true;
+            const flat = body.replace(/\/\*[\s\S]*?\*\//g, "");
+            if (
+              INLINE.test(flat) &&
+              CLIPS.test(flat) &&
+              !/baseline:/.test(body) &&
+              !/baseline:/.test(prelude)
+            ) {
+              // The selector is what follows the last comment (a comment with a `;` in it splits the prelude).
+              const sel = prelude
+                .slice(prelude.lastIndexOf("*/") + 1)
+                .replace(/^\//, "");
+              const start =
+                offset + at + prelude.length - sel.trimStart().length;
+              flags.push({
+                file: relative(ROOT, path),
+                line: text.slice(0, start).split("\n").length,
+                selector: sel
+                  .replace(/\/\*[\s\S]*?\*\//g, "")
+                  .trim()
+                  .replace(/\s+/g, " ")
+                  .slice(-80),
+              });
+            }
+            return " ".repeat(all.length);
+          },
+        );
         if (!found) break;
       }
     }
@@ -71,9 +94,14 @@ export function scan(): Flag[] {
 
 if (import.meta.main) {
   const flags = scan();
-  for (const f of flags) console.log(`${f.file}:${f.line}  ${f.selector}  inline box with overflow: its baseline is its bottom edge in Safari`);
-  console.log(flags.length
-    ? `inline-baseline: ${flags.length} rules put an inline box's baseline at its bottom edge in Safari (docs/UI.md "Baselines")`
-    : "inline-baseline: no inline box clips its own text (Safari keeps every chip on its line)");
+  for (const f of flags)
+    console.log(
+      `${f.file}:${f.line}  ${f.selector}  inline box with overflow: its baseline is its bottom edge in Safari`,
+    );
+  console.log(
+    flags.length
+      ? `inline-baseline: ${flags.length} rules put an inline box's baseline at its bottom edge in Safari (docs/UI.md "Baselines")`
+      : "inline-baseline: no inline box clips its own text (Safari keeps every chip on its line)",
+  );
   process.exit(flags.length ? 1 : 0);
 }

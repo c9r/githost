@@ -50,7 +50,13 @@ export function saveConfig(path: string, cfg: Config): boolean {
 
 /** A hostname a custom domain can be: lowercase labels, at least one dot, no scheme or path. */
 export function validHost(h: unknown): boolean {
-  return typeof h === "string" && h.length <= 253 && /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h);
+  return (
+    typeof h === "string" &&
+    h.length <= 253 &&
+    /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
+      h,
+    )
+  );
 }
 
 /** A name prefix for Workers, D1, R2 and queues: what wrangler and R2 both accept. */
@@ -62,10 +68,17 @@ export function interactive(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
 }
 
-export async function ask(question: string, { fallback }: { fallback?: string } = {}): Promise<string> {
+export async function ask(
+  question: string,
+  { fallback }: { fallback?: string } = {},
+): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const a = (await rl.question(fallback ? `${question} [${fallback}] ` : `${question} `)).trim();
+    const a = (
+      await rl.question(
+        fallback ? `${question} [${fallback}] ` : `${question} `,
+      )
+    ).trim();
     return a || fallback || "";
   } finally {
     rl.close();

@@ -3,7 +3,12 @@ import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
 import { migrateD1 } from "./d1migrate";
-import { Mirror, mirrorMigrations, type MirrorStatus, type MirrorTable } from "./mirror";
+import {
+  Mirror,
+  mirrorMigrations,
+  type MirrorStatus,
+  type MirrorTable,
+} from "./mirror";
 import { warnIfLarge } from "./storagewatch";
 import registry0002 from "../migrations/registry/0002-repo-facts.sql";
 import registry0004 from "../migrations/registry/0004-tenants.sql";
@@ -15,14 +20,42 @@ import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
 export const REGISTRY_MIRROR: readonly MirrorTable[] = [
-  { name: "accounts", key: ["id"], cols: ["id", "login_lc", "login", "type", "owner", "site_admin", "revoked", "created_at", "creator_id", "retired_at"] },
-  { name: "repos", key: ["id"], cols: ["id", "full_name_lc", "owner", "name", "handle", "created_at"] },
+  {
+    name: "accounts",
+    key: ["id"],
+    cols: [
+      "id",
+      "login_lc",
+      "login",
+      "type",
+      "owner",
+      "site_admin",
+      "revoked",
+      "created_at",
+      "creator_id",
+      "retired_at",
+    ],
+  },
+  {
+    name: "repos",
+    key: ["id"],
+    cols: ["id", "full_name_lc", "owner", "name", "handle", "created_at"],
+  },
   // Direct grants, retired in v0.3.0 (tenants 4b's contract: every reader asks a tenant). Kept as
   // a slot: the prune cursor names a table by its place in this list.
-  { name: "grants", key: ["repo", "agent"], cols: ["repo", "agent", "role"], retired: true },
+  {
+    name: "grants",
+    key: ["repo", "agent"],
+    cols: ["repo", "agent", "role"],
+    retired: true,
+  },
   // Repository search's facts (migrations/registry/0002-repo-facts.sql). Appended: the mirror's
   // prune cursor names a table by its place in this list.
-  { name: "repo_facts", key: ["id"], cols: ["id", "name", "description", "default_branch", "pushed_at"] },
+  {
+    name: "repo_facts",
+    key: ["id"],
+    cols: ["id", "name", "description", "default_branch", "pushed_at"],
+  },
   // The directory's tenants (migrations/registry/0003-tenants.sql; program reads.md "Tenants").
   { name: "tenants", key: ["id"], cols: ["id", "kind", "hint", "replicas"] },
   { name: "account_tenants", key: ["id"], cols: ["id", "tenant"] },
@@ -30,7 +63,20 @@ export const REGISTRY_MIRROR: readonly MirrorTable[] = [
   // Sign-in settings and identities (migrations/registry/0006-signin-mirror.sql): GET /api/instance
   // and /api/me/identities read them from D1. Invites stay in the DO.
   { name: "SignInSetting", key: ["key"], cols: ["key", "value"] },
-  { name: "SignInIdentity", key: ["provider", "issuer", "subject"], cols: ["provider", "issuer", "subject", "login", "loginLc", "email", "createdAt", "lastUsedAt"] },
+  {
+    name: "SignInIdentity",
+    key: ["provider", "issuer", "subject"],
+    cols: [
+      "provider",
+      "issuer",
+      "subject",
+      "login",
+      "loginLc",
+      "email",
+      "createdAt",
+      "lastUsedAt",
+    ],
+  },
 ];
 
 /** A repository turned public or private (its `publicized`/`privatized` event, by its seq). */
@@ -120,10 +166,14 @@ function registryBaseline(sql: SqlStorage): void {
       FROM accounts WHERE type != 'Organization';
   `);
   sql.exec("CREATE INDEX IF NOT EXISTS grants_agent ON grants(agent, repo)");
-  sql.exec("CREATE TABLE IF NOT EXISTS grant_seq (repo TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (repo, agent))");
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS grant_seq (repo TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (repo, agent))",
+  );
   // The cross-repository index (feed, repo summaries, reviews) moved to the Index DO, and since
   // v0.2.0 lives in each tenant's (src/tenant.ts), fed by the `index` queue; drop what is left here.
-  sql.exec("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS repo_index; DROP TABLE IF EXISTS review_index;");
+  sql.exec(
+    "DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS repo_index; DROP TABLE IF EXISTS review_index;",
+  );
 }
 
 /** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
@@ -171,8 +221,17 @@ export class Registry extends DurableObject<Env> {
     this.sql = ctx.storage.sql;
     applyAspectMigrations(ctx.storage, REGISTRY_MIGRATIONS);
     // DB_ACCOUNTS, the read copy this DO writes (src/d1migrate.ts): current before any call.
-    void ctx.blockConcurrencyWhile(() => migrateD1(this.sql, env.DB_ACCOUNTS, "accounts").catch((e) => console.error("DB_ACCOUNTS migration", e)));
-    this.mirror = new Mirror(ctx, () => this.env.DB_ACCOUNTS, REGISTRY_MIRROR, () => migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts"));
+    void ctx.blockConcurrencyWhile(() =>
+      migrateD1(this.sql, env.DB_ACCOUNTS, "accounts").catch((e) =>
+        console.error("DB_ACCOUNTS migration", e),
+      ),
+    );
+    this.mirror = new Mirror(
+      ctx,
+      () => this.env.DB_ACCOUNTS,
+      REGISTRY_MIRROR,
+      () => migrateD1(this.sql, this.env.DB_ACCOUNTS, "accounts"),
+    );
   }
 
   async alarm(): Promise<void> {
@@ -186,14 +245,19 @@ export class Registry extends DurableObject<Env> {
    * here. `prune`: also delete what D1 has and this DO doesn't (after a recovery to an earlier
    * moment); returns at once, and mirrorStatus() says when it's done.
    */
-  async remirror(arg?: string | { login?: string; prune?: boolean }): Promise<{ queued: number }> {
+  async remirror(
+    arg?: string | { login?: string; prune?: boolean },
+  ): Promise<{ queued: number }> {
     const o = typeof arg === "string" ? { login: arg } : (arg ?? {});
     if (o.prune) return this.mirror.prune();
     if (o.login === undefined) return { queued: await this.mirror.remirror() };
     const lc = o.login.toLowerCase();
     return {
-      queued:
-        await this.mirror.remirror({ table: "accounts", where: "login_lc = ?", args: [lc] }),
+      queued: await this.mirror.remirror({
+        table: "accounts",
+        where: "login_lc = ?",
+        args: [lc],
+      }),
     };
   }
 
@@ -214,12 +278,29 @@ export class Registry extends DurableObject<Env> {
    */
   exportAccounts(after = "", limit = 500): AccountItem[] {
     return this.sql
-      .exec<{ name: string; id: number; type: AccountRef["type"]; owner: string | null; site_admin: number; revoked: number; created_at: number }>(
+      .exec<{
+        name: string;
+        id: number;
+        type: AccountRef["type"];
+        owner: string | null;
+        site_admin: number;
+        revoked: number;
+        created_at: number;
+      }>(
         "SELECT login AS name, id, type, owner, site_admin, revoked, created_at FROM accounts WHERE login_lc > lower(?) ORDER BY login_lc LIMIT ?",
-        after, Math.max(1, Math.min(limit, 500)),
+        after,
+        Math.max(1, Math.min(limit, 500)),
       )
       .toArray()
-      .map((a) => ({ name: a.name, id: a.id, type: a.type, owner: a.owner, siteAdmin: !!a.site_admin, revoked: !!a.revoked, createdAt: a.created_at }));
+      .map((a) => ({
+        name: a.name,
+        id: a.id,
+        type: a.type,
+        owner: a.owner,
+        siteAdmin: !!a.site_admin,
+        revoked: !!a.revoked,
+        createdAt: a.created_at,
+      }));
   }
 
   /**
@@ -241,18 +322,49 @@ export class Registry extends DurableObject<Env> {
    * organizations are tenants of their own; a Bot belongs to its owner's tenant (its own if the
    * owner is unknown).
    */
-  private createAccount(a: { login: string; type: "User" | "Bot" | "Organization"; owner?: string | null; siteAdmin?: boolean; creatorId?: number | null }): { id: number; tenant: number } | null {
-    if (this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ?", a.login.toLowerCase()).toArray().length) return null;
+  private createAccount(a: {
+    login: string;
+    type: "User" | "Bot" | "Organization";
+    owner?: string | null;
+    siteAdmin?: boolean;
+    creatorId?: number | null;
+  }): { id: number; tenant: number } | null {
+    if (
+      this.sql
+        .exec(
+          "SELECT 1 FROM accounts WHERE login_lc = ?",
+          a.login.toLowerCase(),
+        )
+        .toArray().length
+    )
+      return null;
     return this.ctx.storage.transactionSync(() => {
       const id = this.sql
         .exec<{ id: number }>(
           "INSERT INTO accounts (login_lc, login, type, owner, site_admin, created_at, creator_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-          a.login.toLowerCase(), a.login, a.type, a.owner ?? null, a.siteAdmin ? 1 : 0, Date.now(), a.type === "Bot" ? (a.creatorId ?? null) : null,
+          a.login.toLowerCase(),
+          a.login,
+          a.type,
+          a.owner ?? null,
+          a.siteAdmin ? 1 : 0,
+          Date.now(),
+          a.type === "Bot" ? (a.creatorId ?? null) : null,
         )
         .one().id;
-      const tenant = (a.type === "Bot" && a.owner ? this.tenantOfLogin(a.owner) : null) ?? id;
-      this.sql.exec("INSERT OR REPLACE INTO account_tenants (id, tenant) VALUES (?, ?)", id, tenant);
-      if (tenant === id) this.sql.exec("INSERT OR IGNORE INTO tenants (id, kind) VALUES (?, ?)", id, a.type === "Organization" ? "org" : "person");
+      const tenant =
+        (a.type === "Bot" && a.owner ? this.tenantOfLogin(a.owner) : null) ??
+        id;
+      this.sql.exec(
+        "INSERT OR REPLACE INTO account_tenants (id, tenant) VALUES (?, ?)",
+        id,
+        tenant,
+      );
+      if (tenant === id)
+        this.sql.exec(
+          "INSERT OR IGNORE INTO tenants (id, kind) VALUES (?, ?)",
+          id,
+          a.type === "Organization" ? "org" : "person",
+        );
       return { id, tenant };
     });
   }
@@ -261,7 +373,10 @@ export class Registry extends DurableObject<Env> {
   private tenantOfLogin(login: string): number | null {
     return (
       this.sql
-        .exec<{ tenant: number }>("SELECT t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = ?", login.toLowerCase())
+        .exec<{ tenant: number }>(
+          "SELECT t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = ?",
+          login.toLowerCase(),
+        )
         .toArray()[0]?.tenant ?? null
     );
   }
@@ -274,11 +389,23 @@ export class Registry extends DurableObject<Env> {
     siteAdmin?: boolean;
     /** V2: an agent's creator (null: a root). */
     creatorId?: number | null;
-  }): Promise<Written<{ id: number; ownerId: number | null; ownerType: AccountRef["type"] | null; tenant: number } | null>> {
+  }): Promise<
+    Written<{
+      id: number;
+      ownerId: number | null;
+      ownerType: AccountRef["type"] | null;
+      tenant: number;
+    } | null>
+  > {
     const made = this.createAccount(a);
     if (made === null) return { value: null, bookmark: null };
     const o = a.owner ? (this.accounts([a.owner])[0] ?? null) : null;
-    return this.written({ id: made.id, ownerId: o?.id ?? null, ownerType: o?.type ?? null, tenant: made.tenant });
+    return this.written({
+      id: made.id,
+      ownerId: o?.id ?? null,
+      ownerType: o?.type ?? null,
+      tenant: made.tenant,
+    });
   }
 
   /**
@@ -314,7 +441,18 @@ export class Registry extends DurableObject<Env> {
     max?: number,
     ownedBy?: { logins: string[]; ownerless: boolean },
     visibility: "private" | "public" = "private",
-  ): Promise<Written<{ id: number; owner: AccountRef; tenant: number; grantees: AccountRef[] } | { error: "exists" | "no owner" | "limit" } | { error: "not owned"; logins: string[] }>> {
+  ): Promise<
+    Written<
+      | {
+          id: number;
+          owner: AccountRef;
+          tenant: number;
+          grantees: AccountRef[];
+        }
+      | { error: "exists" | "no owner" | "limit" }
+      | { error: "not owned"; logins: string[] }
+    >
+  > {
     const [o] = this.accounts([owner]);
     if (!o) return { value: { error: "no owner" }, bookmark: null };
     // Threat review H6: `ownedBy` given, the grants may name only agents those accounts own (the
@@ -323,36 +461,86 @@ export class Registry extends DurableObject<Env> {
     // collaborator compares ids, from the agent's Account DO, which keeps both).
     if (ownedBy) {
       const own = new Set(ownedBy.logins.map((l) => l.toLowerCase()));
-      const by = new Map(this.accounts(grants.map((g) => g.login)).map((a) => [a.login.toLowerCase(), a]));
+      const by = new Map(
+        this.accounts(grants.map((g) => g.login)).map((a) => [
+          a.login.toLowerCase(),
+          a,
+        ]),
+      );
       const bad = grants.filter((g) => {
         const a = by.get(g.login.toLowerCase());
         // An agent with no owner (only administrators make them, POST /api/principals) is the site's: its keeper, a site admin, may add it.
         if (a?.type === "Bot" && !a.owner) return !ownedBy.ownerless;
-        return !a || a.type !== "Bot" || !a.owner || !own.has(a.owner.toLowerCase());
+        return (
+          !a || a.type !== "Bot" || !a.owner || !own.has(a.owner.toLowerCase())
+        );
       });
-      if (bad.length) return { value: { error: "not owned", logins: bad.map((g) => g.login) }, bookmark: null };
+      if (bad.length)
+        return {
+          value: { error: "not owned", logins: bad.map((g) => g.login) },
+          bookmark: null,
+        };
     }
     const full = `${o.login}/${name}`.toLowerCase();
-    if (this.sql.exec("SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?", full, handle).toArray().length) return { value: { error: "exists" }, bookmark: null };
+    if (
+      this.sql
+        .exec(
+          "SELECT 1 FROM repos WHERE full_name_lc = ? OR handle = ?",
+          full,
+          handle,
+        )
+        .toArray().length
+    )
+      return { value: { error: "exists" }, bookmark: null };
     // Counted here, where repositories are created: exact, whatever happened before plans were on.
     if (max !== undefined) {
-      if (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM repos WHERE owner = ?", o.login).one().n >= max) return { value: { error: "limit" }, bookmark: null };
+      if (
+        this.sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM repos WHERE owner = ?",
+            o.login,
+          )
+          .one().n >= max
+      )
+        return { value: { error: "limit" }, bookmark: null };
     }
     const tenant = this.tenantOfLogin(o.login) ?? o.id;
     const id = this.ctx.storage.transactionSync(() => {
       const id = this.sql
         .exec<{ id: number }>(
           "INSERT INTO repos (full_name_lc, owner, name, handle, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
-          full, o.login, name, handle, Date.now(),
+          full,
+          o.login,
+          name,
+          handle,
+          Date.now(),
         )
         .one().id;
       // Search facts are public repositories' only (a private one's are its tenant's).
-      this.sql.exec("INSERT OR REPLACE INTO repo_vis (id, seq, public) VALUES (?, 0, ?)", id, visibility === "public" ? 1 : 0);
-      if (visibility === "public") this.sql.exec("INSERT OR REPLACE INTO repo_facts (id, name) VALUES (?, ?)", id, name);
-      this.sql.exec("INSERT OR REPLACE INTO repo_tenants (id, tenant) VALUES (?, ?)", id, tenant);
+      this.sql.exec(
+        "INSERT OR REPLACE INTO repo_vis (id, seq, public) VALUES (?, 0, ?)",
+        id,
+        visibility === "public" ? 1 : 0,
+      );
+      if (visibility === "public")
+        this.sql.exec(
+          "INSERT OR REPLACE INTO repo_facts (id, name) VALUES (?, ?)",
+          id,
+          name,
+        );
+      this.sql.exec(
+        "INSERT OR REPLACE INTO repo_tenants (id, tenant) VALUES (?, ?)",
+        id,
+        tenant,
+      );
       return id;
     });
-    return this.written({ id, owner: o, tenant, grantees: this.accounts(grants.map((g) => g.login)) });
+    return this.written({
+      id,
+      owner: o,
+      tenant,
+      grantees: this.accounts(grants.map((g) => g.login)),
+    });
   }
 
   /**
@@ -362,13 +550,36 @@ export class Registry extends DurableObject<Env> {
    * a facts row, so only theirs reach DB_ACCOUNTS: turning private deletes it (and the mirror
    * deletes D1's), turning public makes it, which the Repo DO's next state message fills.
    */
-  async indexFacts(facts: RepoFactsChange[], vis: VisibilityChange[] = []): Promise<Written<void>> {
+  async indexFacts(
+    facts: RepoFactsChange[],
+    vis: VisibilityChange[] = [],
+  ): Promise<Written<void>> {
     this.ctx.storage.transactionSync(() => {
       for (const c of vis) {
-        const last = this.sql.exec<{ seq: number }>("SELECT seq FROM repo_vis WHERE id = ?", c.id).toArray()[0]?.seq ?? -1;
-        if (c.seq <= last || !this.sql.exec("SELECT 1 FROM repos WHERE id = ?", c.id).toArray().length) continue;
-        this.sql.exec("INSERT OR REPLACE INTO repo_vis (id, seq, public) VALUES (?, ?, ?)", c.id, c.seq, c.public ? 1 : 0);
-        if (c.public) this.sql.exec("INSERT OR IGNORE INTO repo_facts (id, name) SELECT id, name FROM repos WHERE id = ?", c.id);
+        const last =
+          this.sql
+            .exec<{ seq: number }>(
+              "SELECT seq FROM repo_vis WHERE id = ?",
+              c.id,
+            )
+            .toArray()[0]?.seq ?? -1;
+        if (
+          c.seq <= last ||
+          !this.sql.exec("SELECT 1 FROM repos WHERE id = ?", c.id).toArray()
+            .length
+        )
+          continue;
+        this.sql.exec(
+          "INSERT OR REPLACE INTO repo_vis (id, seq, public) VALUES (?, ?, ?)",
+          c.id,
+          c.seq,
+          c.public ? 1 : 0,
+        );
+        if (c.public)
+          this.sql.exec(
+            "INSERT OR IGNORE INTO repo_facts (id, name) SELECT id, name FROM repos WHERE id = ?",
+            c.id,
+          );
         else this.sql.exec("DELETE FROM repo_facts WHERE id = ?", c.id);
       }
       // By repository id: a deleted repository's late message matches no row (a recreated one has
@@ -376,10 +587,21 @@ export class Registry extends DurableObject<Env> {
       for (const f of facts) {
         this.sql.exec(
           "UPDATE repo_facts SET description = ?, default_branch = ?, state_v = ? WHERE id = ? AND state_v < ? AND (description IS NOT ? OR default_branch IS NOT ?)",
-          f.description, f.default_branch, f.v, f.id, f.v, f.description, f.default_branch,
+          f.description,
+          f.default_branch,
+          f.v,
+          f.id,
+          f.v,
+          f.description,
+          f.default_branch,
         );
         if (f.pushed_at !== null)
-          this.sql.exec("UPDATE repo_facts SET pushed_at = ? WHERE id = ? AND (pushed_at IS NULL OR pushed_at <= ?)", f.pushed_at, f.id, f.pushed_at - PUSHED_AT_STEP_MS);
+          this.sql.exec(
+            "UPDATE repo_facts SET pushed_at = ? WHERE id = ? AND (pushed_at IS NULL OR pushed_at <= ?)",
+            f.pushed_at,
+            f.id,
+            f.pushed_at - PUSHED_AT_STEP_MS,
+          );
       }
     });
     return this.written(undefined);
@@ -405,14 +627,21 @@ export class Registry extends DurableObject<Env> {
    */
   async deleteRepo(fullLc: string): Promise<Written<string | null>> {
     const handle = this.ctx.storage.transactionSync(() => {
-      const r = this.sql.exec<{ id: number; handle: string }>("DELETE FROM repos WHERE full_name_lc = ? RETURNING id, handle", fullLc).toArray()[0];
+      const r = this.sql
+        .exec<{ id: number; handle: string }>(
+          "DELETE FROM repos WHERE full_name_lc = ? RETURNING id, handle",
+          fullLc,
+        )
+        .toArray()[0];
       if (!r) return null;
       this.sql.exec("DELETE FROM repo_facts WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM repo_tenants WHERE id = ?", r.id);
       this.sql.exec("DELETE FROM repo_vis WHERE id = ?", r.id);
       return r.handle;
     });
-    return handle === null ? { value: null, bookmark: null } : this.written(handle);
+    return handle === null
+      ? { value: null, bookmark: null }
+      : this.written(handle);
   }
 
   // ---- the signin aspect (src/signin/): one call per sign-in callback or settings page ----
@@ -421,16 +650,27 @@ export class Registry extends DurableObject<Env> {
    * A callback's identity: the login it's linked to (with `claim`, that person claims the
    * instance in this call if nobody has), or whether this new person may join.
    */
-  async signinResolve(ext: SignIn.External, o: { claim: boolean }): Promise<Written<SignInResolved>> {
+  async signinResolve(
+    ext: SignIn.External,
+    o: { claim: boolean },
+  ): Promise<Written<SignInResolved>> {
     const r = this.ctx.storage.transactionSync((): SignInResolved => {
       const login = SignInOps.lookup(this.sql, ext);
       const claimable = o.claim && !SignInOps.settings(this.sql).claimed;
       if (login) {
         const claimed = claimable && SignInOps.claim(this.sql, login);
-        if (claimed) this.sql.exec("UPDATE accounts SET site_admin = 1 WHERE login_lc = ?", login.toLowerCase());
+        if (claimed)
+          this.sql.exec(
+            "UPDATE accounts SET site_admin = 1 WHERE login_lc = ?",
+            login.toLowerCase(),
+          );
         return { login, claimed };
       }
-      return { login: null, admit: SignInOps.admit(this.sql, ext, claimable), claimable };
+      return {
+        login: null,
+        admit: SignInOps.admit(this.sql, ext, claimable),
+        claimable,
+      };
     });
     // A sign-in stamps its identity's lastUsedAt (and email), and a claim accounts.site_admin and the
     // settings: mirrored rows, so the person's next read (their sign-in settings, from D1) has them.
@@ -445,13 +685,24 @@ export class Registry extends DurableObject<Env> {
     login: string,
     ext: SignIn.External,
     o: { claim: boolean },
-  ): Promise<Written<{ id: number; admin: boolean } | { error: "taken" | "linked" | "claimed" | SignIn.Refusal }>> {
+  ): Promise<
+    Written<
+      | { id: number; admin: boolean }
+      | { error: "taken" | "linked" | "claimed" | SignIn.Refusal }
+    >
+  > {
     const r = this.ctx.storage.transactionSync(() => {
-      if (o.claim && SignInOps.settings(this.sql).claimed) return { error: "claimed" as const };
+      if (o.claim && SignInOps.settings(this.sql).claimed)
+        return { error: "claimed" as const };
       const a = SignInOps.admit(this.sql, ext, o.claim);
       if (!a.ok) return { error: a.reason };
-      if (SignInSql.selectIdentity(this.sql, ext)) return { error: "linked" as const };
-      const made = this.createAccount({ login, type: "User", siteAdmin: o.claim });
+      if (SignInSql.selectIdentity(this.sql, ext))
+        return { error: "linked" as const };
+      const made = this.createAccount({
+        login,
+        type: "User",
+        siteAdmin: o.claim,
+      });
       if (made === null) return { error: "taken" as const };
       SignInOps.link(this.sql, login, ext, a.email);
       if (o.claim) SignInOps.claim(this.sql, login);
@@ -461,8 +712,15 @@ export class Registry extends DurableObject<Env> {
   }
 
   /** Link another identity; its bookmark, so the person's next read of their identities (from D1) has it. */
-  async signinLink(login: string, ext: SignIn.External): Promise<Written<"ok" | "already" | "other" | "full">> {
-    return this.written(this.ctx.storage.transactionSync(() => SignInOps.link(this.sql, login, ext, ext.email)));
+  async signinLink(
+    login: string,
+    ext: SignIn.External,
+  ): Promise<Written<"ok" | "already" | "other" | "full">> {
+    return this.written(
+      this.ctx.storage.transactionSync(() =>
+        SignInOps.link(this.sql, login, ext, ext.email),
+      ),
+    );
   }
 
   /**
@@ -473,16 +731,35 @@ export class Registry extends DurableObject<Env> {
     login: string,
     id: SignIn.IdentityDef & Partial<SignIn.IdentityVal>,
   ): Promise<Written<"ok" | "already" | "other" | "full" | "missing">> {
-    return this.written(this.ctx.storage.transactionSync(() => {
-      const person = this.sql.exec("SELECT 1 FROM accounts WHERE login_lc = ? AND type = 'User'", login.toLowerCase()).toArray().length > 0;
-      if (!person) return "missing";
-      return SignInOps.link(this.sql, login, id, id.email, { createdAt: id.createdAt, lastUsedAt: id.lastUsedAt });
-    }));
+    return this.written(
+      this.ctx.storage.transactionSync(() => {
+        const person =
+          this.sql
+            .exec(
+              "SELECT 1 FROM accounts WHERE login_lc = ? AND type = 'User'",
+              login.toLowerCase(),
+            )
+            .toArray().length > 0;
+        if (!person) return "missing";
+        return SignInOps.link(this.sql, login, id, id.email, {
+          createdAt: id.createdAt,
+          lastUsedAt: id.lastUsedAt,
+        });
+      }),
+    );
   }
 
   /** Unlink one identity (never the last); its bookmark, so the person's next read has it. */
-  async signinUnlink(login: string, ref: SignInOps.UnlinkRef, enabled: SignIn.IssuerRef[]): Promise<Written<"ok" | "last" | "missing">> {
-    return this.written(this.ctx.storage.transactionSync(() => SignInOps.unlink(this.sql, login, ref, enabled)));
+  async signinUnlink(
+    login: string,
+    ref: SignInOps.UnlinkRef,
+    enabled: SignIn.IssuerRef[],
+  ): Promise<Written<"ok" | "last" | "missing">> {
+    return this.written(
+      this.ctx.storage.transactionSync(() =>
+        SignInOps.unlink(this.sql, login, ref, enabled),
+      ),
+    );
   }
 
   /** A person's identities from this object: only until D1's copy is marked mirrored (registry-client.ts signinIdentities). */
@@ -497,7 +774,10 @@ export class Registry extends DurableObject<Env> {
 
   /** The settings and the invites, for the instance's sign-in settings page. */
   signinAdmin(): SignIn.Settings & { invites: SignIn.InviteVal[] } {
-    return { ...SignInOps.settings(this.sql), invites: SignInSql.selectInvites(this.sql) };
+    return {
+      ...SignInOps.settings(this.sql),
+      invites: SignInSql.selectInvites(this.sql),
+    };
   }
 
   /** Settings writes return their bookmark, so the administrator's next read (from D1) has them. */
@@ -505,11 +785,17 @@ export class Registry extends DurableObject<Env> {
     return this.written(SignInOps.setName(this.sql, name));
   }
 
-  async setSigninPolicy(p: SignInOps.PolicyChange): Promise<Written<SignIn.Settings>> {
-    return this.written(this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p)));
+  async setSigninPolicy(
+    p: SignInOps.PolicyChange,
+  ): Promise<Written<SignIn.Settings>> {
+    return this.written(
+      this.ctx.storage.transactionSync(() => SignInOps.setPolicy(this.sql, p)),
+    );
   }
 
-  signinInvite(def: SignIn.InviteDef & Partial<SignIn.InviteVal>): "ok" | "exists" | "full" {
+  signinInvite(
+    def: SignIn.InviteDef & Partial<SignIn.InviteVal>,
+  ): "ok" | "exists" | "full" {
     return SignInOps.invite(this.sql, def);
   }
 
@@ -519,19 +805,36 @@ export class Registry extends DurableObject<Env> {
 
   /** Mark an account's credentials revoked (or live again) for listings. */
   async setRevoked(login: string, revoked: boolean): Promise<Written<boolean>> {
-    const changed = this.sql.exec("UPDATE accounts SET revoked = ? WHERE login_lc = ?", revoked ? 1 : 0, login.toLowerCase()).rowsWritten > 0;
+    const changed =
+      this.sql.exec(
+        "UPDATE accounts SET revoked = ? WHERE login_lc = ?",
+        revoked ? 1 : 0,
+        login.toLowerCase(),
+      ).rowsWritten > 0;
     return changed ? this.written(true) : { value: false, bookmark: null };
   }
 
   /** Agents that moved up to a new creator (V2-3: their creator retired): their creator_id, mirrored. */
-  async setCreator(logins: string[], creatorId: number): Promise<Written<number>> {
-    const n = this.sql.exec("UPDATE accounts SET creator_id = ? WHERE type = 'Bot' AND login_lc IN (SELECT value FROM json_each(?))", creatorId, JSON.stringify(logins.map((l) => l.toLowerCase()))).rowsWritten;
+  async setCreator(
+    logins: string[],
+    creatorId: number,
+  ): Promise<Written<number>> {
+    const n = this.sql.exec(
+      "UPDATE accounts SET creator_id = ? WHERE type = 'Bot' AND login_lc IN (SELECT value FROM json_each(?))",
+      creatorId,
+      JSON.stringify(logins.map((l) => l.toLowerCase())),
+    ).rowsWritten;
     return n ? this.written(n) : { value: 0, bookmark: null };
   }
 
   /** Mark an agent retired (V2-3): revoked for listings, and retired_at for mentions. Never undone. */
   async setRetired(login: string, at: number): Promise<Written<boolean>> {
-    const changed = this.sql.exec("UPDATE accounts SET revoked = 1, retired_at = coalesce(retired_at, ?) WHERE login_lc = ? AND type = 'Bot'", at, login.toLowerCase()).rowsWritten > 0;
+    const changed =
+      this.sql.exec(
+        "UPDATE accounts SET revoked = 1, retired_at = coalesce(retired_at, ?) WHERE login_lc = ? AND type = 'Bot'",
+        at,
+        login.toLowerCase(),
+      ).rowsWritten > 0;
     return changed ? this.written(true) : { value: false, bookmark: null };
   }
 }

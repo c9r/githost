@@ -46,7 +46,12 @@ export interface Plans {
   plans: Record<string, Plan>;
 }
 
-export const LIMIT_KEYS = ["ciMinutes", "storage", "repositories", "agents"] as const;
+export const LIMIT_KEYS = [
+  "ciMinutes",
+  "storage",
+  "repositories",
+  "agents",
+] as const;
 
 /** Why a PLANS value is unusable, or null when it is fine. Pure; for setup and tests. */
 export function plansError(raw: string): string | null {
@@ -56,26 +61,44 @@ export function plansError(raw: string): string | null {
   } catch {
     return "PLANS is not JSON";
   }
-  if (!v || typeof v !== "object" || Array.isArray(v)) return "PLANS must be an object";
+  if (!v || typeof v !== "object" || Array.isArray(v))
+    return "PLANS must be an object";
   const p = v as Record<string, unknown>;
-  if (!p.plans || typeof p.plans !== "object" || Array.isArray(p.plans)) return "PLANS.plans must be an object of plans by name";
+  if (!p.plans || typeof p.plans !== "object" || Array.isArray(p.plans))
+    return "PLANS.plans must be an object of plans by name";
   const names = Object.keys(p.plans);
   if (!names.length) return "PLANS.plans names no plan";
-  if (typeof p.default !== "string" || !names.includes(p.default)) return `PLANS.default must name one of the plans (${names.join(", ")})`;
-  if (p.grace !== undefined && (typeof p.grace !== "number" || !(p.grace >= 1 && p.grace <= 10))) return "PLANS.grace must be a number from 1 (no grace) to 10";
-  for (const [name, plan] of Object.entries(p.plans as Record<string, unknown>)) {
-    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(name)) return `plan name ${JSON.stringify(name)}: lowercase letters, digits, - and _`;
-    if (!plan || typeof plan !== "object") return `plan ${name} must be an object`;
+  if (typeof p.default !== "string" || !names.includes(p.default))
+    return `PLANS.default must name one of the plans (${names.join(", ")})`;
+  if (
+    p.grace !== undefined &&
+    (typeof p.grace !== "number" || !(p.grace >= 1 && p.grace <= 10))
+  )
+    return "PLANS.grace must be a number from 1 (no grace) to 10";
+  for (const [name, plan] of Object.entries(
+    p.plans as Record<string, unknown>,
+  )) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(name))
+      return `plan name ${JSON.stringify(name)}: lowercase letters, digits, - and _`;
+    if (!plan || typeof plan !== "object")
+      return `plan ${name} must be an object`;
     const q = plan as Record<string, unknown>;
-    if (typeof q.label !== "string" || !q.label) return `plan ${name}: label is required`;
-    if (q.description !== undefined && typeof q.description !== "string") return `plan ${name}: description must be a string`;
-    if (q.price !== undefined && typeof q.price !== "string") return `plan ${name}: price must be a string`;
-    if (q.stripePrice !== undefined && typeof q.stripePrice !== "string") return `plan ${name}: stripePrice must be a string`;
+    if (typeof q.label !== "string" || !q.label)
+      return `plan ${name}: label is required`;
+    if (q.description !== undefined && typeof q.description !== "string")
+      return `plan ${name}: description must be a string`;
+    if (q.price !== undefined && typeof q.price !== "string")
+      return `plan ${name}: price must be a string`;
+    if (q.stripePrice !== undefined && typeof q.stripePrice !== "string")
+      return `plan ${name}: stripePrice must be a string`;
     const l = q.limits ?? {};
-    if (typeof l !== "object" || Array.isArray(l)) return `plan ${name}: limits must be an object`;
+    if (typeof l !== "object" || Array.isArray(l))
+      return `plan ${name}: limits must be an object`;
     for (const [k, n] of Object.entries(l as Record<string, unknown>)) {
-      if (!(LIMIT_KEYS as readonly string[]).includes(k)) return `plan ${name}: unknown limit ${k} (limits: ${LIMIT_KEYS.join(", ")})`;
-      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) return `plan ${name}: limit ${k} must be a whole number ≥ 0`;
+      if (!(LIMIT_KEYS as readonly string[]).includes(k))
+        return `plan ${name}: unknown limit ${k} (limits: ${LIMIT_KEYS.join(", ")})`;
+      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0)
+        return `plan ${name}: limit ${k} must be a whole number ≥ 0`;
     }
   }
   return null;
@@ -84,7 +107,8 @@ export function plansError(raw: string): string | null {
 export const DEFAULT_GRACE = 1.1;
 
 /** Where usage of a plan's `limit` is refused: the limit times the grace factor, rounded down. */
-export const refusedAt = (limit: number, grace: number): number => Math.floor(limit * grace);
+export const refusedAt = (limit: number, grace: number): number =>
+  Math.floor(limit * grace);
 
 let cached: { raw: string; plans: Plans | null } | null = null;
 
@@ -102,7 +126,12 @@ export function plansOf(env: object): Plans | null {
   const plans: Plans = {
     default: p.default,
     grace: p.grace ?? DEFAULT_GRACE,
-    plans: Object.fromEntries(Object.entries(p.plans).map(([k, v]) => [k, { ...v, limits: { ...(v.limits ?? {}) } }])),
+    plans: Object.fromEntries(
+      Object.entries(p.plans).map(([k, v]) => [
+        k,
+        { ...v, limits: { ...(v.limits ?? {}) } },
+      ]),
+    ),
   };
   cached = { raw, plans };
   return plans;
@@ -120,7 +149,10 @@ export function defaultPlan(env: object): string | null {
 export function planByPrice(env: object, priceId: string): string | null {
   const p = plansOf(env);
   if (!p) return null;
-  return Object.entries(p.plans).find(([, v]) => v.stripePrice === priceId)?.[0] ?? null;
+  return (
+    Object.entries(p.plans).find(([, v]) => v.stripePrice === priceId)?.[0] ??
+    null
+  );
 }
 
 /** Does any configured plan limit `k`? (When none does, nothing checks it: no call is made.) */

@@ -26,7 +26,13 @@ export async function receiver(secret: string) {
       } catch {
         // not JSON: kept as body only
       }
-      got.push({ event: req.headers["x-github-event"], delivery: req.headers["x-github-delivery"], signature: req.headers["x-hub-signature-256"], payload, body });
+      got.push({
+        event: req.headers["x-github-event"],
+        delivery: req.headers["x-github-delivery"],
+        signature: req.headers["x-hub-signature-256"],
+        payload,
+        body,
+      });
       res.writeHead(200, { "content-type": "text/plain" });
       res.end("ok");
     });
@@ -35,13 +41,17 @@ export async function receiver(secret: string) {
   return {
     url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/hook`,
     got,
-    sign: (body: string) => "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+    sign: (body: string) =>
+      "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
     async next(pred: (d: Delivery) => boolean, what: string) {
       const t = Date.now();
       for (;;) {
         const d = got.find(pred);
         if (d) return d;
-        if (Date.now() - t > 15_000) throw new Error(`${what}: no delivery after 15 s (got ${got.map((g) => `${g.event}/${g.payload?.action ?? ""}`).join(", ")})`);
+        if (Date.now() - t > 15_000)
+          throw new Error(
+            `${what}: no delivery after 15 s (got ${got.map((g) => `${g.event}/${g.payload?.action ?? ""}`).join(", ")})`,
+          );
         await new Promise<void>((r) => setTimeout(r, 50));
       }
     },

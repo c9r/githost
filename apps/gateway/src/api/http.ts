@@ -12,7 +12,11 @@ export class HttpError extends Error {
     super(message);
   }
 }
-export const fail = (status: number, message: string, extra?: Record<string, unknown>): never => {
+export const fail = (
+  status: number,
+  message: string,
+  extra?: Record<string, unknown>,
+): never => {
   throw new HttpError(status, message, extra);
 };
 
@@ -20,7 +24,10 @@ export const fail = (status: number, message: string, extra?: Record<string, unk
 export function csrf(req: Request, url: URL, a: Authenticated): void {
   if (!a.viaCookie || req.method === "GET" || req.method === "HEAD") return;
   const origin = req.headers.get("origin");
-  if (!(req.headers.get("content-type") ?? "").startsWith("application/json") || (origin && origin !== url.origin))
+  if (
+    !(req.headers.get("content-type") ?? "").startsWith("application/json") ||
+    (origin && origin !== url.origin)
+  )
     fail(403, "cross-site request refused");
 }
 
@@ -28,13 +35,19 @@ export function csrf(req: Request, url: URL, a: Authenticated): void {
 export function parseRole(v: unknown): Role {
   if (v === "reader") return "read";
   if (v === "writer") return "write";
-  return isRole(v) ? v : fail(400, "role must be one of read, triage, write, maintain, admin (or reader, writer)");
+  return isRole(v)
+    ? v
+    : fail(
+        400,
+        "role must be one of read, triage, write, maintain, admin (or reader, writer)",
+      );
 }
 
 export async function body(req: Request): Promise<Record<string, unknown>> {
   try {
     const v = await req.json();
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+    if (v && typeof v === "object" && !Array.isArray(v))
+      return v as Record<string, unknown>;
   } catch {
     // fall through
   }
@@ -42,12 +55,25 @@ export async function body(req: Request): Promise<Record<string, unknown>> {
 }
 
 export const str = (v: unknown, field: string, max = 100_000): string =>
-  typeof v === "string" && v.length <= max ? v : fail(400, `${field} must be a string`);
-export const optStr = (v: unknown, field: string, max = 100_000): string | null => (v === undefined || v === null ? null : str(v, field, max));
-export const intParam = (v: string | null, def: number, max: number): number => {
+  typeof v === "string" && v.length <= max
+    ? v
+    : fail(400, `${field} must be a string`);
+export const optStr = (
+  v: unknown,
+  field: string,
+  max = 100_000,
+): string | null => (v === undefined || v === null ? null : str(v, field, max));
+export const intParam = (
+  v: string | null,
+  def: number,
+  max: number,
+): number => {
   const n = v === null ? def : Number(v);
-  return Number.isInteger(n) && n >= 0 ? Math.min(n, max) : fail(400, "bad integer parameter");
+  return Number.isInteger(n) && n >= 0
+    ? Math.min(n, max)
+    : fail(400, "bad integer parameter");
 };
 export const patterns = (v: unknown, field: string): string[] =>
-  Array.isArray(v) && v.every(validPattern) ? (v as string[]).map(normalizePattern) : fail(400, `${field} must be a list of ref patterns`);
-
+  Array.isArray(v) && v.every(validPattern)
+    ? (v as string[]).map(normalizePattern)
+    : fail(400, `${field} must be a list of ref patterns`);

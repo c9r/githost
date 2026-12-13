@@ -7,16 +7,22 @@ import { shown as feedShows } from "./feed";
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 /** Provenance the feed rows carry on pushes (apps/gateway/src/events/feed.ts `feedRow`). */
-type Prov = { on_behalf_of?: { login: string } | string | null; session?: string | null; sessions?: (string | { url: string })[] | null };
+type Prov = {
+  on_behalf_of?: { login: string } | string | null;
+  session?: string | null;
+  sessions?: (string | { url: string })[] | null;
+};
 const prov = (e: GitEvent) => e as unknown as Prov;
 
 /** A feed row: one event, or a run of updates by one identity to one ref. */
-export type FeedRow =
-  | { one: GitEvent; at?: string }
-  | { run: RefUpdate[] };
+export type FeedRow = { one: GitEvent; at?: string } | { run: RefUpdate[] };
 
 /** A pull request's own ref (refs/pull/<n>/head, or its internal refs/reviews/<n>): bookkeeping of opening or revising it, not an act. */
-const reviewRef = (ref: string) => /^refs\/(?:reviews\/(\d+)|pull\/(\d+)\/head)$/.exec(ref)?.slice(1).find(Boolean) ?? null;
+const reviewRef = (ref: string) =>
+  /^refs\/(?:reviews\/(\d+)|pull\/(\d+)\/head)$/
+    .exec(ref)
+    ?.slice(1)
+    .find(Boolean) ?? null;
 
 /**
  * Rows, newest first. A pull request's ref moving as it's opened or revised folds into that act
@@ -26,9 +32,19 @@ const reviewRef = (ref: string) => /^refs\/(?:reviews\/(\d+)|pull\/(\d+)\/head)$
 export function feedRows(events: GitEvent[]): FeedRow[] {
   const acts = new Map<string, GitEvent>();
   for (const e of events) {
-    if (e.type === "pull_request" && (e.action === "opened" || e.action === "synchronize")) acts.set(`${e.repo}#${e.number}`, e);
+    if (
+      e.type === "pull_request" &&
+      (e.action === "opened" || e.action === "synchronize")
+    )
+      acts.set(`${e.repo}#${e.number}`, e);
   }
-  const merges = new Set(events.flatMap((e) => (e.type === "pull_request" && e.merged && e.merge_commit_sha ? [`${e.repo}@${e.merge_commit_sha}`] : [])));
+  const merges = new Set(
+    events.flatMap((e) =>
+      e.type === "pull_request" && e.merged && e.merge_commit_sha
+        ? [`${e.repo}@${e.merge_commit_sha}`]
+        : [],
+    ),
+  );
   const headOf = new Map<GitEvent, string>();
   const shown: GitEvent[] = [];
   for (const e of events) {
@@ -48,7 +64,14 @@ export function feedRows(events: GitEvent[]): FeedRow[] {
   for (const e of shown) {
     const last = out.at(-1);
     const head = last && ("run" in last ? last.run[0] : last.one);
-    if (e.type === "ref.updated" && head?.type === "ref.updated" && head.agent === e.agent && head.ref === e.ref && head.repo === e.repo && head.reason === e.reason) {
+    if (
+      e.type === "ref.updated" &&
+      head?.type === "ref.updated" &&
+      head.agent === e.agent &&
+      head.ref === e.ref &&
+      head.repo === e.repo &&
+      head.reason === e.reason
+    ) {
       if ("run" in last!) last.run.push(e);
       else out[out.length - 1] = { run: [head, e] };
     } else out.push({ one: e, at: headOf.get(e) });
@@ -62,7 +85,8 @@ export function ownersIn(events: GitEvent[]): Map<string, string> {
   for (const e of events) {
     const o = prov(e).on_behalf_of;
     const login = typeof o === "string" ? o : o?.login;
-    if (login && login !== "acceptance" && !m.has(e.agent)) m.set(e.agent, login);
+    if (login && login !== "acceptance" && !m.has(e.agent))
+      m.set(e.agent, login);
   }
   return m;
 }
@@ -80,7 +104,9 @@ export function sessionOf(e: GitEvent): string | null {
  */
 export function excerpt(body: string, max = 200): string {
   const s = body
-    .replace(/```(\w*)[^\n]*\n?[\s\S]*?(```|$)/g, (_m, lang: string) => (lang === "suggestion" ? " (suggested change) " : " (code) "))
+    .replace(/```(\w*)[^\n]*\n?[\s\S]*?(```|$)/g, (_m, lang: string) =>
+      lang === "suggestion" ? " (suggested change) " : " (code) ",
+    )
     .replace(/`([^`]*)`/g, "$1")
     .replace(/[*_]{1,2}([^*_]+)[*_]{1,2}/g, "$1")
     .replace(/\s+/g, " ")
@@ -90,9 +116,13 @@ export function excerpt(body: string, max = 200): string {
 }
 
 /** "tag v1.0.0", "branch main", "pull request #15": what a ref is, in words. */
-export function refWords(ref: string): { kind: "tag" | "branch" | "pull" | "ref"; name: string } {
+export function refWords(ref: string): {
+  kind: "tag" | "branch" | "pull" | "ref";
+  name: string;
+} {
   if (ref.startsWith("refs/tags/")) return { kind: "tag", name: ref.slice(10) };
-  if (ref.startsWith("refs/heads/")) return { kind: "branch", name: ref.slice(11) };
+  if (ref.startsWith("refs/heads/"))
+    return { kind: "branch", name: ref.slice(11) };
   const n = reviewRef(ref);
   if (n) return { kind: "pull", name: n };
   return { kind: "ref", name: ref };

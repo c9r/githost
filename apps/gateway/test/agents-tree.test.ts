@@ -3,16 +3,36 @@
 // chain, and say so; the chain shows on the agent, in the collaborators list and in the author
 // rule; a person's agent from before V2 gets its person as chain, walks what that narrowed, and
 // its person hears once. The program's own four-level tree and the team case.
-import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
-const as = (token: string) => ({ authorization: `Bearer ${token}`, "content-type": "application/json" });
+const ADMIN = {
+  authorization: "Bearer test-admin",
+  "content-type": "application/json",
+};
+const as = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+});
 type H = Record<string, string>;
 type J = Record<string, unknown>;
 
-async function call(method: string, path: string, body?: unknown, headers: H = ADMIN) {
-  const r = await SELF.fetch(`http://h${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: H = ADMIN,
+) {
+  const r = await SELF.fetch(`http://h${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   const text = await r.text();
   let json: unknown = null;
   try {
@@ -22,23 +42,60 @@ async function call(method: string, path: string, body?: unknown, headers: H = A
   }
   return { status: r.status, json: json as J & J[] };
 }
-const ok = async (method: string, path: string, body?: unknown, headers?: H) => {
+const ok = async (
+  method: string,
+  path: string,
+  body?: unknown,
+  headers?: H,
+) => {
   const r = await call(method, path, body, headers);
-  expect(r.status, `${method} ${path}: ${r.status} ${JSON.stringify(r.json)}`).toBeLessThan(300);
+  expect(
+    r.status,
+    `${method} ${path}: ${r.status} ${JSON.stringify(r.json)}`,
+  ).toBeLessThan(300);
   return r.json;
 };
-const user = async (login: string) => as(String((await ok("POST", "/api/users", { login })).token));
+const user = async (login: string) =>
+  as(String((await ok("POST", "/api/users", { login })).token));
 /** A full-access token for an agent (the administrator's rotation, as an operator hands one over). */
-const tokenFor = async (agent: string) => as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
+const tokenFor = async (agent: string) =>
+  as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
 /** A direct grant, accepted at once (an agent's by its owner, a person's by themselves). */
-async function grant(repo: string, login: string, permission: string, by: H, acceptor: H) {
-  const r = await ok("PUT", `/api/v3/repos/${repo}/collaborators/${login}`, { permission }, by);
-  if (r && typeof r === "object" && typeof (r as J).id === "number") await ok("PATCH", `/api/v3/users/${login}/repository_invitations/${(r as J).id}`, undefined, acceptor);
+async function grant(
+  repo: string,
+  login: string,
+  permission: string,
+  by: H,
+  acceptor: H,
+) {
+  const r = await ok(
+    "PUT",
+    `/api/v3/repos/${repo}/collaborators/${login}`,
+    { permission },
+    by,
+  );
+  if (r && typeof r === "object" && typeof (r as J).id === "number")
+    await ok(
+      "PATCH",
+      `/api/v3/users/${login}/repository_invitations/${(r as J).id}`,
+      undefined,
+      acceptor,
+    );
 }
 /** Whether `who` may write `repo`: deleting a ref that isn't there is refused (403) before it's looked for. */
-const writeProbe = (repo: string, who: H) => call("DELETE", `/api/v3/repos/${repo}/git/refs/heads/no-such-branch`, undefined, who);
+const writeProbe = (repo: string, who: H) =>
+  call(
+    "DELETE",
+    `/api/v3/repos/${repo}/git/refs/heads/no-such-branch`,
+    undefined,
+    who,
+  );
 const e = env as unknown as { ACCOUNT: DurableObjectNamespace };
-async function until<T>(f: () => Promise<T>, done: (v: T) => boolean, what: string): Promise<T> {
+async function until<T>(
+  f: () => Promise<T>,
+  done: (v: T) => boolean,
+  what: string,
+): Promise<T> {
   const t0 = Date.now();
   for (;;) {
     const v = await f();
@@ -51,37 +108,111 @@ async function until<T>(f: () => Promise<T>, done: (v: T) => boolean, what: stri
 describe("the four-level tree", () => {
   it("each agent makes the next within its grant; roles narrow to the lowest along the chain, and say why", async () => {
     const ines = await user("tr-ines");
-    await ok("POST", "/api/repos", { owner: "tr-ines", name: "app", visibility: "private" }, ines);
-    await ok("POST", "/api/repos", { owner: "tr-ines", name: "docs", visibility: "private" }, ines);
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "tr-ines", name: "app", visibility: "private" },
+      ines,
+    );
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "tr-ines", name: "docs", visibility: "private" },
+      ines,
+    );
 
     // Level 2: a person's agent; no grant needed (it does at most what tr-ines can).
-    const lead = (await ok("POST", "/api/v3/user/agents", { login: "tr-lead" }, ines)) as J;
+    const lead = (await ok(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "tr-lead" },
+      ines,
+    )) as J;
     expect(lead.creator).toBe("tr-ines");
-    expect(lead.chain).toEqual([{ login: "tr-ines", id: expect.any(Number), type: "User" }]);
+    expect(lead.chain).toEqual([
+      { login: "tr-ines", id: expect.any(Number), type: "User" },
+    ]);
     const leadT = await tokenFor("tr-lead");
 
     // Level 3: an agent's agent must be given a grant…
-    const none = await call("POST", "/api/v3/user/agents", { login: "tr-plat" }, leadT);
+    const none = await call(
+      "POST",
+      "/api/v3/user/agents",
+      { login: "tr-plat" },
+      leadT,
+    );
     expect(none.status).toBe(422);
-    const plat = (await ok("POST", "/api/v3/user/agents", { login: "tr-plat", grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["tr-ines/app"] } }, leadT)) as J;
+    const plat = (await ok(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: "tr-plat",
+        grant: {
+          permissions: { contents: "write", metadata: "read" },
+          repositories: ["tr-ines/app"],
+        },
+      },
+      leadT,
+    )) as J;
     expect(plat.agent_owner).toEqual({ login: "tr-ines", type: "User" });
-    expect((plat.chain as J[]).map((l) => l.login)).toEqual(["tr-lead", "tr-ines"]);
+    expect((plat.chain as J[]).map((l) => l.login)).toEqual([
+      "tr-lead",
+      "tr-ines",
+    ]);
     const platT = await tokenFor("tr-plat");
 
     // Level 4: …within its creator's, or 422 naming the excess.
-    const wider = await call("POST", "/api/v3/user/agents", { login: "tr-d1", grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["tr-ines/app", "tr-ines/docs"] } }, platT);
+    const wider = await call(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: "tr-d1",
+        grant: {
+          permissions: { contents: "write", metadata: "read" },
+          repositories: ["tr-ines/app", "tr-ines/docs"],
+        },
+      },
+      platT,
+    );
     expect(wider.status).toBe(422);
     expect(JSON.stringify(wider.json)).toContain("tr-ines/docs");
-    const more = await call("POST", "/api/v3/user/agents", { login: "tr-d1", grant: { permissions: { contents: "write", issues: "write", metadata: "read" }, repositories: ["tr-ines/app"] } }, platT);
+    const more = await call(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: "tr-d1",
+        grant: {
+          permissions: { contents: "write", issues: "write", metadata: "read" },
+          repositories: ["tr-ines/app"],
+        },
+      },
+      platT,
+    );
     expect(more.status).toBe(422);
     expect(JSON.stringify(more.json)).toContain("issues");
-    const d1 = (await ok("POST", "/api/v3/user/agents", { login: "tr-d1", grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["tr-ines/app"] } }, platT)) as J;
-    expect((d1.chain as J[]).map((l) => l.login)).toEqual(["tr-plat", "tr-lead", "tr-ines"]);
+    const d1 = (await ok(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: "tr-d1",
+        grant: {
+          permissions: { contents: "read", metadata: "read" },
+          repositories: ["tr-ines/app"],
+        },
+      },
+      platT,
+    )) as J;
+    expect((d1.chain as J[]).map((l) => l.login)).toEqual([
+      "tr-plat",
+      "tr-lead",
+      "tr-ines",
+    ]);
     expect((d1.grant as J).repositories).toEqual(["tr-ines/app"]);
     const d1T = await tokenFor("tr-d1");
 
     // Each holds its own write; tr-ines owns the repository.
-    for (const a of ["tr-lead", "tr-plat", "tr-d1"]) await grant("tr-ines/app", a, "push", ines, ines);
+    for (const a of ["tr-lead", "tr-plat", "tr-d1"])
+      await grant("tr-ines/app", a, "push", ines, ines);
     expect((await writeProbe("tr-ines/app", platT)).status).not.toBe(403);
     // tr-d1's grant is read: its write is refused by the grant, saying so.
     const byGrant = await writeProbe("tr-ines/app", d1T);
@@ -89,54 +220,147 @@ describe("the four-level tree", () => {
     expect(JSON.stringify(byGrant.json)).toContain("grant");
     // Outside its grant's repositories: not there.
     await grant("tr-ines/docs", "tr-d1", "pull", ines, ines);
-    const outside = await call("GET", "/api/v3/repos/tr-ines/docs", undefined, d1T);
+    const outside = await call(
+      "GET",
+      "/api/v3/repos/tr-ines/docs",
+      undefined,
+      d1T,
+    );
     expect(outside.status, JSON.stringify(outside.json)).toBe(404);
 
     // tr-lead drops to read: tr-plat, below it, now writes no more, and the refusal names tr-lead.
     await grant("tr-ines/app", "tr-lead", "pull", ines, ines);
     const capped = await writeProbe("tr-ines/app", platT);
     expect(capped.status).toBe(403);
-    expect(JSON.stringify(capped.json)).toContain("limited to what tr-lead can do");
-    expect((await call("GET", "/api/v3/repos/tr-ines/app", undefined, platT)).status).toBe(200);
+    expect(JSON.stringify(capped.json)).toContain(
+      "limited to what tr-lead can do",
+    );
+    expect(
+      (await call("GET", "/api/v3/repos/tr-ines/app", undefined, platT)).status,
+    ).toBe(200);
     // The permission API reports the role can() acts on, and by whom it's limited.
-    const perm = (await ok("GET", "/api/v3/repos/tr-ines/app/collaborators/tr-plat/permission", undefined, ines)) as J;
-    expect([perm.role_name, perm.permission, perm.limited_by]).toEqual(["read", "read", { login: "tr-lead", role_name: "read" }]);
-    expect(((await ok("GET", "/api/v3/repos/tr-ines/app/collaborators/tr-lead/permission", undefined, ines)) as J).limited_by).toBeNull();
+    const perm = (await ok(
+      "GET",
+      "/api/v3/repos/tr-ines/app/collaborators/tr-plat/permission",
+      undefined,
+      ines,
+    )) as J;
+    expect([perm.role_name, perm.permission, perm.limited_by]).toEqual([
+      "read",
+      "read",
+      { login: "tr-lead", role_name: "read" },
+    ]);
+    expect(
+      (
+        (await ok(
+          "GET",
+          "/api/v3/repos/tr-ines/app/collaborators/tr-lead/permission",
+          undefined,
+          ines,
+        )) as J
+      ).limited_by,
+    ).toBeNull();
 
     // The collaborators list says the same, by the lowest link.
-    const people = await until(async () => (await ok("GET", "/api/v3/repos/tr-ines/app/collaborators?affiliation=all", undefined, ines)) as J[], (ps) => ps.some((p) => p.login === "tr-ines"), "the owner listed");
+    const people = await until(
+      async () =>
+        (await ok(
+          "GET",
+          "/api/v3/repos/tr-ines/app/collaborators?affiliation=all",
+          undefined,
+          ines,
+        )) as J[],
+      (ps) => ps.some((p) => p.login === "tr-ines"),
+      "the owner listed",
+    );
     const row = (l: string) => people.find((p) => p.login === l)!;
     expect(row("tr-plat").role_name).toBe("write");
-    expect(row("tr-plat").limited_by).toEqual({ login: "tr-lead", role_name: "read" });
+    expect(row("tr-plat").limited_by).toEqual({
+      login: "tr-lead",
+      role_name: "read",
+    });
     expect(row("tr-lead").limited_by).toBeNull();
     expect(row("tr-ines").limited_by).toBeUndefined();
 
     // Its page: creator and chain for anyone; grant only for those near it.
     const seen = (await ok("GET", "/api/v3/users/tr-d1", undefined, ines)) as J;
     expect((seen.creator as J).login).toBe("tr-plat");
-    expect((seen.grant as J).permissions).toEqual({ contents: "read", metadata: "read" });
+    expect((seen.grant as J).permissions).toEqual({
+      contents: "read",
+      metadata: "read",
+    });
     const stranger = await user("tr-stranger");
-    const far = (await ok("GET", "/api/v3/users/tr-d1", undefined, stranger)) as J;
+    const far = (await ok(
+      "GET",
+      "/api/v3/users/tr-d1",
+      undefined,
+      stranger,
+    )) as J;
     expect((far.chain as J[]).length).toBe(3);
     expect("grant" in far).toBe(false);
   });
 
   it("an agent can't approve its chain's change: the author rule goes by chain", async () => {
     const ines = await user("tr-ana");
-    await ok("POST", "/api/repos", { owner: "tr-ana", name: "rv", visibility: "private" }, ines);
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "tr-ana", name: "rv", visibility: "private" },
+      ines,
+    );
     await ok("POST", "/api/v3/user/agents", { login: "tr-ana-lead" }, ines);
     const leadT = await tokenFor("tr-ana-lead");
-    await ok("POST", "/api/v3/user/agents", { login: "tr-ana-rev", grant: { permissions: { pull_requests: "write", contents: "read", metadata: "read" }, repositories: "all" } }, leadT);
-    for (const a of ["tr-ana-lead", "tr-ana-rev"]) await grant("tr-ana/rv", a, "push", ines, ines);
+    await ok(
+      "POST",
+      "/api/v3/user/agents",
+      {
+        login: "tr-ana-rev",
+        grant: {
+          permissions: {
+            pull_requests: "write",
+            contents: "read",
+            metadata: "read",
+          },
+          repositories: "all",
+        },
+      },
+      leadT,
+    );
+    for (const a of ["tr-ana-lead", "tr-ana-rev"])
+      await grant("tr-ana/rv", a, "push", ines, ines);
     // The rule itself, as the gate and every review path apply it.
     const { isAuthorish } = await import("../src/auth/can");
-    const rev = (await ok("GET", "/api/v3/users/tr-ana-rev", undefined, ines)) as J;
+    const rev = (await ok(
+      "GET",
+      "/api/v3/users/tr-ana-rev",
+      undefined,
+      ines,
+    )) as J;
     const ids = (rev.chain as J[]).map((l) => l.id as number);
-    const lead = (await ok("GET", "/api/v3/users/tr-ana-lead", undefined, ines)) as J;
-    const who = { id: rev.id as number, login: "tr-ana-rev", type: "Bot" as const, owner: "tr-ana", ownerId: ids[1], chainIds: ids };
-    expect(isAuthorish(who, { login: "tr-ana-lead", id: lead.id as number })).toBe(true);
+    const lead = (await ok(
+      "GET",
+      "/api/v3/users/tr-ana-lead",
+      undefined,
+      ines,
+    )) as J;
+    const who = {
+      id: rev.id as number,
+      login: "tr-ana-rev",
+      type: "Bot" as const,
+      owner: "tr-ana",
+      ownerId: ids[1],
+      chainIds: ids,
+    };
+    expect(
+      isAuthorish(who, { login: "tr-ana-lead", id: lead.id as number }),
+    ).toBe(true);
     expect(isAuthorish(who, { login: "tr-ana", id: ids[1] })).toBe(true);
-    expect(isAuthorish({ ...who, chainIds: [] , owner: null, ownerId: null }, { login: "tr-ana-lead", id: lead.id as number })).toBe(false);
+    expect(
+      isAuthorish(
+        { ...who, chainIds: [], owner: null, ownerId: null },
+        { login: "tr-ana-lead", id: lead.id as number },
+      ),
+    ).toBe(false);
   });
 });
 
@@ -146,44 +370,101 @@ describe("the team case", () => {
     const p = await user("tc-p");
     const q = await user("tc-q");
     await ok("POST", "/api/orgs", { login: "tc-org" }, owner);
-    for (const [login, auth] of [["tc-p", p], ["tc-q", q]] as const) {
-      await ok("PUT", `/api/orgs/tc-org/members/${login}`, { role: "member" }, owner);
-      await ok("PATCH", "/api/v3/user/memberships/orgs/tc-org", { state: "active" }, auth);
+    for (const [login, auth] of [
+      ["tc-p", p],
+      ["tc-q", q],
+    ] as const) {
+      await ok(
+        "PUT",
+        `/api/orgs/tc-org/members/${login}`,
+        { role: "member" },
+        owner,
+      );
+      await ok(
+        "PATCH",
+        "/api/v3/user/memberships/orgs/tc-org",
+        { state: "active" },
+        auth,
+      );
     }
-    await ok("POST", "/api/repos", { owner: "tc-org", name: "app", visibility: "private" }, owner);
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "tc-org", name: "app", visibility: "private" },
+      owner,
+    );
     await grant("tc-org/app", "tc-p", "push", owner, p);
     await grant("tc-org/app", "tc-q", "pull", owner, q);
 
     await ok("POST", "/api/v3/user/agents", { login: "tc-p-bot" }, p);
     await ok("POST", "/api/v3/user/agents", { login: "tc-q-bot" }, q);
-    const shared = (await ok("POST", "/api/v3/orgs/tc-org/agents", { login: "tc-builder" }, owner)) as J;
-    expect(shared.agent_owner).toEqual({ login: "tc-org", type: "Organization" });
+    const shared = (await ok(
+      "POST",
+      "/api/v3/orgs/tc-org/agents",
+      { login: "tc-builder" },
+      owner,
+    )) as J;
+    expect(shared.agent_owner).toEqual({
+      login: "tc-org",
+      type: "Organization",
+    });
     expect((shared.chain as J[]).map((l) => l.login)).toEqual(["tc-own"]);
     // P's shared agent: made by P as an org owner would be; here P asks the owner's org route, so make P an owner for it.
     await ok("PUT", "/api/orgs/tc-org/members/tc-p", { role: "owner" }, owner);
-    const pShared = (await ok("POST", "/api/v3/orgs/tc-org/agents", { login: "tc-o-builder" }, p)) as J;
+    const pShared = (await ok(
+      "POST",
+      "/api/v3/orgs/tc-org/agents",
+      { login: "tc-o-builder" },
+      p,
+    )) as J;
     expect((pShared.chain as J[]).map((l) => l.login)).toEqual(["tc-p"]);
     await ok("PUT", "/api/orgs/tc-org/members/tc-p", { role: "member" }, owner);
     await grant("tc-org/app", "tc-p", "push", owner, p);
 
-    for (const [a, by] of [["tc-p-bot", p], ["tc-q-bot", q], ["tc-o-builder", owner]] as const) await grant("tc-org/app", a, "admin", owner, by);
+    for (const [a, by] of [
+      ["tc-p-bot", p],
+      ["tc-q-bot", q],
+      ["tc-o-builder", owner],
+    ] as const)
+      await grant("tc-org/app", a, "admin", owner, by);
     const qT = await tokenFor("tc-q-bot");
     const pT = await tokenFor("tc-p-bot");
     const oT = await tokenFor("tc-o-builder");
     // q-bot reads (Q's role), p-bot and the shared agent write (P's), none administers.
     expect((await writeProbe("tc-org/app", qT)).status).toBe(403);
-    expect((await call("GET", "/api/v3/repos/tc-org/app", undefined, qT)).status).toBe(200);
+    expect(
+      (await call("GET", "/api/v3/repos/tc-org/app", undefined, qT)).status,
+    ).toBe(200);
     expect((await writeProbe("tc-org/app", pT)).status).not.toBe(403);
     expect((await writeProbe("tc-org/app", oT)).status).not.toBe(403);
-    const admin = await call("PATCH", "/api/v3/repos/tc-org/app", { description: "x" }, oT);
+    const admin = await call(
+      "PATCH",
+      "/api/v3/repos/tc-org/app",
+      { description: "x" },
+      oT,
+    );
     expect(admin.status).toBe(403);
     expect(JSON.stringify(admin.json)).toContain("limited to what tc-p can do");
 
-    const people = (await ok("GET", "/api/v3/repos/tc-org/app/collaborators?affiliation=all", undefined, owner)) as J[];
+    const people = (await ok(
+      "GET",
+      "/api/v3/repos/tc-org/app/collaborators?affiliation=all",
+      undefined,
+      owner,
+    )) as J[];
     const row = (l: string) => people.find((x) => x.login === l)!;
-    expect(row("tc-q-bot").limited_by).toEqual({ login: "tc-q", role_name: "read" });
-    expect(row("tc-p-bot").limited_by).toEqual({ login: "tc-p", role_name: "write" });
-    expect(row("tc-o-builder").limited_by).toEqual({ login: "tc-p", role_name: "write" });
+    expect(row("tc-q-bot").limited_by).toEqual({
+      login: "tc-q",
+      role_name: "read",
+    });
+    expect(row("tc-p-bot").limited_by).toEqual({
+      login: "tc-p",
+      role_name: "write",
+    });
+    expect(row("tc-o-builder").limited_by).toEqual({
+      login: "tc-p",
+      role_name: "write",
+    });
   });
 });
 
@@ -195,9 +476,16 @@ describe("a person's agent from before V2", () => {
     const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("tw-bot"));
     // As an agent made before V2: a root, nothing walked.
     await runInDurableObject(stub, (_i, state: DurableObjectState) =>
-      state.storage.sql.exec("UPDATE account SET creator_id = NULL, creator_login = NULL, chain = NULL, narrow_state = NULL"),
+      state.storage.sql.exec(
+        "UPDATE account SET creator_id = NULL, creator_login = NULL, chain = NULL, narrow_state = NULL",
+      ),
     );
-    await ok("POST", "/api/repos", { owner: "tw-zed", name: "lib", visibility: "private" }, zed);
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "tw-zed", name: "lib", visibility: "private" },
+      zed,
+    );
     await grant("tw-zed/lib", "tw-bot", "push", zed, pat);
     await grant("tw-zed/lib", "tw-pat", "pull", zed, pat);
     const botT = await tokenFor("tw-bot");
@@ -205,75 +493,200 @@ describe("a person's agent from before V2", () => {
     expect((await writeProbe("tw-zed/lib", botT)).status).not.toBe(403);
 
     // Its home tenant lists it there once the grant's event arrives (the walk reads that list).
-    await until(async () => ((await ok("GET", "/api/v3/user/repos", undefined, botT)) as J[]).map((r) => r.full_name), (n) => n.includes("tw-zed/lib"), "tw-bot's repositories list tw-zed/lib");
+    await until(
+      async () =>
+        ((await ok("GET", "/api/v3/user/repos", undefined, botT)) as J[]).map(
+          (r) => r.full_name,
+        ),
+      (n) => n.includes("tw-zed/lib"),
+      "tw-bot's repositories list tw-zed/lib",
+    );
     await runDurableObjectAlarm(stub);
-    const after = (await ok("GET", "/api/v3/users/tw-bot", undefined, pat)) as J;
+    const after = (await ok(
+      "GET",
+      "/api/v3/users/tw-bot",
+      undefined,
+      pat,
+    )) as J;
     expect((after.chain as J[]).map((l) => l.login)).toEqual(["tw-pat"]);
-    expect(after.narrowed).toEqual([{ repository: "tw-zed/lib", was: "write", now: "read", limited_by: "tw-pat", at: expect.any(String) }]);
+    expect(after.narrowed).toEqual([
+      {
+        repository: "tw-zed/lib",
+        was: "write",
+        now: "read",
+        limited_by: "tw-pat",
+        at: expect.any(String),
+      },
+    ]);
     const capped = await writeProbe("tw-zed/lib", botT);
     expect(capped.status).toBe(403);
-    expect(JSON.stringify(capped.json)).toContain("limited to what tw-pat can do");
-    const state = await runInDurableObject(stub, (_i, s: DurableObjectState) => s.storage.sql.exec<{ n: string }>("SELECT narrow_state AS n FROM account").one().n);
+    expect(JSON.stringify(capped.json)).toContain(
+      "limited to what tw-pat can do",
+    );
+    const state = await runInDurableObject(
+      stub,
+      (_i, s: DurableObjectState) =>
+        s.storage.sql
+          .exec<{ n: string }>("SELECT narrow_state AS n FROM account")
+          .one().n,
+    );
     expect(state).toBe("done");
   });
 });
 
 describe("a restore fails closed (accounts format 2, scripts/backup.ts)", () => {
-  const restored = (name: string, owner: string, restore: unknown) => ok("POST", "/api/principals", { name, kind: "agent", owner, token: false, restore });
-  const canRead = async (agent: string, repo: string) => (await call("GET", `/api/v3/repos/${repo}`, undefined, await tokenFor(agent))).status;
+  const restored = (name: string, owner: string, restore: unknown) =>
+    ok("POST", "/api/principals", {
+      name,
+      kind: "agent",
+      owner,
+      token: false,
+      restore,
+    });
+  const canRead = async (agent: string, repo: string) =>
+    (
+      await call(
+        "GET",
+        `/api/v3/repos/${repo}`,
+        undefined,
+        await tokenFor(agent),
+      )
+    ).status;
 
   it("an agent whose creator doesn't resolve comes back with no access, and says so", async () => {
     const own = await user("rs-own");
-    await ok("POST", "/api/repos", { owner: "rs-own", name: "r", visibility: "private" }, own);
-    const r = (await restored("rs-lost", "rs-own", { creator: "rs-nobody", grant: null })) as J;
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "rs-own", name: "r", visibility: "private" },
+      own,
+    );
+    const r = (await restored("rs-lost", "rs-own", {
+      creator: "rs-nobody",
+      grant: null,
+    })) as J;
     expect(r.restore).toEqual({ creator: "unresolved", grant: "empty" });
     await grant("rs-own/r", "rs-lost", "push", own, own);
     expect(await canRead("rs-lost", "rs-own/r")).toBe(404);
     const g = (await ok("GET", "/api/v3/users/rs-lost", undefined, own)) as J;
-    expect(g.grant).toEqual({ permissions: {}, repositories: [], refs: null, expires_at: null });
+    expect(g.grant).toEqual({
+      permissions: {},
+      repositories: [],
+      refs: null,
+      expires_at: null,
+    });
     expect((g.chain as J[]).map((l) => l.login)).toEqual(["rs-own"]);
   });
 
   it("an org's agent a format-1 backup can't place comes back with no access", async () => {
     const own = await user("rs-oo");
     await ok("POST", "/api/orgs", { login: "rs-org" }, own);
-    const r = (await restored("rs-obot", "rs-org", { creator: null, grant: "empty" })) as J;
+    const r = (await restored("rs-obot", "rs-org", {
+      creator: null,
+      grant: "empty",
+    })) as J;
     expect(r.restore).toEqual({ creator: "none", grant: "empty" });
-    expect(((await ok("GET", "/api/v3/users/rs-obot", undefined, ADMIN)) as J).grant).toMatchObject({ repositories: [] });
+    expect(
+      ((await ok("GET", "/api/v3/users/rs-obot", undefined, ADMIN)) as J).grant,
+    ).toMatchObject({ repositories: [] });
   });
 
   it("a member-made org agent comes back capped by its member; its grant only once its repositories resolve, and within its creator's", async () => {
     const own = await user("rs-mo");
     const mem = await user("rs-mem");
     await ok("POST", "/api/orgs", { login: "rs-morg" }, own);
-    await ok("PUT", "/api/orgs/rs-morg/members/rs-mem", { role: "member" }, own);
-    await ok("PATCH", "/api/v3/user/memberships/orgs/rs-morg", { state: "active" }, mem);
-    const r = (await restored("rs-mbot", "rs-morg", { creator: "rs-mem", grant: null })) as J;
+    await ok(
+      "PUT",
+      "/api/orgs/rs-morg/members/rs-mem",
+      { role: "member" },
+      own,
+    );
+    await ok(
+      "PATCH",
+      "/api/v3/user/memberships/orgs/rs-morg",
+      { state: "active" },
+      mem,
+    );
+    const r = (await restored("rs-mbot", "rs-morg", {
+      creator: "rs-mem",
+      grant: null,
+    })) as J;
     expect(r.restore).toEqual({ creator: "ok", grant: "none" });
-    expect(((await ok("GET", "/api/v3/users/rs-mbot", undefined, own)) as J).chain).toEqual([{ login: "rs-mem", id: expect.any(Number), type: "User" }]);
+    expect(
+      ((await ok("GET", "/api/v3/users/rs-mbot", undefined, own)) as J).chain,
+    ).toEqual([{ login: "rs-mem", id: expect.any(Number), type: "User" }]);
 
     // An agent's agent: its grant waits (empty) until set, which must name repositories that are here…
-    await ok("POST", "/api/repos", { owner: "rs-morg", name: "a", visibility: "private" }, own);
-    const kid = (await restored("rs-mkid", "rs-morg", { creator: "rs-mbot", grant: "pending" })) as J;
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "rs-morg", name: "a", visibility: "private" },
+      own,
+    );
+    const kid = (await restored("rs-mkid", "rs-morg", {
+      creator: "rs-mbot",
+      grant: "pending",
+    })) as J;
     expect(kid.restore).toEqual({ creator: "ok", grant: "pending" });
-    const missing = await call("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["rs-morg/gone"] } });
+    const missing = await call("PUT", "/api/admin/accounts/rs-mkid/grant", {
+      grant: {
+        permissions: { contents: "read", metadata: "read" },
+        repositories: ["rs-morg/gone"],
+      },
+    });
     expect(missing.status).toBe(422);
-    expect(((await ok("GET", "/api/v3/users/rs-mkid", undefined, ADMIN)) as J).grant).toMatchObject({ repositories: [] });
+    expect(
+      ((await ok("GET", "/api/v3/users/rs-mkid", undefined, ADMIN)) as J).grant,
+    ).toMatchObject({ repositories: [] });
     // …and lie within its creator's (rs-mbot has none: everything its roles allow), then it holds.
-    const set = (await ok("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["rs-morg/a"] } })) as J;
+    const set = (await ok("PUT", "/api/admin/accounts/rs-mkid/grant", {
+      grant: {
+        permissions: { contents: "read", metadata: "read" },
+        repositories: ["rs-morg/a"],
+      },
+    })) as J;
     expect((set.grant as J).repositories).toEqual(["rs-morg/a"]);
     // Once set, a grant is set for good: no widening, no removing (narrow by recreating).
-    const again = await call("PUT", "/api/admin/accounts/rs-mkid/grant", { grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["rs-morg/a"] } });
+    const again = await call("PUT", "/api/admin/accounts/rs-mkid/grant", {
+      grant: {
+        permissions: { contents: "write", metadata: "read" },
+        repositories: ["rs-morg/a"],
+      },
+    });
     expect(again.status).toBe(409);
-    expect(JSON.stringify(again.json)).toContain("its creator makes a new agent");
-    expect((await call("PUT", "/api/admin/accounts/rs-mbot/grant", { grant: { permissions: { metadata: "read" }, repositories: ["rs-morg/a"] } })).status).toBe(409);
-    expect(((await ok("GET", "/api/v3/users/rs-mkid", undefined, ADMIN)) as J).grant).toMatchObject({ permissions: { contents: "read", metadata: "read" } });
+    expect(JSON.stringify(again.json)).toContain(
+      "its creator makes a new agent",
+    );
+    expect(
+      (
+        await call("PUT", "/api/admin/accounts/rs-mbot/grant", {
+          grant: {
+            permissions: { metadata: "read" },
+            repositories: ["rs-morg/a"],
+          },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      ((await ok("GET", "/api/v3/users/rs-mkid", undefined, ADMIN)) as J).grant,
+    ).toMatchObject({ permissions: { contents: "read", metadata: "read" } });
     // A grant can't be set to none either.
-    const sib = (await restored("rs-msib", "rs-morg", { creator: "rs-mkid", grant: "pending" })) as J;
+    const sib = (await restored("rs-msib", "rs-morg", {
+      creator: "rs-mkid",
+      grant: "pending",
+    })) as J;
     expect(sib.restore).toEqual({ creator: "ok", grant: "pending" });
-    expect((await call("PUT", "/api/admin/accounts/rs-msib/grant", { grant: null })).status).toBe(422);
+    expect(
+      (await call("PUT", "/api/admin/accounts/rs-msib/grant", { grant: null }))
+        .status,
+    ).toBe(422);
     // A narrower creator refuses a wider child grant.
-    const wider = await call("PUT", "/api/admin/accounts/rs-msib/grant", { grant: { permissions: { contents: "write", metadata: "read" }, repositories: ["rs-morg/a"] } });
+    const wider = await call("PUT", "/api/admin/accounts/rs-msib/grant", {
+      grant: {
+        permissions: { contents: "write", metadata: "read" },
+        repositories: ["rs-morg/a"],
+      },
+    });
     expect(wider.status).toBe(422);
     expect(JSON.stringify(wider.json)).toContain("contents");
   });

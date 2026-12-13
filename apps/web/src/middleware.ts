@@ -6,17 +6,31 @@ import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 export const SESSION_COOKIE = "githost_session";
 /** Over https, the session cookie's name (gateway src/auth/credentials.ts): Secure, Path=/, no Domain. */
 export const HOST_SESSION_COOKIE = "__Host-githost_session";
-export const sessionCookieName = (https: boolean) => (https ? HOST_SESSION_COOKIE : SESSION_COOKIE);
+export const sessionCookieName = (https: boolean) =>
+  https ? HOST_SESSION_COOKIE : SESSION_COOKIE;
 /** Forget the session cookie, under either name. */
-export function deleteSessionCookie(cookies: { delete(name: string, o: { path: string; secure?: boolean }): void }, https: boolean): void {
+export function deleteSessionCookie(
+  cookies: {
+    delete(name: string, o: { path: string; secure?: boolean }): void;
+  },
+  https: boolean,
+): void {
   cookies.delete(SESSION_COOKIE, { path: "/" });
   if (https) cookies.delete(HOST_SESSION_COOKIE, { path: "/", secure: true });
 }
 // The sign-in pages, including a new person choosing a username and the first-admin claim.
-const PUBLIC = new Set(["/signin", "/signin/username", "/signin/refused", "/signin/claim"]);
+const PUBLIC = new Set([
+  "/signin",
+  "/signin/username",
+  "/signin/refused",
+  "/signin/claim",
+]);
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
-  const session = ctx.cookies.get(HOST_SESSION_COOKIE)?.value ?? ctx.cookies.get(SESSION_COOKIE)?.value ?? null;
+  const session =
+    ctx.cookies.get(HOST_SESSION_COOKIE)?.value ??
+    ctx.cookies.get(SESSION_COOKIE)?.value ??
+    null;
   ctx.locals.session = session;
   // Charter: a small, fixed number of subrequests per invocation. Every page's API calls count
   // here, and past the budget the page fails (in every mode: no UI page needs more).
@@ -24,17 +38,28 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   budget.label = `UI ${ctx.url.pathname}`;
   // Read-your-writes across a redirect: the browser's bookmark goes on every API call, and a
   // render that wrote hands the new one back (lib/bookmark.ts).
-  const bookmarks = new Bookmarks(ctx.cookies.get(BOOKMARK_COOKIE)?.value ?? null);
+  const bookmarks = new Bookmarks(
+    ctx.cookies.get(BOOKMARK_COOKIE)?.value ?? null,
+  );
   ctx.locals.api = api(session, budget, bookmarks);
   ctx.locals.me = null;
   const path = ctx.url.pathname;
-  const isPublic = PUBLIC.has(path) || path.startsWith("/_astro/") || path.startsWith("/brand/") || path === "/favicon.svg";
+  const isPublic =
+    PUBLIC.has(path) ||
+    path.startsWith("/_astro/") ||
+    path.startsWith("/brand/") ||
+    path === "/favicon.svg";
 
   ctx.locals.unread = null;
   if (session && !isPublic) {
     // Who's signed in, and their unread count for the header's dot, in parallel. A missing or
     // failing count only means no dot.
-    const [me, unread] = await Promise.allSettled([ctx.locals.api.me(ctx.request.method === "GET" || ctx.request.method === "HEAD"), ctx.locals.api.unreadCount()]);
+    const [me, unread] = await Promise.allSettled([
+      ctx.locals.api.me(
+        ctx.request.method === "GET" || ctx.request.method === "HEAD",
+      ),
+      ctx.locals.api.unreadCount(),
+    ]);
     if (me.status === "fulfilled") ctx.locals.me = me.value;
     else {
       const e = me.reason;
@@ -49,13 +74,23 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       if (!(e instanceof ApiError && e.status === 401)) throw e;
       deleteSessionCookie(ctx.cookies, ctx.url.protocol === "https:");
     }
-    if (unread.status === "fulfilled" && typeof unread.value?.unread === "number") ctx.locals.unread = unread.value.unread;
+    if (
+      unread.status === "fulfilled" &&
+      typeof unread.value?.unread === "number"
+    )
+      ctx.locals.unread = unread.value.unread;
   }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
-  const front = !ctx.locals.me && path === "/" && (ctx.request.method === "GET" || ctx.request.method === "HEAD");
+  const front =
+    !ctx.locals.me &&
+    path === "/" &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
   if (!ctx.locals.me && !isPublic && !front) {
     const back = path + ctx.url.search;
-    const res = ctx.redirect(`/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`, 303);
+    const res = ctx.redirect(
+      `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,
+      303,
+    );
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
@@ -66,7 +101,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   res.headers.set("x-frame-options", "DENY");
-  if (!res.headers.has("cache-control")) res.headers.set("cache-control", "private, no-store");
+  if (!res.headers.has("cache-control"))
+    res.headers.set("cache-control", "private, no-store");
   return res;
 });
-

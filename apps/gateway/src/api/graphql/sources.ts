@@ -21,7 +21,11 @@ export interface Source {
   batch?: boolean;
 }
 
-const S = (name: string, cost: number, route: string): Source => ({ name, cost, route });
+const S = (name: string, cost: number, route: string): Source => ({
+  name,
+  cost,
+  route,
+});
 
 export const SOURCE: Record<string, Source> = {
   // Platform (tests/api/budget.ts): GET repo 6 = authorize 3 + accessInfo, summary, and a one-time owner id backfill (2).
@@ -34,9 +38,16 @@ export const SOURCE: Record<string, Source> = {
   comments: S("comments", 1, "GET /repos/{o}/{r}/issues/{n}/comments"),
   // One call per base branch, whichever check contexts ask (memoized): batched over the list.
   reviewsPage: S("reviewsPage", 1, "GET /repos/{o}/{r}/pulls/{n}/reviews"),
-  rules: { ...S("rules", 1, "GET /repos/{o}/{r}/rules/branches/{b}"), batch: true },
+  rules: {
+    ...S("rules", 1, "GET /repos/{o}/{r}/rules/branches/{b}"),
+    batch: true,
+  },
   // CI (tests/api/ci.ts): check-runs 4 and statuses 4, each authorize 3 + one Repo.ci call.
-  checks: S("checks", 2, "GET /repos/{o}/{r}/commits/{sha}/check-runs + /statuses"),
+  checks: S(
+    "checks",
+    2,
+    "GET /repos/{o}/{r}/commits/{sha}/check-runs + /statuses",
+  ),
   // Mutations.
   createRepository: S("createRepository", 3, "POST /user/repos"), // 4 = authenticate 1 + 3
   createIssue: S("createIssue", 3, "POST /repos/{o}/{r}/issues"),
@@ -48,19 +59,53 @@ export const SOURCE: Record<string, Source> = {
   createPullRequest: S("createPullRequest", 3, "POST /repos/{o}/{r}/pulls"),
   // From a fork's branch (headRepositoryId another repository's): POST …/pulls' fork path, 10 with
   // authorize (tests/api/audit.ts "POST {v3}/pulls"); the route authorizes the fork itself.
-  createForkPullRequest: S("createForkPullRequest", 7, "POST /repos/{o}/{r}/pulls (head owner:branch)"),
-  addPullRequestReview: S("addPullRequestReview", 5, "POST /repos/{o}/{r}/pulls/{n}/reviews"),
-  mergePullRequest: S("mergePullRequest", 5, "PUT /repos/{o}/{r}/pulls/{n}/merge"),
-  enablePullRequestAutoMerge: S("enablePullRequestAutoMerge", 4, "PUT /repos/{o}/{r}/pulls/{n}/auto-merge"),
-  disablePullRequestAutoMerge: S("disablePullRequestAutoMerge", 2, "DELETE /repos/{o}/{r}/pulls/{n}/auto-merge"),
+  createForkPullRequest: S(
+    "createForkPullRequest",
+    7,
+    "POST /repos/{o}/{r}/pulls (head owner:branch)",
+  ),
+  addPullRequestReview: S(
+    "addPullRequestReview",
+    5,
+    "POST /repos/{o}/{r}/pulls/{n}/reviews",
+  ),
+  mergePullRequest: S(
+    "mergePullRequest",
+    5,
+    "PUT /repos/{o}/{r}/pulls/{n}/merge",
+  ),
+  enablePullRequestAutoMerge: S(
+    "enablePullRequestAutoMerge",
+    4,
+    "PUT /repos/{o}/{r}/pulls/{n}/auto-merge",
+  ),
+  disablePullRequestAutoMerge: S(
+    "disablePullRequestAutoMerge",
+    2,
+    "DELETE /repos/{o}/{r}/pulls/{n}/auto-merge",
+  ),
   // The merge queue (pulls/routes.ts): each the pull 1 and the Repo DO 1 past authorize.
-  enqueuePullRequest: S("enqueuePullRequest", 2, "PUT /repos/{o}/{r}/pulls/{n}/queue"),
-  dequeuePullRequest: S("dequeuePullRequest", 2, "DELETE /repos/{o}/{r}/pulls/{n}/queue"),
+  enqueuePullRequest: S(
+    "enqueuePullRequest",
+    2,
+    "PUT /repos/{o}/{r}/pulls/{n}/queue",
+  ),
+  dequeuePullRequest: S(
+    "dequeuePullRequest",
+    2,
+    "DELETE /repos/{o}/{r}/pulls/{n}/queue",
+  ),
   mergeQueue: S("mergeQueue", 1, "GET /repos/{o}/{r}/merge-queue?branch="),
 };
 
 /** Levels: `policy` (authorize's access table), `repo`, `issue` (an issue's or a PR's issue part), `pullBase` (a PR as lists give it), `pull` (as GET pull gives it). */
-const LEVEL_SOURCE: Record<string, string> = { repo: "repo", issue: "issue", pullBase: "pull", pull: "pull", mergeQueue: "mergeQueue" };
+const LEVEL_SOURCE: Record<string, string> = {
+  repo: "repo",
+  issue: "issue",
+  pullBase: "pull",
+  pull: "pull",
+  mergeQueue: "mergeQueue",
+};
 
 /** Levels a field's object(s) carry. */
 export const PROVIDES: Record<string, string[]> = {
@@ -88,18 +133,37 @@ export const PROVIDES: Record<string, string[]> = {
   "ClosePullRequestPayload.pullRequest": ["issue", "pullBase"],
 };
 
-const fields = (type: string, names: string, level: string) => Object.fromEntries(names.split(/\s+/).filter(Boolean).map((n) => [`${type}.${n}`, level]));
+const fields = (type: string, names: string, level: string) =>
+  Object.fromEntries(
+    names
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((n) => [`${type}.${n}`, level]),
+  );
 
-const SHARED = "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees labels reactionGroups viewerDidAuthor";
+const SHARED =
+  "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees labels reactionGroups viewerDidAuthor";
 
 /** The level a field needs from its object (absent: free with the object). */
 export const NEEDS: Record<string, string> = {
-  ...fields("Repository", "description defaultBranchRef createdAt pushedAt updatedAt owner", "repo"),
+  ...fields(
+    "Repository",
+    "description defaultBranchRef createdAt pushedAt updatedAt owner",
+    "repo",
+  ),
   ...fields("Issue", `${SHARED} stateReason comments`, "issue"),
   ...fields("PullRequest", `${SHARED} comments`, "issue"),
-  ...fields("PullRequest", "merged mergedAt isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry", "pullBase"),
+  ...fields(
+    "PullRequest",
+    "merged mergedAt isDraft maintainerCanModify baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepository headRepositoryOwner autoMergeRequest isInMergeQueue isMergeQueueEnabled mergeQueue mergeQueueEntry",
+    "pullBase",
+  ),
   ...fields("MergeQueue", "configuration entries", "mergeQueue"),
-  ...fields("PullRequest", "mergeable mergeStateStatus additions deletions changedFiles commits reviewRequests reviews latestReviews reviewDecision", "pull"),
+  ...fields(
+    "PullRequest",
+    "mergeable mergeStateStatus additions deletions changedFiles commits reviewRequests reviews latestReviews reviewDecision",
+    "pull",
+  ),
 };
 
 /** Fields that make their own call each time (per object). */
@@ -131,10 +195,17 @@ export const CALLS: Record<string, string> = {
 
 /** The source that loads `level` on an object of `type` (a pull request loads every level from its page). */
 export const levelSource = (type: string, level: string): Source | null =>
-  type === "PullRequest" && level !== "repo" ? SOURCE.pull : LEVEL_SOURCE[level] ? SOURCE[LEVEL_SOURCE[level]] : null;
+  type === "PullRequest" && level !== "repo"
+    ? SOURCE.pull
+    : LEVEL_SOURCE[level]
+      ? SOURCE[LEVEL_SOURCE[level]]
+      : null;
 
 /** Fields that make a call of their own only when given `after` (past what their level carries). */
-export const CALLS_AFTER: Record<string, string> = { "PullRequest.reviews": "reviewsPage", "PullRequest.comments": "comments" };
+export const CALLS_AFTER: Record<string, string> = {
+  "PullRequest.reviews": "reviewsPage",
+  "PullRequest.comments": "comments",
+};
 
 /**
  * Calls a level makes unneeded: a pull request's head commit (`commits(last: 1)`, the only commit
@@ -144,11 +215,18 @@ export const FREE_WITH: Record<string, string> = {
   // A pull request asked for by number: its comments come with its view (past 100: CALLS_AFTER).
   // Reached otherwise (issueOrPullRequest, a payload), they're GET …/issues/:n/comments.
   "PullRequest.comments": "prView",
-  "Commit.statusCheckRollup": "prHead", "CheckRun.isRequired": "prHead", "StatusContext.isRequired": "prHead" };
+  "Commit.statusCheckRollup": "prHead",
+  "CheckRun.isRequired": "prHead",
+  "StatusContext.isRequired": "prHead",
+};
 
 /** Levels every descendant keeps (a head commit's rollup, its contexts, their isRequired). */
 export const STICKY = ["prHead"];
 
 /** Levels a level brings along (loading `pull` gives `issue` and `pullBase` too). */
-export const LEVEL_IMPLIES: Record<string, string[]> = { pull: ["issue", "pullBase", "pull"], pullBase: ["issue", "pullBase", "pull"], issue: ["issue"], repo: ["repo"] };
-
+export const LEVEL_IMPLIES: Record<string, string[]> = {
+  pull: ["issue", "pullBase", "pull"],
+  pullBase: ["issue", "pullBase", "pull"],
+  issue: ["issue"],
+  repo: ["repo"],
+};

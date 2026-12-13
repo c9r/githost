@@ -56,7 +56,8 @@ export function statements(file: string): string[] {
 export function d1Version(sql: SqlStorage, name: D1Name): number {
   const done = appliedMigrations(sql);
   let v = 0;
-  for (const m of D1_MIGRATIONS[name]) if (done.has(`${d1Aspect(name)}/${m.version}`)) v = m.version;
+  for (const m of D1_MIGRATIONS[name])
+    if (done.has(`${d1Aspect(name)}/${m.version}`)) v = m.version;
   return v;
 }
 
@@ -65,7 +66,11 @@ export function d1Version(sql: SqlStorage, name: D1Name): number {
  * DO's SQLite. Bounded: the number of bundled files, and no D1 call once current. Records this
  * code doesn't know (a newer githost's, after a rollback) are left alone. Returns the version.
  */
-export async function migrateD1(sql: SqlStorage, db: D1Database, name: D1Name): Promise<number> {
+export async function migrateD1(
+  sql: SqlStorage,
+  db: D1Database,
+  name: D1Name,
+): Promise<number> {
   const aspect = d1Aspect(name);
   const done = appliedMigrations(sql);
   for (const m of D1_MIGRATIONS[name]) {

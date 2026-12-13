@@ -22,15 +22,29 @@ async function one(c: V3Ctx): Promise<Response> {
   if (!p.resolved) return v3fail(422, `No commit found for SHA: ${ref}`);
   let commits: ({ oid: string; sessions?: string[] } | null)[];
   try {
-    commits = await codeJson<({ oid: string; sessions?: string[] } | null)[]>(c.env, c.repo.key, "commits", p.state.packs, { oids: [p.resolved.oid] });
+    commits = await codeJson<({ oid: string; sessions?: string[] } | null)[]>(
+      c.env,
+      c.repo.key,
+      "commits",
+      p.state.packs,
+      { oids: [p.resolved.oid] },
+    );
   } catch (e) {
-    if (e instanceof EngineError) return v3fail(e.status === 404 ? 404 : 502, e.status === 404 ? "Not Found" : e.message);
+    if (e instanceof EngineError)
+      return v3fail(
+        e.status === 404 ? 404 : 502,
+        e.status === 404 ? "Not Found" : e.message,
+      );
     throw e;
   }
   const x = commits[0];
   if (!x) return v3fail(422, `No commit found for SHA: ${ref}`);
   const api = `${publicOrigin(c.env, c.url)}/api/v3/repos/${c.repo.full}`;
-  return v3json({ sha: x.oid, commit_url: `${api}/commits/${x.oid}`, ...provenanceJson(p.row, x.sessions) });
+  return v3json({
+    sha: x.oid,
+    commit_url: `${api}/commits/${x.oid}`,
+    ...provenanceJson(p.row, x.sessions),
+  });
 }
 
 async function attach(c: V3Ctx): Promise<Response> {
@@ -41,21 +55,47 @@ async function attach(c: V3Ctx): Promise<Response> {
     return v3fail(400, "Problems parsing JSON");
   }
   const list = Array.isArray(v.commits) ? v.commits : null;
-  if (!list || !list.length || !list.every((o): o is string => typeof o === "string" && HEX40.test(o.toLowerCase())))
+  if (
+    !list ||
+    !list.length ||
+    !list.every(
+      (o): o is string => typeof o === "string" && HEX40.test(o.toLowerCase()),
+    )
+  )
     return v3fail(422, "commits must be a non-empty list of full commit SHAs");
-  if (list.length > MAX_ATTACH) return v3fail(422, `at most ${MAX_ATTACH} commits per request`);
-  if (typeof v.session !== "string") return v3fail(422, "session must be a URL");
+  if (list.length > MAX_ATTACH)
+    return v3fail(422, `at most ${MAX_ATTACH} commits per request`);
+  if (typeof v.session !== "string")
+    return v3fail(422, "session must be a URL");
   const s = validateSession(v.session);
   if (!s.ok) return v3fail(422, sessionError(s.reason));
   const oids = [...new Set(list.map((o) => o.toLowerCase()))];
   const actor = { repo: c.repo.handle, ...c.auth.actor };
   const who = { id: c.auth.subject.id || null, admin: c.can("members:admin") };
   const r = await c.stub.attachSessions(actor, who, oids, s.href);
-  if (!r.ok) return v3json({ message: r.message, commits: r.commits, documentation_url: "docs/API.md#provenance" }, r.status);
+  if (!r.ok)
+    return v3json(
+      {
+        message: r.message,
+        commits: r.commits,
+        documentation_url: "docs/API.md#provenance",
+      },
+      r.status,
+    );
   return v3json({ session: s.href, via: "api", commits: r.commits }, 201);
 }
 
 export const provenanceRoutes: Route[] = [
-  { method: "POST", pattern: "/repos/:owner/:repo/provenance/sessions", action: "contents:write", handler: attach },
-  { method: "GET", pattern: "/repos/:owner/:repo/provenance/*sha", action: "contents:read", handler: one },
+  {
+    method: "POST",
+    pattern: "/repos/:owner/:repo/provenance/sessions",
+    action: "contents:write",
+    handler: attach,
+  },
+  {
+    method: "GET",
+    pattern: "/repos/:owner/:repo/provenance/*sha",
+    action: "contents:read",
+    handler: one,
+  },
 ];

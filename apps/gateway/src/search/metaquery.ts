@@ -59,18 +59,27 @@ export function dateRange(v: string): Range {
     if (op === "<") return { lo: null, hi: instant(d, false) };
     return { lo: null, hi: instant(d, true) };
   }
-  if ((m = /^(.+)\.\.(.+)$/.exec(v))) return { lo: instant(m[1], false), hi: instant(m[2], true) };
+  if ((m = /^(.+)\.\.(.+)$/.exec(v)))
+    return { lo: instant(m[1], false), hi: instant(m[2], true) };
   return { lo: instant(v, false), hi: instant(v, true) };
 }
 
 /** `>n`, `>=n`, `<n`, `<=n`, `a..b`, `n` → [lo, hi), or null if unreadable. */
 export function numRange(v: string): Range | null {
-  const n = (s: string) => (s === "*" ? null : /^\d+$/.test(s) ? Number(s) : NaN);
+  const n = (s: string) =>
+    s === "*" ? null : /^\d+$/.test(s) ? Number(s) : NaN;
   let m: RegExpExecArray | null;
   let r: Range;
   if ((m = /^(>=|<=|>|<)(\d+)$/.exec(v))) {
     const x = Number(m[2]);
-    r = m[1] === ">" ? { lo: x + 1, hi: null } : m[1] === ">=" ? { lo: x, hi: null } : m[1] === "<" ? { lo: null, hi: x } : { lo: null, hi: x + 1 };
+    r =
+      m[1] === ">"
+        ? { lo: x + 1, hi: null }
+        : m[1] === ">="
+          ? { lo: x, hi: null }
+          : m[1] === "<"
+            ? { lo: null, hi: x }
+            : { lo: null, hi: x + 1 };
   } else if ((m = /^(.+)\.\.(.+)$/.exec(v))) {
     const hi = n(m[2]);
     r = { lo: n(m[1]), hi: hi === null ? null : hi + 1 };
@@ -88,24 +97,51 @@ const quote = (t: string) => `"${t.replace(/"/g, '""')}"`;
  * "range:<column>" for dates. `textColumns` are the FTS columns free text searches, and
  * `inColumns` the ones `in:` may pick.
  */
-export function parseMeta(q: string, fields: Record<string, string>, inColumns: string[]): MetaQuery {
-  const out: MetaQuery = { match: null, words: [], cols: null, repos: null, owners: null, eq: {}, ranges: {}, merge: null, people: [], labels: [], is: [], no: [], draft: null, nums: {}, invalid: [] };
+export function parseMeta(
+  q: string,
+  fields: Record<string, string>,
+  inColumns: string[],
+): MetaQuery {
+  const out: MetaQuery = {
+    match: null,
+    words: [],
+    cols: null,
+    repos: null,
+    owners: null,
+    eq: {},
+    ranges: {},
+    merge: null,
+    people: [],
+    labels: [],
+    is: [],
+    no: [],
+    draft: null,
+    nums: {},
+    invalid: [],
+  };
   const words: string[] = [];
   let cols: string[] | null = null;
   for (const raw of terms(q)) {
     const m = /^([a-z-]+):(.+)$/i.exec(raw);
     const key = m?.[1].toLowerCase();
     const val = m ? m[2].replace(/^"(.*)"$/, "$1") : "";
-    if (!m || (!fields[key!] && !["repo", "org", "user", "in", "merge"].includes(key!))) {
+    if (
+      !m ||
+      (!fields[key!] && !["repo", "org", "user", "in", "merge"].includes(key!))
+    ) {
       const w = raw.replace(/^"(.*)"$/, "$1");
       if (w && w !== "AND") words.push(w);
       continue;
     }
     if (key === "repo") {
       (out.repos ??= []).push(qualifierHandle(val) ?? `\0${val}`);
-    } else if (key === "org" || key === "user") (out.owners ??= []).push(val.toLowerCase());
+    } else if (key === "org" || key === "user")
+      (out.owners ??= []).push(val.toLowerCase());
     else if (key === "in") {
-      const pick = val.toLowerCase().split(",").filter((c) => inColumns.includes(c));
+      const pick = val
+        .toLowerCase()
+        .split(",")
+        .filter((c) => inColumns.includes(c));
       if (!pick.length) out.invalid.push(raw);
       else cols = [...(cols ?? []), ...pick];
     } else if (key === "merge" || (key === "draft" && fields.draft)) {
@@ -113,7 +149,11 @@ export function parseMeta(q: string, fields: Record<string, string>, inColumns: 
       else out[key] = val === "true";
     } else {
       const [kind, col] = fields[key!].split(":");
-      if (kind === "people") out.people.push({ roles: col === "*" ? null : [col], login: val.toLowerCase() });
+      if (kind === "people")
+        out.people.push({
+          roles: col === "*" ? null : [col],
+          login: val.toLowerCase(),
+        });
       else if (kind === "label") out.labels.push(val.toLowerCase());
       else if (kind === "is") {
         const v = val.toLowerCase();
@@ -141,7 +181,10 @@ export function parseMeta(q: string, fields: Record<string, string>, inColumns: 
   return out;
 }
 
-export const REPO_FIELDS: Record<string, string> = { pushed: "range:pushed_at", created: "range:created_at" };
+export const REPO_FIELDS: Record<string, string> = {
+  pushed: "range:pushed_at",
+  created: "range:created_at",
+};
 export const COMMIT_FIELDS: Record<string, string> = {
   author: "eq:author",
   committer: "eq:committer",
