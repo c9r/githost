@@ -553,6 +553,21 @@ child reads `found: false` with `moved_to`, and the renamed issue offers them as
 from the index as it stood before the push, so the push that adds or changes it shows the new key
 from the next push on (and from the next push after an index rebuild).
 
+**Assigned by.** A conversation also answers who assigned each assignee, in the subject's order:
+
+```ts
+assigned_by: { assignee: string; by: string | null }[];
+```
+
+For an issue file, `by` is the agent that pushed the change adding that assignee, recorded as the
+index sees it appear: for a new file, the pusher of the commit that added it; otherwise the agent
+that pushed between the index's last pass and this one, when exactly one did; and for a write
+through this API, its caller. Otherwise it's `null`, unknown, and never guessed: when several agents
+pushed between two passes, when the index was rebuilt (including the first build after record
+migration 13), or for an assignee the index already held before then. An assignee that stays keeps
+its `by`; one removed and added again takes the new one. For a database issue, `by` is the actor
+of the issue's latest `assigned` event for that login.
+
 **Writing a conversation.** Writes on a file subject are commits as the caller (author,
 committer and pusher), on the issue's branch, through the same commit path as `POST …/files`:
 the caller needs to be able to push there, and a protected branch refuses them (change its

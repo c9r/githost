@@ -123,6 +123,12 @@ export type Conversation = {
   parent: ParentRef | null;
   /** File subjects: its children and subtree; null for database subjects. */
   children: Children | null;
+  /**
+   * Who assigned each assignee, in the subject's order: for a file, the agent that pushed the
+   * change adding them (null: unknown: several pushed between two passes, or the index was
+   * rebuilt); for a database issue, the actor of its latest `assigned` event.
+   */
+  assigned_by: { assignee: string; by: string | null }[];
   /** Derived events on this page's span: database issues' timeline; [] for files until the index keeps file history. */
   events: Event[];
   /** All the comments, past this page too. */

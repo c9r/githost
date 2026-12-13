@@ -47,6 +47,7 @@ interface Conversation {
   viewer: { write: boolean; comment: boolean; triage: boolean };
 }
 interface Family {
+  assigned_by: { assignee: string; by: string | null }[];
   parent: {
     path: string;
     found: boolean;
@@ -706,6 +707,40 @@ export async function run(t: Helpers) {
         ],
         "board cards: parent and direct children (closed: the schema's last state)",
       );
+      // Assigned by: a pushed file's assignees by its pusher; one added through the API by its caller.
+      put(
+        "issues/owned.md",
+        "---\nstate: todo\nassignees: [ana]\n---\n# Owned\n",
+      );
+      await commit("Owned", writer.name);
+      await git(work, "push", "-q", remote(R, writer), "main");
+      await until(
+        () => family("issues/owned.md"),
+        (x) => x.status === 200,
+        "the pushed issue",
+      );
+      eq(
+        (
+          await patch(
+            "file:issues/owned.md",
+            { assignees: ["ana", other.name] },
+            other,
+          )
+        ).status,
+        200,
+        "assigned through the API",
+      );
+      eq(
+        (await family("issues/owned.md")).json.assigned_by,
+        [
+          { assignee: "ana", by: writer.name },
+          { assignee: other.name, by: other.name },
+        ],
+        "assigned by: the pusher of the adding commit, then the caller",
+      );
+      // The API's commit is on main now: the steps below push from it.
+      await git(work, "fetch", "-q", remote(R, writer), "main");
+      await git(work, "reset", "-q", "--hard", "FETCH_HEAD");
       // A rename with git: the children's links dangle, and the new path is where they likely meant.
       await git(work, "mv", "issues/goal.md", "issues/the-goal.md");
       await commit("Rename the goal", writer.name);

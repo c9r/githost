@@ -110,6 +110,17 @@ function fileConversation(
       c.path,
     )
     .one().at;
+  const assignees = list(c.front["assignees"]).map((a) => a.replace(/^@/, ""));
+  const byRow = sql
+    .exec<{ assigned_by: string | null }>(
+      "SELECT assigned_by FROM record_issues WHERE path = ? AND kind = 'issue'",
+      c.path,
+    )
+    .toArray()[0]?.assigned_by;
+  const by =
+    byRow === null || byRow === undefined
+      ? {}
+      : (JSON.parse(byRow) as Record<string, string | null>);
   return {
     subject: {
       id: `file:${c.path}`,
@@ -118,7 +129,7 @@ function fileConversation(
       state: column !== null && column === keys?.closed ? "closed" : "open",
       column,
       rank: keys === null ? null : rankOf(first(c.front[keys.order])),
-      assignees: list(c.front["assignees"]).map((a) => a.replace(/^@/, "")),
+      assignees,
       labels: list(c.front["labels"]),
       author: opening.author,
       created: opening.at,
@@ -132,6 +143,10 @@ function fileConversation(
     },
     entries: cursor === "" ? [opening, ...comments] : comments,
     parent: parentRef(sql, c.path),
+    assigned_by: assignees.map((a) => ({
+      assignee: a,
+      by: by[a.toLowerCase()] ?? null,
+    })),
     children: childrenOf(sql, c.path, keys),
     events: [],
     count: c.count,
@@ -223,6 +238,18 @@ function issueConversation(
     },
     entries: page === 1 ? [opening, ...entries] : entries,
     parent: null,
+    assigned_by: d.assignees.map((a) => ({
+      assignee: a.login,
+      by:
+        sql
+          .exec<{ actor: string }>(
+            `SELECT actor FROM issue_events WHERE issue = ? AND event = 'assigned'
+               AND lower(json_extract(data, '$.assignee.login')) = ? ORDER BY id DESC LIMIT 1`,
+            n,
+            a.login.toLowerCase(),
+          )
+          .toArray()[0]?.actor ?? null,
+    })),
     children: null,
     events,
     count: total,
