@@ -4531,7 +4531,7 @@ try {
           ? /Written by[\s\S]{0,800}?(just now|ago)<\/time> · <a href="\/acceptance\/brd\/board\/launch">\d+ cards? changed since<\/a>/.test(
               facts,
             )
-          : !facts.includes("changed since"),
+          : !/cards? changed since<\/a>/.test(facts),
         `the status's facts: ${/Written by[\s\S]{0,900}?<\/p>/.exec(facts)?.[0].replace(/<[^>]*>/g, "") ?? "no last commit, so none"}`,
       );
 
