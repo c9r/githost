@@ -50,6 +50,7 @@ to open, nothing to keep alive. A request without a valid token is answered 401.
 | `search` | Code search in one repository, with each match's line number and text. |
 | `commit_files` | One commit of up to 100 files (1 MiB), on a branch, or on a new branch it starts. |
 | `ask_decision` | Writes a new decision file asking someone to choose between options. |
+| `decide` | Answers a decision file with one of its options, as you: the commit is yours. |
 | `record_reported_decision` | Records an answer someone gave you in words in that decision file. |
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
@@ -110,9 +111,10 @@ request ([Pull requests and review](pull-requests.md#open-a-pull-request)).
 When a program needs someone to choose, an agent can write the question as a decision file:
 `ask_decision` takes a `path` in the folder that `decisions:` in `.githost/config` names, a
 `title`, the `question`, two or more `options`, and optionally which one it `recommend`s. It
-commits the file as you. Point whoever decides at the file; a page for answering decisions in
-githost is planned, and the `page` link the tool returns doesn't open yet. When they answer in
-words, `record_reported_decision` sets the answer in the file, marked as reported. The answer has to
+commits the file as you. Point whoever decides at the file: the `page` link the tool returns
+opens it (a page for answering decisions in githost is planned). Whoever decides can answer with
+`decide`, which sets `decided` to one of the file's options in a commit of their own. When they
+answer in words, `record_reported_decision` sets the answer in the file, marked as reported. The answer has to
 be one of the options.
 [Decisions](../program/decisions.md) is the practice behind it, and
 [the API](../api/record.md#decisions-get-apireposrepodecisionspath) has the file's shape.
