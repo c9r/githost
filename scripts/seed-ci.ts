@@ -101,6 +101,8 @@ export interface SeedCiIds {
     live: number | undefined;
     cancelled: number | undefined;
   };
+  /** CI on atlas's radius-search pull request (orbit's week). */
+  radius: number | undefined;
   /** orbit's Links runs: the failing one and its job, and the one that passes. */
   links: {
     failed: number | undefined;
@@ -665,6 +667,34 @@ export async function seedCi({
     return r;
   });
 
+  // CI on atlas's radius search (orbit's week, event 3): the pull request ines commented on runs
+  // green on builder-7's follow-up push, so its page reads "checks pass" beside her question.
+  const radius = await step("CI on feat/radius (success)", async () => {
+    const m = 2 * 24 * 60 + 50;
+    const r = await run(
+      "ci.yml",
+      "CI",
+      "feat/radius",
+      [{ key: "gate", name: "gate", needs: [] }],
+      m,
+      "pull_request",
+    );
+    await finish(
+      jobId(r, "gate"),
+      story(
+        "gate",
+        [
+          checkout,
+          install,
+          { name: "Gate", run: "pnpm gate", lines: testsOk, secs: 14 },
+        ],
+        m,
+      ),
+      "success",
+    );
+    return r;
+  });
+
   // Docs #1 on main: canceled while building the site.
   const docs = await step("Docs #1 (cancelled)", async () => {
     const r = await run(
@@ -958,6 +988,7 @@ export async function seedCi({
       live: live?.jobIds.test,
       cancelled: docs?.jobIds.site,
     },
+    radius: radius?.runId,
     links: {
       failed: links?.bad.runId,
       job: links?.bad.jobIds.links,
