@@ -20,7 +20,7 @@ async function one(c: V3Ctx): Promise<Response> {
   if (ref === "") return v3fail(404, "Not Found");
   // One Repo DO call: resolve the ref and read the stored record together.
   const p = await c.stub.provenanceAt(ref);
-  if (p.resolved === null)
+  if (p.resolved === undefined)
     return v3fail(422, `No commit found for SHA: ${ref}`);
   let commits: ({ oid: string; sessions?: string[] } | null)[];
   try {

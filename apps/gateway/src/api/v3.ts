@@ -388,6 +388,16 @@ const noRepo = (): Decision => ({
   reason: "repository not found",
 });
 
+/**
+ * A repository route's names. Repository routes always have them (repoContext); a handler that
+ * reaches here without them was routed wrong, which is a bug, not a request to answer.
+ */
+export function routeRepo(c: Pick<V3Ctx, "full">): RepoName {
+  if (c.full === null)
+    throw new Error("a repository route without a repository");
+  return c.full;
+}
+
 const publicCtx = (
   c: Pick<V3Ctx, "env" | "req" | "url" | "origin" | "params">,
 ): V3Ctx => ({

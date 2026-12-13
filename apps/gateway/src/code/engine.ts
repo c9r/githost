@@ -63,14 +63,14 @@ export const bytesOf = (body: ReadableStream): ReadableStream<Uint8Array> =>
 
 /**
  * A ref name, short branch or tag name, or full commit id → the commit id (tags peeled).
- * Null if nothing matches. `ref` null means the default branch.
+ * Undefined if nothing matches. `ref` undefined means the default branch.
  */
 export function resolveRef(
   s: RepoState,
-  ref: string | null,
-): { ref: string; oid: string } | null {
+  ref: string | undefined,
+): { ref: string; oid: string } | undefined {
   const want = ref ?? s.head;
-  if (noRef(want)) return null;
+  if (noRef(want)) return undefined;
   for (const name of [want, `refs/heads/${want}`, `refs/tags/${want}`]) {
     const r = s.refs.find((x) => x.name === name);
     if (r !== undefined) return { ref: name, oid: r.peeled ?? r.oid };
@@ -84,7 +84,7 @@ export function resolveRef(
     const [oid] = hits;
     if (hits.size === 1 && oid !== undefined) return { ref: want, oid };
   }
-  return null;
+  return undefined;
 }
 
 /** A short name for archive prefixes and file names: branch or tag name, else 7 hex. */

@@ -13,6 +13,7 @@ import {
   ghJson,
   paging,
   pageResponse,
+  routeRepo,
   type Route,
   type V3Ctx,
 } from "../api/v3";
@@ -23,7 +24,7 @@ import { ZERO_ID } from "../wire";
 const R = "/repos/:owner/:repo";
 
 const apiBase = (c: V3Ctx) =>
-  `${c.origin}/api/v3/repos/${encodeURIComponent(c.full!.owner)}/${encodeURIComponent(c.full!.name)}`;
+  `${c.origin}/api/v3/repos/${encodeURIComponent(routeRepo(c).owner)}/${encodeURIComponent(routeRepo(c).name)}`;
 const isProtected = (c: V3Ctx, ref: string) =>
   c.policy !== null && protectionOf(c.policy, ref) !== null;
 const branchOut = (c: V3Ctx, name: string, oid: string) => ({
@@ -65,7 +66,7 @@ async function getBranch(c: V3Ctx): Promise<Response> {
     ...branchOut(c, name, ref.oid),
     _links: {
       self,
-      html: `${c.origin}/${c.full!.owner}/${c.full!.name}/tree/${name.split("/").map(encodeURIComponent).join("/")}`,
+      html: `${c.origin}/${routeRepo(c).owner}/${routeRepo(c).name}/tree/${name.split("/").map(encodeURIComponent).join("/")}`,
     },
     protection_url: `${self}/protection`,
   });
@@ -91,7 +92,7 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
     return isProtected(c, ref)
       ? ghError(422, "Cannot delete this protected branch", { hint: d.error })
       : ghError(403, d.error);
-  const full = c.full!;
+  const full = routeRepo(c);
   const [r] = await c.repo.update(
     {
       repo: full.handle,

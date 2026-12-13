@@ -59,7 +59,9 @@ describe("Repo.stateFor", () => {
     ];
     for (const n of names) {
       const narrow = await stub.stateFor([n]);
-      expect(resolveRef(narrow, n), String(n)).toEqual(resolveRef(full, n));
+      expect(resolveRef(narrow, n ?? undefined), String(n)).toEqual(
+        resolveRef(full, n ?? undefined),
+      );
       expect(narrow.head).toBe(full.head);
       expect(narrow.packs).toEqual(full.packs);
       expect(narrow.refs.length, String(n)).toBeLessThanOrEqual(6);

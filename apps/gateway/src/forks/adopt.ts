@@ -7,8 +7,8 @@ import type { Env } from "../env";
 import type { NewPack } from "../repo";
 
 export interface Adopted {
-  /** The pack to record in the target (null: nothing new). */
-  pack: NewPack | null;
+  /** The pack to record in the target (undefined: nothing new). */
+  pack: NewPack | undefined;
   /** With `ancestor`: whether it is an ancestor of `head` (if not, nothing was stored). */
   fastForward: boolean;
 }
@@ -76,6 +76,6 @@ export async function adopt(
             known: a.targetPacks,
             commits: v.commits,
           }
-        : null,
+        : undefined,
   };
 }

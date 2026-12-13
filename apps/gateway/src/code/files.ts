@@ -18,6 +18,7 @@ import {
   ghError,
   ghFail,
   ghJson,
+  routeRepo,
   type Route,
   type V3Ctx,
 } from "../api/v3";
@@ -125,7 +126,10 @@ function mayCommit(c: V3Ctx, ref: string, tip: string): void {
   if (refused !== null) ghFail(422, refused);
 }
 
-const actorOf = (c: V3Ctx): Actor => ({ repo: c.full!.handle, ...c.actor });
+const actorOf = (c: V3Ctx): Actor => ({
+  repo: routeRepo(c).handle,
+  ...c.actor,
+});
 
 async function commit(c: V3Ctx, req: CommitRequest): Promise<CommitResult> {
   mayCommit(c, req.ref, req.expect ?? ZERO_ID);
@@ -141,8 +145,8 @@ const message = (v: unknown, fallback: string): string => {
 
 const commitOut = (c: V3Ctx, oid: string, tree: string, msg: string) => ({
   sha: oid,
-  url: `${c.origin}/api/v3/repos/${c.full!.owner}/${c.full!.name}/git/commits/${oid}`,
-  html_url: `${c.origin}/${c.full!.owner}/${c.full!.name}/commit/${oid}`,
+  url: `${c.origin}/api/v3/repos/${routeRepo(c).owner}/${routeRepo(c).name}/git/commits/${oid}`,
+  html_url: `${c.origin}/${routeRepo(c).owner}/${routeRepo(c).name}/commit/${oid}`,
   author: { name: c.actor.name, email: `${c.actor.name}@githost` },
   committer: { name: c.actor.name, email: `${c.actor.name}@githost` },
   tree: { sha: tree },
@@ -263,7 +267,7 @@ const contentOut = (
   ref: string,
   size: number,
 ) => {
-  const base = `${c.origin}/api/v3/repos/${c.full!.owner}/${c.full!.name}`;
+  const base = `${c.origin}/api/v3/repos/${routeRepo(c).owner}/${routeRepo(c).name}`;
   const branch = ref.replace(/^refs\/heads\//, "");
   return {
     name: path.split("/").pop(),
@@ -272,7 +276,7 @@ const contentOut = (
     size,
     type: "file",
     url: `${base}/contents/${path}?ref=${encodeURIComponent(branch)}`,
-    html_url: `${c.origin}/${c.full!.owner}/${c.full!.name}/blob/${branch}/${path}`,
+    html_url: `${c.origin}/${routeRepo(c).owner}/${routeRepo(c).name}/blob/${branch}/${path}`,
     git_url: `${base}/git/blobs/${blob}`,
     download_url: null,
   };
