@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API and UI:** an issue or pull request timeline's assigned, unassigned, review_requested, review_request_removed and auto_merge_disabled events carry `handed_from` (a user) when a retired agent's work was handed back, and the pages read "handed back from …". The pull request page's review sheet folds to "You approved <sha>" once your latest review approves the head. No action needed.
+
 ## v0.7.4 (2026-12-13, 643ba554)
 
 - **Security — MCP:** a connecting app's `client_name`, from its own metadata document, is one plain line wherever githost shows or writes it (the consent page, Settings → Connections, a commit's `Via-Client:` trailer): runs of whitespace, control, line-separator and format characters, bidi overrides included, become one space. A name can no longer add a trailer to your commit or reorder what the consent page shows. No action needed.
