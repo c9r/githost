@@ -21,6 +21,15 @@ const TOKEN = process.env.ACCEPTANCE_TOKEN ?? `es-${Date.now()}`;
 const PORT = await servePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 let server: ChildProcess | null = null;
+/** Stop serve's process group, if this run started one. */
+function stopServer(): void {
+  if (server?.pid === undefined) return;
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {
+    // already gone
+  }
+}
 let failed = 0;
 
 async function serve(): Promise<ChildProcess> {
@@ -207,13 +216,7 @@ try {
   failed++;
   console.log(`FAIL engine size: ${(e as Error).message}`);
 } finally {
-  if (server?.pid !== undefined) {
-    try {
-      process.kill(-server.pid, "SIGTERM");
-    } catch {
-      // already gone
-    }
-  }
+  stopServer();
   rmSync(tmp, { recursive: true, force: true });
 }
 process.exit(failed === 0 ? 0 : 1);
