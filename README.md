@@ -92,6 +92,8 @@ one up, then sign-in, upgrades and backups.
 The [docs](docs/index.md) cover using githost, its API and running a program on it.
 [Building githost locally](docs/contributing/building.md) covers the build and the tests, and
 [CHANGELOG.md](CHANGELOG.md) what changed.
+[Inside githost's git engine](https://vizmode.ai/series/lXBX1aMqVIz4A_5t3O5voA) shows how the git
+engine works, narrated and animated: storage, push, clone and fetch, and repacking.
 
 ## How it was built
 
