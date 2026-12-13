@@ -453,7 +453,7 @@ const README_SHOTS: {
     width: 1440,
     to: "run.light.1440.webp",
     thumb: "run.light.thumb.webp",
-    clip: { x: 92, y: 160, w: 820, h: 512 },
+    clip: { x: 92, y: 262, w: 820, h: 512 },
   },
   // The pull request's head, builder-7 for ines, through the start of rhea's review.
   {
