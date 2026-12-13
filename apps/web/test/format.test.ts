@@ -2,7 +2,12 @@
 // runtime's default.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { absolute, longDate, relative } from "../src/lib/format.ts";
+import {
+  absolute,
+  longDate,
+  relative,
+  relativeWords,
+} from "../src/lib/format.ts";
 
 const dec3 = Date.UTC(2026, 11, 3, 14, 3);
 
@@ -14,4 +19,12 @@ test("long dates are American English: December 3, 2026", () => {
 test("absolute and older relative times are locale-free ISO", () => {
   assert.equal(absolute(dec3), "2026-12-03 14:03 UTC");
   assert.equal(relative(dec3, dec3 + 40 * 86_400_000), "2026-12-03");
+});
+
+test("a relative time's number and unit never part at a line's end", () => {
+  const hour = 3_600_000;
+  assert.equal(relative(dec3 - 5 * 24 * hour, dec3), "5 d ago");
+  assert.equal(relative(dec3 - 2 * hour, dec3), "2 h ago");
+  assert.equal(relative(dec3 - 10 * 60_000, dec3), "10 min ago");
+  assert.equal(relativeWords(dec3 - 24 * hour, dec3), "1 day ago");
 });
