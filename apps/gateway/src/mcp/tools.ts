@@ -4,6 +4,12 @@
 // want one. It acts as the calling agent, through its own token.
 
 import { fullOf } from "../search/names";
+import {
+  frontOf,
+  frontValue,
+  withoutKeys,
+  yamlValue,
+} from "../repo/front-matter";
 
 export type ToolCtx = {
   /** The request's own origin, for the in-process route. */
@@ -887,7 +893,7 @@ const DECISION_PATH = {
  * (/<o>/<r>/decisions/<path>), this link moves to it in the same landing; tests/api/mcp.ts GETs it.
  */
 const decisionPage = (ctx: ToolCtx, r: { page: string }, path: string) =>
-  `${ctx.links}${r.page}/blob${qs({ path })}`;
+  `${ctx.links}${r.page}/decisions/${segments(path)}`;
 
 const decision: Tool = {
   name: "decision",
@@ -918,12 +924,6 @@ const decision: Tool = {
   },
 };
 
-/** A value as the engine's front-matter reader reads it back (issues.rs front_matter): plain, or in quotes where it would be misread. */
-function yamlValue(v: string): string {
-  return /^[|>{&*![\]"'#%@`-]|^\s|\s$|^$/.test(v) || v.startsWith("- ")
-    ? `"${v}"`
-    : v;
-}
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** An option, a recommendation or an answer: one line, as front matter keeps it. */
 function choiceError(v: unknown, what: string): string | null {
@@ -1098,81 +1098,6 @@ const askDecision: Tool = {
     );
   },
 };
-
-/** A file's front matter: where it ends, and its lines. Null without one (issues.rs front_matter's rule). */
-function frontOf(
-  text: string,
-): { open: number; end: number; lines: string[] } | null {
-  const open = text.startsWith("---\n")
-    ? 4
-    : text.startsWith("---\r\n")
-      ? 5
-      : -1;
-  if (open < 0) return null;
-  const rest = text.slice(open);
-  const end = rest.startsWith("---")
-    ? 0
-    : rest.indexOf("\n---") >= 0
-      ? rest.indexOf("\n---") + 1
-      : -1;
-  if (end < 0) return null;
-  return {
-    open,
-    end: open + end,
-    lines: rest
-      .slice(0, end)
-      .split("\n")
-      .filter((l, i, all) => i < all.length - 1 || l !== ""),
-  };
-}
-const unquote = (v: string) =>
-  v.length >= 2 &&
-  ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'")))
-    ? v.slice(1, -1)
-    : v;
-/** A front-matter line's key: the text before its first colon, if it has one. */
-const keyOf = (l: string): string | undefined => {
-  const at = l.indexOf(":");
-  return at < 0 ? undefined : l.slice(0, at).trim();
-};
-/** A top-level key's value: a string, a list, or undefined; as the engine reads it. */
-function frontValue(
-  lines: string[],
-  key: string,
-): string | string[] | undefined {
-  const i = lines.findIndex((l) => !/^\s/.test(l) && keyOf(l) === key);
-  const line = lines[i];
-  if (line === undefined) return undefined;
-  const v = line.slice(line.indexOf(":") + 1).trim();
-  if (v.startsWith("[") && v.endsWith("]"))
-    return v
-      .slice(1, -1)
-      .split(",")
-      .map((x) => unquote(x.trim()))
-      .filter((x) => x !== "");
-  if (v !== "") return unquote(v);
-  const items: string[] = [];
-  for (const l of lines.slice(i + 1)) {
-    const item = /^(?:\s+|)- (.*)$/.exec(l.trimEnd())?.[1];
-    if (item === undefined || !(l.startsWith(" ") || l.startsWith("-"))) break;
-    items.push(unquote(item.trim()));
-  }
-  return items;
-}
-/** The lines with top-level `keys` (and any list or nested lines under them) removed. */
-function withoutKeys(lines: string[], keys: string[]): string[] {
-  const out: string[] = [];
-  let dropping = false;
-  for (const l of lines) {
-    const top = !/^\s/.test(l) && !l.startsWith("- ");
-    if (top) {
-      const k = keyOf(l);
-      dropping = k !== undefined && keys.includes(k);
-    }
-    if (!dropping) out.push(l);
-  }
-  return out;
-}
 
 /** How a decision-writing tool differs: its name, words, argument and whether the answer was reported. */
 interface Deciding {

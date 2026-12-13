@@ -32,6 +32,8 @@ interface Props {
   seenAt?: number | null;
 }
 const { repo: name, record, statusHtml, seenAt = null } = Astro.props;
+// Open decisions asking this viewer, at the top of For you.
+const asks = record.decisions?.for_you ?? [];
 const project = record.project;
 /** The page's project directory; "" is the root. */
 const path = project?.path ?? "";
@@ -98,7 +100,7 @@ const moreBranches = record.branches_total - record.branches.length;
   )}
   <div class="cols">
     <div class="stack-lg main">
-      {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-phone-h" class="phone-only" />}
+      {(record.for_you.length > 0 || asks.length > 0) && <ForYou repo={name} rows={record.for_you} decisions={asks} me={Astro.locals.me?.name} id="foryou-phone-h" class="phone-only" />}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
@@ -116,7 +118,7 @@ const moreBranches = record.branches_total - record.branches.length;
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Status: the file that says where the work stands" />}
 
-      {record.for_you.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
+      {record.for_you.length === 0 && asks.length === 0 && !path && <p class="small muted nothing">Nothing for you in the status or plans.</p>}
 
       {(projects.length > 0 || !path) && (<section class="stack" aria-labelledby="projects-h">
         <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <a class="small" href={branchesPath(name)}>Branches</a>}</div>
@@ -177,7 +179,7 @@ const moreBranches = record.branches_total - record.branches.length;
     </div>
 
     <aside class="stack-lg" aria-label="For you, and recent work">
-      {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-h" class="wide-only" />}
+      {(record.for_you.length > 0 || asks.length > 0) && <ForYou repo={name} rows={record.for_you} decisions={asks} me={Astro.locals.me?.name} id="foryou-h" class="wide-only" />}
       <section class="panel panel-pad stack" aria-labelledby="doing-h">
         <h2 id="doing-h">Recent work</h2>
         {doing.length === 0 ? <p class="muted small">No recent pushes.</p> : (
