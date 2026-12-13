@@ -122,12 +122,15 @@ const summary = [...byAgent].map(([agent, g]) => {
 const back = "/";
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${r.conflicts?.length ? ` in ${r.conflicts.join(", ")}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name && !queueRef(e.ref)).length;
-// The lede says the page in one sentence: what happened, what wants you.
-const lede = [
-  summary.length ? `${plural(summary.length, "agent")} worked ${seen ? "since you last looked" : "lately"}${pushes ? `, ${plural(pushes, "push", "pushes")}` : ""}` : seen ? "Nothing new since you last looked" : "No activity yet",
-  awaiting.length ? `${plural(awaiting.length, "pull request")} ${awaiting.length === 1 ? "wants" : "want"} your view` : "",
-  ready.length ? `${ready.length} ${ready.length === 1 ? "is" : "are"} yours to merge` : "",
-].filter(Boolean).join(". ") + ".";
+// The lede says the page in the headings' own words: "7 agents active, 39 pushes. 5 open questions, 2 ready to merge."
+const activity =
+  summary.length > 0
+    ? `${plural(summary.length, "agent")} active${seen !== undefined ? " since you last looked" : ""}${pushes > 0 ? `, ${plural(pushes, "push", "pushes")}` : ""}`
+    : seen !== undefined
+      ? "Nothing new since you last looked"
+      : "No activity yet";
+const asks = [awaiting.length > 0 ? plural(awaiting.length, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
+const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
 ---
 <Layout title="Overview" section="home">
   <header class="ov-head">
