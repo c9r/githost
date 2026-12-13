@@ -22,6 +22,8 @@ export type Tool = {
   write: boolean;
   /** The route to call, or why the arguments can't be used. */
   plan(args: Args, ctx: ToolCtx): Plan | string;
+  /** A second route, decided from the first's answer (a read before its write), or the result without one. */
+  next?(status: number, data: unknown, args: Args, ctx: ToolCtx): Plan | Result;
   shape(status: number, data: unknown, args: Args, ctx: ToolCtx, headers: Headers): Result;
 };
 
@@ -112,7 +114,7 @@ const record: Tool = {
   name: "record",
   title: "Record summary",
   description:
-    "Where a program's repository stands, from its own files: the status document, projects (with their branches ahead/behind), recent notes, branches, activity across branches, and what's waiting on the owner. Only for repositories with a .githost/ folder. Start here.",
+    "Where a program's repository stands, from its own files: the status document, projects (with their branches ahead/behind), recent notes, branches, activity across branches, what's waiting on the owner, and open and decided decisions. Only for repositories with a .githost/ folder. Start here.",
   inputSchema: object({ repo: S.repo }, ["repo"]),
   annotations: { title: "Record summary", ...READ },
   write: false,
@@ -123,7 +125,7 @@ const record: Tool = {
   shape(status, data, a, ctx) {
     if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "record");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    return toolResult(false, { ...(data as object), page: `${ctx.links}${r.page}` });
+    return toolResult(false, { ...(data as object), page: `${ctx.links}${r.page}/record` });
   },
 };
 
@@ -351,27 +353,28 @@ const commitFiles: Tool = {
   name: "commit_files",
   title: "Commit files",
   description:
-    "One commit of up to 100 files (1 MiB of content) on a branch, made by githost with you as author, committer and pusher. `expect` is the branch tip you read (log's first commit). Give each edit's `base` (the blob you read, or null for a new file) and the commit lands even if the tip moved, as long as those files didn't; otherwise it's refused with what's there now (status 409), and nothing is written. Without `base`, the branch must still be at `expect`.",
+    "One commit of up to 100 files (1 MiB of content) on a branch, made by githost with you as author, committer and pusher. `expect` is the branch tip you read (log's first commit). Give each edit's `base` (the blob you read, or null for a new file) and the commit lands even if the tip moved, as long as those files didn't; otherwise it's refused with what's there now (status 409), and nothing is written; with every base given, `expect` may be left out. Without `base`, the branch must still be at `expect`.",
   inputSchema: object(
     {
       repo: S.repo,
       branch: { type: "string", description: "Default: the default branch. It must exist." },
-      expect: { type: ["string", "null"], description: "The branch tip you read; null only for an empty repository's first commit." },
+      expect: { type: ["string", "null"], description: "The branch tip you read; null only for an empty repository's first commit. Optional when every edit gives its base." },
       message: { type: "string" },
       edits: { type: "array", items: EDIT, minItems: 1, maxItems: 100 },
     },
-    ["repo", "expect", "message", "edits"],
+    ["repo", "message", "edits"],
   ),
   annotations: { title: "Commit files", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   write: true,
   plan(a) {
     const r = repoOf(a);
     if (typeof r === "string") return r;
-    if (!("expect" in a) || (a.expect !== null && typeof a.expect !== "string")) return "expect is required: the branch tip you read (or null for an empty repository)";
+    const based = Array.isArray(a.edits) && a.edits.every((e) => e && typeof e === "object" && "base" in e);
+    if (!("expect" in a) ? !based : a.expect !== null && typeof a.expect !== "string") return "expect is required (the branch tip you read, or null for an empty repository) unless every edit gives its base";
     const message = str(a, "message");
     if (!message) return "message is required";
     if (!Array.isArray(a.edits) || a.edits.length === 0) return "edits is required: at least one";
-    return { method: "POST", path: `/api/v3/repos/${r.owner}/${r.name}/files`, body: { ...(str(a, "branch") ? { branch: str(a, "branch") } : {}), expect: a.expect, message, edits: a.edits } };
+    return { method: "POST", path: `/api/v3/repos/${r.owner}/${r.name}/files`, body: { ...(str(a, "branch") ? { branch: str(a, "branch") } : {}), ...("expect" in a ? { expect: a.expect } : {}), message, edits: a.edits } };
   },
   shape(status, data, a, ctx) {
     if (status !== 201 || !data || typeof data !== "object") return failed(status, data, "commit_files");
@@ -381,5 +384,281 @@ const commitFiles: Tool = {
   },
 };
 
+// ---- projects, boards and decisions (plat-record's record routes; docs/API.md "The record summary") ----
+
+/** A repository path as URL path segments, each encoded. */
+const segments = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+const under = (base: string, p: string) => (p ? `${base}/${segments(p)}` : base);
+const PROJECT = { type: "string", description: 'The project\'s directory, e.g. "projects/web"; "" is the root.' };
+
+const project: Tool = {
+  name: "project",
+  title: "A project",
+  description:
+    "One project of a program's repository (a directory holding a status or plan file, at any depth): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, what's waiting on the owner, and its open and decided decisions. `record` is the root's page.",
+  inputSchema: object({ repo: S.repo, path: PROJECT }, ["repo", "path"]),
+  annotations: { title: "A project", ...READ },
+  write: false,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    if (typeof a.path !== "string") return 'path is required: the project\'s directory ("" for the root)';
+    const path = cleanPath(a.path);
+    return { method: "GET", path: `/api/repos/${r.api}/record${qs({ project: path || undefined })}` };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "project");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    return toolResult(false, { ...(data as object), page: `${ctx.links}${under(`${r.page}/record`, cleanPath(str(a, "path")))}` });
+  },
+};
+
+const board: Tool = {
+  name: "board",
+  title: "A board",
+  description:
+    "A project's board: its issue files (and those of the projects below it) in columns by a front-matter key, ranked, at most 50 cards a column with each column's full count. Needs `issues:` and `board:` in .githost/config. Move a card by committing its file's front matter with commit_files.",
+  inputSchema: object({ repo: S.repo, path: { ...PROJECT, description: 'The project\'s directory; "" or absent: the root\'s board.' } }, ["repo"]),
+  annotations: { title: "A board", ...READ },
+  write: false,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const path = cleanPath(str(a, "path"));
+    return { method: "GET", path: `/api/repos/${r.api}/record/board${qs({ project: path || undefined })}` };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "board");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    return toolResult(false, { ...(data as object), page: `${ctx.links}${under(`${r.page}/board`, cleanPath(str(a, "path")))}` });
+  },
+};
+
+const DECISION_PATH = { type: "string", description: "The decision file's path, a .md file in a folder `decisions:` names in .githost/config (e.g. decisions/ship-friday.md)." };
+const decisionPage = (ctx: ToolCtx, r: { page: string }, path: string) => `${ctx.links}${r.page}/decisions/${segments(path)}`;
+
+const decision: Tool = {
+  name: "decision",
+  title: "A decision",
+  description:
+    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it) and whether it was reported; its blob id and body. `record` and `project` list open and decided ones.",
+  inputSchema: object({ repo: S.repo, path: DECISION_PATH }, ["repo", "path"]),
+  annotations: { title: "A decision", ...READ },
+  write: false,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const path = cleanPath(str(a, "path"));
+    if (!path) return "path is required";
+    return { method: "GET", path: `/api/repos/${r.api}/decisions/${segments(path)}` };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "decision");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    return toolResult(false, { ...(data as object), page: decisionPage(ctx, r, cleanPath(str(a, "path"))) });
+  },
+};
+
+/** A value as the engine's front-matter reader reads it back (issues.rs front_matter): plain, or in quotes where it would be misread. */
+function yamlValue(v: string): string {
+  return /^[|>{&*![\]"'#%@`-]|^\s|\s$|^$/.test(v) || v.startsWith("- ") ? `"${v}"` : v;
+}
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** An option, a recommendation or an answer: one line, as front matter keeps it. */
+function choiceError(v: unknown, what: string): string | null {
+  if (typeof v !== "string" || !v.trim()) return `${what} must be a non-empty string`;
+  if (/[\r\n]/.test(v)) return `${what} must be one line`;
+  if (v.length > 200) return `${what} must be at most 200 characters`;
+  return null;
+}
+/** A decision file's path: a relative .md path, with no `.` or `..` segments. */
+function decisionPathError(path: string): string | null {
+  if (!path.endsWith(".md")) return "path must name a .md file in your decisions folder";
+  if (path.split("/").some((s) => s === "" || s === "." || s === "..")) return "path must be relative, without . or .. segments";
+  return null;
+}
+
+const askDecision: Tool = {
+  name: "ask_decision",
+  title: "Ask for a decision",
+  description:
+    "Writes a new decision file on the default branch as you: front matter `options`, `recommend` and `for` (whom it asks; nobody named asks the repository's administrators), and a body of the title, the question with your reasons, and what each option means. Give a path in the folder `decisions:` names in .githost/config (the record lists it in `places`); a file elsewhere isn't a decision. Returns the decision's page, the link to send whoever decides.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      path: DECISION_PATH,
+      title: { type: "string", description: "The question, short: the file's heading." },
+      question: { type: "string", description: "Markdown: what's being decided, the context, and your reasons." },
+      options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 20, uniqueItems: true, description: "The answers to choose from, each one line." },
+      recommend: { type: "string", description: "Your recommendation: one of options." },
+      for: { type: "array", items: { type: "string" }, maxItems: 20, description: "Whom it asks, by login. Default: the repository's administrators." },
+      means: { type: "object", additionalProperties: { type: "string" }, description: "Optional: for an option, what choosing it means (Markdown), as {option: text}." },
+      message: { type: "string", description: 'The commit message. Default: "Ask: <title>".' },
+    },
+    ["repo", "path", "title", "question", "options"],
+  ),
+  annotations: { title: "Ask for a decision", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const path = cleanPath(str(a, "path"));
+    const bad = decisionPathError(path);
+    if (bad) return bad;
+    const title = str(a, "title");
+    if (!title || /[\r\n]/.test(title)) return "title is required, on one line";
+    const question = typeof a.question === "string" ? a.question.trim() : "";
+    if (!question) return "question is required";
+    if (!Array.isArray(a.options) || a.options.length < 2 || a.options.length > 20) return "options must list 2 to 20 answers";
+    for (const o of a.options) {
+      const e = choiceError(o, "each option");
+      if (e) return e;
+    }
+    const options = (a.options as string[]).map((o) => o.trim());
+    if (new Set(options).size !== options.length) return "options must differ";
+    let recommend: string | undefined;
+    if (a.recommend !== undefined) {
+      const e = choiceError(a.recommend, "recommend");
+      if (e) return e;
+      recommend = (a.recommend as string).trim();
+      if (!options.includes(recommend)) return `recommend must be one of the options: ${options.join(", ")}`;
+    }
+    const asks = a.for === undefined ? [] : a.for;
+    if (!Array.isArray(asks) || asks.some((l) => typeof l !== "string" || !LOGIN.test(l))) return "for must be a list of logins";
+    const means = a.means === undefined ? {} : a.means;
+    if (!means || typeof means !== "object" || Array.isArray(means)) return "means must be an object: {option: text}";
+    for (const [k, v] of Object.entries(means)) {
+      if (!options.includes(k)) return `means names ${k}, which isn't an option`;
+      if (typeof v !== "string") return "means' values must be strings";
+    }
+    const front = [
+      "---",
+      "options:",
+      ...options.map((o) => `  - ${yamlValue(o)}`),
+      ...(recommend !== undefined ? [`recommend: ${yamlValue(recommend)}`] : []),
+      ...(asks.length ? ["for:", ...(asks as string[]).map((l) => `  - ${l}`)] : []),
+      "---",
+    ];
+    const sections = options.flatMap((o) => {
+      const text = (means as Record<string, string>)[o]?.trim();
+      return text ? [`## ${o}`, "", text, ""] : [];
+    });
+    const content = `${[...front, `# ${title.trim()}`, "", question, "", ...sections].join("\n").replace(/\n+$/, "")}\n`;
+    const message = str(a, "message") ?? `Ask: ${title.trim()}`;
+    return { method: "POST", path: `/api/v3/repos/${r.owner}/${r.name}/files`, body: { message, edits: [{ path, content, base: null }] } };
+  },
+  shape(status, data, a, ctx) {
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    const path = cleanPath(str(a, "path"));
+    if (status === 409 && data && typeof data === "object" && Array.isArray((data as { conflicts?: unknown }).conflicts)) {
+      const msg = `a file is already at ${path}: read it with \`decision\`, or ask at another path`;
+      return toolResult(true, { status, error: msg, details: data }, `ask_decision: ${msg}`);
+    }
+    if (status !== 201 || !data || typeof data !== "object") return failed(status, data, "ask_decision");
+    const d = data as { commit?: { sha?: string } };
+    const page = decisionPage(ctx, r, path);
+    return toolResult(false, { path, commit: d.commit?.sha ?? null, page }, `asked: ${page}`);
+  },
+};
+
+/** A file's front matter: where it ends, and its lines. Null without one (issues.rs front_matter's rule). */
+function frontOf(text: string): { open: number; end: number; lines: string[] } | null {
+  const open = text.startsWith("---\n") ? 4 : text.startsWith("---\r\n") ? 5 : -1;
+  if (open < 0) return null;
+  const rest = text.slice(open);
+  const end = rest.startsWith("---") ? 0 : rest.indexOf("\n---") >= 0 ? rest.indexOf("\n---") + 1 : -1;
+  if (end < 0) return null;
+  return { open, end: open + end, lines: rest.slice(0, end).split("\n").filter((l, i, all) => i < all.length - 1 || l !== "") };
+}
+const unquote = (v: string) => (v.length >= 2 && ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'"))) ? v.slice(1, -1) : v);
+/** A top-level key's value: a string, a list, or undefined; as the engine reads it. */
+function frontValue(lines: string[], key: string): string | string[] | undefined {
+  const i = lines.findIndex((l) => !/^\s/.test(l) && l.split(":")[0].trim() === key && l.includes(":"));
+  if (i < 0) return undefined;
+  const v = lines[i].slice(lines[i].indexOf(":") + 1).trim();
+  if (v.startsWith("[") && v.endsWith("]"))
+    return v.slice(1, -1).split(",").map((x) => unquote(x.trim())).filter(Boolean);
+  if (v) return unquote(v);
+  const items: string[] = [];
+  for (const l of lines.slice(i + 1)) {
+    const m = /^(?:\s+|)- (.*)$/.exec(l.trimEnd());
+    if (!m || !(l.startsWith(" ") || l.startsWith("-"))) break;
+    items.push(unquote(m[1].trim()));
+  }
+  return items;
+}
+/** The lines with top-level `keys` (and any list or nested lines under them) removed. */
+function withoutKeys(lines: string[], keys: string[]): string[] {
+  const out: string[] = [];
+  let dropping = false;
+  for (const l of lines) {
+    const top = !/^\s/.test(l) && !l.startsWith("- ");
+    if (top) dropping = l.includes(":") && keys.includes(l.split(":")[0].trim());
+    if (!dropping) out.push(l);
+  }
+  return out;
+}
+
+const recordReportedDecision: Tool = {
+  name: "record_reported_decision",
+  title: "Record a reported decision",
+  description:
+    "For an answer the person deciding gave in words (in a chat or a message) rather than on the decision's page: sets `decided: <answer>` and `reported: true` on the decision file, on the default branch, as you. The commit is yours, so the record says you recorded it, not that they decided on githost. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      path: DECISION_PATH,
+      decided: { type: "string", description: "The answer: one of the file's options, when it lists them." },
+      message: { type: "string", description: 'The commit message. Default: "Decided (reported): <answer>".' },
+    },
+    ["repo", "path", "decided"],
+  ),
+  annotations: { title: "Record a reported decision", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const path = cleanPath(str(a, "path"));
+    const bad = decisionPathError(path) ?? choiceError(a.decided, "decided");
+    if (bad) return bad;
+    return { method: "GET", path: `/api/repos/${r.api}/blob${qs({ path })}` };
+  },
+  next(status, data, a) {
+    if (status !== 200 || !data || typeof data !== "object") return failed(status, data, "record_reported_decision");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    const path = cleanPath(str(a, "path"));
+    const d = data as { oid?: string; content?: unknown; binary?: boolean };
+    if (d.binary || typeof d.content !== "string" || typeof d.oid !== "string") return toolResult(true, { error: `${path} isn't a text file` }, `record_reported_decision: ${path} isn't a text file`);
+    const text = d.content;
+    const front = frontOf(text);
+    if (!front) {
+      const msg = `${path} has no front matter, so it isn't a decision file`;
+      return toolResult(true, { error: msg }, `record_reported_decision: ${msg}`);
+    }
+    const decided = (a.decided as string).trim();
+    const options = frontValue(front.lines, "options");
+    const list = options === undefined ? [] : typeof options === "string" ? [options] : options;
+    if (list.length && !list.includes(decided)) {
+      const msg = `decided must be one of the options: ${list.join(", ")}`;
+      return toolResult(true, { error: msg, options: list }, `record_reported_decision: ${msg}`);
+    }
+    const was = frontValue(front.lines, "decided");
+    if ((typeof was === "string" ? was : was?.[0]) === decided && frontValue(front.lines, "reported") === "true")
+      return toolResult(false, { path, decided, unchanged: true, sha: d.oid }, `already recorded: ${decided}`);
+    const lines = [...withoutKeys(front.lines, ["decided", "reported"]), `decided: ${yamlValue(decided)}`, "reported: true"];
+    const content = `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
+    const message = str(a, "message") ?? `Decided (reported): ${decided}`;
+    return { method: "POST", path: `/api/v3/repos/${r.owner}/${r.name}/files`, body: { message, edits: [{ path, content, base: d.oid }] } };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 201 || !data || typeof data !== "object") return failed(status, data, "record_reported_decision");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    const path = cleanPath(str(a, "path"));
+    const d = data as { commit?: { sha?: string } };
+    const page = decisionPage(ctx, r, path);
+    return toolResult(false, { path, decided: (a.decided as string).trim(), commit: d.commit?.sha ?? null, page }, `recorded: ${page}`);
+  },
+};
+
 /** What an agent's token sees, in this order (tools/list is deterministic). */
-export const AGENT_TOOLS: Tool[] = [repos, record, readFile, listTree, log, compare, pullRequest, pullFiles, overlaps, search, commitFiles];
+export const AGENT_TOOLS: Tool[] = [repos, record, project, board, decision, readFile, listTree, log, compare, pullRequest, pullFiles, overlaps, search, commitFiles, askDecision, recordReportedDecision];
