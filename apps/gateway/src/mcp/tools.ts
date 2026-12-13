@@ -537,25 +537,47 @@ const compare: Tool = {
   },
 };
 
+/**
+ * Opening a subject through MCP reads it (events/slots.ts): its pending notification closes and
+ * its thread is read. The read goes first, then the subject's own route (`then`): two routes,
+ * whatever the subject.
+ */
+const opened =
+  (type: "Issue" | "PullRequest") =>
+  (a: Args): Plan | string => {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const n = int(a, "number", 1, 2 ** 31);
+    if (typeof n !== "number")
+      return typeof n === "string" ? n : "number is required";
+    return {
+      method: "POST",
+      path: "/api/v3/notifications/read",
+      body: { repo: r.full, type, number: n },
+    };
+  };
+
 const pullRequest: Tool = {
   name: "pull_request",
   title: "A pull request",
   description:
-    "A pull request: title, body, state, head and base, mergeability, reviewers. Its files are pull_files.",
+    "A pull request: title, body, state, head and base, mergeability, reviewers. Its files are pull_files. Opening it reads its notification, if you have one.",
   inputSchema: object(
     { repo: S.repo, number: { type: "integer", minimum: 1 } },
     ["repo", "number"],
   ),
   annotations: { title: "A pull request", ...READ },
   write: false,
-  plan(a) {
-    const r = repoOf(a);
-    if (typeof r === "string") return r;
-    const n = int(a, "number", 1, 2 ** 31);
-    if (typeof n !== "number")
-      return typeof n === "string" ? n : "number is required";
-    return { method: "GET", path: `/api/repos/${r.api}/pulls/${n}` };
-  },
+  plan: opened("PullRequest"),
+  then: [
+    (_s, _d, a) => {
+      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+      return {
+        method: "GET",
+        path: `/api/repos/${r.api}/pulls/${a.number as number}`,
+      };
+    },
+  ],
   shape(status, data, a, ctx) {
     if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "pull_request");
@@ -1613,6 +1635,67 @@ const readNotification: Tool = {
   },
 };
 
+/**
+ * The agents' channel (events/slots.ts), for githost's plugin, which holds it open through the
+ * agent's own connection and hands each delivery to the session as one message.
+ */
+const takeDelivery: Tool = {
+  name: "take_delivery",
+  title: "Take a delivery",
+  description:
+    "For githost's plugin: what has settled for you since your last acknowledged delivery, as one delivery of lines (subject, why it's yours, the net change, the range to read), leased for two minutes until ack_delivery. Waits up to `wait` seconds for something to settle; null when nothing did.",
+  inputSchema: object(
+    { wait: { type: "integer", minimum: 0, maximum: 50 } },
+    [],
+  ),
+  annotations: { title: "Take a delivery", ...READ },
+  write: false,
+  plan(a) {
+    const wait = int(a, "wait", 0, 50);
+    if (typeof wait === "string") return wait;
+    return {
+      method: "GET",
+      path: `/api/v3/notifications${qs({ wait: String(wait ?? 0) })}`,
+    };
+  },
+  shape(status, data) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "take_delivery");
+    return toolResult(false, {
+      delivery: "delivery" in data ? data.delivery : null,
+    });
+  },
+};
+
+const ackDelivery: Tool = {
+  name: "ack_delivery",
+  title: "Acknowledge a delivery",
+  description:
+    "For githost's plugin: the session took this delivery in. Its subjects aren't offered again until they change; reading one (issue, pull_request) is what closes it.",
+  inputSchema: object({ id: { type: "string" } }, ["id"]),
+  annotations: {
+    title: "Acknowledge a delivery",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  write: false,
+  plan(a) {
+    const id = str(a, "id");
+    if (id === undefined || !/^[0-9a-f]{16}$/.test(id))
+      return "id is required: the delivery's id";
+    return {
+      method: "POST",
+      path: `/api/v3/notifications/deliveries/${id}/ack`,
+    };
+  },
+  shape(status, data) {
+    if (status !== 200) return failed(status, data, "ack_delivery");
+    return toolResult(false, { acked: true });
+  },
+};
+
 /** What an agent's token sees, in this order (tools/list is deterministic). */
 // ---- conversations (conversations/routes.ts): issues wherever they live, read and written as you ----
 
@@ -1649,7 +1732,7 @@ const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its conversation: its state, assignees, labels and front matter, then its entries (the opening first, then comments, 50 a page), with who wrote each. Issue files (shape C: issues/<slug>.md, comments in issues/<slug>/) and database issues read the same.",
+    "An issue and its conversation: its state, assignees, labels and front matter, then its entries (the opening first, then comments, 50 a page), with who wrote each. Issue files (shape C: issues/<slug>.md, comments in issues/<slug>/) and database issues read the same. Opening it reads its notification, if you have one.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -1660,16 +1743,31 @@ const issue: Tool = {
   ),
   annotations: { title: "Read an issue", ...READ },
   write: false,
+  // Opening it reads its notification (events/slots.ts), then the conversation: two routes.
   plan(a) {
     const r = repoOf(a);
     const subject = str(a, "subject");
     if (typeof r === "string") return r;
     if (subject === undefined) return "subject is required";
+    const n = /^issue:(\d+)$/.exec(subject)?.[1];
     return {
-      method: "GET",
-      path: `${conversationPath(r, subject)}${qs({ cursor: str(a, "cursor") })}`,
+      method: "POST",
+      path: "/api/v3/notifications/read",
+      body:
+        n !== undefined
+          ? { repo: r.full, type: "Issue", number: Number(n) }
+          : { repo: r.full, type: "File", path: subject.replace(/^file:/, "") },
     };
   },
+  then: [
+    (_s, _d, a) => {
+      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+      return {
+        method: "GET",
+        path: `${conversationPath(r, str(a, "subject") ?? "")}${qs({ cursor: str(a, "cursor") })}`,
+      };
+    },
+  ],
   shape(status, data, a, ctx) {
     if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, "issue");
@@ -1901,6 +1999,8 @@ export const AGENT_TOOLS: Tool[] = [
   watches,
   notifications,
   readNotification,
+  takeDelivery,
+  ackDelivery,
 ];
 
 // ---- the owner's connector (mcp.md, "The owner's connector surface") ----
