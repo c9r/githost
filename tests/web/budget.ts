@@ -81,7 +81,7 @@ export const CEILINGS: Record<string, number> = {
   "reviews.astro": 2,
   // The search (one call), and, when a line links to your repositories, your repositories.
   "search/index.astro": 4,
-  "seen.ts": 2,
+  "seen.ts": 3, // +1: moving the feed marker (PUT /user/marks)
   "settings/agents.astro": 3,
   // The owner's connector: the shell's 2, then one call (the list, or a revoke that redirects).
   "settings/connections.astro": 3,
