@@ -35,7 +35,7 @@ const { repo: name, record, statusHtml, seenAt = null } = Astro.props;
 const project = record.project;
 /** The page's project directory; "" is the root. */
 const path = project?.path ?? "";
-const places = record.places;
+const config = record.config;
 const ref = shortRef(record.ref ?? "main");
 const at = (c: { date: string }) => Date.parse(c.date);
 // A long status is shown to a reading height: projects and notes stay within reach, on a phone too.
@@ -61,8 +61,8 @@ const unlisted = Math.max(0, record.projects_total - projects.length);
 // summary has none to report.
 const own = project?.branch
   ? shortRef(project.branch.name)
-  : project && record.places.branch
-    ? record.places.branch.replace("{name}", project.name)
+  : project && record.config.branch
+    ? record.config.branch.replace("{name}", project.name)
     : ref;
 const elsewhere = (b: string) => (shortRef(b) === own || shortRef(b) === ref ? null : shortRef(b));
 // Since you last looked: the changes after it, then the earlier ones, only when there are both
@@ -89,7 +89,7 @@ const moreBranches = record.branches_total - record.branches.length;
     <Blankslate icon="book" title="Reading the record" level={2}>Reload in a moment.</Blankslate>
   ) : (
   <>
-  {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record shows no places: {record.config_error}</p>}
+  {record.config_error && <p class="flash flash-attention small" role="status">.githost/config didn't parse, so the record reads none of it: {record.config_error}</p>}
   {path && (
     <div class="project-bar">
       <Breadcrumbs items={crumbs} />
@@ -99,12 +99,12 @@ const moreBranches = record.branches_total - record.branches.length;
   <div class="cols">
     <div class="stack-lg main">
       {record.for_you.length > 0 && <ForYou repo={name} rows={record.for_you} id="foryou-phone-h" class="phone-only" />}
-      {places.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
+      {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
         </div>
         {!record.status ? (
-          <Blankslate icon="file" title="No status yet" level={3}>{places.status[0]} appears here once it's written, with who last changed it.</Blankslate>
+          <Blankslate icon="file" title="No status yet" level={3}>{config.status[0]} appears here once it's written, with who last changed it.</Blankslate>
         ) : (
           <Box title={record.status.path} id="status" flush>
             <Fragment slot="actions"><a class="small" href={blobPath(name, shortRef(record.status.branch), record.status.path)}>View file</a></Fragment>
@@ -122,7 +122,7 @@ const moreBranches = record.branches_total - record.branches.length;
         <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <a class="small" href={branchesPath(name)}>Branches</a>}</div>
         <p class="muted small lede">{path ? "The projects inside this one, most recently active first." : "Every folder with a status or plan, most recently active first."}</p>
         {projects.length === 0 ? (
-          <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder with a {places.status[0] ?? "STATUS.md"} or {places.plan[0] ?? "PLAN.md"} appears here as a project, with who's working in it.</Blankslate>
+          <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder with a {config.status[0] ?? "STATUS.md"} or {config.plan[0] ?? "PLAN.md"} appears here as a project, with who's working in it.</Blankslate>
         ) : (<>
           <ul class="box box-rows projects" aria-labelledby="projects-h">
             {projects.slice(0, 8).map((p) => <ProjectRow repo={name} base={ref} project={p} />)}

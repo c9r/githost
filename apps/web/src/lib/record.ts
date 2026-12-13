@@ -20,8 +20,8 @@ export type Commit = {
   author: Who;
   merge?: true;
 };
-/** `.githost/config`'s places, as it gives them. */
-export type Places = {
+/** `.githost/config` as githost read it. */
+export type Config = {
   status: string[];
   plan: string[];
   include: string[];
@@ -89,7 +89,7 @@ export type RecordBranch = {
 export type RecordActivity = Commit & { branch: string };
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
-  places: Places;
+  config: Config;
   config_error: string | null;
   config_warnings: string[];
   /** True until the first compute: everything else is empty, not "nothing yet". */
