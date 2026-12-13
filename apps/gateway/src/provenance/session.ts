@@ -49,28 +49,29 @@ export function validateSession(
     return no("parse");
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return no("scheme");
-  if (u.username || u.password) return no("credentials");
-  if (!u.hostname) return no("parse");
+  if (u.username !== "" || u.password !== "") return no("credentials");
+  if (u.hostname === "") return no("parse");
   for (const part of [u.search.slice(1), u.hash.slice(1)]) {
-    if (!part) continue;
+    if (part === "") continue;
     const why = secretIn(part);
-    if (why) return no(why);
+    if (why !== undefined) return no(why);
   }
   if (bytes(u.href) > MAX_SESSION_URL) return no("length");
   return { ok: true, href: u.href };
 }
 
-function secretIn(part: string): SessionRefusal | null {
+function secretIn(part: string): SessionRefusal | undefined {
   if (!part.includes("="))
     return secretValue([...new URLSearchParams(`=${part}`).values()].join(""))
       ? "secret-value"
-      : null;
+      : undefined;
   for (const [k, v] of new URLSearchParams(part)) {
     const key = k.replace(/[-_]/g, "").toLowerCase();
-    if (key && SECRET_KEYS.some((s) => key.endsWith(s))) return "secret-key";
+    if (key !== "" && SECRET_KEYS.some((s) => key.endsWith(s)))
+      return "secret-key";
     if (secretValue(v)) return "secret-value";
   }
-  return null;
+  return undefined;
 }
 
 /** ≥32 chars of [A-Za-z0-9+/=_.-] with 3 of lower/upper/digit/symbol, or ≥40 hex; not a UUID. */

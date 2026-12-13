@@ -25,6 +25,7 @@ const row = (i: number): ProvRow => ({
   origin: null,
   at: 0,
   seq: i,
+  chain: null,
 });
 
 function blame(n: number) {
