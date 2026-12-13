@@ -41,7 +41,7 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
     }
     const w = findWatch(await locals.api.watches(name), glob, on);
     if (w !== undefined) {
-      const rest = w.paths.filter((p) => p !== glob);
+      const rest = w.paths.filter((p) => p !== glob && p !== `${glob}**`);
       if (rest.length === 0) await locals.api.unwatch(name, w.id);
       else
         await locals.api.putWatch(

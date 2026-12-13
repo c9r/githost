@@ -97,6 +97,8 @@ export const CEILINGS: Record<string, number> = {
   // The shell's 2, the person's identities, the enabled providers.
   "settings/sign-in.astro": 4,
   "settings/index.astro": 2,
+  // Every watch you keep (one Inbox DO read; the first 100), plus the shell's fixed calls; Unwatch adds its one write.
+  "settings/watching.astro": 4,
   "settings/plan.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
   "settings/profile.astro": 3,
   "settings/tokens.astro": 4,
