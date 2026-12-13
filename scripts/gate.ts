@@ -36,7 +36,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, stopBuilds, targetDir } from "./build.ts";
-import { waitForLoad } from "../tests/load.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
 
@@ -313,7 +312,7 @@ chosen = chosen.filter((s) => {
 
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
 // "node_modules" matches it, "node_modules/" only a directory).
-// Cheap, so it runs before the run dir and the load wait.
+// Cheap, so it runs before the run dir.
 {
   const tracked = execFileSync("git", ["ls-files", "-z"], {
     cwd: root,
@@ -398,9 +397,6 @@ const results: Result[] = [...skipped];
 for (const r of skipped) say(`${r.name}: ${r.log}`);
 if (!chosen.length) finish();
 
-// 0. A quieter machine first (tests/load.ts: 1-minute load ≤ 30, GATE_NO_WAIT=1 skips).
-await waitForLoad(say);
-
 // 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
 const early = chosen.filter((s) => s.build === false).map(runSuite);
 if (chosen.some((s) => s.build !== false)) {
@@ -445,7 +441,6 @@ function runSuiteNow(s: Suite): Promise<Result> {
     const log = join(run, `${file}.log`);
     const tmp = join(run, file);
     mkdirSync(tmp);
-    // GATE_NO_WAIT: the suites' own load waits (the battery's) would wait on this gate's load.
     // npm_config_manage_package_manager_versions=false: the suites run scripts (`pnpm typecheck`,
     // `pnpm -r test`) but never install, so whichever pnpm runs them will do. Without it, a pnpm
     // other than package.json's packageManager would switch to the pinned one first: a download
@@ -454,7 +449,6 @@ function runSuiteNow(s: Suite): Promise<Result> {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       TMPDIR: tmp,
-      GATE_NO_WAIT: "1",
       npm_config_manage_package_manager_versions: "false",
       ...(s.env?.() ?? {}),
     };
