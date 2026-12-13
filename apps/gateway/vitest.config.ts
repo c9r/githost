@@ -1,6 +1,11 @@
 import { fileURLToPath } from "node:url";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { PushService } from "../../tests/push/service.ts";
+
+// The push service stand-in (tests/push/service.ts): the one origin tests reach, as a browser
+// vendor's push service would be reached in production (test/push-e2e.test.ts).
+const push = new PushService("https://push.test");
 
 export default defineConfig({
   // The Workers pool resolves `../build/wire.wasm` (and commit.wasm) from the wrong directory; pin them.
@@ -25,6 +30,7 @@ export default defineConfig({
         // deliver, the engine or runner a unit test has no process for) fails here as a refused
         // connection would, without a DNS lookup or a socket.
         outboundService: (req: Request) => {
+          if (new URL(req.url).origin === push.origin) return push.handle(req);
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
         },
         bindings: {
@@ -34,6 +40,14 @@ export default defineConfig({
             { kid: "t1", key: btoa("k".repeat(32)) },
           ]),
           GITHOST_SCALE: process.env.GITHOST_SCALE ?? "",
+          // A fixed VAPID pair for tests only (scripts/vapid-keys.ts makes real ones).
+          VAPID_KEYS: JSON.stringify({
+            publicKey:
+              "BFhbxeFFakjVmFiz6woYE3_3UdwYOk-HT-3u9v6P9lHLawCRu648XVoaIMXkPvrr8z21CRUzeSmEFHUS8-8RkI0",
+            privateKey: "qTX13wxzyXJmhQ3GdR15HB14zrKl38oznrR3fMUg2no",
+          }),
+          VAPID_SUBJECT: "mailto:push-tests@githost.test",
+          PUSH_ORIGINS: push.origin,
         },
       },
     }),
