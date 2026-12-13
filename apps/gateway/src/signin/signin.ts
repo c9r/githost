@@ -5,35 +5,35 @@
 import type { ProviderId } from "./providers";
 
 /** An external identity: the provider and the provider's stable id for the person. */
-interface SignInIdentityRef {
+type SignInIdentityRef = {
   readonly provider: ProviderId | string;
   /** The OIDC issuer, or GitHub's web origin: a subject is only unique per issuer. */
   readonly issuer: string;
   readonly subject: string;
-}
-interface SignInIdentityDef extends SignInIdentityRef {
+};
+type SignInIdentityDef = SignInIdentityRef & {
   /** The githost login it signs in as. */
   readonly login: string;
   /** The provider's verified email when last seen, or null. */
   readonly email: string | null;
-}
-interface SignInIdentityVal extends SignInIdentityDef {
+};
+type SignInIdentityVal = SignInIdentityDef & {
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
-}
+};
 
-interface SignInInviteRef {
+type SignInInviteRef = {
   /** Lowercased. */
   readonly email: string;
-}
-interface SignInInviteDef extends SignInInviteRef {
+};
+type SignInInviteDef = SignInInviteRef & {
   readonly invitedBy: string;
-}
-interface SignInInviteVal extends SignInInviteDef {
+};
+type SignInInviteVal = SignInInviteDef & {
   readonly createdAt: number;
   readonly usedBy: string | null;
   readonly usedAt: number | null;
-}
+};
 
 /** An enabled provider and who it trusts: an identity is usable only at the same issuer. */
 interface SignInIssuerRef {

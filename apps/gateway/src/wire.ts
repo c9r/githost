@@ -1,6 +1,7 @@
 // Thin bindings to crates/wire (Rust compiled to wasm32-unknown-unknown, C ABI, no imports).
 // Build: `cargo build --release --target wasm32-unknown-unknown -p githost-wire`, copied to build/.
 import wasmModule from "../build/wire.wasm";
+import { wasmExports } from "./wasm-exports";
 
 interface WireExports {
   memory: WebAssembly.Memory;
@@ -22,8 +23,28 @@ interface WireExports {
   wire_concat_finish(h: number, out: number): void;
 }
 
-const wasm = new WebAssembly.Instance(wasmModule, {})
-  .exports as unknown as WireExports;
+const wasm = wasmExports<WireExports>(
+  new WebAssembly.Instance(wasmModule, {}),
+  {
+    wire_alloc: true,
+    wire_free: true,
+    wire_receive_commands: true,
+    wire_advertise: true,
+    wire_advertise_page: true,
+    wire_ls_refs_page: true,
+    wire_report_status: true,
+    wire_valid_ref_name: true,
+    wire_upload_request: true,
+    wire_upload_request_v2: true,
+    wire_v2_request: true,
+    wire_ls_refs: true,
+    wire_advertise_v2: true,
+    wire_concat_new: true,
+    wire_concat_update: true,
+    wire_concat_finish: true,
+  },
+  "wire.wasm",
+);
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 

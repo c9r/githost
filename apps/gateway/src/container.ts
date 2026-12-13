@@ -9,6 +9,7 @@
 // this Worker's R2 binding, one R2 call per request.
 
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { loopbackFetcher } from "./loopback";
 import type { Env } from "./env";
 import { internal } from "./internal";
 import { engineIdleMs } from "./plans/plans-config";
@@ -37,15 +38,11 @@ export class Engine extends DurableObject<Env> {
   private async start(): Promise<void> {
     const c = this.container();
     if (!c.running) {
-      const loopback = (
-        this.ctx.exports as unknown as Record<
-          string,
-          Fetcher | ((o: { props: object }) => Fetcher)
-        >
-      ).EngineEgress;
-      const egress =
-        typeof loopback === "function" ? loopback({ props: {} }) : loopback;
-      if (!egress) throw new Error("Engine: no EngineEgress in ctx.exports");
+      const egress = loopbackFetcher(
+        this.ctx.exports,
+        "EngineEgress",
+        "Engine",
+      );
       await c.interceptOutboundHttp(EGRESS_HOST, egress);
       const image = c.images.engine;
       c.start({

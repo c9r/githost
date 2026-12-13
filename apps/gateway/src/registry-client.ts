@@ -34,7 +34,7 @@ export async function lookupAccountsWithChain(
   })[]
 > {
   if (!logins.length) return [];
-  const rows = await query<(AccountRef & { chain: string | null })[]>(
+  const rows = await query<AccountRef & { chain: string | null }>(
     env,
     "accounts",
     {
@@ -81,16 +81,14 @@ export async function directoryRepoPage(
   limit: number,
   only: string[] | null,
 ): Promise<RepoListItem[]> {
-  const rows = await query<
-    {
-      handle: string;
-      id: number;
-      created_at: number;
-      default_branch: string | null;
-      pushed_at: number | null;
-      description: string | null;
-    }[]
-  >(env, "accounts", {
+  const rows = await query<{
+    handle: string;
+    id: number;
+    created_at: number;
+    default_branch: string | null;
+    pushed_at: number | null;
+    description: string | null;
+  }>(env, "accounts", {
     sql: `SELECT r.handle, r.id, r.created_at, f.default_branch, f.pushed_at, f.description FROM repos r LEFT JOIN repo_facts f ON f.id = r.id
           WHERE r.handle > ?${only ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`,
     params: [
@@ -334,7 +332,7 @@ export async function ownersAndAdmins(
 export async function signinSettings(
   env: Parameters<typeof registry>[0],
 ): Promise<SignIn.Settings> {
-  const rows = await query<{ key: string; value: string }[]>(env, "accounts", {
+  const rows = await query<{ key: string; value: string }>(env, "accounts", {
     sql: "SELECT key, value FROM SignInSetting",
     params: [],
   });

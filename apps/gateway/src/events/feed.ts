@@ -4,6 +4,7 @@
 
 import type { ReviewRow } from "../repo";
 import type { HeadChecks } from "../pulls/checks";
+import { isJsonObject, type Json, type JsonObject } from "../json";
 import type { RepoEvent } from "./emit";
 
 /** Who is asking: today's principal (name, admin). */
@@ -78,7 +79,8 @@ export interface OutEvent {
   agent_id?: number | null;
   kind: string;
   type: string;
-  [k: string]: unknown;
+  /** The row's data (feedRow, slimmed in the tenant's index): JSON, so the Tenant DO can return it. */
+  [k: string]: Json | undefined;
 }
 
 /**
@@ -103,20 +105,13 @@ export const NOT_IN_FEED = new Set([
  */
 export function feedRow(
   ev: RepoEvent,
-): { type: string; data: Record<string, unknown> } | null {
+): { type: string; data: JsonObject } | null {
   if (NOT_IN_FEED.has(ev.type)) return null;
-  const p = ev.payload as Record<string, unknown>;
+  const p = ev.payload;
   if (ev.type === "push") {
     // Ours (provenance): for whom, and the push's sessions (option, trailers ≤20).
-    const pv = p.provenance as
-      | {
-          on_behalf_of?: unknown;
-          session?: unknown;
-          sessions?: unknown;
-          sessions_truncated?: unknown;
-        }
-      | undefined;
-    const prov = pv
+    const pv = isJsonObject(p.provenance) ? p.provenance : {};
+    const prov = p.provenance
       ? {
           on_behalf_of: pv.on_behalf_of ?? null,
           session: pv.session ?? null,
@@ -137,7 +132,7 @@ export function feedRow(
   }
   let payload = p;
   if (ev.type === "workflow_run") {
-    const r = (p.workflow_run ?? {}) as Record<string, unknown>;
+    const r = isJsonObject(p.workflow_run) ? p.workflow_run : {};
     payload = {
       workflow_run: {
         id: r.id,
@@ -188,25 +183,27 @@ export const FEED_PARTICIPANTS = 20;
 /** Items a feed row's list keeps: the first FEED_LIST - 1 and the last. */
 export const FEED_LIST = 5;
 
-const cut = (v: unknown): unknown =>
+const cut = (v: Json): Json =>
   typeof v === "string" && v.length > FEED_TEXT
     ? v.slice(0, FEED_TEXT - 1) + "…"
     : v;
 /** An object's identity fields, in its own key order; `depth` more levels of objects so reduced. */
-const identity = (o: unknown, depth = 1): unknown => {
-  if (o === null || typeof o !== "object" || Array.isArray(o)) return cut(o);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
-    if (v === null || Array.isArray(v)) continue;
-    if (typeof v !== "object") {
+const identityOf = (o: JsonObject, depth: number): JsonObject => {
+  const out: JsonObject = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (v === null || v === undefined || Array.isArray(v)) continue;
+    if (!isJsonObject(v)) {
       if (IDENTITY.has(k)) out[k] = cut(v);
     } else if (depth > 0) {
-      const inner = identity(v, depth - 1) as Record<string, unknown>;
+      const inner = identityOf(v, depth - 1);
       if (Object.keys(inner).length) out[k] = inner;
     }
   }
   return out;
 };
+/** A value as a feed row keeps it: an object by its identity (identityOf), text cut. */
+const identity = (v: Json): Json =>
+  isJsonObject(v) ? identityOf(v, 1) : cut(v);
 const ends = <T>(a: T[]): T[] =>
   a.length > FEED_LIST ? [...a.slice(0, FEED_LIST - 1), ...a.slice(-1)] : a;
 
@@ -217,26 +214,23 @@ const ends = <T>(a: T[]): T[] =>
  * (and their objects', one level down), lists FEED_LIST items so reduced (the first ones and the
  * last), and `notify` its first FEED_PARTICIPANTS participants and its subject's identity.
  */
-export function slimData(
-  data: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+export function slimData(data: JsonObject): JsonObject {
+  const out: JsonObject = {};
   for (const [k, v] of Object.entries(data)) {
     if (k === "notify") {
-      const n = v as {
-        participants?: { login?: unknown; reason?: unknown }[];
-        subject?: unknown;
-      } | null;
+      const n = isJsonObject(v) ? v : null;
+      const ps = Array.isArray(n?.participants) ? n.participants : [];
       out.notify = {
-        participants: (n?.participants ?? [])
-          .slice(0, FEED_PARTICIPANTS)
-          .map((p) => ({ login: p.login, reason: p.reason })),
+        participants: ps.slice(0, FEED_PARTICIPANTS).map((p) => {
+          const o = isJsonObject(p) ? p : {};
+          return { login: o.login, reason: o.reason };
+        }),
         ...(n?.subject && typeof n.subject === "object"
           ? { subject: identity(n.subject) }
           : {}),
       };
     } else if (Array.isArray(v)) out[k] = ends(v).map((x) => identity(x));
-    else out[k] = identity(v);
+    else out[k] = v === undefined ? v : identity(v);
   }
   return out;
 }

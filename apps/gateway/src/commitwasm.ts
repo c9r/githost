@@ -3,6 +3,7 @@
 // the directories on their paths, become one undeltified pack of the new blobs, trees and commit,
 // plus the mirror's changes. No imports, no I/O: like wire.wasm, one instance per DO object.
 import wasmModule from "../build/commit.wasm";
+import { wasmExports } from "./wasm-exports";
 
 interface Exports {
   memory: WebAssembly.Memory;
@@ -59,8 +60,11 @@ const dec = new TextDecoder();
 export class Committer {
   private readonly x: Exports;
   constructor() {
-    this.x = new WebAssembly.Instance(wasmModule, {})
-      .exports as unknown as Exports;
+    this.x = wasmExports<Exports>(
+      new WebAssembly.Instance(wasmModule, {}),
+      { cg_alloc: true, cg_free: true, cg_commit: true, cg_encode: true },
+      "commit.wasm",
+    );
   }
 
   private call(

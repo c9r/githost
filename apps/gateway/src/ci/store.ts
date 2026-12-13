@@ -432,27 +432,26 @@ export class CiStore {
 
   runRow(id: number): RunRow | null {
     return (
-      (this.sql
-        .exec(`${RUN_SELECT} WHERE r.id = ?`, id)
-        .toArray()[0] as unknown as RunRow) ?? null
+      this.sql.exec<RunRow>(`${RUN_SELECT} WHERE r.id = ?`, id).toArray()[0] ??
+      null
     );
   }
   checkRow(id: number): CheckRow | null {
     const c = this.sql
-      .exec(`${CHECK_SELECT} WHERE c.id = ?`, id)
-      .toArray()[0] as unknown as CheckRow | undefined;
+      .exec<CheckRow>(`${CHECK_SELECT} WHERE c.id = ?`, id)
+      .toArray()[0];
     if (!c) return null;
     if (c.kind === "job") c.run_attempt = c.attempt;
     return c;
   }
   private jobsOf(runId: number, attempt: number): CheckRow[] {
     return this.sql
-      .exec(
+      .exec<CheckRow>(
         `${CHECK_SELECT} WHERE c.run_id = ? AND c.attempt = ? ORDER BY c.id`,
         runId,
         attempt,
       )
-      .toArray() as unknown as CheckRow[];
+      .toArray();
   }
 
   listRuns(
@@ -503,13 +502,13 @@ export class CiStore {
       .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ci_runs r${w}`, ...args)
       .one().n;
     const rows = this.sql
-      .exec(
+      .exec<RunRow>(
         `${RUN_SELECT}${w} ORDER BY r.id DESC LIMIT ? OFFSET ?`,
         ...args,
         limit,
         offset,
       )
-      .toArray() as unknown as RunRow[];
+      .toArray();
     return {
       total_count: total,
       workflow_runs: rows.map((r) => run(this.b, r)),
@@ -545,14 +544,14 @@ export class CiStore {
       )
       .one().n;
     const rows = this.sql
-      .exec(
+      .exec<CheckRow>(
         `${CHECK_SELECT} WHERE c.run_id = ? AND ${cond} ORDER BY c.id LIMIT ? OFFSET ?`,
         runId,
         a,
         limit,
         offset,
       )
-      .toArray() as unknown as CheckRow[];
+      .toArray();
     return { total_count: total, jobs: rows.map((j) => job(this.b, j)) };
   }
 
@@ -605,17 +604,20 @@ export class CiStore {
   private workflowRow(idOrFile: string): WorkflowRow | null {
     if (/^\d+$/.test(idOrFile))
       return (
-        (this.sql
-          .exec("SELECT * FROM ci_workflows WHERE id = ?", Number(idOrFile))
-          .toArray()[0] as unknown as WorkflowRow) ?? null
+        this.sql
+          .exec<WorkflowRow>(
+            "SELECT * FROM ci_workflows WHERE id = ?",
+            Number(idOrFile),
+          )
+          .toArray()[0] ?? null
       );
     const path = idOrFile.includes("/")
       ? idOrFile
       : `.github/workflows/${idOrFile}`;
     return (
-      (this.sql
-        .exec("SELECT * FROM ci_workflows WHERE path = ?", path)
-        .toArray()[0] as unknown as WorkflowRow) ?? null
+      this.sql
+        .exec<WorkflowRow>("SELECT * FROM ci_workflows WHERE path = ?", path)
+        .toArray()[0] ?? null
     );
   }
 
@@ -624,12 +626,12 @@ export class CiStore {
       .exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_workflows")
       .one().n;
     const rows = this.sql
-      .exec(
+      .exec<WorkflowRow>(
         "SELECT * FROM ci_workflows ORDER BY id LIMIT ? OFFSET ?",
         limit,
         offset,
       )
-      .toArray() as unknown as WorkflowRow[];
+      .toArray();
     return {
       total_count: total,
       workflows: rows.map((w) => workflowShape(this.b, w)),
@@ -1458,8 +1460,11 @@ export class CiStore {
   }
   private runPayload(r: RunRow) {
     const wf = this.sql
-      .exec("SELECT * FROM ci_workflows WHERE id = ?", r.workflow_id)
-      .one() as unknown as WorkflowRow;
+      .exec<WorkflowRow>(
+        "SELECT * FROM ci_workflows WHERE id = ?",
+        r.workflow_id,
+      )
+      .one();
     return {
       workflow_run: run(this.b, r),
       workflow: workflowShape(this.b, wf),
@@ -2417,26 +2422,26 @@ export class CiStore {
   }
   private statusRow(id: number): StatusRow | null {
     return (
-      (this.sql
-        .exec(
+      this.sql
+        .exec<StatusRow>(
           `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator WHERE s.id = ?`,
           id,
         )
-        .toArray()[0] as unknown as StatusRow) ?? null
+        .toArray()[0] ?? null
     );
   }
   listStatuses(ref: string, limit: number, offset: number) {
     const r = this.resolve(ref);
     if (!r) return err(404, `No commit found for SHA: ${ref}`);
     const rows = this.sql
-      .exec(
+      .exec<StatusRow>(
         `SELECT s.*, s.created_at AS updated_at, COALESCE(a.type, 'Bot') AS creator_type FROM ci_statuses s LEFT JOIN ci_actors a ON a.login = s.creator
          WHERE s.sha = ? ORDER BY s.id DESC LIMIT ? OFFSET ?`,
         r.sha,
         limit,
         offset,
       )
-      .toArray() as unknown as StatusRow[];
+      .toArray();
     const total = this.sql
       .exec<{ n: number }>(
         "SELECT COUNT(*) AS n FROM ci_statuses WHERE sha = ?",
@@ -2458,13 +2463,13 @@ export class CiStore {
       .toArray()
       .map((x) => x.state);
     const rows = this.sql
-      .exec(
+      .exec<StatusRow>(
         `${latest} ORDER BY s.context LIMIT ? OFFSET ?`,
         r.sha,
         limit,
         offset,
       )
-      .toArray() as unknown as StatusRow[];
+      .toArray();
     const state = states.some((s) => s === "failure" || s === "error")
       ? "failure"
       : !states.length || states.some((s) => s === "pending")
@@ -2850,13 +2855,13 @@ export class CiStore {
       )
       .one().n;
     const rows = this.sql
-      .exec(
+      .exec<CheckRow>(
         `${CHECK_SELECT} WHERE ${w} ORDER BY c.id DESC LIMIT ? OFFSET ?`,
         ...a,
         limit,
         offset,
       )
-      .toArray() as unknown as CheckRow[];
+      .toArray();
     return {
       total_count: total,
       check_runs: rows.map((c) => checkRun(this.b, c)),

@@ -11,6 +11,7 @@ import { fineGrainedWrite } from "../../auth/can";
 import type { Env } from "../../env";
 import { GhError, matchRoute, repoContext, ROUTES, userContext } from "../v3";
 import type { Authenticated } from "../../auth/authorize";
+import { messageOf } from "./rest";
 
 /** A repository the request touches, authorized once. */
 export interface RepoScope {
@@ -18,10 +19,13 @@ export interface RepoScope {
   auth: Authorized;
 }
 
-/** A REST answer, parsed; `status` ≥ 400 carries GitHub's `{message}` in `body`. */
+/**
+ * A REST answer, parsed; `status` ≥ 400 carries GitHub's `{message}` in `body`. The body is
+ * unchecked JSON: the resolvers read it with rest.ts.
+ */
 export interface Answer {
   status: number;
-  body: any;
+  body: unknown;
   headers: Headers;
 }
 
@@ -45,6 +49,12 @@ export function failOf(status: number, message: string): GqlFail {
     "INTERNAL",
     message || "Something went wrong while executing your query.",
   );
+}
+
+/** An error body's message, or "" (failOf's default then). */
+function errorMessage(body: unknown): string {
+  const m = messageOf(body);
+  return typeof m === "string" ? m : "";
 }
 
 export class Dispatcher {
@@ -85,13 +95,9 @@ export class Dispatcher {
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     sub: string,
     body?: unknown,
-  ): Promise<any> {
+  ): Promise<unknown> {
     const a = await this.call(scope, method, sub, body);
-    if (a.status >= 400)
-      throw failOf(
-        a.status,
-        typeof a.body?.message === "string" ? a.body.message : "",
-      );
+    if (a.status >= 400) throw failOf(a.status, errorMessage(a.body));
     return a.body;
   }
 
@@ -101,13 +107,9 @@ export class Dispatcher {
     method: "POST",
     path: string,
     body: unknown,
-  ): Promise<any> {
+  ): Promise<unknown> {
     const r = await this.run(null, method, path, body, a);
-    if (r.status >= 400)
-      throw failOf(
-        r.status,
-        typeof r.body?.message === "string" ? r.body.message : "",
-      );
+    if (r.status >= 400) throw failOf(r.status, errorMessage(r.body));
     return r.body;
   }
 

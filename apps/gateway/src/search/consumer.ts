@@ -10,7 +10,7 @@ import { budgetOf, engineFetch } from "../budget";
 import { repoStub } from "../env";
 import type { EngineCommit } from "./meta";
 import type { CommitWalk, Manifest, Segment } from "./repo";
-import { type IndexMessage, type SearchMessage, work } from "./message";
+import { type IndexMessage, work } from "./message";
 import { type SearchEnv, repoFullName } from "./seam";
 
 export const MAX_BATCH = 2;
@@ -156,13 +156,10 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
  * are our own `{repo}` or platform's `push` envelopes (src/search/message.ts).
  */
 export async function consume(
-  batch: MessageBatch<SearchMessage>,
+  batch: MessageBatch<unknown>,
   env: SearchEnv,
 ): Promise<void> {
-  const byRepo = new Map<
-    string,
-    { m: Message<SearchMessage>; w: IndexMessage }[]
-  >();
+  const byRepo = new Map<string, { m: Message<unknown>; w: IndexMessage }[]>();
   for (const m of batch.messages) {
     const w = work(m.body);
     if (w === null) {

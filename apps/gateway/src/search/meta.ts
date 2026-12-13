@@ -3,7 +3,7 @@
 // that kept rows and FTS5 tables of its own was deleted in v0.3.0.
 import type { MetaQuery } from "./metaquery";
 
-export interface RepoRow {
+export type RepoRow = {
   /** The repository's id (the merge's tie-break). */
   id?: number;
   repo: string;
@@ -13,7 +13,7 @@ export interface RepoRow {
   default_branch: string | null;
   created_at: number;
   pushed_at: number | null;
-}
+};
 
 export interface Sig {
   name: string;

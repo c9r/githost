@@ -5,7 +5,7 @@
 
 // ---- plans_account ----
 
-interface AccountRow {
+type AccountRow = {
   account: string;
   plan: string | null;
   source: string | null;
@@ -13,7 +13,7 @@ interface AccountRow {
   changed_at: number | null;
   storage_bytes: number;
   storage_level: number;
-}
+};
 
 const ACCOUNT_COLS =
   "account, plan, source, reason, changed_at, storage_bytes, storage_level";
@@ -23,11 +23,11 @@ function selectAccountRow(
   account: string,
 ): AccountRow | undefined {
   return sql
-    .exec<Record<string, SqlStorageValue>>(
+    .exec<AccountRow>(
       "SELECT " + ACCOUNT_COLS + " FROM plans_account WHERE account = ?",
       account,
     )
-    .toArray()[0] as unknown as AccountRow | undefined;
+    .toArray()[0];
 }
 
 function setPlanRow(
@@ -39,7 +39,7 @@ function setPlanRow(
   at: number,
 ): AccountRow {
   return sql
-    .exec<Record<string, SqlStorageValue>>(
+    .exec<AccountRow>(
       "INSERT INTO plans_account (account, plan, source, reason, changed_at) VALUES (?, ?, ?, ?, ?) " +
         "ON CONFLICT (account) DO UPDATE SET plan = excluded.plan, source = excluded.source, reason = excluded.reason, changed_at = excluded.changed_at " +
         "RETURNING " +
@@ -50,7 +50,7 @@ function setPlanRow(
       reason,
       at,
     )
-    .one() as unknown as AccountRow;
+    .one();
 }
 
 /** Add `delta` (which may be negative) to the account's storage total, never below 0; returns the new total. */
