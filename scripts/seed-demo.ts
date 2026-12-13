@@ -371,7 +371,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
   await api("POST", "/api/repos", { name: "orbit", writers: ["planner", "builder-7", "ines"], readers: ["auditor"] });
   const O = join(WORK, "orbit"); git(WORK, "clone", "-q", url("orbit", planner), O); git(O, "checkout", "-q", "-b", "main");
   commit(O, planner, "Start the orbit program's record", {
-    ".githost/config": "status: STATUS.md\nprojects: [projects/]\nplan: PLAN.md\n",
+    ".githost/config": "status: STATUS.md\nplan: PLAN.md\n",
     "PLAN.md": "---\ntitle: Orbit plan\nowner: ines\nupdated: 2026-11-28\n---\n\n# Orbit: the plan\n\nRoute every delivery in under a second, from one geocoder the whole fleet trusts.\n\n## Order\n\n1. Geocoding answers forward and reverse lookups.\n2. Billing reads regions from geocoding, not its own table.\n",
     "STATUS.md": "# Status\n\nOrbit routes deliveries for the fleet. Geocoding is live behind the routing agents; billing moves onto it next.\n\n## For you\n\n- Choose the billing cutover week: 49 or 50. Both are ready.\n- Approve the map data licence renewal before December 15.\n\n## In flight\n\n- **geocoding (builder-7):** reverse lookups, nearest named place within 2 km.\n- **billing (planner):** regions from geocoding.\n",
     "projects/geocoding/STATUS.md": "# Geocoding\n\n*builder-7, 2026-11-30*\n\nForward lookups are live at 38 ms p95; reverse lookups are in review.\n",
