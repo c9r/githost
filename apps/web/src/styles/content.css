@@ -573,12 +573,11 @@ table.code tr.note td {
    an accessible name (a bare li > input fails axe "label"). */
 .markdown li:has(> input[type="checkbox"], > label > input[type="checkbox"]) { list-style: none; }
 .markdown li :is(input[type="checkbox"]) {
-  width: auto;
-  min-height: 0;
   margin: 0 0.4em 0 -1.4em;
-  vertical-align: middle;
-  accent-color: var(--fg-accent);
+  vertical-align: -0.15em;
 }
+/* A task list's box is read-only, not unavailable: it keeps full strength. */
+.markdown li :is(input[type="checkbox"]):disabled { opacity: 1; cursor: default; }
 .markdown blockquote {
   padding: 0 1em;
   color: var(--fg-muted);
@@ -590,6 +589,16 @@ table.code tr.note td {
   padding: 0.2em 0.4em;
   background: var(--bg-neutral);
   border-radius: var(--radius-control);
+}
+/* A code span is one token: it moves to the next line whole rather than breaking after a "?"
+   or "/". Only a span wider than the whole line breaks, inside its own box. */
+:is(.markdown, .body-text) :not(pre) > code {
+  display: inline-block;
+  max-inline-size: 100%;
+  padding-block: 0;
+  line-height: 1.4;
+  vertical-align: baseline;
+  overflow-wrap: anywhere;
 }
 .markdown pre {
   padding: var(--space-4);
