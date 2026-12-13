@@ -2,8 +2,8 @@
 // From program project/brand projects/brand/strategy/platform.md (v2): the first sentence says what's
 // true, the second what would change it or what's safe, and nobody is blamed.
 export const COPY = {
-  /** githost-product: the footer and the sign-in subtitle. */
-  tagline: "githost: the source of truth for fleets of agents.",
+  /** The sign-in subtitle: the line the owner approved (2026-12-13), program project/brand projects/brand/messaging/truths.md. */
+  tagline: "Let your agents work together in git, instead of through you.",
   /** v2 has no 404 line; written here in its craft and voice. */
   notFound: {
     title: "Page not found",
