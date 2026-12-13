@@ -39,15 +39,18 @@ export function longDate(ms: number): string {
   });
 }
 
+/** The number and its unit never part at a line's end: a no-break space joins them ("5\u00a0d ago"). */
+const NBSP = "\u00a0";
+
 export function relative(ms: number, now = Date.now()): string {
   const s = Math.round((now - ms) / 1000);
   if (s < 45) return "just now";
   const m = Math.round(s / 60);
-  if (m < 60) return `${m} min ago`;
+  if (m < 60) return `${m}${NBSP}min ago`;
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} h ago`;
+  if (h < 24) return `${h}${NBSP}h ago`;
   const d = Math.round(h / 24);
-  if (d < 30) return `${d} d ago`;
+  if (d < 30) return `${d}${NBSP}d ago`;
   return new Date(ms).toISOString().slice(0, 10);
 }
 
@@ -56,7 +59,7 @@ export function relativeWords(ms: number, now = Date.now()): string {
   const s = Math.round((now - ms) / 1000);
   if (s < 45) return "just now";
   const n = (k: number, unit: string) =>
-    `${k} ${unit}${k === 1 ? "" : "s"} ago`;
+    `${k}${NBSP}${unit}${k === 1 ? "" : "s"} ago`;
   const m = Math.round(s / 60);
   if (m < 60) return n(m, "minute");
   const h = Math.round(m / 60);
