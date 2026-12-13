@@ -5006,9 +5006,12 @@ try {
         [`${R}/tags`, []],
         [`${R}/log`, ["ada"]],
         [`${R}/issues`, ["A public question"]],
-        [`${R}/issues/${issue.number}`, ["A public answer"]],
+        [
+          `${R}/issues/${issue.number}`,
+          ["A public answer", "</a> to comment."],
+        ],
         [`${R}/pulls`, ["Add a note"]],
-        [`${R}/pull/${pull.number}`, ["Add a note"]],
+        [`${R}/pull/${pull.number}`, ["Add a note", "</a> to comment."]],
         [`${R}/pull/${pull.number}/files`, ["notes.txt"]],
         [`${R}/pull/${pull.number}/commits`, ["Add a note"]],
         [`${R}/compare?base=main&head=feature`, ["notes.txt"]],
@@ -5032,6 +5035,16 @@ try {
           expect(r.html.includes(t), `${path}: missing "${t}"`);
         for (const t of VIEWER)
           expect(!r.html.includes(t), `${path}: a stranger sees ${t}`);
+        // Nothing to submit (every action says sign in instead), and the header offers both ways in.
+        expect(
+          !/<form[^>]*method="post"/i.test(r.html),
+          `${path}: a stranger is offered a form that posts`,
+        );
+        expect(
+          r.html.includes(`href="/signin?next=${encodeURIComponent(path)}"`) &&
+            r.html.includes("Get started"),
+          `${path}: the header doesn't offer Sign in (back here) and Get started`,
+        );
         // The same page costs a stranger no more than a signed-in reader: the ceiling holds.
         const n = async (cookie: string) =>
           Number(
@@ -5099,6 +5112,7 @@ try {
         `${R}/people`,
         `${R}/settings`,
         `${R}/search?q=plaza`,
+        `${R}/issues/new`,
         "/notifications",
         "/repos",
         "/new",

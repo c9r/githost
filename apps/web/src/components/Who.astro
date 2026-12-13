@@ -28,7 +28,7 @@ interface Props {
 }
 const { name, kind, link: linkProp = true, showKind = false, size = 20, forWhom = null, mark = true } = Astro.props;
 // Profiles need an account: signed out, a name is text.
-const link = linkProp && !!Astro.locals.me;
+const link = linkProp && Astro.locals.me !== null;
 const agent = kind === "agent" || kind === "Bot";
 ---
 <span class="who">
