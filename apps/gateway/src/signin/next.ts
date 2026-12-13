@@ -4,7 +4,14 @@
 // and the path must resolve to this origin.
 
 export function safeNext(v: unknown): string {
-  if (typeof v !== "string" || v.length > 2000 || !v.startsWith("/") || v.startsWith("//") || /[\x00-\x1f\x7f\\]/.test(v)) return "/";
+  if (
+    typeof v !== "string" ||
+    v.length > 2000 ||
+    !v.startsWith("/") ||
+    v.startsWith("//") ||
+    /[\x00-\x1f\x7f\\]/.test(v)
+  )
+    return "/";
   try {
     const base = "https://githost.invalid";
     return new URL(v, base).origin === base ? v : "/";

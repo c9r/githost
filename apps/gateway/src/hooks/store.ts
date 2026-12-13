@@ -22,7 +22,11 @@ export interface HookRow {
   config: HookConfig;
   created_at: number;
   updated_at: number;
-  last_response: { code: number | null; status: string; message: string | null };
+  last_response: {
+    code: number | null;
+    status: string;
+    message: string | null;
+  };
 }
 
 export interface DeliveryRow {
@@ -40,7 +44,11 @@ export interface DeliveryRow {
   attempt: number;
   /** `cut`: the body's length when it was longer than githost stores (MAX_STORED_BODY). */
   request: { headers: Record<string, string>; payload: string; cut?: number };
-  response: { headers: Record<string, string>; payload: string | null; cut?: number };
+  response: {
+    headers: Record<string, string>;
+    payload: string | null;
+    cut?: number;
+  };
   /** False when a redelivery can't send the original body (it was cut and its event has gone). */
   redeliverable?: boolean;
 }
@@ -64,15 +72,29 @@ const PRUNE_PAGE = 2_000;
 /** A body as stored: at most MAX_STORED_BODY characters, then a marker with its full length. */
 export function cutBody(body: string): { payload: string; cut?: number } {
   if (body.length <= MAX_STORED_BODY) return { payload: body };
-  return { payload: body.slice(0, MAX_STORED_BODY) + `\n[githost: cut at ${MAX_STORED_BODY.toLocaleString("en-US")} of ${body.length.toLocaleString("en-US")} characters]`, cut: body.length };
+  return {
+    payload:
+      body.slice(0, MAX_STORED_BODY) +
+      `\n[githost: cut at ${MAX_STORED_BODY.toLocaleString("en-US")} of ${body.length.toLocaleString("en-US")} characters]`,
+    cut: body.length,
+  };
 }
 
 /** Whether a stored request body is cut short (marked, or from before the marker). */
-export const isCut = (d: DeliveryRow): boolean => d.request.cut !== undefined || d.request.payload.length >= OLD_CUT;
+export const isCut = (d: DeliveryRow): boolean =>
+  d.request.cut !== undefined || d.request.payload.length >= OLD_CUT;
 
 /** One page of deliveries past 30 days, oldest first by delivered_at (src/retention.ts). */
 export function pruneDeliveries(sql: SqlStorage, now: number): number | null {
-  return prunePrefix(sql, { table: "hook_deliveries", key: "id", time: "delivered_at", cutoff: now - DELIVERY_KEEP_MS, keepMs: DELIVERY_KEEP_MS, page: PRUNE_PAGE, now }).next;
+  return prunePrefix(sql, {
+    table: "hook_deliveries",
+    key: "id",
+    time: "delivered_at",
+    cutoff: now - DELIVERY_KEEP_MS,
+    keepMs: DELIVERY_KEEP_MS,
+    page: PRUNE_PAGE,
+    now,
+  }).next;
 }
 
 // Frozen: version 1 of the Repo DO's "hooks" migrations (repo/schema.ts).
@@ -109,7 +131,16 @@ export function ensureHookTables(sql: SqlStorage): void {
   `);
 }
 
-type RawHook = { id: number; name: string; active: number; events: string; config: string; created_at: number; updated_at: number; last_response: string | null };
+type RawHook = {
+  id: number;
+  name: string;
+  active: number;
+  events: string;
+  config: string;
+  created_at: number;
+  updated_at: number;
+  last_response: string | null;
+};
 
 const hookOf = (r: RawHook): HookRow => ({
   id: r.id,
@@ -119,21 +150,32 @@ const hookOf = (r: RawHook): HookRow => ({
   config: JSON.parse(r.config),
   created_at: r.created_at,
   updated_at: r.updated_at,
-  last_response: r.last_response ? JSON.parse(r.last_response) : { code: null, status: "unused", message: null },
+  last_response: r.last_response
+    ? JSON.parse(r.last_response)
+    : { code: null, status: "unused", message: null },
 });
 
 export function listHooks(sql: SqlStorage): HookRow[] {
-  return sql.exec<RawHook>("SELECT * FROM hooks ORDER BY id LIMIT ?", MAX_HOOKS * 5).toArray().map(hookOf);
+  return sql
+    .exec<RawHook>("SELECT * FROM hooks ORDER BY id LIMIT ?", MAX_HOOKS * 5)
+    .toArray()
+    .map(hookOf);
 }
 
 export function getHook(sql: SqlStorage, id: number): HookRow | null {
-  const r = sql.exec<RawHook>("SELECT * FROM hooks WHERE id = ?", id).toArray()[0];
+  const r = sql
+    .exec<RawHook>("SELECT * FROM hooks WHERE id = ?", id)
+    .toArray()[0];
   return r ? hookOf(r) : null;
 }
 
-export function createHook(sql: SqlStorage, h: { name: string; active: boolean; events: string[]; config: HookConfig }): HookRow | { error: string } {
+export function createHook(
+  sql: SqlStorage,
+  h: { name: string; active: boolean; events: string[]; config: HookConfig },
+): HookRow | { error: string } {
   const n = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM hooks").one().n;
-  if (n >= MAX_HOOKS) return { error: `a repository has at most ${MAX_HOOKS} hooks` };
+  if (n >= MAX_HOOKS)
+    return { error: `a repository has at most ${MAX_HOOKS} hooks` };
   const now = Date.now();
   sql.exec(
     "INSERT INTO hooks (name, active, events, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -144,10 +186,17 @@ export function createHook(sql: SqlStorage, h: { name: string; active: boolean; 
     now,
     now,
   );
-  return getHook(sql, sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id)!;
+  return getHook(
+    sql,
+    sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id,
+  )!;
 }
 
-export function updateHook(sql: SqlStorage, id: number, u: { active?: boolean; events?: string[]; config?: Partial<HookConfig> }): HookRow | null {
+export function updateHook(
+  sql: SqlStorage,
+  id: number,
+  u: { active?: boolean; events?: string[]; config?: Partial<HookConfig> },
+): HookRow | null {
   const h = getHook(sql, id);
   if (!h) return null;
   const config = { ...h.config, ...u.config };
@@ -171,31 +220,69 @@ export function deleteHook(sql: SqlStorage, id: number): boolean {
 /** Active hooks subscribed to `type` (`*` subscribes to everything). */
 export function hooksFor(sql: SqlStorage, type: string): number[] {
   return listHooks(sql)
-    .filter((h) => h.active && (h.events.includes("*") || h.events.includes(type)))
+    .filter(
+      (h) => h.active && (h.events.includes("*") || h.events.includes(type)),
+    )
     .slice(0, MAX_HOOKS)
     .map((h) => h.id);
 }
 
-type RawDelivery = Omit<DeliveryRow, "redelivery" | "request" | "response" | "redeliverable"> & { redelivery: number; request: string; response: string };
+type RawDelivery = Omit<
+  DeliveryRow,
+  "redelivery" | "request" | "response" | "redeliverable"
+> & { redelivery: number; request: string; response: string };
 
-const deliveryOf = (r: RawDelivery): DeliveryRow => ({ ...r, redelivery: !!r.redelivery, request: JSON.parse(r.request), response: JSON.parse(r.response) });
+const deliveryOf = (r: RawDelivery): DeliveryRow => ({
+  ...r,
+  redelivery: !!r.redelivery,
+  request: JSON.parse(r.request),
+  response: JSON.parse(r.response),
+});
 
 /** Newest first; `before` is a delivery id (the cursor). */
-export function deliveries(sql: SqlStorage, hookId: number, perPage: number, before: number | null): DeliveryRow[] {
+export function deliveries(
+  sql: SqlStorage,
+  hookId: number,
+  perPage: number,
+  before: number | null,
+): DeliveryRow[] {
   return sql
-    .exec<RawDelivery>("SELECT * FROM hook_deliveries WHERE hook_id = ? AND id < ? ORDER BY id DESC LIMIT ?", hookId, before ?? Number.MAX_SAFE_INTEGER, perPage)
+    .exec<RawDelivery>(
+      "SELECT * FROM hook_deliveries WHERE hook_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
+      hookId,
+      before ?? Number.MAX_SAFE_INTEGER,
+      perPage,
+    )
     .toArray()
     .map(deliveryOf);
 }
 
-export function getDelivery(sql: SqlStorage, hookId: number, id: number): DeliveryRow | null {
-  const r = sql.exec<RawDelivery>("SELECT * FROM hook_deliveries WHERE hook_id = ? AND id = ?", hookId, id).toArray()[0];
+export function getDelivery(
+  sql: SqlStorage,
+  hookId: number,
+  id: number,
+): DeliveryRow | null {
+  const r = sql
+    .exec<RawDelivery>(
+      "SELECT * FROM hook_deliveries WHERE hook_id = ? AND id = ?",
+      hookId,
+      id,
+    )
+    .toArray()[0];
   return r ? deliveryOf(r) : null;
 }
 
-export function recordDelivery(sql: SqlStorage, d: Omit<DeliveryRow, "id">): number {
+export function recordDelivery(
+  sql: SqlStorage,
+  d: Omit<DeliveryRow, "id">,
+): number {
   const req = { headers: d.request.headers, ...cutBody(d.request.payload) };
-  const res = { headers: d.response.headers, ...(d.response.payload === null ? { payload: null } : cutBody(d.response.payload)) };
+  const res = {
+    headers: d.response.headers,
+    ...(d.response.payload === null
+      ? { payload: null }
+      : cutBody(d.response.payload)),
+  };
   sql.exec(
     `INSERT INTO hook_deliveries (guid, hook_id, event, action, event_seq, redelivery, status_code, status, duration, delivered_at, attempt, request, response)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -213,13 +300,23 @@ export function recordDelivery(sql: SqlStorage, d: Omit<DeliveryRow, "id">): num
     JSON.stringify(req),
     JSON.stringify(res),
   );
-  const id = sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id;
+  const id = sql
+    .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
+    .one().id;
   sql.exec(
     "UPDATE hooks SET last_response = ? WHERE id = ?",
-    JSON.stringify({ code: d.status_code || null, status: d.status_code >= 200 && d.status_code < 300 ? "active" : "failed", message: d.status }),
+    JSON.stringify({
+      code: d.status_code || null,
+      status: d.status_code >= 200 && d.status_code < 300 ? "active" : "failed",
+      message: d.status,
+    }),
     d.hook_id,
   );
-  sql.exec("DELETE FROM hook_deliveries WHERE hook_id = ? AND id <= ?", d.hook_id, id - KEEP_DELIVERIES);
+  sql.exec(
+    "DELETE FROM hook_deliveries WHERE hook_id = ? AND id <= ?",
+    d.hook_id,
+    id - KEEP_DELIVERIES,
+  );
   return id;
 }
 
@@ -237,26 +334,68 @@ export interface DeliveryMessage {
 }
 
 /** A delivery GUID that's the same for every attempt of one event to one hook (idempotency). */
-export async function deliveryGuid(eventId: string, hookId: number): Promise<string> {
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${eventId}/${hookId}`)));
-  const h = [...d.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+export async function deliveryGuid(
+  eventId: string,
+  hookId: number,
+): Promise<string> {
+  const d = new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`${eventId}/${hookId}`),
+    ),
+  );
+  const h = [...d.slice(0, 16)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
 /** The repository and sender objects GitHub adds to every payload. */
-export function deliveryBody(ev: RepoEvent, origin: string, sql?: SqlStorage): Record<string, unknown> {
-  const [owner, name] = ev.repo.full_name.includes("/") ? ev.repo.full_name.split("/", 2) : ["acceptance", ev.repo.full_name];
+export function deliveryBody(
+  ev: RepoEvent,
+  origin: string,
+  sql?: SqlStorage,
+): Record<string, unknown> {
+  const [owner, name] = ev.repo.full_name.includes("/")
+    ? ev.repo.full_name.split("/", 2)
+    : ["acceptance", ev.repo.full_name];
   // Comments: GitHub's `comment` and `issue` / `pull_request` objects (hooks/conversation.ts).
-  const shaped = sql && CONVERSATION_EVENTS.has(ev.type) ? conversationPayload(sql, ev, handleOf(ev.repo.full_name), owner, name, origin) : null;
+  const shaped =
+    sql && CONVERSATION_EVENTS.has(ev.type)
+      ? conversationPayload(
+          sql,
+          ev,
+          handleOf(ev.repo.full_name),
+          owner,
+          name,
+          origin,
+        )
+      : null;
   return {
-    ...(shaped ?? { ...(ev.action ? { action: ev.action } : {}), ...ev.payload }),
-    repository: repositoryObject(ev.repo.id, owner, name, ev.repo.visibility, origin),
+    ...(shaped ?? {
+      ...(ev.action ? { action: ev.action } : {}),
+      ...ev.payload,
+    }),
+    repository: repositoryObject(
+      ev.repo.id,
+      owner,
+      name,
+      ev.repo.visibility,
+      origin,
+    ),
     sender: { login: ev.actor.login, id: ev.actor.id, type: ev.actor.type },
   };
 }
 
-export function repositoryObject(id: number, owner: string, name: string, visibility: string, origin: string) {
-  const full = owner === "acceptance" && !name.includes("/") ? name : `${owner}/${name}`;
+export function repositoryObject(
+  id: number,
+  owner: string,
+  name: string,
+  visibility: string,
+  origin: string,
+) {
+  const full =
+    owner === "acceptance" && !name.includes("/") ? name : `${owner}/${name}`;
   return {
     id,
     name,

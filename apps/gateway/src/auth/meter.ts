@@ -11,7 +11,11 @@ import type { Meter, RateState } from "../accounts/ratelimit";
 /** Who was charged, so a conditional request that answers 200 can be charged afterwards. */
 export type Charged =
   | { kind: "account"; login: string; tokenId: string | null }
-  | { kind: "job"; repo: string; job: { run: number; job: number; att: number } }
+  | {
+      kind: "job";
+      repo: string;
+      job: { run: number; job: number; att: number };
+    }
   | { kind: "admin" }
   | { kind: "anonymous" };
 
@@ -42,7 +46,13 @@ export function asUi<T>(fn: () => T): T {
 export function metered<T>(meter: Meter, fn: (m: MeterCtx) => T): T {
   // Taken already when the UI reads (its GETs aren't charged, refused or reported: the page view
   // is, index.ts UiApi). The UI's writes (every form post) are charged as any client's (H4 3).
-  const m: MeterCtx = { meter, taken: ui.getStore() === true && meter.resource !== "web" && !meter.write, rate: null, who: null, userId: null };
+  const m: MeterCtx = {
+    meter,
+    taken: ui.getStore() === true && meter.resource !== "web" && !meter.write,
+    rate: null,
+    who: null,
+    userId: null,
+  };
   return als.run(m, () => fn(m));
 }
 
@@ -59,8 +69,10 @@ export function takeMeter(): MeterCtx | null {
   return m;
 }
 
-export const DOCS_PRIMARY = "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api";
-export const DOCS_SECONDARY = "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits";
+export const DOCS_PRIMARY =
+  "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api";
+export const DOCS_SECONDARY =
+  "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits";
 
 /** A refusal: primary 403, secondary 429 (with Retry-After), in GitHub's words. */
 export class RateLimited extends Error {
@@ -97,7 +109,9 @@ export function rateHeaders(m: MeterCtx): Record<string, string> {
   const out: Record<string, string> = { "x-ratelimit-limit": String(b.limit) };
   // Anonymous callers: the binding says only yes or no, so Remaining and Used are sent on a refusal only.
   if (!r.anonymous || r.refused) {
-    out["x-ratelimit-remaining"] = String(r.refused === "primary" ? 0 : b.remaining);
+    out["x-ratelimit-remaining"] = String(
+      r.refused === "primary" ? 0 : b.remaining,
+    );
     out["x-ratelimit-used"] = String(b.used);
   }
   out["x-ratelimit-reset"] = String(b.reset);
@@ -117,4 +131,9 @@ export function coreMeter(write: boolean): Meter {
 
 /** The header the web UI sets on the first gateway call of each page it renders (honored only through UiApi). */
 export const PAGE_VIEW_HEADER = "x-githost-page-view";
-export const PAGE_VIEW: Meter = { resource: "web", cost: 1, write: false, conditional: false };
+export const PAGE_VIEW: Meter = {
+  resource: "web",
+  cost: 1,
+  write: false,
+  conditional: false,
+};

@@ -13,9 +13,14 @@ interface ApplyEventMessage {
 
 /** Retries while Stripe can't be read: 10 s doubling to 6 h, about three and a half days in all (as long as Stripe retries its own deliveries). */
 const MAX_ATTEMPTS = 24;
-const retryDelay = (attempts: number): number => Math.min(10_000 * 2 ** attempts, 6 * 3600_000);
+const retryDelay = (attempts: number): number =>
+  Math.min(10_000 * 2 ** attempts, 6 * 3600_000);
 
-async function receiveBillingMessage(access: Billing.Access | null, message: BillingMessage, row: Queue.Row): Promise<Queue.Receipt> {
+async function receiveBillingMessage(
+  access: Billing.Access | null,
+  message: BillingMessage,
+  row: Queue.Row,
+): Promise<Queue.Receipt> {
   switch (message.type) {
     case "billing/apply-event": {
       // Billing switched off (or the account gone) since the event was queued: nothing to apply.
@@ -29,7 +34,14 @@ async function receiveBillingMessage(access: Billing.Access | null, message: Bil
           BillingOps.failEvent(access, message.event, e.message);
           return { done: true };
         }
-        console.warn("stripe " + message.event.id + ": attempt " + (row.attempts + 1) + ": " + e.message);
+        console.warn(
+          "stripe " +
+            message.event.id +
+            ": attempt " +
+            (row.attempts + 1) +
+            ": " +
+            e.message,
+        );
         return { done: false, retryAt: Date.now() + retryDelay(row.attempts) };
       }
     }

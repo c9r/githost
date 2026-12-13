@@ -40,13 +40,29 @@ const TABLE =
 /** The (aspect, version) pairs this object has applied, as "aspect/version". */
 export function appliedMigrations(sql: SqlStorage): Set<string> {
   sql.exec(TABLE);
-  return new Set(sql.exec<{ aspect: string; version: number }>("SELECT aspect, version FROM _migrations").toArray().map((r) => r.aspect + "/" + r.version));
+  return new Set(
+    sql
+      .exec<{ aspect: string; version: number }>(
+        "SELECT aspect, version FROM _migrations",
+      )
+      .toArray()
+      .map((r) => r.aspect + "/" + r.version),
+  );
 }
 
 /** Record an applied migration (for runners of their own, such as a DO's D1 migrations). */
-export function recordMigration(sql: SqlStorage, m: Pick<Migration, "aspect" | "version" | "name">): void {
+export function recordMigration(
+  sql: SqlStorage,
+  m: Pick<Migration, "aspect" | "version" | "name">,
+): void {
   sql.exec(TABLE);
-  sql.exec("INSERT OR IGNORE INTO _migrations (aspect, version, name, at) VALUES (?, ?, ?, ?)", m.aspect, m.version, m.name, Date.now());
+  sql.exec(
+    "INSERT OR IGNORE INTO _migrations (aspect, version, name, at) VALUES (?, ?, ?, ?)",
+    m.aspect,
+    m.version,
+    m.name,
+    Date.now(),
+  );
 }
 
 /**
@@ -57,7 +73,10 @@ export function checkMigrations(list: readonly Migration[]): void {
   const next = new Map<string, number>();
   for (const m of list) {
     const want = next.get(m.aspect) ?? 1;
-    if (m.version !== want) throw new Error(`migrations: ${m.aspect} version ${m.version} where ${want} was due (${m.name})`);
+    if (m.version !== want)
+      throw new Error(
+        `migrations: ${m.aspect} version ${m.version} where ${want} was due (${m.name})`,
+      );
     next.set(m.aspect, want + 1);
   }
 }
@@ -71,7 +90,10 @@ const checked = new WeakSet<readonly Migration[]>();
  * left alone: expand-then-contract means this code can still serve that state. Returns the
  * entries applied.
  */
-export function applyAspectMigrations(storage: DurableObjectStorage, list: readonly Migration[]): Migration[] {
+export function applyAspectMigrations(
+  storage: DurableObjectStorage,
+  list: readonly Migration[],
+): Migration[] {
   if (!checked.has(list)) {
     checkMigrations(list);
     checked.add(list);
@@ -101,4 +123,7 @@ export function tryExec(sql: SqlStorage, stmt: string): void {
 }
 
 /** Version 1 of an aspect from before versions began: its old idempotent schema code, frozen. */
-export const baseline = (aspect: string, run: (storage: DurableObjectStorage) => void): Migration => ({ aspect, version: 1, name: "baseline", run });
+export const baseline = (
+  aspect: string,
+  run: (storage: DurableObjectStorage) => void,
+): Migration => ({ aspect, version: 1, name: "baseline", run });

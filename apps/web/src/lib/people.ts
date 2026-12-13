@@ -40,11 +40,22 @@ export interface PeoplePage {
   trimmed: boolean;
 }
 
-const ROLES: readonly ExactRole[] = ["read", "triage", "write", "maintain", "admin"];
-const roleOf = (v: unknown): ExactRole => (ROLES.includes(v as ExactRole) ? (v as ExactRole) : "read");
+const ROLES: readonly ExactRole[] = [
+  "read",
+  "triage",
+  "write",
+  "maintain",
+  "admin",
+];
+const roleOf = (v: unknown): ExactRole =>
+  ROLES.includes(v as ExactRole) ? (v as ExactRole) : "read";
 const rankOf = (r: ExactRole) => ROLES.indexOf(r);
 const KINDS: readonly SourceKind[] = ["owner", "org", "team", "direct"];
-const GROUPS: readonly { key: GroupKey; title: string; roles: readonly ExactRole[] }[] = [
+const GROUPS: readonly {
+  key: GroupKey;
+  title: string;
+  roles: readonly ExactRole[];
+}[] = [
   { key: "admin", title: "Admin", roles: ["admin"] },
   { key: "write", title: "Write", roles: ["maintain", "write"] },
   { key: "read", title: "Read", roles: ["triage", "read"] },
@@ -58,27 +69,69 @@ export function personOf(j: Json): Person | null {
   const login = str(j.login);
   if (!login || (j.type !== "User" && j.type !== "Bot")) return null;
   // agent_owner is {login, type} (API.md).
-  const owner = j.agent_owner && typeof j.agent_owner === "object" ? str((j.agent_owner as Json).login) : null;
-  const sources = (Array.isArray(j.sources) ? (j.sources as Json[]) : []).flatMap((s): PersonSource[] => {
-    const kind = s && KINDS.includes(s.kind as SourceKind) ? (s.kind as SourceKind) : null;
+  const owner =
+    j.agent_owner && typeof j.agent_owner === "object"
+      ? str((j.agent_owner as Json).login)
+      : null;
+  const sources = (
+    Array.isArray(j.sources) ? (j.sources as Json[]) : []
+  ).flatMap((s): PersonSource[] => {
+    const kind =
+      s && KINDS.includes(s.kind as SourceKind) ? (s.kind as SourceKind) : null;
     if (!kind) return [];
     const role = str(s.role_name) ? roleOf(s.role_name) : undefined;
-    return [{ kind, ...(str(s.team) ? { team: str(s.team)! } : {}), ...(role ? { role } : {}) }];
+    return [
+      {
+        kind,
+        ...(str(s.team) ? { team: str(s.team)! } : {}),
+        ...(role ? { role } : {}),
+      },
+    ];
   });
   // Highest first, as the API promises; sorting again costs nothing and keeps the row right if it doesn't.
-  sources.sort((a, b) => (b.role ? rankOf(b.role) : -1) - (a.role ? rankOf(a.role) : -1));
-  const refs = Array.isArray(j.ref_patterns) ? (j.ref_patterns as unknown[]).filter((x): x is string => typeof x === "string") : null;
-  return { login, type: j.type as "User" | "Bot", owner, role: roleOf(j.role_name), sources, refs };
+  sources.sort(
+    (a, b) => (b.role ? rankOf(b.role) : -1) - (a.role ? rankOf(a.role) : -1),
+  );
+  const refs = Array.isArray(j.ref_patterns)
+    ? (j.ref_patterns as unknown[]).filter(
+        (x): x is string => typeof x === "string",
+      )
+    : null;
+  return {
+    login,
+    type: j.type as "User" | "Bot",
+    owner,
+    role: roleOf(j.role_name),
+    sources,
+    refs,
+  };
 }
 
 /** People in their groups, each by login; empty groups left out. */
 export function groupPeople(people: readonly Person[]): PeopleGroup[] {
-  return GROUPS.map((g) => ({ key: g.key, title: g.title, people: people.filter((p) => g.roles.includes(p.role)).sort((a, b) => a.login.localeCompare(b.login)) })).filter((g) => g.people.length > 0);
+  return GROUPS.map((g) => ({
+    key: g.key,
+    title: g.title,
+    people: people
+      .filter((p) => g.roles.includes(p.role))
+      .sort((a, b) => a.login.localeCompare(b.login)),
+  })).filter((g) => g.people.length > 0);
 }
 
 /** A page of the repository's people (one API call). */
-export async function loadPeople(api: Api, repo: string, after: string | null): Promise<PeoplePage> {
+export async function loadPeople(
+  api: Api,
+  repo: string,
+  after: string | null,
+): Promise<PeoplePage> {
   const r = await api.people(repo, after ? { after } : {});
-  const people = (r.items as Json[]).map(personOf).filter((p): p is Person => p !== null);
-  return { groups: groupPeople(people), shown: people.length, next: r.next, trimmed: r.trimmed };
+  const people = (r.items as Json[])
+    .map(personOf)
+    .filter((p): p is Person => p !== null);
+  return {
+    groups: groupPeople(people),
+    shown: people.length,
+    next: r.next,
+    trimmed: r.trimmed,
+  };
 }

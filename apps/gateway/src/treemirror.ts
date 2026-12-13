@@ -18,7 +18,10 @@ export const BYTES_FROM = 1_000;
 /** Rows per `tree-delta` page: one alarm pass applies at most this many. */
 export const PAGE_ROWS = 5_000;
 
-const get = (sql: SqlStorage, k: string): string | null => sql.exec<{ v: string }>("SELECT v FROM tree_state WHERE k = ?", k).toArray()[0]?.v ?? null;
+const get = (sql: SqlStorage, k: string): string | null =>
+  sql
+    .exec<{ v: string }>("SELECT v FROM tree_state WHERE k = ?", k)
+    .toArray()[0]?.v ?? null;
 const set = (sql: SqlStorage, k: string, v: string | null): void => {
   if (v === null) sql.exec("DELETE FROM tree_state WHERE k = ?", k);
   else sql.exec("INSERT OR REPLACE INTO tree_state VALUES (?, ?)", k, v);
@@ -26,7 +29,11 @@ const set = (sql: SqlStorage, k: string, v: string | null): void => {
 
 /** Whether the rows describe `tip` of `ref`, so a commit on it can read them. */
 export function current(sql: SqlStorage, ref: string, tip: string): boolean {
-  return get(sql, "ref") === ref && get(sql, "built_from") === tip && get(sql, "target") === null;
+  return (
+    get(sql, "ref") === ref &&
+    get(sql, "built_from") === tip &&
+    get(sql, "target") === null
+  );
 }
 
 /**
@@ -40,9 +47,18 @@ export function enable(sql: SqlStorage, ref: string): boolean {
 }
 
 /** Whether the mirror is kept, and stale: the alarm has a pass to run. */
-export function stale(sql: SqlStorage, ref: string | null, tip: string | null): boolean {
+export function stale(
+  sql: SqlStorage,
+  ref: string | null,
+  tip: string | null,
+): boolean {
   const kept = get(sql, "ref");
-  return kept !== null && (kept !== ref || get(sql, "built_from") !== tip || get(sql, "target") !== null);
+  return (
+    kept !== null &&
+    (kept !== ref ||
+      get(sql, "built_from") !== tip ||
+      get(sql, "target") !== null)
+  );
 }
 
 /** Every prefix directory of each path's directory, the root ("") first. */
@@ -50,7 +66,8 @@ export function dirsOn(paths: string[]): string[] {
   const out = new Set<string>([""]);
   for (const p of paths) {
     const parts = p.split("/").slice(0, -1);
-    for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join("/"));
+    for (let i = 1; i <= parts.length; i++)
+      out.add(parts.slice(0, i).join("/"));
   }
   return [...out];
 }
@@ -60,17 +77,34 @@ export function dirsOn(paths: string[]): string[] {
  * aren't read. A directory with no rows doesn't exist and is left out. A large one read as rows
  * is returned in `cache`, to have its bytes stored once they are encoded.
  */
-export function read(sql: SqlStorage, dirs: string[]): { dirs: Record<string, Row[]>; raw: Record<string, Uint8Array>; cache: string[] } {
+export function read(
+  sql: SqlStorage,
+  dirs: string[],
+): {
+  dirs: Record<string, Row[]>;
+  raw: Record<string, Uint8Array>;
+  cache: string[];
+} {
   const out: Record<string, Row[]> = {};
   const raw: Record<string, Uint8Array> = {};
   const cache: string[] = [];
   for (const d of dirs) {
-    const b = sql.exec<{ data: ArrayBuffer }>("SELECT data FROM tree_bytes WHERE dir = ?", d).toArray()[0];
+    const b = sql
+      .exec<{ data: ArrayBuffer }>(
+        "SELECT data FROM tree_bytes WHERE dir = ?",
+        d,
+      )
+      .toArray()[0];
     if (b) {
       raw[d] = new Uint8Array(b.data);
       continue;
     }
-    const rows = sql.exec<{ name: string; mode: number; oid: string }>("SELECT name, mode, oid FROM tree_rows WHERE dir = ?", d).toArray();
+    const rows = sql
+      .exec<{ name: string; mode: number; oid: string }>(
+        "SELECT name, mode, oid FROM tree_rows WHERE dir = ?",
+        d,
+      )
+      .toArray();
     if (!rows.length) continue;
     out[d] = rows.map((r) => [r.name, r.mode, r.oid]);
     if (rows.length >= BYTES_FROM) cache.push(d);
@@ -79,7 +113,11 @@ export function read(sql: SqlStorage, dirs: string[]): { dirs: Record<string, Ro
 }
 
 /** Store a large directory's encoded tree (the one the rows describe now). */
-export function cacheBytes(sql: SqlStorage, dir: string, data: Uint8Array): void {
+export function cacheBytes(
+  sql: SqlStorage,
+  dir: string,
+  data: Uint8Array,
+): void {
   sql.exec("INSERT OR REPLACE INTO tree_bytes VALUES (?, ?)", dir, data);
 }
 
@@ -99,13 +137,24 @@ export function advance(
     // A removed directory (emptied by the commit) loses its cached bytes too.
     sql.exec("DELETE FROM tree_bytes WHERE dir = ?", d ? `${d}/${n}` : n);
   }
-  for (const [d, n, m, o] of upserts) sql.exec("INSERT OR REPLACE INTO tree_rows VALUES (?, ?, ?, ?)", d, n, m, o);
+  for (const [d, n, m, o] of upserts)
+    sql.exec(
+      "INSERT OR REPLACE INTO tree_rows VALUES (?, ?, ?, ?)",
+      d,
+      n,
+      m,
+      o,
+    );
   for (const [d, b] of Object.entries(trees)) cacheBytes(sql, d, b);
   set(sql, "built_from", commit);
 }
 
 /** What the alarm's pass should ask the engine next, or null when the mirror is current. */
-export function due(sql: SqlStorage, ref: string | null, tip: string | null): { from: string | null; to: string; after: string | null } | null {
+export function due(
+  sql: SqlStorage,
+  ref: string | null,
+  tip: string | null,
+): { from: string | null; to: string; after: string | null } | null {
   const kept = get(sql, "ref");
   if (kept === null) return null;
   if (kept !== ref) {
@@ -129,11 +178,16 @@ export function due(sql: SqlStorage, ref: string | null, tip: string | null): { 
 }
 
 /** Apply one `tree-delta` page. Returns whether the rebuild reached its target. */
-export function applyPage(sql: SqlStorage, dirs: [string, Row[] | null][], next: string | null): boolean {
+export function applyPage(
+  sql: SqlStorage,
+  dirs: [string, Row[] | null][],
+  next: string | null,
+): boolean {
   for (const [d, rows] of dirs) {
     sql.exec("DELETE FROM tree_rows WHERE dir = ?", d);
     sql.exec("DELETE FROM tree_bytes WHERE dir = ?", d);
-    for (const [n, m, o] of rows ?? []) sql.exec("INSERT INTO tree_rows VALUES (?, ?, ?, ?)", d, n, m, o);
+    for (const [n, m, o] of rows ?? [])
+      sql.exec("INSERT INTO tree_rows VALUES (?, ?, ?, ?)", d, n, m, o);
   }
   if (next !== null) {
     set(sql, "next", next);
@@ -146,12 +200,21 @@ export function applyPage(sql: SqlStorage, dirs: [string, Row[] | null][], next:
 }
 
 /** For tests and the bench: the mirror's state. */
-export function stats(sql: SqlStorage): { ref: string | null; built_from: string | null; target: string | null; rows: number; bytes_dirs: number } {
+export function stats(sql: SqlStorage): {
+  ref: string | null;
+  built_from: string | null;
+  target: string | null;
+  rows: number;
+  bytes_dirs: number;
+} {
   return {
     ref: get(sql, "ref"),
     built_from: get(sql, "built_from"),
     target: get(sql, "target"),
-    rows: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM tree_rows").one().n,
-    bytes_dirs: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM tree_bytes").one().n,
+    rows: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM tree_rows").one()
+      .n,
+    bytes_dirs: sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM tree_bytes")
+      .one().n,
   };
 }

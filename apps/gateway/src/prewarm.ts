@@ -28,7 +28,11 @@ const REMEMBERED = 1000;
 const warmed = new Map<string, number>();
 
 /** Start the engine of the repository stored as `key` (`r<id>`) for a signed-in `who`, without waiting for it. */
-export function prewarm(env: Env, key: string, who: Pick<Subject, "type">): void {
+export function prewarm(
+  env: Env,
+  key: string,
+  who: Pick<Subject, "type">,
+): void {
   if (who.type === "Anonymous") return;
   const now = Date.now();
   const at = warmed.get(key);

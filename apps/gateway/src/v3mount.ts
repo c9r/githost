@@ -36,11 +36,21 @@ export interface Route {
   handler(ctx: V3Ctx): Promise<Response>;
 }
 
-export function v3json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
+export function v3json(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
+  });
 }
 
 const DOCS = "https://docs.github.com/rest";
 /** A GitHub-shaped error response (for handlers that return rather than throw). */
-export const ghError = (status: number, message: string, extra: Record<string, unknown> = {}) =>
-  v3json({ message, documentation_url: DOCS, ...extra }, status);
+export const ghError = (
+  status: number,
+  message: string,
+  extra: Record<string, unknown> = {},
+) => v3json({ message, documentation_url: DOCS, ...extra }, status);

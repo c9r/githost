@@ -22,9 +22,23 @@ import {
   bundle,
   withHeaders,
 } from "./http";
-import { commentJson, issueEventJson, issueJson, labelJson, milestoneJson, reactionJson } from "./shape";
+import {
+  commentJson,
+  issueEventJson,
+  issueJson,
+  labelJson,
+  milestoneJson,
+  reactionJson,
+} from "./shape";
 import { viewer } from "../pulls/viewer";
-import { fullOf, type IssueData, type IssuePatch, REACTIONS, type Reaction, type Who } from "./store";
+import {
+  fullOf,
+  type IssueData,
+  type IssuePatch,
+  REACTIONS,
+  type Reaction,
+  type Who,
+} from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 
@@ -33,64 +47,140 @@ async function issueOr404(c: CollabCtx, n: number): Promise<IssueData> {
 }
 
 /** Resolve logins to collaborators (one lookup); unknown logins are refused, as GitHub does. */
-export async function collaborators(c: CollabCtx, logins: string[], field: string): Promise<Who[]> {
+export async function collaborators(
+  c: CollabCtx,
+  logins: string[],
+  field: string,
+): Promise<Who[]> {
   if (!logins.length) return [];
   const all = await c.collaborators();
   return logins.map((l) => {
     const w = all.find((x) => x.login.toLowerCase() === l.toLowerCase());
-    return w ? { login: w.login, kind: w.kind } : fail(422, `${field}: ${l} cannot be assigned in this repository`);
+    return w
+      ? { login: w.login, kind: w.kind }
+      : fail(422, `${field}: ${l} cannot be assigned in this repository`);
   });
 }
 
-const triage = (c: CollabCtx, pull: boolean) => c.can(pull ? "pulls:triage" : "issues:triage");
+const triage = (c: CollabCtx, pull: boolean) =>
+  c.can(pull ? "pulls:triage" : "issues:triage");
 
 /** Patch fields a caller may set: everything with triage, else title/body/state on their own. */
-async function patchFrom(c: CollabCtx, v: Record<string, unknown>, issue: IssueData | null): Promise<IssuePatch> {
+async function patchFrom(
+  c: CollabCtx,
+  v: Record<string, unknown>,
+  issue: IssueData | null,
+): Promise<IssuePatch> {
   const mayTriage = triage(c, issue?.pull === 1);
   const own = issue === null || issue.author === c.actor.name;
   const p: IssuePatch = {};
   const title = optStr(v.title, "title", 1024);
   const bodyText = nullStr(v.body, "body");
   if (title !== undefined || bodyText !== undefined || v.state !== undefined) {
-    if (!mayTriage && !own) fail(403, "only the author or someone with triage access can edit this");
+    if (!mayTriage && !own)
+      fail(403, "only the author or someone with triage access can edit this");
   }
   if (title !== undefined) {
     if (!title.trim()) fail(422, "title cannot be blank");
     p.title = title;
   }
   if (bodyText !== undefined) p.body = bodyText ?? "";
-  if (v.state !== undefined) p.state = oneOf(v.state as string, ["open", "closed"] as const, "open", "state");
+  if (v.state !== undefined)
+    p.state = oneOf(
+      v.state as string,
+      ["open", "closed"] as const,
+      "open",
+      "state",
+    );
   if (v.state_reason !== undefined)
-    p.stateReason = v.state_reason === null ? null : oneOf(v.state_reason as string, ["completed", "not_planned", "reopened"] as const, "completed", "state_reason");
-  const triaged = v.labels !== undefined || v.assignees !== undefined || v.assignee !== undefined || v.milestone !== undefined;
+    p.stateReason =
+      v.state_reason === null
+        ? null
+        : oneOf(
+            v.state_reason as string,
+            ["completed", "not_planned", "reopened"] as const,
+            "completed",
+            "state_reason",
+          );
+  const triaged =
+    v.labels !== undefined ||
+    v.assignees !== undefined ||
+    v.assignee !== undefined ||
+    v.milestone !== undefined;
   if (triaged && mayTriage) {
     if (v.labels !== undefined)
-      p.labels = (Array.isArray(v.labels) ? v.labels : fail(422, "labels must be a list")).map((l) =>
-        typeof l === "string" ? l : l && typeof l === "object" && typeof (l as { name?: unknown }).name === "string" ? (l as { name: string }).name : fail(422, "bad label"),
+      p.labels = (
+        Array.isArray(v.labels) ? v.labels : fail(422, "labels must be a list")
+      ).map((l) =>
+        typeof l === "string"
+          ? l
+          : l &&
+              typeof l === "object" &&
+              typeof (l as { name?: unknown }).name === "string"
+            ? (l as { name: string }).name
+            : fail(422, "bad label"),
       );
-    if (v.assignees !== undefined) p.assignees = await collaborators(c, strList(v.assignees, "assignees"), "assignees");
-    else if (v.assignee !== undefined) p.assignees = await collaborators(c, v.assignee === null ? [] : [str(v.assignee, "assignee", 100)], "assignee");
+    if (v.assignees !== undefined)
+      p.assignees = await collaborators(
+        c,
+        strList(v.assignees, "assignees"),
+        "assignees",
+      );
+    else if (v.assignee !== undefined)
+      p.assignees = await collaborators(
+        c,
+        v.assignee === null ? [] : [str(v.assignee, "assignee", 100)],
+        "assignee",
+      );
     if (v.milestone !== undefined)
-      p.milestone = v.milestone === null ? null : Number.isInteger(v.milestone) ? (v.milestone as number) : fail(422, "milestone must be a number or null");
+      p.milestone =
+        v.milestone === null
+          ? null
+          : Number.isInteger(v.milestone)
+            ? (v.milestone as number)
+            : fail(422, "milestone must be a number or null");
   }
   return p;
 }
 
-const content = (v: unknown): Reaction => ((REACTIONS as readonly unknown[]).includes(v) ? (v as Reaction) : fail(422, `content must be one of ${REACTIONS.join(", ")}`));
+const content = (v: unknown): Reaction =>
+  (REACTIONS as readonly unknown[]).includes(v)
+    ? (v as Reaction)
+    : fail(422, `content must be one of ${REACTIONS.join(", ")}`);
 
-async function reactionRoutes(c: CollabCtx, subject: "issue" | "comment", id: number): Promise<Response> {
+async function reactionRoutes(
+  c: CollabCtx,
+  subject: "issue" | "comment",
+  id: number,
+): Promise<Response> {
   if (subject === "issue") await issueOr404(c, id);
   else if (!(await c.stub.commentById(id))) fail(404, "comment not found");
   if (c.req.method === "GET") {
     const p = paging(c.url);
-    const r = await c.stub.reactionsOf(subject, id, c.url.searchParams.get("content"), p.page, p.perPage);
-    return page(c.url, r.items.map((x) => reactionJson(c, x)), r.total, p);
+    const r = await c.stub.reactionsOf(
+      subject,
+      id,
+      c.url.searchParams.get("content"),
+      p.page,
+      p.perPage,
+    );
+    return page(
+      c.url,
+      r.items.map((x) => reactionJson(c, x)),
+      r.total,
+      p,
+    );
   }
   const v = await body(c.req);
-  const out = unwrap<{ id: number; created: boolean }>(await write(c, { op: "react", subject, id, content: content(v.content) }));
+  const out = unwrap<{ id: number; created: boolean }>(
+    await write(c, { op: "react", subject, id, content: content(v.content) }),
+  );
   const r = await c.stub.reactionsOf(subject, id, null, 1, 100);
   const row = r.items.find((x) => x.id === out.id);
-  return reply(row ? reactionJson(c, row) : { id: out.id }, out.created ? 201 : 200);
+  return reply(
+    row ? reactionJson(c, row) : { id: out.id },
+    out.created ? 201 : 200,
+  );
 }
 
 export const issueRoutes: Route[] = [
@@ -101,8 +191,18 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const p = paging(c.url);
-      const r = (await c.stub.issueComments(null, isoParam(c.url.searchParams.get("since"), "since"), p.page, p.perPage))!;
-      return page(c.url, r.items.map((m) => commentJson(c, m)), r.total, p);
+      const r = (await c.stub.issueComments(
+        null,
+        isoParam(c.url.searchParams.get("since"), "since"),
+        p.page,
+        p.perPage,
+      ))!;
+      return page(
+        c.url,
+        r.items.map((m) => commentJson(c, m)),
+        r.total,
+        p,
+      );
     },
   },
   {
@@ -123,7 +223,8 @@ export const issueRoutes: Route[] = [
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
       if (!m || m.path !== null) fail(404, "comment not found");
-      if (m!.author !== c.actor.name && !c.can("issues:triage")) fail(403, "only the comment's author or someone with triage access");
+      if (m!.author !== c.actor.name && !c.can("issues:triage"))
+        fail(403, "only the comment's author or someone with triage access");
       const text = str((await body(c.req)).body, "body");
       unwrap(await write(c, { op: "editComment", id, body: text }));
       return reply(commentJson(c, (await c.stub.commentById(id))!));
@@ -137,19 +238,38 @@ export const issueRoutes: Route[] = [
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
       if (!m || m.path !== null) fail(404, "comment not found");
-      if (m!.author !== c.actor.name && !c.can("issues:triage")) fail(403, "only the comment's author or someone with triage access");
+      if (m!.author !== c.actor.name && !c.can("issues:triage"))
+        fail(403, "only the comment's author or someone with triage access");
       unwrap(await write(c, { op: "deleteComment", id }));
       return reply(null, 204);
     },
   },
-  { method: "GET", pattern: "/issues/comments/:id/reactions", action: "issues:read", handler: (c) => reactionRoutes(c, "comment", int(c.params.id, "comment")) },
-  { method: "POST", pattern: "/issues/comments/:id/reactions", action: "issues:write", handler: (c) => reactionRoutes(c, "comment", int(c.params.id, "comment")) },
+  {
+    method: "GET",
+    pattern: "/issues/comments/:id/reactions",
+    action: "issues:read",
+    handler: (c) => reactionRoutes(c, "comment", int(c.params.id, "comment")),
+  },
+  {
+    method: "POST",
+    pattern: "/issues/comments/:id/reactions",
+    action: "issues:write",
+    handler: (c) => reactionRoutes(c, "comment", int(c.params.id, "comment")),
+  },
   {
     method: "DELETE",
     pattern: "/issues/comments/:id/reactions/:reaction",
     action: "issues:write",
     async handler(c) {
-      unwrap(await write(c, { op: "unreact", subject: "comment", id: int(c.params.id, "comment"), reaction: int(c.params.reaction, "reaction"), admin: c.admin }));
+      unwrap(
+        await write(c, {
+          op: "unreact",
+          subject: "comment",
+          id: int(c.params.id, "comment"),
+          reaction: int(c.params.reaction, "reaction"),
+          admin: c.admin,
+        }),
+      );
       return reply(null, 204);
     },
   },
@@ -163,21 +283,55 @@ export const issueRoutes: Route[] = [
       const q = c.url.searchParams;
       const p = paging(c.url);
       const r = await c.stub.issues({
-        state: oneOf(q.get("state"), ["open", "closed", "all"] as const, "open", "state"),
-        pulls: q.get("pulls") === "false" ? false : q.get("pulls") === "true" ? true : null,
-        labels: q.get("labels") ? q.get("labels")!.split(",").map((s) => s.trim()).filter(Boolean) : null,
+        state: oneOf(
+          q.get("state"),
+          ["open", "closed", "all"] as const,
+          "open",
+          "state",
+        ),
+        pulls:
+          q.get("pulls") === "false"
+            ? false
+            : q.get("pulls") === "true"
+              ? true
+              : null,
+        labels: q.get("labels")
+          ? q
+              .get("labels")!
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : null,
         assignee: q.get("assignee"),
         creator: q.get("creator"),
         mentioned: q.get("mentioned"),
         milestone: q.get("milestone"),
         since: isoParam(q.get("since"), "since"),
-        sort: oneOf(q.get("sort"), ["created", "updated", "comments"] as const, "created", "sort"),
-        direction: oneOf(q.get("direction"), ["asc", "desc"] as const, "desc", "direction"),
+        sort: oneOf(
+          q.get("sort"),
+          ["created", "updated", "comments"] as const,
+          "created",
+          "sort",
+        ),
+        direction: oneOf(
+          q.get("direction"),
+          ["asc", "desc"] as const,
+          "desc",
+          "direction",
+        ),
         ...p,
       });
       const cond = await c.conditional(r.version);
       if (cond.notModified) return cond.notModified;
-      return withHeaders(page(c.url, r.items.map((i) => issueJson(c, i)), r.total, p), cond.headers);
+      return withHeaders(
+        page(
+          c.url,
+          r.items.map((i) => issueJson(c, i)),
+          r.total,
+          p,
+        ),
+        cond.headers,
+      );
     },
   },
   {
@@ -186,10 +340,22 @@ export const issueRoutes: Route[] = [
     action: "issues:write",
     async handler(c) {
       const v = await body(c.req);
-      const title = typeof v.title === "number" ? String(v.title) : str(v.title, "title", 1024);
+      const title =
+        typeof v.title === "number"
+          ? String(v.title)
+          : str(v.title, "title", 1024);
       if (!title.trim()) fail(422, "title cannot be blank");
       // GitHub drops labels, assignees and milestone silently for callers without triage.
-      const p = await patchFrom(c, { labels: v.labels, assignees: v.assignees, assignee: v.assignee, milestone: v.milestone }, null);
+      const p = await patchFrom(
+        c,
+        {
+          labels: v.labels,
+          assignees: v.assignees,
+          assignee: v.assignee,
+          milestone: v.milestone,
+        },
+        null,
+      );
       const n = unwrap<number>(
         await write(c, {
           op: "createIssue",
@@ -201,7 +367,9 @@ export const issueRoutes: Route[] = [
         }),
       );
       const issue = (await c.stub.issue(n))!;
-      return reply(issueJson(c, issue), 201, { location: `${c.apiBase}/issues/${n}` });
+      return reply(issueJson(c, issue), 201, {
+        location: `${c.apiBase}/issues/${n}`,
+      });
     },
   },
   {
@@ -209,14 +377,29 @@ export const issueRoutes: Route[] = [
     pattern: "/issues/:number",
     action: "issues:read",
     async handler(c) {
-      const d = (await c.stub.issue(int(c.params.number, "issue"))) ?? fail(404, "issue not found");
+      const d =
+        (await c.stub.issue(int(c.params.number, "issue"))) ??
+        fail(404, "issue not found");
       const cond = await c.conditional(d.version);
       if (cond.notModified) return cond.notModified;
       const merged = d.pr?.reviewState === "merged";
-      return withHeaders(reply({
-        ...issueJson(c, d),
-        viewer: viewer({ login: c.actor.name, decide: c.decide, issue: { author: d.author, state: d.state, locked: !!d.locked, pull: !!d.pull, merged } }),
-      }), cond.headers);
+      return withHeaders(
+        reply({
+          ...issueJson(c, d),
+          viewer: viewer({
+            login: c.actor.name,
+            decide: c.decide,
+            issue: {
+              author: d.author,
+              state: d.state,
+              locked: !!d.locked,
+              pull: !!d.pull,
+              merged,
+            },
+          }),
+        }),
+        cond.headers,
+      );
     },
   },
   {
@@ -244,8 +427,18 @@ export const issueRoutes: Route[] = [
       const pg = c.url.searchParams.get("page");
       return bundle(c, [
         { key: "issue", routes: issueRoutes, path: `/issues/${n}` },
-        { key: "comments", routes: issueRoutes, path: `/issues/${n}/comments`, query: pg ? { ...all, page: pg } : all },
-        { key: "events", routes: issueRoutes, path: `/issues/${n}/events`, query: all },
+        {
+          key: "comments",
+          routes: issueRoutes,
+          path: `/issues/${n}/comments`,
+          query: pg ? { ...all, page: pg } : all,
+        },
+        {
+          key: "events",
+          routes: issueRoutes,
+          path: `/issues/${n}/events`,
+          query: all,
+        },
       ]);
     },
   },
@@ -261,8 +454,18 @@ export const issueRoutes: Route[] = [
       const all = { per_page: "100" };
       return bundle(c, [
         { key: "labels", routes: issueRoutes, path: "/labels", query: all },
-        { key: "milestones", routes: issueRoutes, path: "/milestones", query: { ...all, state: "open" } },
-        { key: "assignees", routes: issueRoutes, path: "/assignees", query: all },
+        {
+          key: "milestones",
+          routes: issueRoutes,
+          path: "/milestones",
+          query: { ...all, state: "open" },
+        },
+        {
+          key: "assignees",
+          routes: issueRoutes,
+          path: "/assignees",
+          query: all,
+        },
       ]);
     },
   },
@@ -272,8 +475,22 @@ export const issueRoutes: Route[] = [
     action: "issues:triage",
     async handler(c) {
       const n = int(c.params.number, "issue");
-      const v = c.req.headers.get("content-length") === "0" ? {} : await body(c.req).catch(() => ({}) as Record<string, unknown>);
-      unwrap(await write(c, { op: "lock", n, locked: true, reason: (nullStr(v.lock_reason, "lock_reason", 40) as string | null | undefined) ?? null }));
+      const v =
+        c.req.headers.get("content-length") === "0"
+          ? {}
+          : await body(c.req).catch(() => ({}) as Record<string, unknown>);
+      unwrap(
+        await write(c, {
+          op: "lock",
+          n,
+          locked: true,
+          reason:
+            (nullStr(v.lock_reason, "lock_reason", 40) as
+              | string
+              | null
+              | undefined) ?? null,
+        }),
+      );
       return reply(null, 204);
     },
   },
@@ -282,7 +499,14 @@ export const issueRoutes: Route[] = [
     pattern: "/issues/:number/lock",
     action: "issues:triage",
     async handler(c) {
-      unwrap(await write(c, { op: "lock", n: int(c.params.number, "issue"), locked: false, reason: null }));
+      unwrap(
+        await write(c, {
+          op: "lock",
+          n: int(c.params.number, "issue"),
+          locked: false,
+          reason: null,
+        }),
+      );
       return reply(null, 204);
     },
   },
@@ -295,10 +519,24 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "issue");
       const p = paging(c.url);
-      const r = (await c.stub.issueComments(n, isoParam(c.url.searchParams.get("since"), "since"), p.page, p.perPage)) ?? fail(404, "issue not found");
+      const r =
+        (await c.stub.issueComments(
+          n,
+          isoParam(c.url.searchParams.get("since"), "since"),
+          p.page,
+          p.perPage,
+        )) ?? fail(404, "issue not found");
       const cond = await c.conditional(r.version);
       if (cond.notModified) return cond.notModified;
-      return withHeaders(page(c.url, r.items.map((m) => commentJson(c, m)), r.total, p), cond.headers);
+      return withHeaders(
+        page(
+          c.url,
+          r.items.map((m) => commentJson(c, m)),
+          r.total,
+          p,
+        ),
+        cond.headers,
+      );
     },
   },
   {
@@ -309,8 +547,12 @@ export const issueRoutes: Route[] = [
       const n = int(c.params.number, "issue");
       const text = str((await body(c.req)).body, "body");
       if (!text.trim()) fail(422, "body cannot be blank");
-      const id = unwrap<number>(await write(c, { op: "comment", n, body: text }));
-      return reply(commentJson(c, (await c.stub.commentById(id))!), 201, { location: `${c.apiBase}/issues/comments/${id}` });
+      const id = unwrap<number>(
+        await write(c, { op: "comment", n, body: text }),
+      );
+      return reply(commentJson(c, (await c.stub.commentById(id))!), 201, {
+        location: `${c.apiBase}/issues/comments/${id}`,
+      });
     },
   },
 
@@ -322,32 +564,63 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const i = await issueOr404(c, int(c.params.number, "issue"));
       const p = paging(c.url);
-      return page(c.url, i.labels.slice((p.page - 1) * p.perPage, p.page * p.perPage).map((l) => labelJson(c, l)), i.labels.length, p);
+      return page(
+        c.url,
+        i.labels
+          .slice((p.page - 1) * p.perPage, p.page * p.perPage)
+          .map((l) => labelJson(c, l)),
+        i.labels.length,
+        p,
+      );
     },
   },
-  ...(["POST", "PUT"] as const).map(
-    (method): Route => ({
-      method,
-      pattern: "/issues/:number/labels",
-      action: "issues:triage",
-      async handler(c) {
-        const n = int(c.params.number, "issue");
-        const raw = await c.req.json().catch(() => fail(400, "Problems parsing JSON"));
-        const list = Array.isArray(raw) ? raw : (raw as { labels?: unknown })?.labels;
-        const names = (Array.isArray(list) ? list : fail(422, "labels must be a list")).map((l: unknown) =>
-          typeof l === "string" ? l : l && typeof l === "object" && typeof (l as { name?: unknown }).name === "string" ? (l as { name: string }).name : fail(422, "bad label"),
-        );
-        unwrap(await write(c, { op: "labels", n, names, mode: method === "PUT" ? "set" : "add" }));
-        return reply((await issueOr404(c, n)).labels.map((l) => labelJson(c, l)));
-      },
-    }),
-  ),
+  ...(["POST", "PUT"] as const).map((method): Route => ({
+    method,
+    pattern: "/issues/:number/labels",
+    action: "issues:triage",
+    async handler(c) {
+      const n = int(c.params.number, "issue");
+      const raw = await c.req
+        .json()
+        .catch(() => fail(400, "Problems parsing JSON"));
+      const list = Array.isArray(raw)
+        ? raw
+        : (raw as { labels?: unknown })?.labels;
+      const names = (
+        Array.isArray(list) ? list : fail(422, "labels must be a list")
+      ).map((l: unknown) =>
+        typeof l === "string"
+          ? l
+          : l &&
+              typeof l === "object" &&
+              typeof (l as { name?: unknown }).name === "string"
+            ? (l as { name: string }).name
+            : fail(422, "bad label"),
+      );
+      unwrap(
+        await write(c, {
+          op: "labels",
+          n,
+          names,
+          mode: method === "PUT" ? "set" : "add",
+        }),
+      );
+      return reply((await issueOr404(c, n)).labels.map((l) => labelJson(c, l)));
+    },
+  })),
   {
     method: "DELETE",
     pattern: "/issues/:number/labels",
     action: "issues:triage",
     async handler(c) {
-      unwrap(await write(c, { op: "labels", n: int(c.params.number, "issue"), names: [], mode: "set" }));
+      unwrap(
+        await write(c, {
+          op: "labels",
+          n: int(c.params.number, "issue"),
+          names: [],
+          mode: "set",
+        }),
+      );
       return reply(null, 204);
     },
   },
@@ -357,26 +630,44 @@ export const issueRoutes: Route[] = [
     action: "issues:triage",
     async handler(c) {
       const n = int(c.params.number, "issue");
-      unwrap(await write(c, { op: "labels", n, names: [c.params.name], mode: "remove" }));
+      unwrap(
+        await write(c, {
+          op: "labels",
+          n,
+          names: [c.params.name],
+          mode: "remove",
+        }),
+      );
       return reply((await issueOr404(c, n)).labels.map((l) => labelJson(c, l)));
     },
   },
 
   // ---- assignees ----
-  ...(["POST", "DELETE"] as const).map(
-    (method): Route => ({
-      method,
-      pattern: "/issues/:number/assignees",
-      action: "issues:triage",
-      async handler(c) {
-        const n = int(c.params.number, "issue");
-        const logins = strList((await body(c.req)).assignees, "assignees");
-        const who = method === "POST" ? await collaborators(c, logins, "assignees") : logins.map((login) => ({ login, kind: "agent" as const }));
-        unwrap(await write(c, { op: "assignees", n, who, mode: method === "POST" ? "add" : "remove" }));
-        return reply(issueJson(c, await issueOr404(c, n)), method === "POST" ? 201 : 200);
-      },
-    }),
-  ),
+  ...(["POST", "DELETE"] as const).map((method): Route => ({
+    method,
+    pattern: "/issues/:number/assignees",
+    action: "issues:triage",
+    async handler(c) {
+      const n = int(c.params.number, "issue");
+      const logins = strList((await body(c.req)).assignees, "assignees");
+      const who =
+        method === "POST"
+          ? await collaborators(c, logins, "assignees")
+          : logins.map((login) => ({ login, kind: "agent" as const }));
+      unwrap(
+        await write(c, {
+          op: "assignees",
+          n,
+          who,
+          mode: method === "POST" ? "add" : "remove",
+        }),
+      );
+      return reply(
+        issueJson(c, await issueOr404(c, n)),
+        method === "POST" ? 201 : 200,
+      );
+    },
+  })),
   {
     method: "GET",
     pattern: "/assignees",
@@ -384,7 +675,14 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const all = await c.collaborators();
       const p = paging(c.url);
-      return page(c.url, all.slice((p.page - 1) * p.perPage, p.page * p.perPage).map((w) => user(c, w.login, w.kind)), all.length, p);
+      return page(
+        c.url,
+        all
+          .slice((p.page - 1) * p.perPage, p.page * p.perPage)
+          .map((w) => user(c, w.login, w.kind)),
+        all.length,
+        p,
+      );
     },
   },
   {
@@ -393,37 +691,62 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const all = await c.collaborators();
-      return all.some((w) => w.login.toLowerCase() === c.params.login.toLowerCase()) ? reply(null, 204) : reply({ message: "Not Found" }, 404);
+      return all.some(
+        (w) => w.login.toLowerCase() === c.params.login.toLowerCase(),
+      )
+        ? reply(null, 204)
+        : reply({ message: "Not Found" }, 404);
     },
   },
 
   // ---- reactions and events ----
-  { method: "GET", pattern: "/issues/:number/reactions", action: "issues:read", handler: (c) => reactionRoutes(c, "issue", int(c.params.number, "issue")) },
-  { method: "POST", pattern: "/issues/:number/reactions", action: "issues:write", handler: (c) => reactionRoutes(c, "issue", int(c.params.number, "issue")) },
+  {
+    method: "GET",
+    pattern: "/issues/:number/reactions",
+    action: "issues:read",
+    handler: (c) => reactionRoutes(c, "issue", int(c.params.number, "issue")),
+  },
+  {
+    method: "POST",
+    pattern: "/issues/:number/reactions",
+    action: "issues:write",
+    handler: (c) => reactionRoutes(c, "issue", int(c.params.number, "issue")),
+  },
   {
     method: "DELETE",
     pattern: "/issues/:number/reactions/:reaction",
     action: "issues:write",
     async handler(c) {
-      unwrap(await write(c, { op: "unreact", subject: "issue", id: int(c.params.number, "issue"), reaction: int(c.params.reaction, "reaction"), admin: c.admin }));
+      unwrap(
+        await write(c, {
+          op: "unreact",
+          subject: "issue",
+          id: int(c.params.number, "issue"),
+          reaction: int(c.params.reaction, "reaction"),
+          admin: c.admin,
+        }),
+      );
       return reply(null, 204);
     },
   },
-  ...(["events", "timeline"] as const).map(
-    (what): Route => ({
-      method: "GET",
-      pattern: `/issues/:number/${what}`,
-      action: "issues:read",
-      async handler(c) {
-        const n = int(c.params.number, "issue");
-        await issueOr404(c, n);
-        const p = paging(c.url);
-        const r = await c.stub.issueEvents(n, p.page, p.perPage, fullOf(c.repo));
-        const live = new Map(r.sources.map((i) => [i.number, i]));
-        return page(c.url, r.items.map((e) => issueEventJson(c, e, live)), r.total, p);
-      },
-    }),
-  ),
+  ...(["events", "timeline"] as const).map((what): Route => ({
+    method: "GET",
+    pattern: `/issues/:number/${what}`,
+    action: "issues:read",
+    async handler(c) {
+      const n = int(c.params.number, "issue");
+      await issueOr404(c, n);
+      const p = paging(c.url);
+      const r = await c.stub.issueEvents(n, p.page, p.perPage, fullOf(c.repo));
+      const live = new Map(r.sources.map((i) => [i.number, i]));
+      return page(
+        c.url,
+        r.items.map((e) => issueEventJson(c, e, live)),
+        r.total,
+        p,
+      );
+    },
+  })),
 
   // ---- labels ----
   {
@@ -433,7 +756,12 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const p = paging(c.url);
       const r = await c.stub.labels(p.page, p.perPage);
-      return page(c.url, r.items.map((l) => labelJson(c, l)), r.total, p);
+      return page(
+        c.url,
+        r.items.map((l) => labelJson(c, l)),
+        r.total,
+        p,
+      );
     },
   },
   {
@@ -443,7 +771,13 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const v = await body(c.req);
       const l = unwrap<Parameters<typeof labelJson>[1]>(
-        await write(c, { op: "saveLabel", old: null, name: str(v.name, "name", 100), color: optStr(v.color, "color", 7), description: nullStr(v.description, "description", 100) }),
+        await write(c, {
+          op: "saveLabel",
+          old: null,
+          name: str(v.name, "name", 100),
+          color: optStr(v.color, "color", 7),
+          description: nullStr(v.description, "description", 100),
+        }),
       );
       return reply(labelJson(c, l), 201);
     },
@@ -453,7 +787,8 @@ export const issueRoutes: Route[] = [
     pattern: "/labels/:name",
     action: "issues:read",
     async handler(c) {
-      const l = (await c.stub.label(c.params.name)) ?? fail(404, "label not found");
+      const l =
+        (await c.stub.label(c.params.name)) ?? fail(404, "label not found");
       return reply(labelJson(c, l));
     },
   },
@@ -494,13 +829,28 @@ export const issueRoutes: Route[] = [
       const q = c.url.searchParams;
       const p = paging(c.url);
       const r = await c.stub.milestones(
-        oneOf(q.get("state"), ["open", "closed", "all"] as const, "open", "state"),
-        oneOf(q.get("sort"), ["due_on", "completeness"] as const, "due_on", "sort"),
+        oneOf(
+          q.get("state"),
+          ["open", "closed", "all"] as const,
+          "open",
+          "state",
+        ),
+        oneOf(
+          q.get("sort"),
+          ["due_on", "completeness"] as const,
+          "due_on",
+          "sort",
+        ),
         oneOf(q.get("direction"), ["asc", "desc"] as const, "asc", "direction"),
         p.page,
         p.perPage,
       );
-      return page(c.url, r.items.map((m) => milestoneJson(c, m)), r.total, p);
+      return page(
+        c.url,
+        r.items.map((m) => milestoneJson(c, m)),
+        r.total,
+        p,
+      );
     },
   },
   {
@@ -515,8 +865,19 @@ export const issueRoutes: Route[] = [
           n: null,
           title: str(v.title, "title", 255),
           description: nullStr(v.description, "description") ?? null,
-          state: v.state === undefined ? undefined : oneOf(v.state as string, ["open", "closed"] as const, "open", "state"),
-          dueOn: v.due_on === undefined || v.due_on === null ? null : isoParam(str(v.due_on, "due_on", 40), "due_on"),
+          state:
+            v.state === undefined
+              ? undefined
+              : oneOf(
+                  v.state as string,
+                  ["open", "closed"] as const,
+                  "open",
+                  "state",
+                ),
+          dueOn:
+            v.due_on === undefined || v.due_on === null
+              ? null
+              : isoParam(str(v.due_on, "due_on", 40), "due_on"),
         }),
       );
       return reply(milestoneJson(c, m), 201);
@@ -527,7 +888,9 @@ export const issueRoutes: Route[] = [
     pattern: "/milestones/:number",
     action: "issues:read",
     async handler(c) {
-      const m = (await c.stub.milestone(int(c.params.number, "milestone"))) ?? fail(404, "milestone not found");
+      const m =
+        (await c.stub.milestone(int(c.params.number, "milestone"))) ??
+        fail(404, "milestone not found");
       return reply(milestoneJson(c, m));
     },
   },
@@ -543,8 +906,21 @@ export const issueRoutes: Route[] = [
           n: int(c.params.number, "milestone"),
           title: optStr(v.title, "title", 255),
           description: nullStr(v.description, "description"),
-          state: v.state === undefined ? undefined : oneOf(v.state as string, ["open", "closed"] as const, "open", "state"),
-          dueOn: v.due_on === undefined ? undefined : v.due_on === null ? null : isoParam(str(v.due_on, "due_on", 40), "due_on"),
+          state:
+            v.state === undefined
+              ? undefined
+              : oneOf(
+                  v.state as string,
+                  ["open", "closed"] as const,
+                  "open",
+                  "state",
+                ),
+          dueOn:
+            v.due_on === undefined
+              ? undefined
+              : v.due_on === null
+                ? null
+                : isoParam(str(v.due_on, "due_on", 40), "due_on"),
         }),
       );
       return reply(milestoneJson(c, m));
@@ -555,7 +931,12 @@ export const issueRoutes: Route[] = [
     pattern: "/milestones/:number",
     action: "issues:triage",
     async handler(c) {
-      unwrap(await write(c, { op: "deleteMilestone", n: int(c.params.number, "milestone") }));
+      unwrap(
+        await write(c, {
+          op: "deleteMilestone",
+          n: int(c.params.number, "milestone"),
+        }),
+      );
       return reply(null, 204);
     },
   },

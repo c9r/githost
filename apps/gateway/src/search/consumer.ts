@@ -31,39 +31,65 @@ export const LOG_PAGE = 500;
 export const LOG_PAGES = 2;
 
 // States here come from Repo.stateFor([]): HEAD, its row, packs and key; not every ref.
-const tipOf = (st: RepoState) => (st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined);
+const tipOf = (st: RepoState) =>
+  st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined;
 
 /** Index `repo`'s code at its current default-branch tip, if the index isn't there already. */
-export async function indexRepo(env: SearchEnv, repo: string): Promise<{ outcome: IndexOutcome; st: RepoState }> {
+export async function indexRepo(
+  env: SearchEnv,
+  repo: string,
+): Promise<{ outcome: IndexOutcome; st: RepoState }> {
   const stub = repoStub(env, repoFullName(repo));
-  const [here, st] = await Promise.all([stub.codeManifest() as Promise<Manifest | null>, stub.stateFor([])]);
+  const [here, st] = await Promise.all([
+    stub.codeManifest() as Promise<Manifest | null>,
+    stub.stateFor([]),
+  ]);
   const tip = tipOf(st);
   if (!tip) return { outcome: "empty", st };
   if (here?.indexed === tip) return { outcome: "current", st };
   // Compare-and-swap against what the Repo DO holds; none yet (a new repository, or one indexed
   // only by the Search DO of earlier releases): a full build.
   const base = here;
-  const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/search/index`, {
-    method: "POST",
-    headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-    body: JSON.stringify({
-      packs: st.packs,
-      base: base?.indexed ?? null,
-      target: tip,
-      segments: base?.segments ?? [],
-      // Segments live under the repository's storage key, as its packs do (renames move nothing).
-      prefix: `search/${st.key ?? repo}/${Date.now()}-${crypto.randomUUID()}`,
-    }),
-  });
+  const res = await engineFetch(
+    env,
+    `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/search/index`,
+    {
+      method: "POST",
+      headers: {
+        "x-githost-secret": env.INTERNAL_SECRET ?? "",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        packs: st.packs,
+        base: base?.indexed ?? null,
+        target: tip,
+        segments: base?.segments ?? [],
+        // Segments live under the repository's storage key, as its packs do (renames move nothing).
+        prefix: `search/${st.key ?? repo}/${Date.now()}-${crypto.randomUUID()}`,
+      }),
+    },
+  );
   // An engine without the search routes (404): nothing to do until it has them.
-  if (res.status === 404) return (await res.body?.cancel(), { outcome: "empty", st });
-  if (!res.ok) throw new Error(`engine index ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  if (res.status === 404)
+    return (await res.body?.cancel(), { outcome: "empty", st });
+  if (!res.ok)
+    throw new Error(
+      `engine index ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`,
+    );
   const out = (await res.json()) as IndexResult;
   const before = new Set((base?.segments ?? []).map((s) => s.key));
   const fresh = out.segments.map((s) => s.key).filter((k) => !before.has(k));
   // The invocation's subrequests so far, counting the swap, kept for GET /api/v3/search/index.
-  const stats = { ...(out.stats ?? {}), subrequests: (budgetOf(env)?.used ?? 0) + 1 };
-  const r = await stub.swapCodeManifest(here?.indexed ?? null, { indexed: out.indexed, segments: out.segments, stats }, out.drop, fresh);
+  const stats = {
+    ...(out.stats ?? {}),
+    subrequests: (budgetOf(env)?.used ?? 0) + 1,
+  };
+  const r = await stub.swapCodeManifest(
+    here?.indexed ?? null,
+    { indexed: out.indexed, segments: out.segments, stats },
+    out.drop,
+    fresh,
+  );
   if (r.garbage.length) await env.PACKS.delete(r.garbage);
   return { outcome: r.swapped ? "indexed" : "raced", st };
 }
@@ -93,14 +119,32 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
       if (!tip || tip === walk.indexedTip) return;
       walk = { ...walk, walkTip: tip, frontier: [tip] };
     }
-    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/log`, {
-      method: "POST",
-      headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-      body: JSON.stringify({ packs: st.packs, start: walk.frontier, limit: LOG_PAGE }),
-    });
-    if (!res.ok) throw new Error(`engine log ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+    const res = await engineFetch(
+      env,
+      `${env.ENGINE_URL}/repos/${encodeURIComponent(st.key ?? repo)}/log`,
+      {
+        method: "POST",
+        headers: {
+          "x-githost-secret": env.INTERNAL_SECRET ?? "",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          packs: st.packs,
+          start: walk.frontier,
+          limit: LOG_PAGE,
+        }),
+      },
+    );
+    if (!res.ok)
+      throw new Error(
+        `engine log ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`,
+      );
     const page = (await res.json()) as EngineCommit[];
-    const r = await stub.addCommitPage(walk.walkTip as string, walk.frontier, page);
+    const r = await stub.addCommitPage(
+      walk.walkTip as string,
+      walk.frontier,
+      page,
+    );
     if (!r.ok) return; // another consumer took this step; it carries the walk on
     walk = r.walk;
   }
@@ -111,8 +155,14 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
  * The queue handler: coalesce the batch by repository, index each, retry what failed. Messages
  * are our own `{repo}` or platform's `push` envelopes (src/search/message.ts).
  */
-export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv): Promise<void> {
-  const byRepo = new Map<string, { m: Message<SearchMessage>; w: IndexMessage }[]>();
+export async function consume(
+  batch: MessageBatch<SearchMessage>,
+  env: SearchEnv,
+): Promise<void> {
+  const byRepo = new Map<
+    string,
+    { m: Message<SearchMessage>; w: IndexMessage }[]
+  >();
   for (const m of batch.messages) {
     const w = work(m.body);
     if (w === null) {
@@ -133,7 +183,8 @@ export async function consume(batch: MessageBatch<SearchMessage>, env: SearchEnv
       }
       const outcome = await indexAll(env, repo);
       // Lost a race with another indexer: index again from the manifest that won.
-      if (outcome === "raced") for (const m of msgs) m.retry({ delaySeconds: 1 });
+      if (outcome === "raced")
+        for (const m of msgs) m.retry({ delaySeconds: 1 });
       else for (const m of msgs) m.ack();
     } catch (e) {
       console.error(`search: ${(e as Error).message}`);

@@ -22,9 +22,17 @@ export interface CallOpts {
 }
 
 /** An HTTP call to the host under test. `T` names the body's shape; unknown until a test says. */
-export type Call = <T = unknown>(method: string, path: string, opts?: CallOpts) => Promise<Resp<T>>;
+export type Call = <T = unknown>(
+  method: string,
+  path: string,
+  opts?: CallOpts,
+) => Promise<Resp<T>>;
 /** `call`, then its body, or a thrown error for a status of 300 or more. */
-export type Ok = <T = unknown>(method: string, path: string, opts?: CallOpts) => Promise<T>;
+export type Ok = <T = unknown>(
+  method: string,
+  path: string,
+  opts?: CallOpts,
+) => Promise<T>;
 
 /** A principal made through POST /api/principals (an agent or a person) with its token. */
 export interface Principal {
@@ -61,9 +69,17 @@ export interface Helpers {
   sh: (cmd: string, args: string[], cwd?: string) => Promise<ShResult>;
   git: (cwd: string, ...args: string[]) => Promise<string>;
   /** Polls `f` until `done` says so (an index catching up), at most 15 s. */
-  until: <T>(f: () => Promise<T>, done: (v: T) => unknown, what?: string) => Promise<T>;
+  until: <T>(
+    f: () => Promise<T>,
+    done: (v: T) => unknown,
+    what?: string,
+  ) => Promise<T>;
   /** A new principal, `name-R`, lifted past the rate limits. */
-  mk: (name: string, kind?: "agent" | "human", admin?: boolean) => Promise<Principal>;
+  mk: (
+    name: string,
+    kind?: "agent" | "human",
+    admin?: boolean,
+  ) => Promise<Principal>;
   bearer: (a: { token: string }) => string;
   basic: (a: { name: string; token: string }) => string;
   /** A git remote URL for `repo` with `a`'s credentials. */
@@ -76,19 +92,31 @@ export interface Helpers {
 export type JsonObject = Record<string, unknown>;
 
 export function obj(v: unknown, what = "value"): JsonObject {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new Error(`${what}: not an object: ${JSON.stringify(v)?.slice(0, 200)}`);
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw new Error(
+      `${what}: not an object: ${JSON.stringify(v)?.slice(0, 200)}`,
+    );
   return v as JsonObject;
 }
 export function arr(v: unknown, what = "value"): unknown[] {
-  if (!Array.isArray(v)) throw new Error(`${what}: not an array: ${JSON.stringify(v)?.slice(0, 200)}`);
+  if (!Array.isArray(v))
+    throw new Error(
+      `${what}: not an array: ${JSON.stringify(v)?.slice(0, 200)}`,
+    );
   return v;
 }
 export function str(v: unknown, what = "value"): string {
-  if (typeof v !== "string") throw new Error(`${what}: not a string: ${JSON.stringify(v)?.slice(0, 200)}`);
+  if (typeof v !== "string")
+    throw new Error(
+      `${what}: not a string: ${JSON.stringify(v)?.slice(0, 200)}`,
+    );
   return v;
 }
 export function num(v: unknown, what = "value"): number {
-  if (typeof v !== "number") throw new Error(`${what}: not a number: ${JSON.stringify(v)?.slice(0, 200)}`);
+  if (typeof v !== "number")
+    throw new Error(
+      `${what}: not a number: ${JSON.stringify(v)?.slice(0, 200)}`,
+    );
   return v;
 }
 

@@ -1,7 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, type Migration } from "./migrate";
 import type { Env } from "./env";
-import { alarmBy, prunePrefix, pruneByTime, retain, retainBy } from "./retention";
+import {
+  alarmBy,
+  prunePrefix,
+  pruneByTime,
+  retain,
+  retainBy,
+} from "./retention";
 import { warnIfLarge } from "./storagewatch";
 import retention0001 from "../migrations/retention/0001-due.sql";
 import tenant0001 from "../migrations/tenant/0001-index.sql";
@@ -14,7 +20,14 @@ import tenant0007 from "../migrations/tenant/0007-forget-private.sql";
 import tenant0008 from "../migrations/tenant/0008-agent-last-active.sql";
 import { registry, tenantStub } from "./env";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
-import { handleOf, isOrgEvent, type OrgEvent, type QueueBody, type RepoEvent, type StateMessage } from "./events/emit";
+import {
+  handleOf,
+  isOrgEvent,
+  type OrgEvent,
+  type QueueBody,
+  type RepoEvent,
+  type StateMessage,
+} from "./events/emit";
 import {
   type EventQuery,
   FEED_KEEP_MS,
@@ -74,7 +87,9 @@ export const feedBase = (t: number) => (1 + (t % 4095)) * FEED_SLOT;
 const isReviewAlias = (type: string) => type.startsWith("review.");
 
 // feedBase(t) - 1 is the head of an empty feed, so a cursor from before the first event.
-const sameSlot = (t: number, cursor: number) => cursor === feedBase(t) - 1 || Math.floor(cursor / FEED_SLOT) === 1 + (t % 4095);
+const sameSlot = (t: number, cursor: number) =>
+  cursor === feedBase(t) - 1 ||
+  Math.floor(cursor / FEED_SLOT) === 1 + (t % 4095);
 
 /** A cursor this tenant's feed can't answer: another tenant's, or older than the 90-day window. `through`: where to resume. */
 export class CursorGone extends Error {
@@ -95,14 +110,54 @@ export const DELIVER_BYTES = 200 * 1024;
 export const HIDE_MS = 10 * 60_000;
 
 /** A repository's summary as homes keep it (view_repos). */
-type RepoRow = { rid: number; repo: string; visibility: string; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number; state_v: number; description?: string | null };
+type RepoRow = {
+  rid: number;
+  repo: string;
+  visibility: string;
+  created_at: number | null;
+  head: string | null;
+  refs: number;
+  updated_at: number | null;
+  last_push: string | null;
+  open_reviews: number;
+  state_v: number;
+  description?: string | null;
+};
 /** What a source sends a home. */
 export type FanItem =
-  | { k: "view"; login: string; rid: number; role: string; at: number; repo: RepoRow }
+  | {
+      k: "view";
+      login: string;
+      rid: number;
+      role: string;
+      at: number;
+      repo: RepoRow;
+    }
   | { k: "unview"; login: string; rid: number; at: number }
   | { k: "repo"; repo: RepoRow }
-  | { k: "feed"; rid: number; repo: string; repo_seq: number; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string }
-  | { k: "review"; rid: number; repo: string; kind: string; number: number; state: string; updated_at: number; data: string; v: number };
+  | {
+      k: "feed";
+      rid: number;
+      repo: string;
+      repo_seq: number;
+      type: string;
+      agent: string;
+      agent_id: number | null;
+      kind: string;
+      at: number;
+      data: string;
+    }
+  | {
+      k: "review";
+      rid: number;
+      repo: string;
+      kind: string;
+      number: number;
+      state: string;
+      updated_at: number;
+      data: string;
+      v: number;
+    };
 
 /** Legacy role → rank (0: none). */
 /** GitHub's five roles, least first, for a collaborator's exact role (people()). */
@@ -110,16 +165,34 @@ const EXACT = ["read", "triage", "write", "maintain", "admin"] as const;
 export type ExactRole = (typeof EXACT)[number];
 /** A grant's exact role as an event names it (GitHub's permission names too), or null. */
 const exactRole = (r: unknown): ExactRole | null => {
-  const v = typeof r === "string" ? ({ pull: "read", push: "write" } as Record<string, string>)[r] ?? r : null;
-  return (EXACT as readonly string[]).includes(v ?? "") ? (v as ExactRole) : null;
+  const v =
+    typeof r === "string"
+      ? (({ pull: "read", push: "write" } as Record<string, string>)[r] ?? r)
+      : null;
+  return (EXACT as readonly string[]).includes(v ?? "")
+    ? (v as ExactRole)
+    : null;
 };
 /** The exact role of a three-level one (a grant recorded before v6, a base role). */
-const fromLegacy = (r: string | null): ExactRole | null => (r === "admin" ? "admin" : r === "writer" ? "write" : r === "reader" ? "read" : null);
+const fromLegacy = (r: string | null): ExactRole | null =>
+  r === "admin"
+    ? "admin"
+    : r === "writer"
+      ? "write"
+      : r === "reader"
+        ? "read"
+        : null;
 /** Sources highest role first (the highest is role_name's), in walk order among equals. */
-export const bySourceRole = <T extends { role_name: ExactRole }>(xs: T[]) => [...xs].sort((a, b) => EXACT.indexOf(b.role_name) - EXACT.indexOf(a.role_name));
-const maxExact = (a: ExactRole | null, b: ExactRole | null) => (!a ? b : !b ? a : EXACT.indexOf(a) >= EXACT.indexOf(b) ? a : b);
-const RANK = (e: string) => `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
-const roleOf = (rank: number) => (rank >= 3 ? "admin" : rank === 2 ? "writer" : rank === 1 ? "reader" : null);
+export const bySourceRole = <T extends { role_name: ExactRole }>(xs: T[]) =>
+  [...xs].sort(
+    (a, b) => EXACT.indexOf(b.role_name) - EXACT.indexOf(a.role_name),
+  );
+const maxExact = (a: ExactRole | null, b: ExactRole | null) =>
+  !a ? b : !b ? a : EXACT.indexOf(a) >= EXACT.indexOf(b) ? a : b;
+const RANK = (e: string) =>
+  `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
+const roleOf = (rank: number) =>
+  rank >= 3 ? "admin" : rank === 2 ? "writer" : rank === 1 ? "reader" : null;
 /**
  * The rank (0–3) of the lowercased login `?` on the repository row aliased `r`, from every source
  * this tenant knows: direct, owner, a Bot's User owner, org owner and base role (the repository's
@@ -137,7 +210,8 @@ const RANK_SQL = (r = "r") => `MAX(
   COALESCE((SELECT 3 FROM site_admins s WHERE s.login = ? AND s.admin = 1), 0))`;
 const rankArgs = (lc: string) => [lc, lc, lc, lc, lc, lc];
 /** A repository row (alias `r`) that holds its name: no live row with a larger id has the same name (a recreation whose older namesake's rename or deletion hasn't arrived yet). */
-const LIVE_NAME = (r: string, table = "repos", id = "id") => `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
+const LIVE_NAME = (r: string, table = "repos", id = "id") =>
+  `NOT EXISTS (SELECT 1 FROM ${table} n WHERE lower(n.repo) = lower(${r}.repo) AND n.${id} > ${r}.${id}${table === "repos" ? " AND n.deleted = 0" : ""})`;
 /** GET /api/agents: candidates looked at per call, and shared repositories listed per principal. */
 /** Tenant v5's fill: repositories a run (one D1 query each). */
 export const FACTS_PAGE = 200;
@@ -147,9 +221,20 @@ export const PRINCIPAL_REPOS_LISTED = 10;
 export const PRINCIPAL_REPOS = 100;
 /** Rows looked at per call, about (each one two ranks): past it the page ends early. */
 export const PRINCIPAL_WORK = 5000;
-const ROLE_CASE = (rk: string) => `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
-const REPO_COLS = "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.description";
-type SummaryRow = { repo: string; id: number | null; created_at: number | null; head: string | null; refs: number; updated_at: number | null; last_push: string | null; open_reviews: number };
+const ROLE_CASE = (rk: string) =>
+  `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
+const REPO_COLS =
+  "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.description";
+type SummaryRow = {
+  repo: string;
+  id: number | null;
+  created_at: number | null;
+  head: string | null;
+  refs: number;
+  updated_at: number | null;
+  last_push: string | null;
+  open_reviews: number;
+};
 const summary = (r: SummaryRow) => ({
   name: r.repo,
   id: r.id,
@@ -158,20 +243,50 @@ const summary = (r: SummaryRow) => ({
   refs: r.refs ?? 0,
   openReviews: r.open_reviews ?? 0,
   updatedAt: r.updated_at,
-  lastPush: r.last_push ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"]) : null,
+  lastPush: r.last_push
+    ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])
+    : null,
 });
-type EventRow = { seq: number; repo: string; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string };
-const outEvent = (r: EventRow): OutEvent => ({ ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, agent_id: r.agent_id ?? null, kind: r.kind, type: r.type });
+type EventRow = {
+  seq: number;
+  repo: string;
+  type: string;
+  agent: string;
+  agent_id: number | null;
+  kind: string;
+  at: number;
+  data: string;
+};
+const outEvent = (r: EventRow): OutEvent => ({
+  ...(JSON.parse(r.data) as Record<string, unknown>),
+  id: r.seq,
+  cursor: String(r.seq),
+  at: r.at,
+  repo: r.repo,
+  agent: r.agent,
+  agent_id: r.agent_id ?? null,
+  kind: r.kind,
+  type: r.type,
+});
 
 /** A handle's owner, lowercased (`acceptance` for a bare name). */
-const ownerOf = (handle: string) => (handle.includes("/") ? handle.slice(0, handle.indexOf("/")).toLowerCase() : "acceptance");
-const kindOf = (ev: RepoEvent) => ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
+const ownerOf = (handle: string) =>
+  handle.includes("/")
+    ? handle.slice(0, handle.indexOf("/")).toLowerCase()
+    : "acceptance";
+const kindOf = (ev: RepoEvent) =>
+  ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
 const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
 /** An org's base role ("none" is none). */
-const baseOf = (v: unknown) => (typeof v === "string" && v !== "none" ? legacyRole(v) : null);
+const baseOf = (v: unknown) =>
+  typeof v === "string" && v !== "none" ? legacyRole(v) : null;
 
 /** Where a role on a repository comes from (`sources` in GET /repos/:o/:r/collaborators; ours). */
-export type PeopleSource = { kind: "direct" | "team" | "org" | "owner"; team?: string; role_name: ExactRole };
+export type PeopleSource = {
+  kind: "direct" | "team" | "org" | "owner";
+  team?: string;
+  role_name: ExactRole;
+};
 export interface PeopleRow {
   /** Lowercased. */
   login: string;
@@ -192,11 +307,19 @@ export class Tenant extends DurableObject<Env> {
   }
 
   private meta(k: string): string | null {
-    return this.sql.exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = ?", k).toArray()[0]?.v ?? null;
+    return (
+      this.sql
+        .exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = ?", k)
+        .toArray()[0]?.v ?? null
+    );
   }
 
   private setMeta(k: string, v: string): void {
-    this.sql.exec("INSERT INTO tenant_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, v);
+    this.sql.exec(
+      "INSERT INTO tenant_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+      k,
+      v,
+    );
   }
 
   /** This object's tenant id: set by its first write, which names it (reads never need it). */
@@ -206,8 +329,14 @@ export class Tenant extends DurableObject<Env> {
     if (!had) {
       this.setMeta("tenant", String(t));
       // This tenant's feed cursors start at its own base (FEED_SLOT).
-      this.sql.exec("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'feed'", feedBase(t) - 1);
-      this.sql.exec("INSERT INTO sqlite_sequence (name, seq) SELECT 'feed', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'feed')", feedBase(t) - 1);
+      this.sql.exec(
+        "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'feed'",
+        feedBase(t) - 1,
+      );
+      this.sql.exec(
+        "INSERT INTO sqlite_sequence (name, seq) SELECT 'feed', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'feed')",
+        feedBase(t) - 1,
+      );
     }
     return t;
   }
@@ -227,7 +356,15 @@ export class Tenant extends DurableObject<Env> {
     if (this.busy()) await this.ctx.storage.setAlarm(now + (failed ? 5000 : 0));
     await retain(this.ctx.storage, "feed", now, (n) => this.pruneFeed(n));
     await retain(this.ctx.storage, "reviews", now, (n) =>
-      pruneByTime(this.sql, { table: "review_index", time: "updated_at", where: "state IN ('closed', 'merged')", cutoff: n - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now: n }),
+      pruneByTime(this.sql, {
+        table: "review_index",
+        time: "updated_at",
+        where: "state IN ('closed', 'merged')",
+        cutoff: n - FEED_KEEP_MS,
+        keepMs: FEED_KEEP_MS,
+        page: FEED_PRUNE_PAGE,
+        now: n,
+      }),
     );
     await warnIfLarge(this.ctx.storage, "a Tenant DO");
   }
@@ -238,16 +375,34 @@ export class Tenant extends DurableObject<Env> {
    * which reads them. Done when `private_after` is gone.
    */
   private async forgetPrivate(): Promise<void> {
-    if (this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length) return;
-    const after = this.sql.exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = 'private_after'").toArray()[0]?.v;
+    if (
+      this.sql
+        .exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'")
+        .toArray().length
+    )
+      return;
+    const after = this.sql
+      .exec<{ v: string }>(
+        "SELECT v FROM tenant_meta WHERE k = 'private_after'",
+      )
+      .toArray()[0]?.v;
     if (after === undefined) return;
     const ids = this.sql
-      .exec<{ id: number }>("SELECT id FROM repos WHERE id > ? AND deleted = 0 AND visibility IS NOT 'public' ORDER BY id LIMIT ?", Number(after), FACTS_PAGE)
+      .exec<{ id: number }>(
+        "SELECT id FROM repos WHERE id > ? AND deleted = 0 AND visibility IS NOT 'public' ORDER BY id LIMIT ?",
+        Number(after),
+        FACTS_PAGE,
+      )
       .toArray()
       .map((r) => r.id);
     if (ids.length) await registry(this.env).forgetFacts(ids);
-    if (ids.length < FACTS_PAGE) this.sql.exec("DELETE FROM tenant_meta WHERE k = 'private_after'");
-    else this.sql.exec("UPDATE tenant_meta SET v = ? WHERE k = 'private_after'", String(ids[ids.length - 1]));
+    if (ids.length < FACTS_PAGE)
+      this.sql.exec("DELETE FROM tenant_meta WHERE k = 'private_after'");
+    else
+      this.sql.exec(
+        "UPDATE tenant_meta SET v = ? WHERE k = 'private_after'",
+        String(ids[ids.length - 1]),
+      );
   }
 
   /**
@@ -256,20 +411,47 @@ export class Tenant extends DurableObject<Env> {
    * Done when `facts_after` is gone. New facts arrive with state messages (applyState).
    */
   private async fillFacts(): Promise<void> {
-    const after = this.sql.exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = 'facts_after'").toArray()[0]?.v;
+    const after = this.sql
+      .exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = 'facts_after'")
+      .toArray()[0]?.v;
     if (after === undefined) return;
-    const ids = this.sql.exec<{ id: number }>("SELECT id FROM repos WHERE id > ? AND deleted = 0 ORDER BY id LIMIT ?", Number(after), FACTS_PAGE).toArray().map((r) => r.id);
+    const ids = this.sql
+      .exec<{ id: number }>(
+        "SELECT id FROM repos WHERE id > ? AND deleted = 0 ORDER BY id LIMIT ?",
+        Number(after),
+        FACTS_PAGE,
+      )
+      .toArray()
+      .map((r) => r.id);
     const got = ids.length
-      ? ((await this.env.DB_ACCOUNTS.prepare("SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<{ id: number; description: string | null }>()).results ?? [])
+      ? ((
+          await this.env.DB_ACCOUNTS.prepare(
+            "SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))",
+          )
+            .bind(JSON.stringify(ids))
+            .all<{ id: number; description: string | null }>()
+        ).results ?? [])
       : [];
     this.ctx.storage.transactionSync(() => {
       for (const g of got)
-        if (g.description !== null && this.sql.exec("UPDATE repos SET description = ? WHERE id = ? AND description IS NULL", g.description, g.id).rowsWritten) {
+        if (
+          g.description !== null &&
+          this.sql.exec(
+            "UPDATE repos SET description = ? WHERE id = ? AND description IS NULL",
+            g.description,
+            g.id,
+          ).rowsWritten
+        ) {
           const row = this.repoRow(g.id);
           if (row) this.fan(g.id, { k: "repo", repo: row });
         }
-      if (ids.length < FACTS_PAGE) this.sql.exec("DELETE FROM tenant_meta WHERE k = 'facts_after'");
-      else this.sql.exec("UPDATE tenant_meta SET v = ? WHERE k = 'facts_after'", String(ids[ids.length - 1]));
+      if (ids.length < FACTS_PAGE)
+        this.sql.exec("DELETE FROM tenant_meta WHERE k = 'facts_after'");
+      else
+        this.sql.exec(
+          "UPDATE tenant_meta SET v = ? WHERE k = 'facts_after'",
+          String(ids[ids.length - 1]),
+        );
     });
     if (ids.length === FACTS_PAGE) await alarmBy(this.ctx.storage, Date.now());
   }
@@ -277,15 +459,26 @@ export class Tenant extends DurableObject<Env> {
   /** One page of the feed's rows past FEED_KEEP_MS, and the window's new start (a cursor below it answers 410). */
   private pruneFeed(now: number): number | null {
     return prunePrefix(this.sql, {
-      table: "feed", key: "seq", time: "at", cutoff: now - FEED_KEEP_MS, keepMs: FEED_KEEP_MS, page: FEED_PRUNE_PAGE, now,
+      table: "feed",
+      key: "seq",
+      time: "at",
+      cutoff: now - FEED_KEEP_MS,
+      keepMs: FEED_KEEP_MS,
+      page: FEED_PRUNE_PAGE,
+      now,
       before: (through) =>
-        this.sql.exec("INSERT INTO feed_window (id, through, at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET through = max(through, excluded.through), at = excluded.at", through, now),
+        this.sql.exec(
+          "INSERT INTO feed_window (id, through, at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET through = max(through, excluded.through), at = excluded.at",
+          through,
+          now,
+        ),
     }).next;
   }
 
   /** The retention passes are due by when what was just written can expire. */
   private async schedule(addedFeed: boolean): Promise<void> {
-    if (addedFeed) await retainBy(this.ctx.storage, "feed", Date.now() + FEED_KEEP_MS);
+    if (addedFeed)
+      await retainBy(this.ctx.storage, "feed", Date.now() + FEED_KEEP_MS);
     await retainBy(this.ctx.storage, "reviews", Date.now() + FEED_KEEP_MS);
   }
 
@@ -296,12 +489,20 @@ export class Tenant extends DurableObject<Env> {
    * Idempotent; order across repositories doesn't matter. Messages without a repository id (from
    * Repo DOs older than ids) belong to no tenant.
    */
-  async ingest(tenant: number, bodies: QueueBody[], homes: Record<string, number> = {}): Promise<{ added: number }> {
+  async ingest(
+    tenant: number,
+    bodies: QueueBody[],
+    homes: Record<string, number> = {},
+  ): Promise<{ added: number }> {
     let added = 0;
     this.ctx.storage.transactionSync(() => {
       const t = this.tenantId(tenant);
       for (const [login, home] of Object.entries(homes))
-        this.sql.exec("INSERT INTO homes (login, tenant) VALUES (?, ?) ON CONFLICT (login) DO UPDATE SET tenant = excluded.tenant", login.toLowerCase(), home);
+        this.sql.exec(
+          "INSERT INTO homes (login, tenant) VALUES (?, ?) ON CONFLICT (login) DO UPDATE SET tenant = excluded.tenant",
+          login.toLowerCase(),
+          home,
+        );
       for (const b of bodies) {
         if (b.type === "githost.state") this.applyState(b as StateMessage);
         else if (isOrgEvent(b)) this.applyOrgEvent(b);
@@ -313,7 +514,6 @@ export class Tenant extends DurableObject<Env> {
     return { added };
   }
 
-
   // ---- a person's view across tenants, as the source: readers, rechecks, the outbox ----
 
   /** Rechecks or items waiting. */
@@ -321,22 +521,44 @@ export class Tenant extends DurableObject<Env> {
     return (
       this.sql.exec("SELECT 1 FROM jobs LIMIT 1").toArray().length > 0 ||
       this.sql.exec("SELECT 1 FROM outbox LIMIT 1").toArray().length > 0 ||
-      this.sql.exec("SELECT 1 FROM tenant_meta WHERE k IN ('facts_after', 'private_after')").toArray().length > 0
+      this.sql
+        .exec(
+          "SELECT 1 FROM tenant_meta WHERE k IN ('facts_after', 'private_after')",
+        )
+        .toArray().length > 0
     );
   }
 
   /** Queue a recheck (a repeat starts the same one over: the state it rechecks changed again). */
-  private job(kind: "repo" | "login" | "all" | "copy", arg: string | number): void {
-    this.sql.exec("INSERT INTO jobs (kind, arg) VALUES (?, ?) ON CONFLICT (kind, arg) DO UPDATE SET after = ''", kind, String(arg));
+  private job(
+    kind: "repo" | "login" | "all" | "copy",
+    arg: string | number,
+  ): void {
+    this.sql.exec(
+      "INSERT INTO jobs (kind, arg) VALUES (?, ?) ON CONFLICT (kind, arg) DO UPDATE SET after = ''",
+      kind,
+      String(arg),
+    );
   }
 
   /** An item for every home that reads repository `rid`. */
   private fan(rid: number, item: FanItem): void {
-    this.sql.exec("INSERT INTO outbox (home, item) SELECT DISTINCT home, ? FROM readers WHERE rid = ?", JSON.stringify(item), rid);
+    this.sql.exec(
+      "INSERT INTO outbox (home, item) SELECT DISTINCT home, ? FROM readers WHERE rid = ?",
+      JSON.stringify(item),
+      rid,
+    );
   }
 
   private repoRow(rid: number): RepoRow | null {
-    return this.sql.exec<RepoRow>(`SELECT ${REPO_COLS} FROM repos r WHERE r.id = ? AND r.deleted = 0`, rid).toArray()[0] ?? null;
+    return (
+      this.sql
+        .exec<RepoRow>(
+          `SELECT ${REPO_COLS} FROM repos r WHERE r.id = ? AND r.deleted = 0`,
+          rid,
+        )
+        .toArray()[0] ?? null
+    );
   }
 
   /**
@@ -347,28 +569,85 @@ export class Tenant extends DurableObject<Env> {
    */
   private check(rid: number, login: string): void {
     const self = this.self();
-    const home = this.sql.exec<{ tenant: number }>("SELECT tenant FROM homes WHERE login = ?", login).toArray()[0]?.tenant;
-    const cur = this.sql.exec<{ role: string; home: number }>("SELECT role, home FROM readers WHERE rid = ? AND login = ?", rid, login).toArray()[0];
+    const home = this.sql
+      .exec<{ tenant: number }>(
+        "SELECT tenant FROM homes WHERE login = ?",
+        login,
+      )
+      .toArray()[0]?.tenant;
+    const cur = this.sql
+      .exec<{ role: string; home: number }>(
+        "SELECT role, home FROM readers WHERE rid = ? AND login = ?",
+        rid,
+        login,
+      )
+      .toArray()[0];
     const rk =
       home === undefined || home === self
         ? 0
-        : (this.sql.exec<{ rk: number }>(`SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ? AND r.deleted = 0 AND r.created_at IS NOT NULL`, ...rankArgs(login), rid).toArray()[0]?.rk ?? 0);
+        : (this.sql
+            .exec<{ rk: number }>(
+              `SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ? AND r.deleted = 0 AND r.created_at IS NOT NULL`,
+              ...rankArgs(login),
+              rid,
+            )
+            .toArray()[0]?.rk ?? 0);
     const role = roleOf(rk);
     const now = Date.now();
     if (cur && (!role || cur.home !== home)) {
-      this.sql.exec("DELETE FROM readers WHERE rid = ? AND login = ?", rid, login);
-      this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", cur.home, JSON.stringify({ k: "unview", login, rid, at: now } satisfies FanItem));
+      this.sql.exec(
+        "DELETE FROM readers WHERE rid = ? AND login = ?",
+        rid,
+        login,
+      );
+      this.sql.exec(
+        "INSERT INTO outbox (home, item) VALUES (?, ?)",
+        cur.home,
+        JSON.stringify({ k: "unview", login, rid, at: now } satisfies FanItem),
+      );
     }
-    if (!role || home === undefined || (cur && cur.role === role && cur.home === home)) return;
-    const fresh = !this.sql.exec("SELECT 1 FROM readers WHERE rid = ? AND home = ? LIMIT 1", rid, home).toArray().length;
-    this.sql.exec("INSERT INTO readers (rid, login, home, role) VALUES (?, ?, ?, ?) ON CONFLICT (rid, login) DO UPDATE SET home = excluded.home, role = excluded.role", rid, login, home, role);
-    this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", home, JSON.stringify({ k: "view", login, rid, role, at: now, repo: this.repoRow(rid)! } satisfies FanItem));
+    if (
+      !role ||
+      home === undefined ||
+      (cur && cur.role === role && cur.home === home)
+    )
+      return;
+    const fresh = !this.sql
+      .exec(
+        "SELECT 1 FROM readers WHERE rid = ? AND home = ? LIMIT 1",
+        rid,
+        home,
+      )
+      .toArray().length;
+    this.sql.exec(
+      "INSERT INTO readers (rid, login, home, role) VALUES (?, ?, ?, ?) ON CONFLICT (rid, login) DO UPDATE SET home = excluded.home, role = excluded.role",
+      rid,
+      login,
+      home,
+      role,
+    );
+    this.sql.exec(
+      "INSERT INTO outbox (home, item) VALUES (?, ?)",
+      home,
+      JSON.stringify({
+        k: "view",
+        login,
+        rid,
+        role,
+        at: now,
+        repo: this.repoRow(rid)!,
+      } satisfies FanItem),
+    );
     if (fresh) this.job("copy", `${rid}:${home}`);
   }
 
   /** One page of the oldest recheck. False when there's none. Local SQL only. */
   private step(): boolean {
-    const j = this.sql.exec<{ id: number; kind: string; arg: string; after: string }>("SELECT id, kind, arg, after FROM jobs ORDER BY id LIMIT 1").toArray()[0];
+    const j = this.sql
+      .exec<{ id: number; kind: string; arg: string; after: string }>(
+        "SELECT id, kind, arg, after FROM jobs ORDER BY id LIMIT 1",
+      )
+      .toArray()[0];
     if (!j) return false;
     this.ctx.storage.transactionSync(() => {
       let next: string | null = null;
@@ -376,34 +655,78 @@ export class Tenant extends DurableObject<Env> {
         const rid = Number(j.arg);
         // Everyone who may read it, or was told they do: each source's next page past the
         // cursor (a compound SELECT has few terms here), merged, the first RECHECK_PAGE taken.
-        const page = (where: string, ...args: unknown[]) => [where, args] as const;
+        const page = (where: string, ...args: unknown[]) =>
+          [where, args] as const;
         const sources = [
-          page("SELECT lower(login) AS login FROM access WHERE rid = ? AND lower(login) > ? ORDER BY 1 LIMIT ?", rid),
-          page("SELECT login FROM org_members WHERE role IS NOT NULL AND login > ? ORDER BY 1 LIMIT ?"),
-          page("SELECT DISTINCT tm.login FROM team_members tm JOIN team_grants g ON g.tid = tm.tid WHERE g.rid = ? AND tm.login > ? ORDER BY 1 LIMIT ?", rid),
-          page("SELECT login FROM readers WHERE rid = ? AND login > ? ORDER BY 1 LIMIT ?", rid),
-          page("SELECT login FROM site_admins WHERE admin = 1 AND login > ? ORDER BY 1 LIMIT ?"),
-          page("SELECT bo.bot_owner AS login FROM accounts bo WHERE bo.login = (SELECT owner FROM repos WHERE id = ?) AND bo.bot_owner > ? LIMIT ?", rid),
+          page(
+            "SELECT lower(login) AS login FROM access WHERE rid = ? AND lower(login) > ? ORDER BY 1 LIMIT ?",
+            rid,
+          ),
+          page(
+            "SELECT login FROM org_members WHERE role IS NOT NULL AND login > ? ORDER BY 1 LIMIT ?",
+          ),
+          page(
+            "SELECT DISTINCT tm.login FROM team_members tm JOIN team_grants g ON g.tid = tm.tid WHERE g.rid = ? AND tm.login > ? ORDER BY 1 LIMIT ?",
+            rid,
+          ),
+          page(
+            "SELECT login FROM readers WHERE rid = ? AND login > ? ORDER BY 1 LIMIT ?",
+            rid,
+          ),
+          page(
+            "SELECT login FROM site_admins WHERE admin = 1 AND login > ? ORDER BY 1 LIMIT ?",
+          ),
+          page(
+            "SELECT bo.bot_owner AS login FROM accounts bo WHERE bo.login = (SELECT owner FROM repos WHERE id = ?) AND bo.bot_owner > ? LIMIT ?",
+            rid,
+          ),
         ];
         const all = new Set<string>();
-        for (const [q, args] of sources) for (const r of this.sql.exec<{ login: string }>(q, ...args, j.after, RECHECK_PAGE)) all.add(r.login);
+        for (const [q, args] of sources)
+          for (const r of this.sql.exec<{ login: string }>(
+            q,
+            ...args,
+            j.after,
+            RECHECK_PAGE,
+          ))
+            all.add(r.login);
         const logins = [...all].sort().slice(0, RECHECK_PAGE);
         for (const l of logins) this.check(rid, l);
-        if (all.size > RECHECK_PAGE || logins.length === RECHECK_PAGE) next = logins[logins.length - 1];
+        if (all.size > RECHECK_PAGE || logins.length === RECHECK_PAGE)
+          next = logins[logins.length - 1];
       } else if (j.kind === "login") {
         const after = Number(j.after || 0);
         const rids = this.sql
-          .exec<{ id: number }>("SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?", after, RECHECK_PAGE)
+          .exec<{ id: number }>(
+            "SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?",
+            after,
+            RECHECK_PAGE,
+          )
           .toArray()
           .map((r) => r.id);
-        for (const r of this.sql.exec<{ rid: number }>("SELECT rid FROM readers WHERE login = ? AND rid > ? ORDER BY rid LIMIT ?", j.arg, after, RECHECK_PAGE)) rids.push(r.rid);
-        const page = [...new Set(rids)].sort((x, y) => x - y).slice(0, RECHECK_PAGE);
+        for (const r of this.sql.exec<{ rid: number }>(
+          "SELECT rid FROM readers WHERE login = ? AND rid > ? ORDER BY rid LIMIT ?",
+          j.arg,
+          after,
+          RECHECK_PAGE,
+        ))
+          rids.push(r.rid);
+        const page = [...new Set(rids)]
+          .sort((x, y) => x - y)
+          .slice(0, RECHECK_PAGE);
         for (const id of page) this.check(id, j.arg);
         if (page.length === RECHECK_PAGE) next = String(page[page.length - 1]);
       } else if (j.kind === "all") {
-        const rids = this.sql.exec<{ id: number }>("SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?", Number(j.after || 0), RECHECK_PAGE).toArray();
+        const rids = this.sql
+          .exec<{ id: number }>(
+            "SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?",
+            Number(j.after || 0),
+            RECHECK_PAGE,
+          )
+          .toArray();
         for (const r of rids) this.job("repo", r.id);
-        if (rids.length === RECHECK_PAGE) next = String(rids[rids.length - 1].id);
+        if (rids.length === RECHECK_PAGE)
+          next = String(rids[rids.length - 1].id);
       } else if (j.kind === "copy") {
         next = this.copy(j.arg, j.after);
       }
@@ -419,21 +742,67 @@ export class Tenant extends DurableObject<Env> {
     if (!after.startsWith("r")) {
       const from = Number(after.slice(1) || 0);
       const rows = this.sql
-        .exec<EventRow & { repo_seq: number }>("SELECT seq, repo, repo_seq, type, agent, agent_id, kind, at, data FROM feed WHERE rid = ? AND seq > ? ORDER BY seq LIMIT ?", rid, from, RECHECK_PAGE)
+        .exec<EventRow & { repo_seq: number }>(
+          "SELECT seq, repo, repo_seq, type, agent, agent_id, kind, at, data FROM feed WHERE rid = ? AND seq > ? ORDER BY seq LIMIT ?",
+          rid,
+          from,
+          RECHECK_PAGE,
+        )
         .toArray();
       for (const f of rows)
-        this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", home, JSON.stringify({ k: "feed", rid, repo: f.repo, repo_seq: f.repo_seq, type: f.type, agent: f.agent, agent_id: f.agent_id, kind: f.kind, at: f.at, data: f.data } satisfies FanItem));
-      return rows.length === RECHECK_PAGE ? `f${rows[rows.length - 1].seq}` : "r";
+        this.sql.exec(
+          "INSERT INTO outbox (home, item) VALUES (?, ?)",
+          home,
+          JSON.stringify({
+            k: "feed",
+            rid,
+            repo: f.repo,
+            repo_seq: f.repo_seq,
+            type: f.type,
+            agent: f.agent,
+            agent_id: f.agent_id,
+            kind: f.kind,
+            at: f.at,
+            data: f.data,
+          } satisfies FanItem),
+        );
+      return rows.length === RECHECK_PAGE
+        ? `f${rows[rows.length - 1].seq}`
+        : "r";
     }
-    const [kind, number] = after.length > 1 ? [after.slice(1, after.indexOf("|")), Number(after.slice(after.indexOf("|") + 1))] : ["", 0];
+    const [kind, number] =
+      after.length > 1
+        ? [
+            after.slice(1, after.indexOf("|")),
+            Number(after.slice(after.indexOf("|") + 1)),
+          ]
+        : ["", 0];
     const rows = this.sql
-      .exec<{ repo: string; kind: string; number: number; state: string; updated_at: number; data: string; v: number }>(
+      .exec<{
+        repo: string;
+        kind: string;
+        number: number;
+        state: string;
+        updated_at: number;
+        data: string;
+        v: number;
+      }>(
         "SELECT repo, kind, number, state, updated_at, data, v FROM review_index WHERE rid = ? AND (kind, number) > (?, ?) ORDER BY kind, number LIMIT ?",
-        rid, kind, number, RECHECK_PAGE,
+        rid,
+        kind,
+        number,
+        RECHECK_PAGE,
       )
       .toArray();
-    for (const r of rows) this.sql.exec("INSERT INTO outbox (home, item) VALUES (?, ?)", home, JSON.stringify({ k: "review", rid, ...r } satisfies FanItem));
-    return rows.length === RECHECK_PAGE ? `r${rows[rows.length - 1].kind}|${rows[rows.length - 1].number}` : null;
+    for (const r of rows)
+      this.sql.exec(
+        "INSERT INTO outbox (home, item) VALUES (?, ?)",
+        home,
+        JSON.stringify({ k: "review", rid, ...r } satisfies FanItem),
+      );
+    return rows.length === RECHECK_PAGE
+      ? `r${rows[rows.length - 1].kind}|${rows[rows.length - 1].number}`
+      : null;
   }
 
   /**
@@ -443,22 +812,53 @@ export class Tenant extends DurableObject<Env> {
    */
   private async deliver(): Promise<boolean> {
     const self = this.self();
-    const homes = this.sql.exec<{ home: number }>("SELECT DISTINCT home FROM (SELECT home FROM outbox ORDER BY n LIMIT 2000) LIMIT ?", DELIVER_HOMES).toArray();
+    const homes = this.sql
+      .exec<{ home: number }>(
+        "SELECT DISTINCT home FROM (SELECT home FROM outbox ORDER BY n LIMIT 2000) LIMIT ?",
+        DELIVER_HOMES,
+      )
+      .toArray();
     if (!homes.length) return true;
     const pages = homes.map(({ home }) => {
-      const rows = this.sql.exec<{ n: number; item: string }>("SELECT n, item FROM outbox WHERE home = ? ORDER BY n LIMIT ?", home, DELIVER_ITEMS).toArray();
+      const rows = this.sql
+        .exec<{ n: number; item: string }>(
+          "SELECT n, item FROM outbox WHERE home = ? ORDER BY n LIMIT ?",
+          home,
+          DELIVER_ITEMS,
+        )
+        .toArray();
       let bytes = 0;
       let k = 0;
-      while (k < rows.length && (k === 0 || bytes + rows[k].item.length <= DELIVER_BYTES)) bytes += rows[k++].item.length;
-      return { home, items: rows.slice(0, k).map((r) => JSON.parse(r.item) as FanItem), last: rows[k - 1].n };
+      while (
+        k < rows.length &&
+        (k === 0 || bytes + rows[k].item.length <= DELIVER_BYTES)
+      )
+        bytes += rows[k++].item.length;
+      return {
+        home,
+        items: rows.slice(0, k).map((r) => JSON.parse(r.item) as FanItem),
+        last: rows[k - 1].n,
+      };
     });
-    const done = await Promise.allSettled(pages.map((p) => tenantStub(this.env, p.home).receive(p.home, self, p.items)));
+    const done = await Promise.allSettled(
+      pages.map((p) =>
+        tenantStub(this.env, p.home).receive(p.home, self, p.items),
+      ),
+    );
     let ok = true;
     done.forEach((d, i) => {
-      if (d.status === "fulfilled") this.sql.exec("DELETE FROM outbox WHERE home = ? AND n <= ?", pages[i].home, pages[i].last);
+      if (d.status === "fulfilled")
+        this.sql.exec(
+          "DELETE FROM outbox WHERE home = ? AND n <= ?",
+          pages[i].home,
+          pages[i].last,
+        );
       else {
         ok = false;
-        console.error(`tenant ${self}: delivery to ${pages[i].home} failed`, d.reason);
+        console.error(
+          `tenant ${self}: delivery to ${pages[i].home} failed`,
+          d.reason,
+        );
       }
     });
     return ok;
@@ -471,19 +871,39 @@ export class Tenant extends DurableObject<Env> {
     const gone = new Set<number>();
     this.ctx.storage.transactionSync(() => {
       this.tenantId(to);
-      const viewed = (rid: number) => this.sql.exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", rid).toArray().length > 0;
+      const viewed = (rid: number) =>
+        this.sql
+          .exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", rid)
+          .toArray().length > 0;
       for (const it of items) {
         if (it.k === "view") {
-          const hidden = this.sql.exec("SELECT 1 FROM hides WHERE login = ? AND tenant = ? AND rid IN (0, ?) AND at >= ?", it.login, from, it.rid, it.at).toArray().length;
+          const hidden = this.sql
+            .exec(
+              "SELECT 1 FROM hides WHERE login = ? AND tenant = ? AND rid IN (0, ?) AND at >= ?",
+              it.login,
+              from,
+              it.rid,
+              it.at,
+            )
+            .toArray().length;
           if (hidden) continue;
           this.sql.exec(
             "INSERT INTO views (login, rid, tenant, role, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (login, rid) DO UPDATE SET tenant = excluded.tenant, role = excluded.role, at = excluded.at WHERE excluded.at >= views.at",
-            it.login, it.rid, from, it.role, it.at,
+            it.login,
+            it.rid,
+            from,
+            it.role,
+            it.at,
           );
           if (it.repo) this.setViewRepo(from, it.repo);
           gone.delete(it.rid);
         } else if (it.k === "unview") {
-          this.sql.exec("DELETE FROM views WHERE login = ? AND rid = ? AND at <= ?", it.login, it.rid, it.at);
+          this.sql.exec(
+            "DELETE FROM views WHERE login = ? AND rid = ? AND at <= ?",
+            it.login,
+            it.rid,
+            it.at,
+          );
           if (!viewed(it.rid)) gone.add(it.rid);
         } else if (it.k === "repo") {
           if (viewed(it.repo.rid)) this.setViewRepo(from, it.repo);
@@ -491,10 +911,30 @@ export class Tenant extends DurableObject<Env> {
           if (viewed(it.rid))
             this.sql.exec(
               "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-              from, it.rid, it.repo, it.repo_seq, it.type, it.agent, it.agent_id, it.kind, it.at, it.data,
+              from,
+              it.rid,
+              it.repo,
+              it.repo_seq,
+              it.type,
+              it.agent,
+              it.agent_id,
+              it.kind,
+              it.at,
+              it.data,
             );
         } else if (it.k === "review") {
-          if (viewed(it.rid)) this.setReview(from, it.rid, it.repo, it.kind, it.number, it.state, it.updated_at, it.data, it.v);
+          if (viewed(it.rid))
+            this.setReview(
+              from,
+              it.rid,
+              it.repo,
+              it.kind,
+              it.number,
+              it.state,
+              it.updated_at,
+              it.data,
+              it.v,
+            );
         }
       }
       for (const rid of gone) this.forget(rid);
@@ -508,15 +948,40 @@ export class Tenant extends DurableObject<Env> {
    * tenant's) go at once, and views the source computed before `at` don't come back. A path that
    * still grants access comes back with the source's next recheck. Local SQL only.
    */
-  async hide(to: number, login: string, tenant: number, rid: number, at: number): Promise<void> {
+  async hide(
+    to: number,
+    login: string,
+    tenant: number,
+    rid: number,
+    at: number,
+  ): Promise<void> {
     const lc = login.toLowerCase();
     this.ctx.storage.transactionSync(() => {
       this.tenantId(to);
-      this.sql.exec("INSERT INTO hides (login, tenant, rid, at) VALUES (?, ?, ?, ?) ON CONFLICT (login, tenant, rid) DO UPDATE SET at = MAX(at, excluded.at)", lc, tenant, rid, at);
+      this.sql.exec(
+        "INSERT INTO hides (login, tenant, rid, at) VALUES (?, ?, ?, ?) ON CONFLICT (login, tenant, rid) DO UPDATE SET at = MAX(at, excluded.at)",
+        lc,
+        tenant,
+        rid,
+        at,
+      );
       const rids = this.sql
-        .exec<{ rid: number }>(rid ? "DELETE FROM views WHERE login = ? AND tenant = ? AND rid = ? RETURNING rid" : "DELETE FROM views WHERE login = ? AND tenant = ? RETURNING rid", lc, tenant, ...(rid ? [rid] : []))
+        .exec<{ rid: number }>(
+          rid
+            ? "DELETE FROM views WHERE login = ? AND tenant = ? AND rid = ? RETURNING rid"
+            : "DELETE FROM views WHERE login = ? AND tenant = ? RETURNING rid",
+          lc,
+          tenant,
+          ...(rid ? [rid] : []),
+        )
         .toArray();
-      for (const r of rids) if (!this.sql.exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", r.rid).toArray().length) this.forget(r.rid);
+      for (const r of rids)
+        if (
+          !this.sql
+            .exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", r.rid)
+            .toArray().length
+        )
+          this.forget(r.rid);
     });
     await alarmBy(this.ctx.storage, Date.now() + HIDE_MS);
   }
@@ -525,7 +990,10 @@ export class Tenant extends DurableObject<Env> {
   private forget(rid: number): void {
     this.sql.exec("DELETE FROM view_repos WHERE rid = ?", rid);
     this.sql.exec("DELETE FROM review_index WHERE rid = ?", rid);
-    this.sql.exec("DELETE FROM feed WHERE seq IN (SELECT seq FROM feed WHERE rid = ? LIMIT 2000)", rid);
+    this.sql.exec(
+      "DELETE FROM feed WHERE seq IN (SELECT seq FROM feed WHERE rid = ? LIMIT 2000)",
+      rid,
+    );
   }
 
   private setViewRepo(from: number, r: RepoRow): void {
@@ -539,7 +1007,18 @@ export class Tenant extends DurableObject<Env> {
          open_reviews = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.open_reviews ELSE view_repos.open_reviews END,
          description = CASE WHEN excluded.state_v >= view_repos.state_v THEN excluded.description ELSE view_repos.description END,
          state_v = MAX(view_repos.state_v, excluded.state_v)`,
-      r.rid, from, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.description ?? null,
+      r.rid,
+      from,
+      r.repo,
+      r.visibility,
+      r.created_at,
+      r.head,
+      r.refs,
+      r.updated_at,
+      r.last_push,
+      r.open_reviews,
+      r.state_v,
+      r.description ?? null,
     );
   }
 
@@ -550,7 +1029,11 @@ export class Tenant extends DurableObject<Env> {
    * `rk`): admins all; `withPublic` adds public ones. A fine-grained token's list narrows it, and
    * an agent's grant (by id, `idCol`).
    */
-  private only(p: Reader, col: string, idCol: string): { sql: string; args: unknown[] } {
+  private only(
+    p: Reader,
+    col: string,
+    idCol: string,
+  ): { sql: string; args: unknown[] } {
     let sql = "";
     const args: unknown[] = [];
     if (p.repos) {
@@ -580,7 +1063,12 @@ export class Tenant extends DurableObject<Env> {
            SELECT v.repo, v.rid, w.role, v.created_at, v.head, v.refs, v.updated_at, v.last_push, v.open_reviews
              FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql}
          ) WHERE repo > ? ORDER BY repo LIMIT ?`,
-        ...rankArgs(lc), ...o1.args, lc, ...o2.args, after, Math.min(limit, 1101),
+        ...rankArgs(lc),
+        ...o1.args,
+        lc,
+        ...o2.args,
+        after,
+        Math.min(limit, 1101),
       )
       .toArray();
     return rows.map((r) => ({ ...summary(r), role: r.role }));
@@ -591,7 +1079,16 @@ export class Tenant extends DurableObject<Env> {
    * reads: public ones and those `p` reaches here, or with `all` every one. `role` is `p`'s
    * effective role (null without one); `p.name` "" is an anonymous reader.
    */
-  ownerRepoPage(p: Reader, owner: string, all: boolean, after: string, limit: number): (Omit<RepoListItem, "role"> & { visibility: string; role: string | null })[] {
+  ownerRepoPage(
+    p: Reader,
+    owner: string,
+    all: boolean,
+    after: string,
+    limit: number,
+  ): (Omit<RepoListItem, "role"> & {
+    visibility: string;
+    role: string | null;
+  })[] {
     const lc = p.name.toLowerCase();
     const o = this.only(p, "r.repo", "r.id");
     const anon = !p.name;
@@ -601,17 +1098,33 @@ export class Tenant extends DurableObject<Env> {
                 r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
            FROM (SELECT r.*, ${anon ? "0" : RANK_SQL()} AS rk FROM repos r WHERE r.owner = ? AND r.deleted = 0 AND r.created_at IS NOT NULL AND r.repo > ? AND ${LIVE_NAME("r")}) r
           WHERE (${all || p.admin ? 1 : 0} OR r.visibility = 'public' OR rk > 0)${o.sql} ORDER BY r.repo LIMIT ?`,
-        ...(anon ? [] : rankArgs(lc)), owner.toLowerCase(), after, ...o.args, Math.min(limit, 1101),
+        ...(anon ? [] : rankArgs(lc)),
+        owner.toLowerCase(),
+        after,
+        ...o.args,
+        Math.min(limit, 1101),
       )
       .toArray();
-    return rows.map((r) => ({ ...summary(r), role: r.role, visibility: r.visibility }));
+    return rows.map((r) => ({
+      ...summary(r),
+      role: r.role,
+      visibility: r.visibility,
+    }));
   }
 
   /** `/api/v3/orgs/:o/teams/:t/repos`: this tenant's facts for named repositories (≤ 101 handles, any case). */
   reposByName(names: string[]) {
     if (!names.length) return [];
     return this.sql
-      .exec<{ repo: string; id: number; visibility: string; created_at: number | null; head: string | null; updated_at: number | null; last_push: string | null }>(
+      .exec<{
+        repo: string;
+        id: number;
+        visibility: string;
+        created_at: number | null;
+        head: string | null;
+        updated_at: number | null;
+        last_push: string | null;
+      }>(
         `SELECT repo, id, visibility, created_at, head, updated_at, last_push FROM repos r WHERE lower(repo) IN (SELECT value FROM json_each(?)) AND deleted = 0 AND created_at IS NOT NULL AND ${LIVE_NAME("r")}`,
         JSON.stringify(names.slice(0, 101).map((n) => n.toLowerCase())),
       )
@@ -623,7 +1136,10 @@ export class Tenant extends DurableObject<Env> {
         createdAt: r.created_at ?? 0,
         defaultBranch: r.head,
         updatedAt: r.updated_at,
-        lastPushAt: r.last_push ? ((JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])?.at ?? null) : null,
+        lastPushAt: r.last_push
+          ? ((JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])?.at ??
+            null)
+          : null,
       }));
   }
 
@@ -632,15 +1148,27 @@ export class Tenant extends DurableObject<Env> {
    * repository's, if `p` reads it here or it's public; without, this tenant's that `p` reads and
    * those fed for `p`. The SQL condition and its arguments, and each row's role as `role`.
    */
-  private visible(p: Reader, repo: string | null): { where: string; role: string; args: unknown[]; roleArgs: unknown[] } {
+  private visible(
+    p: Reader,
+    repo: string | null,
+  ): { where: string; role: string; args: unknown[]; roleArgs: unknown[] } {
     const lc = p.name.toLowerCase();
     const o = this.only(p, "x.repo", "x.rid");
     const local = `(SELECT ${RANK_SQL()} FROM repos r WHERE r.id = x.rid AND r.deleted = 0)`;
-    const role = p.admin ? "'admin'" : `COALESCE((SELECT w.role FROM views w WHERE w.rid = x.rid AND w.login = ?), ${ROLE_CASE(local)})`;
+    const role = p.admin
+      ? "'admin'"
+      : `COALESCE((SELECT w.role FROM views w WHERE w.rid = x.rid AND w.login = ?), ${ROLE_CASE(local)})`;
     const roleArgs = p.admin ? [] : [lc, ...rankArgs(lc), ...rankArgs(lc)]; // ROLE_CASE names `local` twice
     if (repo !== null) {
-      const cur = "x.rid = (SELECT id FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1)";
-      if (p.admin) return { where: `${cur}${o.sql}`, role, args: [repo, ...o.args], roleArgs };
+      const cur =
+        "x.rid = (SELECT id FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1)";
+      if (p.admin)
+        return {
+          where: `${cur}${o.sql}`,
+          role,
+          args: [repo, ...o.args],
+          roleArgs,
+        };
       return {
         where: `${cur} AND ((SELECT visibility FROM repos WHERE id = x.rid) = 'public' OR ${local} > 0)${o.sql}`,
         role,
@@ -649,12 +1177,33 @@ export class Tenant extends DurableObject<Env> {
       };
     }
     const fed = "x.rid IN (SELECT rid FROM views WHERE login = ?)";
-    if (p.admin) return { where: `(x.rid IN (SELECT id FROM repos WHERE deleted = 0) OR x.rid IN (SELECT rid FROM views))${o.sql}`, role, args: [...o.args], roleArgs };
-    return { where: `(${fed} OR ${local} > 0)${o.sql}`, role, args: [lc, ...rankArgs(lc), ...o.args], roleArgs };
+    if (p.admin)
+      return {
+        where: `(x.rid IN (SELECT id FROM repos WHERE deleted = 0) OR x.rid IN (SELECT rid FROM views))${o.sql}`,
+        role,
+        args: [...o.args],
+        roleArgs,
+      };
+    return {
+      where: `(${fed} OR ${local} > 0)${o.sql}`,
+      role,
+      args: [lc, ...rankArgs(lc), ...o.args],
+      roleArgs,
+    };
   }
 
   /** `GET /api/pulls`: one page of the pull requests `p` reads. "recent" newest update first, "waiting" oldest first. */
-  reviewPage(p: Reader, q: { states: string[] | null; repo: string | null; kind?: string | null; order: "recent" | "waiting"; after: string | null; limit: number }) {
+  reviewPage(
+    p: Reader,
+    q: {
+      states: string[] | null;
+      repo: string | null;
+      kind?: string | null;
+      order: "recent" | "waiting";
+      after: string | null;
+      limit: number;
+    },
+  ) {
     const v = this.visible(p, q.repo);
     const where = [v.where];
     const args: unknown[] = [...v.args];
@@ -670,16 +1219,27 @@ export class Tenant extends DurableObject<Env> {
     if (q.after) {
       const m = /^(\d+):(\d+):([a-z_]+):(.*)$/.exec(q.after);
       if (m) {
-        where.push(`(x.updated_at, x.number, x.kind, x.repo) ${op} (?, ?, ?, ?)`);
+        where.push(
+          `(x.updated_at, x.number, x.kind, x.repo) ${op} (?, ?, ?, ?)`,
+        );
         args.push(Number(m[1]), Number(m[2]), m[3], m[4]);
       }
     }
     const dir = q.order === "waiting" ? "ASC" : "DESC";
     const rows = this.sql
-      .exec<{ repo: string; kind: string; number: number; updated_at: number; data: string; role: string }>(
+      .exec<{
+        repo: string;
+        kind: string;
+        number: number;
+        updated_at: number;
+        data: string;
+        role: string;
+      }>(
         `SELECT x.repo, x.kind, x.number, x.updated_at, x.data, ${v.role} AS role FROM review_index x WHERE ${where.join(" AND ")}
          ORDER BY x.updated_at ${dir}, x.number ${dir}, x.kind ${dir}, x.repo ${dir} LIMIT ?`,
-        ...v.roleArgs, ...args, q.limit + 1,
+        ...v.roleArgs,
+        ...args,
+        q.limit + 1,
       )
       .toArray();
     const more = rows.length > q.limit;
@@ -688,9 +1248,19 @@ export class Tenant extends DurableObject<Env> {
     return {
       reviews: page.map((r) => {
         const data = JSON.parse(r.data) as Record<string, unknown>;
-        return r.kind === "review" ? { ...data, source: `refs/reviews/${r.number}`, repo: r.repo, role: r.role } : { ...data, kind: r.kind, repo: r.repo, role: r.role };
+        return r.kind === "review"
+          ? {
+              ...data,
+              source: `refs/reviews/${r.number}`,
+              repo: r.repo,
+              role: r.role,
+            }
+          : { ...data, kind: r.kind, repo: r.repo, role: r.role };
       }),
-      cursor: more && last ? `${last.updated_at}:${last.number}:${last.kind}:${last.repo}` : null,
+      cursor:
+        more && last
+          ? `${last.updated_at}:${last.number}:${last.kind}:${last.repo}`
+          : null,
     };
   }
 
@@ -698,10 +1268,22 @@ export class Tenant extends DurableObject<Env> {
    * One probe of the feed `p` reads here (src/events/tenant-reads.ts long-polls with a few). A
    * cursor from another feed, or older than the window, throws CursorGone with where to resume.
    */
-  events(t: number, p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } {
-    const head = this.sql.exec<{ s: number | null; gone: number | null }>("SELECT (SELECT MAX(seq) FROM feed) AS s, (SELECT through FROM feed_window WHERE id = 1) AS gone").one();
+  events(
+    t: number,
+    p: Reader,
+    q: EventQuery,
+  ): { events: OutEvent[]; cursor: string } {
+    const head = this.sql
+      .exec<{ s: number | null; gone: number | null }>(
+        "SELECT (SELECT MAX(seq) FROM feed) AS s, (SELECT through FROM feed_window WHERE id = 1) AS gone",
+      )
+      .one();
     const top = Math.max(head.s ?? 0, feedBase(t) - 1);
-    if (q.after > 0 && (!sameSlot(t, q.after) || (head.gone && q.after < head.gone))) throw new CursorGone(top);
+    if (
+      q.after > 0 &&
+      (!sameSlot(t, q.after) || (head.gone && q.after < head.gone))
+    )
+      throw new CursorGone(top);
     const v = this.visible(p, q.repo ?? null);
     const where = ["x.seq > ?", v.where];
     const args: unknown[] = [q.after, ...v.args];
@@ -714,16 +1296,27 @@ export class Tenant extends DurableObject<Env> {
       args.push(JSON.stringify(q.types));
     }
     const rows = this.sql
-      .exec<EventRow>(`SELECT x.seq, x.repo, x.type, x.agent, x.agent_id, x.kind, x.at, x.data FROM feed x WHERE ${where.join(" AND ")} ORDER BY x.seq ${q.last ? "DESC" : ""} LIMIT ?`, ...args, q.last ?? q.limit)
+      .exec<EventRow>(
+        `SELECT x.seq, x.repo, x.type, x.agent, x.agent_id, x.kind, x.at, x.data FROM feed x WHERE ${where.join(" AND ")} ORDER BY x.seq ${q.last ? "DESC" : ""} LIMIT ?`,
+        ...args,
+        q.last ?? q.limit,
+      )
       .toArray();
     if (q.last) rows.reverse();
     // With `last`, or no match, the cursor is the head: everything up to it has been considered.
-    const cursor = !q.last && rows.length ? rows[rows.length - 1].seq : Math.max(q.after, top);
+    const cursor =
+      !q.last && rows.length
+        ? rows[rows.length - 1].seq
+        : Math.max(q.after, top);
     return { events: rows.map(outEvent), cursor: String(cursor) };
   }
 
   /** events(), with a cursor it can't answer as `{gone}` (an error's class doesn't survive the call). */
-  eventsOrGone(t: number, p: Reader, q: EventQuery): { events: OutEvent[]; cursor: string } | { gone: number } {
+  eventsOrGone(
+    t: number,
+    p: Reader,
+    q: EventQuery,
+  ): { events: OutEvent[]; cursor: string } | { gone: number } {
     try {
       return this.events(t, p, q);
     } catch (e) {
@@ -737,8 +1330,16 @@ export class Tenant extends DurableObject<Env> {
    * when it last did anything in the feed (V2-2 last_active; ms, or null past the 90-day window).
    * Index seeks only: feed_agent_id_at, feed_agent_last (by id), feed_agent (rows from before ids).
    */
-  agentStats(agents: { login: string; id: number }[]): Record<string, { repos: number; pushedAt: number | null; activeAt: number | null }> {
-    const out: Record<string, { repos: number; pushedAt: number | null; activeAt: number | null }> = {};
+  agentStats(
+    agents: { login: string; id: number }[],
+  ): Record<
+    string,
+    { repos: number; pushedAt: number | null; activeAt: number | null }
+  > {
+    const out: Record<
+      string,
+      { repos: number; pushedAt: number | null; activeAt: number | null }
+    > = {};
     for (const a of agents.slice(0, 100)) {
       const lc = a.login.toLowerCase();
       const r = this.sql
@@ -748,10 +1349,19 @@ export class Tenant extends DurableObject<Env> {
                                        UNION ALL SELECT MAX(at) FROM feed WHERE agent = ? AND type = 'ref.updated' AND agent_id IS NULL)) AS t,
                   (SELECT MAX(t) FROM (SELECT MAX(at) AS t FROM feed WHERE agent_id = ?
                                        UNION ALL SELECT at FROM (SELECT at FROM feed WHERE agent = ? AND agent_id IS NULL ORDER BY seq DESC LIMIT 1))) AS active`,
-          ...rankArgs(lc), lc, a.id, a.login, a.id, a.login,
+          ...rankArgs(lc),
+          lc,
+          a.id,
+          a.login,
+          a.id,
+          a.login,
         )
         .one();
-      out[a.login] = { repos: r.repos, pushedAt: r.t ?? null, activeAt: r.active ?? null };
+      out[a.login] = {
+        repos: r.repos,
+        pushedAt: r.t ?? null,
+        activeAt: r.active ?? null,
+      };
     }
     return out;
   }
@@ -762,27 +1372,51 @@ export class Tenant extends DurableObject<Env> {
    * `s.readable`, when given, narrows to those names). One corpus, so best match is exact. The
    * total and one page. Local SQL only (a pending facts fill wakes the alarm).
    */
-  async searchRepos(p: Reader, s: Search, privateOnly = false): Promise<{ total: number; rows: (SearchRepoRow & { score: number })[] }> {
-    if (this.sql.exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'").toArray().length) await alarmBy(this.ctx.storage, Date.now());
+  async searchRepos(
+    p: Reader,
+    s: Search,
+    privateOnly = false,
+  ): Promise<{ total: number; rows: (SearchRepoRow & { score: number })[] }> {
+    if (
+      this.sql
+        .exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'")
+        .toArray().length
+    )
+      await alarmBy(this.ctx.storage, Date.now());
     const lc = p.name.toLowerCase();
     const o1 = this.only(p, "r.repo", "r.id");
     const o2 = this.only(p, "v.repo", "v.rid");
-    const ownerOfView = "CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END";
+    const ownerOfView =
+      "CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END";
     const cand = `SELECT r.id AS rid, r.repo, r.owner, r.visibility, r.description, r.head, r.created_at, r.updated_at FROM repos r
         WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`}${o1.sql}
       UNION ALL
       SELECT v.rid, v.repo, ${ownerOfView}, v.visibility, v.description, v.head, v.created_at, v.updated_at FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?
         WHERE v.created_at IS NOT NULL AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql}`;
-    const candArgs = [...(p.admin ? [] : rankArgs(lc)), ...o1.args, lc, ...o2.args];
+    const candArgs = [
+      ...(p.admin ? [] : rankArgs(lc)),
+      ...o1.args,
+      lc,
+      ...o2.args,
+    ];
     const args: unknown[] = [];
-    const join = s.q.match ? "JOIN search_fts x ON x.rowid = c.rid AND search_fts MATCH ?" : "";
+    const join = s.q.match
+      ? "JOIN search_fts x ON x.rowid = c.rid AND search_fts MATCH ?"
+      : "";
     if (s.q.match) args.push(s.q.match);
     const w: string[] = [];
     // A site administrator's own private repositories, beside the directory's public ones.
     if (privateOnly) w.push("c.visibility IS NOT 'public'");
-    if (s.readable) (w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))"), args.push(JSON.stringify(s.readable)));
-    if (s.q.owners) (w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))"), args.push(JSON.stringify(s.q.owners)));
-    const RANGE: Record<string, string> = { pushed_at: "c.updated_at", created_at: "c.created_at" };
+    if (s.readable)
+      (w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))"),
+        args.push(JSON.stringify(s.readable)));
+    if (s.q.owners)
+      (w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))"),
+        args.push(JSON.stringify(s.q.owners)));
+    const RANGE: Record<string, string> = {
+      pushed_at: "c.updated_at",
+      created_at: "c.created_at",
+    };
     for (const [col, r] of Object.entries(s.q.ranges)) {
       const c = RANGE[col];
       if (!c) continue;
@@ -791,13 +1425,23 @@ export class Tenant extends DurableObject<Env> {
     }
     const from = `FROM (${cand}) c ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
     const dir = s.order === "asc" ? "ASC" : "DESC";
-    const order = s.sort === "updated" ? `coalesce(c.updated_at, c.created_at) ${dir}` : s.q.match ? `x.rank ${s.order === "asc" ? "DESC" : "ASC"}` : `coalesce(c.updated_at, c.created_at) ${dir}`;
-    const total = this.sql.exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...candArgs, ...args).one().n;
+    const order =
+      s.sort === "updated"
+        ? `coalesce(c.updated_at, c.created_at) ${dir}`
+        : s.q.match
+          ? `x.rank ${s.order === "asc" ? "DESC" : "ASC"}`
+          : `coalesce(c.updated_at, c.created_at) ${dir}`;
+    const total = this.sql
+      .exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...candArgs, ...args)
+      .one().n;
     const rows = this.sql
       .exec(
         `SELECT c.rid AS id, c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, CASE WHEN c.head LIKE 'refs/heads/%' THEN substr(c.head, 12) ELSE c.head END AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
          ${from} ORDER BY ${order}, c.rid LIMIT ? OFFSET ?`,
-        ...candArgs, ...args, s.limit, s.offset,
+        ...candArgs,
+        ...args,
+        s.limit,
+        s.offset,
       )
       .toArray() as unknown as (SearchRepoRow & { score: number })[];
     return { total, rows };
@@ -813,15 +1457,37 @@ export class Tenant extends DurableObject<Env> {
    * principal's role. At most PRINCIPAL_SCAN candidates are looked at a call: `next` is where the
    * next page starts (null at the end). Local SQL only.
    */
-  principals(p: Reader, after: string, limit: number, only: string | null, org: string | null): { items: { login: string; repos: { name: string; role: string }[] }[]; next: string | null } | null {
+  principals(
+    p: Reader,
+    after: string,
+    limit: number,
+    only: string | null,
+    org: string | null,
+  ): {
+    items: { login: string; repos: { name: string; role: string }[] }[];
+    next: string | null;
+  } | null {
     const lc = p.name.toLowerCase();
     const orgLc = org?.toLowerCase() ?? null;
     if (orgLc && !p.admin) {
-      const member = this.sql.exec("SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL", lc).toArray().length
-        || this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?", lc, orgLc).toArray().length;
+      const member =
+        this.sql
+          .exec(
+            "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
+            lc,
+          )
+          .toArray().length ||
+        this.sql
+          .exec(
+            "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
+            lc,
+            orgLc,
+          )
+          .toArray().length;
       if (!member) return null;
     }
-    const ownerOfView = "lower(CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END)";
+    const ownerOfView =
+      "lower(CASE WHEN instr(v.repo, '/') > 0 THEN substr(v.repo, 1, instr(v.repo, '/') - 1) ELSE 'acceptance' END)";
     const lim = Math.max(1, Math.min(limit, 100));
     // Every source's next page past the cursor, merged (a compound SELECT allows few terms here).
     const cur = after.toLowerCase();
@@ -832,20 +1498,35 @@ export class Tenant extends DurableObject<Env> {
       ["SELECT lower(login) AS l FROM team_members WHERE present = 1", []],
       ["SELECT lower(login) AS l FROM readers", []],
       // Organizations aren't principals: an org's own account and the repositories it owns add none.
-      ["SELECT lower(login) AS l FROM accounts WHERE type IS NOT 'Organization'", []],
-      ["SELECT lower(owner) AS l FROM repos WHERE deleted = 0 AND owner NOT IN (SELECT login FROM accounts WHERE type = 'Organization')", []],
-      [`SELECT ${ownerOfView} AS l FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?`, [lc]],
+      [
+        "SELECT lower(login) AS l FROM accounts WHERE type IS NOT 'Organization'",
+        [],
+      ],
+      [
+        "SELECT lower(owner) AS l FROM repos WHERE deleted = 0 AND owner NOT IN (SELECT login FROM accounts WHERE type = 'Organization')",
+        [],
+      ],
+      [
+        `SELECT ${ownerOfView} AS l FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ?`,
+        [lc],
+      ],
     ];
-    const found = new Set<string>(lc > cur && (onlyLc === null || onlyLc === lc) ? [lc] : []);
+    const found = new Set<string>(
+      lc > cur && (onlyLc === null || onlyLc === lc) ? [lc] : [],
+    );
     for (const [q, args] of sources)
       for (const r of this.sql.exec<{ l: string }>(
         `SELECT DISTINCT l FROM (${q}) WHERE l > ?${onlyLc === null ? "" : " AND l = ?"} ORDER BY l LIMIT ?`,
-        ...args, cur, ...(onlyLc === null ? [] : [onlyLc]), PRINCIPAL_SCAN + 1,
+        ...args,
+        cur,
+        ...(onlyLc === null ? [] : [onlyLc]),
+        PRINCIPAL_SCAN + 1,
       ))
         found.add(r.l);
     const cands = [...found].sort().slice(0, PRINCIPAL_SCAN + 1);
     const scan = cands.slice(0, PRINCIPAL_SCAN);
-    const items: { login: string; repos: { name: string; role: string }[] }[] = [];
+    const items: { login: string; repos: { name: string; role: string }[] }[] =
+      [];
     const n = only === null ? PRINCIPAL_REPOS_LISTED : PRINCIPAL_REPOS;
     const callerAll = p.admin || this.readsAll(lc);
     const callerSet = callerAll ? null : this.grantRids(lc);
@@ -856,26 +1537,57 @@ export class Tenant extends DurableObject<Env> {
       // Bounded by the page: past the work budget, the page ends here and the next one resumes.
       if (work >= PRINCIPAL_WORK && last !== null) break;
       last = x;
-      const { rows: shared, cost } = this.sharedRepos(p, lc, callerAll, callerSet, x, n);
+      const { rows: shared, cost } = this.sharedRepos(
+        p,
+        lc,
+        callerAll,
+        callerSet,
+        x,
+        n,
+      );
       work += cost;
       if (orgLc === null && shared.length < n) {
         const o2 = this.only(p, "v.repo", "v.rid");
         for (const r of this.sql.exec<{ repo: string }>(
           `SELECT v.repo FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${ownerOfView} = ? AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql} ORDER BY v.repo LIMIT ?`,
-          lc, x, ...o2.args, n - shared.length,
+          lc,
+          x,
+          ...o2.args,
+          n - shared.length,
         ))
           shared.push({ name: r.repo, role: "admin" });
       }
       const always =
         x === lc ||
-        this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?", x, lc).toArray().length > 0 ||
+        this.sql
+          .exec(
+            "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
+            x,
+            lc,
+          )
+          .toArray().length > 0 ||
         (orgLc !== null &&
-          (this.sql.exec("SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL", x).toArray().length > 0 ||
-            this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?", x, orgLc).toArray().length > 0));
+          (this.sql
+            .exec(
+              "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
+              x,
+            )
+            .toArray().length > 0 ||
+            this.sql
+              .exec(
+                "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
+                x,
+                orgLc,
+              )
+              .toArray().length > 0));
       if (always || shared.length) items.push({ login: x, repos: shared });
     }
     // More when a candidate remains past the last one looked at (cands holds one past the scan).
-    return { items, next: last !== null && cands.indexOf(last) < cands.length - 1 ? last : null };
+    return {
+      items,
+      next:
+        last !== null && cands.indexOf(last) < cands.length - 1 ? last : null,
+    };
   }
 
   /**
@@ -884,24 +1596,60 @@ export class Tenant extends DurableObject<Env> {
    * reads, a site administrator. (A walk in name order then finds shared repositories at once.)
    */
   private readsAll(y: string): boolean {
-    if (this.sql.exec("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", y).toArray().length) return true;
-    if (this.sql.exec("SELECT 1 FROM accounts WHERE lower(login) = ? AND type = 'User' AND bot_owner IS NULL", y).toArray().length) return true;
-    const m = this.sql.exec<{ role: string | null }>("SELECT role FROM org_members WHERE login = ?", y).toArray()[0];
+    if (
+      this.sql
+        .exec("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", y)
+        .toArray().length
+    )
+      return true;
+    if (
+      this.sql
+        .exec(
+          "SELECT 1 FROM accounts WHERE lower(login) = ? AND type = 'User' AND bot_owner IS NULL",
+          y,
+        )
+        .toArray().length
+    )
+      return true;
+    const m = this.sql
+      .exec<{ role: string | null }>(
+        "SELECT role FROM org_members WHERE login = ?",
+        y,
+      )
+      .toArray()[0];
     if (!m?.role) return false;
-    return m.role === "admin" || (this.sql.exec<{ b: number }>(`SELECT ${RANK("base")} AS b FROM org_base`).toArray()[0]?.b ?? 0) > 0;
+    return (
+      m.role === "admin" ||
+      (this.sql
+        .exec<{ b: number }>(`SELECT ${RANK("base")} AS b FROM org_base`)
+        .toArray()[0]?.b ?? 0) > 0
+    );
   }
 
   /** The repositories `y` (lowercased) holds a role on by name: direct, through a team, owned, or its agents' (≤ PRINCIPAL_WORK). */
   private grantRids(y: string): number[] {
     const out = new Set<number>();
     for (const [q, args] of [
-      ["SELECT rid AS id FROM access WHERE lower(login) = ? AND role IS NOT NULL LIMIT ?", [y]],
-      ["SELECT DISTINCT g.rid AS id FROM team_members tm JOIN team_grants g ON g.tid = tm.tid WHERE tm.login = ? AND tm.present = 1 AND g.role IS NOT NULL LIMIT ?", [y]],
+      [
+        "SELECT rid AS id FROM access WHERE lower(login) = ? AND role IS NOT NULL LIMIT ?",
+        [y],
+      ],
+      [
+        "SELECT DISTINCT g.rid AS id FROM team_members tm JOIN team_grants g ON g.tid = tm.tid WHERE tm.login = ? AND tm.present = 1 AND g.role IS NOT NULL LIMIT ?",
+        [y],
+      ],
       // Owners are the tenant's own accounts (few): walk them, then their repositories by repos_owner.
-      ["SELECT r.id FROM accounts a CROSS JOIN repos r ON r.owner = a.login WHERE lower(a.login) = ? AND r.deleted = 0 LIMIT ?", [y]],
-      ["SELECT r.id FROM accounts bo CROSS JOIN repos r ON r.owner = bo.login WHERE lower(bo.bot_owner) = ? AND r.deleted = 0 LIMIT ?", [y]],
+      [
+        "SELECT r.id FROM accounts a CROSS JOIN repos r ON r.owner = a.login WHERE lower(a.login) = ? AND r.deleted = 0 LIMIT ?",
+        [y],
+      ],
+      [
+        "SELECT r.id FROM accounts bo CROSS JOIN repos r ON r.owner = bo.login WHERE lower(bo.bot_owner) = ? AND r.deleted = 0 LIMIT ?",
+        [y],
+      ],
     ] as [string, unknown[]][])
-      for (const r of this.sql.exec<{ id: number }>(q, ...args, PRINCIPAL_WORK)) out.add(r.id);
+      for (const r of this.sql.exec<{ id: number }>(q, ...args, PRINCIPAL_WORK))
+        out.add(r.id);
     return [...out].slice(0, PRINCIPAL_WORK);
   }
 
@@ -910,23 +1658,50 @@ export class Tenant extends DurableObject<Env> {
    * the rows looked at. Two who read everything walk the repositories in name order and stop at
    * n; otherwise the walk is over the explicit grants of whichever side has them (the smaller).
    */
-  private sharedRepos(p: Reader, lc: string, callerAll: boolean, callerSet: number[] | null, x: string, n: number): { rows: { name: string; role: string }[]; cost: number } {
+  private sharedRepos(
+    p: Reader,
+    lc: string,
+    callerAll: boolean,
+    callerSet: number[] | null,
+    x: string,
+    n: number,
+  ): { rows: { name: string; role: string }[]; cost: number } {
     const o = this.only(p, "r.repo", "r.id");
     const both = `r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")} AND ${p.admin ? 1 : `${RANK_SQL()} > 0`} AND ${RANK_SQL()} > 0${o.sql}`;
-    const bothArgs = [...(p.admin ? [] : rankArgs(lc)), ...rankArgs(x), ...o.args];
-    const map = (rs: { repo: string; rk: number }[]) => rs.map((r) => ({ name: r.repo, role: roleOf(r.rk)! }));
+    const bothArgs = [
+      ...(p.admin ? [] : rankArgs(lc)),
+      ...rankArgs(x),
+      ...o.args,
+    ];
+    const map = (rs: { repo: string; rk: number }[]) =>
+      rs.map((r) => ({ name: r.repo, role: roleOf(r.rk)! }));
     const xAll = this.readsAll(x);
     if (callerAll && xAll) {
-      const rs = this.sql.exec<{ repo: string; rk: number }>(`SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE ${both} ORDER BY r.repo LIMIT ?`, ...rankArgs(x), ...bothArgs, n).toArray();
+      const rs = this.sql
+        .exec<{ repo: string; rk: number }>(
+          `SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE ${both} ORDER BY r.repo LIMIT ?`,
+          ...rankArgs(x),
+          ...bothArgs,
+          n,
+        )
+        .toArray();
       return { rows: map(rs), cost: Math.max(n, rs.length) };
     }
     const xSet = xAll ? null : this.grantRids(x);
-    const set = callerSet === null ? xSet! : xSet === null || callerSet.length <= xSet.length ? callerSet : xSet;
+    const set =
+      callerSet === null
+        ? xSet!
+        : xSet === null || callerSet.length <= xSet.length
+          ? callerSet
+          : xSet;
     if (!set.length) return { rows: [], cost: 1 };
     const rs = this.sql
       .exec<{ repo: string; rk: number }>(
         `SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE r.id IN (SELECT value FROM json_each(?)) AND ${both} ORDER BY r.repo LIMIT ?`,
-        ...rankArgs(x), JSON.stringify(set), ...bothArgs, n,
+        ...rankArgs(x),
+        JSON.stringify(set),
+        ...bothArgs,
+        n,
       )
       .toArray();
     return { rows: map(rs), cost: set.length };
@@ -940,41 +1715,92 @@ export class Tenant extends DurableObject<Env> {
    * `@org/team` mentions) expand to the present members (≤ TEAM_MEMBERS) who read it, when `actor`
    * can see the team: a member of the org, or a site admin.
    */
-  readersOf(items: { repo: string; logins: string[]; seq?: number; teams?: string[]; actor?: string }[], admins: string[] = []): Readers {
+  readersOf(
+    items: {
+      repo: string;
+      logins: string[];
+      seq?: number;
+      teams?: string[];
+      actor?: string;
+    }[],
+    admins: string[] = [],
+  ): Readers {
     const out: Record<string, string[]> & { behind?: string[] } = {};
     const teams: Record<string, Record<string, string[]>> = {};
     const isAdmin = new Set(admins.map((a) => a.toLowerCase()));
     for (const it of items.slice(0, 100)) {
-      const r = this.sql.exec<{ id: number; v: string; seen: number }>("SELECT id, visibility AS v, seen_seq AS seen FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1", it.repo).toArray()[0];
+      const r = this.sql
+        .exec<{ id: number; v: string; seen: number }>(
+          "SELECT id, visibility AS v, seen_seq AS seen FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1",
+          it.repo,
+        )
+        .toArray()[0];
       if (it.seq !== undefined && (r?.seen ?? 0) < it.seq - 1) {
         (out.behind ??= []).push(it.repo);
         continue;
       }
-      const readable = (logins: string[]) => (!r ? logins.filter((l) => isAdmin.has(l.toLowerCase())) : r.v === "public" ? logins : logins.filter((l) => isAdmin.has(l.toLowerCase()) || this.rank(r.id, l.toLowerCase()) > 0));
+      const readable = (logins: string[]) =>
+        !r
+          ? logins.filter((l) => isAdmin.has(l.toLowerCase()))
+          : r.v === "public"
+            ? logins
+            : logins.filter(
+                (l) =>
+                  isAdmin.has(l.toLowerCase()) ||
+                  this.rank(r.id, l.toLowerCase()) > 0,
+              );
       // Several events of one repository in a batch: their readers add up (reading is the
       // repository's, not the event's), never the last event's alone.
-      out[it.repo] = [...new Set([...(out[it.repo] ?? []), ...readable(it.logins.slice(0, 500))])];
+      out[it.repo] = [
+        ...new Set([
+          ...(out[it.repo] ?? []),
+          ...readable(it.logins.slice(0, 500)),
+        ]),
+      ];
       const ts = (it.teams ?? []).slice(0, MAX_TEAMS);
       if (!ts.length || !it.actor) continue;
       const actor = it.actor.toLowerCase();
       for (const team of ts) {
         const [org, slug] = team.toLowerCase().split("/", 2);
         if (!org || !slug) continue;
-        const ours = this.sql.exec("SELECT 1 FROM accounts WHERE login = ? AND type = 'Organization'", org).toArray().length > 0;
+        const ours =
+          this.sql
+            .exec(
+              "SELECT 1 FROM accounts WHERE login = ? AND type = 'Organization'",
+              org,
+            )
+            .toArray().length > 0;
         if (!ours) continue;
-        if (!isAdmin.has(actor) && !this.sql.exec("SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL", actor).toArray().length) continue;
+        if (
+          !isAdmin.has(actor) &&
+          !this.sql
+            .exec(
+              "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
+              actor,
+            )
+            .toArray().length
+        )
+          continue;
         const members = this.sql
           .exec<{ login: string }>(
             `SELECT tm.login FROM teams t JOIN team_members tm ON tm.tid = t.tid AND tm.present = 1 WHERE lower(t.slug) = ? AND t.deleted = 0 ORDER BY tm.login LIMIT ?`,
-            slug, TEAM_MEMBERS,
+            slug,
+            TEAM_MEMBERS,
           )
           .toArray()
           .map((m) => m.login);
         const t = (teams[it.repo] ??= {});
-        t[team] = [...new Set([...(t[team] ?? []), ...(members.length ? readable(members) : [])])];
+        t[team] = [
+          ...new Set([
+            ...(t[team] ?? []),
+            ...(members.length ? readable(members) : []),
+          ]),
+        ];
       }
     }
-    return Object.keys(teams).length ? (Object.assign(out, { teams }) as Readers) : out;
+    return Object.keys(teams).length
+      ? (Object.assign(out, { teams }) as Readers)
+      : out;
   }
 
   /**
@@ -989,32 +1815,75 @@ export class Tenant extends DurableObject<Env> {
    * org's size. `through`: the last login this answer is complete to (null: to the end). null: no
    * such repository here (yet).
    */
-  people(rid: number, mode: "others" | "outside", after: string, n: number): { rows: PeopleRow[]; through: string | null } | null {
-    const repo = this.sql.exec<{ owner: string }>("SELECT owner FROM repos WHERE id = ? AND deleted = 0", rid).toArray()[0];
+  people(
+    rid: number,
+    mode: "others" | "outside",
+    after: string,
+    n: number,
+  ): { rows: PeopleRow[]; through: string | null } | null {
+    const repo = this.sql
+      .exec<{ owner: string }>(
+        "SELECT owner FROM repos WHERE id = ? AND deleted = 0",
+        rid,
+      )
+      .toArray()[0];
     if (!repo) return null;
-    const own = this.sql.exec<{ type: string | null; bot_owner: string | null }>("SELECT type, bot_owner FROM accounts WHERE login = ?", repo.owner).toArray()[0];
+    const own = this.sql
+      .exec<{ type: string | null; bot_owner: string | null }>(
+        "SELECT type, bot_owner FROM accounts WHERE login = ?",
+        repo.owner,
+      )
+      .toArray()[0];
     const orgOwned = own?.type === "Organization";
-    const baseRole = orgOwned ? fromLegacy(this.sql.exec<{ base: string | null }>("SELECT base FROM org_base").toArray()[0]?.base ?? null) : null;
+    const baseRole = orgOwned
+      ? fromLegacy(
+          this.sql
+            .exec<{ base: string | null }>("SELECT base FROM org_base")
+            .toArray()[0]?.base ?? null,
+        )
+      : null;
     // The owner, and a Bot owner's person, administer it (RANK_SQL's second and third terms).
-    const owners = orgOwned ? [] : [repo.owner, ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : [])];
+    const owners = orgOwned
+      ? []
+      : [
+          repo.owner,
+          ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : []),
+        ];
     const L = n + 1;
     const sources: [string, unknown[]][] = [];
     if (mode === "outside") {
-      const notMember = orgOwned ? " AND lower(login) NOT IN (SELECT login FROM org_members WHERE role IS NOT NULL)" : "";
-      sources.push([`SELECT lower(login) AS login FROM access WHERE rid = ? AND role IS NOT NULL AND lower(login) > ?${notMember} ORDER BY 1 LIMIT ?`, [rid]]);
+      const notMember = orgOwned
+        ? " AND lower(login) NOT IN (SELECT login FROM org_members WHERE role IS NOT NULL)"
+        : "";
+      sources.push([
+        `SELECT lower(login) AS login FROM access WHERE rid = ? AND role IS NOT NULL AND lower(login) > ?${notMember} ORDER BY 1 LIMIT ?`,
+        [rid],
+      ]);
     } else {
       // Members reach it through the base role; with none, only the org's owners do.
-      if (orgOwned) sources.push([`SELECT login FROM org_members WHERE ${baseRole ? "role IS NOT NULL" : "role = 'admin'"} AND login > ? ORDER BY 1 LIMIT ?`, []]);
-      sources.push(["SELECT DISTINCT tm.login FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0 AND tm.login > ? ORDER BY 1 LIMIT ?", [rid]]);
+      if (orgOwned)
+        sources.push([
+          `SELECT login FROM org_members WHERE ${baseRole ? "role IS NOT NULL" : "role = 'admin'"} AND login > ? ORDER BY 1 LIMIT ?`,
+          [],
+        ]);
+      sources.push([
+        "SELECT DISTINCT tm.login FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0 AND tm.login > ? ORDER BY 1 LIMIT ?",
+        [rid],
+      ]);
     }
     // The owner isn't an outside collaborator (a repository's creation records it as a grant too).
-    const all = new Set(mode === "others" ? owners.filter((l) => l > after) : []);
+    const all = new Set(
+      mode === "others" ? owners.filter((l) => l > after) : [],
+    );
     // Past the last login of a source that filled its page, that source may have more: stop there.
     let bound: string | null = null;
     for (const [q, args] of sources) {
-      const rows = this.sql.exec<{ login: string }>(q, ...args, after, L).toArray();
+      const rows = this.sql
+        .exec<{ login: string }>(q, ...args, after, L)
+        .toArray();
       for (const r of rows) all.add(r.login);
-      if (rows.length === L && (bound === null || rows[L - 1].login < bound)) bound = rows[L - 1].login;
+      if (rows.length === L && (bound === null || rows[L - 1].login < bound))
+        bound = rows[L - 1].login;
     }
     const logins = [...all].filter((l) => bound === null || l <= bound).sort();
     const page = logins.slice(0, n);
@@ -1029,23 +1898,50 @@ export class Tenant extends DurableObject<Env> {
       };
       if (mode === "outside") {
         if (owners.includes(login)) continue;
-        const d = this.sql.exec<{ role: string; exact: string | null; refs: string | null }>("SELECT role, exact, refs FROM access WHERE lower(login) = ? AND rid = ? AND role IS NOT NULL", login, rid).toArray()[0];
-        if (d) add({ kind: "direct" }, exactRole(d.exact) ?? fromLegacy(d.role));
-        if (role) rows.push({ login, role, sources: src, refs: d?.refs ? (JSON.parse(d.refs) as string[]) : null });
+        const d = this.sql
+          .exec<{ role: string; exact: string | null; refs: string | null }>(
+            "SELECT role, exact, refs FROM access WHERE lower(login) = ? AND rid = ? AND role IS NOT NULL",
+            login,
+            rid,
+          )
+          .toArray()[0];
+        if (d)
+          add({ kind: "direct" }, exactRole(d.exact) ?? fromLegacy(d.role));
+        if (role)
+          rows.push({
+            login,
+            role,
+            sources: src,
+            refs: d?.refs ? (JSON.parse(d.refs) as string[]) : null,
+          });
         continue;
       }
       if (owners.includes(login)) add({ kind: "owner" }, "admin");
       if (orgOwned) {
-        const m = this.sql.exec<{ role: string | null }>("SELECT role FROM org_members WHERE login = ?", login).toArray()[0]?.role;
+        const m = this.sql
+          .exec<{ role: string | null }>(
+            "SELECT role FROM org_members WHERE login = ?",
+            login,
+          )
+          .toArray()[0]?.role;
         if (m === "admin") add({ kind: "org" }, "admin");
         else if (m && baseRole) add({ kind: "org" }, baseRole);
       }
-      for (const t of this.sql.exec<{ slug: string | null; role: string; exact: string | null }>(
+      for (const t of this.sql.exec<{
+        slug: string | null;
+        role: string;
+        exact: string | null;
+      }>(
         "SELECT t.slug, g.role, g.exact FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND tm.login = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0 ORDER BY t.slug",
-        rid, login,
+        rid,
+        login,
       ))
-        add({ kind: "team", ...(t.slug ? { team: t.slug } : {}) }, exactRole(t.exact) ?? fromLegacy(t.role));
-      if (role) rows.push({ login, role, sources: bySourceRole(src), refs: null });
+        add(
+          { kind: "team", ...(t.slug ? { team: t.slug } : {}) },
+          exactRole(t.exact) ?? fromLegacy(t.role),
+        );
+      if (role)
+        rows.push({ login, role, sources: bySourceRole(src), refs: null });
     }
     // Complete through the page's last login when more remain, else to the end.
     return { rows, through: logins.length > n ? page[page.length - 1] : bound };
@@ -1055,25 +1951,64 @@ export class Tenant extends DurableObject<Env> {
    * V2: each of `logins`' (lower case, ≤ 64: an agent's ancestors on a collaborators page) highest
    * role on repository `rid` here, from every source, direct grants included; null for none. By key, ≤ 64 probes.
    */
-  roles(rid: number, logins: string[]): Record<string, ExactRole | null> | null {
-    const repo = this.sql.exec<{ owner: string }>("SELECT owner FROM repos WHERE id = ? AND deleted = 0", rid).toArray()[0];
+  roles(
+    rid: number,
+    logins: string[],
+  ): Record<string, ExactRole | null> | null {
+    const repo = this.sql
+      .exec<{ owner: string }>(
+        "SELECT owner FROM repos WHERE id = ? AND deleted = 0",
+        rid,
+      )
+      .toArray()[0];
     const out: Record<string, ExactRole | null> = {};
     if (!repo) return null;
-    const own = this.sql.exec<{ type: string | null; bot_owner: string | null }>("SELECT type, bot_owner FROM accounts WHERE login = ?", repo.owner).toArray()[0];
+    const own = this.sql
+      .exec<{ type: string | null; bot_owner: string | null }>(
+        "SELECT type, bot_owner FROM accounts WHERE login = ?",
+        repo.owner,
+      )
+      .toArray()[0];
     const orgOwned = own?.type === "Organization";
-    const baseRole = orgOwned ? fromLegacy(this.sql.exec<{ base: string | null }>("SELECT base FROM org_base").toArray()[0]?.base ?? null) : null;
-    const owners = orgOwned ? [] : [repo.owner, ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : [])].map((l) => l.toLowerCase());
+    const baseRole = orgOwned
+      ? fromLegacy(
+          this.sql
+            .exec<{ base: string | null }>("SELECT base FROM org_base")
+            .toArray()[0]?.base ?? null,
+        )
+      : null;
+    const owners = orgOwned
+      ? []
+      : [
+          repo.owner,
+          ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : []),
+        ].map((l) => l.toLowerCase());
     for (const login of logins.slice(0, 64).map((l) => l.toLowerCase())) {
       let role: ExactRole | null = owners.includes(login) ? "admin" : null;
-      const d = this.sql.exec<{ role: string; exact: string | null }>("SELECT role, exact FROM access WHERE lower(login) = ? AND rid = ? AND role IS NOT NULL", login, rid).toArray()[0];
+      const d = this.sql
+        .exec<{ role: string; exact: string | null }>(
+          "SELECT role, exact FROM access WHERE lower(login) = ? AND rid = ? AND role IS NOT NULL",
+          login,
+          rid,
+        )
+        .toArray()[0];
       if (d) role = maxExact(role, exactRole(d.exact) ?? fromLegacy(d.role));
       if (orgOwned) {
-        const m = this.sql.exec<{ role: string | null }>("SELECT role FROM org_members WHERE login = ?", login).toArray()[0]?.role;
-        role = maxExact(role, m === "admin" ? "admin" : m && baseRole ? baseRole : null);
+        const m = this.sql
+          .exec<{ role: string | null }>(
+            "SELECT role FROM org_members WHERE login = ?",
+            login,
+          )
+          .toArray()[0]?.role;
+        role = maxExact(
+          role,
+          m === "admin" ? "admin" : m && baseRole ? baseRole : null,
+        );
       }
       for (const t of this.sql.exec<{ role: string; exact: string | null }>(
         "SELECT g.role, g.exact FROM team_members tm JOIN team_grants g ON g.tid = tm.tid JOIN teams t ON t.tid = tm.tid WHERE g.rid = ? AND tm.login = ? AND g.role IS NOT NULL AND tm.present = 1 AND t.deleted = 0",
-        rid, login,
+        rid,
+        login,
       ))
         role = maxExact(role, exactRole(t.exact) ?? fromLegacy(t.role));
       out[login] = role;
@@ -1082,17 +2017,35 @@ export class Tenant extends DurableObject<Env> {
   }
 
   private rank(rid: number, lc: string): number {
-    return this.sql.exec<{ rk: number }>(`SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ?`, ...rankArgs(lc), rid).toArray()[0]?.rk ?? 0;
+    return (
+      this.sql
+        .exec<{ rk: number }>(
+          `SELECT ${RANK_SQL()} AS rk FROM repos r WHERE r.id = ?`,
+          ...rankArgs(lc),
+          rid,
+        )
+        .toArray()[0]?.rk ?? 0
+    );
   }
 
   // ---- the guarded writes ----
 
-  private setAccount(login: string, id: number | null, type: string | null, botOwner: string | null, seq: number): void {
+  private setAccount(
+    login: string,
+    id: number | null,
+    type: string | null,
+    botOwner: string | null,
+    seq: number,
+  ): void {
     this.sql.exec(
       `INSERT INTO accounts (login, id, type, bot_owner, seq) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (login) DO UPDATE SET id = excluded.id, type = excluded.type, bot_owner = COALESCE(excluded.bot_owner, accounts.bot_owner), seq = excluded.seq
        WHERE excluded.seq > accounts.seq`,
-      login, id, type, botOwner, seq,
+      login,
+      id,
+      type,
+      botOwner,
+      seq,
     );
   }
 
@@ -1100,72 +2053,155 @@ export class Tenant extends DurableObject<Env> {
     this.sql.exec(
       `INSERT INTO org_members (login, role, seq) VALUES (?, ?, ?)
        ON CONFLICT (login) DO UPDATE SET role = excluded.role, seq = excluded.seq WHERE excluded.seq > org_members.seq`,
-      login, role, seq,
+      login,
+      role,
+      seq,
     );
     // Leaving the org leaves its teams (no per-team events are sent for that).
-    if (!role) this.sql.exec("UPDATE team_members SET present = 0, seq = ? WHERE login = ? AND seq < ?", seq, login, seq);
+    if (!role)
+      this.sql.exec(
+        "UPDATE team_members SET present = 0, seq = ? WHERE login = ? AND seq < ?",
+        seq,
+        login,
+        seq,
+      );
   }
 
   private setBase(base: string | null, seq: number): void {
-    const was = this.sql.exec<{ base: string | null }>("SELECT base FROM org_base WHERE id = 1").toArray()[0];
+    const was = this.sql
+      .exec<{ base: string | null }>("SELECT base FROM org_base WHERE id = 1")
+      .toArray()[0];
     const n = this.sql.exec(
       `INSERT INTO org_base (id, base, seq) VALUES (1, ?, ?)
        ON CONFLICT (id) DO UPDATE SET base = excluded.base, seq = excluded.seq WHERE excluded.seq > org_base.seq`,
-      base, seq,
+      base,
+      seq,
     ).rowsWritten;
     // A base role change reaches every member on every repository: rechecked in pages.
-    if (n && (was?.base ?? null) !== base && this.sql.exec("SELECT 1 FROM org_members WHERE role IS NOT NULL LIMIT 1").toArray().length) this.job("all", 0);
+    if (
+      n &&
+      (was?.base ?? null) !== base &&
+      this.sql
+        .exec("SELECT 1 FROM org_members WHERE role IS NOT NULL LIMIT 1")
+        .toArray().length
+    )
+      this.job("all", 0);
   }
 
-  private setTeam(tid: number, slug: string | null, deleted: number, seq: number): void {
+  private setTeam(
+    tid: number,
+    slug: string | null,
+    deleted: number,
+    seq: number,
+  ): void {
     this.sql.exec(
       `INSERT INTO teams (tid, slug, deleted, seq) VALUES (?, ?, ?, ?)
        ON CONFLICT (tid) DO UPDATE SET slug = excluded.slug, deleted = excluded.deleted, seq = excluded.seq WHERE excluded.seq > teams.seq`,
-      tid, slug, deleted, seq,
+      tid,
+      slug,
+      deleted,
+      seq,
     );
     // A deleted team's members go; its grants then reach no one (a new team of the slug has a new id).
-    if (deleted) this.sql.exec("UPDATE team_members SET present = 0, seq = ? WHERE tid = ? AND seq < ?", seq, tid, seq);
+    if (deleted)
+      this.sql.exec(
+        "UPDATE team_members SET present = 0, seq = ? WHERE tid = ? AND seq < ?",
+        seq,
+        tid,
+        seq,
+      );
   }
 
-  private setTeamMember(tid: number, login: string, present: number, seq: number): void {
+  private setTeamMember(
+    tid: number,
+    login: string,
+    present: number,
+    seq: number,
+  ): void {
     // Nothing from before the team was deleted, or before the member left the org, comes back.
     if (present) {
-      const gone = this.sql.exec<{ n: number }>(
-        `SELECT (SELECT COUNT(*) FROM teams WHERE tid = ? AND deleted = 1 AND seq > ?)
+      const gone = this.sql
+        .exec<{ n: number }>(
+          `SELECT (SELECT COUNT(*) FROM teams WHERE tid = ? AND deleted = 1 AND seq > ?)
               + (SELECT COUNT(*) FROM org_members WHERE login = ? AND role IS NULL AND seq > ?) AS n`,
-        tid, seq, login, seq,
-      ).one().n;
+          tid,
+          seq,
+          login,
+          seq,
+        )
+        .one().n;
       if (gone) return;
     }
     this.sql.exec(
       `INSERT INTO team_members (tid, login, present, seq) VALUES (?, ?, ?, ?)
        ON CONFLICT (tid, login) DO UPDATE SET present = excluded.present, seq = excluded.seq WHERE excluded.seq > team_members.seq`,
-      tid, login, present, seq,
+      tid,
+      login,
+      present,
+      seq,
     );
   }
 
-  private setTeamGrant(rid: number, tid: number, role: string | null, seq: number): void {
+  private setTeamGrant(
+    rid: number,
+    tid: number,
+    role: string | null,
+    seq: number,
+  ): void {
     this.sql.exec(
       `INSERT INTO team_grants (rid, tid, role, exact, seq) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (rid, tid) DO UPDATE SET role = excluded.role, exact = excluded.exact, seq = excluded.seq WHERE excluded.seq > team_grants.seq`,
-      rid, tid, legacyRole(role), exactRole(role), seq,
+      rid,
+      tid,
+      legacyRole(role),
+      exactRole(role),
+      seq,
     );
   }
 
-  private setAccess(rid: number, login: string, rawRole: string | null, refs: string | null, seq: number): void {
+  private setAccess(
+    rid: number,
+    login: string,
+    rawRole: string | null,
+    refs: string | null,
+    seq: number,
+  ): void {
     this.sql.exec(
       `INSERT INTO access (rid, login, role, exact, refs, seq) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (rid, login) DO UPDATE SET role = excluded.role, exact = excluded.exact, refs = excluded.refs, seq = excluded.seq WHERE excluded.seq > access.seq`,
-      rid, login, legacyRole(rawRole), exactRole(rawRole), refs, seq,
+      rid,
+      login,
+      legacyRole(rawRole),
+      exactRole(rawRole),
+      refs,
+      seq,
     );
   }
 
-  private setReview(t: number, rid: number, repo: string, kind: string, number: number, state: string, updatedAt: number, data: string, v: number): number {
+  private setReview(
+    t: number,
+    rid: number,
+    repo: string,
+    kind: string,
+    number: number,
+    state: string,
+    updatedAt: number,
+    data: string,
+    v: number,
+  ): number {
     return this.sql.exec(
       `INSERT INTO review_index (rid, tenant, repo, kind, number, state, updated_at, data, v) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (rid, kind, number) DO UPDATE SET repo = excluded.repo, state = excluded.state, updated_at = excluded.updated_at, data = excluded.data, v = excluded.v
        WHERE excluded.v > review_index.v`,
-      rid, t, repo, kind, number, state, updatedAt, data, v,
+      rid,
+      t,
+      repo,
+      kind,
+      number,
+      state,
+      updatedAt,
+      data,
+      v,
     ).rowsWritten;
   }
 
@@ -1174,31 +2210,81 @@ export class Tenant extends DurableObject<Env> {
     const p = ev.payload as Record<string, unknown>;
     const seq = ev.seq;
     if (ev.type === "account") {
-      const a = (p.account ?? {}) as { id?: number; login?: string; type?: string; owner?: string | null };
+      const a = (p.account ?? {}) as {
+        id?: number;
+        login?: string;
+        type?: string;
+        owner?: string | null;
+      };
       const login = lc(a.login) ?? ev.organization.login.toLowerCase();
-      this.setAccount(login, a.id ?? null, a.type ?? null, a.type === "Bot" ? lc(a.owner) : null, seq);
+      this.setAccount(
+        login,
+        a.id ?? null,
+        a.type ?? null,
+        a.type === "Bot" ? lc(a.owner) : null,
+        seq,
+      );
       // An organization starts with the base role it was made with (the Account DO's default: read).
-      if (a.type === "Organization") this.setBase("default_repository_permission" in p ? baseOf(p.default_repository_permission) : "reader", seq);
+      if (a.type === "Organization")
+        this.setBase(
+          "default_repository_permission" in p
+            ? baseOf(p.default_repository_permission)
+            : "reader",
+          seq,
+        );
       // Site administrators administer the built-in org's repositories (the consumer sends their account events here too).
-      if (this.self() === ACCEPTANCE_TENANT && "site_admin" in p && a.id !== ACCEPTANCE_TENANT) {
-        const was = this.sql.exec<{ admin: number }>("SELECT admin FROM site_admins WHERE login = ?", login).toArray()[0]?.admin ?? 0;
+      if (
+        this.self() === ACCEPTANCE_TENANT &&
+        "site_admin" in p &&
+        a.id !== ACCEPTANCE_TENANT
+      ) {
+        const was =
+          this.sql
+            .exec<{ admin: number }>(
+              "SELECT admin FROM site_admins WHERE login = ?",
+              login,
+            )
+            .toArray()[0]?.admin ?? 0;
         this.sql.exec(
           "INSERT INTO site_admins (login, admin, seq) VALUES (?, ?, ?) ON CONFLICT (login) DO UPDATE SET admin = excluded.admin, seq = excluded.seq WHERE excluded.seq > site_admins.seq",
-          login, p.site_admin ? 1 : 0, seq,
+          login,
+          p.site_admin ? 1 : 0,
+          seq,
         );
         if (was !== (p.site_admin ? 1 : 0)) this.job("login", login);
       }
     } else if (ev.type === "organization") {
-      if (ev.action === "edited" && "default_repository_permission" in p) this.setBase(baseOf(p.default_repository_permission), seq);
-      const m = (p.membership ?? null) as { user?: { login?: string }; role?: string } | null;
+      if (ev.action === "edited" && "default_repository_permission" in p)
+        this.setBase(baseOf(p.default_repository_permission), seq);
+      const m = (p.membership ?? null) as {
+        user?: { login?: string };
+        role?: string;
+      } | null;
       const login = lc(m?.user?.login);
-      if (login && (ev.action === "member_added" || ev.action === "member_removed")) {
-        this.setMember(login, ev.action === "member_added" ? (m!.role === "admin" ? "admin" : "member") : null, seq);
+      if (
+        login &&
+        (ev.action === "member_added" || ev.action === "member_removed")
+      ) {
+        this.setMember(
+          login,
+          ev.action === "member_added"
+            ? m!.role === "admin"
+              ? "admin"
+              : "member"
+            : null,
+          seq,
+        );
         this.job("login", login);
       }
     } else if (ev.type === "team") {
       const t = (p.team ?? null) as { id?: number; slug?: string } | null;
-      if (typeof t?.id === "number") this.setTeam(t.id, t.slug ?? null, ev.action === "deleted" ? 1 : 0, seq);
+      if (typeof t?.id === "number")
+        this.setTeam(
+          t.id,
+          t.slug ?? null,
+          ev.action === "deleted" ? 1 : 0,
+          seq,
+        );
       // A deleted team's members may lose what it granted: everyone is rechecked, in pages.
       if (ev.action === "deleted") this.job("all", 0);
     } else if (ev.type === "membership" && p.scope === "team") {
@@ -1218,8 +2304,21 @@ export class Tenant extends DurableObject<Env> {
    * (LIVE_NAME), and the older one's own rename or deletion settles it.
    */
   private current(rid: number, repo: string): { stale: boolean } {
-    this.sql.exec("INSERT OR IGNORE INTO repos (id, repo, owner) VALUES (?, ?, ?)", rid, repo, ownerOf(repo));
-    return { stale: this.sql.exec<{ deleted: number }>("SELECT deleted FROM repos WHERE id = ?", rid).one().deleted === 1 };
+    this.sql.exec(
+      "INSERT OR IGNORE INTO repos (id, repo, owner) VALUES (?, ?, ?)",
+      rid,
+      repo,
+      ownerOf(repo),
+    );
+    return {
+      stale:
+        this.sql
+          .exec<{ deleted: number }>(
+            "SELECT deleted FROM repos WHERE id = ?",
+            rid,
+          )
+          .one().deleted === 1,
+    };
   }
 
   /** `repository deleted`: the repository's grants and reviews go, its summary empties, and its feed hides (reads skip deleted rows). */
@@ -1240,33 +2339,73 @@ export class Tenant extends DurableObject<Env> {
     const p = ev.payload as Record<string, unknown>;
     const at = Date.parse(ev.at);
     if (this.current(rid, repo).stale) return 0;
-    this.sql.exec("UPDATE repos SET seen_seq = MAX(seen_seq, ?), repo = ? WHERE id = ?", ev.seq, repo, rid);
+    this.sql.exec(
+      "UPDATE repos SET seen_seq = MAX(seen_seq, ?), repo = ? WHERE id = ?",
+      ev.seq,
+      repo,
+      rid,
+    );
     if (ev.type === "repository") {
       if (ev.action === "created") {
-        this.sql.exec("UPDATE repos SET created_at = COALESCE(created_at, ?), visibility = ? WHERE id = ?", at, ev.repo.visibility, rid);
-        for (const c of (p.collaborators ?? []) as { login: string; role: string; refs: string[] | null }[])
-          this.setAccess(rid, c.login, c.role, c.refs ? JSON.stringify(c.refs) : null, ev.seq);
+        this.sql.exec(
+          "UPDATE repos SET created_at = COALESCE(created_at, ?), visibility = ? WHERE id = ?",
+          at,
+          ev.repo.visibility,
+          rid,
+        );
+        for (const c of (p.collaborators ?? []) as {
+          login: string;
+          role: string;
+          refs: string[] | null;
+        }[])
+          this.setAccess(
+            rid,
+            c.login,
+            c.role,
+            c.refs ? JSON.stringify(c.refs) : null,
+            ev.seq,
+          );
         this.job("repo", rid);
       } else if (ev.action === "deleted") {
         this.applyDeleted(rid);
         this.job("repo", rid);
         return 0;
       } else if (ev.action === "publicized" || ev.action === "privatized") {
-        this.sql.exec("UPDATE repos SET visibility = ? WHERE id = ?", ev.action === "publicized" ? "public" : "private", rid);
+        this.sql.exec(
+          "UPDATE repos SET visibility = ? WHERE id = ?",
+          ev.action === "publicized" ? "public" : "private",
+          rid,
+        );
         const row = this.repoRow(rid);
         if (row) this.fan(rid, { k: "repo", repo: row });
       }
     } else if (ev.type === "team" || ev.type === "team_add") {
-      const tm = (p.team ?? null) as { id?: number | null; permission?: string } | null;
+      const tm = (p.team ?? null) as {
+        id?: number | null;
+        permission?: string;
+      } | null;
       if (typeof tm?.id === "number") {
-        this.setTeamGrant(rid, tm.id, ev.action === "removed_from_repository" ? null : String(p.permission ?? tm.permission ?? "read"), ev.seq);
+        this.setTeamGrant(
+          rid,
+          tm.id,
+          ev.action === "removed_from_repository"
+            ? null
+            : String(p.permission ?? tm.permission ?? "read"),
+          ev.seq,
+        );
         this.job("repo", rid);
       }
     } else if (ev.type === "member") {
       const login = (p.member as { login?: string } | undefined)?.login;
       const refs = (p.refs as string[] | null) ?? null;
       if (login) {
-        this.setAccess(rid, login, ev.action === "removed" ? null : String(p.role ?? "reader"), refs ? JSON.stringify(refs) : null, ev.seq);
+        this.setAccess(
+          rid,
+          login,
+          ev.action === "removed" ? null : String(p.role ?? "reader"),
+          refs ? JSON.stringify(refs) : null,
+          ev.seq,
+        );
         this.check(rid, login.toLowerCase());
       }
     }
@@ -1276,10 +2415,31 @@ export class Tenant extends DurableObject<Env> {
     const data = JSON.stringify(slimData(row.data));
     const n = this.sql.exec(
       "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      t, rid, repo, ev.seq, row.type, ev.actor.login, ev.actor.id || null, kindOf(ev), at, data,
+      t,
+      rid,
+      repo,
+      ev.seq,
+      row.type,
+      ev.actor.login,
+      ev.actor.id || null,
+      kindOf(ev),
+      at,
+      data,
     ).rowsWritten;
     // Every home that reads the repository gets the slim row too.
-    if (n) this.fan(rid, { k: "feed", rid, repo, repo_seq: ev.seq, type: row.type, agent: ev.actor.login, agent_id: ev.actor.id || null, kind: kindOf(ev), at, data });
+    if (n)
+      this.fan(rid, {
+        k: "feed",
+        rid,
+        repo,
+        repo_seq: ev.seq,
+        type: row.type,
+        agent: ev.actor.login,
+        agent_id: ev.actor.id || null,
+        kind: kindOf(ev),
+        at,
+        data,
+      });
     return n;
   }
 
@@ -1293,21 +2453,59 @@ export class Tenant extends DurableObject<Env> {
     if (s) {
       const n = this.sql.exec(
         `UPDATE repos SET head = ?, refs = ?, updated_at = ?, last_push = ?, open_reviews = ?, state_v = ? WHERE id = ? AND state_v < ?`,
-        s.head, s.refs, s.updatedAt, s.lastPush ? JSON.stringify(s.lastPush) : null, s.openReviews, m.v, rid, m.v,
+        s.head,
+        s.refs,
+        s.updatedAt,
+        s.lastPush ? JSON.stringify(s.lastPush) : null,
+        s.openReviews,
+        m.v,
+        rid,
+        m.v,
       ).rowsWritten;
       const row = n ? this.repoRow(rid) : null;
       if (row) this.fan(rid, { k: "repo", repo: row });
     }
     // Search's facts (present when they changed): the description; head and updated_at are kept above.
     const f = m.registry;
-    if (f && this.sql.exec("UPDATE repos SET description = ? WHERE id = ? AND state_v <= ? AND description IS NOT ?", f.description, rid, m.v, f.description).rowsWritten) {
+    if (
+      f &&
+      this.sql.exec(
+        "UPDATE repos SET description = ? WHERE id = ? AND state_v <= ? AND description IS NOT ?",
+        f.description,
+        rid,
+        m.v,
+        f.description,
+      ).rowsWritten
+    ) {
       const row = this.repoRow(rid);
       if (row) this.fan(rid, { k: "repo", repo: row });
     }
     for (const r of m.reviews) {
       const data = JSON.stringify(r.data);
-      if (this.setReview(t, rid, repo, r.kind, r.id, r.state, r.updated_at, data, m.v))
-        this.fan(rid, { k: "review", rid, repo, kind: r.kind, number: r.id, state: r.state, updated_at: r.updated_at, data, v: m.v });
+      if (
+        this.setReview(
+          t,
+          rid,
+          repo,
+          r.kind,
+          r.id,
+          r.state,
+          r.updated_at,
+          data,
+          m.v,
+        )
+      )
+        this.fan(rid, {
+          k: "review",
+          rid,
+          repo,
+          kind: r.kind,
+          number: r.id,
+          state: r.state,
+          updated_at: r.updated_at,
+          data,
+          v: m.v,
+        });
     }
   }
 }

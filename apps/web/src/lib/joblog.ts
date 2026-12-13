@@ -42,8 +42,18 @@ const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 // other than the basic 16 are dropped; every other escape sequence and control byte is removed.
 
 /** CSI (ESC [ … final), OSC/DCS/APC/PM strings (to BEL or ST), two-byte escapes, C0 controls but tab. */
-const ESCAPES = /\x1b\[([0-9;:?<=>]*)[ -\/]*([@-~])|\x1b[\]P^_X][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -\/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f]/g;
-const BASIC = ["muted", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+const ESCAPES =
+  /\x1b\[([0-9;:?<=>]*)[ -\/]*([@-~])|\x1b[\]P^_X][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -\/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f]/g;
+const BASIC = [
+  "muted",
+  "red",
+  "green",
+  "yellow",
+  "blue",
+  "magenta",
+  "cyan",
+  "white",
+];
 
 /** The SGR state carried from one escape to the next (and across lines, as a terminal does). */
 export interface Sgr {
@@ -55,11 +65,15 @@ export interface Sgr {
 }
 
 function applySgr(st: Sgr, params: string): Sgr {
-  const ps = params === "" ? [0] : params.split(/[;:]/).map((x) => (x === "" ? 0 : Number(x)));
+  const ps =
+    params === ""
+      ? [0]
+      : params.split(/[;:]/).map((x) => (x === "" ? 0 : Number(x)));
   const out = { ...st };
   for (let k = 0; k < ps.length; k++) {
     const p = ps[k];
-    if (p === 0) (delete out.fg, delete out.b, delete out.dim, delete out.i, delete out.u);
+    if (p === 0)
+      (delete out.fg, delete out.b, delete out.dim, delete out.i, delete out.u);
     else if (p === 1) out.b = true;
     else if (p === 2) out.dim = true;
     else if (p === 3) out.i = true;
@@ -67,7 +81,8 @@ function applySgr(st: Sgr, params: string): Sgr {
     else if (p === 22) (delete out.b, delete out.dim);
     else if (p === 23) delete out.i;
     else if (p === 24) delete out.u;
-    else if ((p >= 30 && p <= 37) || (p >= 90 && p <= 97)) out.fg = BASIC[p % 10];
+    else if ((p >= 30 && p <= 37) || (p >= 90 && p <= 97))
+      out.fg = BASIC[p % 10];
     else if (p === 39) delete out.fg;
     else if (p === 38 || p === 48) {
       // 38;5;n or 38;2;r;g;b (and 48 for backgrounds, dropped).
@@ -86,7 +101,15 @@ function applySgr(st: Sgr, params: string): Sgr {
 }
 
 const classOf = (st: Sgr): string | undefined => {
-  const c = [st.fg && st.fg !== "white" ? `a-${st.fg}` : "", st.dim && !st.fg ? "a-muted" : "", st.b ? "a-b" : "", st.i ? "a-i" : "", st.u ? "a-u" : ""].filter(Boolean).join(" ");
+  const c = [
+    st.fg && st.fg !== "white" ? `a-${st.fg}` : "",
+    st.dim && !st.fg ? "a-muted" : "",
+    st.b ? "a-b" : "",
+    st.i ? "a-i" : "",
+    st.u ? "a-u" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return c || undefined;
 };
 
@@ -95,16 +118,22 @@ const classOf = (st: Sgr): string | undefined => {
  * line starts in; the state it ends in is returned. A carriage return keeps what follows it
  * (a progress bar's last frame).
  */
-export function ansi(raw: string, st: Sgr = {}): { text: string; spans?: Span[]; st: Sgr } {
+export function ansi(
+  raw: string,
+  st: Sgr = {},
+): { text: string; spans?: Span[]; st: Sgr } {
   const cr = raw.lastIndexOf("\r");
   // Escapes before the last CR still set the state; their text was overwritten.
   if (cr >= 0) {
-    for (const m of raw.slice(0, cr).matchAll(ESCAPES)) if (m[2] === "m") st = applySgr(st, m[1]);
+    for (const m of raw.slice(0, cr).matchAll(ESCAPES))
+      if (m[2] === "m") st = applySgr(st, m[1]);
     raw = raw.slice(cr + 1);
   }
   if (!raw.includes("\x1b") && !/[\x00-\x08\x0b-\x1f\x7f]/.test(raw)) {
     const c = classOf(st);
-    return c && raw ? { text: raw, spans: [{ text: raw, c }], st } : { text: raw, st };
+    return c && raw
+      ? { text: raw, spans: [{ text: raw, c }], st }
+      : { text: raw, st };
   }
   const spans: Span[] = [];
   let at = 0;
@@ -131,7 +160,11 @@ export function ansi(raw: string, st: Sgr = {}): { text: string; spans?: Span[];
  * Lines of `text`, numbered from `from`. An unfinished last line is returned as `rest`, and the
  * color state the last whole line ended in as `st` (pass it back with the next chunk).
  */
-export function lines(text: string, from = 1, st: Sgr = {}): { lines: LogLine[]; rest: string; st: Sgr } {
+export function lines(
+  text: string,
+  from = 1,
+  st: Sgr = {},
+): { lines: LogLine[]; rest: string; st: Sgr } {
   const parts = text.split("\n");
   const rest = parts.pop() ?? "";
   const out: LogLine[] = [];
@@ -149,15 +182,21 @@ export function lines(text: string, from = 1, st: Sgr = {}): { lines: LogLine[];
       const sp: Span[] = [];
       let left = k;
       for (const x of a.spans) {
-        if (left >= x.text.length) { left -= x.text.length; continue; }
+        if (left >= x.text.length) {
+          left -= x.text.length;
+          continue;
+        }
         sp.push({ ...x, text: x.text.slice(left) });
         left = 0;
       }
       return sp;
     };
-    if (t.startsWith("##[group]")) line = { n, text: (t = t.slice(9)), group: true, spans: cut(9) };
-    else if (t.startsWith("##[error]")) line = { n, text: t.slice(9), level: "error", spans: cut(9) };
-    else if (t.startsWith("##[warning]")) line = { n, text: t.slice(11), level: "warning", spans: cut(11) };
+    if (t.startsWith("##[group]"))
+      line = { n, text: (t = t.slice(9)), group: true, spans: cut(9) };
+    else if (t.startsWith("##[error]"))
+      line = { n, text: t.slice(9), level: "error", spans: cut(9) };
+    else if (t.startsWith("##[warning]"))
+      line = { n, text: t.slice(11), level: "warning", spans: cut(11) };
     else line = { n, text: t, spans: a.spans };
     if (!line.spans) delete line.spans;
     out.push(line);
@@ -167,8 +206,12 @@ export function lines(text: string, from = 1, st: Sgr = {}): { lines: LogLine[];
 
 /** Group numbered lines by step. `steps` is the job's steps (GitHub's numbering). */
 export function sections(all: LogLine[], steps: CiStep[]): LogSection[] {
-  const ran = steps.filter((s) => s.conclusion !== "skipped" && s.status !== "queued");
-  const out: LogSection[] = [{ key: 0, step: null, title: "Set up job", lines: [] }];
+  const ran = steps.filter(
+    (s) => s.conclusion !== "skipped" && s.status !== "queued",
+  );
+  const out: LogSection[] = [
+    { key: 0, step: null, title: "Set up job", lines: [] },
+  ];
   let i = 0;
   for (const l of all) {
     if (l.group && l.text.startsWith("Run ")) {
@@ -180,9 +223,18 @@ export function sections(all: LogLine[], steps: CiStep[]): LogSection[] {
   }
   // Steps that ran but wrote nothing yet (the one starting now) still get a section, and
   // skipped steps one in their place, empty.
-  for (; i < ran.length; i++) out.push({ key: ran[i].number, step: ran[i], title: ran[i].name, lines: [] });
-  for (const s of steps) if (!ran.includes(s)) out.push({ key: s.number, step: s, title: s.name, lines: [] });
+  for (; i < ran.length; i++)
+    out.push({
+      key: ran[i].number,
+      step: ran[i],
+      title: ran[i].name,
+      lines: [],
+    });
+  for (const s of steps)
+    if (!ran.includes(s))
+      out.push({ key: s.number, step: s, title: s.name, lines: [] });
   out.sort((a, b) => a.key - b.key);
-  if (out[0].step === null && out[0].key === 0 && out[0].lines.length === 0) out.shift();
+  if (out[0].step === null && out[0].key === 0 && out[0].lines.length === 0)
+    out.shift();
   return out;
 }

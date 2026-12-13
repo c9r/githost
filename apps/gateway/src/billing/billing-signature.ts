@@ -8,14 +8,17 @@
 /** Stripe's libraries' default: five minutes either way. */
 export const SIGNATURE_TOLERANCE_S = 300;
 
-export type SignatureCheck = { ok: true; timestamp: number } | { ok: false; reason: string };
+export type SignatureCheck =
+  | { ok: true; timestamp: number }
+  | { ok: false; reason: string };
 
 const enc = new TextEncoder();
 
 function hexToBytes(hex: string): Uint8Array | null {
   if (!/^(?:[0-9a-f]{2})+$/i.test(hex)) return null;
   const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  for (let i = 0; i < out.length; i++)
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return out;
 }
 
@@ -40,22 +43,50 @@ async function verifyStripeSignature(
       if (b) v1.push(b);
     }
   }
-  if (t === null) return { ok: false, reason: "no timestamp in Stripe-Signature" };
-  if (v1.length === 0) return { ok: false, reason: "no v1 signature in Stripe-Signature" };
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${t}.${payload}`)));
+  if (t === null)
+    return { ok: false, reason: "no timestamp in Stripe-Signature" };
+  if (v1.length === 0)
+    return { ok: false, reason: "no v1 signature in Stripe-Signature" };
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const expected = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, enc.encode(`${t}.${payload}`)),
+  );
   // Every candidate is compared in constant time, and all of them are, so timing says nothing.
   let match = false;
-  for (const s of v1) if (s.length === expected.length && crypto.subtle.timingSafeEqual(s, expected)) match = true;
+  for (const s of v1)
+    if (
+      s.length === expected.length &&
+      crypto.subtle.timingSafeEqual(s, expected)
+    )
+      match = true;
   if (!match) return { ok: false, reason: "signature doesn't match" };
-  if (Math.abs(nowS - t) > toleranceS) return { ok: false, reason: "timestamp outside the tolerance" };
+  if (Math.abs(nowS - t) > toleranceS)
+    return { ok: false, reason: "timestamp outside the tolerance" };
   return { ok: true, timestamp: t };
 }
 
 /** Sign a payload as Stripe does: tests and scripts/stripe-check.ts's fixtures. */
-async function signStripePayload(secret: string, payload: string, t: number): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${t}.${payload}`)));
+async function signStripePayload(
+  secret: string,
+  payload: string,
+  t: number,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, enc.encode(`${t}.${payload}`)),
+  );
   return `t=${t},v1=${[...sig].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 

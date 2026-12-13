@@ -21,11 +21,17 @@ function nonceFor(epk: Uint8Array, pk: Uint8Array): Uint8Array {
 }
 
 export function newKeyPair(): { publicKey: Uint8Array; secretKey: Uint8Array } {
-  return nacl.box.keyPair.fromSecretKey(crypto.getRandomValues(new Uint8Array(KEY_BYTES)));
+  return nacl.box.keyPair.fromSecretKey(
+    crypto.getRandomValues(new Uint8Array(KEY_BYTES)),
+  );
 }
 
 /** crypto_box_seal_open: the plaintext, or null if it wasn't sealed to `pk`. */
-export function sealOpen(c: Uint8Array, pk: Uint8Array, sk: Uint8Array): Uint8Array | null {
+export function sealOpen(
+  c: Uint8Array,
+  pk: Uint8Array,
+  sk: Uint8Array,
+): Uint8Array | null {
   if (c.length < OVERHEAD) return null;
   const epk = c.subarray(0, KEY_BYTES);
   return nacl.box.open(c.subarray(KEY_BYTES), nonceFor(epk, pk), epk, sk);

@@ -13,7 +13,14 @@
 // and a put per lost race with a push (at most 5 tries).
 import type { Authorized } from "../auth/authorize";
 import { protectionOf } from "../auth/can";
-import { ghBody, ghError, ghFail, ghJson, type Route, type V3Ctx } from "../api/v3";
+import {
+  ghBody,
+  ghError,
+  ghFail,
+  ghJson,
+  type Route,
+  type V3Ctx,
+} from "../api/v3";
 import { pushCheck } from "../policy";
 import { protectedPush } from "../pulls/push";
 import type { Actor, CommitRequest, CommitResult, FileEdit } from "../repo";
@@ -38,7 +45,8 @@ function b64(s: string): Uint8Array {
 const sha = (v: unknown, what: string): string | null | undefined => {
   if (v === undefined) return undefined;
   if (v === null) return null;
-  if (typeof v !== "string" || !SHA.test(v)) return ghFail(422, `${what} must be a 40-character commit or blob id`);
+  if (typeof v !== "string" || !SHA.test(v))
+    return ghFail(422, `${what} must be a 40-character commit or blob id`);
   return v;
 };
 
@@ -50,9 +58,14 @@ const mode = (v: unknown): number | undefined => {
 };
 
 /** The branch a write names (`branch`, plain or refs/heads/…), else the default branch. */
-async function branchOf(c: V3Ctx, branch: unknown): Promise<{ ref: string; tip: string }> {
-  if (branch !== undefined && (typeof branch !== "string" || !branch)) ghFail(422, "branch must be a branch name");
-  const name = typeof branch === "string" ? branch.replace(/^refs\/heads\//, "") : null;
+async function branchOf(
+  c: V3Ctx,
+  branch: unknown,
+): Promise<{ ref: string; tip: string }> {
+  if (branch !== undefined && (typeof branch !== "string" || !branch))
+    ghFail(422, "branch must be a branch name");
+  const name =
+    typeof branch === "string" ? branch.replace(/^refs\/heads\//, "") : null;
   const s = await c.repo.stateFor([name ? `refs/heads/${name}` : null]);
   const ref = name ? `refs/heads/${name}` : s.head;
   if (!ref) return ghFail(404, "Branch not found");
@@ -62,10 +75,20 @@ async function branchOf(c: V3Ctx, branch: unknown): Promise<{ ref: string; tip: 
 /** A push's permission and protection checks for moving `ref` from `tip` to a new commit. */
 function mayCommit(c: V3Ctx, ref: string, tip: string): void {
   // The new commit isn't known yet; any non-zero id asks can() about an update, not a deletion.
-  const d = pushCheck({ ref, new: "1".repeat(40) }, c.auth as Authorized, "commit");
+  const d = pushCheck(
+    { ref, new: "1".repeat(40) },
+    c.auth as Authorized,
+    "commit",
+  );
   if (d.error) ghFail(403, d.error);
   const rule = c.policy ? protectionOf(c.policy, ref) : null;
-  const refused = rule ? protectedPush({ ref, old: tip, new: "1".repeat(40) }, rule, { ref, forced: false, merges: false }) : null;
+  const refused = rule
+    ? protectedPush({ ref, old: tip, new: "1".repeat(40) }, rule, {
+        ref,
+        forced: false,
+        merges: false,
+      })
+    : null;
   if (refused) ghFail(422, refused);
 }
 
@@ -78,7 +101,8 @@ async function commit(c: V3Ctx, req: CommitRequest): Promise<CommitResult> {
 
 const message = (v: unknown, fallback: string): string => {
   if (v === undefined) return fallback;
-  if (typeof v !== "string" || !v.trim()) return ghFail(422, "message must be a non-empty string");
+  if (typeof v !== "string" || !v.trim())
+    return ghFail(422, "message must be a non-empty string");
   return v.endsWith("\n") ? v : `${v}\n`;
 };
 
@@ -102,30 +126,86 @@ const commitOut = (c: V3Ctx, oid: string, tree: string, msg: string) => ({
  */
 async function postFiles(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
-  if (!Array.isArray(b.edits) || !b.edits.length) return ghError(422, "edits must be a non-empty list");
+  if (!Array.isArray(b.edits) || !b.edits.length)
+    return ghError(422, "edits must be a non-empty list");
   const edits: FileEdit[] = b.edits.map((e: unknown, i: number) => {
-    if (!e || typeof e !== "object") return ghFail(422, `edits[${i}] must be an object`);
+    if (!e || typeof e !== "object")
+      return ghFail(422, `edits[${i}] must be an object`);
     const o = e as Record<string, unknown>;
-    if (typeof o.path !== "string") return ghFail(422, `edits[${i}].path must be a string`);
-    const given = [o.content !== undefined, o.content_base64 !== undefined, o.delete === true].filter(Boolean).length;
-    if (given !== 1) return ghFail(422, `edits[${i}] needs exactly one of content, content_base64 or delete: true`);
-    if (o.content !== undefined && typeof o.content !== "string") return ghFail(422, `edits[${i}].content must be a string`);
-    if (o.content_base64 !== undefined && typeof o.content_base64 !== "string") return ghFail(422, `edits[${i}].content_base64 must be a string`);
-    const content = o.delete === true ? null : typeof o.content === "string" ? enc.encode(o.content) : b64(o.content_base64 as string);
+    if (typeof o.path !== "string")
+      return ghFail(422, `edits[${i}].path must be a string`);
+    const given = [
+      o.content !== undefined,
+      o.content_base64 !== undefined,
+      o.delete === true,
+    ].filter(Boolean).length;
+    if (given !== 1)
+      return ghFail(
+        422,
+        `edits[${i}] needs exactly one of content, content_base64 or delete: true`,
+      );
+    if (o.content !== undefined && typeof o.content !== "string")
+      return ghFail(422, `edits[${i}].content must be a string`);
+    if (o.content_base64 !== undefined && typeof o.content_base64 !== "string")
+      return ghFail(422, `edits[${i}].content_base64 must be a string`);
+    const content =
+      o.delete === true
+        ? null
+        : typeof o.content === "string"
+          ? enc.encode(o.content)
+          : b64(o.content_base64 as string);
     const base = sha(o.base, `edits[${i}].base`);
-    return { path: o.path, content, ...(mode(o.mode) ? { mode: mode(o.mode) } : {}), ...(base !== undefined ? { base } : {}) };
+    return {
+      path: o.path,
+      content,
+      ...(mode(o.mode) ? { mode: mode(o.mode) } : {}),
+      ...(base !== undefined ? { base } : {}),
+    };
   });
   const { ref } = await branchOf(c, b.branch);
   const expect = sha(b.expect, "expect");
-  if (expect === undefined) return ghError(422, "expect must be the branch tip you read (null for an empty repository)");
-  const msg = message(b.message, `Edit ${edits.length === 1 ? edits[0].path : `${edits.length} files`}\n`);
+  if (expect === undefined)
+    return ghError(
+      422,
+      "expect must be the branch tip you read (null for an empty repository)",
+    );
+  const msg = message(
+    b.message,
+    `Edit ${edits.length === 1 ? edits[0].path : `${edits.length} files`}\n`,
+  );
   const r = await commit(c, { ref, expect, edits, message: msg });
-  if ("ok" in r) return ghJson({ commit: commitOut(c, r.ok.commit, r.ok.tree, msg), old: r.ok.old, files: r.ok.blobs }, 201);
-  return ghError(r.status, r.error, r.conflict ? { tip: r.conflict.tip, conflicts: r.conflict.paths.map((p) => ({ path: p.path, sha: p.blob })) } : {});
+  if ("ok" in r)
+    return ghJson(
+      {
+        commit: commitOut(c, r.ok.commit, r.ok.tree, msg),
+        old: r.ok.old,
+        files: r.ok.blobs,
+      },
+      201,
+    );
+  return ghError(
+    r.status,
+    r.error,
+    r.conflict
+      ? {
+          tip: r.conflict.tip,
+          conflicts: r.conflict.paths.map((p) => ({
+            path: p.path,
+            sha: p.blob,
+          })),
+        }
+      : {},
+  );
 }
 
 /** GitHub's content object for a file just written. */
-const contentOut = (c: V3Ctx, path: string, blob: string, ref: string, size: number) => {
+const contentOut = (
+  c: V3Ctx,
+  path: string,
+  blob: string,
+  ref: string,
+  size: number,
+) => {
   const base = `${c.origin}/api/v3/repos/${c.full!.owner}/${c.full!.name}`;
   const branch = ref.replace(/^refs\/heads\//, "");
   return {
@@ -149,16 +229,32 @@ const contentOut = (c: V3Ctx, path: string, blob: string, ref: string, size: num
 async function putContents(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   const path = c.params.path;
-  if (typeof b.message !== "string" || !b.message.trim()) return ghError(422, "Invalid request.\n\n\"message\" wasn't supplied.");
-  if (typeof b.content !== "string") return ghError(422, "Invalid request.\n\n\"content\" wasn't supplied.");
+  if (typeof b.message !== "string" || !b.message.trim())
+    return ghError(422, 'Invalid request.\n\n"message" wasn\'t supplied.');
+  if (typeof b.content !== "string")
+    return ghError(422, 'Invalid request.\n\n"content" wasn\'t supplied.');
   const content = b64(b.content);
   const base = sha(b.sha, "sha") ?? null;
   const { ref, tip } = await branchOf(c, b.branch);
   const msg = message(b.message, "");
-  const r = await commit(c, { ref, expect: tip === ZERO_ID ? null : tip, edits: [{ path, content, base }], message: msg });
-  if ("ok" in r) return ghJson({ content: contentOut(c, path, r.ok.blobs[path], ref, content.length), commit: commitOut(c, r.ok.commit, r.ok.tree, msg) }, base ? 200 : 201);
-  if (r.conflict?.paths.length && base === null) return ghError(422, "Invalid request.\n\n\"sha\" wasn't supplied.");
-  if (r.conflict?.paths.length) return ghError(409, `${path} does not match ${base}`);
+  const r = await commit(c, {
+    ref,
+    expect: tip === ZERO_ID ? null : tip,
+    edits: [{ path, content, base }],
+    message: msg,
+  });
+  if ("ok" in r)
+    return ghJson(
+      {
+        content: contentOut(c, path, r.ok.blobs[path], ref, content.length),
+        commit: commitOut(c, r.ok.commit, r.ok.tree, msg),
+      },
+      base ? 200 : 201,
+    );
+  if (r.conflict?.paths.length && base === null)
+    return ghError(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
+  if (r.conflict?.paths.length)
+    return ghError(409, `${path} does not match ${base}`);
   return ghError(r.status, r.error);
 }
 
@@ -166,21 +262,51 @@ async function putContents(c: V3Ctx): Promise<Response> {
 async function deleteContents(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   const path = c.params.path;
-  if (typeof b.message !== "string" || !b.message.trim()) return ghError(422, "Invalid request.\n\n\"message\" wasn't supplied.");
+  if (typeof b.message !== "string" || !b.message.trim())
+    return ghError(422, 'Invalid request.\n\n"message" wasn\'t supplied.');
   const base = sha(b.sha, "sha");
-  if (!base) return ghError(422, "Invalid request.\n\n\"sha\" wasn't supplied.");
+  if (!base) return ghError(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
   const { ref, tip } = await branchOf(c, b.branch);
   if (tip === ZERO_ID) return ghError(404, "Branch not found");
   const msg = message(b.message, "");
-  const r = await commit(c, { ref, expect: tip, edits: [{ path, content: null, base }], message: msg });
-  if ("ok" in r) return ghJson({ content: null, commit: commitOut(c, r.ok.commit, r.ok.tree, msg) });
-  if (r.conflict?.paths.some((p) => p.blob === null)) return ghError(404, "Not Found");
-  if (r.conflict?.paths.length) return ghError(409, `${path} does not match ${base}`);
-  return ghError(r.status === 422 && /no file/.test(r.error) ? 404 : r.status, r.error);
+  const r = await commit(c, {
+    ref,
+    expect: tip,
+    edits: [{ path, content: null, base }],
+    message: msg,
+  });
+  if ("ok" in r)
+    return ghJson({
+      content: null,
+      commit: commitOut(c, r.ok.commit, r.ok.tree, msg),
+    });
+  if (r.conflict?.paths.some((p) => p.blob === null))
+    return ghError(404, "Not Found");
+  if (r.conflict?.paths.length)
+    return ghError(409, `${path} does not match ${base}`);
+  return ghError(
+    r.status === 422 && /no file/.test(r.error) ? 404 : r.status,
+    r.error,
+  );
 }
 
 export const fileRoutes: Route[] = [
-  { method: "POST", pattern: `${R}/files`, action: "contents:write", handler: postFiles },
-  { method: "PUT", pattern: `${R}/contents/*path`, action: "contents:write", handler: putContents },
-  { method: "DELETE", pattern: `${R}/contents/*path`, action: "contents:write", handler: deleteContents },
+  {
+    method: "POST",
+    pattern: `${R}/files`,
+    action: "contents:write",
+    handler: postFiles,
+  },
+  {
+    method: "PUT",
+    pattern: `${R}/contents/*path`,
+    action: "contents:write",
+    handler: putContents,
+  },
+  {
+    method: "DELETE",
+    pattern: `${R}/contents/*path`,
+    action: "contents:write",
+    handler: deleteContents,
+  },
 ];

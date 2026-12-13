@@ -18,8 +18,19 @@ export function publicPlans(env: object): PublicPlan[] | null {
   if (!p) return null;
   return Object.entries(p.plans).map(([id, v]) => {
     const limits: Partial<Record<(typeof LIMIT_KEYS)[number], number>> = {};
-    for (const k of LIMIT_KEYS) if (typeof v.limits[k] === "number") limits[k] = v.limits[k];
-    const price = v.price?.trim() ? v.price.trim() : v.stripePrice ? null : "Free";
-    return { id, label: v.label, price, description: v.description || null, limits };
+    for (const k of LIMIT_KEYS)
+      if (typeof v.limits[k] === "number") limits[k] = v.limits[k];
+    const price = v.price?.trim()
+      ? v.price.trim()
+      : v.stripePrice
+        ? null
+        : "Free";
+    return {
+      id,
+      label: v.label,
+      price,
+      description: v.description || null,
+      limits,
+    };
   });
 }

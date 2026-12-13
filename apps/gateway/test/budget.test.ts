@@ -7,7 +7,10 @@ import type { Env } from "../src/env";
 describe("subrequest budget", () => {
   it("counts DO stub calls and R2 operations, not namespace lookups", async () => {
     const b = new Budget(16, true);
-    const e = budgeted(env as unknown as Env, b, { REGISTRY: "durable-object", PACKS: "r2" });
+    const e = budgeted(env as unknown as Env, b, {
+      REGISTRY: "durable-object",
+      PACKS: "r2",
+    });
     const stub = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
     expect(b.used).toBe(0);
     await stub.accounts(["nope"]);
@@ -16,7 +19,9 @@ describe("subrequest budget", () => {
   });
 
   it("throws past the budget in enforce mode, and only counts otherwise", async () => {
-    const strict = budgeted(env as unknown as Env, new Budget(2, true), { PACKS: "r2" });
+    const strict = budgeted(env as unknown as Env, new Budget(2, true), {
+      PACKS: "r2",
+    });
     await strict.PACKS.head("a");
     await strict.PACKS.head("b");
     expect(() => strict.PACKS.head("c")).toThrow(SubrequestBudgetExceeded);
@@ -28,7 +33,9 @@ describe("subrequest budget", () => {
   });
 
   it("reports the count on every response", async () => {
-    const res = await SELF.fetch("http://h/acceptance/repos/none/log", { headers: { authorization: "Bearer test-admin" } });
+    const res = await SELF.fetch("http://h/acceptance/repos/none/log", {
+      headers: { authorization: "Bearer test-admin" },
+    });
     await res.text();
     expect(res.headers.get("x-githost-subrequests")).toBe("1");
   });

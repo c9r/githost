@@ -7,9 +7,17 @@ import { ApiError, type Api } from "./api";
 /** GitHub's five repository roles, as the API's `permission` takes them. */
 export const PERMISSIONS = [
   { key: "pull", label: "Read", hint: "clone, fetch, comment" },
-  { key: "triage", label: "Triage", hint: "and manage issues and pull requests" },
+  {
+    key: "triage",
+    label: "Triage",
+    hint: "and manage issues and pull requests",
+  },
   { key: "push", label: "Write", hint: "and push" },
-  { key: "maintain", label: "Maintain", hint: "and manage settings, short of access" },
+  {
+    key: "maintain",
+    label: "Maintain",
+    hint: "and manage settings, short of access",
+  },
   { key: "admin", label: "Admin", hint: "everything, access included" },
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number]["key"];
@@ -33,18 +41,33 @@ type Json = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 const seg = encodeURIComponent;
 /** The API's `owner/name` for a page's repository handle (acceptance's are bare names). */
-export const fullName = (repo: string) => (repo.includes("/") ? repo : `acceptance/${repo}`);
-const base = (repo: string) => `/repos/${fullName(repo).split("/").map(seg).join("/")}`;
+export const fullName = (repo: string) =>
+  repo.includes("/") ? repo : `acceptance/${repo}`;
+const base = (repo: string) =>
+  `/repos/${fullName(repo).split("/").map(seg).join("/")}`;
 
-const ROLE: Record<string, Permission> = { read: "pull", reader: "pull", pull: "pull", triage: "triage", write: "push", writer: "push", push: "push", maintain: "maintain", admin: "admin" };
+const ROLE: Record<string, Permission> = {
+  read: "pull",
+  reader: "pull",
+  pull: "pull",
+  triage: "triage",
+  write: "push",
+  writer: "push",
+  push: "push",
+  maintain: "maintain",
+  admin: "admin",
+};
 /** A role or permission name, from either API, as a Permission. */
-export const toPermission = (role: string | null | undefined): Permission => ROLE[role ?? ""] ?? "pull";
-export const permissionLabel = (p: Permission) => PERMISSIONS.find((x) => x.key === p)?.label ?? p;
+export const toPermission = (role: string | null | undefined): Permission =>
+  ROLE[role ?? ""] ?? "pull";
+export const permissionLabel = (p: Permission) =>
+  PERMISSIONS.find((x) => x.key === p)?.label ?? p;
 
 /** From a GitHub `permissions` object, the highest one held. */
 function highest(o: unknown, fallback: string | null): Permission {
   const p = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
-  for (const k of ["admin", "maintain", "push", "triage", "pull"] as const) if (p[k] === true) return k;
+  for (const k of ["admin", "maintain", "push", "triage", "pull"] as const)
+    if (p[k] === true) return k;
   return toPermission(fallback);
 }
 
@@ -52,20 +75,42 @@ function highest(o: unknown, fallback: string | null): Permission {
  * Direct collaborators: from `affiliation=all` (which says where an agent's chain limits it, V2),
  * the rows with a direct grant, each with that grant's role.
  */
-export async function listCollaborators(api: Api, repo: string): Promise<Collaborator[]> {
-  const list = (await api.v3<Json[]>(`${base(repo)}/collaborators?affiliation=all&per_page=100`)) ?? [];
+export async function listCollaborators(
+  api: Api,
+  repo: string,
+): Promise<Collaborator[]> {
+  const list =
+    (await api.v3<Json[]>(
+      `${base(repo)}/collaborators?affiliation=all&per_page=100`,
+    )) ?? [];
   return list.flatMap((c) => {
     const sources = Array.isArray(c.sources) ? (c.sources as Json[]) : null;
     const direct = sources ? sources.find((s) => s.kind === "direct") : null;
     if (sources && !direct) return [];
     const lim = c.limited_by as Json | null | undefined;
-    return [{
-      login: str(c.login) ?? "?",
-      type: c.type === "Bot" ? "Bot" : "User",
-      permission: direct?.role_name ? toPermission(str(direct.role_name)) : c.role_name ? toPermission(str(c.role_name)) : highest(c.permissions, null),
-      refPatterns: Array.isArray(c.ref_patterns) ? c.ref_patterns.filter((x): x is string => typeof x === "string") : null,
-      limitedBy: lim && str(lim.login) ? { login: str(lim.login)!, permission: lim.role_name ? toPermission(str(lim.role_name)) : null } : null,
-    }];
+    return [
+      {
+        login: str(c.login) ?? "?",
+        type: c.type === "Bot" ? "Bot" : "User",
+        permission: direct?.role_name
+          ? toPermission(str(direct.role_name))
+          : c.role_name
+            ? toPermission(str(c.role_name))
+            : highest(c.permissions, null),
+        refPatterns: Array.isArray(c.ref_patterns)
+          ? c.ref_patterns.filter((x): x is string => typeof x === "string")
+          : null,
+        limitedBy:
+          lim && str(lim.login)
+            ? {
+                login: str(lim.login)!,
+                permission: lim.role_name
+                  ? toPermission(str(lim.role_name))
+                  : null,
+              }
+            : null,
+      },
+    ];
   });
 }
 
@@ -73,55 +118,117 @@ export async function listCollaborators(api: Api, repo: string): Promise<Collabo
  * Add or change a collaborator. `refPatterns` null: every ref. "invited": they have an invitation
  * to accept first (GitHub's 201); "added": done at once (204).
  */
-export async function setCollaborator(api: Api, repo: string, login: string, permission: Permission, refPatterns: string[] | null): Promise<"added" | "invited"> {
-  const r = await api.v3send<{ id?: number } | null>("PUT", `${base(repo)}/collaborators/${seg(login)}`, { permission, ref_patterns: refPatterns });
-  return r && typeof r === "object" && typeof r.id === "number" ? "invited" : "added";
+export async function setCollaborator(
+  api: Api,
+  repo: string,
+  login: string,
+  permission: Permission,
+  refPatterns: string[] | null,
+): Promise<"added" | "invited"> {
+  const r = await api.v3send<{ id?: number } | null>(
+    "PUT",
+    `${base(repo)}/collaborators/${seg(login)}`,
+    { permission, ref_patterns: refPatterns },
+  );
+  return r && typeof r === "object" && typeof r.id === "number"
+    ? "invited"
+    : "added";
 }
 
-export async function removeCollaborator(api: Api, repo: string, login: string): Promise<void> {
+export async function removeCollaborator(
+  api: Api,
+  repo: string,
+  login: string,
+): Promise<void> {
   await api.v3send("DELETE", `${base(repo)}/collaborators/${seg(login)}`);
 }
 
 /** The teams granted the repository; [] when it has none or isn't an org's. */
-export async function listRepoTeams(api: Api, repo: string): Promise<RepoTeam[]> {
+export async function listRepoTeams(
+  api: Api,
+  repo: string,
+): Promise<RepoTeam[]> {
   try {
-    const list = (await api.v3<Json[]>(`${base(repo)}/teams?per_page=100`)) ?? [];
-    return list.map((t) => ({ slug: str(t.slug) ?? "?", name: str(t.name) ?? str(t.slug) ?? "?", permission: t.role_name ? toPermission(str(t.role_name)) : t.permission ? toPermission(str(t.permission)) : highest(t.permissions, null) }));
+    const list =
+      (await api.v3<Json[]>(`${base(repo)}/teams?per_page=100`)) ?? [];
+    return list.map((t) => ({
+      slug: str(t.slug) ?? "?",
+      name: str(t.name) ?? str(t.slug) ?? "?",
+      permission: t.role_name
+        ? toPermission(str(t.role_name))
+        : t.permission
+          ? toPermission(str(t.permission))
+          : highest(t.permissions, null),
+    }));
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return [];
+    if (e instanceof ApiError && (e.status === 404 || e.status === 501))
+      return [];
     throw e;
   }
 }
 
 /** Grant a team (org owners only; the org's own repositories). */
-export async function setRepoTeam(api: Api, repo: string, slug: string, permission: Permission): Promise<void> {
+export async function setRepoTeam(
+  api: Api,
+  repo: string,
+  slug: string,
+  permission: Permission,
+): Promise<void> {
   const [org] = fullName(repo).split("/");
-  await api.v3send("PUT", `/orgs/${seg(org!)}/teams/${seg(slug)}${base(repo)}`, { permission });
+  await api.v3send(
+    "PUT",
+    `/orgs/${seg(org!)}/teams/${seg(slug)}${base(repo)}`,
+    { permission },
+  );
 }
 
-export async function removeRepoTeam(api: Api, repo: string, slug: string): Promise<void> {
+export async function removeRepoTeam(
+  api: Api,
+  repo: string,
+  slug: string,
+): Promise<void> {
   const [org] = fullName(repo).split("/");
-  await api.v3send("DELETE", `/orgs/${seg(org!)}/teams/${seg(slug)}${base(repo)}`);
+  await api.v3send(
+    "DELETE",
+    `/orgs/${seg(org!)}/teams/${seg(slug)}${base(repo)}`,
+  );
 }
 
 /** "refs/heads/agent/*, refs/tags/v*" or one per line → patterns; empty → null (every ref). */
 export function parsePatterns(text: string): string[] | null {
-  const list = text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+  const list = text
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   return list.length ? list : null;
 }
 
 /** PATCH the repository's visibility (repository admins; acceptance repositories stay private). */
-export async function setVisibility(api: Api, repo: string, visibility: "private" | "public"): Promise<void> {
+export async function setVisibility(
+  api: Api,
+  repo: string,
+  visibility: "private" | "public",
+): Promise<void> {
   await api.v3send("PATCH", base(repo), { visibility });
 }
 
 /** The repository's GitHub-shaped description and default branch (short name). */
-export async function loadAbout(api: Api, repo: string): Promise<{ description: string | null; defaultBranch: string | null }> {
+export async function loadAbout(
+  api: Api,
+  repo: string,
+): Promise<{ description: string | null; defaultBranch: string | null }> {
   const r = (await api.v3<Json>(base(repo))) ?? {};
-  return { description: str(r.description) || null, defaultBranch: str(r.default_branch) };
+  return {
+    description: str(r.description) || null,
+    defaultBranch: str(r.default_branch),
+  };
 }
 
 /** PATCH description and/or default branch (repository admins; the branch must exist: 422). */
-export async function setAbout(api: Api, repo: string, about: { description?: string | null; default_branch?: string }): Promise<void> {
+export async function setAbout(
+  api: Api,
+  repo: string,
+  about: { description?: string | null; default_branch?: string },
+): Promise<void> {
   await api.v3send("PATCH", base(repo), about);
 }

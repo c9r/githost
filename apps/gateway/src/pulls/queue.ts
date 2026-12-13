@@ -42,7 +42,13 @@ export const STEP_STALL_MS = 10 * 60_000;
  * exists and checks were requested; mergeable: they passed; failed: one failed (it leaves at the
  * next tick); locked: landing.
  */
-export type EntryState = "queued" | "building" | "awaiting_checks" | "mergeable" | "failed" | "locked";
+export type EntryState =
+  | "queued"
+  | "building"
+  | "awaiting_checks"
+  | "mergeable"
+  | "failed"
+  | "locked";
 
 export type Entry = {
   pull: number;
@@ -79,21 +85,42 @@ export type RemovalReason =
   | "BRANCH_PROTECTIONS";
 
 /** The `collab.queue` step events (pulls/consumer.ts). */
-export type QueueStep = { op: "build" | "land"; number: number; gen: number; base: string } | { op: "enqueue"; number: number; head: string } | { op: "tick"; base: string };
+export type QueueStep =
+  | { op: "build" | "land"; number: number; gen: number; base: string }
+  | { op: "enqueue"; number: number; head: string }
+  | { op: "tick"; base: string };
 
 const branch = (ref: string) => ref.replace(/^refs\/heads\//, "");
 
 /** The merge queue configured for `base`, with the rule's required checks, or null. */
-export function queueOf(sql: SqlStorage, base: string): { config: QueueConfig; contexts: string[]; runner: ReadonlySet<string> } | null {
+export function queueOf(
+  sql: SqlStorage,
+  base: string,
+): {
+  config: QueueConfig;
+  contexts: string[];
+  runner: ReadonlySet<string>;
+} | null {
   const r = ruleFor(sql, base)?.rule;
-  return r?.mergeQueue ? { config: r.mergeQueue, contexts: r.checks?.contexts ?? [], runner: runnerContexts(r.checks) } : null;
+  return r?.mergeQueue
+    ? {
+        config: r.mergeQueue,
+        contexts: r.checks?.contexts ?? [],
+        runner: runnerContexts(r.checks),
+      }
+    : null;
 }
 
-const COLS = "pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at, gen, attempts, group_base, group_head, group_ref, group_commit, checks_at, step_at";
+const COLS =
+  "pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at, gen, attempts, group_base, group_head, group_ref, group_commit, checks_at, step_at";
 
 export function entryOf(sql: SqlStorage, n: number): Entry | null {
   try {
-    return sql.exec<Entry>(`SELECT ${COLS} FROM queue_entries WHERE pull = ?`, n).toArray()[0] ?? null;
+    return (
+      sql
+        .exec<Entry>(`SELECT ${COLS} FROM queue_entries WHERE pull = ?`, n)
+        .toArray()[0] ?? null
+    );
   } catch {
     return null; // no queue table (a DO before the migration ran: never in practice)
   }
@@ -101,23 +128,50 @@ export function entryOf(sql: SqlStorage, n: number): Entry | null {
 
 /** A base's entries in order (at most MAX_ENTRIES). */
 export function entriesOf(sql: SqlStorage, base: string): Entry[] {
-  return sql.exec<Entry>(`SELECT ${COLS} FROM queue_entries WHERE base = ? ORDER BY seq LIMIT ${MAX_ENTRIES}`, base).toArray();
+  return sql
+    .exec<Entry>(
+      `SELECT ${COLS} FROM queue_entries WHERE base = ? ORDER BY seq LIMIT ${MAX_ENTRIES}`,
+      base,
+    )
+    .toArray();
 }
 
-const cur = (sql: SqlStorage, ref: string) => sql.exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", ref).toArray()[0]?.oid ?? ZERO_ID;
-const repoName = (sql: SqlStorage) => sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'name'").toArray()[0]?.v ?? "";
+const cur = (sql: SqlStorage, ref: string) =>
+  sql
+    .exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", ref)
+    .toArray()[0]?.oid ?? ZERO_ID;
+const repoName = (sql: SqlStorage) =>
+  sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'name'").toArray()[0]
+    ?.v ?? "";
 
 /** The enqueuer, who every write the queue makes for an entry is attributed to. */
 export function enqueuerOf(sql: SqlStorage, e: Entry): Actor {
-  return { repo: repoName(sql), name: e.enqueuer, kind: e.enqueuer_kind as Kind, id: e.enqueuer_id ?? undefined };
+  return {
+    repo: repoName(sql),
+    name: e.enqueuer,
+    kind: e.enqueuer_kind as Kind,
+    id: e.enqueuer_id ?? undefined,
+  };
 }
 
-function emitStep(sql: SqlStorage, e: Pick<Entry, "enqueuer" | "enqueuer_kind" | "enqueuer_id">, step: QueueStep, now: number): void {
-  emitRaw(sql, { type: "collab.queue", action: step.op, actor: actorOf(e.enqueuer, e.enqueuer_kind, e.enqueuer_id ?? 0), payload: step, at: now });
+function emitStep(
+  sql: SqlStorage,
+  e: Pick<Entry, "enqueuer" | "enqueuer_kind" | "enqueuer_id">,
+  step: QueueStep,
+  now: number,
+): void {
+  emitRaw(sql, {
+    type: "collab.queue",
+    action: step.op,
+    actor: actorOf(e.enqueuer, e.enqueuer_kind, e.enqueuer_id ?? 0),
+    payload: step,
+    at: now,
+  });
 }
 
 /** The group's ref: GitHub's name, with the pull request's head. */
-export const groupRef = (base: string, n: number, head: string) => `${QUEUE_PREFIX}${branch(base)}/pr-${n}-${head}`;
+export const groupRef = (base: string, n: number, head: string) =>
+  `${QUEUE_PREFIX}${branch(base)}/pr-${n}-${head}`;
 
 /** GitHub's `merge_group` object for an entry's group. */
 export function mergeGroupJson(e: Entry) {
@@ -126,15 +180,24 @@ export function mergeGroupJson(e: Entry) {
     head_ref: e.group_ref,
     base_sha: e.group_base,
     base_ref: e.base,
-    head_commit: e.group_commit ? JSON.parse(e.group_commit) : { id: e.group_head },
+    head_commit: e.group_commit
+      ? JSON.parse(e.group_commit)
+      : { id: e.group_head },
   };
 }
 
 /** What blocks pull request `n` from entering the queue for `who` (the gate, but for the queue's own rule and strict). */
-export function enqueueBlockers(sql: SqlStorage, n: number, who: { name: string; admin: boolean }, base: string): Blocker[] | null {
+export function enqueueBlockers(
+  sql: SqlStorage,
+  n: number,
+  who: { name: string; admin: boolean },
+  base: string,
+): Blocker[] | null {
   const tip = cur(sql, base);
   const g = gate(sql, n, who, tip === ZERO_ID ? null : tip);
-  return g ? g.blockers.filter((b) => b.rule !== "merge_queue" && b.rule !== "strict") : null;
+  return g
+    ? g.blockers.filter((b) => b.rule !== "merge_queue" && b.rule !== "strict")
+    : null;
 }
 
 // ---- entering and leaving ----
@@ -148,29 +211,74 @@ export interface EnqueueOpts {
 }
 
 /** Add pull request `n` to its base's queue as `a` (who may merge into it). Idempotent. */
-export function enqueue(db: PullDb, a: Actor, n: number, o: EnqueueOpts, now: number): Entry {
+export function enqueue(
+  db: PullDb,
+  a: Actor,
+  n: number,
+  o: EnqueueOpts,
+  now: number,
+): Entry {
   const issue = mustIssue(db.sql, n);
-  const r = db.sql.exec<{ state: string; draft: number; head: string; target: string }>("SELECT state, draft, head, target FROM reviews WHERE id = ?", n).toArray()[0];
+  const r = db.sql
+    .exec<{ state: string; draft: number; head: string; target: string }>(
+      "SELECT state, draft, head, target FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
   if (!issue.pull || !r) refuse(404, "pull request not found");
   if (r.state === "merged") refuse(422, "Pull request is already merged");
   if (issue.state === "closed") refuse(422, "Pull request is closed");
-  if (o.expected && o.expected !== r.head) refuse(409, `Head branch was modified: the head is ${r.head}, not ${o.expected}`);
+  if (o.expected && o.expected !== r.head)
+    refuse(
+      409,
+      `Head branch was modified: the head is ${r.head}, not ${o.expected}`,
+    );
   const existing = entryOf(db.sql, n);
   if (existing) return existing;
   const q = queueOf(db.sql, r.target);
-  if (!q) refuse(422, `${branch(r.target)} has no merge queue: merge the pull request instead`);
-  const blockers = enqueueBlockers(db.sql, n, { name: a.name, admin: o.admin }, r.target) ?? [];
-  if (blockers.length) refuse(422, `Pull request is not ready for the merge queue: ${blockers.map((b) => b.hint).join("; ")}`);
-  const count = db.sql.exec<{ c: number; lo: number | null; hi: number | null }>("SELECT COUNT(*) AS c, MIN(seq) AS lo, MAX(seq) AS hi FROM queue_entries WHERE base = ?", r.target).one();
-  if (count.c >= MAX_ENTRIES) refuse(422, `the merge queue for ${branch(r.target)} is full (${MAX_ENTRIES} entries): try again once some land`);
+  if (!q)
+    refuse(
+      422,
+      `${branch(r.target)} has no merge queue: merge the pull request instead`,
+    );
+  const blockers =
+    enqueueBlockers(db.sql, n, { name: a.name, admin: o.admin }, r.target) ??
+    [];
+  if (blockers.length)
+    refuse(
+      422,
+      `Pull request is not ready for the merge queue: ${blockers.map((b) => b.hint).join("; ")}`,
+    );
+  const count = db.sql
+    .exec<{ c: number; lo: number | null; hi: number | null }>(
+      "SELECT COUNT(*) AS c, MIN(seq) AS lo, MAX(seq) AS hi FROM queue_entries WHERE base = ?",
+      r.target,
+    )
+    .one();
+  if (count.c >= MAX_ENTRIES)
+    refuse(
+      422,
+      `the merge queue for ${branch(r.target)} is full (${MAX_ENTRIES} entries): try again once some land`,
+    );
   const seq = o.jump ? (count.lo ?? 1) - 1 : (count.hi ?? 0) + 1;
   db.sql.exec(
     "INSERT INTO queue_entries (pull, base, seq, head, state, enqueuer, enqueuer_kind, enqueuer_id, admin, jump, enqueued_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)",
-    n, r.target, seq, r.head, a.name, a.kind, o.id ?? a.id ?? null, o.admin ? 1 : 0, o.jump ? 1 : 0, now,
+    n,
+    r.target,
+    seq,
+    r.head,
+    a.name,
+    a.kind,
+    o.id ?? a.id ?? null,
+    o.admin ? 1 : 0,
+    o.jump ? 1 : 0,
+    now,
   );
   db.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE id = ?", n);
   timeline(db, a, n, "added_to_merge_queue", { enqueuer: a.name }, now);
-  record(db, a, issue, "pull_request", "enqueued", {}, now, { timeline: false });
+  record(db, a, issue, "pull_request", "enqueued", {}, now, {
+    timeline: false,
+  });
   // Jumping the queue puts it ahead of every group: those are rebuilt on top of it.
   if (o.jump) invalidateFrom(db, r.target, seq, now);
   schedule(db.sql, r.target, now);
@@ -182,7 +290,15 @@ export function enqueue(db: PullDb, a: Actor, n: number, o: EnqueueOpts, now: nu
  * or whose act did. A removal also turns its auto-merge off, so it doesn't re-enter at once on
  * the same head; `keepAuto` (a new head) leaves it on, so the new head enters once it's ready.
  */
-export function dequeue(db: PullDb, a: Actor | null, n: number, reason: RemovalReason, now: number, detail: string | null = null, keepAuto = false): boolean {
+export function dequeue(
+  db: PullDb,
+  a: Actor | null,
+  n: number,
+  reason: RemovalReason,
+  now: number,
+  detail: string | null = null,
+  keepAuto = false,
+): boolean {
   const e = entryOf(db.sql, n);
   if (!e) return false;
   remove(db, a, e, reason, now, detail, keepAuto);
@@ -190,39 +306,91 @@ export function dequeue(db: PullDb, a: Actor | null, n: number, reason: RemovalR
   return true;
 }
 
-function remove(db: PullDb, by: Actor | null, e: Entry, reason: RemovalReason, now: number, detail: string | null, keepAuto = false): void {
+function remove(
+  db: PullDb,
+  by: Actor | null,
+  e: Entry,
+  reason: RemovalReason,
+  now: number,
+  detail: string | null,
+  keepAuto = false,
+): void {
   const a = by ?? enqueuerOf(db.sql, e);
   dropGroup(db, e, "dequeued", now);
   db.sql.exec("DELETE FROM queue_entries WHERE pull = ?", e.pull);
   invalidateFrom(db, e.base, e.seq, now);
   db.sql.exec("UPDATE reviews SET dirty = dirty + 1 WHERE id = ?", e.pull);
-  timeline(db, a, e.pull, "removed_from_merge_queue", { reason, before_commit: e.head, ...(detail ? { detail } : {}) }, now);
+  timeline(
+    db,
+    a,
+    e.pull,
+    "removed_from_merge_queue",
+    { reason, before_commit: e.head, ...(detail ? { detail } : {}) },
+    now,
+  );
   const issue = mustIssue(db.sql, e.pull);
-  record(db, a, issue, "pull_request", "dequeued", { reason }, now, { timeline: false });
-  const am = db.sql.exec<{ a: string | null }>("SELECT auto_merge AS a FROM reviews WHERE id = ?", e.pull).toArray()[0]?.a;
+  record(db, a, issue, "pull_request", "dequeued", { reason }, now, {
+    timeline: false,
+  });
+  const am = db.sql
+    .exec<{ a: string | null }>(
+      "SELECT auto_merge AS a FROM reviews WHERE id = ?",
+      e.pull,
+    )
+    .toArray()[0]?.a;
   if (am && !keepAuto) {
-    db.sql.exec("UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL WHERE id = ?", e.pull);
+    db.sql.exec(
+      "UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL WHERE id = ?",
+      e.pull,
+    );
     const why = `removed from the merge queue (${reason}${detail ? `: ${detail}` : ""})`;
-    record(db, a, issue, "pull_request", "auto_merge_disabled", { reason: why }, now, { timeline: false });
+    record(
+      db,
+      a,
+      issue,
+      "pull_request",
+      "auto_merge_disabled",
+      { reason: why },
+      now,
+      { timeline: false },
+    );
     timeline(db, a, e.pull, "auto_merge_disabled", { reason: why }, now);
   }
 }
 
 /** Delete an entry's group ref, if it has one, and say the group is gone. */
-function dropGroup(db: PullDb, e: Entry, reason: "merged" | "invalidated" | "dequeued", now: number): void {
+function dropGroup(
+  db: PullDb,
+  e: Entry,
+  reason: "merged" | "invalidated" | "dequeued",
+  now: number,
+): void {
   if (!e.group_ref || !e.group_head) return;
   const a = enqueuerOf(db.sql, e);
   const at = db.cur(e.group_ref);
-  if (at !== ZERO_ID) db.apply(a, { ref: e.group_ref, old: at, new: ZERO_ID }, "queue", now);
-  db.emit(a, "merge_group", { action: "destroyed", reason, merge_group: mergeGroupJson(e) }, now);
+  if (at !== ZERO_ID)
+    db.apply(a, { ref: e.group_ref, old: at, new: ZERO_ID }, "queue", now);
+  db.emit(
+    a,
+    "merge_group",
+    { action: "destroyed", reason, merge_group: mergeGroupJson(e) },
+    now,
+  );
 }
 
 /**
  * Every entry of `base` after `seq` (all of them with null) loses its group and waits to be
  * built again: its group was built on something that is no longer what will land ahead of it.
  */
-function invalidateFrom(db: PullDb, base: string, seq: number | null, now: number): void {
-  const rows = entriesOf(db.sql, base).filter((e) => (seq === null || e.seq > seq) && e.state !== "queued");
+function invalidateFrom(
+  db: PullDb,
+  base: string,
+  seq: number | null,
+  now: number,
+): void {
+  const rows = entriesOf(db.sql, base).filter(
+    (e) => (seq === null || e.seq > seq) && e.state !== "queued",
+  );
   for (const e of rows) {
     dropGroup(db, e, "invalidated", now);
     db.sql.exec(
@@ -249,8 +417,17 @@ export function schedule(sql: SqlStorage, base: string, now: number): void {
   if (rows.some((e) => e.state === "failed")) return;
   const first = rows[0];
   if (first.state === "mergeable") {
-    sql.exec("UPDATE queue_entries SET state = 'locked', step_at = ? WHERE pull = ?", now, first.pull);
-    emitStep(sql, first, { op: "land", number: first.pull, gen: first.gen, base }, now);
+    sql.exec(
+      "UPDATE queue_entries SET state = 'locked', step_at = ? WHERE pull = ?",
+      now,
+      first.pull,
+    );
+    emitStep(
+      sql,
+      first,
+      { op: "land", number: first.pull, gen: first.gen, base },
+      now,
+    );
   }
   if (rows.some((e) => e.state === "building")) return;
   const built = rows.filter((e) => e.state !== "queued").length;
@@ -261,11 +438,22 @@ export function schedule(sql: SqlStorage, base: string, now: number): void {
   if (prev && !prev.group_head) return;
   // min_entries_to_merge: the first group waits for that many entries, or the wait to run out
   // (the Repo DO's alarm wakes it: nextDeadline).
-  if (!prev && q.config.minMerge > 1 && rows.length < q.config.minMerge && rows[0].enqueued_at + q.config.minWait * 60_000 > now) return;
+  if (
+    !prev &&
+    q.config.minMerge > 1 &&
+    rows.length < q.config.minMerge &&
+    rows[0].enqueued_at + q.config.minWait * 60_000 > now
+  )
+    return;
   const onto = prev?.group_head ?? cur(sql, base);
   if (onto === ZERO_ID) return;
   const e = rows[i];
-  sql.exec("UPDATE queue_entries SET state = 'building', group_base = ?, step_at = ? WHERE pull = ?", onto, now, e.pull);
+  sql.exec(
+    "UPDATE queue_entries SET state = 'building', group_base = ?, step_at = ? WHERE pull = ?",
+    onto,
+    now,
+    e.pull,
+  );
   emitStep(sql, e, { op: "build", number: e.pull, gen: e.gen, base }, now);
 }
 
@@ -287,8 +475,18 @@ export type GroupCheck = {
 /** An entry as the queue's list shows it (Repo.mergeQueue): its pull request and its group's checks. */
 export type ListedEntry = Entry & {
   position: number;
-  pr: { title: string; author: string; authorKind: string; authorId: number | null; owner: string | null; ownerType?: "User" | "Bot" | "Organization" | null } | null;
-  checks: { state: "success" | "failure" | "pending"; contexts: GroupCheck[] } | null;
+  pr: {
+    title: string;
+    author: string;
+    authorKind: string;
+    authorId: number | null;
+    owner: string | null;
+    ownerType?: "User" | "Bot" | "Organization" | null;
+  } | null;
+  checks: {
+    state: "success" | "failure" | "pending";
+    contexts: GroupCheck[];
+  } | null;
 };
 
 /**
@@ -297,11 +495,23 @@ export type ListedEntry = Entry & {
  * reads them, honoring each context's source (`runner`: githost's runner only). At most three
  * indexed reads per required context.
  */
-export function groupChecks(sql: SqlStorage, e: Entry, contexts: string[], runner: ReadonlySet<string> = new Set()): ListedEntry["checks"] {
+export function groupChecks(
+  sql: SqlStorage,
+  e: Entry,
+  contexts: string[],
+  runner: ReadonlySet<string> = new Set(),
+): ListedEntry["checks"] {
   if (!e.group_head) return null;
   ensureCi(sql);
-  const out: GroupCheck[] = requiredChecksState(sql, e.group_head, contexts, runner).checks.map((x) => {
-    const at = x.satisfied_by ?? latestOf(sql, e.group_head!, x.context, runner.has(x.context));
+  const out: GroupCheck[] = requiredChecksState(
+    sql,
+    e.group_head,
+    contexts,
+    runner,
+  ).checks.map((x) => {
+    const at =
+      x.satisfied_by ??
+      latestOf(sql, e.group_head!, x.context, runner.has(x.context));
     return {
       name: x.context,
       state: x.state,
@@ -312,12 +522,26 @@ export function groupChecks(sql: SqlStorage, e: Entry, contexts: string[], runne
       reported_by: x.reported_by?.login ?? null,
     };
   });
-  const state = out.some((x) => x.state === "failure") ? "failure" : out.every((x) => x.state === "success") ? "success" : "pending";
+  const state = out.some((x) => x.state === "failure")
+    ? "failure"
+    : out.every((x) => x.state === "success")
+      ? "success"
+      : "pending";
   return { state, contexts: out };
 }
 
 /** Where an unsatisfied context's newest answer is (for its link): a job's check run when the rule wants the runner, else the newest check run or status. */
-function latestOf(sql: SqlStorage, sha: string, name: string, runnerOnly: boolean): { type: "check_run" | "status"; id: number; run_id: number | null; url: string | null } | null {
+function latestOf(
+  sql: SqlStorage,
+  sha: string,
+  name: string,
+  runnerOnly: boolean,
+): {
+  type: "check_run" | "status";
+  id: number;
+  run_id: number | null;
+  url: string | null;
+} | null {
   const c = sql
     .exec<{ id: number; run_id: number | null; details_url: string | null }>(
       `SELECT c.id, c.run_id, c.details_url FROM ci_checks c WHERE c.head_sha = ? AND c.name = ?
@@ -326,17 +550,40 @@ function latestOf(sql: SqlStorage, sha: string, name: string, runnerOnly: boolea
       name,
     )
     .toArray()[0];
-  if (c) return { type: "check_run", id: c.id, run_id: c.run_id, url: c.run_id ? null : c.details_url };
+  if (c)
+    return {
+      type: "check_run",
+      id: c.id,
+      run_id: c.run_id,
+      url: c.run_id ? null : c.details_url,
+    };
   if (runnerOnly) return null;
-  const st = sql.exec<{ id: number; target_url: string | null }>("SELECT id, target_url FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", sha, name).toArray()[0];
-  return st ? { type: "status", id: st.id, run_id: null, url: st.target_url } : null;
+  const st = sql
+    .exec<{ id: number; target_url: string | null }>(
+      "SELECT id, target_url FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1",
+      sha,
+      name,
+    )
+    .toArray()[0];
+  return st
+    ? { type: "status", id: st.id, run_id: null, url: st.target_url }
+    : null;
 }
 
-export function groupVerdict(sql: SqlStorage, e: Entry, contexts: string[], runner: ReadonlySet<string> = new Set()): "success" | "failure" | "pending" {
+export function groupVerdict(
+  sql: SqlStorage,
+  e: Entry,
+  contexts: string[],
+  runner: ReadonlySet<string> = new Set(),
+): "success" | "failure" | "pending" {
   if (!e.group_head) return "pending";
   if (!contexts.length) return "success";
   const s = requiredChecksState(sql, e.group_head, contexts, runner);
-  return s.failing.length ? "failure" : s.state === "success" ? "success" : "pending";
+  return s.failing.length
+    ? "failure"
+    : s.state === "success"
+      ? "success"
+      : "pending";
 }
 
 /**
@@ -344,12 +591,22 @@ export function groupVerdict(sql: SqlStorage, e: Entry, contexts: string[], runn
  * changed. A group whose head it is passes (mergeable, and maybe lands) or fails (it leaves at
  * a tick, which the consumer runs). At most a few rows; never throws.
  */
-export function queueChecksChanged(sql: SqlStorage, sha: string, now: number): void {
+export function queueChecksChanged(
+  sql: SqlStorage,
+  sha: string,
+  now: number,
+): void {
   try {
-    const rows = sql.exec<Entry>(`SELECT ${COLS} FROM queue_entries WHERE group_head = ? AND state = 'awaiting_checks' LIMIT 5`, sha).toArray();
+    const rows = sql
+      .exec<Entry>(
+        `SELECT ${COLS} FROM queue_entries WHERE group_head = ? AND state = 'awaiting_checks' LIMIT 5`,
+        sha,
+      )
+      .toArray();
     for (const e of rows) settleChecks(sql, e, now);
   } catch (err) {
-    if (!/no such table/.test((err as Error).message)) console.error(`queue: checks at ${sha}: ${(err as Error).message}`);
+    if (!/no such table/.test((err as Error).message))
+      console.error(`queue: checks at ${sha}: ${(err as Error).message}`);
   }
 }
 
@@ -358,10 +615,18 @@ function settleChecks(sql: SqlStorage, e: Entry, now: number): void {
   if (!q) return;
   const v = groupVerdict(sql, e, q.contexts, q.runner);
   if (v === "success") {
-    sql.exec("UPDATE queue_entries SET state = 'mergeable' WHERE pull = ? AND gen = ?", e.pull, e.gen);
+    sql.exec(
+      "UPDATE queue_entries SET state = 'mergeable' WHERE pull = ? AND gen = ?",
+      e.pull,
+      e.gen,
+    );
     schedule(sql, e.base, now);
   } else if (v === "failure") {
-    sql.exec("UPDATE queue_entries SET state = 'failed' WHERE pull = ? AND gen = ?", e.pull, e.gen);
+    sql.exec(
+      "UPDATE queue_entries SET state = 'failed' WHERE pull = ? AND gen = ?",
+      e.pull,
+      e.gen,
+    );
     emitStep(sql, e, { op: "tick", base: e.base }, now);
   }
 }
@@ -376,32 +641,92 @@ export function tick(db: PullDb, base: string, now: number): void {
     const rows = entriesOf(db.sql, base);
     const e = !q
       ? rows[0]
-      : rows.find((x) => x.state === "failed" || (x.state === "awaiting_checks" && x.checks_at !== null && x.checks_at + q.config.timeout * 60_000 <= now));
+      : rows.find(
+          (x) =>
+            x.state === "failed" ||
+            (x.state === "awaiting_checks" &&
+              x.checks_at !== null &&
+              x.checks_at + q.config.timeout * 60_000 <= now),
+        );
     if (!e) break;
-    if (!q) remove(db, null, e, "QUEUE_CLEARED", now, `${branch(base)} no longer has a merge queue`);
-    else if (e.state === "failed") remove(db, null, e, "CI_FAILURE", now, failingDetail(db.sql, e, q.contexts, q.runner));
-    else remove(db, null, e, "CI_TIMEOUT", now, `required checks didn't finish within ${q.config.timeout} minutes`);
+    if (!q)
+      remove(
+        db,
+        null,
+        e,
+        "QUEUE_CLEARED",
+        now,
+        `${branch(base)} no longer has a merge queue`,
+      );
+    else if (e.state === "failed")
+      remove(
+        db,
+        null,
+        e,
+        "CI_FAILURE",
+        now,
+        failingDetail(db.sql, e, q.contexts, q.runner),
+      );
+    else
+      remove(
+        db,
+        null,
+        e,
+        "CI_TIMEOUT",
+        now,
+        `required checks didn't finish within ${q.config.timeout} minutes`,
+      );
   }
   // A step not heard back from (its event lost, or dead-lettered after its retries): send it again.
   if (q)
     for (const e of entriesOf(db.sql, base))
-      if ((e.state === "building" || e.state === "locked") && e.step_at !== null && e.step_at + STEP_STALL_MS <= now) {
-        db.sql.exec("UPDATE queue_entries SET step_at = ? WHERE pull = ?", now, e.pull);
-        emitStep(db.sql, e, { op: e.state === "building" ? "build" : "land", number: e.pull, gen: e.gen, base }, now);
+      if (
+        (e.state === "building" || e.state === "locked") &&
+        e.step_at !== null &&
+        e.step_at + STEP_STALL_MS <= now
+      ) {
+        db.sql.exec(
+          "UPDATE queue_entries SET step_at = ? WHERE pull = ?",
+          now,
+          e.pull,
+        );
+        emitStep(
+          db.sql,
+          e,
+          {
+            op: e.state === "building" ? "build" : "land",
+            number: e.pull,
+            gen: e.gen,
+            base,
+          },
+          now,
+        );
       }
   schedule(db.sql, base, now);
 }
 
-function failingDetail(sql: SqlStorage, e: Entry, contexts: string[], runner: ReadonlySet<string>): string | null {
+function failingDetail(
+  sql: SqlStorage,
+  e: Entry,
+  contexts: string[],
+  runner: ReadonlySet<string>,
+): string | null {
   if (!e.group_head || !contexts.length) return null;
   const f = requiredChecksState(sql, e.group_head, contexts, runner).failing;
-  return f.length ? `required checks failed at ${e.group_head.slice(0, 7)}: ${f.join(", ")}` : null;
+  return f.length
+    ? `required checks failed at ${e.group_head.slice(0, 7)}: ${f.join(", ")}`
+    : null;
 }
 
 /** Every base with entries (bounded): the alarm and rule changes visit each. */
 export function queuedBases(sql: SqlStorage): string[] {
   try {
-    return sql.exec<{ base: string }>("SELECT DISTINCT base FROM queue_entries LIMIT 20").toArray().map((r) => r.base);
+    return sql
+      .exec<{ base: string }>(
+        "SELECT DISTINCT base FROM queue_entries LIMIT 20",
+      )
+      .toArray()
+      .map((r) => r.base);
   } catch {
     return [];
   }
@@ -415,10 +740,26 @@ export function nextDeadline(sql: SqlStorage): number | null {
     if (!q) return Date.now();
     const rows = entriesOf(sql, base);
     for (const e of rows) {
-      if (e.state === "awaiting_checks" && e.checks_at !== null) next = Math.min(next ?? Infinity, e.checks_at + q.config.timeout * 60_000);
-      if ((e.state === "building" || e.state === "locked") && e.step_at !== null) next = Math.min(next ?? Infinity, e.step_at + STEP_STALL_MS);
+      if (e.state === "awaiting_checks" && e.checks_at !== null)
+        next = Math.min(
+          next ?? Infinity,
+          e.checks_at + q.config.timeout * 60_000,
+        );
+      if (
+        (e.state === "building" || e.state === "locked") &&
+        e.step_at !== null
+      )
+        next = Math.min(next ?? Infinity, e.step_at + STEP_STALL_MS);
     }
-    if (q.config.minMerge > 1 && rows.length && rows.every((e) => e.state === "queued")) next = Math.min(next ?? Infinity, rows[0].enqueued_at + q.config.minWait * 60_000);
+    if (
+      q.config.minMerge > 1 &&
+      rows.length &&
+      rows.every((e) => e.state === "queued")
+    )
+      next = Math.min(
+        next ?? Infinity,
+        rows[0].enqueued_at + q.config.minWait * 60_000,
+      );
   }
   return next;
 }
@@ -437,11 +778,21 @@ export interface BuildJob {
 }
 
 /** What the engine needs to build entry `n`'s group at generation `gen`, or null when stale. */
-export function buildJob(sql: SqlStorage, n: number, gen: number): BuildJob | null {
+export function buildJob(
+  sql: SqlStorage,
+  n: number,
+  gen: number,
+): BuildJob | null {
   const e = entryOf(sql, n);
   const q = e ? queueOf(sql, e.base) : null;
-  if (!e || !q || e.gen !== gen || e.state !== "building" || !e.group_base) return null;
-  const p = sql.exec<{ title: string; author: string; head_ref: string | null }>("SELECT i.title, r.author, r.head_ref FROM reviews r JOIN issues i ON i.number = r.id WHERE r.id = ?", n).toArray()[0];
+  if (!e || !q || e.gen !== gen || e.state !== "building" || !e.group_base)
+    return null;
+  const p = sql
+    .exec<{ title: string; author: string; head_ref: string | null }>(
+      "SELECT i.title, r.author, r.head_ref FROM reviews r JOIN issues i ON i.number = r.id WHERE r.id = ?",
+      n,
+    )
+    .toArray()[0];
   if (!p) return null;
   const method = q.config.method.toLowerCase() as BuildJob["method"];
   const from = p.head_ref ? branch(p.head_ref) : `pull/${n}/head`;
@@ -449,11 +800,32 @@ export function buildJob(sql: SqlStorage, n: number, gen: number): BuildJob | nu
     method === "squash"
       ? `${p.title} (#${n})\n`
       : `Merge pull request #${n} from ${from}\n\n${p.title}\n\nMerged by the merge queue into ${branch(e.base)}, for ${e.enqueuer}.\n`;
-  return { number: n, gen, ours: e.group_base, theirs: e.head, method, message, author: p.author, enqueuer: enqueuerOf(sql, e) };
+  return {
+    number: n,
+    gen,
+    ours: e.group_base,
+    theirs: e.head,
+    method,
+    message,
+    author: p.author,
+    enqueuer: enqueuerOf(sql, e),
+  };
 }
 
 /** The engine's commit description (engine api.rs commit_json) as GitHub's head_commit. */
-export function headCommit(c: { oid: string; tree: string; message: string; author: { name: string; email: string; at: number }; committer: { name: string; email: string; at: number } } | null | undefined, oid: string) {
+export function headCommit(
+  c:
+    | {
+        oid: string;
+        tree: string;
+        message: string;
+        author: { name: string; email: string; at: number };
+        committer: { name: string; email: string; at: number };
+      }
+    | null
+    | undefined,
+  oid: string,
+) {
   if (!c) return { id: oid };
   return {
     id: c.oid,
@@ -477,21 +849,47 @@ export type BuildResult =
  * removes the entry; an engine error leaves it building for the retry, until BUILD_ATTEMPTS.
  * Returns what happened, so the consumer knows whether to retry.
  */
-export function built(db: PullDb, n: number, gen: number, r: BuildResult, now: number): "built" | "stale" | "removed" | "retry" {
+export function built(
+  db: PullDb,
+  n: number,
+  gen: number,
+  r: BuildResult,
+  now: number,
+): "built" | "stale" | "removed" | "retry" {
   const e = entryOf(db.sql, n);
-  if (!e || e.gen !== gen || e.state !== "building" || !e.group_base) return "stale";
+  if (!e || e.gen !== gen || e.state !== "building" || !e.group_base)
+    return "stale";
   if (!r.ok && "conflicts" in r) {
-    remove(db, null, e, "MERGE_CONFLICT", now, r.conflicts.length ? `conflicts with the pull requests ahead of it: ${r.conflicts.slice(0, 5).join(", ")}` : null);
+    remove(
+      db,
+      null,
+      e,
+      "MERGE_CONFLICT",
+      now,
+      r.conflicts.length
+        ? `conflicts with the pull requests ahead of it: ${r.conflicts.slice(0, 5).join(", ")}`
+        : null,
+    );
     schedule(db.sql, e.base, now);
     return "removed";
   }
   if (!r.ok) {
     if (e.attempts + 1 >= BUILD_ATTEMPTS) {
-      remove(db, null, e, "UNKNOWN_REMOVAL_REASON", now, `the engine failed to build the group: ${r.error}`);
+      remove(
+        db,
+        null,
+        e,
+        "UNKNOWN_REMOVAL_REASON",
+        now,
+        `the engine failed to build the group: ${r.error}`,
+      );
       schedule(db.sql, e.base, now);
       return "removed";
     }
-    db.sql.exec("UPDATE queue_entries SET attempts = attempts + 1 WHERE pull = ?", n);
+    db.sql.exec(
+      "UPDATE queue_entries SET attempts = attempts + 1 WHERE pull = ?",
+      n,
+    );
     return "retry";
   }
   const ref = groupRef(e.base, n, e.head);
@@ -501,10 +899,19 @@ export function built(db: PullDb, n: number, gen: number, r: BuildResult, now: n
   if (at !== r.oid) db.apply(a, { ref, old: at, new: r.oid }, "queue", now);
   db.sql.exec(
     "UPDATE queue_entries SET state = 'awaiting_checks', group_head = ?, group_ref = ?, group_commit = ?, checks_at = ? WHERE pull = ?",
-    r.oid, ref, JSON.stringify(r.commit), now, n,
+    r.oid,
+    ref,
+    JSON.stringify(r.commit),
+    now,
+    n,
   );
   const fresh = entryOf(db.sql, n)!;
-  db.emit(a, "merge_group", { action: "checks_requested", merge_group: mergeGroupJson(fresh) }, now);
+  db.emit(
+    a,
+    "merge_group",
+    { action: "checks_requested", merge_group: mergeGroupJson(fresh) },
+    now,
+  );
   // Checks may already be there (a group rebuilt to the same commit), or none are required.
   settleChecks(db.sql, fresh, now);
   schedule(db.sql, e.base, now);
@@ -520,7 +927,11 @@ export interface LandJob {
   enqueuer: Actor;
 }
 
-export function landJob(sql: SqlStorage, n: number, gen: number): LandJob | null {
+export function landJob(
+  sql: SqlStorage,
+  n: number,
+  gen: number,
+): LandJob | null {
   const e = entryOf(sql, n);
   if (!e || e.gen !== gen || e.state !== "locked") return null;
   return { number: n, gen, base: e.base, enqueuer: enqueuerOf(sql, e) };
@@ -538,11 +949,31 @@ export function land(
   gen: number,
   mayMerge: boolean,
   now: number,
-  merge: (db: PullDb, a: Actor, n: number, m: { head: string; old: string; merged: string; method: MergeMethod; requireApproval: boolean; intoDefault?: boolean }, now: number) => { error: string | null },
+  merge: (
+    db: PullDb,
+    a: Actor,
+    n: number,
+    m: {
+      head: string;
+      old: string;
+      merged: string;
+      method: MergeMethod;
+      requireApproval: boolean;
+      intoDefault?: boolean;
+    },
+    now: number,
+  ) => { error: string | null },
   intoDefault: boolean,
 ): "merged" | "stale" | "removed" | "rebuilt" {
   const e = entryOf(db.sql, n);
-  if (!e || e.gen !== gen || e.state !== "locked" || !e.group_head || !e.group_base) return "stale";
+  if (
+    !e ||
+    e.gen !== gen ||
+    e.state !== "locked" ||
+    !e.group_head ||
+    !e.group_base
+  )
+    return "stale";
   const q = queueOf(db.sql, e.base);
   if (!q) {
     tick(db, e.base, now);
@@ -553,10 +984,21 @@ export function land(
     schedule(db.sql, e.base, now);
     return "removed" as const;
   };
-  if (!mayMerge) return fail("BRANCH_PROTECTIONS", `${e.enqueuer}, who added it, can no longer merge into ${branch(e.base)}`);
-  const p = db.sql.exec<{ head: string; state: string }>("SELECT head, state FROM reviews WHERE id = ?", n).toArray()[0];
-  if (!p || p.state === "merged") return fail("ALREADY_MERGED", "the pull request was already merged");
-  if (p.head !== e.head) return fail("UNKNOWN_REMOVAL_REASON", "its head changed");
+  if (!mayMerge)
+    return fail(
+      "BRANCH_PROTECTIONS",
+      `${e.enqueuer}, who added it, can no longer merge into ${branch(e.base)}`,
+    );
+  const p = db.sql
+    .exec<{ head: string; state: string }>(
+      "SELECT head, state FROM reviews WHERE id = ?",
+      n,
+    )
+    .toArray()[0];
+  if (!p || p.state === "merged")
+    return fail("ALREADY_MERGED", "the pull request was already merged");
+  if (p.head !== e.head)
+    return fail("UNKNOWN_REMOVAL_REASON", "its head changed");
   // The base moved under the queue (a bypass push): every group is rebuilt on the new tip.
   if (db.cur(e.base) !== e.group_base) {
     invalidateFrom(db, e.base, null, now);
@@ -565,14 +1007,45 @@ export function land(
   }
   // The rest of the rule, for the enqueuer, at landing: the group's checks stand in for the
   // head's, and the group was built, so strict, conflicts and the queue's own blocker don't apply.
-  const g = gate(db.sql, n, { name: e.enqueuer, admin: e.admin === 1 }, e.group_base);
-  const left = (g?.blockers ?? []).filter((b) => !["merge_queue", "strict", "required_status_checks", "required_check_source", "conflict"].includes(b.rule));
-  if (left.length) return fail("BRANCH_PROTECTIONS", left.map((b) => b.hint).join("; "));
+  const g = gate(
+    db.sql,
+    n,
+    { name: e.enqueuer, admin: e.admin === 1 },
+    e.group_base,
+  );
+  const left = (g?.blockers ?? []).filter(
+    (b) =>
+      ![
+        "merge_queue",
+        "strict",
+        "required_status_checks",
+        "required_check_source",
+        "conflict",
+      ].includes(b.rule),
+  );
+  if (left.length)
+    return fail("BRANCH_PROTECTIONS", left.map((b) => b.hint).join("; "));
   // Out of the queue first: the base's move then finds the next entry built on it (baseMoved).
   db.sql.exec("DELETE FROM queue_entries WHERE pull = ?", n);
   const a = enqueuerOf(db.sql, e);
-  const out = merge(db, a, n, { head: e.head, old: e.group_base, merged: e.group_head, method: q.config.method.toLowerCase() as MergeMethod, requireApproval: false, intoDefault }, now);
-  if (out.error) throw new Error(`queue: merging #${n} failed after its checks: ${out.error}`);
+  const out = merge(
+    db,
+    a,
+    n,
+    {
+      head: e.head,
+      old: e.group_base,
+      merged: e.group_head,
+      method: q.config.method.toLowerCase() as MergeMethod,
+      requireApproval: false,
+      intoDefault,
+    },
+    now,
+  );
+  if (out.error)
+    throw new Error(
+      `queue: merging #${n} failed after its checks: ${out.error}`,
+    );
   dropGroup(db, e, "merged", now);
   schedule(db.sql, e.base, now);
   return "merged";
@@ -585,21 +1058,30 @@ export function land(
  * first of them wasn't built on the new tip, the base moved outside the queue (a bypass push,
  * an admin's merge): every group is rebuilt on it. A deleted base clears its queue.
  */
-export function baseMoved(db: PullDb, ref: string, tip: string, now: number): void {
+export function baseMoved(
+  db: PullDb,
+  ref: string,
+  tip: string,
+  now: number,
+): void {
   if (ref.startsWith(QUEUE_PREFIX) || !ref.startsWith("refs/heads/")) return;
   let any: unknown;
   try {
-    any = db.sql.exec("SELECT 1 FROM queue_entries WHERE base = ? LIMIT 1", ref).toArray()[0];
+    any = db.sql
+      .exec("SELECT 1 FROM queue_entries WHERE base = ? LIMIT 1", ref)
+      .toArray()[0];
   } catch {
     return;
   }
   if (!any) return;
   if (tip === ZERO_ID) {
-    for (const e of entriesOf(db.sql, ref)) remove(db, null, e, "QUEUE_CLEARED", now, `${branch(ref)} was deleted`);
+    for (const e of entriesOf(db.sql, ref))
+      remove(db, null, e, "QUEUE_CLEARED", now, `${branch(ref)} was deleted`);
     return;
   }
   const firstBuilt = entriesOf(db.sql, ref).find((e) => e.state !== "queued");
-  if (firstBuilt && firstBuilt.group_base !== tip) invalidateFrom(db, ref, null, now);
+  if (firstBuilt && firstBuilt.group_base !== tip)
+    invalidateFrom(db, ref, null, now);
   schedule(db.sql, ref, now);
 }
 
@@ -607,7 +1089,10 @@ export function baseMoved(db: PullDb, ref: string, tip: string, now: number): vo
 export function restored(db: PullDb, now: number): void {
   for (const base of queuedBases(db.sql)) {
     invalidateFrom(db, base, null, now);
-    db.sql.exec("UPDATE queue_entries SET state = 'queued', gen = gen + 1 WHERE base = ?", base);
+    db.sql.exec(
+      "UPDATE queue_entries SET state = 'queued', gen = gen + 1 WHERE base = ?",
+      base,
+    );
     schedule(db.sql, base, now);
   }
 }
@@ -616,26 +1101,58 @@ export function restored(db: PullDb, now: number): void {
  * Auto-merge on a queue base (pulls/automerge.ts autoMergeDue): once nothing but the queue
  * blocks the enabler, queue one `enqueue` step (at most once per head and tip: `due`). Sql only.
  */
-export function enqueueDue(sql: SqlStorage, n: number, am: { by: string; byKind: string; id: number | null; admin: boolean }, head: string, base: string, token: string, now: number): boolean {
+export function enqueueDue(
+  sql: SqlStorage,
+  n: number,
+  am: { by: string; byKind: string; id: number | null; admin: boolean },
+  head: string,
+  base: string,
+  token: string,
+  now: number,
+): boolean {
   if (entryOf(sql, n)) return false;
   const b = enqueueBlockers(sql, n, { name: am.by, admin: am.admin }, base);
   if (!b || b.length) return false;
   sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);
-  emitStep(sql, { enqueuer: am.by, enqueuer_kind: am.byKind, enqueuer_id: am.id }, { op: "enqueue", number: n, head }, now);
+  emitStep(
+    sql,
+    { enqueuer: am.by, enqueuer_kind: am.byKind, enqueuer_id: am.id },
+    { op: "enqueue", number: n, head },
+    now,
+  );
   return true;
 }
 
 // ---- reading ----
 
 /** GitHub's MergeQueueEntryState for an entry. */
-export function entryState(s: EntryState): "QUEUED" | "AWAITING_CHECKS" | "MERGEABLE" | "UNMERGEABLE" | "LOCKED" {
-  return s === "queued" || s === "building" ? "QUEUED" : s === "awaiting_checks" ? "AWAITING_CHECKS" : s === "mergeable" ? "MERGEABLE" : s === "failed" ? "UNMERGEABLE" : "LOCKED";
+export function entryState(
+  s: EntryState,
+): "QUEUED" | "AWAITING_CHECKS" | "MERGEABLE" | "UNMERGEABLE" | "LOCKED" {
+  return s === "queued" || s === "building"
+    ? "QUEUED"
+    : s === "awaiting_checks"
+      ? "AWAITING_CHECKS"
+      : s === "mergeable"
+        ? "MERGEABLE"
+        : s === "failed"
+          ? "UNMERGEABLE"
+          : "LOCKED";
 }
 
 /** An entry with its position (1-based) in its base's queue. */
-export function entryWithPosition(sql: SqlStorage, n: number): (Entry & { position: number }) | null {
+export function entryWithPosition(
+  sql: SqlStorage,
+  n: number,
+): (Entry & { position: number }) | null {
   const e = entryOf(sql, n);
   if (!e) return null;
-  const ahead = sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM queue_entries WHERE base = ? AND seq < ?", e.base, e.seq).one().c;
+  const ahead = sql
+    .exec<{ c: number }>(
+      "SELECT COUNT(*) AS c FROM queue_entries WHERE base = ? AND seq < ?",
+      e.base,
+      e.seq,
+    )
+    .one().c;
   return { ...e, position: ahead + 1 };
 }

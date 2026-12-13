@@ -9,7 +9,12 @@ import inbox0004 from "../../migrations/inbox/0004-involved-author.sql";
 import inbox0005 from "../../migrations/inbox/0005-owner-type.sql";
 import inbox0006 from "../../migrations/inbox/0006-retired-mention.sql";
 import { handleOf } from "./emit";
-import { type Involved, keepInvolved, openWork, searchInvolved } from "../search/involve";
+import {
+  type Involved,
+  keepInvolved,
+  openWork,
+  searchInvolved,
+} from "../search/involve";
 import type { MetaQuery } from "../search/metaquery";
 import type { Page } from "../search/repo";
 import retention0001 from "../../migrations/retention/0001-due.sql";
@@ -53,7 +58,18 @@ export interface Thread {
   retired_mention: string | null;
 }
 
-type Raw = { id: number; repo_name: string; repo: string; subject: string; reason: string; unread: number; updated_at: number; last_read_at: number | null; actor: string | null; retired_mention: string | null };
+type Raw = {
+  id: number;
+  repo_name: string;
+  repo: string;
+  subject: string;
+  reason: string;
+  unread: number;
+  updated_at: number;
+  last_read_at: number | null;
+  actor: string | null;
+  retired_mention: string | null;
+};
 
 const threadOf = (r: Raw): Thread => ({
   id: r.id,
@@ -67,9 +83,19 @@ const threadOf = (r: Raw): Thread => ({
   retired_mention: r.retired_mention ?? null,
 });
 
-const COLS = "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention";
+const COLS =
+  "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention";
 
-const PARTICIPATING = ["author", "comment", "mention", "review_requested", "assign", "state_change", "team_mention", "delegated"];
+const PARTICIPATING = [
+  "author",
+  "comment",
+  "mention",
+  "review_requested",
+  "assign",
+  "state_change",
+  "team_mention",
+  "delegated",
+];
 
 /**
  * The inbox schema from before versions began (githost d3498681), frozen: version 1 of
@@ -94,9 +120,16 @@ function inboxBaseline(sql: SqlStorage): void {
     CREATE TABLE IF NOT EXISTS seen (event TEXT PRIMARY KEY, at INTEGER NOT NULL);
   `);
   // When anything in the inbox last changed (Last-Modified for the notifications API).
-  sql.exec("CREATE TABLE IF NOT EXISTS changed (k INTEGER PRIMARY KEY CHECK (k = 1), at INTEGER NOT NULL)");
+  sql.exec(
+    "CREATE TABLE IF NOT EXISTS changed (k INTEGER PRIMARY KEY CHECK (k = 1), at INTEGER NOT NULL)",
+  );
   // Added after the first inboxes were made: the last event's actor.
-  if (!sql.exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'").toArray().length) sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
+  if (
+    !sql
+      .exec("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'actor'")
+      .toArray().length
+  )
+    sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
 }
 
 /** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
@@ -115,7 +148,14 @@ export const THREAD_KEEP_MS = 152 * 86_400_000;
 
 /** One page of threads past the window, oldest first by updated_at (src/retention.ts). */
 export function pruneThreads(sql: SqlStorage, now: number): number | null {
-  return pruneByTime(sql, { table: "threads", time: "updated_at", cutoff: now - THREAD_KEEP_MS, keepMs: THREAD_KEEP_MS, page: 2_000, now });
+  return pruneByTime(sql, {
+    table: "threads",
+    time: "updated_at",
+    cutoff: now - THREAD_KEEP_MS,
+    keepMs: THREAD_KEEP_MS,
+    page: 2_000,
+    now,
+  });
 }
 
 export class Inbox extends DurableObject<Env> {
@@ -129,22 +169,42 @@ export class Inbox extends DurableObject<Env> {
 
   /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */
   async deliver(d: Delivery): Promise<boolean> {
-    if (this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray().length) return false;
+    if (
+      this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray()
+        .length
+    )
+      return false;
     if (d.involved && d.repo) {
       const item = d.involved;
       const repo = d.repo;
-      this.ctx.storage.transactionSync(() => keepInvolved(this.sql, { ...repo, handle: handleOf(repo.full_name) }, item));
+      this.ctx.storage.transactionSync(() =>
+        keepInvolved(
+          this.sql,
+          { ...repo, handle: handleOf(repo.full_name) },
+          item,
+        ),
+      );
     }
     if (!d.reason) {
-      this.sql.exec("INSERT OR IGNORE INTO seen VALUES (?, ?)", d.event, Date.now());
+      this.sql.exec(
+        "INSERT OR IGNORE INTO seen VALUES (?, ?)",
+        d.event,
+        Date.now(),
+      );
       return true;
     }
     const reason = d.reason;
     // An account notice is its own thread (keyed by its event); repo_name '' keeps it out of
     // GitHub's list, where every thread has a repository.
-    const key = d.repo ? `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}` : `account|${d.subject.type}|${d.event}`;
+    const key = d.repo
+      ? `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`
+      : `account|${d.subject.type}|${d.event}`;
     // A notice's thread is the notice: once written, a resend changes nothing, even after `seen` forgets it.
-    if (!d.repo && this.sql.exec("SELECT 1 FROM threads WHERE key = ?", key).toArray().length) return false;
+    if (
+      !d.repo &&
+      this.sql.exec("SELECT 1 FROM threads WHERE key = ?", key).toArray().length
+    )
+      return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
       this.sql.exec(
@@ -163,14 +223,22 @@ export class Inbox extends DurableObject<Env> {
       );
       this.touch();
       // Bounded memory of events seen: a redelivery older than this is long settled.
-      this.sql.exec("DELETE FROM seen WHERE at < ?", Date.now() - 7 * 24 * 3600 * 1000);
+      this.sql.exec(
+        "DELETE FROM seen WHERE at < ?",
+        Date.now() - 7 * 24 * 3600 * 1000,
+      );
     });
     await retainBy(this.ctx.storage, "threads", d.at + THREAD_KEEP_MS);
     return true;
   }
 
   /** Involvement search for this principal (search/involve.ts searchInvolved), in the repositories `readable` names. */
-  searchInvolved(q: MetaQuery, readable: string[], kinds: { issues: boolean; pulls: boolean }, page: Page) {
+  searchInvolved(
+    q: MetaQuery,
+    readable: string[],
+    kinds: { issues: boolean; pulls: boolean },
+    page: Page,
+  ) {
     return searchInvolved(this.sql, q, readable, kinds, page);
   }
 
@@ -181,24 +249,49 @@ export class Inbox extends DurableObject<Env> {
 
   /** Threads past 5 months, a page at a time (src/retention.ts). */
   async alarm(): Promise<void> {
-    await retain(this.ctx.storage, "threads", Date.now(), (t) => pruneThreads(this.sql, t));
+    await retain(this.ctx.storage, "threads", Date.now(), (t) =>
+      pruneThreads(this.sql, t),
+    );
     await warnIfLarge(this.ctx.storage, `Inbox DO ${this.ctx.id.toString()}`);
   }
 
   /** Record a change now (monotonic: never earlier than the last). */
   private touch(): void {
-    this.sql.exec("INSERT INTO changed (k, at) VALUES (1, ?) ON CONFLICT (k) DO UPDATE SET at = MAX(changed.at, excluded.at)", Date.now());
+    this.sql.exec(
+      "INSERT INTO changed (k, at) VALUES (1, ?) ON CONFLICT (k) DO UPDATE SET at = MAX(changed.at, excluded.at)",
+      Date.now(),
+    );
   }
 
   /** `list`, and when the inbox last changed (null: never), in one call. */
-  listPage(q: Parameters<Inbox["list"]>[0]): { threads: Thread[]; changedAt: number | null } {
-    return { threads: this.list(q), changedAt: this.sql.exec<{ at: number }>("SELECT at FROM changed").toArray()[0]?.at ?? null };
+  listPage(q: Parameters<Inbox["list"]>[0]): {
+    threads: Thread[];
+    changedAt: number | null;
+  } {
+    return {
+      threads: this.list(q),
+      changedAt:
+        this.sql.exec<{ at: number }>("SELECT at FROM changed").toArray()[0]
+          ?.at ?? null,
+    };
   }
 
   /** GitHub's list: unread unless `all`; newest first; page-numbered. Done threads never. */
-  list(q: { all: boolean; participating: boolean; since: number | null; before: number | null; repo: string | null; perPage: number; page: number; notices?: boolean }): Thread[] {
+  list(q: {
+    all: boolean;
+    participating: boolean;
+    since: number | null;
+    before: number | null;
+    repo: string | null;
+    perPage: number;
+    page: number;
+    notices?: boolean;
+  }): Thread[] {
     // GitHub's list has repository threads only; `notices` lists the account notices instead.
-    const where = ["done = 0", q.notices ? "repo_name = ''" : "repo_name != ''"];
+    const where = [
+      "done = 0",
+      q.notices ? "repo_name = ''" : "repo_name != ''",
+    ];
     const args: (string | number)[] = [];
     if (!q.all) where.push("unread = 1");
     if (q.participating) {
@@ -229,16 +322,29 @@ export class Inbox extends DurableObject<Env> {
   }
 
   get(id: number): Thread | null {
-    const r = this.sql.exec<Raw>(`SELECT ${COLS} FROM threads WHERE id = ? AND done = 0`, id).toArray()[0];
+    const r = this.sql
+      .exec<Raw>(`SELECT ${COLS} FROM threads WHERE id = ? AND done = 0`, id)
+      .toArray()[0];
     return r ? threadOf(r) : null;
   }
 
   count(): { unread: number } {
-    return { unread: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0").one().n };
+    return {
+      unread: this.sql
+        .exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0",
+        )
+        .one().n,
+    };
   }
 
   markRead(id: number): boolean {
-    const ok = this.sql.exec("UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0", Date.now(), id).rowsWritten > 0;
+    const ok =
+      this.sql.exec(
+        "UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0",
+        Date.now(),
+        id,
+      ).rowsWritten > 0;
     if (ok) this.touch();
     return ok;
   }
@@ -256,7 +362,9 @@ export class Inbox extends DurableObject<Env> {
   }
 
   done(id: number): boolean {
-    const ok = this.sql.exec("UPDATE threads SET done = 1, unread = 0 WHERE id = ?", id).rowsWritten > 0;
+    const ok =
+      this.sql.exec("UPDATE threads SET done = 1, unread = 0 WHERE id = ?", id)
+        .rowsWritten > 0;
     if (ok) this.touch();
     return ok;
   }

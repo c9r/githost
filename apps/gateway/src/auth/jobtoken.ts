@@ -12,7 +12,14 @@
 import type { Env } from "../env";
 
 /** What a job token may carry: write at most; never secrets, repository_hooks, administration. */
-export const JOB_PERMISSIONS = ["contents", "issues", "pull_requests", "checks", "actions", "metadata"] as const;
+export const JOB_PERMISSIONS = [
+  "contents",
+  "issues",
+  "pull_requests",
+  "checks",
+  "actions",
+  "metadata",
+] as const;
 export type JobPerm = (typeof JOB_PERMISSIONS)[number];
 export type JobPerms = Partial<Record<JobPerm, "read" | "write">>;
 
@@ -36,14 +43,22 @@ export const MAX_JOB_TOKEN_MS = 24 * 3600_000;
 export const JOB_TOKEN_PREFIX = "ghs_";
 /** The Bot account a job token acts as: the ref log's agent, events' actor; its pushes start no workflows. */
 export const JOB_ACTOR = "github-actions";
-export const isJobToken = (s: string | null | undefined): s is string => typeof s === "string" && s.startsWith(JOB_TOKEN_PREFIX);
+export const isJobToken = (s: string | null | undefined): s is string =>
+  typeof s === "string" && s.startsWith(JOB_TOKEN_PREFIX);
 
 const enc = new TextEncoder();
-export const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const b64url = (b: Uint8Array) =>
+  btoa(String.fromCharCode(...b))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 export function unb64url(s: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]*$/.test(s)) return null;
   try {
-    const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
+    const bin = atob(
+      s.replace(/-/g, "+").replace(/_/g, "/") +
+        "=".repeat((4 - (s.length % 4)) % 4),
+    );
     return Uint8Array.from(bin, (c) => c.charCodeAt(0));
   } catch {
     return null;
@@ -69,9 +84,23 @@ function keys(env: Env): Promise<Keys> {
         list = [];
       }
       for (const e of Array.isArray(list) ? list : []) {
-        const bytes = e && typeof e.kid === "string" && typeof e.key === "string" ? unb64url(e.key.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")) : null;
+        const bytes =
+          e && typeof e.kid === "string" && typeof e.key === "string"
+            ? unb64url(
+                e.key
+                  .replace(/\+/g, "-")
+                  .replace(/\//g, "_")
+                  .replace(/=+$/, ""),
+              )
+            : null;
         if (!bytes || bytes.length < 32 || out.byKid.has(e.kid)) continue;
-        const key = await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+        const key = await crypto.subtle.importKey(
+          "raw",
+          bytes,
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["sign", "verify"],
+        );
         out.byKid.set(e.kid, key);
         out.first ??= { kid: e.kid, key };
       }
@@ -94,17 +123,37 @@ export function capPerms(p: unknown): JobPerms {
 }
 
 /** Sign a token for a job; null when there are no keys (JOB_TOKEN_KEYS unset). */
-export async function mintJobToken(env: Env, c: Omit<JobClaims, "v" | "kid">, now = Date.now()): Promise<string | null> {
+export async function mintJobToken(
+  env: Env,
+  c: Omit<JobClaims, "v" | "kid">,
+  now = Date.now(),
+): Promise<string | null> {
   const k = (await keys(env)).first;
   if (!k) return null;
-  const claims: JobClaims = { v: 1, kid: k.kid, r: c.r, repo: c.repo, run: c.run, job: c.job, att: c.att, perms: capPerms(c.perms), exp: Math.min(c.exp, now + MAX_JOB_TOKEN_MS) };
+  const claims: JobClaims = {
+    v: 1,
+    kid: k.kid,
+    r: c.r,
+    repo: c.repo,
+    run: c.run,
+    job: c.job,
+    att: c.att,
+    perms: capPerms(c.perms),
+    exp: Math.min(c.exp, now + MAX_JOB_TOKEN_MS),
+  };
   const body = JOB_TOKEN_PREFIX + b64url(enc.encode(JSON.stringify(claims)));
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", k.key, enc.encode(body)));
+  const mac = new Uint8Array(
+    await crypto.subtle.sign("HMAC", k.key, enc.encode(body)),
+  );
   return `${body}.${b64url(mac)}`;
 }
 
 /** The claims of a valid, unexpired token, else null. Pure: no calls. Liveness is the caller's. */
-export async function verifyJobToken(env: Env, token: string, now = Date.now()): Promise<JobClaims | null> {
+export async function verifyJobToken(
+  env: Env,
+  token: string,
+  now = Date.now(),
+): Promise<JobClaims | null> {
   if (!isJobToken(token) || token.length > 4096) return null;
   const dot = token.lastIndexOf(".");
   if (dot < 0) return null;
@@ -121,9 +170,18 @@ export async function verifyJobToken(env: Env, token: string, now = Date.now()):
   if (!c || c.v !== 1 || typeof c.kid !== "string") return null;
   const key = (await keys(env)).byKid.get(c.kid);
   if (!key) return null;
-  if (!(await crypto.subtle.verify("HMAC", key, mac, enc.encode(body)))) return null;
-  if (typeof c.r !== "string" || !/^r\d+$/.test(c.r) || typeof c.repo !== "string") return null;
-  if (![c.run, c.job, c.att, c.exp].every((n) => Number.isSafeInteger(n) && n > 0)) return null;
+  if (!(await crypto.subtle.verify("HMAC", key, mac, enc.encode(body))))
+    return null;
+  if (
+    typeof c.r !== "string" ||
+    !/^r\d+$/.test(c.r) ||
+    typeof c.repo !== "string"
+  )
+    return null;
+  if (
+    ![c.run, c.job, c.att, c.exp].every((n) => Number.isSafeInteger(n) && n > 0)
+  )
+    return null;
   if (c.exp <= now) return null;
   return { ...c, perms: capPerms(c.perms) };
 }

@@ -18,8 +18,13 @@ export default async function run(t: GhCtx) {
   const olga = ghUser(await mkAgent("uolga"));
   const name = `run-${R}`;
   const full = `acceptance/${name}`;
-  await admin("POST", "/acceptance/repos", { name, writers: [gina.agent.name], readers: [] });
-  const rest = async <T = unknown>(path: string): Promise<T> => JSON.parse((await gina.gh(["api", path])).stdout) as T;
+  await admin("POST", "/acceptance/repos", {
+    name,
+    writers: [gina.agent.name],
+    readers: [],
+  });
+  const rest = async <T = unknown>(path: string): Promise<T> =>
+    JSON.parse((await gina.gh(["api", path])).stdout) as T;
   const dir = join(tmp, `run-${name}`);
   mkdirSync(join(dir, ".github/workflows"), { recursive: true });
   gina.git(["init", "-q", "-b", "main"], dir);
@@ -35,31 +40,94 @@ export default async function run(t: GhCtx) {
     for (;;) {
       const v = await f();
       if (v) return v as Exclude<T, false | null | undefined>;
-      if (Date.now() - t > ms) throw new Error(`${what}: not after ${ms / 1000} s`);
+      if (Date.now() - t > ms)
+        throw new Error(`${what}: not after ${ms / 1000} s`);
       await new Promise((r) => setTimeout(r, 500));
     }
   };
-  const runs = await until(async () => (await rest<{ workflow_runs: WorkflowRun[] }>(`repos/${full}/actions/runs`)).workflow_runs.at(0), "the push's run");
+  const runs = await until(
+    async () =>
+      (
+        await rest<{ workflow_runs: WorkflowRun[] }>(
+          `repos/${full}/actions/runs`,
+        )
+      ).workflow_runs.at(0),
+    "the push's run",
+  );
   const id = String(runs.id);
 
   await check("gh run list: the push's run", async () => {
     const r = await gina.gh(["run", "list", "-R", full]);
-    expect(r.stdout.includes("CI") && r.stdout.includes(id), `list:\n${r.stdout}`);
-    const j = JSON.parse((await gina.gh(["run", "list", "-R", full, "--json", "databaseId,workflowName,event,headBranch"])).stdout);
-    eq(j, [{ databaseId: runs.id, event: "push", headBranch: "main", workflowName: "CI" }], "json");
+    expect(
+      r.stdout.includes("CI") && r.stdout.includes(id),
+      `list:\n${r.stdout}`,
+    );
+    const j = JSON.parse(
+      (
+        await gina.gh([
+          "run",
+          "list",
+          "-R",
+          full,
+          "--json",
+          "databaseId,workflowName,event,headBranch",
+        ])
+      ).stdout,
+    );
+    eq(
+      j,
+      [
+        {
+          databaseId: runs.id,
+          event: "push",
+          headBranch: "main",
+          workflowName: "CI",
+        },
+      ],
+      "json",
+    );
   });
-  await check("gh run watch --exit-status: follows the run until it succeeds", async () => {
-    const r = await gina.gh(["run", "watch", id, "-R", full, "--exit-status", "-i", "1"]);
-    // --exit-status: gh exits non-zero unless the run succeeded (gh() rejects on that).
-    expect(r.stdout.includes("build (ID") && r.stdout.includes("✓ main CI"), `watch:\n${r.stdout.slice(-800)}`);
-    eq((await rest<WorkflowRun>(`repos/${full}/actions/runs/${id}`)).conclusion, "success", "conclusion");
-  });
-  await check("gh run view: the run and its job; --log has the step's output", async () => {
-    const v = await gina.gh(["run", "view", id, "-R", full]);
-    expect(v.stdout.includes("build") && /✓|success/i.test(v.stdout), `view:\n${v.stdout}`);
-    const l = await gina.gh(["run", "view", id, "-R", full, "--log"]);
-    expect(l.stdout.includes("hello-from-the-run"), `log:\n${l.stdout.slice(-1500)}`);
-  });
+  await check(
+    "gh run watch --exit-status: follows the run until it succeeds",
+    async () => {
+      const r = await gina.gh([
+        "run",
+        "watch",
+        id,
+        "-R",
+        full,
+        "--exit-status",
+        "-i",
+        "1",
+      ]);
+      // --exit-status: gh exits non-zero unless the run succeeded (gh() rejects on that).
+      expect(
+        r.stdout.includes("build (ID") && r.stdout.includes("✓ main CI"),
+        `watch:\n${r.stdout.slice(-800)}`,
+      );
+      eq(
+        (await rest<WorkflowRun>(`repos/${full}/actions/runs/${id}`))
+          .conclusion,
+        "success",
+        "conclusion",
+      );
+    },
+  );
+  await check(
+    "gh run view: the run and its job; --log has the step's output",
+    async () => {
+      const v = await gina.gh(["run", "view", id, "-R", full]);
+      expect(
+        v.stdout.includes("build") && /✓|success/i.test(v.stdout),
+        `view:\n${v.stdout}`,
+      );
+      const l = await gina.gh(["run", "view", id, "-R", full, "--log"]);
+      expect(
+        l.stdout.includes("hello-from-the-run"),
+        `log:\n${l.stdout.slice(-1500)}`,
+      );
+    },
+  );
   await check("gh run rerun: a second attempt, which succeeds", async () => {
     await gina.gh(["run", "rerun", id, "-R", full]);
     const r = await until(async () => {

@@ -12,30 +12,43 @@
 import type { Env } from "../env";
 
 /** Why `url` isn't a target a webhook may deliver to, or null. */
-export function hookTargetRefusal(url: URL, env: Pick<Env, "WEBHOOK_PRIVATE_TARGETS">): string | null {
-  if (url.protocol !== "http:" && url.protocol !== "https:") return "must be http or https";
+export function hookTargetRefusal(
+  url: URL,
+  env: Pick<Env, "WEBHOOK_PRIVATE_TARGETS">,
+): string | null {
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return "must be http or https";
   if (env.WEBHOOK_PRIVATE_TARGETS === "allow") return null;
   // WHATWG URL parsing has already turned decimal, octal and hex IPv4 forms into dotted quads,
   // and lowercased the host; IPv6 literals keep their brackets.
   const host = url.hostname.replace(/\.$/, "");
-  if (host.startsWith("[")) return ipv6Private(host.slice(1, -1)) ? "is not a public address" : null;
+  if (host.startsWith("["))
+    return ipv6Private(host.slice(1, -1)) ? "is not a public address" : null;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  if (v4) return ipv4Private(v4.slice(1).map(Number)) ? "is not a public address" : null;
+  if (v4)
+    return ipv4Private(v4.slice(1).map(Number))
+      ? "is not a public address"
+      : null;
   if (!host.includes(".")) return "must be a fully qualified name";
-  if (/(^|\.)(localhost|local|internal|localdomain|home\.arpa)$/.test(host)) return "is not a public name";
+  if (/(^|\.)(localhost|local|internal|localdomain|home\.arpa)$/.test(host))
+    return "is not a public name";
   return null;
 }
 
 function ipv4Private([a, b, c]: number[]): boolean {
   return (
-    a === 0 || a === 10 || a === 127 || a >= 224 || // this network, private, loopback, multicast and reserved
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 || // this network, private, loopback, multicast and reserved
     (a === 100 && b >= 64 && b < 128) || // shared address space (CGNAT)
     (a === 169 && b === 254) || // link-local, cloud metadata
     (a === 172 && b >= 16 && b < 32) ||
     (a === 192 && b === 168) ||
     (a === 192 && b === 0 && (c === 0 || c === 2)) || // IETF protocol assignments, TEST-NET-1
     (a === 198 && (b === 18 || b === 19)) || // benchmarking
-    (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) // TEST-NET-2, -3
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) // TEST-NET-2, -3
   );
 }
 
@@ -44,7 +57,12 @@ function ipv6Private(h: string): boolean {
   if (h === "::" || h === "::1") return true;
   // IPv4-mapped and -translated (::ffff:a.b.c.d is shown as ::ffff:XXXX:XXXX), NAT64, 6to4:
   // each can carry a private IPv4 address, and none is a webhook receiver's normal address.
-  if (h.startsWith("::ffff:") || h.startsWith("64:ff9b:") || h.startsWith("2002:")) return true;
+  if (
+    h.startsWith("::ffff:") ||
+    h.startsWith("64:ff9b:") ||
+    h.startsWith("2002:")
+  )
+    return true;
   const first = parseInt(h.split(":")[0] || "0", 16);
   return (
     (first & 0xfe00) === 0xfc00 || // unique local fc00::/7

@@ -1,11 +1,18 @@
 // The geometric repack plan (src/packstore.ts).
 import { describe, expect, it } from "vitest";
-import { MAX_STREAM_PACKS, REPACK_MAX_BYTES, repackMax, repackPlan } from "../src/packstore";
+import {
+  MAX_STREAM_PACKS,
+  REPACK_MAX_BYTES,
+  repackMax,
+  repackPlan,
+} from "../src/packstore";
 
 type P = { bytes: number; duplicates: number };
 const p = (bytes: number, duplicates = 0): P => ({ bytes, duplicates });
-const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
-const sum = (packs: P[], idx: number[]) => idx.reduce((a, i) => a + packs[i].bytes, 0);
+const range = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, i) => from + i);
+const sum = (packs: P[], idx: number[]) =>
+  idx.reduce((a, i) => a + packs[i].bytes, 0);
 
 /** Apply a plan as the Repo DO does: drop the merged packs, append their merge (no overlaps). */
 function apply(packs: P[], plan: number[]): P[] {
@@ -16,7 +23,9 @@ function apply(packs: P[], plan: number[]): P[] {
 describe("repackPlan", () => {
   it("does nothing at or under the limit without overlaps", () => {
     expect(repackPlan([])).toBeNull();
-    expect(repackPlan(Array.from({ length: MAX_STREAM_PACKS }, () => p(10)))).toBeNull();
+    expect(
+      repackPlan(Array.from({ length: MAX_STREAM_PACKS }, () => p(10))),
+    ).toBeNull();
   });
 
   it("merges past the limit, leaving at most the limit", () => {
@@ -32,7 +41,12 @@ describe("repackPlan", () => {
   });
 
   it("is geometric: the last kept pack is at least twice the merged pack", () => {
-    const packs = [p(1000), p(400), p(300), ...Array.from({ length: 8 }, () => p(10))];
+    const packs = [
+      p(1000),
+      p(400),
+      p(300),
+      ...Array.from({ length: 8 }, () => p(10)),
+    ];
     const plan = repackPlan(packs)!;
     expect(plan).toEqual(range(3, 11));
     expect(packs[2].bytes).toBeGreaterThanOrEqual(2 * sum(packs, plan));
@@ -69,14 +83,20 @@ describe("repackPlan with a merge cap (LANDING #124)", () => {
     let merges = 0;
     for (let push = 0; push < 200; push++) {
       packs.push(p(1));
-      for (let plan = repackPlan(packs, MAX_STREAM_PACKS, CAP); plan; plan = repackPlan(packs, MAX_STREAM_PACKS, CAP)) {
+      for (
+        let plan = repackPlan(packs, MAX_STREAM_PACKS, CAP);
+        plan;
+        plan = repackPlan(packs, MAX_STREAM_PACKS, CAP)
+      ) {
         expect(plan).not.toContain(0);
         expect(sum(packs, plan)).toBeLessThanOrEqual(CAP);
         packs = apply(packs, plan);
         merges++;
       }
       expect(packs[0].bytes).toBe(1000);
-      expect(packs.filter((x) => x.bytes <= CAP / 2).length).toBeLessThanOrEqual(MAX_STREAM_PACKS - 1);
+      expect(
+        packs.filter((x) => x.bytes <= CAP / 2).length,
+      ).toBeLessThanOrEqual(MAX_STREAM_PACKS - 1);
     }
     expect(merges).toBeGreaterThan(10);
     // Total bytes are conserved (no overlaps), and merges froze some packs along the way.
@@ -85,7 +105,18 @@ describe("repackPlan with a merge cap (LANDING #124)", () => {
   });
 
   it("merges unfrozen packs that sit between frozen ones (none stranded)", () => {
-    const packs = [p(10), p(10), p(40), p(10), p(10), p(40), p(10), p(10), p(10), p(10)];
+    const packs = [
+      p(10),
+      p(10),
+      p(40),
+      p(10),
+      p(10),
+      p(40),
+      p(10),
+      p(10),
+      p(10),
+      p(10),
+    ];
     const plan = repackPlan(packs, MAX_STREAM_PACKS, CAP)!;
     expect(plan).not.toContain(2);
     expect(plan).not.toContain(5);
@@ -96,9 +127,14 @@ describe("repackPlan with a merge cap (LANDING #124)", () => {
 
   it("stops (null) when frozen packs alone pass the stream limit and the unfrozen are within their share", () => {
     const frozen = Array.from({ length: MAX_STREAM_PACKS + 2 }, () => p(100));
-    expect(repackPlan([...frozen, p(1), p(1), p(1)], MAX_STREAM_PACKS, CAP)).toBeNull();
+    expect(
+      repackPlan([...frozen, p(1), p(1), p(1)], MAX_STREAM_PACKS, CAP),
+    ).toBeNull();
     // Their share is at least half the stream limit.
-    const over = [...frozen, ...Array.from({ length: MAX_STREAM_PACKS / 2 + 1 }, () => p(1))];
+    const over = [
+      ...frozen,
+      ...Array.from({ length: MAX_STREAM_PACKS / 2 + 1 }, () => p(1)),
+    ];
     expect(repackPlan(over, MAX_STREAM_PACKS, CAP)).not.toBeNull();
   });
 

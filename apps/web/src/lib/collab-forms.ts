@@ -8,7 +8,13 @@ import { REACTIONS } from "./collab";
 export type Outcome = { done: string; anchor?: string };
 
 /** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
-export async function issueAction(api: Api, repo: string, n: string, form: FormData, noun: "issue" | "pull request"): Promise<Outcome | null> {
+export async function issueAction(
+  api: Api,
+  repo: string,
+  n: string,
+  form: FormData,
+  noun: "issue" | "pull request",
+): Promise<Outcome | null> {
   const action = String(form.get("action") ?? "");
   const body = String(form.get("body") ?? "").trim();
   switch (action) {
@@ -19,10 +25,24 @@ export async function issueAction(api: Api, repo: string, n: string, form: FormD
     }
     case "close":
     case "close-not-planned": {
-      const reason = action === "close-not-planned" || String(form.get("reason") ?? "") === "not_planned" ? "not_planned" : "completed";
+      const reason =
+        action === "close-not-planned" ||
+        String(form.get("reason") ?? "") === "not_planned"
+          ? "not_planned"
+          : "completed";
       if (body) await api.issueComment(repo, n, body);
-      await api.updateIssue(repo, n, { state: "closed", ...(noun === "issue" ? { state_reason: reason } : {}) });
-      return { done: noun === "issue" ? (reason === "not_planned" ? "Closed as not planned." : "Closed as completed.") : "Closed without merging." };
+      await api.updateIssue(repo, n, {
+        state: "closed",
+        ...(noun === "issue" ? { state_reason: reason } : {}),
+      });
+      return {
+        done:
+          noun === "issue"
+            ? reason === "not_planned"
+              ? "Closed as not planned."
+              : "Closed as completed."
+            : "Closed without merging.",
+      };
     }
     case "reopen": {
       if (body) await api.issueComment(repo, n, body);
@@ -32,29 +52,52 @@ export async function issueAction(api: Api, repo: string, n: string, form: FormD
     case "edit": {
       const title = String(form.get("title") ?? "").trim();
       if (!title) throw new ApiError(422, "The title can't be empty.");
-      await api.updateIssue(repo, n, { title, body: String(form.get("body") ?? "") });
+      await api.updateIssue(repo, n, {
+        title,
+        body: String(form.get("body") ?? ""),
+      });
       return { done: "Saved." };
     }
     case "react": {
       const content = String(form.get("content") ?? "") as ReactionContent;
-      if (!REACTIONS.some((r) => r.content === content)) throw new ApiError(422, "Unknown reaction.");
+      if (!REACTIONS.some((r) => r.content === content))
+        throw new ApiError(422, "Unknown reaction.");
       const [kind, id] = String(form.get("target") ?? "").split(":");
       if (!id) throw new ApiError(422, "Nothing to react to.");
-      await api.react(repo, kind === "comment" ? { comment: id } : kind === "review-comment" ? { reviewComment: id } : { issue: id }, content);
+      await api.react(
+        repo,
+        kind === "comment"
+          ? { comment: id }
+          : kind === "review-comment"
+            ? { reviewComment: id }
+            : { issue: id },
+        content,
+      );
       const anchor = String(form.get("anchor") ?? "");
-      return { done: "Reaction added.", anchor: /^[\w-]+$/.test(anchor) ? anchor : undefined };
+      return {
+        done: "Reaction added.",
+        anchor: /^[\w-]+$/.test(anchor) ? anchor : undefined,
+      };
     }
     case "labels": {
       const labels = form.getAll("label").map(String).filter(Boolean);
       const extra = String(form.get("new_label") ?? "").trim();
       if (extra && !labels.includes(extra)) labels.push(extra);
       await api.updateIssue(repo, n, { labels });
-      return { done: labels.length ? `Labels set: ${labels.join(", ")}.` : "Labels cleared." };
+      return {
+        done: labels.length
+          ? `Labels set: ${labels.join(", ")}.`
+          : "Labels cleared.",
+      };
     }
     case "assignees": {
       const assignees = form.getAll("assignee").map(String).filter(Boolean);
       await api.updateIssue(repo, n, { assignees });
-      return { done: assignees.length ? `Assigned to ${assignees.join(", ")}.` : "No one is assigned now." };
+      return {
+        done: assignees.length
+          ? `Assigned to ${assignees.join(", ")}.`
+          : "No one is assigned now.",
+      };
     }
     case "milestone": {
       const m = String(form.get("milestone") ?? "");
@@ -73,49 +116,113 @@ const METHODS = ["merge", "squash", "rebase"] as const;
  * line comments, replies, applying a suggestion. Also the action names the Overview
  * posts (approve, reject, verdict, merge). Returns null if `action` isn't one of them.
  */
-export async function pullAction(api: Api, repo: string, n: string, form: FormData): Promise<Outcome | null> {
+export async function pullAction(
+  api: Api,
+  repo: string,
+  n: string,
+  form: FormData,
+): Promise<Outcome | null> {
   let action = String(form.get("action") ?? "");
   const body = String(form.get("body") ?? "").trim();
   let event = String(form.get("event") ?? "").toUpperCase();
-  if (action === "approve") (action = "review"), (event = "APPROVE");
-  if (action === "reject") (action = "review"), (event = "REQUEST_CHANGES");
-  if (action === "verdict") (action = "review"), (event = String(form.get("verdict")) === "reject" ? "REQUEST_CHANGES" : "APPROVE");
+  if (action === "approve") ((action = "review"), (event = "APPROVE"));
+  if (action === "reject") ((action = "review"), (event = "REQUEST_CHANGES"));
+  if (action === "verdict")
+    ((action = "review"),
+      (event =
+        String(form.get("verdict")) === "reject"
+          ? "REQUEST_CHANGES"
+          : "APPROVE"));
   switch (action) {
     case "review": {
       // Delegate (docs/API.md "Delegation"): hand the decision you hold to someone (or back to the
       // asker), or, with none held (the author's row), ask someone to decide the merge.
       if (event === "DELEGATE") {
-        const to = String(form.get("delegate") ?? "").trim().replace(/^@/, "") || String(form.get("delegate_default") ?? "").trim();
-        if (!to) throw new ApiError(422, "Name who should decide: an agent or a person.");
+        const to =
+          String(form.get("delegate") ?? "")
+            .trim()
+            .replace(/^@/, "") ||
+          String(form.get("delegate_default") ?? "").trim();
+        if (!to)
+          throw new ApiError(
+            422,
+            "Name who should decide: an agent or a person.",
+          );
         const id = Number(form.get("decision"));
         if (id > 0) await api.delegateDecision(repo, id, to, body || undefined);
         else await api.askDecision(repo, Number(n), to, body || undefined);
-        return { done: `Asked ${to}. They answer in your place; you're told when they do.` };
+        return {
+          done: `Asked ${to}. They answer in your place; you're told when they do.`,
+        };
       }
-      if (event !== "APPROVE" && event !== "REQUEST_CHANGES" && event !== "COMMENT") throw new ApiError(422, "Choose comment, approve or request changes.");
-      if (event === "REQUEST_CHANGES" && !body) throw new ApiError(422, "Requesting changes takes a note saying what to change.");
-      if (event === "COMMENT" && !body) throw new ApiError(422, "A review comment needs some text.");
+      if (
+        event !== "APPROVE" &&
+        event !== "REQUEST_CHANGES" &&
+        event !== "COMMENT"
+      )
+        throw new ApiError(422, "Choose comment, approve or request changes.");
+      if (event === "REQUEST_CHANGES" && !body)
+        throw new ApiError(
+          422,
+          "Requesting changes takes a note saying what to change.",
+        );
+      if (event === "COMMENT" && !body)
+        throw new ApiError(422, "A review comment needs some text.");
       const head = String(form.get("head") ?? "");
-      const r = await api.submitReview(repo, n, { event, ...(body ? { body } : {}), ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}) });
+      const r = await api.submitReview(repo, n, {
+        event,
+        ...(body ? { body } : {}),
+        ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
+      });
       // A decision the viewer holds on this pull is answered too, so it closes with the review.
       const held = Number(form.get("decision"));
-      if (held > 0 && event !== "COMMENT") await api.answerDecision(repo, held, event === "APPROVE" ? "approve" : "feedback", body || undefined);
+      if (held > 0 && event !== "COMMENT")
+        await api.answerDecision(
+          repo,
+          held,
+          event === "APPROVE" ? "approve" : "feedback",
+          body || undefined,
+        );
       return {
-        done: event === "APPROVE" ? "Approved." : event === "REQUEST_CHANGES" ? "Feedback sent. The author sees it in the conversation and its event feed." : "Review comment posted.",
+        done:
+          event === "APPROVE"
+            ? "Approved."
+            : event === "REQUEST_CHANGES"
+              ? "Feedback sent. The author sees it in the conversation and its event feed."
+              : "Review comment posted.",
         anchor: `pullrequestreview-${r.id}`,
       };
     }
     case "merge": {
       const m = String(form.get("method") ?? "merge");
-      const method = (METHODS as readonly string[]).includes(m) ? (m as (typeof METHODS)[number]) : "merge";
+      const method = (METHODS as readonly string[]).includes(m)
+        ? (m as (typeof METHODS)[number])
+        : "merge";
       const title = String(form.get("commit_title") ?? "").trim();
       const message = String(form.get("commit_message") ?? body).trim();
       const sha = String(form.get("head") ?? "");
-      const r = await api.mergePull(repo, n, { merge_method: method, ...(title ? { commit_title: title } : {}), ...(message ? { commit_message: message } : {}), ...(/^[0-9a-f]{40}$/.test(sha) ? { sha } : {}) });
+      const r = await api.mergePull(repo, n, {
+        merge_method: method,
+        ...(title ? { commit_title: title } : {}),
+        ...(message ? { commit_message: message } : {}),
+        ...(/^[0-9a-f]{40}$/.test(sha) ? { sha } : {}),
+      });
       // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
-      const into = String(form.get("base") ?? "") || (await api.pull(repo, n).then((p) => p.base.ref).catch(() => ""));
-      const how = method === "squash" ? ", squashed into one commit" : method === "rebase" ? ", rebased" : "";
-      return { done: `Merged${into ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.` };
+      const into =
+        String(form.get("base") ?? "") ||
+        (await api
+          .pull(repo, n)
+          .then((p) => p.base.ref)
+          .catch(() => ""));
+      const how =
+        method === "squash"
+          ? ", squashed into one commit"
+          : method === "rebase"
+            ? ", rebased"
+            : "";
+      return {
+        done: `Merged${into ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.`,
+      };
     }
     case "enqueue": {
       // "Merge when ready" (a merge queue base): auto-merge on; the pull request joins the queue
@@ -123,18 +230,32 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
       // Ready now: straight into line (enqueuePullRequest). Not yet (422, what's missing): auto-merge,
       // which puts it in line once it is.
       const head = String(form.get("head") ?? "");
-      const entry = await api.enqueue(repo, n, /^[0-9a-f]{40}$/.test(head) ? head : undefined).catch((e) => {
-        if (e instanceof ApiError && e.status === 422) return null;
-        throw e;
-      });
-      if (entry) return { done: `Added to the ${entry.base_ref} merge queue, ${ordinal(entry.position)} in line.`, anchor: "merge" };
+      const entry = await api
+        .enqueue(repo, n, /^[0-9a-f]{40}$/.test(head) ? head : undefined)
+        .catch((e) => {
+          if (e instanceof ApiError && e.status === 422) return null;
+          throw e;
+        });
+      if (entry)
+        return {
+          done: `Added to the ${entry.base_ref} merge queue, ${ordinal(entry.position)} in line.`,
+          anchor: "merge",
+        };
       const p = await api.mergeWhenReady(repo, n);
-      return { done: `It joins the ${p.base.ref} merge queue once it's ready.`, anchor: "merge" };
+      return {
+        done: `It joins the ${p.base.ref} merge queue once it's ready.`,
+        anchor: "merge",
+      };
     }
     case "dequeue": {
       const queued = String(form.get("queued") ?? "") === "1";
       await api.dequeue(repo, n, queued);
-      return { done: queued ? "Removed from the merge queue." : "It won't join the merge queue.", anchor: "merge" };
+      return {
+        done: queued
+          ? "Removed from the merge queue."
+          : "It won't join the merge queue.",
+        anchor: "merge",
+      };
     }
     case "line-comment": {
       if (!body) throw new ApiError(422, "A comment needs some text.");
@@ -142,9 +263,19 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
       const line = Number(form.get("line"));
       const side = String(form.get("side")) === "LEFT" ? "LEFT" : "RIGHT";
       const head = String(form.get("head") ?? "");
-      if (!path || !(line > 0)) throw new ApiError(422, "Choose a line to comment on.");
-      const c = await api.reviewComment(repo, n, { body, path, line, side, ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}) });
-      return { done: `Commented on ${path}:${line}.`, anchor: `discussion_r${c.id}` };
+      if (!path || !(line > 0))
+        throw new ApiError(422, "Choose a line to comment on.");
+      const c = await api.reviewComment(repo, n, {
+        body,
+        path,
+        line,
+        side,
+        ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
+      });
+      return {
+        done: `Commented on ${path}:${line}.`,
+        anchor: `discussion_r${c.id}`,
+      };
     }
     case "reply": {
       if (!body) throw new ApiError(422, "A reply needs some text.");
@@ -155,7 +286,9 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
     case "apply": {
       const id = String(form.get("comment") ?? "");
       const r = await api.applySuggestions(repo, n, [id]);
-      return { done: `Suggestion applied as ${String(r.sha ?? "").slice(0, 8)}: the pull request has a new head.` };
+      return {
+        done: `Suggestion applied as ${String(r.sha ?? "").slice(0, 8)}: the pull request has a new head.`,
+      };
     }
     default:
       return null;
@@ -164,10 +297,16 @@ export async function pullAction(api: Api, repo: string, n: string, form: FormDa
 
 /** A refused merge, in words: conflicts listed, the base moving, the head moving. */
 export function mergeFailure(e: unknown): string {
-  if (e instanceof ApiError && Array.isArray(e.body.conflicts) && e.body.conflicts.length)
+  if (
+    e instanceof ApiError &&
+    Array.isArray(e.body.conflicts) &&
+    e.body.conflicts.length
+  )
     return `The merge has conflicts in ${(e.body.conflicts as string[]).join(", ")}; the branch needs a rebase onto the base branch.`;
-  if (e instanceof ApiError && e.status === 409 && /head/i.test(e.message)) return "A new revision was pushed while you were looking. Review the new head, then merge.";
-  if (e instanceof ApiError && e.status === 409) return "The base branch moved while merging. Try again.";
+  if (e instanceof ApiError && e.status === 409 && /head/i.test(e.message))
+    return "A new revision was pushed while you were looking. Review the new head, then merge.";
+  if (e instanceof ApiError && e.status === 409)
+    return "The base branch moved while merging. Try again.";
   return failure(e);
 }
 
@@ -175,13 +314,17 @@ export function mergeFailure(e: unknown): string {
 export function failure(e: unknown): string {
   if (!(e instanceof ApiError)) throw e;
   if (e.status >= 500) throw e;
-  if (e.status === 403) return `You aren't allowed to do that here (${e.message}).`;
+  if (e.status === 403)
+    return `You aren't allowed to do that here (${e.message}).`;
   if (e.status === 404) return "It isn't there any more, or you can't see it.";
   return e.message.endsWith(".") ? e.message : `${e.message}.`;
 }
 
 /** The redirect after a post: back to `here` with the outcome, and to an anchor if given. */
-export function after(here: string, r: { done?: string; failed?: string; anchor?: string }): string {
+export function after(
+  here: string,
+  r: { done?: string; failed?: string; anchor?: string },
+): string {
   const q = new URLSearchParams();
   if (r.failed) q.set("failed", r.failed);
   else if (r.done) q.set("done", r.done);
@@ -190,4 +333,5 @@ export function after(here: string, r: { done?: string; failed?: string; anchor?
 }
 
 /** 1st, 2nd, 3rd, 4th… */
-export const ordinal = (k: number) => `${k}${k % 100 >= 11 && k % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][k % 10] ?? "th"}`;
+export const ordinal = (k: number) =>
+  `${k}${k % 100 >= 11 && k % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][k % 10] ?? "th")}`;

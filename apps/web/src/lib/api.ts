@@ -18,15 +18,58 @@ export interface Me {
   /** Present where Stripe billing is configured too: plans can be bought (docs/API.md "Billing"). */
   billing?: boolean;
 }
-export interface Session { session: string; expiresAt: number; me: Me }
+export interface Session {
+  session: string;
+  expiresAt: number;
+  me: Me;
+}
 /** Sign-in (gateway src/signin/api.ts). */
-export interface SignInInfo { name?: string; join?: JoinMode; providers: { id: string; name: string }[]; claim: boolean; plans?: PublicPlan[] | null }
+export interface SignInInfo {
+  name?: string;
+  join?: JoinMode;
+  providers: { id: string; name: string }[];
+  claim: boolean;
+  plans?: PublicPlan[] | null;
+}
 /** A plan as the public front page shows it (gateway src/plans/plans-public.ts). */
-export interface PublicPlan { id: string; label: string; price: string | null; description: string | null; limits: { ciMinutes?: number; storage?: number; repositories?: number; agents?: number } }
-export interface LinkedIdentity { provider: string; providerName: string; enabled: boolean; subject: string; email: string | null; createdAt: number; lastUsedAt: number | null }
+export interface PublicPlan {
+  id: string;
+  label: string;
+  price: string | null;
+  description: string | null;
+  limits: {
+    ciMinutes?: number;
+    storage?: number;
+    repositories?: number;
+    agents?: number;
+  };
+}
+export interface LinkedIdentity {
+  provider: string;
+  providerName: string;
+  enabled: boolean;
+  subject: string;
+  email: string | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
 export type JoinMode = "open" | "domains" | "invite";
-export interface SignInInvite { email: string; invitedBy: string; createdAt: number; usedBy: string | null; usedAt: number | null }
-export interface SignInSettings { name: string; join: JoinMode; domains: string[]; verifiedEmail: boolean; claimed: { login: string; at: number } | null; invites: SignInInvite[]; providers: { id: string; name: string }[] }
+export interface SignInInvite {
+  email: string;
+  invitedBy: string;
+  createdAt: number;
+  usedBy: string | null;
+  usedAt: number | null;
+}
+export interface SignInSettings {
+  name: string;
+  join: JoinMode;
+  domains: string[];
+  verifiedEmail: boolean;
+  claimed: { login: string; at: number } | null;
+  invites: SignInInvite[];
+  providers: { id: string; name: string }[];
+}
 
 export interface RepoSummary {
   name: string;
@@ -40,7 +83,12 @@ export interface RepoSummary {
   /** Reviews open or approved. */
   openReviews: number;
 }
-export interface Grant { name: string; kind: Kind; role: Role; refs: string[] | null }
+export interface Grant {
+  name: string;
+  kind: Kind;
+  role: Role;
+  refs: string[] | null;
+}
 /** A decision put to someone (docs/API.md "Delegation"); only what the UI reads. */
 export type Decision = {
   id: number;
@@ -50,13 +98,23 @@ export type Decision = {
   viewer?: {
     approve: { allowed: boolean; counts?: boolean };
     feedback: { allowed: boolean };
-    delegate: { allowed: boolean; asker?: { login: string } | null; suggested?: { login: string }[] };
+    delegate: {
+      allowed: boolean;
+      asker?: { login: string } | null;
+      suggested?: { login: string }[];
+    };
     take_back?: { allowed: boolean };
   };
 };
 
 /** GitHub's repository permissions for the viewer (platform; optional until it ships). */
-export interface RepoPermissions { admin: boolean; maintain: boolean; push: boolean; triage: boolean; pull: boolean }
+export interface RepoPermissions {
+  admin: boolean;
+  maintain: boolean;
+  push: boolean;
+  triage: boolean;
+  pull: boolean;
+}
 export interface RepoDetail {
   /** Has `.githost/config` on the default branch, so a record (the Record tab). Absent until the platform sends it. */
   record?: boolean;
@@ -73,7 +131,14 @@ export interface RepoDetail {
   protected: string[];
   grants: Grant[];
   /** Plans: the owner's warnings (past 80% of storage or CI minutes), for administrators only. */
-  plan_warnings?: { code: "storage_warning" | "ci_minutes_warning"; level: number; plan: string; included: number; refused_at: number; message: string }[];
+  plan_warnings?: {
+    code: "storage_warning" | "ci_minutes_warning";
+    level: number;
+    plan: string;
+    included: number;
+    refused_at: number;
+    message: string;
+  }[];
   /** Where the owner's plan is shown, with plan_warnings. */
   plan_page?: string;
 }
@@ -96,12 +161,24 @@ export interface LogEntry {
   new: string;
   at: number;
   /** `pull_request`: a pull request's head moved (`ref` is refs/pull/<n>/head, `pull_request` its number). */
-  reason: "push" | "merge" | "pull_request" | "review" | "release" | "fork" | "suggestion" | "bypass";
+  reason:
+    | "push"
+    | "merge"
+    | "pull_request"
+    | "review"
+    | "release"
+    | "fork"
+    | "suggestion"
+    | "bypass";
   pull_request?: number;
   /** Whom the agent acted for (provenance), or null. */
   on_behalf_of?: { login: string; id: number | null } | null;
 }
-export interface Signature { name: string; email: string; at: number }
+export interface Signature {
+  name: string;
+  email: string;
+  at: number;
+}
 export interface Commit {
   oid: string;
   parents: string[];
@@ -123,7 +200,9 @@ export interface DiffFile {
   /** With compare's hl=1: per patch line, `[class, text]` tokens or null (docs/API.md). */
   hl?: (Array<[string, string]> | null)[];
 }
-export interface CommitDetail extends Commit { files: DiffFile[] }
+export interface CommitDetail extends Commit {
+  files: DiffFile[];
+}
 /** History by path: one page, and the cursor for the next (from the Link header). */
 /** A directory's README, rendered to sanitized HTML by the engine (docs/API.md, "README"). */
 export interface Readme {
@@ -137,15 +216,30 @@ export interface Readme {
   html: string;
   truncated: boolean;
 }
-export interface HistoryPage { commits: Commit[]; next: string | null }
+export interface HistoryPage {
+  commits: Commit[];
+  next: string | null;
+}
 export interface Blame {
   ref: string;
   commit: string;
   path: string;
   lines: number;
-  ranges: { start: number; lines: number; commit: string; origStart: number; origPath: string }[];
+  ranges: {
+    start: number;
+    lines: number;
+    commit: string;
+    origStart: number;
+    origPath: string;
+  }[];
   /** `account`: the author's account where the email names one (a claim; docs/API.md). */
-  commits: Record<string, Commit & { pushedBy?: undefined; account?: { login: string; type: "User" | "Bot" } | null }>;
+  commits: Record<
+    string,
+    Commit & {
+      pushedBy?: undefined;
+      account?: { login: string; type: "User" | "Bot" } | null;
+    }
+  >;
 }
 /** One page of branches (docs/API.md, "Branches"). */
 export interface BranchRow {
@@ -238,7 +332,14 @@ export interface TreeEntry {
   size: number | null;
 }
 /** `truncated`: more than `limit` entries; `total` counts a directory's (null when recursive). */
-export interface Tree { ref: string; commit: string; path: string; entries: TreeEntry[]; truncated?: boolean; total?: number | null }
+export interface Tree {
+  ref: string;
+  commit: string;
+  path: string;
+  entries: TreeEntry[];
+  truncated?: boolean;
+  total?: number | null;
+}
 export interface Blob {
   path: string;
   oid: string;
@@ -248,9 +349,20 @@ export interface Blob {
   encoding: "utf-8" | "base64";
 }
 
-export interface Highlight { ref: string; path: string; oid: string; language: string | null; lines: string[] | null }
+export interface Highlight {
+  ref: string;
+  path: string;
+  oid: string;
+  language: string | null;
+  lines: string[] | null;
+}
 
-export type ReviewState = "open" | "approved" | "rejected" | "merged" | "closed";
+export type ReviewState =
+  | "open"
+  | "approved"
+  | "rejected"
+  | "merged"
+  | "closed";
 export type Mergeable = "clean" | "fast-forward" | "conflict" | "unknown";
 export interface Review {
   id: number | string;
@@ -272,9 +384,15 @@ export interface Review {
   createdAt: number;
   updatedAt: number;
   /** Who must act next (collab): the author, the reviewers, a merger, or nobody. */
-  waitingOn?: { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
+  waitingOn?: {
+    kind: "author" | "reviewers" | "merger" | "nobody";
+    logins: string[];
+  } | null;
   /** The head's checks (collab, from the Repo DO's gate): overall state and the failing ones; a failing required check puts the review on its author. */
-  checks?: { state: "failing" | "pending" | "passing" | null; failing: { name: string; required: boolean; url?: string | null }[] } | null;
+  checks?: {
+    state: "failing" | "pending" | "passing" | null;
+    failing: { name: string; required: boolean; url?: string | null }[];
+  } | null;
 }
 export interface Comment {
   id: number | string;
@@ -313,8 +431,27 @@ export interface AccountNotice {
 /** A notification thread (`GET /api/v3/notifications`): GitHub's shape plus githost's `actor`. */
 export interface NotificationThread {
   id: string;
-  repository: { id: number; full_name: string; name: string; owner: { login: string }; private: boolean };
-  subject: { title: string; url: string | null; latest_comment_url: string | null; type: "Issue" | "PullRequest" | "Commit" | "Release" | "CheckSuite" | "Discussion" | "RepositoryInvitation" | "OrganizationInvitation" };
+  repository: {
+    id: number;
+    full_name: string;
+    name: string;
+    owner: { login: string };
+    private: boolean;
+  };
+  subject: {
+    title: string;
+    url: string | null;
+    latest_comment_url: string | null;
+    type:
+      | "Issue"
+      | "PullRequest"
+      | "Commit"
+      | "Release"
+      | "CheckSuite"
+      | "Discussion"
+      | "RepositoryInvitation"
+      | "OrganizationInvitation";
+  };
   reason: string;
   unread: boolean;
   updated_at: string;
@@ -322,7 +459,10 @@ export interface NotificationThread {
   /** Who caused the latest update (githost's addition; null on threads from before it). */
   actor?: { login: string; type: string } | null;
 }
-export interface ReviewPage { pulls: IndexedReview[]; cursor: string | null }
+export interface ReviewPage {
+  pulls: IndexedReview[];
+  cursor: string | null;
+}
 export interface Principal {
   name: string;
   kind: Kind;
@@ -333,12 +473,30 @@ export interface Principal {
   admin?: boolean;
 }
 
-interface EventBase { id: string | number; cursor: string; at: number; repo: string; agent: string; kind: Kind }
+interface EventBase {
+  id: string | number;
+  cursor: string;
+  at: number;
+  repo: string;
+  agent: string;
+  kind: Kind;
+}
 /** What the feed's pull request rows carry (collab's record(): GitHub's family, flattened). */
-interface ConversationBase { action: string; number: number; title: string; pull: boolean }
+interface ConversationBase {
+  action: string;
+  number: number;
+  title: string;
+  pull: boolean;
+}
 export type GitEvent = EventBase &
   (
-    | { type: "ref.updated"; ref: string; old: string; new: string; reason: LogEntry["reason"] }
+    | {
+        type: "ref.updated";
+        ref: string;
+        old: string;
+        new: string;
+        reason: LogEntry["reason"];
+      }
     | (ConversationBase & {
         type: "pull_request";
         revision?: number;
@@ -347,15 +505,28 @@ export type GitEvent = EventBase &
         merge_method?: string;
         pull_request?: { base?: { ref: string } } | null;
       })
-    | (ConversationBase & { type: "pull_request_review"; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"; body: string | null })
-    | (ConversationBase & { type: "pull_request_review_comment"; path: string | null; line: number | null; body: string | null })
+    | (ConversationBase & {
+        type: "pull_request_review";
+        state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
+        body: string | null;
+      })
+    | (ConversationBase & {
+        type: "pull_request_review_comment";
+        path: string | null;
+        line: number | null;
+        body: string | null;
+      })
     | (ConversationBase & { type: "issue_comment"; body: string | null })
   );
-export interface EventPage { events: GitEvent[]; cursor: string }
+export interface EventPage {
+  events: GitEvent[];
+  cursor: string;
+}
 /**
  * The types Activity asks for: ref updates and the pull request family.
  */
-export const SHOWN_TYPES = "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
+export const SHOWN_TYPES =
+  "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
 
 /** `GET /api/v3/search/code` with text matches: GitHub's /search/code shape (docs/API.md). */
 export interface CodeSearch {
@@ -370,8 +541,17 @@ export interface CodeSearch {
     html_url: string;
     score: number;
     language: string | null;
-    repository: { name: string; full_name: string; html_url: string; owner: { login: string } };
-    text_matches?: { fragment: string; line?: number; matches: { text: string; indices: [number, number] }[] }[];
+    repository: {
+      name: string;
+      full_name: string;
+      html_url: string;
+      owner: { login: string };
+    };
+    text_matches?: {
+      fragment: string;
+      line?: number;
+      matches: { text: string; indices: [number, number] }[];
+    }[];
   }[];
 }
 
@@ -381,8 +561,15 @@ export interface CodeSearch {
 // tests run under Node without this module's Workers graph.
 import type { CiConclusion, CiStatus, CiStep } from "./ci";
 export type { CiConclusion, CiStatus, CiStep } from "./ci";
-export interface CiUser { login: string; type: "Bot" | "User" | string }
-export interface CiWorkflow { id: number; name: string; path: string }
+export interface CiUser {
+  login: string;
+  type: "Bot" | "User" | string;
+}
+export interface CiWorkflow {
+  id: number;
+  name: string;
+  path: string;
+}
 export interface CiRun {
   id: number;
   name: string;
@@ -408,7 +595,11 @@ export interface CiRun {
   approved_by?: { login: string } | null;
   approved_at?: string | null;
   /** Ours: no runner has taken this run yet; githost keeps trying. */
-  waiting_for_runner?: { tries: number; next_try_at: string | null; last_error: string | null } | null;
+  waiting_for_runner?: {
+    tries: number;
+    next_try_at: string | null;
+    last_error: string | null;
+  } | null;
 }
 export interface CiJob {
   id: number;
@@ -426,10 +617,22 @@ export interface CiJob {
   completed_at: string | null;
   workflow_name: string | null;
   steps: CiStep[];
-  log: { complete: boolean; parts: number; live_url: string; expired_at?: string | null };
+  log: {
+    complete: boolean;
+    parts: number;
+    live_url: string;
+    expired_at?: string | null;
+  };
 }
 /** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
-export interface CiLivePage { job_id: number; status: CiStatus; complete: boolean; parts: number; next: number; text: string }
+export interface CiLivePage {
+  job_id: number;
+  status: CiStatus;
+  complete: boolean;
+  parts: number;
+  next: number;
+  text: string;
+}
 /** A check run's note on lines of a file (GitHub's annotation, with the check run it's from). */
 export interface CheckAnnotation {
   path: string;
@@ -440,7 +643,12 @@ export interface CheckAnnotation {
   annotation_level: "notice" | "warning" | "failure";
   title: string | null;
   message: string;
-  check_run: { id: number; name: string; conclusion: string | null; html_url: string };
+  check_run: {
+    id: number;
+    name: string;
+    conclusion: string | null;
+    html_url: string;
+  };
 }
 
 export interface CheckRun {
@@ -455,15 +663,46 @@ export interface CheckRun {
   creator: CiUser;
   workflow_run_id: number | null;
 }
-export interface CommitStatus { id: number; context: string; state: "success" | "failure" | "error" | "pending"; description: string | null; target_url: string | null; creator: CiUser; updated_at: string }
+export interface CommitStatus {
+  id: number;
+  context: string;
+  state: "success" | "failure" | "error" | "pending";
+  description: string | null;
+  target_url: string | null;
+  creator: CiUser;
+  updated_at: string;
+}
 /** A commit's checks rolled up (`actions/commit-states`, ours). */
-export interface CommitCheckState { state: "success" | "failure" | "pending" | "neutral"; total: number; failing: number; pending: number }
-export interface CombinedStatus { state: "success" | "failure" | "pending"; total_count: number; statuses: CommitStatus[] }
-export interface SearchRepo { name: string; full_name: string; owner: { login: string }; html_url: string; description: string | null; default_branch: string | null; pushed_at: string | null; created_at: string | null; score: number }
+export interface CommitCheckState {
+  state: "success" | "failure" | "pending" | "neutral";
+  total: number;
+  failing: number;
+  pending: number;
+}
+export interface CombinedStatus {
+  state: "success" | "failure" | "pending";
+  total_count: number;
+  statuses: CommitStatus[];
+}
+export interface SearchRepo {
+  name: string;
+  full_name: string;
+  owner: { login: string };
+  html_url: string;
+  description: string | null;
+  default_branch: string | null;
+  pushed_at: string | null;
+  created_at: string | null;
+  score: number;
+}
 export interface SearchCommit {
   sha: string;
   html_url: string;
-  commit: { message: string; author: { name: string; email: string; date: string }; committer: { name: string; email: string; date: string } };
+  commit: {
+    message: string;
+    author: { name: string; email: string; date: string };
+    committer: { name: string; email: string; date: string };
+  };
   parents: { sha: string }[];
   repository: { name: string; full_name: string; owner: { login: string } };
   score: number;
@@ -474,7 +713,11 @@ export interface SearchIssue {
   state: "open" | "closed";
   state_reason: string | null;
   /** `agent_owner`: an agent's person, where the API gives it ("builder-7 for ines"). */
-  user: { login: string; type?: "User" | "Bot" | "Organization"; agent_owner?: { login: string; type: string | null } | null } | null;
+  user: {
+    login: string;
+    type?: "User" | "Bot" | "Organization";
+    agent_owner?: { login: string; type: string | null } | null;
+  } | null;
   labels: { name: string; color: string }[];
   comments: number;
   created_at: string;
@@ -485,14 +728,29 @@ export interface SearchIssue {
   repository: { name: string; full_name: string; owner: { login: string } };
   score: number;
 }
-export interface SearchPage<T> { total_count: number; incomplete_results: boolean; items: T[] }
+export interface SearchPage<T> {
+  total_count: number;
+  incomplete_results: boolean;
+  items: T[];
+}
 
 /** GET /api/billing/accounts/:login. */
 export interface BillingView {
   plan: string;
-  plans: { name: string; label: string; price: string | null; description: string | null; purchasable: boolean }[];
+  plans: {
+    name: string;
+    label: string;
+    price: string | null;
+    description: string | null;
+    purchasable: boolean;
+  }[];
   hasCustomer: boolean;
-  subscription: { status: string; plan: string | null; cancelAtPeriodEnd: boolean; currentPeriodEnd: number | null } | null;
+  subscription: {
+    status: string;
+    plan: string | null;
+    cancelAtPeriodEnd: boolean;
+    currentPeriodEnd: number | null;
+  } | null;
   paymentFailedAt: number | null;
 }
 
@@ -508,14 +766,19 @@ export class ApiError extends Error {
 
 /** The engine refused a walk over its caps (blame, log, compare): a 422 whose error is its "Timeout: …". */
 export function overCap(e: unknown): e is ApiError {
-  return e instanceof ApiError && e.status === 422 && e.message.startsWith("Timeout:");
+  return (
+    e instanceof ApiError &&
+    e.status === 422 &&
+    e.message.startsWith("Timeout:")
+  );
 }
 
 type Query = Record<string, string | number | undefined | null>;
 
 function qs(q: Query = {}): string {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
+  for (const [k, v] of Object.entries(q))
+    if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
   const s = p.toString();
   return s ? `?${s}` : "";
 }
@@ -527,11 +790,29 @@ const repoSeg = (r: string) => r.split("/").map(seg).join("/");
  * A client acting as whoever holds `session` (or nobody). Each call is a subrequest of this
  * Worker invocation, counted against `budget` (one per request; see middleware.ts).
  */
-export function api(session?: string | null, budget?: Budget, bookmarks?: Bookmarks) {
-  async function call<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json", extra: Record<string, string> = {}): Promise<T> {
+export function api(
+  session?: string | null,
+  budget?: Budget,
+  bookmarks?: Bookmarks,
+) {
+  async function call<T>(
+    method: string,
+    path: string,
+    query?: Query,
+    body?: unknown,
+    accept = "application/json",
+    extra: Record<string, string> = {},
+  ): Promise<T> {
     return (await send<T>(method, path, query, body, accept, extra)).data;
   }
-  async function send<T>(method: string, path: string, query?: Query, body?: unknown, accept = "application/json", extra: Record<string, string> = {}): Promise<{ data: T; headers: Headers }> {
+  async function send<T>(
+    method: string,
+    path: string,
+    query?: Query,
+    body?: unknown,
+    accept = "application/json",
+    extra: Record<string, string> = {},
+  ): Promise<{ data: T; headers: Headers }> {
     budget?.spend(`API ${method} ${path}`);
     const headers = new Headers({ accept, ...extra });
     if (session) headers.set("authorization", `Bearer ${session}`);
@@ -547,10 +828,14 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     try {
       res = await env.API.fetch(req);
     } catch (e) {
-      throw new ApiError(502, `the API is unreachable (${(e as Error).message})`);
+      throw new ApiError(
+        502,
+        `the API is unreachable (${(e as Error).message})`,
+      );
     }
     bookmarks?.saw(method, res);
-    if (res.status === 204) return { data: undefined as T, headers: res.headers };
+    if (res.status === 204)
+      return { data: undefined as T, headers: res.headers };
     const text = await res.text();
     let data: unknown = null;
     try {
@@ -559,40 +844,76 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
       /* not JSON */
     }
     if (!res.ok) {
-      const obj = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
-      const msg = typeof obj.error === "string" ? obj.error : typeof obj.message === "string" ? obj.message : `HTTP ${res.status}`;
+      const obj = (data && typeof data === "object" ? data : {}) as Record<
+        string,
+        unknown
+      >;
+      const msg =
+        typeof obj.error === "string"
+          ? obj.error
+          : typeof obj.message === "string"
+            ? obj.message
+            : `HTTP ${res.status}`;
       throw new ApiError(res.status, msg, obj);
     }
     return { data: data as T, headers: res.headers };
   }
   /** A page of a GitHub-style list: the items, and the page numbers from its Link header. */
-  async function list<T>(path: string, query?: Query, accept?: string): Promise<ListPage<T>> {
-    const { data, headers } = await send<T[]>("GET", path, query, undefined, accept);
+  async function list<T>(
+    path: string,
+    query?: Query,
+    accept?: string,
+  ): Promise<ListPage<T>> {
+    const { data, headers } = await send<T[]>(
+      "GET",
+      path,
+      query,
+      undefined,
+      accept,
+    );
     const link = headers.get("link") ?? "";
     const rel = (r: string) => {
       const m = new RegExp(`<([^>]*)>; rel="${r}"`).exec(link);
-      const n = m ? Number(new URL(m[1]!, "http://x").searchParams.get("page")) : NaN;
+      const n = m
+        ? Number(new URL(m[1]!, "http://x").searchParams.get("page"))
+        : NaN;
       return Number.isFinite(n) ? n : null;
     };
     const page = Number(query?.page ?? 1) || 1;
-    return { items: data ?? [], page, next: rel("next"), prev: rel("prev"), last: rel("last") ?? page };
+    return {
+      items: data ?? [],
+      page,
+      next: rel("next"),
+      prev: rel("prev"),
+      last: rel("last") ?? page,
+    };
   }
 
   const repo = (r: string) => `/repos/${seg(r)}`;
   const HTML_JSON = "application/vnd.github.html+json";
   // GitHub-shaped paths name `owner/name`; today's flat names are acceptance repositories.
-  const v3 = (r: string) => (r.includes("/") ? `/v3/repos/${r.split("/").map(seg).join("/")}` : `/v3/repos/acceptance/${seg(r)}`);
+  const v3 = (r: string) =>
+    r.includes("/")
+      ? `/v3/repos/${r.split("/").map(seg).join("/")}`
+      : `/v3/repos/acceptance/${seg(r)}`;
 
   /** A text body (a job's log), and whether the server says it is whole. */
-  async function text(path: string): Promise<{ text: string; complete: boolean }> {
+  async function text(
+    path: string,
+  ): Promise<{ text: string; complete: boolean }> {
     budget?.spend(`API GET ${path}`);
     const headers = new Headers({ accept: "text/plain" });
     if (session) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {
-      res = await env.API.fetch(new Request(`http://gateway/api${path}`, { headers }));
+      res = await env.API.fetch(
+        new Request(`http://gateway/api${path}`, { headers }),
+      );
     } catch (e) {
-      throw new ApiError(502, `the API is unreachable (${(e as Error).message})`);
+      throw new ApiError(
+        502,
+        `the API is unreachable (${(e as Error).message})`,
+      );
     }
     const body = await res.text();
     if (!res.ok) {
@@ -604,69 +925,189 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
       }
       throw new ApiError(res.status, msg);
     }
-    return { text: body, complete: res.headers.get("x-githost-log-complete") !== "false" };
+    return {
+      text: body,
+      complete: res.headers.get("x-githost-log-complete") !== "false",
+    };
   }
 
   return {
     // CI (docs/API.md, "CI"): one call each.
     ci: {
-      workflows: (r: string) => call<{ total_count: number; workflows: CiWorkflow[] }>("GET", `${v3(r)}/actions/workflows`, { per_page: 100 }),
-      runs: (r: string, q: { workflow?: string | number; actor?: string; branch?: string; status?: string; event?: string; page?: number; per_page?: number } = {}) => {
+      workflows: (r: string) =>
+        call<{ total_count: number; workflows: CiWorkflow[] }>(
+          "GET",
+          `${v3(r)}/actions/workflows`,
+          { per_page: 100 },
+        ),
+      runs: (
+        r: string,
+        q: {
+          workflow?: string | number;
+          actor?: string;
+          branch?: string;
+          status?: string;
+          event?: string;
+          page?: number;
+          per_page?: number;
+        } = {},
+      ) => {
         const { workflow, ...rest } = q;
-        const path = workflow ? `${v3(r)}/actions/workflows/${seg(String(workflow))}/runs` : `${v3(r)}/actions/runs`;
-        return call<{ total_count: number; workflow_runs: CiRun[] }>("GET", path, rest);
+        const path = workflow
+          ? `${v3(r)}/actions/workflows/${seg(String(workflow))}/runs`
+          : `${v3(r)}/actions/runs`;
+        return call<{ total_count: number; workflow_runs: CiRun[] }>(
+          "GET",
+          path,
+          rest,
+        );
       },
-      run: (r: string, id: string | number) => call<CiRun>("GET", `${v3(r)}/actions/runs/${seg(String(id))}`),
+      run: (r: string, id: string | number) =>
+        call<CiRun>("GET", `${v3(r)}/actions/runs/${seg(String(id))}`),
       /** The jobs of the latest attempt, or of attempt `attempt`. */
       jobs: (r: string, id: string | number, attempt?: number) =>
         call<{ total_count: number; jobs: CiJob[] }>(
           "GET",
-          attempt ? `${v3(r)}/actions/runs/${seg(String(id))}/attempts/${attempt}/jobs` : `${v3(r)}/actions/runs/${seg(String(id))}/jobs`,
+          attempt
+            ? `${v3(r)}/actions/runs/${seg(String(id))}/attempts/${attempt}/jobs`
+            : `${v3(r)}/actions/runs/${seg(String(id))}/jobs`,
           { per_page: 100 },
         ),
-      job: (r: string, id: string | number) => call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
+      job: (r: string, id: string | number) =>
+        call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
       /** The whole log, or (still running) its first live page: `complete` says which. */
-      log: (r: string, id: string | number) => text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`),
-      live: (r: string, id: string | number, after: number) => call<CiLivePage>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}/logs/live`, { after }),
-      rerun: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/rerun`, undefined, {}),
-      rerunFailed: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/rerun-failed-jobs`, undefined, {}),
-      cancel: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/cancel`, undefined, {}),
+      log: (r: string, id: string | number) =>
+        text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`),
+      live: (r: string, id: string | number, after: number) =>
+        call<CiLivePage>(
+          "GET",
+          `${v3(r)}/actions/jobs/${seg(String(id))}/logs/live`,
+          { after },
+        ),
+      rerun: (r: string, id: string | number) =>
+        call<unknown>(
+          "POST",
+          `${v3(r)}/actions/runs/${seg(String(id))}/rerun`,
+          undefined,
+          {},
+        ),
+      rerunFailed: (r: string, id: string | number) =>
+        call<unknown>(
+          "POST",
+          `${v3(r)}/actions/runs/${seg(String(id))}/rerun-failed-jobs`,
+          undefined,
+          {},
+        ),
+      cancel: (r: string, id: string | number) =>
+        call<unknown>(
+          "POST",
+          `${v3(r)}/actions/runs/${seg(String(id))}/cancel`,
+          undefined,
+          {},
+        ),
       /** A run from a fork that waits for approval runs (writers). */
-      approve: (r: string, id: string | number) => call<unknown>("POST", `${v3(r)}/actions/runs/${seg(String(id))}/approve`, undefined, {}),
+      approve: (r: string, id: string | number) =>
+        call<unknown>(
+          "POST",
+          `${v3(r)}/actions/runs/${seg(String(id))}/approve`,
+          undefined,
+          {},
+        ),
       /** Check runs on a commit (jobs and agents' own), latest per name. */
-      checkRuns: (r: string, ref: string) => call<{ total_count: number; check_runs: CheckRun[] }>("GET", `${v3(r)}/commits/${seg(ref)}/check-runs`, { per_page: 100 }),
+      checkRuns: (r: string, ref: string) =>
+        call<{ total_count: number; check_runs: CheckRun[] }>(
+          "GET",
+          `${v3(r)}/commits/${seg(ref)}/check-runs`,
+          { per_page: 100 },
+        ),
       /** A commit's check-run annotations (newest check run per name), by path and line: the first 100. */
       checkAnnotations: (r: string, sha: string) =>
-        call<{ total_count: number; dropped: number; annotations: CheckAnnotation[] }>("GET", `${v3(r)}/commits/${seg(sha)}/check-annotations`, { per_page: 100 }),
+        call<{
+          total_count: number;
+          dropped: number;
+          annotations: CheckAnnotation[];
+        }>("GET", `${v3(r)}/commits/${seg(sha)}/check-annotations`, {
+          per_page: 100,
+        }),
       /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
       commitStates: (r: string, shas: string[]) =>
-        shas.length ? call<{ states: Record<string, CommitCheckState> }>("GET", `${v3(r)}/actions/commit-states`, { sha: shas.slice(0, 100).join(",") }).then((x) => x.states) : Promise.resolve({}),
-      status: (r: string, ref: string) => call<CombinedStatus>("GET", `${v3(r)}/commits/${seg(ref)}/status`, { per_page: 100 }),
+        shas.length
+          ? call<{ states: Record<string, CommitCheckState> }>(
+              "GET",
+              `${v3(r)}/actions/commit-states`,
+              { sha: shas.slice(0, 100).join(",") },
+            ).then((x) => x.states)
+          : Promise.resolve({}),
+      status: (r: string, ref: string) =>
+        call<CombinedStatus>("GET", `${v3(r)}/commits/${seg(ref)}/status`, {
+          per_page: 100,
+        }),
     },
 
-    ...collabApi({ call, list, repo, seg, error: (status, message, body) => new ApiError(status, message, body) }),
-    signIn: (name: string, token: string) => call<Session>("POST", "/session", undefined, { name, token }),
+    ...collabApi({
+      call,
+      list,
+      repo,
+      seg,
+      error: (status, message, body) => new ApiError(status, message, body),
+    }),
+    signIn: (name: string, token: string) =>
+      call<Session>("POST", "/session", undefined, { name, token }),
     signOut: () => call<void>("DELETE", "/session"),
     signInInfo: () => call<SignInInfo>("GET", "/signin"),
     identities: () => call<LinkedIdentity[]>("GET", "/me/identities"),
-    unlinkIdentity: (provider: string, subject: string) => call<void>("DELETE", `/me/identities/${seg(provider)}/${seg(subject)}`),
+    unlinkIdentity: (provider: string, subject: string) =>
+      call<void>("DELETE", `/me/identities/${seg(provider)}/${seg(subject)}`),
     signInSettings: () => call<SignInSettings>("GET", "/admin/signin"),
-    setInstanceName: (name: string) => call<unknown>("PUT", "/admin/instance", undefined, { name }),
-    setJoinPolicy: (join: JoinMode, domains: string[], verifiedEmail: boolean) => call<unknown>("PUT", "/admin/signin", undefined, { join, domains, verifiedEmail }),
-    invite: (email: string) => call<unknown>("POST", "/admin/signin/invites", undefined, { email }),
-    uninvite: (email: string) => call<void>("DELETE", `/admin/signin/invites/${seg(email)}`),
+    setInstanceName: (name: string) =>
+      call<unknown>("PUT", "/admin/instance", undefined, { name }),
+    setJoinPolicy: (
+      join: JoinMode,
+      domains: string[],
+      verifiedEmail: boolean,
+    ) =>
+      call<unknown>("PUT", "/admin/signin", undefined, {
+        join,
+        domains,
+        verifiedEmail,
+      }),
+    invite: (email: string) =>
+      call<unknown>("POST", "/admin/signin/invites", undefined, { email }),
+    uninvite: (email: string) =>
+      call<void>("DELETE", `/admin/signin/invites/${seg(email)}`),
     /**
      * Who's signed in. The middleware calls it first on every page, marked as the page view: the
      * gateway charges the person's page-view limit with it (docs/API.md "Rate limits"; 429 past it).
      */
     /** Who's signed in. `pageView`: charge this to the account's page-view limit (once per page
      * view the person browses to, GET or HEAD; never for a form post, so what they typed is kept). */
-    me: (pageView = false) => call<Me>("GET", "/me", undefined, undefined, "application/json", pageView ? { "x-githost-page-view": "1" } : {}),
+    me: (pageView = false) =>
+      call<Me>(
+        "GET",
+        "/me",
+        undefined,
+        undefined,
+        "application/json",
+        pageView ? { "x-githost-page-view": "1" } : {},
+      ),
     /** An account's billing (docs/API.md "Billing"): its owner's view, and Stripe sessions to send them to. */
     billing: {
-      view: (login: string) => call<BillingView>("GET", `/billing/accounts/${seg(login)}`),
-      checkout: (login: string, plan: string) => call<{ url: string }>("POST", `/billing/accounts/${seg(login)}/checkout`, undefined, { plan }),
-      portal: (login: string) => call<{ url: string }>("POST", `/billing/accounts/${seg(login)}/portal`, undefined, {}),
+      view: (login: string) =>
+        call<BillingView>("GET", `/billing/accounts/${seg(login)}`),
+      checkout: (login: string, plan: string) =>
+        call<{ url: string }>(
+          "POST",
+          `/billing/accounts/${seg(login)}/checkout`,
+          undefined,
+          { plan },
+        ),
+      portal: (login: string) =>
+        call<{ url: string }>(
+          "POST",
+          `/billing/accounts/${seg(login)}/portal`,
+          undefined,
+          {},
+        ),
     },
     /** The organizations the signed-in account belongs to (lib/orgs.ts reads it). */
     myOrgs: () => call<unknown[]>("GET", "/me/orgs"),
@@ -674,107 +1115,294 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
     v3: <T>(path: string) => call<T>("GET", `/v3${path}`),
     /** A GitHub-shaped write to /api/v3 (POST, PATCH, PUT, DELETE); the adapters own the shapes. */
     /** Open a pull request from a branch (GitHub's POST /repos/:o/:r/pulls, as gh and Octokit post it). */
-    createPull: (r: string, b: { title: string; head: string; base: string; body?: string; draft?: boolean }) => call<Pull>("POST", `${v3(r)}/pulls`, undefined, b),
-    v3send: <T>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown) => call<T>(method, `/v3${path}`, undefined, body),
+    createPull: (
+      r: string,
+      b: {
+        title: string;
+        head: string;
+        base: string;
+        body?: string;
+        draft?: boolean;
+      },
+    ) => call<Pull>("POST", `${v3(r)}/pulls`, undefined, b),
+    v3send: <T>(
+      method: "POST" | "PATCH" | "PUT" | "DELETE",
+      path: string,
+      body?: unknown,
+    ) => call<T>(method, `/v3${path}`, undefined, body),
     /** Open decisions waiting on the viewer in one repository (docs/API.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
-    decisionsForMe: (r: string) => call<{ kind: "review" | "merge" | "run_approval"; subject: { type: string } | null }[]>("GET", `${v3(r)}/decisions`, { state: "open", for: "@me", per_page: 100 }),
+    decisionsForMe: (r: string) =>
+      call<
+        {
+          kind: "review" | "merge" | "run_approval";
+          subject: { type: string } | null;
+        }[]
+      >("GET", `${v3(r)}/decisions`, {
+        state: "open",
+        for: "@me",
+        per_page: 100,
+      }),
     /** The open review or merge decision on one pull request held by the viewer, with what the
      *  viewer may do (`viewer`, docs/API.md "Delegation"). One call; [] if none. */
-    decisionsOn: (r: string, n: string | number) => call<Decision[]>("GET", `${v3(r)}/decisions`, { state: "open", for: "@me", subject: String(n), per_page: 10 }),
+    decisionsOn: (r: string, n: string | number) =>
+      call<Decision[]>("GET", `${v3(r)}/decisions`, {
+        state: "open",
+        for: "@me",
+        subject: String(n),
+        per_page: 10,
+      }),
     /** Delegate a held decision (`to`: a login or "@asker"). */
-    delegateDecision: (r: string, id: number, to: string, note?: string) => call<Decision>("POST", `${v3(r)}/decisions/${id}`, undefined, { action: "delegate", to, ...(note ? { note } : {}) }),
+    delegateDecision: (r: string, id: number, to: string, note?: string) =>
+      call<Decision>("POST", `${v3(r)}/decisions/${id}`, undefined, {
+        action: "delegate",
+        to,
+        ...(note ? { note } : {}),
+      }),
     /** Answer a held decision: approve (a merge decision turns on auto-merge as you) or feedback. */
-    answerDecision: (r: string, id: number, action: "approve" | "feedback", note?: string) => call<Decision>("POST", `${v3(r)}/decisions/${id}`, undefined, { action, ...(note ? { note } : {}) }),
+    answerDecision: (
+      r: string,
+      id: number,
+      action: "approve" | "feedback",
+      note?: string,
+    ) =>
+      call<Decision>("POST", `${v3(r)}/decisions/${id}`, undefined, {
+        action,
+        ...(note ? { note } : {}),
+      }),
     /** Ask someone to decide a merge (the author's "Ask ‹who› to decide"). */
-    askDecision: (r: string, n: number, asked_of: string, question?: string) => call<Decision>("POST", `${v3(r)}/decisions`, undefined, { kind: "merge", subject: n, asked_of, ...(question ? { question } : {}) }),
+    askDecision: (r: string, n: number, asked_of: string, question?: string) =>
+      call<Decision>("POST", `${v3(r)}/decisions`, undefined, {
+        kind: "merge",
+        subject: n,
+        asked_of,
+        ...(question ? { question } : {}),
+      }),
     /** Platform's unread count for the header (GET /api/v3/notifications/count). */
-    unreadCount: () => call<{ unread: number }>("GET", "/v3/notifications/count"),
+    unreadCount: () =>
+      call<{ unread: number }>("GET", "/v3/notifications/count"),
     /** The signed-in account's notification threads (platform's /api/v3/notifications). */
     notifications: {
       /** `repo` is a full name (`owner/name`): that repository's threads only. */
-      list: (q: { all?: boolean; participating?: boolean; repo?: string | null; page?: number; per_page?: number } = {}) =>
-        call<NotificationThread[]>("GET", q.repo ? `/v3/repos/${repoSeg(q.repo)}/notifications` : "/v3/notifications", {
-          all: q.all ? "true" : undefined,
-          participating: q.participating ? "true" : undefined,
-          page: q.page,
-          per_page: q.per_page,
-        }),
+      list: (
+        q: {
+          all?: boolean;
+          participating?: boolean;
+          repo?: string | null;
+          page?: number;
+          per_page?: number;
+        } = {},
+      ) =>
+        call<NotificationThread[]>(
+          "GET",
+          q.repo
+            ? `/v3/repos/${repoSeg(q.repo)}/notifications`
+            : "/v3/notifications",
+          {
+            all: q.all ? "true" : undefined,
+            participating: q.participating ? "true" : undefined,
+            page: q.page,
+            per_page: q.per_page,
+          },
+        ),
       /** Account notices (a plan's warnings, billing; githost's GET /api/v3/user/notices): no repository. */
-      notices: (q: { all?: boolean } = {}) => call<AccountNotice[]>("GET", "/v3/user/notices", { all: q.all ? "true" : undefined, per_page: 20 }),
-      read: (id: string) => call<unknown>("PATCH", `/v3/notifications/threads/${seg(id)}`, undefined, {}),
-      done: (id: string) => call<void>("DELETE", `/v3/notifications/threads/${seg(id)}`),
+      notices: (q: { all?: boolean } = {}) =>
+        call<AccountNotice[]>("GET", "/v3/user/notices", {
+          all: q.all ? "true" : undefined,
+          per_page: 20,
+        }),
+      read: (id: string) =>
+        call<unknown>(
+          "PATCH",
+          `/v3/notifications/threads/${seg(id)}`,
+          undefined,
+          {},
+        ),
+      done: (id: string) =>
+        call<void>("DELETE", `/v3/notifications/threads/${seg(id)}`),
       /** Mark everything read up to now (in one repository, given its full name). */
       readAll: (repo?: string | null) =>
-        call<unknown>("PUT", repo ? `/v3/repos/${repoSeg(repo)}/notifications` : "/v3/notifications", undefined, { last_read_at: new Date().toISOString() }),
+        call<unknown>(
+          "PUT",
+          repo
+            ? `/v3/repos/${repoSeg(repo)}/notifications`
+            : "/v3/notifications",
+          undefined,
+          { last_read_at: new Date().toISOString() },
+        ),
     },
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
     /** Code search (`GET /api/v3/search/code`), with text matches. */
     searchCode: (q: { q: string; page?: number; per_page?: number }) =>
-      call<CodeSearch>("GET", "/v3/search/code", q, undefined, "application/vnd.github.text-match+json"),
-    searchRepos: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchRepo>>("GET", "/v3/search/repositories", q),
-    searchCommits: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchCommit>>("GET", "/v3/search/commits", q),
-    searchIssues: (q: { q: string; page?: number; per_page?: number; sort?: string }) => call<SearchPage<SearchIssue>>("GET", "/v3/search/issues", q),
+      call<CodeSearch>(
+        "GET",
+        "/v3/search/code",
+        q,
+        undefined,
+        "application/vnd.github.text-match+json",
+      ),
+    searchRepos: (q: {
+      q: string;
+      page?: number;
+      per_page?: number;
+      sort?: string;
+    }) => call<SearchPage<SearchRepo>>("GET", "/v3/search/repositories", q),
+    searchCommits: (q: {
+      q: string;
+      page?: number;
+      per_page?: number;
+      sort?: string;
+    }) => call<SearchPage<SearchCommit>>("GET", "/v3/search/commits", q),
+    searchIssues: (q: {
+      q: string;
+      page?: number;
+      per_page?: number;
+      sort?: string;
+    }) => call<SearchPage<SearchIssue>>("GET", "/v3/search/issues", q),
     repo: (r: string) => call<RepoDetail>("GET", repo(r)),
     /** 204; 422 for acceptance repositories; 503 (Retry-After) when it can't be deleted just now (nothing removed). */
     deleteRepo: (r: string) => call<void>("DELETE", repo(r)),
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
-    log: (r: string, q: { limit?: number; before?: number } = {}) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
-    commits: (r: string, q: { ref?: string; limit?: number; after?: string } = {}) =>
-      call<Commit[]>("GET", `${repo(r)}/commits`, q),
-    commit: (r: string, oid: string) => call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
-    tree: (r: string, q: { ref?: string; path?: string; limit?: number }) => call<Tree>("GET", `${repo(r)}/tree`, q),
+    log: (r: string, q: { limit?: number; before?: number } = {}) =>
+      call<LogEntry[]>("GET", `${repo(r)}/log`, q),
+    commits: (
+      r: string,
+      q: { ref?: string; limit?: number; after?: string } = {},
+    ) => call<Commit[]>("GET", `${repo(r)}/commits`, q),
+    commit: (r: string, oid: string) =>
+      call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
+    tree: (r: string, q: { ref?: string; path?: string; limit?: number }) =>
+      call<Tree>("GET", `${repo(r)}/tree`, q),
     /** The directory's README, or null when it has none. */
     readme: (r: string, q: { ref?: string; path?: string }) =>
       call<Readme>("GET", `${repo(r)}/readme`, q).catch((e) => {
-        if (e instanceof ApiError && e.status === 404 && /README/.test(e.message)) return null;
+        if (
+          e instanceof ApiError &&
+          e.status === 404 &&
+          /README/.test(e.message)
+        )
+          return null;
         throw e;
       }),
     /** The record summary (docs/API.md "The record summary"): one Repo DO read; 404 without `.githost/`. */
-    record: (r: string) => call<import("./record").Record>("GET", `${repo(r)}/record`),
-    blob: (r: string, q: { ref?: string; path: string }) => call<Blob>("GET", `${repo(r)}/blob`, q),
+    record: (r: string) =>
+      call<import("./record").Record>("GET", `${repo(r)}/record`),
+    blob: (r: string, q: { ref?: string; path: string }) =>
+      call<Blob>("GET", `${repo(r)}/blob`, q),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
-    highlight: (r: string, q: { ref?: string; path: string }) => call<Highlight>("GET", `${repo(r)}/highlight`, q),
+    highlight: (r: string, q: { ref?: string; path: string }) =>
+      call<Highlight>("GET", `${repo(r)}/highlight`, q),
 
     /** Pull requests across every repository the caller reads: one page (limit ≤ 100), `cursor` for the next. */
-    reviewIndex: (q: { state?: string; order?: "recent" | "waiting"; limit?: number; after?: string; repo?: string } = {}) =>
-      call<ReviewPage>("GET", "/pulls", q),
-    compare: (r: string, q: { base: string; head: string; page?: number; hl?: 1 }) => call<Compare>("GET", `${repo(r)}/compare`, q),
+    reviewIndex: (
+      q: {
+        state?: string;
+        order?: "recent" | "waiting";
+        limit?: number;
+        after?: string;
+        repo?: string;
+      } = {},
+    ) => call<ReviewPage>("GET", "/pulls", q),
+    compare: (
+      r: string,
+      q: { base: string; head: string; page?: number; hl?: 1 },
+    ) => call<Compare>("GET", `${repo(r)}/compare`, q),
     /** History of a file or directory; `next` is the cursor for the following page. */
-    history: async (r: string, q: { ref?: string; path: string; limit?: number; cursor?: string }): Promise<HistoryPage> => {
-      const { data, headers } = await send<Commit[]>("GET", `${repo(r)}/commits`, q);
-      const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get("link") ?? "")?.[1];
-      return { commits: data, next: link ? new URL(link, "http://x").searchParams.get("cursor") : null };
+    history: async (
+      r: string,
+      q: { ref?: string; path: string; limit?: number; cursor?: string },
+    ): Promise<HistoryPage> => {
+      const { data, headers } = await send<Commit[]>(
+        "GET",
+        `${repo(r)}/commits`,
+        q,
+      );
+      const link = /<([^>]+)>;\s*rel="next"/.exec(
+        headers.get("link") ?? "",
+      )?.[1];
+      return {
+        commits: data,
+        next: link
+          ? new URL(link, "http://x").searchParams.get("cursor")
+          : null,
+      };
     },
     /** Everyone who holds a role on a repository, from every source (GitHub's collaborators with
      *  affiliation=all, plus our `sources`): a page by login, and `after` for the next from its Link. One call. */
-    people: async (r: string, q: { after?: string; per_page?: number } = {}): Promise<{ items: unknown[]; next: string | null; trimmed: boolean }> => {
-      const { data, headers } = await send<unknown[]>("GET", `${v3(r)}/collaborators`, { affiliation: "all", per_page: q.per_page ?? 100, ...(q.after ? { after: q.after } : {}) });
-      const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get("link") ?? "")?.[1];
+    people: async (
+      r: string,
+      q: { after?: string; per_page?: number } = {},
+    ): Promise<{ items: unknown[]; next: string | null; trimmed: boolean }> => {
+      const { data, headers } = await send<unknown[]>(
+        "GET",
+        `${v3(r)}/collaborators`,
+        {
+          affiliation: "all",
+          per_page: q.per_page ?? 100,
+          ...(q.after ? { after: q.after } : {}),
+        },
+      );
+      const link = /<([^>]+)>;\s*rel="next"/.exec(
+        headers.get("link") ?? "",
+      )?.[1];
       // Trimmed: a reader outside the owning org sees direct grants, the owner and admins, not the org's members and teams.
-      return { items: data ?? [], next: link ? new URL(link, "http://x").searchParams.get("after") : null, trimmed: headers.get("x-githost-people") === "trimmed" };
+      return {
+        items: data ?? [],
+        next: link ? new URL(link, "http://x").searchParams.get("after") : null,
+        trimmed: headers.get("x-githost-people") === "trimmed",
+      };
     },
-    blame: (r: string, q: { ref?: string; path: string; ranges?: string }) => call<Blame>("GET", `${repo(r)}/blame`, q),
-    branches: (r: string, q: { page?: number; per_page?: number } = {}) => call<Branches>("GET", `${repo(r)}/branches`, q),
+    blame: (r: string, q: { ref?: string; path: string; ranges?: string }) =>
+      call<Blame>("GET", `${repo(r)}/blame`, q),
+    branches: (r: string, q: { page?: number; per_page?: number } = {}) =>
+      call<Branches>("GET", `${repo(r)}/branches`, q),
     /** A page of tags, newest first, each with its release (one call). */
-    tags: (r: string, q: { page?: number; per_page?: number } = {}) => call<Tags>("GET", `${repo(r)}/tags`, q),
+    tags: (r: string, q: { page?: number; per_page?: number } = {}) =>
+      call<Tags>("GET", `${repo(r)}/tags`, q),
     /** A page of releases, newest first (drafts for writers), notes rendered (`body_html`). */
-    releases: (r: string, q: { page?: number; per_page?: number } = {}) => list<Release>(`${v3(r)}/releases`, q, HTML_JSON),
+    releases: (r: string, q: { page?: number; per_page?: number } = {}) =>
+      list<Release>(`${v3(r)}/releases`, q, HTML_JSON),
     /** One release by its tag (writers also find drafts), notes rendered. */
-    releaseByTag: (r: string, tag: string) => call<Release>("GET", `${v3(r)}/releases/tags/${tag.split("/").map(seg).join("/")}`, undefined, undefined, HTML_JSON),
+    releaseByTag: (r: string, tag: string) =>
+      call<Release>(
+        "GET",
+        `${v3(r)}/releases/tags/${tag.split("/").map(seg).join("/")}`,
+        undefined,
+        undefined,
+        HTML_JSON,
+      ),
 
     /** Who works in the viewer's space, or with `org` in that org's (its members only). */
-    agents: (org?: string) => call<Principal[]>("GET", "/agents", org ? { org } : undefined),
+    agents: (org?: string) =>
+      call<Principal[]>("GET", "/agents", org ? { org } : undefined),
     /** Rotate: a new token, the old one and every session end at once (admin, or oneself). */
-    rotateToken: (name: string) => call<{ name: string; token: string }>("POST", `/principals/${seg(name)}/token`),
+    rotateToken: (name: string) =>
+      call<{ name: string; token: string }>(
+        "POST",
+        `/principals/${seg(name)}/token`,
+      ),
     /** Revoke: no token works for `name` any more; its history stays (admin). */
-    revokeToken: (name: string) => call<void>("DELETE", `/principals/${seg(name)}/token`),
+    revokeToken: (name: string) =>
+      call<void>("DELETE", `/principals/${seg(name)}/token`),
     agent: (name: string) => call<Principal>("GET", `/agents/${seg(name)}`),
-    activity: (name: string, q: { after?: string; limit?: number; last?: number } = {}) =>
-      call<EventPage>("GET", `/agents/${seg(name)}/activity`, { types: SHOWN_TYPES, ...q }),
-    events: (q: { after?: string; limit?: number; last?: number; repo?: string; types?: string } = {}) =>
-      call<EventPage>("GET", "/events", { types: SHOWN_TYPES, ...q }),
+    activity: (
+      name: string,
+      q: { after?: string; limit?: number; last?: number } = {},
+    ) =>
+      call<EventPage>("GET", `/agents/${seg(name)}/activity`, {
+        types: SHOWN_TYPES,
+        ...q,
+      }),
+    events: (
+      q: {
+        after?: string;
+        limit?: number;
+        last?: number;
+        repo?: string;
+        types?: string;
+      } = {},
+    ) => call<EventPage>("GET", "/events", { types: SHOWN_TYPES, ...q }),
   };
 }
 

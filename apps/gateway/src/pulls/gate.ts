@@ -7,7 +7,13 @@ import { legacyVerdictCounts, reviewCheck } from "../repo/decisions";
 import { requiredChecksState } from "../ci/store";
 import { readMeta } from "../repo/access";
 import { ZERO_ID } from "../wire";
-import { effectiveRule, listRules, runnerContexts, type Rule, type StoredRule } from "./protection";
+import {
+  effectiveRule,
+  listRules,
+  runnerContexts,
+  type Rule,
+  type StoredRule,
+} from "./protection";
 import { unresolvedThreads } from "./threads";
 import { codeOwnerReview } from "./owners";
 
@@ -22,8 +28,15 @@ export type Blocker = {
   scope: "pull" | "you";
 };
 
-export type MethodState = { state: "up-to-date" | "fast-forward" | "clean" | "conflict"; conflicts: string[] };
-export type Methods = { merge: MethodState; squash: MethodState; rebase: MethodState };
+export type MethodState = {
+  state: "up-to-date" | "fast-forward" | "clean" | "conflict";
+  conflicts: string[];
+};
+export type Methods = {
+  merge: MethodState;
+  squash: MethodState;
+  rebase: MethodState;
+};
 
 export interface Gate {
   /** The pattern whose rule applies to the base, or null if unprotected. */
@@ -42,7 +55,14 @@ export interface Gate {
   blockers: Blocker[];
   /** Non-required checks failing at the head (GitHub's `unstable`). */
   failing: string[];
-  mergeableState: "draft" | "dirty" | "blocked" | "behind" | "unstable" | "clean" | "unknown";
+  mergeableState:
+    | "draft"
+    | "dirty"
+    | "blocked"
+    | "behind"
+    | "unstable"
+    | "clean"
+    | "unknown";
 }
 
 export interface Who {
@@ -66,9 +86,23 @@ export function ruleFor(sql: SqlStorage, ref: string): StoredRule | null {
  * `methods`: mergeability just computed for (head, tip), else the stored check is used if it is
  * for this head and tip.
  */
-export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, methods: Methods | null = null): Gate | null {
+export function gate(
+  sql: SqlStorage,
+  n: number,
+  who: Who,
+  tip: string | null,
+  methods: Methods | null = null,
+): Gate | null {
   const r = sql
-    .exec<{ author: string; state: string; head: string; target: string; revision: number; draft: number; checked: string | null }>(
+    .exec<{
+      author: string;
+      state: string;
+      head: string;
+      target: string;
+      revision: number;
+      draft: number;
+      checked: string | null;
+    }>(
       "SELECT author, state, head, target, revision, draft, checked FROM reviews WHERE id = ?",
       n,
     )
@@ -80,15 +114,38 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   const add = (b: Blocker) => blockers.push(b);
 
   if (!methods && r.checked) {
-    const c = JSON.parse(r.checked) as { head: string; tip: string; methods?: Methods; mergeable?: string };
-    if (c.head === r.head && c.tip === (tip ?? ZERO_ID) && c.methods) methods = c.methods;
+    const c = JSON.parse(r.checked) as {
+      head: string;
+      tip: string;
+      methods?: Methods;
+      mergeable?: string;
+    };
+    if (c.head === r.head && c.tip === (tip ?? ZERO_ID) && c.methods)
+      methods = c.methods;
   }
   const checked = methods !== null || !tip;
 
-  if (r.draft) add({ rule: "draft", reason: "draft", hint: "mark it ready for review first", scope: "pull" });
-  if (rule?.lock) add({ rule: "lock_branch", reason: "locked", hint: `${branch(r.target)} is locked: a maintainer unlocks it in its protection rule`, scope: "pull" });
+  if (r.draft)
+    add({
+      rule: "draft",
+      reason: "draft",
+      hint: "mark it ready for review first",
+      scope: "pull",
+    });
+  if (rule?.lock)
+    add({
+      rule: "lock_branch",
+      reason: "locked",
+      hint: `${branch(r.target)} is locked: a maintainer unlocks it in its protection rule`,
+      scope: "pull",
+    });
   if (methods?.merge.state === "conflict")
-    add({ rule: "conflict", reason: "conflict", hint: `the author rebases onto ${branch(r.target)} and pushes a new revision (conflicts: ${methods.merge.conflicts.slice(0, 5).join(", ")})`, scope: "pull" });
+    add({
+      rule: "conflict",
+      reason: "conflict",
+      hint: `the author rebases onto ${branch(r.target)} and pushes a new revision (conflicts: ${methods.merge.conflicts.slice(0, 5).join(", ")})`,
+      scope: "pull",
+    });
 
   // Approvals that count: each reviewer's latest approve/reject verdict, not dismissed; on the
   // current revision unless stale approvals are kept; never the author's.
@@ -97,7 +154,8 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   const delegated: Record<string, string[]> = {};
   /** "kim (delegated by lee → bot2)": how the gate's reasons cite an approval's chain. */
   // biome-ignore lint/suspicious/noExplicitAny: delegated_by holds logins (older rows) or users
-  const via = (by: string, chain: any[]) => `${by} (delegated by ${chain.map((x) => (typeof x === "string" ? x : x?.login)).join(" → ")})`;
+  const via = (by: string, chain: any[]) =>
+    `${by} (delegated by ${chain.map((x) => (typeof x === "string" ? x : x?.login)).join(" → ")})`;
   /** Approvals given under delegation that don't count here (the author rule on this base). */
   const refusedDelegated: string[] = [];
   let required = 0;
@@ -115,10 +173,26 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
     const rv = rule.reviews;
     required = rv.count;
     const pusher = rv.lastPush
-      ? (sql.exec<{ by: string }>("SELECT by FROM revisions WHERE review = ? AND revision = ?", n, r.revision).toArray()[0]?.by ?? r.author)
+      ? (sql
+          .exec<{ by: string }>(
+            "SELECT by FROM revisions WHERE review = ? AND revision = ?",
+            n,
+            r.revision,
+          )
+          .toArray()[0]?.by ?? r.author)
       : null;
     const latest = sql
-      .exec<{ by: string; byKind: string; byId: number | null; byOwner: string | null; byOwnerId: number | null; byChain: string | null; state: string; revision: number; via: string | null }>(
+      .exec<{
+        by: string;
+        byKind: string;
+        byId: number | null;
+        byOwner: string | null;
+        byOwnerId: number | null;
+        byChain: string | null;
+        state: string;
+        revision: number;
+        via: string | null;
+      }>(
         `SELECT v.by, v.by_kind AS byKind, v.by_id AS byId, v.by_owner AS byOwner, v.by_owner_id AS byOwnerId, v.by_chain AS byChain, v.state, v.revision, v.delegated_by AS via FROM verdicts v
          WHERE v.review = ? AND v.verdict IN ('approve', 'reject')
            AND v.id = (SELECT MAX(id) FROM verdicts w WHERE w.review = v.review AND w.by = v.by AND w.verdict IN ('approve', 'reject'))
@@ -134,17 +208,38 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
           // The author rule by canDecide (the author and the author's own Bots never count).
           // ≤100 verdicts, each a few indexed single-row reads in this DO: no subrequests.
           (v.byId == null
-            ? legacyVerdictCounts({ login: v.by, kind: v.byKind, owner: v.byOwner }, { login: r.author })
-            : reviewCheck(sql, n, { id: v.byId, login: v.by, type: v.byKind === "agent" ? "Bot" : "User", owner: v.byOwner, ownerId: v.byOwnerId, ...(v.byChain ? { chainIds: JSON.parse(v.byChain) as number[] } : {}), role: "write" }).ok) &&
+            ? legacyVerdictCounts(
+                { login: v.by, kind: v.byKind, owner: v.byOwner },
+                { login: r.author },
+              )
+            : reviewCheck(sql, n, {
+                id: v.byId,
+                login: v.by,
+                type: v.byKind === "agent" ? "Bot" : "User",
+                owner: v.byOwner,
+                ownerId: v.byOwnerId,
+                ...(v.byChain
+                  ? { chainIds: JSON.parse(v.byChain) as number[] }
+                  : {}),
+                role: "write",
+              }).ok) &&
           (!rv.dismissStale || v.revision === r.revision) &&
           (!pusher || v.by !== pusher),
       )
       .map((v) => v.by)
       .sort();
     for (const v of latest)
-      if (v.via && approvals.includes(v.by)) delegated[v.by] = JSON.parse(v.via);
-      else if (v.via && v.state === "APPROVED" && (!rv.dismissStale || v.revision === r.revision)) refusedDelegated.push(via(v.by, JSON.parse(v.via)));
-    const changes = latest.filter((v) => v.state === "CHANGES_REQUESTED").map((v) => v.by);
+      if (v.via && approvals.includes(v.by))
+        delegated[v.by] = JSON.parse(v.via);
+      else if (
+        v.via &&
+        v.state === "APPROVED" &&
+        (!rv.dismissStale || v.revision === r.revision)
+      )
+        refusedDelegated.push(via(v.by, JSON.parse(v.via)));
+    const changes = latest
+      .filter((v) => v.state === "CHANGES_REQUESTED")
+      .map((v) => v.by);
     if (changes.length)
       add({
         rule: "required_pull_request_reviews",
@@ -158,7 +253,11 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
         rule: "required_pull_request_reviews",
         reason: "approval required",
         hint: `${branch(r.target)} is protected: it needs ${more} more approving review${more === 1 ? "" : "s"} of head ${short(r.head)} from someone with write access${pusher ? ` other than ${pusher}, who pushed it` : ""}${
-          Object.keys(delegated).length ? `; counted: ${Object.entries(delegated).map(([b, c]) => via(b, c)).join(", ")}` : ""
+          Object.keys(delegated).length
+            ? `; counted: ${Object.entries(delegated)
+                .map(([b, c]) => via(b, c))
+                .join(", ")}`
+            : ""
         }${refusedDelegated.length ? `; not counted on ${branch(r.target)}: ${refusedDelegated.join(", ")}, the author's side (delegation never approves a change for its author here)` : ""}`,
         scope: "pull",
       });
@@ -167,7 +266,12 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
     if (rv.codeOwners) {
       const o = codeOwnerReview(sql, n, approvals);
       if (!o.known)
-        add({ rule: "require_code_owner_reviews", reason: "code owners pending", hint: `code owners for head ${short(r.head)} aren't known yet: they're worked out with mergeability (open the pull request, or merge again)`, scope: "pull" });
+        add({
+          rule: "require_code_owner_reviews",
+          reason: "code owners pending",
+          hint: `code owners for head ${short(r.head)} aren't known yet: they're worked out with mergeability (open the pull request, or merge again)`,
+          scope: "pull",
+        });
       else if (o.truncated)
         add({
           rule: "require_code_owner_reviews",
@@ -179,7 +283,12 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
         add({
           rule: "require_code_owner_reviews",
           reason: "code owner review required",
-          hint: `approval needed from ${o.needed.slice(0, 5).map((set) => set.map((x) => `@${x}`).join(" or ")).join("; ")}${o.needed.length > 5 ? ` and ${o.needed.length - 5} more owner sets` : ""}`,
+          hint: `approval needed from ${o.needed
+            .slice(0, 5)
+            .map((set) => set.map((x) => `@${x}`).join(" or "))
+            .join(
+              "; ",
+            )}${o.needed.length > 5 ? ` and ${o.needed.length - 5} more owner sets` : ""}`,
           scope: "pull",
         });
     }
@@ -198,12 +307,27 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
   }
 
   if (rule?.checks?.contexts.length) {
-    const c = requiredChecksState(sql, r.head, rule.checks.contexts, runnerContexts(rule.checks));
+    const c = requiredChecksState(
+      sql,
+      r.head,
+      rule.checks.contexts,
+      runnerContexts(rule.checks),
+    );
     if (c.failing.length)
-      add({ rule: "required_status_checks", reason: "checks failing", hint: `required checks failed at ${short(r.head)}: ${c.failing.join(", ")}; fix and push`, scope: "pull" });
+      add({
+        rule: "required_status_checks",
+        reason: "checks failing",
+        hint: `required checks failed at ${short(r.head)}: ${c.failing.join(", ")}; fix and push`,
+        scope: "pull",
+      });
     else if (c.missing.length || c.pending.length) {
       const waiting = [...c.missing, ...c.pending];
-      add({ rule: "required_status_checks", reason: "checks pending", hint: `waiting for required checks at ${short(r.head)}: ${waiting.join(", ")}`, scope: "pull" });
+      add({
+        rule: "required_status_checks",
+        reason: "checks pending",
+        hint: `waiting for required checks at ${short(r.head)}: ${waiting.join(", ")}`,
+        scope: "pull",
+      });
     }
     // The rule wants githost's runner (app_id 15368) and only a report of the context exists:
     // someone posted it through the API. It's shown, and it doesn't count.
@@ -220,29 +344,64 @@ export function gate(sql: SqlStorage, n: number, who: Who, tip: string | null, m
     }
   }
   // Strict: the head must contain the base's tip (its merge would be a fast-forward).
-  const behind = !!tip && !!methods && methods.merge.state !== "fast-forward" && methods.merge.state !== "up-to-date";
+  const behind =
+    !!tip &&
+    !!methods &&
+    methods.merge.state !== "fast-forward" &&
+    methods.merge.state !== "up-to-date";
   if (rule?.checks?.strict && behind)
-    add({ rule: "strict", reason: "behind", hint: `the head is behind ${branch(r.target)}: merge or rebase ${branch(r.target)} into it and push, so checks run on what will land`, scope: "pull" });
+    add({
+      rule: "strict",
+      reason: "behind",
+      hint: `the head is behind ${branch(r.target)}: merge or rebase ${branch(r.target)} into it and push, so checks run on what will land`,
+      scope: "pull",
+    });
 
   // This caller: whoever merges must have approved (githost's rule), so never the author.
-  if (rule?.reviews?.mergerApproval && who.name && !approvals.includes(who.name))
+  if (
+    rule?.reviews?.mergerApproval &&
+    who.name &&
+    !approvals.includes(who.name)
+  )
     add(
       who.name === r.author
-        ? { rule: "require_merger_approval", reason: "author", hint: "on a protected branch an approver merges, never the author", scope: "you" }
-        : { rule: "require_merger_approval", reason: "approval required", hint: "approve the current head yourself, then merge", scope: "you" },
+        ? {
+            rule: "require_merger_approval",
+            reason: "author",
+            hint: "on a protected branch an approver merges, never the author",
+            scope: "you",
+          }
+        : {
+            rule: "require_merger_approval",
+            reason: "approval required",
+            hint: "approve the current head yourself, then merge",
+            scope: "you",
+          },
     );
 
   // A merge queue on the base: it merges, not this caller (pulls/queue.ts). Scope `you`, so
   // mergeable_state stays what the rest says (gh reads CLEAN and enqueues); admins skip it
   // unless admins are enforced, as GitHub's --admin does.
   if (rule?.mergeQueue)
-    add({ rule: "merge_queue", reason: "merge queue required", hint: `${branch(r.target)} merges through its merge queue: add the pull request to it (gh pr merge --auto, or PUT /pulls/${n}/queue)`, scope: "you" });
+    add({
+      rule: "merge_queue",
+      reason: "merge queue required",
+      hint: `${branch(r.target)} merges through its merge queue: add the pull request to it (gh pr merge --auto, or PUT /pulls/${n}/queue)`,
+      scope: "you",
+    });
 
   // Bypass: listed actors skip the review requirements; admins skip everything unless enforced.
   const adminSkips = who.admin && rule !== null && !rule.enforceAdmins;
   const listed = !!who.name && !!rule?.bypass.includes(who.name);
   const skippable = (b: Blocker) =>
-    b.rule !== "draft" && b.rule !== "conflict" && b.rule !== "lock_branch" && (adminSkips || (listed && (b.rule === "required_pull_request_reviews" || b.rule === "require_code_owner_reviews" || b.rule === "require_merger_approval")));
+    b.rule !== "draft" &&
+    b.rule !== "conflict" &&
+    b.rule !== "lock_branch" &&
+    (adminSkips ||
+      (listed &&
+        (b.rule === "required_pull_request_reviews" ||
+          b.rule === "require_code_owner_reviews" ||
+          b.rule === "require_merger_approval")));
   const bypassed = blockers.filter(skippable);
 
   // GitHub's unstable: checks that aren't required are failing at the head.
@@ -282,7 +441,11 @@ function failingChecks(sql: SqlStorage, sha: string): string[] {
   let names: string[];
   try {
     names = sql
-      .exec<{ name: string }>("SELECT DISTINCT name FROM ci_checks WHERE head_sha = ? UNION SELECT DISTINCT context FROM ci_statuses WHERE sha = ? LIMIT 50", sha, sha)
+      .exec<{ name: string }>(
+        "SELECT DISTINCT name FROM ci_checks WHERE head_sha = ? UNION SELECT DISTINCT context FROM ci_statuses WHERE sha = ? LIMIT 50",
+        sha,
+        sha,
+      )
       .toArray()
       .map((x) => x.name);
   } catch {

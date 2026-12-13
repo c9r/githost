@@ -183,7 +183,11 @@ export function migrateCollab(storage: DurableObjectStorage): void {
     }
   }
   sql.exec(INDEXES);
-  const v = Number(sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'collab_schema'").toArray()[0]?.v ?? 0);
+  const v = Number(
+    sql
+      .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'collab_schema'")
+      .toArray()[0]?.v ?? 0,
+  );
   if (v >= COLLAB_SCHEMA) return;
   storage.transactionSync(() => {
     // Every review becomes a pull request with the same number.
@@ -201,7 +205,12 @@ export function migrateCollab(storage: DurableObjectStorage): void {
     // Comments with a path are review comments, anchored to their revision's head, right side.
     sql.exec(`UPDATE comments SET commit_id = (SELECT head FROM revisions r WHERE r.review = comments.review AND r.revision = comments.revision),
       side = 'RIGHT', original_line = line WHERE path IS NOT NULL AND commit_id IS NULL`);
-    sql.exec("UPDATE comments SET original_commit_id = commit_id WHERE original_commit_id IS NULL AND commit_id IS NOT NULL");
-    sql.exec("INSERT OR REPLACE INTO meta VALUES ('collab_schema', ?)", String(COLLAB_SCHEMA));
+    sql.exec(
+      "UPDATE comments SET original_commit_id = commit_id WHERE original_commit_id IS NULL AND commit_id IS NOT NULL",
+    );
+    sql.exec(
+      "INSERT OR REPLACE INTO meta VALUES ('collab_schema', ?)",
+      String(COLLAB_SCHEMA),
+    );
   });
 }

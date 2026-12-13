@@ -39,62 +39,131 @@ export function intParam(v: string | null, def: number): number | null {
   return Number.isInteger(n) && n >= 1 ? n : null;
 }
 
-export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise<Response> {
+export async function searchApi(
+  req: Request,
+  env: SearchEnv,
+  url: URL,
+): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, "");
   const ix = /^\/api\/v3\/search\/index\/([^/]+(?:\/[^/]+)?)$/.exec(path);
-  if (ix && req.method === "GET") return indexStatus(req, env, decodeURIComponent(ix[1]));
-  if (["/api/v3/search/repositories", "/api/v3/search/commits", "/api/v3/search/issues", "/api/v3/search/reindex"].includes(path))
-    return metaApi(req, env, url, path.slice("/api/v3/search/".length) as "repositories" | "commits" | "issues" | "reindex");
-  if (path !== "/api/v3/search/code") return json({ message: "Not Found", documentation_url: DOCS }, 404);
-  if (req.method !== "GET" && req.method !== "HEAD") return json({ message: "Method Not Allowed" }, 405);
+  if (ix && req.method === "GET")
+    return indexStatus(req, env, decodeURIComponent(ix[1]));
+  if (
+    [
+      "/api/v3/search/repositories",
+      "/api/v3/search/commits",
+      "/api/v3/search/issues",
+      "/api/v3/search/reindex",
+    ].includes(path)
+  )
+    return metaApi(
+      req,
+      env,
+      url,
+      path.slice("/api/v3/search/".length) as
+        | "repositories"
+        | "commits"
+        | "issues"
+        | "reindex",
+    );
+  if (path !== "/api/v3/search/code")
+    return json({ message: "Not Found", documentation_url: DOCS }, 404);
+  if (req.method !== "GET" && req.method !== "HEAD")
+    return json({ message: "Method Not Allowed" }, 405);
   const sp = url.searchParams;
   const q = sp.get("q") ?? "";
   const page = intParam(sp.get("page"), 1);
   const perPage = intParam(sp.get("per_page"), 30);
-  if (page === null || perPage === null) return invalid("page and per_page must be positive integers");
+  if (page === null || perPage === null)
+    return invalid("page and per_page must be positive integers");
   const per = Math.min(perPage, 100);
-  if (!q.trim()) return invalid("Validation Failed", [{ resource: "Search", field: "q", code: "missing" }]);
+  if (!q.trim())
+    return invalid("Validation Failed", [
+      { resource: "Search", field: "q", code: "missing" },
+    ]);
   if ((page - 1) * per >= MAX_RESULTS)
     return invalid("Only the first 1000 search results are available");
   const parsed = parseQuery(q);
-  if (!parsed.text.trim()) return invalid("Validation Failed", [{ resource: "Search", field: "q", code: "missing", message: "a search term is required besides qualifiers" }]);
+  if (!parsed.text.trim())
+    return invalid("Validation Failed", [
+      {
+        resource: "Search",
+        field: "q",
+        code: "missing",
+        message: "a search term is required besides qualifiers",
+      },
+    ]);
 
   // Which repositories: those named by repo: (each must be readable, as GitHub); one Repo DO call
   // each, which checks access and returns the code index's manifest. Forks named by repo: are
   // searched; fork:only keeps only those (fork:true is accepted: a named fork is searched anyway).
   if (!parsed.repos) return missingScope("code");
-  const asked = await askRepos(env, req, parsed.repos, () => ({ kind: "code" }));
+  const asked = await askRepos(env, req, parsed.repos, () => ({
+    kind: "code",
+  }));
   if (asked instanceof Response) return asked;
   const answers = asked.results.filter((r) => parsed.fork !== "only" || r.fork);
   // The engine knows a repository by its storage key (`r<id>`), the middle of its segment keys.
-  const engineKey = (m: Manifest) => /^search\/([^/]+)\//.exec(m.segments[0]?.key ?? "")?.[1] ?? null;
-  const indexed = answers.filter((r) => r.manifest && engineKey(r.manifest) !== null);
-  const manifests = indexed.map((r) => ({ repo: handleOf(r.repo), ...r.manifest! }));
+  const engineKey = (m: Manifest) =>
+    /^search\/([^/]+)\//.exec(m.segments[0]?.key ?? "")?.[1] ?? null;
+  const indexed = answers.filter(
+    (r) => r.manifest && engineKey(r.manifest) !== null,
+  );
+  const manifests = indexed.map((r) => ({
+    repo: handleOf(r.repo),
+    ...r.manifest!,
+  }));
   const handleByKey = new Map(manifests.map((m) => [engineKey(m)!, m.repo]));
   // Repositories with code but no current index yet (named in the answer, our addition).
-  const unindexed = answers.filter((r) => !r.empty && !r.manifest).map((r) => handleOf(r.repo));
+  const unindexed = answers
+    .filter((r) => !r.empty && !r.manifest)
+    .map((r) => handleOf(r.repo));
   const behind = answers.some((r) => r.incomplete);
-  let result: EngineQueryResult = { total_count: 0, incomplete_results: false, items: [] };
+  let result: EngineQueryResult = {
+    total_count: 0,
+    incomplete_results: false,
+    items: [],
+  };
   {
     // Always asked, even with nothing indexed, so an unreadable query is a 422 either way.
     const at = manifests.length ? engineKey(manifests[0])! : "r0";
-    const res = await engineFetch(env, `${env.ENGINE_URL}/repos/${encodeURIComponent(at)}/search/query`, {
-      method: "POST",
-      headers: { "x-githost-secret": env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
-      body: JSON.stringify({
-        repos: manifests.map((m) => ({ repo: engineKey(m), commit: m.indexed, segments: m.segments.map((s) => s.key) })),
-        q: parsed.text,
-        page,
-        per_page: per,
-      }),
-    });
+    const res = await engineFetch(
+      env,
+      `${env.ENGINE_URL}/repos/${encodeURIComponent(at)}/search/query`,
+      {
+        method: "POST",
+        headers: {
+          "x-githost-secret": env.INTERNAL_SECRET ?? "",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          repos: manifests.map((m) => ({
+            repo: engineKey(m),
+            commit: m.indexed,
+            segments: m.segments.map((s) => s.key),
+          })),
+          q: parsed.text,
+          page,
+          per_page: per,
+        }),
+      },
+    );
     if (res.status === 400 || res.status === 422) {
       const e = (await res.json().catch(() => ({}))) as { error?: string };
-      return invalid(e.error ?? "invalid query", [{ resource: "Search", field: "q", code: "invalid", message: e.error }]);
+      return invalid(e.error ?? "invalid query", [
+        { resource: "Search", field: "q", code: "invalid", message: e.error },
+      ]);
     }
-    if (!res.ok) return json({ message: `search engine unavailable (${res.status})` }, 503);
+    if (!res.ok)
+      return json(
+        { message: `search engine unavailable (${res.status})` },
+        503,
+      );
     result = (await res.json()) as EngineQueryResult;
-    result.items = result.items.map((it) => ({ ...it, repo: handleByKey.get(it.repo) ?? it.repo }));
+    result.items = result.items.map((it) => ({
+      ...it,
+      repo: handleByKey.get(it.repo) ?? it.repo,
+    }));
   }
   const commits = new Map(manifests.map((m) => [m.repo, m.indexed]));
   const origin = publicOrigin(env, url);
@@ -102,7 +171,8 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
   const body = {
     total_count: result.total_count,
     // Also incomplete while a named repository's index is missing or behind its default branch.
-    incomplete_results: result.incomplete_results || behind || unindexed.length > 0,
+    incomplete_results:
+      result.incomplete_results || behind || unindexed.length > 0,
     ...(unindexed.length ? { unindexed: unindexed.map(fullOf) } : {}),
     items: result.items.map((it) => {
       const api = apiUrl(origin, it.repo);
@@ -126,7 +196,10 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
                 property: "content",
                 fragment: m.text,
                 line: m.line,
-                matches: m.ranges.map(([s, e]) => ({ text: m.text.slice(s, e), indices: [s, e] })),
+                matches: m.ranges.map(([s, e]) => ({
+                  text: m.text.slice(s, e),
+                  indices: [s, e],
+                })),
               })),
             }
           : {}),
@@ -134,14 +207,28 @@ export async function searchApi(req: Request, env: SearchEnv, url: URL): Promise
     }),
   };
   const res = json(body);
-  if (textMatch) res.headers.set("x-github-media-type", "github.v3; param=text-match; format=json");
-  const link = links(new URL(url.pathname + url.search, origin), page, per, Math.min(result.total_count, MAX_RESULTS));
+  if (textMatch)
+    res.headers.set(
+      "x-github-media-type",
+      "github.v3; param=text-match; format=json",
+    );
+  const link = links(
+    new URL(url.pathname + url.search, origin),
+    page,
+    per,
+    Math.min(result.total_count, MAX_RESULTS),
+  );
   if (link) res.headers.set("link", link);
   return req.method === "HEAD" ? new Response(null, res) : res;
 }
 
 /** GitHub's pagination Link header: next, last, first, prev. */
-export function links(url: URL, page: number, per: number, total: number): string | null {
+export function links(
+  url: URL,
+  page: number,
+  per: number,
+  total: number,
+): string | null {
   const last = Math.max(1, Math.ceil(total / per));
   const at = (n: number) => {
     const u = new URL(url);
@@ -151,7 +238,8 @@ export function links(url: URL, page: number, per: number, total: number): strin
   };
   const out: string[] = [];
   if (page > 1) out.push(`${at(page - 1)}; rel="prev"`);
-  if (page < last) out.push(`${at(page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
+  if (page < last)
+    out.push(`${at(page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
   if (page > 1) out.push(`${at(1)}; rel="first"`);
   return out.length ? out.join(", ") : null;
 }
@@ -161,10 +249,15 @@ export function links(url: URL, page: number, per: number, total: number): strin
  * the caller reads, so an agent can tell whether its push is searchable yet. Subrequests:
  * Account DO 1 + Repo DO 1.
  */
-async function indexStatus(req: Request, env: SearchEnv, repo: string): Promise<Response> {
+async function indexStatus(
+  req: Request,
+  env: SearchEnv,
+  repo: string,
+): Promise<Response> {
   const name = handleOf(repo);
   const asked = await askRepos(env, req, [name], () => ({ kind: "index" }));
-  if (asked instanceof Response) return asked.status === 422 ? json({ message: "Not Found" }, 404) : asked;
+  if (asked instanceof Response)
+    return asked.status === 422 ? json({ message: "Not Found" }, 404) : asked;
   const m = asked.results[0].manifest ?? null;
   return json({
     repository: fullOf(name),

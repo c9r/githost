@@ -18,7 +18,8 @@ import type { RepoEvent } from "../events/emit";
 import { parseRepo, storageKey } from "../accounts/names";
 
 /** Handles (`name` for acceptance repositories, else `owner/name`) name Repo DOs by full name. */
-const stubOf = (env: Env, handle: string) => repoStub(env, parseRepo(handle)?.full ?? handle);
+const stubOf = (env: Env, handle: string) =>
+  repoStub(env, parseRepo(handle)?.full ?? handle);
 
 /** A fork push, as the push event (MODEL.md §5) carries it to collab's consumer. */
 export interface ForkPush {
@@ -63,20 +64,42 @@ export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
   const l = (e.payload as { fork_links?: ForkLinks }).fork_links;
   if (!l) return;
   const gone = storageKey(e.repo.id);
-  const a = { name: e.actor.login, kind: e.actor.kind as Kind, id: e.actor.id || undefined };
+  const a = {
+    name: e.actor.login,
+    kind: e.actor.kind as Kind,
+    id: e.actor.id || undefined,
+  };
   for (const o of l.outgoing_pulls.slice(0, FORK_LINKS_ON_DELETE)) {
-    const r = await stubOf(env, o.base).collab({ ...a, repo: o.base }, { op: "forkGone", n: o.number, headKey: gone });
-    if ("error" in r) console.error(`fork deleted: ${o.base}#${o.number}: ${r.error}`);
+    const r = await stubOf(env, o.base).collab(
+      { ...a, repo: o.base },
+      { op: "forkGone", n: o.number, headKey: gone },
+    );
+    if ("error" in r)
+      console.error(`fork deleted: ${o.base}#${o.number}: ${r.error}`);
   }
-  for (const f of l.incoming_forks.slice(0, FORK_LINKS_ON_DELETE)) await stubOf(env, f.repo).unlinkBase(gone);
+  for (const f of l.incoming_forks.slice(0, FORK_LINKS_ON_DELETE))
+    await stubOf(env, f.repo).unlinkBase(gone);
 }
 
 /** The push event (RepoEvent) as a ForkPush, or null if it names no outgoing pull requests. */
 export function forkPushOf(e: RepoEvent): ForkPush | null {
-  const p = e.payload as { ref?: string; after?: string; outgoing_pulls?: { base: string; base_key: string; number: number }[] };
-  if (e.type !== "push" || !p.ref || !p.after || !p.outgoing_pulls?.length) return null;
+  const p = e.payload as {
+    ref?: string;
+    after?: string;
+    outgoing_pulls?: { base: string; base_key: string; number: number }[];
+  };
+  if (e.type !== "push" || !p.ref || !p.after || !p.outgoing_pulls?.length)
+    return null;
   const fork = parseRepo(e.repo.full_name)?.handle ?? e.repo.full_name;
-  return { fork, ref: p.ref, head: p.after, agent: e.actor.login, agentKind: e.actor.kind as Kind, agentId: e.actor.id || undefined, pulls: p.outgoing_pulls };
+  return {
+    fork,
+    ref: p.ref,
+    head: p.after,
+    agent: e.actor.login,
+    agentKind: e.actor.kind as Kind,
+    agentId: e.actor.id || undefined,
+    pulls: p.outgoing_pulls,
+  };
 }
 
 /**
@@ -91,7 +114,13 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
   const fork = stubOf(env, m.fork);
   const fs = await fork.state();
   if (fs.refs.find((r) => r.name === m.ref)?.oid !== m.head) return; // moved again: a later push carries it
-  const due: { p: ForkPush["pulls"][number]; base: ReturnType<typeof stubOf>; info: NonNullable<Awaited<ReturnType<ReturnType<typeof stubOf>["forkPullInfo"]>>> }[] = [];
+  const due: {
+    p: ForkPush["pulls"][number];
+    base: ReturnType<typeof stubOf>;
+    info: NonNullable<
+      Awaited<ReturnType<ReturnType<typeof stubOf>["forkPullInfo"]>>
+    >;
+  }[] = [];
   for (const p of m.pulls.slice(0, FORK_PULLS_FOLLOWED)) {
     const base = stubOf(env, p.base);
     const info = await base.forkPullInfo(p.number);
@@ -100,13 +129,24 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
       await fork.unlinkBase(p.base_key);
       continue;
     }
-    if (!info.open || info.headRepo?.toLowerCase() !== m.fork.toLowerCase() || info.head === m.head) continue;
+    if (
+      !info.open ||
+      info.headRepo?.toLowerCase() !== m.fork.toLowerCase() ||
+      info.head === m.head
+    )
+      continue;
     due.push({ p, base, info });
   }
   if (!due.length) return;
   const repo = m.fork; // tenants key repositories by handle too, as forkPushOf names the fork
   const t = await tenantOfRepo(env, repo);
-  const readers = (t === null ? {} : await tenantStub(env, t).readersOf([{ repo, logins: due.map((d) => d.info.author) }])) as Readers;
+  const readers = (
+    t === null
+      ? {}
+      : await tenantStub(env, t).readersOf([
+          { repo, logins: due.map((d) => d.info.author) },
+        ])
+  ) as Readers;
   const reads = new Set((readers[repo] ?? []).map((l) => l.toLowerCase()));
   for (const { p, base, info } of due) {
     if (!reads.has(info.author.toLowerCase())) continue;
@@ -119,7 +159,14 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
       have: info.have,
       agent: m.agent,
     });
-    const r = await base.syncForkPull({ repo: p.base, name: m.agent, kind: m.agentKind, id: m.agentId }, p.number, m.fork, m.head, a.pack);
-    if ("error" in r) console.error(`fork pull ${p.base}#${p.number}: ${r.error}`);
+    const r = await base.syncForkPull(
+      { repo: p.base, name: m.agent, kind: m.agentKind, id: m.agentId },
+      p.number,
+      m.fork,
+      m.head,
+      a.pack,
+    );
+    if ("error" in r)
+      console.error(`fork pull ${p.base}#${p.number}: ${r.error}`);
   }
 }

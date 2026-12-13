@@ -36,10 +36,15 @@ export class GqlFail extends Error {
 }
 
 export function failOf(status: number, message: string): GqlFail {
-  if (status === 404 || status === 401) return new GqlFail("NOT_FOUND", message || "Not Found");
+  if (status === 404 || status === 401)
+    return new GqlFail("NOT_FOUND", message || "Not Found");
   if (status === 403) return new GqlFail("FORBIDDEN", message || "Forbidden");
-  if (status === 405 || (status >= 400 && status < 500)) return new GqlFail("UNPROCESSABLE", message || "Unprocessable");
-  return new GqlFail("INTERNAL", message || "Something went wrong while executing your query.");
+  if (status === 405 || (status >= 400 && status < 500))
+    return new GqlFail("UNPROCESSABLE", message || "Unprocessable");
+  return new GqlFail(
+    "INTERNAL",
+    message || "Something went wrong while executing your query.",
+  );
 }
 
 export class Dispatcher {
@@ -57,7 +62,12 @@ export class Dispatcher {
    * `method` `/repos/:o/:r<sub>` on `scope`'s repository, as the router would answer it. `sub`
    * may carry a query string. Only GitHub-shaped JSON is expected back.
    */
-  call(scope: RepoScope, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", sub: string, body?: unknown): Promise<Answer> {
+  call(
+    scope: RepoScope,
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    sub: string,
+    body?: unknown,
+  ): Promise<Answer> {
     // Reads are memoized; every write runs (two identical mutations make two changes, as on GitHub).
     if (method !== "GET") return this.run(scope, method, sub, body);
     const key = `${scope.rn.full.toLowerCase()} ${sub}`;
@@ -70,35 +80,79 @@ export class Dispatcher {
   }
 
   /** As call(), but a 4xx/5xx answer throws GqlFail. */
-  async ok(scope: RepoScope, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", sub: string, body?: unknown): Promise<any> {
+  async ok(
+    scope: RepoScope,
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    sub: string,
+    body?: unknown,
+  ): Promise<any> {
     const a = await this.call(scope, method, sub, body);
-    if (a.status >= 400) throw failOf(a.status, typeof a.body?.message === "string" ? a.body.message : "");
+    if (a.status >= 400)
+      throw failOf(
+        a.status,
+        typeof a.body?.message === "string" ? a.body.message : "",
+      );
     return a.body;
   }
 
   /** A "user" route (`/user/...`) as the caller `a`: POST /user/repos. */
-  async user(a: Authenticated, method: "POST", path: string, body: unknown): Promise<any> {
+  async user(
+    a: Authenticated,
+    method: "POST",
+    path: string,
+    body: unknown,
+  ): Promise<any> {
     const r = await this.run(null, method, path, body, a);
-    if (r.status >= 400) throw failOf(r.status, typeof r.body?.message === "string" ? r.body.message : "");
+    if (r.status >= 400)
+      throw failOf(
+        r.status,
+        typeof r.body?.message === "string" ? r.body.message : "",
+      );
     return r.body;
   }
 
-  private async run(scope: RepoScope | null, method: string, sub: string, body?: unknown, user?: Authenticated): Promise<Answer> {
+  private async run(
+    scope: RepoScope | null,
+    method: string,
+    sub: string,
+    body?: unknown,
+    user?: Authenticated,
+  ): Promise<Answer> {
     const enc = encodeURIComponent;
-    const base = scope ? `/repos/${enc(scope.rn.owner)}/${enc(scope.rn.name)}` : "";
+    const base = scope
+      ? `/repos/${enc(scope.rn.owner)}/${enc(scope.rn.name)}`
+      : "";
     const q = sub.indexOf("?");
     const path = base + (q < 0 ? sub : sub.slice(0, q));
-    const url = new URL(`/api/v3${path}${q < 0 ? "" : sub.slice(q)}`, this.origin);
+    const url = new URL(
+      `/api/v3${path}${q < 0 ? "" : sub.slice(q)}`,
+      this.origin,
+    );
     const m = matchRoute(ROUTES, method, path);
-    if (!m || !("route" in m)) throw new Error(`graphql: no v3 route for ${method} ${path}`);
+    if (!m || !("route" in m))
+      throw new Error(`graphql: no v3 route for ${method} ${path}`);
     if (scope) {
       const d = scope.auth.can(m.route.action as never);
-      if (!d.ok) return { status: d.status, body: { message: d.reason }, headers: new Headers() };
+      if (!d.ok)
+        return {
+          status: d.status,
+          body: { message: d.reason },
+          headers: new Headers(),
+        };
     } else {
-      if (m.route.action !== "user") throw new Error(`graphql: ${method} ${path} is not a user route`);
+      if (m.route.action !== "user")
+        throw new Error(`graphql: ${method} ${path} is not a user route`);
       // The v3 router's rule for fine-grained tokens on account-level writes (api/v3.ts).
-      const refused = method !== "GET" && user!.subject.token ? fineGrainedWrite(user!.subject.token, m.route.fineGrained) : null;
-      if (refused) return { status: 403, body: { message: refused }, headers: new Headers() };
+      const refused =
+        method !== "GET" && user!.subject.token
+          ? fineGrainedWrite(user!.subject.token, m.route.fineGrained)
+          : null;
+      if (refused)
+        return {
+          status: 403,
+          body: { message: refused },
+          headers: new Headers(),
+        };
     }
     // The caller's credential headers, no conditional ones: the handler answers in full.
     const headers = new Headers();
@@ -107,14 +161,33 @@ export class Dispatcher {
       if (v) headers.set(k, v);
     }
     if (body !== undefined) headers.set("content-type", "application/json");
-    const req = new Request(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const req = new Request(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
     this.calls++;
     let res: Response;
     try {
-      const base = { env: this.env, req, url, origin: this.origin, params: m.params };
-      res = await m.route.handler(scope ? repoContext(base, scope.auth, scope.rn) : userContext(base, user!));
+      const base = {
+        env: this.env,
+        req,
+        url,
+        origin: this.origin,
+        params: m.params,
+      };
+      res = await m.route.handler(
+        scope
+          ? repoContext(base, scope.auth, scope.rn)
+          : userContext(base, user!),
+      );
     } catch (e) {
-      if (e instanceof GhError) return { status: e.status, body: { message: e.message, ...e.extra }, headers: new Headers() };
+      if (e instanceof GhError)
+        return {
+          status: e.status,
+          body: { message: e.message, ...e.extra },
+          headers: new Headers(),
+        };
       throw e;
     }
     const text = res.status === 204 ? "" : await res.text();

@@ -19,5 +19,9 @@ export const R2_LAYOUT = 1;
 
 /** The layout this repository's objects are in. */
 export function r2Layout(sql: SqlStorage): number {
-  return Number(sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'r2_layout'").toArray()[0]?.v ?? R2_LAYOUT);
+  return Number(
+    sql
+      .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'r2_layout'")
+      .toArray()[0]?.v ?? R2_LAYOUT,
+  );
 }

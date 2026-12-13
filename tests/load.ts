@@ -6,13 +6,20 @@
 // Node built-ins only.
 import { loadavg } from "node:os";
 
-export async function waitForLoad(say = (s: string): void => console.error(s)): Promise<void> {
+export async function waitForLoad(
+  say = (s: string): void => console.error(s),
+): Promise<void> {
   if (process.env.GATE_NO_WAIT === "1") return;
   const max = Number(process.env.GATE_MAX_LOAD ?? 30);
   const t0 = Date.now();
   for (let load = loadavg()[0]; load > max; load = loadavg()[0]) {
-    say(`load ${load.toFixed(0)} > ${max}: waiting (re-check in 15 s; GATE_NO_WAIT=1 skips)`);
+    say(
+      `load ${load.toFixed(0)} > ${max}: waiting (re-check in 15 s; GATE_NO_WAIT=1 skips)`,
+    );
     await new Promise((r) => setTimeout(r, 15_000));
   }
-  if (Date.now() - t0 > 1000) say(`load ${loadavg()[0].toFixed(0)} ≤ ${max} after ${Math.round((Date.now() - t0) / 1000)} s: starting`);
+  if (Date.now() - t0 > 1000)
+    say(
+      `load ${loadavg()[0].toFixed(0)} ≤ ${max} after ${Math.round((Date.now() - t0) / 1000)} s: starting`,
+    );
 }

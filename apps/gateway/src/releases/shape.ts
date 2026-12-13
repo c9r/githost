@@ -9,9 +9,14 @@ export interface Base {
   full: string;
 }
 
-const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+const iso = (ms: number | null) =>
+  ms === null ? null : new Date(ms).toISOString();
 const nodeId = (prefix: string, id: number | string) => btoa(`${prefix}_${id}`);
-const urls = (b: Base) => ({ origin: b.origin, api: `${b.origin}/api/v3/repos/${b.full}`, web: `${b.origin}/${b.full}` });
+const urls = (b: Base) => ({
+  origin: b.origin,
+  api: `${b.origin}/api/v3/repos/${b.full}`,
+  web: `${b.origin}/${b.full}`,
+});
 
 export function user(origin: string, login: string, kind: Kind) {
   return {

@@ -5,20 +5,33 @@ import { batch, type Query } from "../d1";
 import type { RepoRow, Search } from "./meta";
 
 /** Sortable fields (GitHub's `sort`), by column; the rest fall back to best match or pushed_at. */
-const SORTS: Record<string, string> = { updated: "coalesce(f.pushed_at, r.created_at)" };
+const SORTS: Record<string, string> = {
+  updated: "coalesce(f.pushed_at, r.created_at)",
+};
 /** Range qualifiers' columns (search/metaquery.ts REPO_FIELDS). */
-const RANGES: Record<string, string> = { pushed_at: "f.pushed_at", created_at: "r.created_at" };
+const RANGES: Record<string, string> = {
+  pushed_at: "f.pushed_at",
+  created_at: "r.created_at",
+};
 
 type Row = RepoRow & { score: number };
 
 /** The count and page queries for `s` (exported for tests). */
-export function reposQueries(s: Search): [Query<{ n: number }[]>, Query<Row[]>] {
+export function reposQueries(
+  s: Search,
+): [Query<{ n: number }[]>, Query<Row[]>] {
   const args: unknown[] = [];
-  const join = s.q.match ? "JOIN repos_fts x ON x.rowid = f.id AND repos_fts MATCH ?" : "";
+  const join = s.q.match
+    ? "JOIN repos_fts x ON x.rowid = f.id AND repos_fts MATCH ?"
+    : "";
   if (s.q.match) args.push(s.q.match);
   const w: string[] = [];
-  if (s.readable) (w.push("r.handle IN (SELECT value FROM json_each(?))"), args.push(JSON.stringify(s.readable)));
-  if (s.q.owners) (w.push("lower(r.owner) IN (SELECT lower(value) FROM json_each(?))"), args.push(JSON.stringify(s.q.owners)));
+  if (s.readable)
+    (w.push("r.handle IN (SELECT value FROM json_each(?))"),
+      args.push(JSON.stringify(s.readable)));
+  if (s.q.owners)
+    (w.push("lower(r.owner) IN (SELECT lower(value) FROM json_each(?))"),
+      args.push(JSON.stringify(s.q.owners)));
   for (const [col, r] of Object.entries(s.q.ranges)) {
     const c = RANGES[col];
     if (!c) continue;
@@ -27,7 +40,12 @@ export function reposQueries(s: Search): [Query<{ n: number }[]>, Query<Row[]>] 
   }
   const from = `FROM repo_facts f JOIN repos r ON r.id = f.id ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
   const dir = s.order === "asc" ? "ASC" : "DESC";
-  const order = s.sort && SORTS[s.sort] ? `${SORTS[s.sort]} ${dir}` : s.q.match ? `x.rank ${s.order === "asc" ? "DESC" : "ASC"}` : `coalesce(f.pushed_at, r.created_at) ${dir}`;
+  const order =
+    s.sort && SORTS[s.sort]
+      ? `${SORTS[s.sort]} ${dir}`
+      : s.q.match
+        ? `x.rank ${s.order === "asc" ? "DESC" : "ASC"}`
+        : `coalesce(f.pushed_at, r.created_at) ${dir}`;
   return [
     { sql: `SELECT count(*) AS n ${from}`, params: args },
     {
@@ -39,7 +57,10 @@ export function reposQueries(s: Search): [Query<{ n: number }[]>, Query<Row[]>] 
 }
 
 /** One page of repository search, and the total. One D1 batch. */
-export async function searchRepos(env: object, s: Search): Promise<{ total: number; rows: Row[] }> {
+export async function searchRepos(
+  env: object,
+  s: Search,
+): Promise<{ total: number; rows: Row[] }> {
   const [count, rows] = await batch(env, "accounts", reposQueries(s));
   return { total: count[0]?.n ?? 0, rows };
 }

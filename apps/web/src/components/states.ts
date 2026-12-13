@@ -4,7 +4,11 @@
 import type { IconName } from "./icons";
 
 export type StateKind = "pull" | "issue" | "review" | "run";
-export type Look = { v: "accent" | "success" | "danger" | "done" | "attention" | "default"; icon: IconName; word?: string };
+export type Look = {
+  v: "accent" | "success" | "danger" | "done" | "attention" | "default";
+  icon: IconName;
+  word?: string;
+};
 
 /** Per kind; anything a kind doesn't name falls back to `COMMON`. */
 export const BY_KIND: Record<StateKind, Record<string, Look>> = {
@@ -23,7 +27,11 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
   },
   review: {
     approved: { v: "success", icon: "check-circle" },
-    changes_requested: { v: "danger", icon: "file-diff", word: "changes requested" },
+    changes_requested: {
+      v: "danger",
+      icon: "file-diff",
+      word: "changes requested",
+    },
     rejected: { v: "danger", icon: "x-circle", word: "changes requested" },
     commented: { v: "default", icon: "comment" },
     dismissed: { v: "default", icon: "x", word: "dismissed" },
@@ -63,7 +71,9 @@ export const COMMON: Record<string, Look> = {
   pending: { v: "attention", icon: "dot-fill" },
 };
 
-export const lookOf = (state: string, kind: StateKind = "pull"): Look => BY_KIND[kind]?.[state] ?? COMMON[state] ?? { v: "default", icon: "dot-fill" };
+export const lookOf = (state: string, kind: StateKind = "pull"): Look =>
+  BY_KIND[kind]?.[state] ?? COMMON[state] ?? { v: "default", icon: "dot-fill" };
 
 /** The word for a state: the look's, else the state with "_" as spaces. */
-export const wordOf = (state: string, kind: StateKind = "pull") => lookOf(state, kind).word ?? state.replace(/_/g, " ");
+export const wordOf = (state: string, kind: StateKind = "pull") =>
+  lookOf(state, kind).word ?? state.replace(/_/g, " ");

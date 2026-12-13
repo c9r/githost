@@ -1,7 +1,12 @@
 // Repository search over DB_ACCOUNTS (S2, projects/platform/notebooks/search.md): the Registry's
 // repo_facts (written from Repo DO state messages, by repository id, an hour's step for pushed_at),
 // mirrored to D1, where repos_fts follows by triggers, even through the mirror's INSERT OR REPLACE.
-import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
 import { repoStub } from "../src/env";
@@ -12,30 +17,77 @@ import { reposQueries, searchRepos } from "../src/search/repos";
 import { parseMeta, REPO_FIELDS } from "../src/search/metaquery";
 
 const e = env as unknown as Env;
-const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
+const ADMIN = {
+  authorization: "Bearer test-admin",
+  "content-type": "application/json",
+};
 const reg = () => e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
-const post = (path: string, body: unknown) => SELF.fetch(`http://h${path}`, { method: "POST", headers: ADMIN, body: JSON.stringify(body) });
+const post = (path: string, body: unknown) =>
+  SELF.fetch(`http://h${path}`, {
+    method: "POST",
+    headers: ADMIN,
+    body: JSON.stringify(body),
+  });
 const drain = async () => {
   while (await runDurableObjectAlarm(reg()));
 };
-const facts = (id: number) => runInDurableObject(reg(), (_i, st) => st.storage.sql.exec("SELECT * FROM repo_facts WHERE id = ?", id).toArray()[0] ?? null);
-const idOf = async (handle: string) => (await e.DB_ACCOUNTS.prepare("SELECT id FROM repos WHERE handle = ?").bind(handle).first<{ id: number }>())!.id;
-const search = (text: string, readable: string[] | null = null, sort: string | null = null) => {
+const facts = (id: number) =>
+  runInDurableObject(
+    reg(),
+    (_i, st) =>
+      st.storage.sql
+        .exec("SELECT * FROM repo_facts WHERE id = ?", id)
+        .toArray()[0] ?? null,
+  );
+const idOf = async (handle: string) =>
+  (await e.DB_ACCOUNTS.prepare("SELECT id FROM repos WHERE handle = ?")
+    .bind(handle)
+    .first<{ id: number }>())!.id;
+const search = (
+  text: string,
+  readable: string[] | null = null,
+  sort: string | null = null,
+) => {
   const q = parseMeta(text, REPO_FIELDS, ["name", "description"]);
-  return searchRepos(e, { readable, q: { ...q, repos: null }, sort, order: "desc", offset: 0, limit: 30 });
+  return searchRepos(e, {
+    readable,
+    q: { ...q, repos: null },
+    sort,
+    order: "desc",
+    offset: 0,
+    limit: 30,
+  });
 };
-const ftsCount = async () => (await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM repos_fts").first<{ n: number }>())!.n;
+const ftsCount = async () =>
+  (await e.DB_ACCOUNTS.prepare("SELECT count(*) AS n FROM repos_fts").first<{
+    n: number;
+  }>())!.n;
 
 describe("repository search (S2)", () => {
   it("only public repositories have facts: by visibility event seq; facts apply by v, pushed_at by the hour, unknown ids not at all", async () => {
-    for (const n of ["srs-a", "srs-b"]) expect((await post("/acceptance/repos", { name: n, writers: [], readers: [] })).status).toBe(201);
+    for (const n of ["srs-a", "srs-b"])
+      expect(
+        (await post("/acceptance/repos", { name: n, writers: [], readers: [] }))
+          .status,
+      ).toBe(201);
     const a = await idOf("srs-a");
     const b = await idOf("srs-b");
-    const row = (id: number) => e.DB_ACCOUNTS.prepare("SELECT name, description FROM repo_facts WHERE id = ?").bind(id).first();
+    const row = (id: number) =>
+      e.DB_ACCOUNTS.prepare(
+        "SELECT name, description FROM repo_facts WHERE id = ?",
+      )
+        .bind(id)
+        .first();
     // Created private (the acceptance interface's): no facts in the directory; its tenant has them.
     expect(await row(a)).toBeNull();
     // Turned public: a row at once, filled by the next state message. A late, older event never undoes a newer one.
-    await reg().indexFacts([], [{ id: a, seq: 3, public: true }, { id: b, seq: 3, public: true }]);
+    await reg().indexFacts(
+      [],
+      [
+        { id: a, seq: 3, public: true },
+        { id: b, seq: 3, public: true },
+      ],
+    );
     expect(await row(a)).toEqual({ name: "srs-a", description: null });
     await reg().indexFacts([], [{ id: a, seq: 2, public: false }]);
     expect(await row(a)).toEqual({ name: "srs-a", description: null });
@@ -45,72 +97,184 @@ describe("repository search (S2)", () => {
     // A tenant's backfill forgets private repositories' facts, never one a newer event made public.
     expect((await reg().forgetFacts([a])).value).toBe(0);
     const t = 1_800_000_000_000;
-    await reg().indexFacts([{ id: a, v: 5, description: "A parser for maps", default_branch: "main", pushed_at: t }]);
+    await reg().indexFacts([
+      {
+        id: a,
+        v: 5,
+        description: "A parser for maps",
+        default_branch: "main",
+        pushed_at: t,
+      },
+    ]);
     // Older v: the description stays; a push less than an hour on: pushed_at stays.
-    await reg().indexFacts([{ id: a, v: 4, description: "stale", default_branch: "old", pushed_at: t + PUSHED_AT_STEP_MS - 1 }]);
-    expect(await facts(a)).toMatchObject({ description: "A parser for maps", default_branch: "main", pushed_at: t, state_v: 5 });
-    await reg().indexFacts([{ id: a, v: 6, description: "A parser for atlases", default_branch: "main", pushed_at: t + PUSHED_AT_STEP_MS }]);
-    expect(await facts(a)).toMatchObject({ description: "A parser for atlases", pushed_at: t + PUSHED_AT_STEP_MS, state_v: 6 });
+    await reg().indexFacts([
+      {
+        id: a,
+        v: 4,
+        description: "stale",
+        default_branch: "old",
+        pushed_at: t + PUSHED_AT_STEP_MS - 1,
+      },
+    ]);
+    expect(await facts(a)).toMatchObject({
+      description: "A parser for maps",
+      default_branch: "main",
+      pushed_at: t,
+      state_v: 5,
+    });
+    await reg().indexFacts([
+      {
+        id: a,
+        v: 6,
+        description: "A parser for atlases",
+        default_branch: "main",
+        pushed_at: t + PUSHED_AT_STEP_MS,
+      },
+    ]);
+    expect(await facts(a)).toMatchObject({
+      description: "A parser for atlases",
+      pushed_at: t + PUSHED_AT_STEP_MS,
+      state_v: 6,
+    });
     // A deleted repository's late message names an id no row has.
-    await reg().indexFacts([{ id: 987654, v: 9, description: "ghost", default_branch: "main", pushed_at: t }]);
+    await reg().indexFacts([
+      {
+        id: 987654,
+        v: 9,
+        description: "ghost",
+        default_branch: "main",
+        pushed_at: t,
+      },
+    ]);
     expect(await facts(987654)).toBeNull();
     await drain();
-    expect(await e.DB_ACCOUNTS.prepare("SELECT description, default_branch, pushed_at FROM repo_facts WHERE id = ?").bind(a).first()).toEqual({
-      description: "A parser for atlases", default_branch: "main", pushed_at: t + PUSHED_AT_STEP_MS,
+    expect(
+      await e.DB_ACCOUNTS.prepare(
+        "SELECT description, default_branch, pushed_at FROM repo_facts WHERE id = ?",
+      )
+        .bind(a)
+        .first(),
+    ).toEqual({
+      description: "A parser for atlases",
+      default_branch: "main",
+      pushed_at: t + PUSHED_AT_STEP_MS,
     });
   });
 
   it("repos_fts follows D1 through the mirror's upserts and deletes: one row per repository, integrity intact", async () => {
     const before = await ftsCount();
-    expect((await search("atlases")).rows.map((r) => r.repo)).toEqual(["srs-a"]);
+    expect((await search("atlases")).rows.map((r) => r.repo)).toEqual([
+      "srs-a",
+    ]);
     expect((await search("maps")).total).toBe(0); // the old description's words are gone
     expect((await search("srs in:name", ["srs-a", "srs-b"])).total).toBe(2);
-    expect((await search("srs in:name", ["srs-b"])).rows.map((r) => r.repo)).toEqual(["srs-b"]); // readable only
+    expect(
+      (await search("srs in:name", ["srs-b"])).rows.map((r) => r.repo),
+    ).toEqual(["srs-b"]); // readable only
     expect((await search("atlases in:name")).total).toBe(0);
-    expect((await search("srs pushed:>2020-01-01")).rows.map((r) => r.repo)).toEqual(["srs-a"]);
+    expect(
+      (await search("srs pushed:>2020-01-01")).rows.map((r) => r.repo),
+    ).toEqual(["srs-a"]);
     // The mirror upserts the same row again (INSERT OR REPLACE): the index doesn't grow.
     await reg().remirror();
     await drain();
     expect(await ftsCount()).toBe(before);
-    await e.DB_ACCOUNTS.prepare("INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')").run();
+    await e.DB_ACCOUNTS.prepare(
+      "INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')",
+    ).run();
     // The Registry's part of deleting a repository (acceptance repositories can't be deleted by API).
     await reg().deleteRepo("acceptance/srs-b");
     await drain();
     expect(await ftsCount()).toBe(before - 1);
-    expect((await search("srs in:name")).rows.map((r) => r.repo)).toEqual(["srs-a"]);
+    expect((await search("srs in:name")).rows.map((r) => r.repo)).toEqual([
+      "srs-a",
+    ]);
   });
 
   it("asks one batch, sorted and paged in SQL", () => {
-    const q = parseMeta("atlas user:Ann created:>2020-01-01", REPO_FIELDS, ["name", "description"]);
-    const [count, page] = reposQueries({ readable: ["a"], q, sort: "updated", order: "asc", offset: 30, limit: 30 });
+    const q = parseMeta("atlas user:Ann created:>2020-01-01", REPO_FIELDS, [
+      "name",
+      "description",
+    ]);
+    const [count, page] = reposQueries({
+      readable: ["a"],
+      q,
+      sort: "updated",
+      order: "asc",
+      offset: 30,
+      limit: 30,
+    });
     expect(count.sql).toMatch(/repos_fts MATCH \?/);
-    expect(page.sql).toMatch(/ORDER BY coalesce\(f\.pushed_at, r\.created_at\) ASC, f\.id LIMIT \? OFFSET \?/);
+    expect(page.sql).toMatch(
+      /ORDER BY coalesce\(f\.pushed_at, r\.created_at\) ASC, f\.id LIMIT \? OFFSET \?/,
+    );
     expect(page.params.slice(-2)).toEqual([30, 30]);
   });
 
   it("a Repo DO's state message carries the facts only when they change, or pushed_at moves an hour", async () => {
-    await runInDurableObject(repoStub(e, "acceptance/srs-gate"), async (r: Repo) => {
-      const st = () => (r as unknown as { indexState(): { registry?: unknown; clear(s: number[]): boolean } }).indexState();
-      let s = st();
-      expect(s.registry).toMatchObject({ description: null });
-      s.clear([]);
-      expect(st().registry).toBeUndefined(); // sent: nothing new
-      await r.editRepo({ description: "Maps of everything" });
-      s = st();
-      expect(s.registry).toMatchObject({ description: "Maps of everything" });
-      expect(st().registry).toMatchObject({ description: "Maps of everything" }); // not cleared until sent
-      s.clear([]);
-      expect(st().registry).toBeUndefined();
-    });
+    await runInDurableObject(
+      repoStub(e, "acceptance/srs-gate"),
+      async (r: Repo) => {
+        const st = () =>
+          (
+            r as unknown as {
+              indexState(): { registry?: unknown; clear(s: number[]): boolean };
+            }
+          ).indexState();
+        let s = st();
+        expect(s.registry).toMatchObject({ description: null });
+        s.clear([]);
+        expect(st().registry).toBeUndefined(); // sent: nothing new
+        await r.editRepo({ description: "Maps of everything" });
+        s = st();
+        expect(s.registry).toMatchObject({ description: "Maps of everything" });
+        expect(st().registry).toMatchObject({
+          description: "Maps of everything",
+        }); // not cleared until sent
+        s.clear([]);
+        expect(st().registry).toBeUndefined();
+      },
+    );
   });
 
   it("the index consumer folds a batch's state messages to the newest v per repository", () => {
-    const m = (id: number, v: number, d: string | null, registry = true): StateMessage => ({
-      type: "githost.state", id: `${id}:${v}`, repo: { id, full_name: `o/r${id}`, visibility: "private" }, v, summary: null, reviews: [],
-      ...(registry ? { registry: { description: d, default_branch: "main", pushed_at: null } } : {}),
+    const m = (
+      id: number,
+      v: number,
+      d: string | null,
+      registry = true,
+    ): StateMessage => ({
+      type: "githost.state",
+      id: `${id}:${v}`,
+      repo: { id, full_name: `o/r${id}`, visibility: "private" },
+      v,
+      summary: null,
+      reviews: [],
+      ...(registry
+        ? {
+            registry: {
+              description: d,
+              default_branch: "main",
+              pushed_at: null,
+            },
+          }
+        : {}),
     });
-    expect(factChanges([m(1, 2, "new"), m(1, 1, "old"), m(2, 1, null, false), m(0, 1, "no id")])).toEqual([
-      { id: 1, v: 2, description: "new", default_branch: "main", pushed_at: null },
+    expect(
+      factChanges([
+        m(1, 2, "new"),
+        m(1, 1, "old"),
+        m(2, 1, null, false),
+        m(0, 1, "no id"),
+      ]),
+    ).toEqual([
+      {
+        id: 1,
+        v: 2,
+        description: "new",
+        default_branch: "main",
+        pushed_at: null,
+      },
     ]);
   });
 });

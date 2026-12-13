@@ -22,11 +22,15 @@ interface WireExports {
   wire_concat_finish(h: number, out: number): void;
 }
 
-const wasm = new WebAssembly.Instance(wasmModule, {}).exports as unknown as WireExports;
+const wasm = new WebAssembly.Instance(wasmModule, {})
+  .exports as unknown as WireExports;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-function call(fn: (ptr: number, len: number) => bigint, input: Uint8Array): Uint8Array {
+function call(
+  fn: (ptr: number, len: number) => bigint,
+  input: Uint8Array,
+): Uint8Array {
   const ptr = wasm.wire_alloc(input.length);
   new Uint8Array(wasm.memory.buffer, ptr, input.length).set(input);
   const ret = fn(ptr, input.length);
@@ -98,7 +102,13 @@ export function advertisePage(a: {
 }
 
 /** One page of an `ls-refs` response (crates/wire `ls_refs_page`): HEAD first, flush last. */
-export function lsRefsPage(r: { args: string[]; head: AdvertisedRef | null; refs: AdvertisedRef[]; first: boolean; last: boolean }): Uint8Array {
+export function lsRefsPage(r: {
+  args: string[];
+  head: AdvertisedRef | null;
+  refs: AdvertisedRef[];
+  first: boolean;
+  last: boolean;
+}): Uint8Array {
   return call(wasm.wire_ls_refs_page, enc.encode(JSON.stringify(r)));
 }
 
@@ -132,7 +142,10 @@ export interface UploadRequest {
 /** Parse an upload-pack request: v0/v1, or the arguments of a v2 `fetch`. */
 export function uploadRequest(buf: Uint8Array, v2 = false): UploadRequest {
   const fn = v2 ? wasm.wire_upload_request_v2 : wasm.wire_upload_request;
-  const res = JSON.parse(dec.decode(call(fn, buf))) as { ok?: UploadRequest; error?: string };
+  const res = JSON.parse(dec.decode(call(fn, buf))) as {
+    ok?: UploadRequest;
+    error?: string;
+  };
   if (!res.ok) throw new Error(res.error);
   return res.ok;
 }
@@ -144,12 +157,19 @@ export interface V2Request {
 }
 
 export function v2Request(buf: Uint8Array): V2Request {
-  const res = JSON.parse(dec.decode(call(wasm.wire_v2_request, buf))) as { ok?: V2Request; error?: string };
+  const res = JSON.parse(dec.decode(call(wasm.wire_v2_request, buf))) as {
+    ok?: V2Request;
+    error?: string;
+  };
   if (!res.ok) throw new Error(res.error);
   return res.ok;
 }
 
-export function lsRefs(r: { refs: AdvertisedRef[]; head: string | null; args: string[] }): Uint8Array {
+export function lsRefs(r: {
+  refs: AdvertisedRef[];
+  head: string | null;
+  args: string[];
+}): Uint8Array {
   return call(wasm.wire_ls_refs, enc.encode(JSON.stringify(r)));
 }
 

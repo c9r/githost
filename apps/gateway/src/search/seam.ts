@@ -4,7 +4,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseRepo } from "../accounts/names";
 import type { Action } from "../auth/actions";
-import { ACCEPTANCE_ORG, type Authenticated, authenticate, authorizeAll } from "../auth/authorize";
+import {
+  ACCEPTANCE_ORG,
+  type Authenticated,
+  authenticate,
+  authorizeAll,
+} from "../auth/authorize";
 import { readableRepos, searchHome } from "../auth/readable";
 
 export { searchHome };
@@ -31,7 +36,9 @@ export function withCtx<T>(ctx: ExecutionContext | undefined, fn: () => T): T {
 export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
   const ctx = requestCtx.getStore();
   if (!ctx) return p;
-  ctx.waitUntil(p.catch((e) => console.error(`afterResponse: ${(e as Error).message}`)));
+  ctx.waitUntil(
+    p.catch((e) => console.error(`afterResponse: ${(e as Error).message}`)),
+  );
   return null;
 }
 
@@ -40,33 +47,53 @@ export interface SearchEnv extends Env {
   SEARCH_INDEX?: Queue<SearchMessage>;
 }
 
-
 /** The caller, or null (one Account DO call). */
-export async function caller(req: Request, env: Env): Promise<Principal | null> {
+export async function caller(
+  req: Request,
+  env: Env,
+): Promise<Principal | null> {
   return (await authenticate(env, req)).principal;
 }
 
 /** The Repo DO's name for a repository handle (`<name>` for acceptance, else `owner/name`). */
-export const repoFullName = (handle: string): string => parseRepo(handle)?.full ?? handle;
+export const repoFullName = (handle: string): string =>
+  parseRepo(handle)?.full ?? handle;
 
 /**
  * Repositories searched without `repo:`: the first `limit` (by name, after `after`) on which the
  * caller of `req` may `action`, decided by can() (platform's auth/readable.ts). Credential check
  * + one Tenant DO call. Names without the owner (today's one-segment repositories).
  */
-export async function readableNames(env: Env, req: Request, limit: number, action: Action, after = ""): Promise<{ anonymous: boolean; names: string[] }> {
+export async function readableNames(
+  env: Env,
+  req: Request,
+  limit: number,
+  action: Action,
+  after = "",
+): Promise<{ anonymous: boolean; names: string[] }> {
   const page = await readableRepos(env, req, { action, after, limit });
-  return { anonymous: page.subject.type === "Anonymous", names: page.repos.map((r) => handleOf(r.full_name)) };
+  return {
+    anonymous: page.subject.type === "Anonymous",
+    names: page.repos.map((r) => handleOf(r.full_name)),
+  };
 }
 
 /** authorizeAll() for the handles that parse; null for the ones that don't (another owner's, malformed). */
-export async function authorizeHandles(env: Env, req: Request, repos: string[]) {
+export async function authorizeHandles(
+  env: Env,
+  req: Request,
+  repos: string[],
+) {
   const names = repos.map((n) => (n.startsWith("\0") ? null : parseRepo(n)));
   const valid = names.filter((n) => n !== null);
   const auth = valid.length ? await authorizeAll(env, req, valid) : [];
   const who: Authenticated = auth[0] ?? (await authenticate(env, req));
   let i = 0;
-  return { all: names.map((n) => (n ? auth[i++] : null)), anonymous: who.subject.type === "Anonymous", who };
+  return {
+    all: names.map((n) => (n ? auth[i++] : null)),
+    anonymous: who.subject.type === "Anonymous",
+    who,
+  };
 }
 
 /**
@@ -74,7 +101,12 @@ export async function authorizeHandles(env: Env, req: Request, repos: string[]) 
  * authorizeAll() + can(), 1 + repos + owners Durable Object calls in parallel. `anonymous` when
  * no credential verified.
  */
-export async function canRepos(env: Env, req: Request, repos: string[], action: Action): Promise<{ anonymous: boolean; ok: boolean }> {
+export async function canRepos(
+  env: Env,
+  req: Request,
+  repos: string[],
+  action: Action,
+): Promise<{ anonymous: boolean; ok: boolean }> {
   const { all, anonymous } = await authorizeHandles(env, req, repos);
   return { anonymous, ok: all.every((a) => a !== null && a.can(action).ok) };
 }
@@ -84,10 +116,20 @@ export async function canRepos(env: Env, req: Request, repos: string[], action: 
  * action allows, and whether every repository allows at least one of them.
  */
 export async function canReposEach(
-  env: Env, req: Request, repos: string[], actions: Action[],
-): Promise<{ anonymous: boolean; ok: boolean; allowed: Map<Action, string[]>; who: Authenticated }> {
+  env: Env,
+  req: Request,
+  repos: string[],
+  actions: Action[],
+): Promise<{
+  anonymous: boolean;
+  ok: boolean;
+  allowed: Map<Action, string[]>;
+  who: Authenticated;
+}> {
   const { all, anonymous, who } = await authorizeHandles(env, req, repos);
-  const allowed = new Map<Action, string[]>(actions.map((act) => [act, repos.filter((_, i) => all[i]?.can(act).ok)]));
+  const allowed = new Map<Action, string[]>(
+    actions.map((act) => [act, repos.filter((_, i) => all[i]?.can(act).ok)]),
+  );
   const ok = repos.every((_, i) => actions.some((act) => all[i]?.can(act).ok));
   return { anonymous, ok, allowed, who };
 }
@@ -101,7 +143,11 @@ export async function canReposEach(
 export async function enqueueIndex(env: Env, repo: string): Promise<void> {
   const q = (env as SearchEnv).SEARCH_INDEX;
   if (!q) return;
-  const sent = q.send({ repo, at: Date.now() }, { delaySeconds: INDEX_DELAY_S }).catch((e: Error) => console.error(`search: enqueue ${repo}: ${e.message}`));
+  const sent = q
+    .send({ repo, at: Date.now() }, { delaySeconds: INDEX_DELAY_S })
+    .catch((e: Error) =>
+      console.error(`search: enqueue ${repo}: ${e.message}`),
+    );
   const ctx = requestCtx.getStore();
   if (ctx) ctx.waitUntil(sent);
   else await sent;

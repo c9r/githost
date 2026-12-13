@@ -2,7 +2,13 @@
 // Each request: one owner-view call to the org's Account DO, then a bounded number of others.
 import { createAccount, ensureAcceptanceOrg } from "../accounts/create";
 import { addOwners, setMembership } from "../accounts/orgs";
-import { ACCEPTANCE_ORG, invalidLogin, slugify, validLogin, validTeamSlug } from "../accounts/names";
+import {
+  ACCEPTANCE_ORG,
+  invalidLogin,
+  slugify,
+  validLogin,
+  validTeamSlug,
+} from "../accounts/names";
 import { isRole, type Role } from "../auth/actions";
 import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json, publicOrigin } from "../env";
@@ -19,40 +25,93 @@ const MAX_OWNERS = 2;
 const BASE_ROLES = ["none", "read", "write", "admin"] as const;
 
 const baseRole = (v: unknown): Role | null =>
-  v === "none" || v === null ? null : (BASE_ROLES as readonly unknown[]).includes(v) && isRole(v) ? v : fail(400, "baseRole must be none, read, write or admin");
+  v === "none" || v === null
+    ? null
+    : (BASE_ROLES as readonly unknown[]).includes(v) && isRole(v)
+      ? v
+      : fail(400, "baseRole must be none, read, write or admin");
 
 const memberRole = (v: unknown): "member" | "owner" =>
-  v === undefined || v === "member" ? "member" : v === "owner" || v === "admin" ? "owner" : fail(400, "role must be member or owner");
+  v === undefined || v === "member"
+    ? "member"
+    : v === "owner" || v === "admin"
+      ? "owner"
+      : fail(400, "role must be member or owner");
 
-export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenticated, parts: string[]): Promise<Response> {
+export async function orgRoutes(
+  req: Request,
+  env: Env,
+  url: URL,
+  auth: Authenticated,
+  parts: string[],
+): Promise<Response> {
   const m = req.method;
   const me = auth.subject;
   const by = actorOf(auth.actor.name, auth.actor.kind, me.id);
   if (parts.length === 0 && m === "POST") {
-    if (!me.siteAdmin && me.type !== "User") fail(403, "only people and administrators create organizations");
+    if (!me.siteAdmin && me.type !== "User")
+      fail(403, "only people and administrators create organizations");
     const v = await body(req);
     const login = str(v.login ?? v.name, "login", 100);
     if (!validLogin(login)) fail(400, invalidLogin("invalid login", login));
     const owners = me.siteAdmin ? ((v.owners ?? []) as unknown[]) : [me.login];
     // Each owner is one more DO call (their memberships copy): capped to stay within the budget.
-    if (!Array.isArray(owners) || owners.length > MAX_OWNERS || !owners.every((o) => typeof o === "string"))
+    if (
+      !Array.isArray(owners) ||
+      owners.length > MAX_OWNERS ||
+      !owners.every((o) => typeof o === "string")
+    )
       fail(400, `owners must be a list of at most ${MAX_OWNERS} logins`);
-    const found = owners.length ? await accountsForWrite(env, owners as string[]) : [];
-    if (found.length !== owners.length || found.some((a) => a.type !== "User")) fail(422, "owners must be existing people");
+    const found = owners.length
+      ? await accountsForWrite(env, owners as string[])
+      : [];
+    if (found.length !== owners.length || found.some((a) => a.type !== "User"))
+      fail(422, "owners must be existing people");
     const role = v.baseRole === undefined ? "read" : baseRole(v.baseRole);
-    const id = await createAccount(env, { login, type: "Organization", name: optStr(v.fullName, "fullName", 200) ?? "", bio: optStr(v.bio, "bio", 160) ?? "", baseRole: role });
+    const id = await createAccount(env, {
+      login,
+      type: "Organization",
+      name: optStr(v.fullName, "fullName", 200) ?? "",
+      bio: optStr(v.bio, "bio", 160) ?? "",
+      baseRole: role,
+    });
     if (id === null) fail(409, "name taken");
     const org = accountStub(env, login);
     if (v.baseRole !== undefined) await org.setBaseRole(role, by);
     // Only the creator joins at once; anyone else a site admin names is invited to own it.
-    const self = found.filter((o) => o.login.toLowerCase() === me.login.toLowerCase());
-    if (self.length) await addOwners(env, login, self.map((o) => o.login), by);
+    const self = found.filter(
+      (o) => o.login.toLowerCase() === me.login.toLowerCase(),
+    );
+    if (self.length)
+      await addOwners(
+        env,
+        login,
+        self.map((o) => o.login),
+        by,
+      );
     const others = found.filter((o) => !self.includes(o));
     const origin = publicOrigin(env, url);
     // Loaded here, not at the top (an import cycle through the v3 router).
     const { inviteMemberOrAdd } = await import("./v3-invitations");
-    for (const o of others) await inviteMemberOrAdd({ env, subject: me, origin }, { id: id!, login }, o, "owner", by);
-    return json({ login, id, type: "Organization", baseRole: role ?? "none", owners: self.map((o) => o.login), invited: others.map((o) => o.login) }, 201);
+    for (const o of others)
+      await inviteMemberOrAdd(
+        { env, subject: me, origin },
+        { id: id!, login },
+        o,
+        "owner",
+        by,
+      );
+    return json(
+      {
+        login,
+        id,
+        type: "Organization",
+        baseRole: role ?? "none",
+        owners: self.map((o) => o.login),
+        invited: others.map((o) => o.login),
+      },
+      201,
+    );
   }
   const name = parts[0];
   if (!name) fail(404, "not found");
@@ -63,13 +122,23 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
   const isOwner = me.siteAdmin || view!.membership?.role === "owner";
   const isMember = isOwner || !!view!.membership;
   const manage = () => {
-    if (!isOwner) fail(isMember ? 403 : 404, isMember ? "organization owners only" : "no such organization");
+    if (!isOwner)
+      fail(
+        isMember ? 403 : 404,
+        isMember ? "organization owners only" : "no such organization",
+      );
   };
   const [, a, b, c, d] = parts;
 
   if (!a && m === "GET") {
     const p = (await org.profile())!;
-    const out: Record<string, unknown> = { login: p.login, id: p.id, type: p.type, name: p.name, createdAt: p.createdAt };
+    const out: Record<string, unknown> = {
+      login: p.login,
+      id: p.id,
+      type: p.type,
+      name: p.name,
+      createdAt: p.createdAt,
+    };
     if (isMember) {
       out.baseRole = p.baseRole ?? "none";
       out.role = view!.membership?.role ?? (me.siteAdmin ? "admin" : null);
@@ -88,21 +157,44 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     if (!b && m === "GET") {
       if (!isMember) fail(404, "no such organization");
       const limit = intParam(url.searchParams.get("limit"), 100, 500) || 100;
-      return json(await org.members(url.searchParams.get("after") ?? "", limit));
+      return json(
+        await org.members(url.searchParams.get("after") ?? "", limit),
+      );
     }
     if (b && !c && (m === "PUT" || m === "DELETE")) {
       manage();
-      if (m === "DELETE") return (await setMembership(env, view!.login, b, null, by)) ? new Response(null, { status: 204 }) : fail(404, "not a member");
+      if (m === "DELETE")
+        return (await setMembership(env, view!.login, b, null, by))
+          ? new Response(null, { status: 204 })
+          : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
       // The org's id comes with them, from the same Registry call.
       const both = await accountsForWrite(env, [b, view!.login]);
       const acct = both.find((x) => x.login.toLowerCase() === b.toLowerCase());
-      const orgId = both.find((x) => x.login.toLowerCase() === view!.login.toLowerCase())!.id;
-      if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
+      const orgId = both.find(
+        (x) => x.login.toLowerCase() === view!.login.toLowerCase(),
+      )!.id;
+      if (!acct || acct.type === "Organization")
+        fail(404, "no such user or agent");
       // Threat review H6, as on /api/v3: invited unless they may join at once.
       const { inviteMemberOrAdd } = await import("./v3-invitations");
-      const out = await inviteMemberOrAdd({ env, subject: me, origin: publicOrigin(env, url) }, { id: orgId, login: view!.login }, acct!, role, by);
-      if ("invitation" in out) return json({ login: acct!.login, role, state: "pending", invitation: out.invitation.id }, 201);
+      const out = await inviteMemberOrAdd(
+        { env, subject: me, origin: publicOrigin(env, url) },
+        { id: orgId, login: view!.login },
+        acct!,
+        role,
+        by,
+      );
+      if ("invitation" in out)
+        return json(
+          {
+            login: acct!.login,
+            role,
+            state: "pending",
+            invitation: out.invitation.id,
+          },
+          201,
+        );
       return json({ login: acct!.login, role });
     }
   }
@@ -122,12 +214,18 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     }
     if (b && !c && m === "DELETE") {
       manage();
-      return (await org.deleteTeam(b, by)) ? new Response(null, { status: 204 }) : fail(404, "no such team");
+      return (await org.deleteTeam(b, by))
+        ? new Response(null, { status: 204 })
+        : fail(404, "no such team");
     }
     if (b && c === "repos" && !d && m === "GET") {
       if (!isMember) fail(404, "no such organization");
       const limit = intParam(url.searchParams.get("limit"), 100, 500) || 100;
-      const rs = await org.teamRepos(b, url.searchParams.get("after") ?? "", limit);
+      const rs = await org.teamRepos(
+        b,
+        url.searchParams.get("after") ?? "",
+        limit,
+      );
       return rs ? json(rs) : fail(404, "no such team");
     }
     if (b && c === "members" && !d && m === "GET") {
@@ -137,10 +235,14 @@ export async function orgRoutes(req: Request, env: Env, url: URL, auth: Authenti
     }
     if (b && c === "members" && d && (m === "PUT" || m === "DELETE")) {
       manage();
-      if (m === "DELETE") return (await org.removeTeamMember(b, d, by)) ? new Response(null, { status: 204 }) : fail(404, "not on the team");
+      if (m === "DELETE")
+        return (await org.removeTeamMember(b, d, by))
+          ? new Response(null, { status: 204 })
+          : fail(404, "not on the team");
       const r = await org.addTeamMember(b, d, by);
       if (r === "no team") fail(404, "no such team");
-      if (r === "not a member") fail(422, `${d} is not a member of ${view!.login}; add them first`);
+      if (r === "not a member")
+        fail(422, `${d} is not a member of ${view!.login}; add them first`);
       return json({ slug: b, login: d });
     }
   }

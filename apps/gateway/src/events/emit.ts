@@ -22,10 +22,37 @@ export interface EventActor {
 export interface NotifySpec {
   // "AccountNotice": githost's, about the account itself (a plan's warning, billing), with no
   // repository; it never appears in GitHub's notifications list (events/notifications.ts).
-  subject: { type: "Issue" | "PullRequest" | "Commit" | "Release" | "CheckSuite" | "Discussion" | "AccountNotice" | "RepositoryInvitation" | "OrganizationInvitation"; number?: number; title: string; url: string };
+  subject: {
+    type:
+      | "Issue"
+      | "PullRequest"
+      | "Commit"
+      | "Release"
+      | "CheckSuite"
+      | "Discussion"
+      | "AccountNotice"
+      | "RepositoryInvitation"
+      | "OrganizationInvitation";
+    number?: number;
+    title: string;
+    url: string;
+  };
   participants: {
     login: string;
-    reason: "author" | "assign" | "comment" | "mention" | "review_requested" | "team_mention" | "state_change" | "ci_activity" | "manual" | "delegated" | "account" | "invitation" | "subscribed";
+    reason:
+      | "author"
+      | "assign"
+      | "comment"
+      | "mention"
+      | "review_requested"
+      | "team_mention"
+      | "state_change"
+      | "ci_activity"
+      | "manual"
+      | "delegated"
+      | "account"
+      | "invitation"
+      | "subscribed";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean;
     /** This participant's own subject, and so its own thread (collab.overlap: each side is told
@@ -78,7 +105,13 @@ export interface StateMessage {
   repo: RepoRef;
   v: number;
   summary: unknown | null;
-  reviews: { id: number; kind: string; state: string; updated_at: number; data: unknown }[];
+  reviews: {
+    id: number;
+    kind: string;
+    state: string;
+    updated_at: number;
+    data: unknown;
+  }[];
   /** For the Registry's repository search (registry.ts repo_facts): present only when it changed, or pushed_at moved an hour. */
   registry?: RepoFacts;
 }
@@ -105,13 +138,18 @@ export interface OrgRef {
  * An event from an organization's Account DO (membership, teams, base role): the same
  * envelope with `repo: null` and `organization`. The router gives these to `index` only.
  */
-export type OrgEvent = Omit<RepoEvent, "repo" | "notify"> & { repo: null; organization: OrgRef };
+export type OrgEvent = Omit<RepoEvent, "repo" | "notify"> & {
+  repo: null;
+  organization: OrgRef;
+};
 
 export type QueueBody = RepoEvent | OrgEvent | StateMessage;
 
 /** A repository's event (not an org event, not a state message). */
-export const isRepoEvent = (b: QueueBody): b is RepoEvent => b.type !== "githost.state" && (b as RepoEvent).repo !== null;
-export const isOrgEvent = (b: QueueBody): b is OrgEvent => b.type !== "githost.state" && (b as OrgEvent).repo === null;
+export const isRepoEvent = (b: QueueBody): b is RepoEvent =>
+  b.type !== "githost.state" && (b as RepoEvent).repo !== null;
+export const isOrgEvent = (b: QueueBody): b is OrgEvent =>
+  b.type !== "githost.state" && (b as OrgEvent).repo === null;
 
 /** Queue limits: a message is at most 128 KB, a sendBatch at most 100 messages and 256 KB. */
 export const MAX_MESSAGE = 120_000;
@@ -148,13 +186,19 @@ export function ensureEventTables(sql: SqlStorage): void {
   `);
 }
 
-const getMeta = (sql: SqlStorage, k: string) => sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v ?? null;
-const setMeta = (sql: SqlStorage, k: string, v: string) => sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", k, v);
+const getMeta = (sql: SqlStorage, k: string) =>
+  sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]
+    ?.v ?? null;
+const setMeta = (sql: SqlStorage, k: string, v: string) =>
+  sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", k, v);
 
 /** The repository this DO holds, as events name it. Set once it is known (creation, first write). */
 // The envelope's name is `owner/name` (meta `full_name`); meta `name` is the Repo DO's handle
 // (`<name>` for acceptance repositories), which older DOs have alone.
-export function setRepoIdentity(sql: SqlStorage, r: Partial<RepoRef> & { full_name: string }): void {
+export function setRepoIdentity(
+  sql: SqlStorage,
+  r: Partial<RepoRef> & { full_name: string },
+): void {
   setMeta(sql, "full_name", r.full_name);
   if (r.id !== undefined) setMeta(sql, "repo_id", String(r.id));
   if (r.visibility) setMeta(sql, "visibility", r.visibility);
@@ -169,13 +213,17 @@ export function repoIdentity(sql: SqlStorage): RepoRef | null {
   return {
     id: Number(getMeta(sql, "repo_id") ?? 0),
     full_name,
-    visibility: (getMeta(sql, "visibility") as RepoRef["visibility"]) ?? "private",
+    visibility:
+      (getMeta(sql, "visibility") as RepoRef["visibility"]) ?? "private",
     ...(tenant ? { tenant } : {}),
   };
 }
 
 /** The name the index, `/api/*` and the UI use: `<name>` for acceptance repositories. */
-export const handleOf = (fullName: string): string => (fullName.toLowerCase().startsWith("acceptance/") ? fullName.slice("acceptance/".length) : fullName);
+export const handleOf = (fullName: string): string =>
+  fullName.toLowerCase().startsWith("acceptance/")
+    ? fullName.slice("acceptance/".length)
+    : fullName;
 
 /** The organization an Account DO's events come from (instead of a repository). Set once. */
 export function setOrgIdentity(sql: SqlStorage, o: OrgRef): void {
@@ -188,7 +236,11 @@ export function orgIdentity(sql: SqlStorage): OrgRef | null {
   const login = getMeta(sql, "org_login");
   if (!login) return null;
   const tenant = Number(getMeta(sql, "org_tenant") ?? 0);
-  return { id: Number(getMeta(sql, "org_id") ?? 0), login, ...(tenant ? { tenant } : {}) };
+  return {
+    id: Number(getMeta(sql, "org_id") ?? 0),
+    login,
+    ...(tenant ? { tenant } : {}),
+  };
 }
 
 /** Where this DO's events come from: a repository, or an organization. */
@@ -202,7 +254,11 @@ const sourceOf = (sql: SqlStorage): Source | null => {
 
 /** Mark the index's view of this repository stale: the next flush sends a state message. */
 export function touchState(sql: SqlStorage): void {
-  setMeta(sql, "state_dirty", String(Number(getMeta(sql, "state_dirty") ?? 0) + 1));
+  setMeta(
+    sql,
+    "state_dirty",
+    String(Number(getMeta(sql, "state_dirty") ?? 0) + 1),
+  );
 }
 
 /** Append an event. Call inside the transaction that made the change. Returns its seq. */
@@ -220,13 +276,34 @@ export function emit(sql: SqlStorage, ev: NewEvent): number {
   return sql.exec<{ s: number }>("SELECT last_insert_rowid() AS s").one().s;
 }
 
-type Row = { seq: number; type: string; action: string | null; actor: string; at: number; payload: string; notify: string | null };
+type Row = {
+  seq: number;
+  type: string;
+  action: string | null;
+  actor: string;
+  at: number;
+  payload: string;
+  notify: string | null;
+};
 
-const eventId = (src: Source, seq: number) => ("repo" in src ? `${src.repo.id || src.repo.full_name}:${seq}` : `org:${src.org.id || src.org.login}:${seq}`);
+const eventId = (src: Source, seq: number) =>
+  "repo" in src
+    ? `${src.repo.id || src.repo.full_name}:${seq}`
+    : `org:${src.org.id || src.org.login}:${seq}`;
 
 function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
   if ("org" in src)
-    return { seq: r.seq, id: eventId(src, r.seq), repo: null, organization: src.org, type: r.type, action: r.action, actor: JSON.parse(r.actor), at: new Date(r.at).toISOString(), payload: JSON.parse(r.payload) };
+    return {
+      seq: r.seq,
+      id: eventId(src, r.seq),
+      repo: null,
+      organization: src.org,
+      type: r.type,
+      action: r.action,
+      actor: JSON.parse(r.actor),
+      at: new Date(r.at).toISOString(),
+      payload: JSON.parse(r.payload),
+    };
   const ev: RepoEvent = {
     seq: r.seq,
     id: eventId(src, r.seq),
@@ -244,7 +321,12 @@ function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
 /** One stored event as the envelope, payload untruncated (consumers re-fetch truncated ones). */
 export function storedEvent(sql: SqlStorage, seq: number): RepoEvent | null {
   const repo = repoIdentity(sql);
-  const r = sql.exec<Row>("SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE seq = ?", seq).toArray()[0];
+  const r = sql
+    .exec<Row>(
+      "SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE seq = ?",
+      seq,
+    )
+    .toArray()[0];
   return repo && r ? (envelope({ repo }, r) as RepoEvent) : null;
 }
 
@@ -260,11 +342,26 @@ export const REPO_EVENTS_MAX = 300;
  * rows (removed, CHANGELOG v0.3.0; each one's pull_request twin is), nor the `skip` types (the feed's
  * NOT_IN_FEED). `top`, the newest event, fixes every page's ETag.
  */
-export function recentEvents(sql: SqlStorage, offset: number, limit: number, now: number, skip: readonly string[] = []): { top: { seq: number; at: number } | null; events: RepoEvent[] } {
+export function recentEvents(
+  sql: SqlStorage,
+  offset: number,
+  limit: number,
+  now: number,
+  skip: readonly string[] = [],
+): { top: { seq: number; at: number } | null; events: RepoEvent[] } {
   const repo = repoIdentity(sql);
   // Types the caller doesn't list are left out here, so a page's LIMIT counts only what it shows.
-  const not = skip.length ? ` AND type NOT IN (${skip.map(() => "?").join(", ")})` : "";
-  const top = sql.exec<{ seq: number; at: number }>(`SELECT seq, at FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%' AND type NOT LIKE 'review.%'${not} ORDER BY seq DESC LIMIT 1`, now - REPO_EVENTS_MS, ...skip).toArray()[0] ?? null;
+  const not = skip.length
+    ? ` AND type NOT IN (${skip.map(() => "?").join(", ")})`
+    : "";
+  const top =
+    sql
+      .exec<{ seq: number; at: number }>(
+        `SELECT seq, at FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%' AND type NOT LIKE 'review.%'${not} ORDER BY seq DESC LIMIT 1`,
+        now - REPO_EVENTS_MS,
+        ...skip,
+      )
+      .toArray()[0] ?? null;
   if (!repo || !top || offset >= REPO_EVENTS_MAX) return { top, events: [] };
   const events = sql
     .exec<Row>(
@@ -289,7 +386,8 @@ function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
     ev = rest;
   }
   const small = { ...ev, payload: { truncated: true } } as RepoEvent | OrgEvent;
-  if ("notify" in small && small.notify && byteSize(small) > MAX_MESSAGE) delete small.notify;
+  if ("notify" in small && small.notify && byteSize(small) > MAX_MESSAGE)
+    delete small.notify;
   return small;
 }
 
@@ -313,17 +411,42 @@ export const PRUNE_PAGE = 2_000;
  * seq, so our own `githost.*` markers count among them: a repository with many lists a few
  * fewer than REPO_EVENTS_MAX events (accepted; markers are rare).
  */
-export function pruneOutbox(sql: SqlStorage, now: number, keepNewest = 0): number | null {
-  const top = sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events").one().s ?? 0;
+export function pruneOutbox(
+  sql: SqlStorage,
+  now: number,
+  keepNewest = 0,
+): number | null {
+  const top =
+    sql
+      .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
+      .one().s ?? 0;
   const week = prunePrefix(sql, {
-    table: "repo_events", key: "seq", time: "at", where: "sent = 1", keepAbove: keepNewest ? Math.min(top, top - keepNewest + 1) : top,
-    cutoff: now - OUTBOX_KEEP_MS, keepMs: OUTBOX_KEEP_MS, page: PRUNE_PAGE, now,
+    table: "repo_events",
+    key: "seq",
+    time: "at",
+    where: "sent = 1",
+    keepAbove: keepNewest ? Math.min(top, top - keepNewest + 1) : top,
+    cutoff: now - OUTBOX_KEEP_MS,
+    keepMs: OUTBOX_KEEP_MS,
+    page: PRUNE_PAGE,
+    now,
   });
   const old = keepNewest
-    ? prunePrefix(sql, { table: "repo_events", key: "seq", time: "at", where: "sent = 1", keepAbove: top, cutoff: now - REPO_EVENTS_MS, keepMs: REPO_EVENTS_MS, page: PRUNE_PAGE, now })
+    ? prunePrefix(sql, {
+        table: "repo_events",
+        key: "seq",
+        time: "at",
+        where: "sent = 1",
+        keepAbove: top,
+        cutoff: now - REPO_EVENTS_MS,
+        keepMs: REPO_EVENTS_MS,
+        page: PRUNE_PAGE,
+        now,
+      })
     : { through: 0, next: null };
   const through = Math.max(week.through, old.through);
-  if (through > prunedThrough(sql)) setMeta(sql, "events_pruned_through", String(through));
+  if (through > prunedThrough(sql))
+    setMeta(sql, "events_pruned_through", String(through));
   const due = [week.next, old.next].filter((t): t is number => t !== null);
   return due.length ? Math.min(...due) : null;
 }
@@ -340,7 +463,12 @@ export interface OutboxHost {
   /** Sent events kept past the 7 days, newest first (a repository: REPO_EVENTS_MAX; pruneOutbox). */
   keepNewest?: number;
   /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
-  state(): { summary: unknown; reviews: StateMessage["reviews"]; registry?: RepoFacts; clear: (sent: number[]) => boolean } | null;
+  state(): {
+    summary: unknown;
+    reviews: StateMessage["reviews"];
+    registry?: RepoFacts;
+    clear: (sent: number[]) => boolean;
+  } | null;
   /** Snapshots of the issues and pull requests a batch's events are about, those to send (Repo DOs; search/involve.ts). */
   involved?(numbers: number[]): Involved[];
   /** The snapshots a batch carried, once it's sent. */
@@ -383,7 +511,9 @@ export class Outbox {
 
   /** One prune pass (pruneOutbox) if it's due, from the DO's alarm (src/retention.ts). */
   prune(now = Date.now()): Promise<void> {
-    return retain(this.h.storage, "outbox", now, (t) => pruneOutbox(this.h.sql, t, this.h.keepNewest));
+    return retain(this.h.storage, "outbox", now, (t) =>
+      pruneOutbox(this.h.sql, t, this.h.keepNewest),
+    );
   }
 
   /** Send one batch. True if unsent events remain. */
@@ -392,7 +522,10 @@ export class Outbox {
     const src = sourceOf(sql);
     if (!src || !queue) return false;
     const rows = sql
-      .exec<Row>("SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE sent = 0 ORDER BY seq LIMIT ?", MAX_BATCH_MESSAGES - 1)
+      .exec<Row>(
+        "SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE sent = 0 ORDER BY seq LIMIT ?",
+        MAX_BATCH_MESSAGES - 1,
+      )
       .toArray();
     const dirtyMark = getMeta(sql, "state_dirty") ?? "0";
     const dirty = dirtyMark !== "0";
@@ -405,7 +538,17 @@ export class Outbox {
     const items = new Map<number, Involved>();
     const attached: Involved[] = [];
     if (this.h.involved && "repo" in src) {
-      const nums = [...new Set(rows.map((r) => (r.notify ? itemOf({ type: r.type, notify: JSON.parse(r.notify) }) : null)).filter((n): n is number => n !== null))];
+      const nums = [
+        ...new Set(
+          rows
+            .map((r) =>
+              r.notify
+                ? itemOf({ type: r.type, notify: JSON.parse(r.notify) })
+                : null,
+            )
+            .filter((n): n is number => n !== null),
+        ),
+      ];
       for (const it of this.h.involved(nums)) items.set(it.number, it);
     }
     for (const r of rows) {
@@ -418,9 +561,12 @@ export class Outbox {
       bodies.push(ev);
       bytes += n;
       sentThrough = r.seq;
-      if (it && "involved" in ev && ev.involved) (attached.push(it), items.delete(it.number));
+      if (it && "involved" in ev && ev.involved)
+        (attached.push(it), items.delete(it.number));
     }
-    const more = sentThrough !== (rows[rows.length - 1]?.seq ?? 0) || rows.length === MAX_BATCH_MESSAGES - 1;
+    const more =
+      sentThrough !== (rows[rows.length - 1]?.seq ?? 0) ||
+      rows.length === MAX_BATCH_MESSAGES - 1;
     let st: ReturnType<OutboxHost["state"]> = null;
     const sentReviews: number[] = [];
     if (dirty && "org" in src) setMeta(sql, "state_dirty", "0"); // org events carry no state
@@ -429,7 +575,15 @@ export class Outbox {
       st = this.h.state();
       if (st) {
         const v = Number(getMeta(sql, "state_v") ?? 0) + 1;
-        const msg: StateMessage = { type: "githost.state", id: `${eventId(src, sentThrough)}:state:${v}`, repo, v, summary: st.summary, reviews: [], ...(st.registry ? { registry: st.registry } : {}) };
+        const msg: StateMessage = {
+          type: "githost.state",
+          id: `${eventId(src, sentThrough)}:state:${v}`,
+          repo,
+          v,
+          summary: st.summary,
+          reviews: [],
+          ...(st.registry ? { registry: st.registry } : {}),
+        };
         // Reviews go in as long as the message stays under the cap; the rest stay dirty.
         let size = byteSize(msg);
         const room = Math.min(MAX_MESSAGE, MAX_BATCH_BYTES - bytes);
@@ -448,7 +602,9 @@ export class Outbox {
     }
     if (!bodies.length) return false;
     try {
-      await queue.sendBatch(bodies.map((body) => ({ body, contentType: "json" as const })));
+      await queue.sendBatch(
+        bodies.map((body) => ({ body, contentType: "json" as const })),
+      );
     } catch (e) {
       console.error(`outbox: sendBatch failed: ${(e as Error).message}`);
       await this.h.storage.setAlarm(Date.now() + 2000);
@@ -456,7 +612,10 @@ export class Outbox {
     }
     if (attached.length) this.h.involvedSent?.(attached);
     if (sentThrough) {
-      sql.exec("UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?", sentThrough);
+      sql.exec(
+        "UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?",
+        sentThrough,
+      );
       // The alarm comes back when these are due to go, unless a prune pass is due sooner.
       await retainBy(this.h.storage, "outbox", Date.now() + OUTBOX_KEEP_MS);
     }
@@ -464,7 +623,10 @@ export class Outbox {
       // Reviews changed since the snapshot stay dirty; so does the mark if anything emitted since.
       const remaining = st.clear(sentReviews);
       if (remaining) return true;
-      sql.exec("UPDATE meta SET v = '0' WHERE k = 'state_dirty' AND v = ?", dirtyMark);
+      sql.exec(
+        "UPDATE meta SET v = '0' WHERE k = 'state_dirty' AND v = ?",
+        dirtyMark,
+      );
     }
     return more;
   }

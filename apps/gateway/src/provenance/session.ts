@@ -8,16 +8,37 @@ export const MAX_SESSION_URL = 2048;
 /** Most distinct sessions a push reports, a squash appends or a pull keeps. */
 export const MAX_SESSIONS = 20;
 
-export type SessionRefusal = "length" | "whitespace" | "parse" | "scheme" | "credentials" | "secret-key" | "secret-value";
+export type SessionRefusal =
+  | "length"
+  | "whitespace"
+  | "parse"
+  | "scheme"
+  | "credentials"
+  | "secret-key"
+  | "secret-value";
 
 /** Control characters and whitespace (session.rs bad_char). */
 const BAD = /[\p{Cc}\s﻿]/u;
 /** Parameter names (lowercased, `-`/`_` removed) that carry secrets, also as a suffix. */
-const SECRET_KEYS = ["token", "key", "secret", "sig", "signature", "password", "passwd", "auth", "accesstoken", "credential", "credentials"];
+const SECRET_KEYS = [
+  "token",
+  "key",
+  "secret",
+  "sig",
+  "signature",
+  "password",
+  "passwd",
+  "auth",
+  "accesstoken",
+  "credential",
+  "credentials",
+];
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
 /** The normalized URL, or why it's refused. */
-export function validateSession(input: string): { ok: true; href: string } | { ok: false; reason: SessionRefusal } {
+export function validateSession(
+  input: string,
+): { ok: true; href: string } | { ok: false; reason: SessionRefusal } {
   const no = (reason: SessionRefusal) => ({ ok: false as const, reason });
   if (bytes(input) > MAX_SESSION_URL) return no("length");
   if (BAD.test(input)) return no("whitespace");
@@ -40,7 +61,10 @@ export function validateSession(input: string): { ok: true; href: string } | { o
 }
 
 function secretIn(part: string): SessionRefusal | null {
-  if (!part.includes("=")) return secretValue([...new URLSearchParams(`=${part}`).values()].join("")) ? "secret-value" : null;
+  if (!part.includes("="))
+    return secretValue([...new URLSearchParams(`=${part}`).values()].join(""))
+      ? "secret-value"
+      : null;
   for (const [k, v] of new URLSearchParams(part)) {
     const key = k.replace(/[-_]/g, "").toLowerCase();
     if (key && SECRET_KEYS.some((s) => key.endsWith(s))) return "secret-key";
@@ -53,8 +77,16 @@ function secretIn(part: string): SessionRefusal | null {
 function secretValue(v: string): boolean {
   if (v.length >= 40 && /^[0-9a-fA-F]+$/.test(v)) return true;
   if (v.length < 32 || !/^[A-Za-z0-9+/=_.-]+$/.test(v)) return false;
-  if (/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(v)) return false;
-  return [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(v)).length >= 3;
+  if (
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(
+      v,
+    )
+  )
+    return false;
+  return (
+    [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(v))
+      .length >= 3
+  );
 }
 
 /** A refusal in words, for `remote:` lines and API errors. */

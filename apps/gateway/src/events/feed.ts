@@ -41,7 +41,13 @@ export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {
 /** A review as the index holds it: the row, the latest verdict per reviewer on the current
  * revision, and the last known mergeability and size (null until something computed them). */
 export type IndexedReview = ReviewRow & {
-  verdicts: { by: string; byKind: string; verdict: "approve" | "reject"; revision: number; at: number }[];
+  verdicts: {
+    by: string;
+    byKind: string;
+    verdict: "approve" | "reject";
+    revision: number;
+    at: number;
+  }[];
   commentCount: number;
   mergeable: string;
   conflicts: string[] | null;
@@ -75,50 +81,142 @@ export interface OutEvent {
   [k: string]: unknown;
 }
 
-type EventRow = { seq: number; repo: string; type: string; agent: string; agent_id: number | null; kind: string; at: number; data: string };
+type EventRow = {
+  seq: number;
+  repo: string;
+  type: string;
+  agent: string;
+  agent_id: number | null;
+  kind: string;
+  at: number;
+  data: string;
+};
 
 function outEvent(r: EventRow): OutEvent {
-  return { ...(JSON.parse(r.data) as Record<string, unknown>), id: r.seq, cursor: String(r.seq), at: r.at, repo: r.repo, agent: r.agent, agent_id: r.agent_id ?? null, kind: r.kind, type: r.type };
+  return {
+    ...(JSON.parse(r.data) as Record<string, unknown>),
+    id: r.seq,
+    cursor: String(r.seq),
+    at: r.at,
+    repo: r.repo,
+    agent: r.agent,
+    agent_id: r.agent_id ?? null,
+    kind: r.kind,
+    type: r.type,
+  };
 }
 
 /**
  * Types the feed leaves out: access changes, duplicates of `push`, and CI's per-job and per-check
  * churn (webhooks get those; the feed keeps `workflow_run`).
  */
-export const NOT_IN_FEED = new Set(["repository", "member", "create", "delete", "workflow_job", "check_run", "check_suite", "status"]);
+export const NOT_IN_FEED = new Set([
+  "repository",
+  "member",
+  "create",
+  "delete",
+  "workflow_job",
+  "check_run",
+  "check_suite",
+  "status",
+]);
 
 /**
  * How the feed (`/api/events`, `/api/repos/:r/events`) shows an envelope: `push` is today's
  * `ref.updated`; every other type keeps its name, with `action`, the payload's fields and
  * `notify` flattened into the data, as collab's events read before the outbox.
  */
-export function feedRow(ev: RepoEvent): { type: string; data: Record<string, unknown> } | null {
+export function feedRow(
+  ev: RepoEvent,
+): { type: string; data: Record<string, unknown> } | null {
   if (NOT_IN_FEED.has(ev.type)) return null;
   const p = ev.payload as Record<string, unknown>;
   if (ev.type === "push") {
     // Ours (provenance): for whom, and the push's sessions (option, trailers ≤20).
-    const pv = p.provenance as { on_behalf_of?: unknown; session?: unknown; sessions?: unknown; sessions_truncated?: unknown } | undefined;
-    const prov = pv ? { on_behalf_of: pv.on_behalf_of ?? null, session: pv.session ?? null, sessions: pv.sessions ?? [], ...(pv.sessions_truncated ? { sessions_truncated: true } : {}) } : {};
-    return { type: "ref.updated", data: { ref: p.ref, old: p.before, new: p.after, reason: p.reason ?? "push", ...prov } };
+    const pv = p.provenance as
+      | {
+          on_behalf_of?: unknown;
+          session?: unknown;
+          sessions?: unknown;
+          sessions_truncated?: unknown;
+        }
+      | undefined;
+    const prov = pv
+      ? {
+          on_behalf_of: pv.on_behalf_of ?? null,
+          session: pv.session ?? null,
+          sessions: pv.sessions ?? [],
+          ...(pv.sessions_truncated ? { sessions_truncated: true } : {}),
+        }
+      : {};
+    return {
+      type: "ref.updated",
+      data: {
+        ref: p.ref,
+        old: p.before,
+        new: p.after,
+        reason: p.reason ?? "push",
+        ...prov,
+      },
+    };
   }
   let payload = p;
   if (ev.type === "workflow_run") {
     const r = (p.workflow_run ?? {}) as Record<string, unknown>;
-    payload = { workflow_run: { id: r.id, name: r.name, head_branch: r.head_branch, head_sha: r.head_sha, status: r.status, conclusion: r.conclusion } };
+    payload = {
+      workflow_run: {
+        id: r.id,
+        name: r.name,
+        head_branch: r.head_branch,
+        head_sha: r.head_sha,
+        status: r.status,
+        conclusion: r.conclusion,
+      },
+    };
   }
-  return { type: ev.type, data: { ...(ev.action ? { action: ev.action } : {}), ...payload, ...(ev.notify ? { notify: ev.notify } : {}) } };
+  return {
+    type: ev.type,
+    data: {
+      ...(ev.action ? { action: ev.action } : {}),
+      ...payload,
+      ...(ev.notify ? { notify: ev.notify } : {}),
+    },
+  };
 }
 
 /** A feed row's text fields are cut to this many characters (the full payload is the repository's). */
 export const FEED_TEXT = 280;
 /** What a nested object keeps in a feed row: who or what it is, not its content. */
-const IDENTITY = new Set(["id", "number", "login", "name", "full_name", "tag_name", "title", "state", "merged", "status", "conclusion", "url", "reason", "type", "sha", "ref", "head_branch", "head_sha", "at"]);
+const IDENTITY = new Set([
+  "id",
+  "number",
+  "login",
+  "name",
+  "full_name",
+  "tag_name",
+  "title",
+  "state",
+  "merged",
+  "status",
+  "conclusion",
+  "url",
+  "reason",
+  "type",
+  "sha",
+  "ref",
+  "head_branch",
+  "head_sha",
+  "at",
+]);
 /** Participants a feed row's `notify` keeps (the inbox has them all). */
 export const FEED_PARTICIPANTS = 20;
 /** Items a feed row's list keeps: the first FEED_LIST - 1 and the last. */
 export const FEED_LIST = 5;
 
-const cut = (v: unknown): unknown => (typeof v === "string" && v.length > FEED_TEXT ? v.slice(0, FEED_TEXT - 1) + "…" : v);
+const cut = (v: unknown): unknown =>
+  typeof v === "string" && v.length > FEED_TEXT
+    ? v.slice(0, FEED_TEXT - 1) + "…"
+    : v;
 /** An object's identity fields, in its own key order; `depth` more levels of objects so reduced. */
 const identity = (o: unknown, depth = 1): unknown => {
   if (o === null || typeof o !== "object" || Array.isArray(o)) return cut(o);
@@ -134,7 +232,8 @@ const identity = (o: unknown, depth = 1): unknown => {
   }
   return out;
 };
-const ends = <T>(a: T[]): T[] => (a.length > FEED_LIST ? [...a.slice(0, FEED_LIST - 1), a[a.length - 1]] : a);
+const ends = <T>(a: T[]): T[] =>
+  a.length > FEED_LIST ? [...a.slice(0, FEED_LIST - 1), a[a.length - 1]] : a;
 
 /**
  * A feed row's data, slim (~300 B; the storage audit, program reads.md): the global feed says who
@@ -143,14 +242,23 @@ const ends = <T>(a: T[]): T[] => (a.length > FEED_LIST ? [...a.slice(0, FEED_LIS
  * (and their objects', one level down), lists FEED_LIST items so reduced (the first ones and the
  * last), and `notify` its first FEED_PARTICIPANTS participants and its subject's identity.
  */
-export function slimData(data: Record<string, unknown>): Record<string, unknown> {
+export function slimData(
+  data: Record<string, unknown>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(data)) {
     if (k === "notify") {
-      const n = v as { participants?: { login?: unknown; reason?: unknown }[]; subject?: unknown } | null;
+      const n = v as {
+        participants?: { login?: unknown; reason?: unknown }[];
+        subject?: unknown;
+      } | null;
       out.notify = {
-        participants: (n?.participants ?? []).slice(0, FEED_PARTICIPANTS).map((p) => ({ login: p.login, reason: p.reason })),
-        ...(n?.subject && typeof n.subject === "object" ? { subject: identity(n.subject) } : {}),
+        participants: (n?.participants ?? [])
+          .slice(0, FEED_PARTICIPANTS)
+          .map((p) => ({ login: p.login, reason: p.reason })),
+        ...(n?.subject && typeof n.subject === "object"
+          ? { subject: identity(n.subject) }
+          : {}),
       };
     } else if (Array.isArray(v)) out[k] = ends(v).map((x) => identity(x));
     else out[k] = identity(v);
@@ -159,19 +267,25 @@ export function slimData(data: Record<string, unknown>): Record<string, unknown>
 }
 
 /** Collaborator roles (GitHub's, or the old ones) as the index and `/api/*` name them. */
-export function legacyRole(r: string | null): "reader" | "writer" | "admin" | null {
+export function legacyRole(
+  r: string | null,
+): "reader" | "writer" | "admin" | null {
   if (!r) return null;
   if (r === "admin") return "admin";
-  return r === "read" || r === "pull" || r === "triage" || r === "reader" ? "reader" : "writer";
+  return r === "read" || r === "pull" || r === "triage" || r === "reader"
+    ? "reader"
+    : "writer";
 }
-
 
 /** Teams one event may mention, and members one team mention reaches (the notify consumer caps recipients at 50 anyway). */
 export const MAX_TEAMS = 10;
 export const TEAM_MEMBERS = 50;
 
 /** `readersOf`'s answer: readers by repository, `behind` repositories, and expanded team mentions. */
-export type Readers = Record<string, string[]> & { behind?: string[]; teams?: Record<string, Record<string, string[]>> };
+export type Readers = Record<string, string[]> & {
+  behind?: string[];
+  teams?: Record<string, Record<string, string[]>>;
+};
 
 /** How long the feed keeps an event, and the index a closed review (the storage audit, program reads.md). */
 export const FEED_KEEP_MS = 90 * 86_400_000;

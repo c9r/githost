@@ -19,7 +19,10 @@ export interface Query<T> {
 
 // One database since v0.2.0: the index's (DB_INDEX) went with the Index DO; its tenants hold that now.
 export type Database = "accounts";
-const BINDING = { accounts: "DB_ACCOUNTS" } as const satisfies Record<Database, string>;
+const BINDING = { accounts: "DB_ACCOUNTS" } as const satisfies Record<
+  Database,
+  string
+>;
 type D1Env = { [K in (typeof BINDING)[Database]]: D1Database };
 
 export const BOOKMARK_HEADER = "x-githost-bookmark";
@@ -45,7 +48,14 @@ function parse(h: string | null): Partial<Record<Database, string>> {
 
 /** Run a request with its read sessions; `bookmark()` after it gives the response header's value. */
 export function withReads<T>(req: Request, fn: () => T): T {
-  return als.run({ from: parse(req.headers.get(BOOKMARK_HEADER)), sessions: new Map(), wrote: {} }, fn);
+  return als.run(
+    {
+      from: parse(req.headers.get(BOOKMARK_HEADER)),
+      sessions: new Map(),
+      wrote: {},
+    },
+    fn,
+  );
 }
 
 /** The newest bookmark per database this request saw or made, for the response (null: none). */
@@ -57,13 +67,15 @@ export function bookmark(): string | null {
     const b = s.getBookmark();
     if (b) all[db] = newer(all[db], b);
   }
-  for (const [db, b] of Object.entries(c.wrote) as [Database, string][]) all[db] = newer(all[db], b);
+  for (const [db, b] of Object.entries(c.wrote) as [Database, string][])
+    all[db] = newer(all[db], b);
   const parts = Object.entries(all).map(([k, v]) => `${k}=${v}`);
   return parts.length ? parts.join(",") : null;
 }
 
 /** Bookmarks order as strings (D1's are fixed-width hex). */
-const newer = (a: string | undefined, b: string) => (a === undefined || b > a ? b : a);
+const newer = (a: string | undefined, b: string) =>
+  a === undefined || b > a ? b : a;
 
 /** Record a write's bookmark (a writer DO's answer), so this response carries it. */
 export function wrote(db: Database, b: string | null | undefined): void {
@@ -90,12 +102,18 @@ export function session(env: object, db: Database): D1DatabaseSession {
  * The writer DO hasn't started since D1 was created, so the tables aren't there yet: nothing has
  * been written, and the answer is empty (src/d1migrate.ts). Anything else is an error.
  */
-const notYet = (e: unknown) => /no such table/i.test(String((e as Error)?.message ?? e));
+const notYet = (e: unknown) =>
+  /no such table/i.test(String((e as Error)?.message ?? e));
 
-const prepare = (s: D1DatabaseSession, q: Query<unknown>) => s.prepare(q.sql).bind(...q.params);
+const prepare = (s: D1DatabaseSession, q: Query<unknown>) =>
+  s.prepare(q.sql).bind(...q.params);
 
 /** One query: its rows. One subrequest. */
-export async function query<T extends unknown[]>(env: object, db: Database, q: Query<T>): Promise<T> {
+export async function query<T extends unknown[]>(
+  env: object,
+  db: Database,
+  q: Query<T>,
+): Promise<T> {
   try {
     return (await prepare(session(env, db), q).all()).results as T;
   } catch (e) {
@@ -107,11 +125,17 @@ export async function query<T extends unknown[]>(env: object, db: Database, q: Q
 type Rows<Q> = { [K in keyof Q]: Q[K] extends Query<infer T> ? T : never };
 
 /** Several queries in one batch (one subrequest): each one's rows, in order. */
-export async function batch<const Q extends readonly Query<unknown[]>[]>(env: object, db: Database, qs: Q): Promise<Rows<Q>> {
+export async function batch<const Q extends readonly Query<unknown[]>[]>(
+  env: object,
+  db: Database,
+  qs: Q,
+): Promise<Rows<Q>> {
   if (!qs.length) return [] as unknown as Rows<Q>;
   const s = session(env, db);
   try {
-    return (await s.batch(qs.map((q) => prepare(s, q)))).map((r) => r.results) as unknown as Rows<Q>;
+    return (await s.batch(qs.map((q) => prepare(s, q)))).map(
+      (r) => r.results,
+    ) as unknown as Rows<Q>;
   } catch (e) {
     if (notYet(e)) return qs.map(() => []) as unknown as Rows<Q>;
     throw e;
