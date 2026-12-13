@@ -19,8 +19,9 @@ import tenant0006 from "../migrations/tenant/0006-exact-roles.sql";
 import tenant0007 from "../migrations/tenant/0007-forget-private.sql";
 import tenant0008 from "../migrations/tenant/0008-agent-last-active.sql";
 import tenant0009 from "../migrations/tenant/0009-reach.sql";
+import tenant0010 from "../migrations/tenant/0010-reach-sent.sql";
 import { registry, tenantStub } from "./env";
-import { REACH_PAGE } from "./registry";
+import { REACH_PAGE, REACH_RESEND_MS } from "./registry";
 import type { RepoRow as SearchRepoRow, Search } from "./search/meta";
 import {
   handleOf,
@@ -78,6 +79,7 @@ export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 8, name: "agent-last-active", sql: tenant0008 },
   // Logins whose repository count may have changed, for the Registry's account_reach.
   { aspect: "tenant", version: 9, name: "reach", sql: tenant0009 },
+  { aspect: "tenant", version: 10, name: "reach-sent", sql: tenant0010 },
 ];
 
 /**
@@ -433,8 +435,9 @@ export class Tenant extends DurableObject<Env> {
   /**
    * A page of the logins whose count may have changed (reach_due), counted and sent to the
    * Registry's account_reach: those homed here and those of no known home (the Registry keeps only
-   * a home's count). One Registry call, none when nothing is due. The marks it counted go; a login
-   * marked again meanwhile stays for the next page. False when the call failed (the alarm retries).
+   * a home's count). One Registry call, none when nothing is due or no count changed (reach_sent:
+   * the same count, sent within REACH_RESEND_MS). The marks it counted go; a login marked again
+   * meanwhile stays for the next page. False when the call failed (the alarm retries).
    */
   private async sendReach(): Promise<boolean> {
     const due = this.sql
@@ -456,13 +459,33 @@ export class Tenant extends DurableObject<Env> {
         return home === undefined || home === self;
       })
       .map((d) => ({ login: d.login, repos: this.reach(d.login) }));
-    if (counts.length > 0)
+    const now = Date.now();
+    const changed = counts.filter((c) => {
+      const last = this.sql
+        .exec<{ repos: number; at: number }>(
+          "SELECT repos, at FROM reach_sent WHERE login = ?",
+          c.login,
+        )
+        .toArray()[0];
+      return (
+        last === undefined ||
+        last.repos !== c.repos ||
+        now - last.at >= REACH_RESEND_MS
+      );
+    });
+    if (changed.length > 0) {
       try {
-        await registry(this.env).setReach(self, counts);
+        await registry(this.env).setReach(self, changed);
       } catch (e) {
         console.error(`tenant ${self}: sending repository counts failed`, e);
         return false;
       }
+      this.sql.exec(
+        "INSERT INTO reach_sent (login, repos, at) SELECT value->>0, value->>1, ? FROM json_each(?) WHERE true ON CONFLICT (login) DO UPDATE SET repos = excluded.repos, at = excluded.at",
+        now,
+        JSON.stringify(changed.map((c) => [c.login, c.repos])),
+      );
+    }
     this.sql.exec(
       "DELETE FROM reach_due WHERE (login, n) IN (SELECT value->>0, value->>1 FROM json_each(?))",
       JSON.stringify(due.map((d) => [d.login, d.n])),
