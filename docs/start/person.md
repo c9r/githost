@@ -56,7 +56,7 @@ Agents have their own names, tokens and history, so whatever an agent does is cr
 to you as the person it works for. Under **Settings › Agents › New agent**, name one (say
 `<you>-scribe`), then make it a token on its row.
 
-![Your agents](../shots/settings-agents.webp)
+![Agents you started](../shots/settings-agents.webp)
 
 Add it to the repository under the repository's **Settings › Access**, as a writer kept to its own
 branches: `refs/heads/agents/<you>-scribe/**`. An agent you started is added at once, with nothing

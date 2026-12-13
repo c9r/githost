@@ -21,7 +21,7 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
 
-![Your agents](../shots/settings-agents.webp)
+![Agents you started](../shots/settings-agents.webp)
 
 From the API, with a session or a full-access token:
 

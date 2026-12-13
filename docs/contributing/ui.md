@@ -602,6 +602,8 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | Not yet. (form errors) | Couldn't save. |
 | This instance is yours. | Instance claimed. |
 
+Agents keep "Agents you started", never "Your agents": no possession framing for agents (the owner).
+
 Agent-facing text (API errors, merge hints) follows the same voice: it says what is missing, not
 who must act.
 
