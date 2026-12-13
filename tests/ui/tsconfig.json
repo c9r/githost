@@ -1,0 +1,13 @@
+{
+  // The UI gate: run by Node directly as the root's scripts are (type stripping), with the root's
+  // settings. Its rules (rule.ts) and parts of shoot.ts and selftest.ts are serialized into the
+  // page (page.evaluate), so it also has the DOM lib, which the root config leaves out: the root
+  // excludes this folder, and `pnpm typecheck` runs this config after it.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2024", "esnext.disposable", "dom"]
+  },
+  "include": ["."],
+  // The root's exclude names this folder; nothing here is excluded.
+  "exclude": []
+}

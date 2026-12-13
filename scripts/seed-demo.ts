@@ -100,7 +100,7 @@ function commit(
   });
 }
 // SEED_NOW (ISO) fixes "now" for the whole story, so commit ids and every recorded time repeat run to run
-// (scripts/ui-gate.mjs sets it); unset, the story ends at the real now.
+// (tests/ui/run.ts sets it); unset, the story ends at the real now.
 const T0 = process.env.SEED_NOW ? Date.parse(process.env.SEED_NOW) : Date.now(),
   H = 60,
   D = 24 * H;

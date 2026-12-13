@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // The UI gate: visual regressions and measured layout defects, on /-/ui and the key pages.
 //
-//   node tests/ui/run.mjs --serve [--all-pages]  check against tests/ui/baselines; --all-pages also checks
+//   node tests/ui/run.ts --serve [--all-pages]   check against tests/ui/baselines; --all-pages also checks
 //                                             that every page scripts/ui-pages.ts lists loads and fits its
 //                                             width (gate.ts suite "ui")
-//   node tests/ui/run.mjs --serve --update    shoot new baselines (pnpm ui:baselines), then commit them
-//   node tests/ui/run.mjs --dry-run           the plan and its capture count, with no browser, serve or seed
-//   node tests/ui/run.mjs --serve --rule baseline|overflow|all|margins [--paths /a,/b]
+//   node tests/ui/run.ts --serve --update     shoot new baselines (pnpm ui:baselines), then commit them
+//   node tests/ui/run.ts --dry-run            the plan and its capture count, with no browser, serve or seed
+//   node tests/ui/run.ts --serve --rule baseline|overflow|all|margins [--paths /a,/b]
 //                                             the DOM checks alone (pnpm ui:rule): no captures, no self-test;
 //                                             --debug lists every component measured, passing or not;
 //                                             margins lists outer margins that add to a parent's gap
@@ -20,19 +20,20 @@
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
 // 0. tests/ui/inline-baseline.ts: no inline box with overflow (Safari lifts its text off the line).
-// 1. Self-test (tests/ui/selftest.mjs): a planted 1px shift, faint fill, misaligned name, ref,
+// 1. Self-test (tests/ui/selftest.ts): a planted 1px shift, faint fill, misaligned name, ref,
 //    mark, count and icon, and a page wider than its viewport must each fail; clean controls pass.
 // 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
 //    scripts/seed-demo.ts and seed-ci.ts at a fixed SEED_NOW, so commit ids and recorded times repeat.
 // 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, freeze
-//    relative times at SEED_NOW (shoot.mjs normalize), shoot the full page at 1x and compare it with
+//    relative times at SEED_NOW (shoot.ts normalize), shoot the full page at 1x and compare it with
 //    tests/ui/baselines/<page>.<theme>.<width>.png (pixelmatch); then measure, in the DOM, horizontal
-//    overflow and inline components off their line (rule.mjs), with every <details> open.
+//    overflow and inline components off their line (rule.ts), with every <details> open.
 // Fails (exit 1) on any differing page, with the diff, actual and baseline images written to
 // $UI_DIFF_DIR (gate.ts sets it beside its logs; else a temp dir) and their paths printed, and on
 // any page wider than its viewport or component off its line, with page, theme, width and selector.
 // --plant injects a known violation into every page, to see a failing run (docs/contributing/ui.md).
 import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -47,10 +48,14 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import type { Browser } from "playwright-core";
 import { startFakeRunner } from "../api/fake-runner.ts";
+import type { FakeRunner } from "../api/fake-runner.ts";
 import { seedCi } from "../../scripts/seed-ci.ts";
+import type { Dispatch } from "../../scripts/seed-ci.ts";
 import { servePort } from "../port.ts";
-import { baselineRule, marginsRule, overflowRule } from "./rule.mjs";
+import { baselineRule, marginsRule, overflowRule } from "./rule.ts";
+import type { Overflow } from "./rule.ts";
 import {
   captures,
   compare,
@@ -59,41 +64,66 @@ import {
   normalized,
   openDetails,
   pack,
-} from "./shoot.mjs";
-import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
+} from "./shoot.ts";
+import { SELFTEST_CAPTURES, selfTest } from "./selftest.ts";
 import { scan as inlineBaseline } from "./inline-baseline.ts";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
+import type { Seed } from "../../scripts/ui-pages.ts";
+
+/** A page the gate loads. `mask`: selectors hidden in the shot (what the seed can't freeze); `hide`: taking no space. */
+interface UiPage {
+  id: string;
+  path: string;
+  auth?: boolean;
+  status?: number;
+  mask?: string[];
+  hide?: string[];
+}
+/** scripts/seed-demo.ts's seed.json: the shot list's Seed, with the human's token and the pull requests it opened. */
+interface DemoSeed extends Seed {
+  token: string;
+  pulls: Record<string, string | number>;
+}
+
+/** A value given and not empty (what a bare truth test meant here in JavaScript). */
+const given = (s: string | undefined): s is string =>
+  s !== undefined && s !== "";
+const message = (e: unknown): string =>
+  e instanceof Error ? e.message : String(e);
 
 const args = process.argv.slice(2);
-const opt = (k) => {
+const opt = (k: string): string | undefined => {
   const i = args.indexOf(k);
   return i >= 0 ? args[i + 1] : undefined;
 };
-const flag = (k) => args.includes(k);
+const flag = (k: string): boolean => args.includes(k);
 // The tree served and seeded: this one, or $UI_ROOT (ui-same serves an older tree with this harness).
-const root = process.env.UI_ROOT
-  ? resolve(process.env.UI_ROOT)
+const UI_ROOT = process.env.UI_ROOT;
+const root = given(UI_ROOT)
+  ? resolve(UI_ROOT)
   : join(dirname(fileURLToPath(import.meta.url)), "../..");
-// Its scripts: .ts since step 1 of the TypeScript change, .mjs in an older tree.
-const script = (name) =>
+// Its scripts (serve, seed-demo): .ts since step 1 of the TypeScript change, .mjs in an older tree.
+// seed-ci and ui-pages are imported, from this harness's own tree (ui-same copies them beside it).
+const script = (name: string): string =>
   join(
     root,
     existsSync(join(root, `scripts/${name}.ts`))
       ? `scripts/${name}.ts`
       : `scripts/${name}.mjs`,
   );
-const BASELINES = opt("--baselines")
-  ? resolve(opt("--baselines"))
+const BASELINES_DIR = opt("--baselines");
+const BASELINES = given(BASELINES_DIR)
+  ? resolve(BASELINES_DIR)
   : join(root, "tests/ui/baselines");
 const EVERY_PAGE = flag("--every-page");
-const BASE_NAME = opt("--baselines") ? BASELINES : "tests/ui/baselines";
+const BASE_NAME = given(BASELINES_DIR) ? BASELINES : "tests/ui/baselines";
 const UPDATE = flag("--update");
 const ONLY = opt("--only")?.split(",");
 const PLANT = opt("--plant");
 // --rule: the DOM checks alone, on the gate's pages (--only) and/or any paths (--paths), taking no
 // captures, so any branch can check its CSS cheaply.
 const RULE = opt("--rule");
-if (RULE && !["baseline", "overflow", "all", "margins"].includes(RULE)) {
+if (given(RULE) && !["baseline", "overflow", "all", "margins"].includes(RULE)) {
   console.error("--rule: one of baseline, overflow, all, margins");
   process.exit(2);
 }
@@ -103,11 +133,11 @@ const PATHS = opt("--paths")?.split(",").filter(Boolean);
 const ALL_PAGES = flag("--all-pages");
 // The story's "now": every seeded time is before it, and relative times are read at it.
 const SEED_NOW = "2026-12-01T12:00:00.000Z";
-const THEMES = ["light", "dark"];
+const THEMES = ["light", "dark"] as const;
 const WIDTHS = [1440, 390];
 
 /** The pages, from the seed's ids. `mask`: selectors hidden in the shot (what the seed can't freeze). */
-const PAGES = (s) => [
+const PAGES = (s: { pulls: Record<string, string | number> }): UiPage[] => [
   { id: "ui", path: "/-/ui" },
   { id: "needs-you", path: "/" },
   // The public front page: what a signed-out visitor sees at / (this instance has no PLANS).
@@ -134,7 +164,7 @@ const PAGES = (s) => [
   { id: "notifications", path: "/notifications" },
   { id: "settings", path: "/settings/profile" },
 ];
-const PLANTS = {
+const PLANTS: Record<string, string> = {
   // Every page's main content 2000px wide: wider than either viewport.
   overflow: "main { min-width: 2000px; }",
   // Every name and ref in running text, 3px below the line's baseline.
@@ -142,7 +172,7 @@ const PLANTS = {
   // Every page's first heading, 1px down.
   shift: "main h1, main h2 { position: relative; top: 1px; }",
 };
-if (PLANT && !PLANTS[PLANT]) {
+if (given(PLANT) && !(PLANT in PLANTS)) {
   console.error(`--plant: one of ${Object.keys(PLANTS).join(", ")}`);
   process.exit(2);
 }
@@ -151,11 +181,14 @@ if (PLANT && !PLANTS[PLANT]) {
 // takes, one per page view (fullShot) plus the self-test's, launching nothing.
 if (flag("--dry-run")) {
   const placeholder = {
-    pulls: new Proxy({}, { get: (_, k) => `<${String(k)}>` }),
+    pulls: new Proxy<Record<string, string>>(
+      {},
+      { get: (_, k) => `<${String(k)}>` },
+    ),
   };
   const plan = PAGES(placeholder).filter((p) => !ONLY || ONLY.includes(p.id));
   // Page heights from the committed baselines (their PNG header); a page without one counts as one capture.
-  const heightOf = (name) => {
+  const heightOf = (name: string): number | null => {
     const f = join(BASELINES, `${name}.png`);
     return existsSync(f) ? readFileSync(f).readUInt32BE(20) : null;
   };
@@ -179,24 +212,32 @@ if (flag("--dry-run")) {
 }
 
 const t0 = performance.now();
-const say = (s) =>
+const say = (s: string) =>
   console.log(
     `[ui ${((performance.now() - t0) / 1000).toFixed(0).padStart(4)}s] ${s}`,
   );
-const TOKEN = process.env.ACCEPTANCE_TOKEN || `ui-gate-${process.pid}`;
-let BASE = opt("--base"),
-  seedFile = opt("--seed");
-let server, runner, browser, work;
+const ACCEPTANCE_TOKEN = process.env.ACCEPTANCE_TOKEN;
+const TOKEN = given(ACCEPTANCE_TOKEN)
+  ? ACCEPTANCE_TOKEN
+  : `ui-gate-${process.pid}`;
+// "" when not given: served and seeded here.
+let BASE = opt("--base") ?? "",
+  seedFile = opt("--seed") ?? "";
+let server: ChildProcess | undefined,
+  runner: FakeRunner<Dispatch> | undefined,
+  browser: Browser | null | undefined;
+// The seed's temp dir, while there is one.
+let work = "";
 const cleanup = () => {
   server?.kill("SIGTERM");
   if (work) rmSync(work, { recursive: true, force: true, maxRetries: 3 });
-  work = null;
+  work = "";
 };
 // The browser is closed on every exit path: the finally below on success, failure and exceptions;
 // on a signal, here, before exiting (process.exit skips finally), with a 5 s cap so a hung
 // browser can't hold the exit. A connected platform browser also ends when its socket closes.
 // Nothing retries a capture.
-const closeBrowser = () =>
+const closeBrowser = (): Promise<void> =>
   browser
     ? Promise.race([
         browser.close().catch(() => {}),
@@ -215,9 +256,9 @@ for (const [sig, code] of [
   ["SIGINT", 130],
   ["SIGTERM", 143],
   ["SIGHUP", 129],
-])
+] as const)
   process.once(sig, () => {
-    closeBrowser().finally(() => process.exit(code));
+    void closeBrowser().finally(() => process.exit(code));
   });
 
 let failures = 0;
@@ -230,20 +271,23 @@ for (const f of inlineBaseline()) {
 }
 try {
   const { chromium } = await import("playwright-core");
-  browser = process.env.PROGRAM_BROWSER
-    ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER)
+  const PROGRAM_BROWSER = process.env.PROGRAM_BROWSER,
+    executable = opt("--executable");
+  const b = given(PROGRAM_BROWSER)
+    ? await chromium.connectOverCDP(PROGRAM_BROWSER)
     : await chromium.launch(
-        opt("--executable")
-          ? { executablePath: opt("--executable") }
+        given(executable)
+          ? { executablePath: executable }
           : { channel: "chrome" },
       );
-  const version = browser.version();
+  browser = b;
+  const version = b.version();
 
   // 1. The gate's own proof (not in --rule: it captures).
-  const st = RULE || flag("--no-selftest") ? [] : await selfTest(browser);
+  const st = given(RULE) || flag("--no-selftest") ? [] : await selfTest(b);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  if (!RULE && !flag("--no-selftest"))
+  if (!given(RULE) && !flag("--no-selftest"))
     say(
       st.length
         ? "self-test FAILED"
@@ -254,8 +298,8 @@ try {
   if (!BASE) {
     const port = await servePort();
     BASE = `http://127.0.0.1:${port}`;
-    runner = await startFakeRunner();
-    server = spawn(process.execPath, [script("serve")], {
+    runner = await startFakeRunner<Dispatch>();
+    const srv = spawn(process.execPath, [script("serve")], {
       cwd: root,
       env: {
         ...process.env,
@@ -267,13 +311,13 @@ try {
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    server.stderr.on("data", () => {});
-    await new Promise((ok, bad) => {
-      createInterface({ input: server.stdout }).on(
-        "line",
-        (l) => l.includes("ready") && ok(),
-      );
-      server.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
+    server = srv;
+    srv.stderr.on("data", () => {});
+    await new Promise<void>((ok, bad) => {
+      createInterface({ input: srv.stdout }).on("line", (l) => {
+        if (l.includes("ready")) ok();
+      });
+      srv.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
     });
     for (let i = 0; i < 30; i++) {
       if (
@@ -299,7 +343,7 @@ try {
         `seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr}`,
       );
     seedFile = join(work, "seed.json");
-    const demo = JSON.parse(readFileSync(seedFile, "utf8"));
+    const demo = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
     process.env.SEED_NOW = SEED_NOW; // seed-ci reads it
     if (runner)
       demo.ci = await seedCi({
@@ -311,14 +355,14 @@ try {
     writeFileSync(seedFile, JSON.stringify(demo));
     say("seeded");
   }
-  const seed = JSON.parse(readFileSync(seedFile, "utf8"));
-  const session = await (
+  const seed = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
+  const session = (await (
     await fetch(`${BASE}/api/session`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: seed.human, token: seed.token }),
     })
-  ).json();
+  ).json()) as { session: string };
   if (EVERY_PAGE) {
     const cookie = `githost_session=${session.session}`;
     seed.commits = await findCommits(BASE, seed, cookie);
@@ -328,24 +372,26 @@ try {
     // Open in every sense the lists use (pulls.astro: open, approved, rejected): a pull request with
     // changes requested left out here got its size from whichever context opened its page first,
     // so /pulls showed "+1 −1" in some views and not others.
-    const open = await (
+    const open = (await (
       await fetch(`${BASE}/api/pulls?state=open,approved,rejected&limit=100`, {
         headers: { cookie },
       })
-    ).json();
+    ).json()) as { pulls?: { repo: string; number?: number; id?: number }[] };
     for (const r of open.pulls ?? [])
       await fetch(`${BASE}/api/repos/${r.repo}/pulls/${r.number ?? r.id}`, {
         headers: { cookie },
       });
   }
-  const pages = EVERY_PAGE
+  const pages: UiPage[] = EVERY_PAGE
     ? // Every page and state ui-shots lists, by its id; focus shots are the same pages again.
-      allPages(seed).filter((p) => !p.focus && (!ONLY || ONLY.includes(p.id)))
+      allPages(seed).filter(
+        (p) => !given(p.focus) && (!ONLY || ONLY.includes(p.id)),
+      )
     : [
         ...PAGES(seed).filter((p) => (ONLY ? ONLY.includes(p.id) : !PATHS)),
         ...(PATHS ?? []).map((path) => ({ id: path, path })),
       ];
-  let rulePages = [];
+  let rulePages: UiPage[] = [];
   // Not when shooting baselines, nor for --paths or the baseline rule alone.
   if (ALL_PAGES && !EVERY_PAGE && !PATHS && !UPDATE && RULE !== "baseline") {
     seed.commits = await findCommits(
@@ -356,36 +402,38 @@ try {
     const shot = new Set(pages.map((p) => p.path));
     // Focus shots are the same pages again; ui-shots' list keeps its own ids and expected statuses.
     rulePages = allPages(seed).filter(
-      (p) => !p.focus && !shot.has(p.path) && (!ONLY || ONLY.includes(p.id)),
+      (p) =>
+        !given(p.focus) && !shot.has(p.path) && (!ONLY || ONLY.includes(p.id)),
     );
   }
 
   // 3. Shoot, compare, check.
-  const diffDir = process.env.UI_DIFF_DIR
-    ? resolve(process.env.UI_DIFF_DIR)
+  const UI_DIFF_DIR = process.env.UI_DIFF_DIR;
+  const diffDir = given(UI_DIFF_DIR)
+    ? resolve(UI_DIFF_DIR)
     : mkdtempSync(join(resolve(tmpdir()), "githost-ui-diff-"));
   mkdirSync(diffDir, { recursive: true });
   if (UPDATE) mkdirSync(BASELINES, { recursive: true });
   const manifestPath = join(BASELINES, "manifest.json");
   const manifest = existsSync(manifestPath)
-    ? JSON.parse(readFileSync(manifestPath, "utf8"))
+    ? (JSON.parse(readFileSync(manifestPath, "utf8")) as { browser?: string })
     : null;
   if (!UPDATE && manifest && manifest.browser !== version)
     console.log(
       `WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (pnpm ui:baselines to reshoot)`,
     );
-  const visual = [],
-    overflows = [],
-    baselines = [];
-  const overflowed = (p, theme, width, o) =>
+  const visual: string[] = [],
+    overflows: string[] = [],
+    baselines: string[] = [];
+  const overflowed = (p: UiPage, theme: string, width: number, o: Overflow) =>
     `${p.id} (${p.path}) ${theme} ${width}: ${o.scrollWidth}px wide in a ${o.width}px viewport${o.culprits.length ? `\n    past the edge: ${o.culprits.join("; ")}` : ""}`;
-  const written = [],
-    changed = [],
-    retaken = [];
+  const written: string[] = [],
+    changed: string[] = [],
+    retaken: string[] = [];
   await Promise.all(
     THEMES.flatMap((theme) =>
       WIDTHS.map(async (width) => {
-        const ctx = await browser.newContext({
+        const ctx = await b.newContext({
           viewport: { width, height: width < 600 ? 844 : 900 },
           deviceScaleFactor: 1,
           colorScheme: theme,
@@ -413,7 +461,8 @@ try {
                 mask: p.mask,
                 hide: p.hide,
               });
-              if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
+              if (given(PLANT))
+                await page.addStyleTag({ content: PLANTS[PLANT] });
               if (RULE === "margins") {
                 // A probe, not a check: listed, never failed.
                 for (const v of await page.evaluate(marginsRule))
@@ -422,7 +471,7 @@ try {
                   );
                 continue;
               }
-              if (RULE) {
+              if (given(RULE)) {
                 if (RULE !== "baseline") {
                   const o = await page.evaluate(overflowRule);
                   if (o) overflows.push(overflowed(p, theme, width, o));
@@ -438,7 +487,7 @@ try {
                       );
                     else
                       baselines.push(
-                        `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : v.row ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
+                        `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
                       );
                 continue;
               }
@@ -464,7 +513,7 @@ try {
               } else if (!existsSync(join(BASELINES, file))) {
                 writeFileSync(join(diffDir, `${name}.actual.png`), png);
                 visual.push(
-                  `${name}: no baseline ${join(BASE_NAME, file)}${opt("--baselines") ? "" : " (pnpm ui:baselines makes it)"}\n    actual   ${join(diffDir, `${name}.actual.png`)}`,
+                  `${name}: no baseline ${join(BASE_NAME, file)}${given(BASELINES_DIR) ? "" : " (pnpm ui:baselines makes it)"}\n    actual   ${join(diffDir, `${name}.actual.png`)}`,
                 );
               } else {
                 let r = compare(png, readFileSync(join(BASELINES, file)));
@@ -479,7 +528,8 @@ try {
                     mask: p.mask,
                     hide: p.hide,
                   });
-                  if (PLANT) await page.addStyleTag({ content: PLANTS[PLANT] });
+                  if (given(PLANT))
+                    await page.addStyleTag({ content: PLANTS[PLANT] });
                   const again = pack(await fullShot(page));
                   if (!(await normalized(page)))
                     throw new Error(
@@ -514,7 +564,7 @@ try {
               await openDetails(page);
               for (const v of await page.evaluate(baselineRule, {}))
                 baselines.push(
-                  `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark ? "off the name's middle" : v.row ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
+                  `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px ${v.mark === true ? "off the name's middle" : v.row === true ? "off the row's baseline" : "off the line's baseline"}: ${v.selector} "${v.text}"`,
                 );
             } finally {
               await page.close();
@@ -544,7 +594,7 @@ try {
               if (o) overflows.push(overflowed(p, theme, width, o));
             } catch (e) {
               overflows.push(
-                `${p.id} (${p.path}) ${theme} ${width}: ${e.message.split("\n")[0]}`,
+                `${p.id} (${p.path}) ${theme} ${width}: ${message(e).split("\n")[0]}`,
               );
             } finally {
               await page.close();
@@ -588,9 +638,9 @@ try {
       ) + "\n",
     );
     say(
-      `${changed.length} of ${written.length} baselines changed in ${BASE_NAME} (${version})${changed.length && !opt("--baselines") ? `: ${changed.join(", ")}; review them (git diff --stat, open the PNGs) and commit them with the change` : ""}`,
+      `${changed.length} of ${written.length} baselines changed in ${BASE_NAME} (${version})${changed.length && !given(BASELINES_DIR) ? `: ${changed.join(", ")}; review them (git diff --stat, open the PNGs) and commit them with the change` : ""}`,
     );
-  } else if (RULE) {
+  } else if (given(RULE)) {
     if (visual.length) for (const v of visual) console.log(`FAIL ${v}`);
   } else if (visual.length) {
     console.log(
@@ -622,7 +672,9 @@ try {
     (UPDATE ? 0 : visual.length) + overflows.length + baselines.length;
 } catch (e) {
   failures++;
-  console.log(`FAIL ${e.stack ?? e.message}`);
+  console.log(
+    `FAIL ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+  );
 } finally {
   await closeBrowser();
   runner?.close();

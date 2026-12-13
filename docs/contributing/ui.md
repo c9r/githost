@@ -737,9 +737,9 @@ What is checked, and where:
   a visible focus indicator on every stop of the first 30 Tabs and on the skip link; pressed
   buttons keep 4.5:1 text. Run `pnpm test:web` with `$PROGRAM_BROWSER` set before landing UI changes.
 - **No sideways scrolling:** no page is wider than its viewport, on the gate's pages at both widths
-  and, with `--all-pages`, on every page in `scripts/ui-pages.ts` (`tests/ui/rule.mjs`
+  and, with `--all-pages`, on every page in `scripts/ui-pages.ts` (`tests/ui/rule.ts`
   `overflowRule`, which names the deepest elements past the edge). `pnpm test:web` checks it too.
-- **Things on their line** (`tests/ui/rule.mjs` `baselineRule`, measured from Range rects and the
+- **Things on their line** (`tests/ui/rule.ts` `baselineRule`, measured from Range rects and the
   fonts' metrics): text in a sentence shares the line's baseline, and a box beside text sits on
   that text.
   1. *Text on the baseline, within 0.5px.* Names, refs, oids, links and labels in a sentence: any
@@ -761,7 +761,7 @@ every measurement, passing or not. It serves and seeds, then reads the DOM: no c
 
 ### The UI gate: visual regressions and layout defects (`pnpm test:ui`)
 
-`pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.mjs`); `pnpm test:ui` runs it alone
+`pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.ts`); `pnpm test:ui` runs it alone
 (`--only ui,code` for some pages). It serves githost, seeds it with `scripts/seed-demo.ts` and
 `seed-ci.ts` at a fixed `SEED_NOW` (2026-12-01 12:00 UTC: commit ids and every recorded time
 repeat run to run), signs in as the seeded admin and, for /-/ui, the Overview, a PR's conversation
@@ -771,7 +771,7 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
 1. **Visual diff.** A full-page shot at 1x, compared with `tests/ui/baselines/<page>.<theme>.<width>.png`
    (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed apart from isolated raster noise: clusters of ≤ 3 pixels each ≤ 16 off) on full pages stitched from viewport-height strips. Before the
    shot, relative times are read at `SEED_NOW`, the serve's port, commit ids and a running job's
-   elapsed time are fixed (`tests/ui/shoot.mjs` `normalize`), and text is drawn without smoothing:
+   elapsed time are fixed (`tests/ui/shoot.ts` `normalize`), and text is drawn without smoothing:
    same layout and glyphs, no anti-aliasing noise, PNGs five times smaller. A failure prints, per
    page, the number of pixels and the paths of `<page>.diff.png` (red: what changed), `.actual.png`
    and `.baseline.png` (in `ui-diff/` beside the gate's logs, or a temp dir run alone).
@@ -781,7 +781,7 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
    its expected status and fit its width: add a new page there. A failure names page, theme, width
    and the element, e.g. `pulls (/acceptance/atlas/pulls) light 390: 512px wide in a 390px viewport`
    followed by the elements past the edge.
-3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.mjs`): a name 3px
+3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.ts`): a name 3px
    low, a ref whose ellipsis box drops its baseline, and a mark, count and icon 3px off their text
    must fail the line checks while a clean line passes; a page wider than its viewport must fail
    the overflow check, with the element named, while clean controls pass; a box moved 1px and a
@@ -795,7 +795,7 @@ and files, the Code tab, a pull request list, Actions, notifications and setting
 `stay_awake`; `pmset -g log | grep Capturing` shows one per screenshot). Page loads take none, and
 neither does a DevTools screencast frame (`Page.startScreencast`, a frame-sink capturer), which is
 byte-identical to a screenshot. So the gate takes every image as one screencast frame
-(`tests/ui/shoot.mjs` `capture()`), checks its size and scroll offset, crops a 390px viewport out of
+(`tests/ui/shoot.ts` `capture()`), checks its size and scroll offset, crops a 390px viewport out of
 Chrome's 500px minimum window, and fails the run when no usable frame comes: there is no screenshot
 fallback.
 
@@ -804,7 +804,7 @@ the flakes a loaded machine makes are handled inside one run, never by rerunning
 - *A frame from before the last tiles rasterize* (a code block blank at a strip's edge): every
   strip is a frame that the next frame, taken after the page settles again, matches pixel for
   pixel. A frame that differs from the one before it is retaken, up to 5 frames, then the capture
-  fails (`AGREE_FRAMES` in `tests/ui/shoot.mjs`).
+  fails (`AGREE_FRAMES` in `tests/ui/shoot.ts`).
 - *A whole load drawn differently* (every glyph's anti-aliasing, once): its frames agree with each
   other, so a view that differs from its baseline is shot again on a fresh load and fails only if
   that differs too. A real change differs on every load; the run lists any view that matched only
@@ -813,14 +813,14 @@ the flakes a loaded machine makes are handled inside one run, never by rerunning
 
 A run prints `ui: N captures (F frames, R retaken until two agreed)`. `ui` also runs in
 gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
-"skipped". `node tests/ui/run.mjs --dry-run` prints the plan with no browser. In gate:quick, `web`'s
+"skipped". `node tests/ui/run.ts --dry-run` prints the plan with no browser. In gate:quick, `web`'s
 in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only
 when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chrome starts
 (`UI_TEST_BROWSER=0`). Run unit's yourself with `UI_TEST_BROWSER=1 pnpm --filter web test`
 (opt-in, so a bare test run starts no Chrome; the platform browser when `$PROGRAM_BROWSER` is set).
 
 `scripts/ui-shots.ts` takes its images the same way, and so should any batch of your own:
-`import { capture, fullShot, captures } from "<githost>/tests/ui/shoot.mjs"`. `capture(page)` is the
+`import { capture, fullShot, captures } from "<githost>/tests/ui/shoot.ts"`. `capture(page)` is the
 viewport, and `capture(page, { clip })` a crop (CSS px relative to the viewport, as `boundingBox()`
 gives), both at the page's devicePixelRatio. `fullShot(page)` is the whole page, in strips. Each returns
 a PNG Buffer, or throws when no usable frame comes (never a screenshot); `captures.n` counts them. Close the browser on every exit
@@ -843,5 +843,5 @@ open the changed PNGs (`git status tests/ui/baselines`), and commit them in the 
 change, saying in the message which pages moved and why. Reviewers see the before and after in the
 diff. Baselines come from the platform browser (`$PROGRAM_BROWSER`; `manifest.json` records its
 version, and a check on another version warns); shoot them on this machine, never by hand. A new key
-page: add it to `PAGES` in `tests/ui/run.mjs` and run `pnpm ui:baselines`. They cost ~4 MB in
+page: add it to `PAGES` in `tests/ui/run.ts` and run `pnpm ui:baselines`. They cost ~4 MB in
 the tree, and each refresh adds only the pages that changed to the history.

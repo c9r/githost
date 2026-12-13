@@ -11,12 +11,7 @@ import { execFileSync } from "node:child_process";
 export const REFUSED = /\.(?:js|mjs|cjs|jsx|mts|cts)$/;
 
 /** Files still being converted: path → the step that converts it. */
-export const ALLOWED: ReadonlyMap<string, string> = new Map([
-  ["tests/ui/rule.mjs", "converting in step 3 (tests/ui, design-system)"],
-  ["tests/ui/run.mjs", "converting in step 3 (tests/ui, design-system)"],
-  ["tests/ui/selftest.mjs", "converting in step 3 (tests/ui, design-system)"],
-  ["tests/ui/shoot.mjs", "converting in step 3 (tests/ui, design-system)"],
-]);
+export const ALLOWED: ReadonlyMap<string, string> = new Map<string, string>([]);
 
 /** Why `path` may not be tracked, or null: refused by its extension and not being converted. */
 export function sourceRefusal(
