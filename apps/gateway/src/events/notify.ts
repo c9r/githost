@@ -50,17 +50,19 @@ export async function notifyConsumer(
     if (b.type === INVOLVE) return true;
     return (
       b.type !== "githost.state" &&
-      (!!(b as RepoEvent).notify || !!(b as RepoEvent).involved)
+      ((b as RepoEvent).notify !== undefined ||
+        (b as RepoEvent).involved !== undefined)
     );
   }) as Message<RepoEvent | InvolveMessage>[];
   // Past the cap (a batch larger than configured): come back for the rest.
   for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
   const first = all.slice(0, NOTIFY_EVENTS);
-  if (!first.length || !env.NOTIFY_DELIVER) return;
+  const deliver = env.NOTIFY_DELIVER;
+  if (first.length === 0 || deliver === undefined) return;
   // Involvement (search/involve.ts): everyone the item involves, and the owners of the agents
   // among them (in the directory batch below), get the snapshot.
   const peopleOfMsg = (m: Message<RepoEvent | InvolveMessage>) =>
-    m.body.involved ? peopleOf(m.body.involved) : [];
+    m.body.involved !== undefined ? peopleOf(m.body.involved) : [];
   // The router sends each event to the index and here at once: who may read the repository is
   // only known once the Tenant has applied the events before this one (a new repository's grants).
   // `@org/team` participants (reason team_mention) are teams, not logins: the Tenant expands them to
@@ -74,23 +76,25 @@ export async function notifyConsumer(
     return f.includes("/") ? f.slice(0, f.indexOf("/")) : "acceptance";
   };
   const participantsOf = (m: Message<RepoEvent | InvolveMessage>) =>
-    "notify" in m.body && m.body.notify ? m.body.notify.participants : [];
+    "notify" in m.body ? (m.body.notify?.participants ?? []) : [];
   const actorOf = (m: Message<RepoEvent | InvolveMessage>) =>
-    "actor" in m.body && m.body.actor ? m.body.actor.login : null;
+    "actor" in m.body ? m.body.actor.login : undefined;
   const dir = await ownersAndAdmins(
     env.DB_ACCOUNTS,
     first
       .filter(
-        (m) => !m.body.repo.tenant && ownerOf(m).toLowerCase() !== "acceptance",
+        (m) =>
+          m.body.repo.tenant === undefined &&
+          ownerOf(m).toLowerCase() !== "acceptance",
       )
       .map(ownerOf),
     first
       .flatMap((m) => [
-        actorOf(m) ?? "",
+        ...[actorOf(m)].filter((a) => a !== undefined),
         ...participantsOf(m).map((p) => p.login),
         ...peopleOfMsg(m),
       ])
-      .filter(Boolean),
+      .filter((l) => l !== ""),
     first.flatMap(peopleOfMsg),
     // V2-3: mentioned logins, so a retired agent's mention reaches its nearest active ancestor.
     first.flatMap((m) =>
@@ -100,10 +104,8 @@ export async function notifyConsumer(
     ),
   );
   /** A participant as delivered: a mention of a retired agent goes to its heir instead (V2-3). */
-  const heirOf = (p: Participant): string | null =>
-    p.reason === "mention"
-      ? (dir.heirs.get(p.login.toLowerCase()) ?? null)
-      : null;
+  const heirOf = (p: Participant): string | undefined =>
+    p.reason === "mention" ? dir.heirs.get(p.login.toLowerCase()) : undefined;
   const recipientOf = (p: Participant): string => heirOf(p) ?? p.login;
   const tenantOf = new Map<Message<RepoEvent | InvolveMessage>, number>();
   const msgs: Message<RepoEvent | InvolveMessage>[] = [];
@@ -132,9 +134,7 @@ export async function notifyConsumer(
     ];
     const notified = ps
       .filter(
-        (p) =>
-          !isTeam(p) &&
-          (p.self || recipientOf(p) !== (ev as RepoEvent).actor?.login),
+        (p) => !isTeam(p) && (p.self === true || recipientOf(p) !== actorOf(m)),
       )
       .map(recipientOf);
     const involved = [
@@ -147,13 +147,15 @@ export async function notifyConsumer(
         ? { seq: (ev as RepoEvent).seq }
         : {}),
       logins: [...new Set([...notified, ...involved])].slice(0, PER_EVENT),
-      ...(teams.length ? { teams, actor: (ev as RepoEvent).actor.login } : {}),
+      ...(teams.length > 0
+        ? { teams, actor: (ev as RepoEvent).actor.login }
+        : {}),
     };
     return { m, want };
   });
   const byTenant = new Map<number, (typeof plan)[number]["want"][]>();
   for (const { m, want } of plan) {
-    if (!want.logins.length && !want.teams) continue;
+    if (want.logins.length === 0 && want.teams === undefined) continue;
     const t = tenantOf.get(m)!;
     byTenant.set(t, [...(byTenant.get(t) ?? []), want]);
   }
@@ -168,8 +170,10 @@ export async function notifyConsumer(
   for (const r of parts) {
     for (const [k, v] of Object.entries(r))
       if (k !== "behind" && k !== "teams") readers[k] = v as string[];
-    if (r.behind) readers.behind = [...(readers.behind ?? []), ...r.behind];
-    if (r.teams) readers.teams = { ...(readers.teams ?? {}), ...r.teams };
+    if (r.behind !== undefined)
+      readers.behind = [...(readers.behind ?? []), ...r.behind];
+    if (r.teams !== undefined)
+      readers.teams = { ...(readers.teams ?? {}), ...r.teams };
   }
   const teamsOf =
     (readers as { teams?: Record<string, Record<string, string[]>> }).teams ??
@@ -185,7 +189,7 @@ export async function notifyConsumer(
     const ok = new Set(readers[repo] ?? []);
     const mine = new Map<string, Delivery>();
     const subject =
-      "notify" in ev && ev.notify
+      "notify" in ev && ev.notify !== undefined
         ? ev.notify.subject
         : (ev as InvolveMessage).subject;
     const base = {
@@ -193,30 +197,34 @@ export async function notifyConsumer(
       repo: ev.repo,
       subject,
       at: Date.parse(ev.at),
-      ...("actor" in ev && ev.actor
+      ...("actor" in ev
         ? { actor: { login: ev.actor.login, type: ev.actor.type } }
         : {}),
     };
     const add = (login: string, part: Partial<Delivery>) => {
       const k = login.toLowerCase();
       const d = mine.get(k);
-      if (d)
+      if (d !== undefined)
         return void Object.assign(d, {
           ...part,
-          ...(d.reason ? { reason: d.reason } : {}),
+          ...(d.reason !== undefined ? { reason: d.reason } : {}),
         });
       if (mine.size < PER_EVENT) mine.set(k, { ...base, login, ...part });
     };
     // Notifications: people first, with their own reasons; then each mentioned team's members who aren't yet.
-    if ("notify" in ev && ev.notify) {
+    if ("notify" in ev && ev.notify !== undefined) {
       for (const p of ev.notify.participants) {
         const to = recipientOf(p);
         const heir = heirOf(p);
-        if (!isTeam(p) && !(to === ev.actor.login && !p.self) && ok.has(to))
+        if (
+          !isTeam(p) &&
+          !(to === ev.actor.login && p.self !== true) &&
+          ok.has(to)
+        )
           add(to, {
             reason: p.reason,
-            ...(p.subject ? { subject: p.subject } : {}),
-            ...(heir ? { retired_mention: p.login } : {}),
+            ...(p.subject !== undefined ? { subject: p.subject } : {}),
+            ...(heir !== undefined ? { retired_mention: p.login } : {}),
           });
       }
       for (const p of ev.notify.participants)
@@ -225,13 +233,13 @@ export async function notifyConsumer(
             if (login !== ev.actor.login.toLowerCase())
               add(login, { reason: "team_mention" });
     }
-    if (ev.involved)
+    if (ev.involved !== undefined)
       for (const login of want.logins)
         if (ok.has(login)) add(login, { involved: ev.involved });
     const ds = [...mine.values()];
     const n = ds.reduce((t, d) => t + byteSize(d), 0);
     // Bounded sendBatches by construction: past the byte budget, the event comes back later.
-    if (out.length && bytes + n > DELIVER_BYTES)
+    if (out.length > 0 && bytes + n > DELIVER_BYTES)
       return m.retry({ delaySeconds: 1 });
     out.push(...ds);
     bytes += n;
@@ -240,8 +248,11 @@ export async function notifyConsumer(
   let size = 0;
   for (const d of out) {
     const n = byteSize(d);
-    if (chunk.length && (chunk.length >= SEND || size + n > MAX_BATCH_BYTES)) {
-      await env.NOTIFY_DELIVER.sendBatch(
+    if (
+      chunk.length > 0 &&
+      (chunk.length >= SEND || size + n > MAX_BATCH_BYTES)
+    ) {
+      await deliver.sendBatch(
         chunk.map((body) => ({ body, contentType: "json" as const })),
       );
       chunk = [];
@@ -250,8 +261,8 @@ export async function notifyConsumer(
     chunk.push(d);
     size += n;
   }
-  if (chunk.length)
-    await env.NOTIFY_DELIVER.sendBatch(
+  if (chunk.length > 0)
+    await deliver.sendBatch(
       chunk.map((body) => ({ body, contentType: "json" as const })),
     );
 }
@@ -286,7 +297,8 @@ export async function notifyAccount(
   event: string,
   at = Date.now(),
 ): Promise<void> {
-  if (!env.NOTIFY_DELIVER || !recipients.length) return;
+  const deliver = env.NOTIFY_DELIVER;
+  if (deliver === undefined || recipients.length === 0) return;
   const to = [...recipients]
     .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
     .slice(0, NOTICE_RECIPIENTS);
@@ -297,7 +309,7 @@ export async function notifyAccount(
     reason: "account",
     at,
   });
-  await env.NOTIFY_DELIVER.sendBatch(
+  await deliver.sendBatch(
     to.map((login) => ({ body: body(login), contentType: "json" as const })),
   );
 }
