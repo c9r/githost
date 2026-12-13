@@ -2,7 +2,7 @@ import cloudflare from "@astrojs/cloudflare";
 import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 import type { AstroIntegration } from "astro";
-import { cpSync, existsSync } from "node:fs";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildIndex } from "./src/lib/docs/index-build";
 
@@ -25,6 +25,21 @@ const docs = (): AstroIntegration => ({
                 s === `\0${id}`
                   ? `export default ${JSON.stringify(buildIndex(repoRoot))};`
                   : undefined,
+              // `astro dev` never reaches astro:build:done: serve the shots from docs/shots.
+              configureServer: (server) => {
+                server.middlewares.use((req, res, next) => {
+                  const name = /^\/docs\/shots\/([a-z0-9.-]+\.webp)$/.exec(
+                    req.url ?? "",
+                  )?.[1];
+                  const file =
+                    name === undefined
+                      ? undefined
+                      : `${repoRoot}docs/shots/${name}`;
+                  if (file === undefined || !existsSync(file)) return next();
+                  res.setHeader("content-type", "image/webp");
+                  res.end(readFileSync(file));
+                });
+              },
             },
           ],
         },
