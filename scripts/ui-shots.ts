@@ -406,88 +406,92 @@ const STATES = ["rest", "hover", "focus", "active"];
 
 // The README's images (design, 2026-12-13; the README's text and markup are brand's). Each page is
 // shown once, in one theme, light and dark both represented across them; the hero follows the
-// reader's theme. A grid image has a thumbnail of one shape, its first screen at 1440x900 (`thumb`),
-// linking to the whole page (`to`, cut to maxHeight). The phone is shot at `scale` 2, and its
-// thumbnail is the band from its question to its options, centered on a 1440x900 canvas of its
-// page's ground.
+// reader's theme. Each is shot at 2x and cropped to what its caption names (`clip`, CSS px), so it
+// reads at GitHub's sizes: about 880 wide on a desktop, 360 on a phone. The hero is its clip; a
+// grid image's thumbnail is its clip at 16:10 (`thumb`), filled out with the page's ground where
+// the clip is narrower (the phone), linking to the whole page (`to`).
+type Clip = { x: number; y: number; w: number; h: number };
 const README_SHOTS: {
   id: string;
   theme: "light" | "dark";
   width: number;
   to: string;
-  maxHeight?: number | undefined;
+  clip?: Clip | undefined;
   thumb?: string | undefined;
-  /** The thumbnail's band of the page, in CSS px from its top: [0, 900], its first screen, unless said. */
-  thumbBand?: [number, number] | undefined;
-  scale?: number | undefined;
 }[] = [
-  // The hero: a project page, its first screen and a little more, day and night.
+  // The hero: the project page's content column, its head through Status and Latest changes.
   {
     id: "project",
     theme: "light",
     width: 1440,
     to: "project.light.1440.webp",
-    maxHeight: 1000,
+    clip: { x: 92, y: 170, w: 1256, h: 670 },
   },
   {
     id: "project",
     theme: "dark",
     width: 1440,
     to: "project.dark.1440.webp",
-    maxHeight: 1000,
+    clip: { x: 92, y: 170, w: 1256, h: 670 },
   },
-  // The grid, in the README's order.
+  // The grid, in the README's order, each clip what its caption says.
+  // Agent activity: what each agent did and for whom.
   {
     id: "needs-you",
     theme: "light",
     width: 1440,
     to: "overview.light.1440.webp",
     thumb: "overview.light.thumb.webp",
+    clip: { x: 92, y: 80, w: 820, h: 448 },
   },
+  // The pull request's head, builder-7 for ines, through the start of rhea's review.
   {
     id: "pull-branch",
     theme: "dark",
     width: 1440,
     to: "pull.dark.1440.webp",
     thumb: "pull.dark.thumb.webp",
+    clip: { x: 92, y: 120, w: 920, h: 575 },
   },
+  // From the path above the question through both options: who it asks, what, and the choices.
   {
     id: "decision",
     theme: "dark",
     width: 390,
     to: "decision.dark.390.webp",
     thumb: "decision.dark.thumb.webp",
-    // From the path above the question through both options: who it asks, what, and the choices.
-    thumbBand: [168, 690],
-    scale: 2,
+    clip: { x: 0, y: 168, w: 390, h: 522 },
   },
+  // Todo and Doing, with the board's head.
   {
     id: "board",
     theme: "light",
     width: 1440,
     to: "board.light.1440.webp",
     thumb: "board.light.thumb.webp",
+    clip: { x: 92, y: 170, w: 820, h: 512 },
   },
+  // The identity card beside Recent work and the latest activity.
   {
     id: "agent-busy",
     theme: "light",
     width: 1440,
     to: "agent.light.1440.webp",
     thumb: "agent.light.thumb.webp",
+    clip: { x: 92, y: 72, w: 830, h: 519 },
   },
+  // The status, its own For you included.
   {
     id: "record",
     theme: "dark",
     width: 1440,
     to: "record.dark.1440.webp",
     thumb: "record.dark.thumb.webp",
+    clip: { x: 92, y: 200, w: 930, h: 556 },
   },
 ];
-/** A README shot's device scale (the phone's is 2, so its thumbnail reads at a desktop one's size). */
-const readmeScale = (id: string, theme: string, width: number) =>
-  README_SHOTS.find(
-    (r) => r.id === id && r.theme === theme && r.width === width,
-  )?.scale ?? 1;
+/** The README's shots are at 2x: each crop reads where GitHub shows it smaller. */
+const README_SCALE = 2;
 // --views light.1440,dark.390: only those theme and width pairs (all four when absent).
 const VIEWS = opt("--views")?.split(",");
 const wanted = (id: string, theme: string, width: number) =>
@@ -728,9 +732,7 @@ try {
         viewport: { width, height: width < 600 ? 844 : 900 },
         colorScheme: theme,
         reducedMotion: "reduce",
-        ...(README
-          ? { deviceScaleFactor: readmeScale(s.id, theme, width) }
-          : {}),
+        ...(README ? { deviceScaleFactor: README_SCALE } : {}),
       });
       try {
         if (s.auth !== false)
@@ -1148,13 +1150,11 @@ async function rowShots(
 /** The README's images (README_SHOTS) and their thumbnails, as WebP, in docs/screenshots/. */
 async function readmeImages(dir: string) {
   const page = await browser!.newPage();
-  // Drawn in the browser's canvas and encoded there as WebP (no image library needed): the PNG cut
-  // to `maxHeight`, or a thumbnail: a band of the PNG (`top`, `height`, in its pixels) scaled to
-  // 900 tall and centered on a 1440x900 canvas, the canvas filled with the page's ground (its
-  // bottom-left pixel, the page under the footer) where the band is narrower (the phone).
-  type Kind =
-    | { maxHeight?: number | undefined }
-    | { thumb: true; top: number; height: number };
+  // Drawn in the browser's canvas and encoded there as WebP (no image library needed): the whole
+  // PNG, or a rectangle of it (`clip`, in its pixels), on a canvas `aspect` wide for each unit of
+  // height when one is asked (the thumbnails' 16:10), filled with the page's ground (its
+  // bottom-left pixel, the page under the footer) beside a narrower clip.
+  type Kind = { clip?: Clip | undefined; aspect?: number | undefined };
   const webp = async (from: string, to: string, kind: Kind) => {
     const b64 = readFileSync(join(dir, from)).toString("base64");
     const url = await page.evaluate(
@@ -1162,41 +1162,42 @@ async function readmeImages(dir: string) {
         const img = new Image();
         img.src = `data:image/png;base64,${b64}`;
         await img.decode();
+        const r = kind.clip ?? { x: 0, y: 0, w: img.width, h: img.height };
+        const h = Math.min(r.h, img.height - r.y);
         const c = document.createElement("canvas");
         const g = c.getContext("2d")!;
-        if (!("thumb" in kind)) {
-          c.width = img.width;
-          c.height = Math.min(img.height, kind.maxHeight ?? img.height);
-          g.drawImage(img, 0, 0);
-        } else {
-          [c.width, c.height] = [1440, 900];
-          const h = Math.min(kind.height, img.height - kind.top);
-          const k = Math.min(900 / h, 1440 / img.width);
-          const w = Math.round(img.width * k);
-          if (w < 1440) {
-            const probe = document.createElement("canvas");
-            [probe.width, probe.height] = [1, 1];
-            probe
-              .getContext("2d")!
-              .drawImage(img, 0, img.height - 1, 1, 1, 0, 0, 1, 1);
-            const [r, gr, bl] = probe
-              .getContext("2d")!
-              .getImageData(0, 0, 1, 1).data;
-            g.fillStyle = `rgb(${r} ${gr} ${bl})`;
-            g.fillRect(0, 0, 1440, 900);
-          }
-          g.drawImage(
-            img,
-            0,
-            kind.top,
-            img.width,
-            h,
-            Math.round((1440 - w) / 2),
-            0,
-            w,
-            Math.round(h * k),
-          );
+        c.height =
+          kind.aspect !== undefined
+            ? Math.max(h, Math.round(r.w / kind.aspect))
+            : h;
+        c.width =
+          kind.aspect !== undefined
+            ? Math.max(r.w, Math.round(c.height * kind.aspect))
+            : r.w;
+        if (c.width > r.w || c.height > h) {
+          const probe = document.createElement("canvas");
+          [probe.width, probe.height] = [1, 1];
+          probe
+            .getContext("2d")!
+            .drawImage(img, 0, img.height - 1, 1, 1, 0, 0, 1, 1);
+          const [red, green, blue] = probe
+            .getContext("2d")!
+            .getImageData(0, 0, 1, 1).data;
+          g.fillStyle = `rgb(${red} ${green} ${blue})`;
+          g.fillRect(0, 0, c.width, c.height);
         }
+        g.drawImage(
+          img,
+          r.x,
+          r.y,
+          r.w,
+          h,
+          Math.round((c.width - r.w) / 2),
+          // Room below, not above: the crop starts where its section does.
+          0,
+          r.w,
+          h,
+        );
         return c.toDataURL("image/webp", 0.85);
       },
       { b64, kind },
@@ -1206,20 +1207,22 @@ async function readmeImages(dir: string) {
       Buffer.from(url.slice(url.indexOf(",") + 1), "base64"),
     );
   };
+  const px = (c: Clip | undefined): Clip | undefined =>
+    c === undefined
+      ? undefined
+      : {
+          x: c.x * README_SCALE,
+          y: c.y * README_SCALE,
+          w: c.w * README_SCALE,
+          h: c.h * README_SCALE,
+        };
   for (const r of README_SHOTS) {
     const from = `${r.id}.${r.theme}.${r.width}.png`;
-    await webp(from, r.to, {
-      maxHeight:
-        r.maxHeight === undefined ? undefined : r.maxHeight * (r.scale ?? 1),
-    });
-    if (r.thumb !== undefined) {
-      const k = r.scale ?? 1;
-      const [top, bottom] = r.thumbBand ?? [0, 900];
-      await webp(from, r.thumb, {
-        thumb: true,
-        top: top * k,
-        height: (bottom - top) * k,
-      });
+    // The hero is its clip; a grid image is its whole page, and its thumbnail the clip at 16:10.
+    if (r.thumb === undefined) await webp(from, r.to, { clip: px(r.clip) });
+    else {
+      await webp(from, r.to, {});
+      await webp(from, r.thumb, { clip: px(r.clip), aspect: 16 / 10 });
     }
   }
   await page.close();
