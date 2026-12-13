@@ -12,7 +12,7 @@ import {
 const answer = (b: string | null) =>
   new Response(null, { headers: b ? { [BOOKMARK_HEADER]: b } : {} });
 
-test("a write's bookmark becomes the cookie, HttpOnly, Lax, 60 s, Path=/", () => {
+void test("a write's bookmark becomes the cookie, HttpOnly, Lax, 60 s, Path=/", () => {
   const bm = new Bookmarks(null);
   assert.equal(bm.header(), null);
   bm.saw("POST", answer("accounts=0000001a,index=00000002"));
@@ -24,7 +24,7 @@ test("a write's bookmark becomes the cookie, HttpOnly, Lax, 60 s, Path=/", () =>
   assert.match(bm.cookie(true)!, /; Secure$/);
 });
 
-test("the browser's cookie goes on the next render's calls, and reads don't reset it", () => {
+void test("the browser's cookie goes on the next render's calls, and reads don't reset it", () => {
   const bm = new Bookmarks("accounts=0000001a");
   assert.equal(bm.header(), "accounts=0000001a");
   bm.saw("GET", answer("accounts=0000001b"));
@@ -37,7 +37,7 @@ test("the browser's cookie goes on the next render's calls, and reads don't rese
   );
 });
 
-test("a later write in the same render moves the bookmark on", () => {
+void test("a later write in the same render moves the bookmark on", () => {
   const bm = new Bookmarks("accounts=01");
   bm.saw("PATCH", answer("accounts=02"));
   bm.saw("DELETE", answer(null));

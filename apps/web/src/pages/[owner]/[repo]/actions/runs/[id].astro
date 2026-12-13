@@ -30,11 +30,19 @@ if (Astro.request.method === "POST") {
   const action = String(form.get("action") ?? "");
   let done = "";
   try {
-    if (action === "rerun") (await api.ci.rerun(name, id), (done = "Re-running every job. A new attempt has started."));
-    else if (action === "rerun-failed") (await api.ci.rerunFailed(name, id), (done = "Re-running the failed jobs and the jobs that need them."));
-    else if (action === "cancel") (await api.ci.cancel(name, id), (done = "Canceling. Running jobs stop within a few seconds."));
-    else if (action === "approve") (await api.ci.approve(name, id), (done = "Approved. The run starts as soon as a runner takes it."));
-    else throw new ApiError(400, "Unknown action.");
+    if (action === "rerun") {
+      await api.ci.rerun(name, id);
+      done = "Re-running every job. A new attempt has started.";
+    } else if (action === "rerun-failed") {
+      await api.ci.rerunFailed(name, id);
+      done = "Re-running the failed jobs and the jobs that need them.";
+    } else if (action === "cancel") {
+      await api.ci.cancel(name, id);
+      done = "Canceling. Running jobs stop within a few seconds.";
+    } else if (action === "approve") {
+      await api.ci.approve(name, id);
+      done = "Approved. The run starts as soon as a runner takes it.";
+    } else throw new ApiError(400, "Unknown action.");
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 503)) throw e;
     const msg = e.status === 403 ? `You aren't allowed to do that here (${e.message}).` : e.message;

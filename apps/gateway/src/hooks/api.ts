@@ -107,13 +107,21 @@ function parseConfig(
   const ct = o.content_type ?? prev?.content_type ?? "form";
   if (ct !== "json" && ct !== "form")
     unprocessable("config.content_type must be json or form");
-  const insecure = String(o.insecure_ssl ?? prev?.insecure_ssl ?? "0");
+  const rawInsecure = o.insecure_ssl ?? prev?.insecure_ssl ?? "0";
+  const insecure =
+    typeof rawInsecure === "string" || typeof rawInsecure === "number"
+      ? String(rawInsecure)
+      : "0";
   const secret =
     o.secret === undefined
       ? (prev?.secret ?? null)
       : o.secret === null || o.secret === ""
         ? null
-        : String(o.secret);
+        : typeof o.secret === "string" ||
+            typeof o.secret === "number" ||
+            typeof o.secret === "boolean"
+          ? String(o.secret)
+          : unprocessable("config.secret must be a string");
   if (secret && secret.length > 1000)
     unprocessable("config.secret is too long");
   return {

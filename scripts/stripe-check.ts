@@ -113,9 +113,10 @@ async function stripeApi(
   const walk = (k: string, v: unknown): unknown =>
     v && typeof v === "object"
       ? Object.entries(v).forEach(([kk, vv]) => walk(`${k}[${kk}]`, vv))
-      : v !== undefined && body.append(k, String(v));
+      : v !== undefined &&
+        body.append(k, String(v as string | number | boolean | null));
   Object.entries(params).forEach(([k, v]) => walk(k, v));
-  const url = `https://api.stripe.com${path}${method === "GET" && body.size ? `?${body}` : ""}`;
+  const url = `https://api.stripe.com${path}${method === "GET" && body.size ? `?${body.toString()}` : ""}`;
   const res = await fetch(url, {
     method,
     headers: {
@@ -221,7 +222,10 @@ await must(
       );
       createInterface({ input: child.stdout }).on("line", (l) => {
         log.write(l + "\n");
-        if (l.includes("ready")) (clearTimeout(t), resolve());
+        if (l.includes("ready")) {
+          clearTimeout(t);
+          resolve();
+        }
       });
       child.on("exit", (c) =>
         reject(
@@ -264,7 +268,10 @@ await must(
       );
       createInterface({ input: child.stderr }).on("line", (l) => {
         log.write(l + "\n");
-        if (/Ready!/.test(l)) (clearTimeout(t), resolve());
+        if (/Ready!/.test(l)) {
+          clearTimeout(t);
+          resolve();
+        }
       });
       child.on("exit", (c) => reject(new Error(`stripe listen exited ${c}`)));
     });

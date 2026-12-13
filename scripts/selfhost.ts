@@ -479,7 +479,7 @@ try {
         created.push(`D1 ${name}`);
         have = await list();
       }
-      d1Ids[name] = have.find((x) => x.name === name)?.uuid!;
+      d1Ids[name] = have.find((x) => x.name === name)?.uuid ?? "";
       if (!d1Ids[name]) fail(`D1 ${name} was created but isn't listed`);
       // Read replication spreads reads over regions (docs/selfhost/deploy.md). wrangler shows the setting but
       // has no command to change it, so this is one API call with wrangler's credentials. Without
@@ -517,7 +517,10 @@ try {
     say(`  bucket ${name}`);
     const listed = (
       await must(["r2", "bucket", "lifecycle", "list", name])
-    ).stdout.replace(/\x1b\[[0-9;]*m/g, "");
+    ).stdout.replace(
+      new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g"),
+      "",
+    );
     const rules = [...listed.matchAll(/^name:\s+(.+?)\s*$/gm)].map((m) => m[1]);
     for (const r of LIFECYCLE) {
       if (!rules.includes(r.name)) {

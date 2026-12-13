@@ -130,7 +130,11 @@ export async function tokenRoutes(
     else if (v.expires_at === undefined || v.expires_at === null)
       expiresAt = target!.type === "Bot" ? null : now + DEFAULT_TOKEN_MS;
     else {
-      expiresAt = Date.parse(String(v.expires_at));
+      expiresAt = Date.parse(
+        typeof v.expires_at === "string" || typeof v.expires_at === "number"
+          ? String(v.expires_at)
+          : "",
+      );
       if (!Number.isFinite(expiresAt) || expiresAt <= now)
         fail(422, "expires_at must be an ISO 8601 time in the future");
     }

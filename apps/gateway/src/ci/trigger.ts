@@ -13,6 +13,7 @@
 
 import { JOB_ACTOR } from "../auth/jobtoken";
 import { type Env, repoStub } from "../env";
+import { repoCi } from "./dispatchtoken";
 import { fullName, repoDoName, splitRepo } from "./names";
 import type { Dispatch } from "./store";
 
@@ -259,7 +260,7 @@ export async function ciConsumer(
     const [first] = items;
     if (!first) continue;
     try {
-      await repoStub(env, doName).ci("triggerDispatches", {
+      await repoCi(repoStub(env, doName), "triggerDispatches", {
         repo: first.repo,
         items: items.map((it) =>
           "dispatch" in it

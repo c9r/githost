@@ -286,14 +286,17 @@ function personSql(
   args: unknown[],
 ): string {
   const parts: string[] = [];
-  if (role === null || role === "author")
-    (parts.push("v.author = ?"), args.push(login));
+  if (role === null || role === "author") {
+    parts.push("v.author = ?");
+    args.push(login);
+  }
   for (const [r, col] of Object.entries(LISTS))
-    if (role === null || role === r)
-      (parts.push(
+    if (role === null || role === r) {
+      parts.push(
         `EXISTS (SELECT 1 FROM json_each(v.${col}) WHERE lower(value) = lower(?))`,
-      ),
-        args.push(login));
+      );
+      args.push(login);
+    }
   const [only, ...others] = parts;
   return only !== undefined && !others.length
     ? only
@@ -328,11 +331,12 @@ export function searchInvolved(
   }
   for (const person of q.people)
     w.push(personSql(person.roles?.[0] ?? null, person.login, args));
-  for (const l of q.labels)
-    (w.push(
+  for (const l of q.labels) {
+    w.push(
       "EXISTS (SELECT 1 FROM json_each(v.labels) WHERE lower(value->>'name') = lower(?))",
-    ),
-      args.push(l));
+    );
+    args.push(l);
+  }
   const IS: Record<string, string> = {
     issue: "v.pull = 0",
     pr: "v.pull = 1",
@@ -363,8 +367,14 @@ export function searchInvolved(
     ...Object.entries(q.nums),
   ]) {
     const c = COLS[col] ?? "NULL";
-    if (r.lo !== null) (w.push(`${c} >= ?`), args.push(r.lo));
-    if (r.hi !== null) (w.push(`${c} < ?`), args.push(r.hi));
+    if (r.lo !== null) {
+      w.push(`${c} >= ?`);
+      args.push(r.lo);
+    }
+    if (r.hi !== null) {
+      w.push(`${c} < ?`);
+      args.push(r.hi);
+    }
   }
   const from = `FROM involved v ${join} WHERE ${w.join(" AND ")}`;
   const total = sql

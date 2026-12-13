@@ -43,7 +43,7 @@ export interface AgentOwner {
 
 export function agentOwner(
   owner: string | null | undefined,
-  type?: "User" | "Bot" | "Organization" | null | undefined,
+  type?: "User" | "Bot" | "Organization" | null,
 ): AgentOwner | null {
   return owner ? { login: owner, type: type ?? null } : null;
 }

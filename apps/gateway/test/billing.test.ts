@@ -306,7 +306,7 @@ describe("the account's side", () => {
     await runInDurableObject(
       accountStub(env, login),
       async (a: Account, state) => {
-        const account = (await a.profile())!;
+        const account = a.profile()!;
         const access: Billing.Access = {
           env: onEnv,
           sql: state.storage.sql,

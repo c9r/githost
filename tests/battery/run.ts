@@ -127,7 +127,7 @@ interface EarlyResult {
 }
 interface ErrLike {
   message?: string;
-  cause?: { code?: string; message?: string };
+  cause?: string | { code?: string; message?: string };
 }
 interface ExecError extends Error {
   stderr?: string;
@@ -147,9 +147,9 @@ const oneLine = (s: unknown, max = 400): string => {
 const errMsg = (e: unknown): string => {
   if (!e) return "unknown error";
   const x = e as ErrLike;
-  const base = x.message ?? String(e);
+  const base = x.message ?? (typeof e === "string" ? e : JSON.stringify(e));
   return x.cause
-    ? `${base} (${x.cause.code ?? x.cause.message ?? x.cause})`
+    ? `${base} (${typeof x.cause === "string" ? x.cause : (x.cause.code ?? x.cause.message ?? JSON.stringify(x.cause))})`
     : base;
 };
 const info = (msg: string) => console.log(`INFO ${msg}`);
@@ -190,7 +190,9 @@ function expect(cond: unknown, msg: string): asserts cond {
 }
 function expectEq(actual: unknown, expected: unknown, what: string) {
   if (actual !== expected)
-    throw new Error(`${what}: expected ${expected}, got ${actual}`);
+    throw new Error(
+      `${what}: expected ${String(expected)}, got ${String(actual)}`,
+    );
 }
 function expectJson(actual: unknown, expected: unknown, what: string) {
   const a = JSON.stringify(actual);

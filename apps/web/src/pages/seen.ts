@@ -1,9 +1,10 @@
 import type { APIRoute } from "astro";
+import { formText } from "../lib/form";
 import { SEEN_COOKIE } from "../lib/page";
 
 /** "Mark all as seen": remember the feed cursor the person has caught up to. */
 export const POST: APIRoute = async ({ request, cookies, redirect, url }) => {
-  const cursor = String((await request.formData()).get("cursor") ?? "");
+  const cursor = formText(await request.formData(), "cursor");
   if (cursor)
     cookies.set(SEEN_COOKIE, cursor, {
       path: "/",

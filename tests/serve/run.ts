@@ -127,7 +127,10 @@ await new Promise<void>((resolve, reject) => {
   );
   createInterface({ input: child.stdout }).on("line", (l) => {
     log.write(l + "\n");
-    if (l.includes("ready")) (clearTimeout(t), resolve());
+    if (l.includes("ready")) {
+      clearTimeout(t);
+      resolve();
+    }
   });
   child.on("exit", (c) =>
     reject(

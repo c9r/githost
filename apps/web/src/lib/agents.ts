@@ -4,6 +4,7 @@
 // increment); this adapter is the only place that knows them. Behind FEATURES.userAgents and
 // FEATURES.profileWrite (lib/nav.ts) until that increment is on main. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
+import { formText } from "./form";
 
 export interface OwnedAgent {
   login: string;
@@ -122,13 +123,13 @@ export async function agentsAction(
     tokensFor: (login: string, q?: Record<string, string>) => string;
   },
 ): Promise<{ redirect: string } | { formError: string } | null> {
-  const action = String(form.get("action") ?? "");
-  const login = String(form.get("login") ?? "").trim();
+  const action = formText(form, "action");
+  const login = formText(form, "login").trim();
   const flash = (q: Record<string, string>) =>
     `${at.here}?${new URLSearchParams(q)}`;
   try {
     if (action === "create") {
-      const name = String(form.get("name") ?? "").trim();
+      const name = formText(form, "name").trim();
       if (!login)
         return {
           formError: "Give the agent a login: letters, digits and hyphens.",

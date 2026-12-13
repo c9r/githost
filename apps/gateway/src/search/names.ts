@@ -51,7 +51,7 @@ export const blobUrl = (
   ref: string,
   path: string,
 ): string =>
-  `${htmlUrl(origin, handle)}/blob?${new URLSearchParams({ ref, path })}`;
+  `${htmlUrl(origin, handle)}/blob?${new URLSearchParams({ ref, path }).toString()}`;
 
 /** GitHub's minimal repository object in search results. */
 export function repoObject(origin: string, handle: string) {

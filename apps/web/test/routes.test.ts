@@ -42,7 +42,7 @@ const segments = readdirSync(pages)
   .map((e) => e.replace(/\.(astro|ts|js|md)$/, ""))
   .filter((e) => e !== "index");
 
-test("every top-level page is in nav.ts TOP_LEVEL", () => {
+void test("every top-level page is in nav.ts TOP_LEVEL", () => {
   for (const s of segments)
     assert.ok(
       topLevel.includes(s),
@@ -50,7 +50,7 @@ test("every top-level page is in nav.ts TOP_LEVEL", () => {
     );
 });
 
-test("every TOP_LEVEL segment is a page, and a reserved login (but '-', which no login can be)", () => {
+void test("every TOP_LEVEL segment is a page, and a reserved login (but '-', which no login can be)", () => {
   for (const s of topLevel) {
     assert.ok(
       segments.includes(s),
@@ -64,6 +64,6 @@ test("every TOP_LEVEL segment is a page, and a reserved login (but '-', which no
   }
 });
 
-test("the built-in acceptance org isn't reserved away (its repositories live at /acceptance/<name>)", () => {
+void test("the built-in acceptance org isn't reserved away (its repositories live at /acceptance/<name>)", () => {
   assert.ok(!reserved.has("acceptance"));
 });

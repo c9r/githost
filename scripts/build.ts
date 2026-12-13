@@ -78,13 +78,13 @@ function run(
     c.on("error", (e) => (running.delete(c), reject(e)));
     c.on("close", (code, sig) => {
       running.delete(c);
-      code === 0
-        ? resolve()
-        : reject(
-            new Error(
-              `${prefix} ${cmd} ${args.join(" ")} failed (${sig ?? code})`,
-            ),
-          );
+      if (code === 0) resolve();
+      else
+        reject(
+          new Error(
+            `${prefix} ${cmd} ${args.join(" ")} failed (${sig ?? code})`,
+          ),
+        );
     });
   });
 }
@@ -395,18 +395,20 @@ export async function lock(): Promise<() => void> {
       } catch {}
       let alive = false;
       try {
-        if (pid) (process.kill(pid, 0), (alive = true));
+        if (pid) {
+          process.kill(pid, 0);
+          alive = true;
+        }
       } catch (k) {
         alive = (k as NodeJS.ErrnoException).code === "EPERM";
       }
       // No pid yet: the owner is between mkdir and write; wait rather than steal.
       if (pid && !alive) rmSync(lockDir, { recursive: true, force: true });
       else {
-        if (!waited)
-          (log(
-            `waiting for another build in this checkout (pid ${pid || "?"})`,
-          ),
-            (waited = true));
+        if (!waited) {
+          log(`waiting for another build in this checkout (pid ${pid || "?"})`);
+          waited = true;
+        }
         await new Promise((r) => setTimeout(r, 250));
       }
     }
