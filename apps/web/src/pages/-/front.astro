@@ -2,15 +2,10 @@
 // The public front page: what a signed-out visitor sees at / on every githost instance (the
 // middleware serves it there). Built from githost's approved brand (program repo, project/brand:
 // projects/brand/HANDOFF-front.md and identity/symbol/final/, boards F4a and F4b): the hero line,
-// the subhead verbatim from the brand platform, the big Lean standing on a ground line with a row
-// of stones beside it, square buttons, and the settle motion on load (the still mark for reduced
-// motion). It's the same page on every instance, in that instance's name; sign-in and joining
+// the subhead verbatim from the brand platform and square buttons, set in type alone (the stones
+// are retired: the mark is the curl-G, in the lockup). It's the same page on every instance, in that instance's name; sign-in and joining
 // follow its join policy, and plans show only when the operator configured PLANS. One API call:
 // GET /api/instance.
-//
-// Brand rules kept here (README "Rules"): clay appears only as the leaning stone (and the
-// lockup's i dot), never as a ground and never under light type; every stone is whole and rests
-// on the ground line.
 import "@fontsource/red-hat-text/latin-400.css";
 import "@fontsource/red-hat-text/latin-500.css";
 import "@fontsource/red-hat-text/latin-600.css";
@@ -19,8 +14,7 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "../../styles/global.css";
 import Button from "../../components/Button.astro";
 import type { PublicPlan, SignInInfo } from "../../lib/api";
-import { FIELD_NARROW, FIELD_SIGNOFF, FIELD_WIDE, LEAN } from "../../lib/front-stones";
-// The shared lockup (as AppHeader inlines its small one), so the brand has one source; each theme its own drawing.
+// The shared lockup (as AppHeader inlines it), so the brand has one source; each theme its own drawing.
 import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
@@ -66,17 +60,6 @@ function rows(p: PublicPlan): { k: string; v: string }[] {
 }
 const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimited("agents") && "agents"].filter(Boolean) as string[];
 
-// The ground scenes (brand hero.mjs): the Lean stood on the ground line at the right, its stones
-// scaled from the mark's 100-unit box; the field to its left. y = 0 is the ground line.
-const [lx, ly, lw, lh] = LEAN.box;
-const lean = (size: number, right: number) => {
-  const s = size / 100;
-  return { transform: `translate(${(right - (lx + lw) * s).toFixed(2)} ${(-(ly + lh) * s).toFixed(2)}) scale(${s})`, height: lh * s };
-};
-const WIDE = { w: 1440, ...lean(600, 1440 - 56) };
-const NARROW = { w: 390, ...lean(210, 390 - 22) };
-const SIGNOFF = { w: 1440, ...lean(230, 1440 - 64) };
-const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
 ---
 <!doctype html>
 <html lang="en">
@@ -122,16 +105,6 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
           {canJoin && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
         </div>
 
-        <div class="ground" aria-hidden="true">
-          <svg class="scene scene-wide" viewBox={`0 ${-Math.ceil(WIDE.height) - 2} ${WIDE.w} ${Math.ceil(WIDE.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
-            {FIELD_WIDE.map((s) => <path d={s.d} class={`st-${s.c}`} />)}
-            <g transform={WIDE.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`lean-${s.c}`} />)}</g>
-          </svg>
-          <svg class="scene scene-narrow" viewBox={`0 ${-Math.ceil(NARROW.height) - 2} ${NARROW.w} ${Math.ceil(NARROW.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
-            {FIELD_NARROW.map((s) => <path d={s.d} class={`st-${s.c}`} />)}
-            <g transform={NARROW.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`lean-${s.c}`} />)}</g>
-          </svg>
-        </div>
       </section>
 
       <section class="access" aria-labelledby="niche-title">
@@ -192,15 +165,6 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
           <h2 id="signoff-title">Room to try.<br />A record to trust.</h2>
           <Button variant="primary" size="lg" href={canJoin ? "/signin?join=1" : "/signin"}>{canJoin ? "Get started" : "Sign in"}</Button>
         </div>
-        <div class="ground signoff-ground" aria-hidden="true">
-          <svg class="scene scene-wide" viewBox={`0 ${-Math.ceil(SIGNOFF.height) - 2} ${SIGNOFF.w} ${Math.ceil(SIGNOFF.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
-            {FIELD_SIGNOFF.map((s) => <path d={s.d} class={`st-${s.c}`} />)}
-            <g transform={SIGNOFF.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`still-${s.c}`} />)}</g>
-          </svg>
-          <svg class="scene scene-narrow" viewBox={`0 ${-Math.ceil(SIGNOFF_NARROW.height) - 2} ${SIGNOFF_NARROW.w} ${Math.ceil(SIGNOFF_NARROW.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
-            <g transform={SIGNOFF_NARROW.transform}>{LEAN.stones.map((s) => <path d={s.d} class={`still-${s.c}`} />)}</g>
-          </svg>
-        </div>
       </section>
     </main>
 
@@ -213,11 +177,6 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
   /* The brand's color roles (identity/symbol/final/README.md, "Color roles"), day and night. */
   .front {
     --b-line: light-dark(rgb(29 26 23 / 0.22), rgb(236 232 225 / 0.22));
-    /* The stone field's tones (hero.mjs): black, pale, mid and dark sand by day; warm greys by night. */
-    --st-k: light-dark(#1d1a17, #2a2622);
-    --st-p: light-dark(#d9d2c6, #3a3430);
-    --st-m: light-dark(#b8ad9c, #4a433d);
-    --st-d: light-dark(#8a8178, #5a524a);
     --b-pad: 4rem;
     margin: 0;
     min-height: 100vh;
@@ -286,12 +245,13 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     outline: none;
   }
 
-  /* The hero: text on the left; the ground line runs the full width under it, with the field and
-     the big Lean standing on it. */
+  /* The hero: the line, the subhead and the way in, over a hairline the full width. */
   .hero {
     position: relative;
     display: flex;
     flex-direction: column;
+    padding-bottom: 5rem;
+    border-bottom: 1px solid var(--b-line);
   }
   .hero-text {
     padding: 4.875rem var(--b-pad) 0;
@@ -341,52 +301,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     color: var(--fg-muted);
   }
 
-  .ground {
-    margin-top: 2.5rem;
-    border-bottom: 1px solid var(--b-line);
-  }
-  .scene {
-    display: block;
-    width: 100%;
-    height: auto;
-  }
-  .scene-narrow {
-    display: none;
-  }
-  .st-k { fill: var(--st-k); }
-  .st-p { fill: var(--st-p); }
-  .st-m { fill: var(--st-m); }
-  .st-d { fill: var(--st-d); }
-  .st-acc,
-  .lean-b,
-  .still-b { fill: var(--mark-b); }
-  .lean-a,
-  .still-a { fill: var(--mark-a); }
 
-  /* Settle (brand README, "Motion"): the clay stone arrives upright and slightly high, leans in,
-     overshoots by 3 degrees and comes to rest against the ink stone. 600 ms, ease-out, no bounce.
-     Only on load, only here; reduced motion gets the still mark. */
-  @media (prefers-reduced-motion: no-preference) {
-    .lean-b {
-      transform-box: fill-box;
-      /* Its lowest point, where it touches the ground: it rocks on its base (brand-lead). */
-      transform-origin: 64% 100%;
-      animation: settle 600ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
-    }
-  }
-  @keyframes settle {
-    0% { transform: translateY(-4%) rotate(32deg); }
-    75% { transform: rotate(-3deg); }
-    100% { transform: none; }
-  }
-
-  /* Wide: the Lean stands beside the text, rising from the ground to the subhead's height. */
-  @media (min-width: 63.25rem) {
-    .ground {
-      margin-top: -16rem;
-      pointer-events: none;
-    }
-  }
   @media (max-width: 47.99rem) {
     .front {
       --b-pad: 1.375rem;
@@ -400,12 +315,6 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     .hero-sub {
       font-size: 1.0625rem;
       line-height: 1.5;
-    }
-    .scene-wide {
-      display: none;
-    }
-    .scene-narrow {
-      display: block;
     }
   }
 
@@ -495,9 +404,6 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     font-size: clamp(2.5rem, 1.6rem + 2.8vw, 4.25rem);
     line-height: 1;
   }
-  .signoff-ground {
-    margin-top: 1.5rem;
-  }
   .plans {
     padding: 4.5rem var(--b-pad) 4rem;
   }
@@ -585,11 +491,6 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
       grid-template-columns: minmax(0, 1fr);
       gap: var(--space-5);
       padding-block: 4.5rem 3.5rem;
-    }
-  }
-  @media (min-width: 63.25rem) {
-    .signoff-ground {
-      margin-top: -7rem;
     }
   }
   @media (max-width: 47.99rem) {
