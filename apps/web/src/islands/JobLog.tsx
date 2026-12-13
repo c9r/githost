@@ -258,7 +258,8 @@ export default function JobLog({
             rest.current = got.rest;
             sgr.current = got.st;
             setAll((prev) => {
-              const base = prev.length ? prev[prev.length - 1].n + 1 : 1;
+              const last = prev.at(-1);
+              const base = last ? last.n + 1 : 1;
               return prev.concat(
                 got.lines.map((l, i) => ({ ...l, n: base + i })),
               );

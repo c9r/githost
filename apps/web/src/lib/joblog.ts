@@ -64,6 +64,13 @@ export interface Sgr {
   u?: boolean;
 }
 
+/** Basic color `n` (0–7) as the foreground. */
+function setFg(st: Sgr, n: number): void {
+  const fg = BASIC[n];
+  if (fg === undefined) delete st.fg;
+  else st.fg = fg;
+}
+
 function applySgr(st: Sgr, params: string): Sgr {
   const ps =
     params === ""
@@ -72,6 +79,7 @@ function applySgr(st: Sgr, params: string): Sgr {
   const out = { ...st };
   for (let k = 0; k < ps.length; k++) {
     const p = ps[k];
+    if (p === undefined) break;
     if (p === 0)
       (delete out.fg, delete out.b, delete out.dim, delete out.i, delete out.u);
     else if (p === 1) out.b = true;
@@ -81,14 +89,13 @@ function applySgr(st: Sgr, params: string): Sgr {
     else if (p === 22) (delete out.b, delete out.dim);
     else if (p === 23) delete out.i;
     else if (p === 24) delete out.u;
-    else if ((p >= 30 && p <= 37) || (p >= 90 && p <= 97))
-      out.fg = BASIC[p % 10];
+    else if ((p >= 30 && p <= 37) || (p >= 90 && p <= 97)) setFg(out, p % 10);
     else if (p === 39) delete out.fg;
     else if (p === 38 || p === 48) {
       // 38;5;n or 38;2;r;g;b (and 48 for backgrounds, dropped).
       if (ps[k + 1] === 5) {
         const n = ps[k + 2];
-        if (p === 38 && n !== undefined && n < 16) out.fg = BASIC[n % 8];
+        if (p === 38 && n !== undefined && n < 16) setFg(out, n % 8);
         else if (p === 38) delete out.fg;
         k += 2;
       } else if (ps[k + 1] === 2) {
@@ -125,8 +132,8 @@ export function ansi(
   const cr = raw.lastIndexOf("\r");
   // Escapes before the last CR still set the state; their text was overwritten.
   if (cr >= 0) {
-    for (const m of raw.slice(0, cr).matchAll(ESCAPES))
-      if (m[2] === "m") st = applySgr(st, m[1]);
+    for (const [, params, final] of raw.slice(0, cr).matchAll(ESCAPES))
+      if (final === "m" && params !== undefined) st = applySgr(st, params);
     raw = raw.slice(cr + 1);
   }
   if (!raw.includes("\x1b") && !/[\x00-\x08\x0b-\x1f\x7f]/.test(raw)) {
@@ -148,8 +155,9 @@ export function ansi(
   };
   for (const m of raw.matchAll(ESCAPES)) {
     push(raw.slice(at, m.index));
-    at = m.index! + m[0].length;
-    if (m[2] === "m") st = applySgr(st, m[1]);
+    at = m.index + m[0].length;
+    const [, params, final] = m;
+    if (final === "m" && params !== undefined) st = applySgr(st, params);
   }
   push(raw.slice(at));
   const text = spans.map((x) => x.text).join("");
@@ -171,7 +179,7 @@ export function lines(
   for (const raw of parts) {
     const a = ansi(raw.replace(/\r$/, "").replace(STAMP, ""), st);
     st = a.st;
-    let t = a.text;
+    const t = a.text;
     // `##[endgroup]` only closes a group: it isn't shown, nor numbered.
     if (t === "##[endgroup]") continue;
     const n = from + out.length;
@@ -191,14 +199,21 @@ export function lines(
       }
       return sp;
     };
-    if (t.startsWith("##[group]"))
-      line = { n, text: (t = t.slice(9)), group: true, spans: cut(9) };
-    else if (t.startsWith("##[error]"))
-      line = { n, text: t.slice(9), level: "error", spans: cut(9) };
-    else if (t.startsWith("##[warning]"))
-      line = { n, text: t.slice(11), level: "warning", spans: cut(11) };
-    else line = { n, text: t, spans: a.spans };
-    if (!line.spans) delete line.spans;
+    let spans: Span[] | undefined;
+    if (t.startsWith("##[group]")) {
+      line = { n, text: t.slice(9), group: true };
+      spans = cut(9);
+    } else if (t.startsWith("##[error]")) {
+      line = { n, text: t.slice(9), level: "error" };
+      spans = cut(9);
+    } else if (t.startsWith("##[warning]")) {
+      line = { n, text: t.slice(11), level: "warning" };
+      spans = cut(11);
+    } else {
+      line = { n, text: t };
+      spans = a.spans;
+    }
+    if (spans) line.spans = spans;
     out.push(line);
   }
   return { lines: out, rest, st };
@@ -209,32 +224,37 @@ export function sections(all: LogLine[], steps: CiStep[]): LogSection[] {
   const ran = steps.filter(
     (s) => s.conclusion !== "skipped" && s.status !== "queued",
   );
-  const out: LogSection[] = [
-    { key: 0, step: null, title: "Set up job", lines: [] },
-  ];
+  let cur: LogSection = { key: 0, step: null, title: "Set up job", lines: [] };
+  const out: LogSection[] = [cur];
   let i = 0;
   for (const l of all) {
     if (l.group && l.text.startsWith("Run ")) {
       const step = ran[i++] ?? null;
-      const key = step?.number ?? out[out.length - 1].key + 0.5;
-      out.push({ key, step, title: step?.name ?? l.text.slice(4), lines: [] });
+      cur = {
+        key: step?.number ?? cur.key + 0.5,
+        step,
+        title: step?.name ?? l.text.slice(4),
+        lines: [],
+      };
+      out.push(cur);
     }
-    out[out.length - 1].lines.push(l);
+    cur.lines.push(l);
   }
   // Steps that ran but wrote nothing yet (the one starting now) still get a section, and
   // skipped steps one in their place, empty.
-  for (; i < ran.length; i++)
-    out.push({
-      key: ran[i].number,
-      step: ran[i],
-      title: ran[i].name,
-      lines: [],
-    });
+  for (const s of ran.slice(i))
+    out.push({ key: s.number, step: s, title: s.name, lines: [] });
   for (const s of steps)
     if (!ran.includes(s))
       out.push({ key: s.number, step: s, title: s.name, lines: [] });
   out.sort((a, b) => a.key - b.key);
-  if (out[0].step === null && out[0].key === 0 && out[0].lines.length === 0)
+  const first = out[0];
+  if (
+    first &&
+    first.step === null &&
+    first.key === 0 &&
+    first.lines.length === 0
+  )
     out.shift();
   return out;
 }
