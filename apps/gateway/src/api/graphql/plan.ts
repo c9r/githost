@@ -308,7 +308,7 @@ export function planOf(
       if (f.selectionSet === undefined) continue;
       let childMult = mult;
       let childList = onList;
-      const paged = (f.selectionSet.selections ?? []).some(
+      const paged = f.selectionSet.selections.some(
         (s) =>
           s.kind !== Kind.FIELD ||
           s.name.value === "nodes" ||

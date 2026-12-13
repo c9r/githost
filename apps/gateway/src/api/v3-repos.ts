@@ -15,6 +15,7 @@ import {
   type Subject,
 } from "../auth/can";
 import { accountStub, repoStub, tenantStub } from "../env";
+import { ownValue } from "../own";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { REPO_EVENTS_MAX } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
@@ -379,7 +380,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   // 2026-12-12); GitHub's answer without push access.
   if (!inRepository(c.subject, pol))
     ghFail(403, "Must have push access to view repository collaborators.");
-  const inOrg = Object.keys(c.subject.orgs ?? {}).some(
+  const inOrg = Object.keys(c.subject.orgs).some(
     (o) => o.toLowerCase() === pol.owner.toLowerCase(),
   );
   const trimmed =
@@ -611,7 +612,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   const perm = b.permission ?? "push";
   const role =
-    (typeof perm === "string" ? FROM_GITHUB[perm] : undefined) ??
+    (typeof perm === "string" ? ownValue(FROM_GITHUB, perm) : undefined) ??
     ghFail(422, "permission must be pull, triage, push, maintain or admin");
   const pats = b.ref_patterns;
   const refs =
