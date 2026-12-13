@@ -5,26 +5,19 @@
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
-import Icon from "../../../../components/Icon.astro";
-import IdentityMark from "../../../../components/IdentityMark.astro";
-import Label from "../../../../components/Label.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
-import Ref from "../../../../components/Ref.astro";
-import StateLabel from "../../../../components/StateLabel.astro";
 import SubNav from "../../../../components/SubNav.astro";
-import Time from "../../../../components/Time.astro";
-import Who from "../../../../components/Who.astro";
 import IssueLabel from "../../../../components/collab/IssueLabel.astro";
-import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
+import PullRow from "../../../../components/collab/PullRow.astro";
 import RecentPushes from "../../../../components/collab/RecentPushes.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { authorMove, kindOf, ms, names, ownersOf, type Pull } from "../../../../lib/collab";
+import { kindOf, ms, ownersOf } from "../../../../lib/collab";
+import { waitOf } from "../../../../lib/pull-row";
 import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { recentPushes } from "../../../../lib/propose";
-import { ordinal } from "../../../../lib/collab-forms";
 import { flash, load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -52,29 +45,7 @@ const nOpen = openP.items.length ? openP.last : 0;
 const nClosed = closedP.items.length ? closedP.last : 0;
 const note = flash(Astro.url);
 const at = (s: string, page?: number) => repoPullsPath(name, { state: s === "open" ? undefined : s, page });
-// Whose move, as a sentence with its toned icon (the pull request page's Next band, in a row).
 const canReview = viewerCan(repo, "pulls:review");
-const waits = (p: Pull) => {
-  const w = p.waiting_on;
-  if (p.state !== "open") return null;
-  // Already on its way: where it stands in its base's merge queue, before anyone's move.
-  if (p.merge_queue_entry) return { text: `In the merge queue · ${ordinal(p.merge_queue_entry.position)}`, tone: "merger" as const, icon: "git-merge" as const, check: null };
-  // Conflicts with the base are the author's move first, whatever the reviews say.
-  if (p.mergeable === false) return { text: authorMove(p.user.login, p.base.ref, true), tone: "author" as const, icon: "x-circle" as const, check: null };
-  if (!w || w.kind === "nobody") return null;
-  if (w.kind === "author") {
-    // Why: a failing required check names itself (linked to its run); else it's the author's move.
-    const f = p.checks?.failing.find((c) => c.required);
-    const url = f?.url && (f.url.startsWith("/") || /^https?:\/\//.test(f.url)) ? f.url : null;
-    return { text: f ? "" : authorMove(p.user.login, p.base.ref, false), tone: (f ? "bad" : "author") as "bad" | "author", icon: (f ? "x-circle" : "pencil") as "x-circle" | "pencil", check: f ? { name: f.name, url } : null };
-  }
-  const me = Astro.locals.me?.name;
-  // As the pull request page's Next band says it: named, or open to anyone who may review and didn't write it.
-  if (w.kind === "reviewers" && me && (w.logins.includes(me) || (w.logins.length === 0 && canReview && p.user.login !== me))) return { text: "Review requested from you", mine: true, tone: "reviewers" as const, icon: "eye" as const, check: null };
-  if (w.kind === "merger" && me && w.logins.includes(me)) return { text: "Ready for you to merge", mine: true, tone: "merger" as const, icon: "git-merge" as const, check: null };
-  if (w.kind === "reviewers") return { text: w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review", tone: "reviewers" as const, icon: "eye" as const, check: null };
-  return { text: w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge", tone: "merger" as const, icon: "git-merge" as const, check: null };
-};
 // Branches whose merge queue has a pull request on this page in it (no extra call: the list carries
 // each one's entry), to link their queue pages from the head.
 const queued = [...new Set(list.items.filter((p) => p.merge_queue_entry).map((p) => p.base.ref))];
@@ -96,38 +67,34 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
       <Blankslate slot="empty" level={2} icon="git-pull-request" title={state === "open" ? "No open pull requests" : state === "closed" ? "No closed pull requests" : "No pull requests"}>
         Push a branch, then open one from it.
       </Blankslate>
-      {list.items.map((p) => {
-        const w = waits(p);
-        const owner = ownersOf(p.provenance, [p.user]).get(p.user.login);
-        return (
-          <ListRow kind="pull" class="pull-row" state={p.state} merged={p.merged} draft={p.draft} href={pullPath(name, p.number)} title={p.title} whyTone={w?.tone} whyIcon={w?.icon} whyMine={!!w && "mine" in w}>
-            <Fragment slot="labels">{p.labels.map((l) => <IssueLabel label={l} href={repoIssuesPath(name, { label: l.name })} />)}{p.review_state === "approved" && p.state === "open" && <StateLabel state="approved" size="sm" />}{p.review_state === "rejected" && p.state === "open" && <StateLabel state="rejected" label="changes requested" size="sm" />}{p.mergeable === false && p.state === "open" && <StateLabel state="conflict" label="conflicts" size="sm" />}</Fragment>
-            <Fragment slot="meta">
-              <span>#{p.number}</span><span class="sep" aria-hidden="true">·</span><Who name={p.user.login} kind={kindOf(p.user)} size={16} forWhom={owner} /><span class="sep" aria-hidden="true">·</span>
-              <span>{p.merged ? <>merged <Time at={ms(p.merged_at)} /></> : p.state === "closed" ? <>closed <Time at={ms(p.closed_at)} /></> : <>updated <Time at={ms(p.updated_at)} /></>}</span><span class="sep" aria-hidden="true">·</span>
-              <span>into <Ref name={p.base.ref} /></span>
-              {p.revision > 1 && <><span class="sep" aria-hidden="true">·</span><span>revision {p.revision}</span></>}
-            </Fragment>
-            {w && <Fragment slot="why">{w.check ? <>Required check {w.check.url ? <a href={w.check.url} class="mono">{w.check.name}</a> : <span class="mono">{w.check.name}</span>} failing</> : w.text}</Fragment>}
-            {(p.draft && p.state === "open") || p.requested_reviewers.length > 0 || p.comments + p.review_comments > 0 ? (
-              <Fragment slot="side">
-                {p.draft && p.state === "open" && <Label size="sm">draft</Label>}
-                {p.requested_reviewers.length > 0 && <span class="people" title={`Review requested from ${p.requested_reviewers.map((u) => u.login).join(", ")}`}><span class="sr-only">Review requested from {p.requested_reviewers.map((u) => u.login).join(", ")}</span>{p.requested_reviewers.slice(0, 3).map((u) => <IdentityMark name={u.login} kind={kindOf(u)} size={20} />)}</span>}
-                {p.comments + p.review_comments > 0 && <a class="comments" href={`${pullPath(name, p.number)}#comments`}><Icon name="comment" />{p.comments + p.review_comments}<span class="sr-only"> comments</span></a>}
-              </Fragment>
-            ) : null}
-          </ListRow>
-        );
-      })}
+      {list.items.map((p) => (
+        <PullRow
+          number={p.number}
+          href={pullPath(name, p.number)}
+          title={p.title}
+          state={p.state === "open" ? "open" : "closed"}
+          merged={p.merged}
+          draft={p.draft}
+          author={p.user.login}
+          authorKind={kindOf(p.user)}
+          forWhom={ownersOf(p.provenance, [p.user]).get(p.user.login)}
+          when={p.merged ? { verb: "merged", at: ms(p.merged_at) } : p.state === "closed" ? { verb: "closed", at: ms(p.closed_at) } : { verb: "updated", at: ms(p.updated_at) }}
+          base={p.base.ref}
+          revision={p.revision}
+          review={p.review_state === "approved" ? "approved" : p.review_state === "rejected" ? "rejected" : null}
+          conflict={p.mergeable === false}
+          wait={waitOf({ open: p.state === "open", author: p.user.login, base: p.base.ref, waitingOn: p.waiting_on, conflict: p.mergeable === false, queued: p.merge_queue_entry?.position ?? null, failing: p.checks?.failing ?? [], me: me?.name, canReview })}
+          requested={p.requested_reviewers.map((u) => ({ login: u.login, kind: kindOf(u) }))}
+          comments={p.comments + p.review_comments}
+        >
+          <Fragment slot="labels">{p.labels.map((l) => <IssueLabel label={l} href={repoIssuesPath(name, { label: l.name })} />)}</Fragment>
+        </PullRow>
+      ))}
     </ListSheet>
     <Pagination label="Pull request pages" newest={pageNo > 2 ? at(state) : undefined} newer={list.prev ? at(state, list.prev) : undefined} older={list.next ? at(state, list.next) : undefined} />
     <p class="small muted agents-way">Agents open pull requests with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code> or <code>POST /pulls</code>.</p>
   </div>
 </Layout>
 <style>
-  .people { display: inline-flex; gap: 2px; }
-  .comments { display: inline-flex; align-items: baseline; gap: var(--space-1); color: var(--fg-muted); min-height: 24px; font-size: var(--text-sm); text-decoration: none; }
-  .comments > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
-  .comments:hover { color: var(--fg-default); }
   .agents-way { margin-bottom: 0; overflow-wrap: anywhere; }
 </style>
