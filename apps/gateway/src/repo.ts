@@ -3607,7 +3607,7 @@ export class Repo extends DurableObject<Env> {
   /** A page of issue `n`'s comments (all issues': null), or null when there's no issue `n`. */
   issueComments(
     n: number | null,
-    since: number | null,
+    since: number | undefined,
     page: number,
     perPage: number,
   ) {
@@ -3623,7 +3623,7 @@ export class Repo extends DurableObject<Env> {
   reactionsOf(
     subject: "issue" | "comment",
     id: number,
-    content: string | null,
+    content: string | undefined,
     page: number,
     perPage: number,
   ) {
@@ -3765,14 +3765,16 @@ export class Repo extends DurableObject<Env> {
    * `perPage` comments, for `comments(last: N)`), at most 3 pages read.
    */
   private commentEnds(n: number, perPage: number) {
-    const comments = issues.issueComments(this.sql, n, null, 1, perPage);
+    const comments = issues.issueComments(this.sql, n, undefined, 1, perPage);
     const k = Math.ceil(comments.total / perPage);
     if (k <= 1)
       return { comments, commentsLast: { offset: 0, items: comments.items } };
     const from = Math.max(1, k - 1);
     const items = [];
     for (let p = from; p <= k; p++)
-      items.push(...issues.issueComments(this.sql, n, null, p, perPage).items);
+      items.push(
+        ...issues.issueComments(this.sql, n, undefined, p, perPage).items,
+      );
     return { comments, commentsLast: { offset: (from - 1) * perPage, items } };
   }
   /**
@@ -5198,8 +5200,9 @@ export type CollabOp =
       op: "createIssue";
       title: string;
       body: string;
-      labels: string[] | null;
-      assignees: issues.Who[] | null;
+      /** None: empty. */
+      labels: string[];
+      assignees: issues.Who[];
       milestone: number | null;
     }
   | { op: "updateIssue"; n: number; patch: issues.IssuePatch }

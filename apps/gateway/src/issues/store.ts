@@ -46,7 +46,8 @@ export type Who = { login: string; kind: Kind };
 
 export type IssueRow = {
   number: number;
-  pull: number;
+  /** 1 for a pull request (written only as 0 or 1, as is `locked`). */
+  pull: 0 | 1;
   title: string;
   body: string;
   author: string;
@@ -58,7 +59,7 @@ export type IssueRow = {
   authorOwnerType?: "User" | "Bot" | "Organization" | null;
   state: "open" | "closed";
   stateReason: string | null;
-  locked: number;
+  locked: 0 | 1;
   milestone: number | null;
   createdAt: number;
   updatedAt: number;
@@ -192,7 +193,7 @@ export function reactionCounts(
     eyes: 0,
   });
   for (const id of ids) out.set(id, empty());
-  if (!ids.length) return out;
+  if (ids.length === 0) return out;
   const rows = sql
     .exec<{ id: number; content: Reaction; n: number }>(
       "SELECT subject_id AS id, content, COUNT(*) AS n FROM reactions WHERE subject = ? AND subject_id IN (SELECT value FROM json_each(?)) GROUP BY subject_id, content",
@@ -210,7 +211,7 @@ export function reactionCounts(
 
 /** Batch-load what the issue JSON needs: a fixed number of queries per page. */
 export function issueData(sql: SqlStorage, rows: IssueRow[]): IssueData[] {
-  if (!rows.length) return [];
+  if (rows.length === 0) return [];
   const nums = json(rows.map((r) => r.number));
   const labels = sql
     .exec<LabelRow & { issue: number }>(
@@ -241,14 +242,15 @@ export function issueData(sql: SqlStorage, rows: IssueRow[]): IssueData[] {
       rows.map((r) => r.milestone).filter((m): m is number => m !== null),
     ),
   ];
-  const ms = msNums.length
-    ? sql
-        .exec<MilestoneRow>(
-          `SELECT ${MILESTONE_COLS} FROM milestones m WHERE number IN (SELECT value FROM json_each(?))`,
-          json(msNums),
-        )
-        .toArray()
-    : [];
+  const ms =
+    msNums.length > 0
+      ? sql
+          .exec<MilestoneRow>(
+            `SELECT ${MILESTONE_COLS} FROM milestones m WHERE number IN (SELECT value FROM json_each(?))`,
+            json(msNums),
+          )
+          .toArray()
+      : [];
   const reactions = reactionCounts(
     sql,
     "issue",
@@ -272,27 +274,30 @@ export function issueData(sql: SqlStorage, rows: IssueRow[]): IssueData[] {
 function pr(
   p: { state: string; mergedAt: number | null } | undefined,
 ): IssueData["pr"] {
-  return p ? { reviewState: p.state, mergedAt: p.mergedAt } : null;
+  return p === undefined
+    ? null
+    : { reviewState: p.state, mergedAt: p.mergedAt };
 }
 
 export function getIssue(sql: SqlStorage, n: number): IssueData | null {
   const r = issueRow(sql, n);
-  if (!r) return null;
+  if (r === null) return null;
   const [d] = issueData(sql, [r]);
-  if (!d) throw new Error(`issueData gave nothing for issue ${n}`);
+  if (d === undefined) throw new Error(`issueData gave nothing for issue ${n}`);
   return d;
 }
 
 export interface IssueQuery {
   state: "open" | "closed" | "all";
-  /** null: issues and pull requests (GitHub's /issues); true/false: only those. */
-  pulls: boolean | null;
-  labels: string[] | null;
-  assignee: string | null; // login, "none" or "*"
-  creator: string | null;
-  mentioned: string | null;
-  milestone: string | null; // number, "none" or "*"
-  since: number | null;
+  // Absent filters are undefined: the route reads a missing or empty query parameter as unset.
+  /** undefined: issues and pull requests (GitHub's /issues); true/false: only those. */
+  pulls: boolean | undefined;
+  labels: string[] | undefined;
+  assignee: string | undefined; // login, "none" or "*"
+  creator: string | undefined;
+  mentioned: string | undefined;
+  milestone: string | undefined; // number, "none" or "*"
+  since: number | undefined;
   sort: "created" | "updated" | "comments";
   direction: "asc" | "desc";
   page: number;
@@ -310,7 +315,7 @@ export function listIssues(
     where.push("i.state = ?");
     args.push(q.state);
   }
-  if (q.pulls !== null) {
+  if (q.pulls !== undefined) {
     where.push("i.pull = ?");
     args.push(q.pulls ? 1 : 0);
   }
@@ -328,31 +333,31 @@ export function listIssues(
     where.push(
       "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number)",
     );
-  else if (q.assignee) {
+  else if (q.assignee !== undefined) {
     where.push(
       "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number AND a.login = ?)",
     );
     args.push(q.assignee);
   }
-  if (q.creator) {
+  if (q.creator !== undefined) {
     where.push("i.author = ?");
     args.push(q.creator);
   }
-  if (q.mentioned) {
+  if (q.mentioned !== undefined) {
     where.push("instr(lower(i.body), lower(?)) > 0");
     args.push(`@${q.mentioned}`);
   }
   if (q.milestone === "none") where.push("i.milestone IS NULL");
   else if (q.milestone === "*") where.push("i.milestone IS NOT NULL");
-  else if (q.milestone) {
+  else if (q.milestone !== undefined) {
     where.push("i.milestone = ?");
     args.push(Number(q.milestone));
   }
-  if (q.since !== null) {
+  if (q.since !== undefined) {
     where.push("i.updated_at >= ?");
     args.push(q.since);
   }
-  const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const w = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const key =
     q.sort === "updated"
       ? "i.updated_at"
@@ -441,7 +446,7 @@ function pullPayload(sql: SqlStorage, n: number) {
       n,
     )
     .toArray()[0];
-  if (!r) return null;
+  if (r === undefined) return null;
   const short = (ref: string) => ref.replace(/^refs\/heads\//, "");
   return {
     number: n,
@@ -452,11 +457,16 @@ function pullPayload(sql: SqlStorage, n: number) {
     // GitHub's, as stored when it opened (auth/can.ts association): display only, never a trust decision.
     author_association: r.author_association ?? "COLLABORATOR",
     head: {
-      ref: r.head_ref ? short(r.head_ref) : `pull/${n}/head`,
+      ref: r.head_ref === null ? `pull/${n}/head` : short(r.head_ref),
       sha: r.head,
-      ...(r.head_repo
-        ? { repo: r.head_gone ? null : { full_name: r.head_repo, fork: true } }
-        : {}),
+      ...(r.head_repo === null
+        ? {}
+        : {
+            repo:
+              r.head_gone === null
+                ? { full_name: r.head_repo, fork: true }
+                : null,
+          }),
     },
     base: { ref: short(r.target), sha: r.base },
   };
@@ -471,11 +481,11 @@ export function record(
   extra: Record<string, unknown>,
   now: number,
   opts: {
-    timeline?: boolean;
-    text?: string | null;
-    reason?: Reason;
-    also?: [string, Reason][];
-    self?: string;
+    timeline?: boolean | undefined;
+    text?: string | undefined;
+    reason?: Reason | undefined;
+    also?: [string, Reason][] | undefined;
+    self?: string | undefined;
   } = {},
 ): void {
   const participants = new Map<string, Reason>();
@@ -494,7 +504,7 @@ export function record(
       m,
     );
   }
-  if (opts.reason)
+  if (opts.reason !== undefined)
     for (const [k] of participants)
       if (participants.get(k) === "author") participants.set(k, opts.reason);
   for (const [login, reason] of opts.also ?? [])
@@ -503,10 +513,10 @@ export function record(
   // A participant who is also the actor and must hear of it anyway (work handed back to them by
   // their own retiring of an agent: pulls/store.ts handBack).
   const selfReason =
-    opts.self && opts.self === a.name
-      ? (opts.also?.find(([l]) => l === opts.self)?.[1] ?? "assign")
-      : null;
-  if (selfReason) participants.set(opts.self!, selfReason);
+    opts.self === a.name
+      ? (opts.also?.find(([l]) => l === a.name)?.[1] ?? "assign")
+      : undefined;
+  if (selfReason !== undefined) participants.set(a.name, selfReason);
   // Teams last, as `org/slug`: the notify consumer expands them to their members (events/notify.ts),
   // and anyone already a participant keeps their own reason, as on GitHub.
   for (const t of teamMentions(opts.text))
@@ -531,14 +541,16 @@ export function record(
         : {}),
       notify: {
         subject: {
-          type: issue.pull ? "PullRequest" : "Issue",
+          type: issue.pull === 1 ? "PullRequest" : "Issue",
           number: issue.number,
           title: issue.title,
         },
         participants: [...participants].map(([login, reason]) => ({
           login,
           reason,
-          ...(selfReason && login === opts.self ? { self: true } : {}),
+          ...(selfReason !== undefined && login === a.name
+            ? { self: true }
+            : {}),
         })),
       },
     },
@@ -568,9 +580,20 @@ export function timeline(
   );
 }
 
-const kindOf = (pull: number) => (pull ? "pull_request" : "issues");
+const kindOf = (pull: 0 | 1) => (pull === 1 ? "pull_request" : "issues");
 
 // ---- writes ----
+
+/**
+ * The author columns kept at write: author_id, author_owner and author_owner_type. An Actor's
+ * optional owner fields may be absent or null; both are NULL here, and only an agent keeps them.
+ */
+function authorCols(
+  a: Actor,
+): [id: number | null, owner: string | null, ownerType: string | null] {
+  const owner = a.kind === "agent" ? (a.owner ?? null) : null;
+  return [a.id ?? null, owner, owner === null ? null : (a.ownerType ?? null)];
+}
 
 /** The next number in the shared issue/pull request sequence. */
 export function nextNumber(sql: SqlStorage): number {
@@ -595,9 +618,7 @@ export function insertIssue(
     p.body,
     a.name,
     a.kind,
-    a.id ?? null,
-    a.kind === "agent" ? (a.owner ?? null) : null,
-    a.kind === "agent" && a.owner ? (a.ownerType ?? null) : null,
+    ...authorCols(a),
     p.milestone ?? null,
     now,
     now,
@@ -619,7 +640,7 @@ function labelIds(
         name,
       )
       .toArray()[0];
-    if (!l && create) {
+    if (l === undefined && create) {
       sql.exec(
         "INSERT INTO labels (name, color, created_at) VALUES (?, 'ededed', ?)",
         name,
@@ -677,7 +698,8 @@ export function labelIssue(
       : mode === "set"
         ? have.filter((h) => !want.some((l) => l.id === h.id))
         : [];
-  if (mode === "remove" && !drop.length) refuse(404, "label not on this issue");
+  if (mode === "remove" && drop.length === 0)
+    refuse(404, "label not on this issue");
   for (const l of add) {
     db.sql.exec(
       "INSERT OR IGNORE INTO issue_labels (issue, label) VALUES (?, ?)",
@@ -710,7 +732,7 @@ export function labelIssue(
       now,
     );
   }
-  if (add.length || drop.length) touch(db.sql, n, now);
+  if (add.length > 0 || drop.length > 0) touch(db.sql, n, now);
 }
 
 /** Assignees are logins the caller vouches for (the handler checks they can read the repo). */
@@ -781,7 +803,7 @@ export function assignIssue(
       },
     );
   }
-  if (add.length || drop.length) touch(db.sql, n, now);
+  if (add.length > 0 || drop.length > 0) touch(db.sql, n, now);
 }
 
 export function createIssue(
@@ -790,17 +812,18 @@ export function createIssue(
   p: {
     title: string;
     body: string;
-    labels: string[] | null;
-    assignees: Who[] | null;
+    /** None: empty. */
+    labels: string[];
+    assignees: Who[];
     milestone: number | null;
   },
   now: number,
 ): number {
   if (
     p.milestone !== null &&
-    !db.sql
+    db.sql
       .exec("SELECT 1 FROM milestones WHERE number = ?", p.milestone)
-      .toArray().length
+      .toArray().length === 0
   )
     refuse(422, "milestone does not exist");
   const n = insertIssue(
@@ -813,8 +836,8 @@ export function createIssue(
     text: p.body,
   });
   crossReference(db, a, mustIssue(db.sql, n), p.body, now);
-  if (p.labels?.length) labelIssue(db, a, n, p.labels, "add", now);
-  if (p.assignees?.length) assignIssue(db, a, n, p.assignees, "add", now);
+  if (p.labels.length > 0) labelIssue(db, a, n, p.labels, "add", now);
+  if (p.assignees.length > 0) assignIssue(db, a, n, p.assignees, "add", now);
   return n;
 }
 
@@ -829,7 +852,7 @@ export function setState(
   extra: Record<string, unknown> = {},
 ): void {
   if (issue.state === state) {
-    if (state === "closed" && reason && reason !== issue.stateReason)
+    if (state === "closed" && reason !== null && reason !== issue.stateReason)
       db.sql.exec(
         "UPDATE issues SET state_reason = ? WHERE number = ?",
         reason,
@@ -837,7 +860,7 @@ export function setState(
       );
     return;
   }
-  if (issue.pull) {
+  if (issue.pull === 1) {
     const rs = db.sql
       .exec<{ state: string }>(
         "SELECT state FROM reviews WHERE id = ?",
@@ -866,7 +889,7 @@ export function setState(
   if (state === "closed")
     db.sql.exec(
       "UPDATE issues SET state = 'closed', state_reason = ?, closed_at = ?, closed_by = ?, closed_by_kind = ?, updated_at = ? WHERE number = ?",
-      issue.pull ? null : (reason ?? "completed"),
+      issue.pull === 1 ? null : (reason ?? "completed"),
       now,
       a.name,
       a.kind,
@@ -876,7 +899,7 @@ export function setState(
   else
     db.sql.exec(
       "UPDATE issues SET state = 'open', state_reason = ?, closed_at = NULL, closed_by = NULL, closed_by_kind = NULL, updated_at = ? WHERE number = ?",
-      issue.pull ? null : "reopened",
+      issue.pull === 1 ? null : "reopened",
       now,
       issue.number,
     );
@@ -886,7 +909,7 @@ export function setState(
     issue,
     kindOf(issue.pull),
     state === "closed" ? "closed" : "reopened",
-    issue.pull
+    issue.pull === 1
       ? { merged: false, ...extra }
       : { state_reason: reason, ...extra },
     now,
@@ -914,12 +937,16 @@ export function updateIssue(
   now: number,
 ): void {
   let issue = mustIssue(db.sql, n);
-  const changes: Record<string, { from: string }> = {};
-  if (p.title !== undefined && p.title !== issue.title)
-    changes.title = { from: issue.title };
-  if (p.body !== undefined && p.body !== issue.body)
-    changes.body = { from: issue.body };
-  if (Object.keys(changes).length) {
+  // The new title and body, where they change.
+  const title =
+    p.title !== undefined && p.title !== issue.title ? p.title : undefined;
+  const body =
+    p.body !== undefined && p.body !== issue.body ? p.body : undefined;
+  const changes: { title?: { from: string }; body?: { from: string } } = {
+    ...(title === undefined ? {} : { title: { from: issue.title } }),
+    ...(body === undefined ? {} : { body: { from: issue.body } }),
+  };
+  if (title !== undefined || body !== undefined) {
     db.sql.exec(
       "UPDATE issues SET title = ?, body = ?, updated_at = ? WHERE number = ?",
       p.title ?? issue.title,
@@ -927,7 +954,7 @@ export function updateIssue(
       now,
       n,
     );
-    if (issue.pull)
+    if (issue.pull === 1)
       db.sql.exec(
         "UPDATE reviews SET title = ?, description = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
         p.title ?? issue.title,
@@ -937,18 +964,18 @@ export function updateIssue(
       );
     issue = mustIssue(db.sql, n);
     record(db, a, issue, kindOf(issue.pull), "edited", { changes }, now, {
-      timeline: "title" in changes,
-      text: changes.body ? issue.body : null,
+      timeline: title !== undefined,
+      text: body,
     });
-    if (changes.body && p.body)
-      crossReference(db, a, mustIssue(db.sql, n), p.body, now);
+    if (body !== undefined)
+      crossReference(db, a, mustIssue(db.sql, n), body, now);
   }
   if (p.milestone !== undefined && p.milestone !== issue.milestone) {
     if (
       p.milestone !== null &&
-      !db.sql
+      db.sql
         .exec("SELECT 1 FROM milestones WHERE number = ?", p.milestone)
-        .toArray().length
+        .toArray().length === 0
     )
       refuse(422, "milestone does not exist");
     db.sql.exec(
@@ -968,14 +995,14 @@ export function updateIssue(
     );
     issue = mustIssue(db.sql, n);
   }
-  if (p.labels) labelIssue(db, a, n, p.labels, "set", now);
-  if (p.assignees) assignIssue(db, a, n, p.assignees, "set", now);
-  if (p.state)
+  if (p.labels !== undefined) labelIssue(db, a, n, p.labels, "set", now);
+  if (p.assignees !== undefined) assignIssue(db, a, n, p.assignees, "set", now);
+  if (p.state !== undefined)
     setState(db, a, mustIssue(db.sql, n), p.state, p.stateReason ?? null, now);
   else if (
     p.stateReason !== undefined &&
     issue.state === "closed" &&
-    !issue.pull
+    issue.pull === 0
   )
     db.sql.exec(
       "UPDATE issues SET state_reason = ? WHERE number = ?",
@@ -993,7 +1020,7 @@ export function setLock(
   now: number,
 ): void {
   const issue = mustIssue(db.sql, n);
-  if (!!issue.locked === locked) return;
+  if ((issue.locked === 1) === locked) return;
   db.sql.exec(
     "UPDATE issues SET locked = ?, updated_at = ? WHERE number = ?",
     locked ? 1 : 0,
@@ -1043,7 +1070,7 @@ export function commentById(sql: SqlStorage, id: number): CommentData | null {
 export function issueComments(
   sql: SqlStorage,
   n: number | null,
-  since: number | null,
+  since: number | undefined,
   page: number,
   perPage: number,
 ): { items: CommentData[]; total: number } {
@@ -1053,7 +1080,7 @@ export function issueComments(
     where.push("review = ?");
     args.push(n);
   }
-  if (since !== null) {
+  if (since !== undefined) {
     where.push("COALESCE(updated_at, at) >= ?");
     args.push(since);
   }
@@ -1078,23 +1105,22 @@ export function addComment(
   now: number,
 ): number {
   const issue = mustIssue(db.sql, n);
-  if (issue.locked) refuse(403, "issue is locked");
-  const revision = issue.pull
-    ? (db.sql
-        .exec<{ revision: number }>(
-          "SELECT revision FROM reviews WHERE id = ?",
-          n,
-        )
-        .toArray()[0]?.revision ?? 0)
-    : 0;
+  if (issue.locked === 1) refuse(403, "issue is locked");
+  const revision =
+    issue.pull === 1
+      ? (db.sql
+          .exec<{ revision: number }>(
+            "SELECT revision FROM reviews WHERE id = ?",
+            n,
+          )
+          .toArray()[0]?.revision ?? 0)
+      : 0;
   db.sql.exec(
     "INSERT INTO comments (review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
     n,
     a.name,
     a.kind,
-    a.id ?? null,
-    a.kind === "agent" ? (a.owner ?? null) : null,
-    a.kind === "agent" && a.owner ? (a.ownerType ?? null) : null,
+    ...authorCols(a),
     body,
     revision,
     now,
@@ -1131,7 +1157,7 @@ export function editComment(
     db,
     a,
     issue,
-    c.path ? "pull_request_review_comment" : "issue_comment",
+    c.path === null ? "issue_comment" : "pull_request_review_comment",
     "edited",
     { comment: id, body, changes: { body: { from: c.body } } },
     now,
@@ -1152,7 +1178,7 @@ export function deleteComment(db: Db, a: Actor, id: number, now: number): void {
     db,
     a,
     mustIssue(db.sql, c.issue),
-    c.path ? "pull_request_review_comment" : "issue_comment",
+    c.path === null ? "issue_comment" : "pull_request_review_comment",
     "deleted",
     { comment: id, removed: c },
     now,
@@ -1184,7 +1210,7 @@ export function react(
       content,
     )
     .toArray()[0];
-  if (existing) return { id: existing.id, created: false };
+  if (existing !== undefined) return { id: existing.id, created: false };
   db.sql.exec(
     "INSERT INTO reactions (subject, subject_id, user, user_kind, content, at) VALUES (?, ?, ?, ?, ?, ?)",
     subject,
@@ -1233,7 +1259,7 @@ export function unreact(
   const issueN =
     subject === "issue" ? id : (commentById(db.sql, id)?.issue ?? 0);
   const issue = issueRow(db.sql, issueN);
-  if (issue)
+  if (issue !== null)
     record(
       db,
       a,
@@ -1257,15 +1283,15 @@ export function reactions(
   sql: SqlStorage,
   subject: "issue" | "comment",
   id: number,
-  content: string | null,
+  content: string | undefined,
   page: number,
   perPage: number,
 ) {
-  const w = `subject = ? AND subject_id = ?${content ? " AND content = ?" : ""}`;
+  const w = `subject = ? AND subject_id = ?${content === undefined ? "" : " AND content = ?"}`;
   const args: (string | number)[] = [
     subject,
     id,
-    ...(content ? [content] : []),
+    ...(content === undefined ? [] : [content]),
   ];
   return {
     items: sql
@@ -1316,7 +1342,11 @@ export function saveLabel(
   db: Db,
   a: Actor,
   old: string | null,
-  p: { name?: string; color?: string; description?: string | null },
+  p: {
+    name?: string | undefined;
+    color?: string | undefined;
+    description?: string | null | undefined;
+  },
   now: number,
 ): LabelRow {
   const color = p.color?.replace(/^#/, "");
@@ -1324,12 +1354,13 @@ export function saveLabel(
     refuse(422, "color must be 6 hex digits");
   const cur =
     old === null
-      ? null
+      ? undefined
       : (label(db.sql, old) ?? refuse(404, "label not found"));
   const name = p.name ?? cur?.name ?? refuse(422, "name is required");
   const clash = label(db.sql, name);
-  if (clash && clash.id !== cur?.id) refuse(422, "label already exists");
-  if (cur)
+  if (clash !== null && clash.id !== cur?.id)
+    refuse(422, "label already exists");
+  if (cur !== undefined)
     db.sql.exec(
       "UPDATE labels SET name = ?, color = ?, description = ? WHERE id = ?",
       name,
@@ -1346,7 +1377,12 @@ export function saveLabel(
       now,
     );
   const out = label(db.sql, name)!;
-  db.emit(a, "label", { action: cur ? "edited" : "created", label: out }, now);
+  db.emit(
+    a,
+    "label",
+    { action: cur === undefined ? "created" : "edited", label: out },
+    now,
+  );
   return out;
 }
 
@@ -1405,16 +1441,16 @@ export function saveMilestone(
   a: Actor,
   n: number | null,
   p: {
-    title?: string;
-    description?: string | null;
-    state?: "open" | "closed";
-    dueOn?: number | null;
+    title?: string | undefined;
+    description?: string | null | undefined;
+    state?: "open" | "closed" | undefined;
+    dueOn?: number | null | undefined;
   },
   now: number,
 ): MilestoneRow {
   const cur =
     n === null
-      ? null
+      ? undefined
       : (milestone(db.sql, n) ?? refuse(404, "milestone not found"));
   const title = p.title ?? cur?.title ?? refuse(422, "title is required");
   const clash = db.sql
@@ -1423,10 +1459,10 @@ export function saveMilestone(
       title,
     )
     .toArray()[0];
-  if (clash && clash.number !== cur?.number)
+  if (clash !== undefined && clash.number !== cur?.number)
     refuse(422, "milestone already exists");
   const state = p.state ?? cur?.state ?? "open";
-  if (cur) {
+  if (cur !== undefined) {
     db.sql.exec(
       "UPDATE milestones SET title = ?, description = ?, state = ?, due_on = ?, updated_at = ?, closed_at = ? WHERE number = ?",
       title,
@@ -1459,13 +1495,14 @@ export function saveMilestone(
     a,
     "milestone",
     {
-      action: cur
-        ? p.state && p.state !== cur.state
-          ? p.state === "closed"
-            ? "closed"
-            : "opened"
-          : "edited"
-        : "created",
+      action:
+        cur === undefined
+          ? "created"
+          : p.state !== undefined && p.state !== cur.state
+            ? p.state === "closed"
+              ? "closed"
+              : "opened"
+            : "edited",
       milestone: { number: num, title },
     },
     now,
@@ -1500,15 +1537,7 @@ export function issueEvents(
   full: string | null = null,
 ) {
   const rows = sql
-    .exec<{
-      id: number;
-      issue: number;
-      event: string;
-      actor: string;
-      actorKind: Kind;
-      at: number;
-      data: string;
-    }>(
+    .exec<IssueEventRow>(
       "SELECT id, issue, event, actor, actor_kind AS actorKind, at, data FROM issue_events WHERE issue = ? ORDER BY id LIMIT ? OFFSET ?",
       n,
       perPage,
@@ -1516,14 +1545,14 @@ export function issueEvents(
     )
     .toArray();
   return {
-    items: rows as IssueEventRow[],
+    items: rows,
     total: sql
       .exec<{ n: number }>(
         "SELECT COUNT(*) AS n FROM issue_events WHERE issue = ?",
         n,
       )
       .one().n,
-    sources: full ? crossSources(sql, rows, full) : [],
+    sources: full === null ? [] : crossSources(sql, rows, full),
   };
 }
 
@@ -1547,7 +1576,7 @@ function crossSources(
     if (src?.repo === full && typeof src.number === "number")
       nums.add(src.number);
   }
-  if (!nums.size) return [];
+  if (nums.size === 0) return [];
   const found = sql
     .exec<IssueRow>(
       `SELECT ${ISSUE_COLS} FROM issues WHERE number IN (SELECT value FROM json_each(?))`,
@@ -1610,7 +1639,7 @@ export function crossReference(
     if (r.number === source.number) continue;
     const target = issueRow(db.sql, r.number);
     if (
-      !target ||
+      target === null ||
       referenced(
         db.sql,
         target.number,
@@ -1632,7 +1661,7 @@ export function crossReference(
       { timeline: false, reason: "mention" },
     );
   }
-  if (foreign.length)
+  if (foreign.length > 0)
     db.emit(
       a,
       "collab.cross_reference_out",
@@ -1659,15 +1688,16 @@ export function crossReferencedFrom(
   now: number,
 ): void {
   const target = issueRow(db.sql, n);
-  if (!target) return;
-  const seen = db.sql
-    .exec(
-      "SELECT 1 FROM issue_events WHERE issue = ? AND event = 'cross-referenced' AND json_extract(data, '$.source.repo') = ? AND json_extract(data, '$.source.number') = ? LIMIT 1",
-      n,
-      src.repo,
-      src.number,
-    )
-    .toArray().length;
+  if (target === null) return;
+  const seen =
+    db.sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE issue = ? AND event = 'cross-referenced' AND json_extract(data, '$.source.repo') = ? AND json_extract(data, '$.source.number') = ? LIMIT 1",
+        n,
+        src.repo,
+        src.number,
+      )
+      .toArray().length > 0;
   if (seen) return;
   timeline(db, a, n, "cross-referenced", { source: src }, now);
   record(
@@ -1709,8 +1739,8 @@ export function commitReferences(
     for (const r of references(c.message)) {
       if (!isLocal(r, full) || budget-- <= 0) continue;
       const issue = issueRow(db.sql, r.number);
-      if (!issue) continue;
-      if (closes.has(r.number) && !issue.pull && issue.state === "open") {
+      if (issue === null) continue;
+      if (closes.has(r.number) && issue.pull === 0 && issue.state === "open") {
         setState(
           db,
           a,
@@ -1718,9 +1748,9 @@ export function commitReferences(
           "closed",
           "completed",
           now,
-          via
-            ? { commit_id: via.commit, pull_request: via.pull }
-            : { commit_id: c.oid },
+          via === undefined
+            ? { commit_id: c.oid }
+            : { commit_id: via.commit, pull_request: via.pull },
         );
       } else if (
         !referenced(db.sql, r.number, "referenced", "$.commit_id", c.oid)
@@ -1743,7 +1773,7 @@ export function closeFromPull(
   for (const r of closingReferences(pull.body)) {
     if (!isLocal(r, full) || r.number === pull.number) continue;
     const issue = issueRow(db.sql, r.number);
-    if (!issue || issue.pull || issue.state !== "open") continue;
+    if (issue === null || issue.pull === 1 || issue.state !== "open") continue;
     setState(db, a, issue, "closed", "completed", now, {
       commit_id: commit,
       pull_request: pull.number,

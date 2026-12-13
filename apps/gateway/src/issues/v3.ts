@@ -35,10 +35,12 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
       owner: c.actor.owner ?? null,
       ownerId: c.actor.ownerId ?? null,
       ownerType: c.actor.ownerType ?? null,
-      ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}),
+      ...(c.actor.chain !== undefined && c.actor.chain.length > 0
+        ? { chain: c.actor.chain }
+        : {}),
     },
     admin: c.subject.siteAdmin,
-    actorId: c.subject.id || null,
+    actorId: c.subject.id === 0 ? null : c.subject.id,
     can: (action, r) => c.can(action, r).ok,
     decide: (action, r) => c.can(action, r),
     teams: teamsOf(c.subject, p.owner),
@@ -59,7 +61,10 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
           kind: kindOf(g.type),
         }));
         const me = c.actor.name;
-        if (me && !out.some((x) => x.login.toLowerCase() === me.toLowerCase()))
+        if (
+          me !== "" &&
+          !out.some((x) => x.login.toLowerCase() === me.toLowerCase())
+        )
           out.push({ login: me, kind: c.actor.kind });
         return out;
       })),

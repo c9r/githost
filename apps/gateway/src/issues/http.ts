@@ -179,7 +179,7 @@ export async function part(res: Response) {
   const text = await res.text();
   return {
     status: res.status,
-    body: text ? (JSON.parse(text) as unknown) : null,
+    body: text === "" ? null : (JSON.parse(text) as unknown),
     link: res.headers.get("link"),
   };
 }
@@ -219,8 +219,8 @@ export async function bundle(
 
 export async function body(req: Request): Promise<Record<string, unknown>> {
   try {
-    const v = await req.json();
-    if (v && typeof v === "object" && !Array.isArray(v))
+    const v: unknown = await req.json();
+    if (typeof v === "object" && v !== null && !Array.isArray(v))
       return v as Record<string, unknown>;
   } catch {
     // fall through
@@ -254,10 +254,20 @@ export const int = (v: string | undefined, what: string): number => {
     ? n
     : fail(404, `${what} not found`);
 };
-export const isoParam = (v: string | null, field: string): number | null => {
-  if (v === null) return null;
+/** A query parameter, where it's read: missing and empty (`?x=`) are both unset, undefined. */
+export const query = (url: URL, name: string): string | undefined => {
+  const v = url.searchParams.get(name);
+  return v === null || v === "" ? undefined : v;
+};
+/** An ISO 8601 time, in ms. */
+export const isoTime = (v: string, field: string): number => {
   const t = Date.parse(v);
   return Number.isNaN(t) ? fail(422, `${field} must be an ISO 8601 time`) : t;
+};
+/** A query parameter that is an ISO 8601 time (`?since=`): unset is undefined. */
+export const isoParam = (url: URL, name: string): number | undefined => {
+  const v = query(url, name);
+  return v === undefined ? undefined : isoTime(v, name);
 };
 export const oneOf = <T extends string>(
   v: string | null,
@@ -307,7 +317,7 @@ export function page(
   // x-total-count (githost's addition): the list's size, for GraphQL's totalCount (api/graphql).
   return reply(items, 200, {
     "x-total-count": String(total),
-    ...(links.length ? { link: links.join(", ") } : {}),
+    ...(links.length > 0 ? { link: links.join(", ") } : {}),
   });
 }
 
