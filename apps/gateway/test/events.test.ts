@@ -191,6 +191,25 @@ describe("queues", () => {
       ["other", "author"],
       ["trig", "ci_activity"],
     ]);
+    out.length = 0;
+    // An app (the record pass's `githost`, when it can't tell who pushed) has no Inbox: no look.
+    await notifyConsumer(
+      fakeBatch("githost-notify", [
+        fakeMessage(
+          {
+            ...ev(false),
+            id: "n:app",
+            actor: { id: 0, login: "githost", type: "Bot", kind: "app" },
+          },
+          1,
+        ),
+      ]),
+      e,
+    );
+    expect(out.map((d) => [d.login, d.reason])).toEqual([
+      ["other", "author"],
+      ["trig", "ci_activity"],
+    ]);
   });
 
   it("notify expands @org/team participants (team_mention) through the same tenant call; direct reasons win", async () => {
