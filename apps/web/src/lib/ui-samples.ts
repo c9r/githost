@@ -323,14 +323,14 @@ export const events: IssueEvent[] = [
 const member = (
   login: string,
   type: "User" | "Bot",
-  owner: string | null,
+  owner: string | undefined,
   role: Person["role"],
   sources: Person["sources"],
-  refs: string[] | null = null,
+  refs: string[] | undefined = undefined,
 ): Person => ({ login, type, owner, role, sources, refs });
 export const peopleGroups = groupPeople([
-  member("ines", "User", null, "admin", [{ kind: "org", role: "admin" }]),
-  member("rhea", "User", null, "maintain", [
+  member("ines", "User", undefined, "admin", [{ kind: "org", role: "admin" }]),
+  member("rhea", "User", undefined, "maintain", [
     { kind: "team", team: "core", role: "maintain" },
     { kind: "org", role: "read" },
   ]),
@@ -347,7 +347,7 @@ export const peopleGroups = groupPeople([
     { kind: "direct", role: "triage" },
     { kind: "org", role: "read" },
   ]),
-  member("reviewer-sam", "User", null, "triage", [
+  member("reviewer-sam", "User", undefined, "triage", [
     { kind: "direct", role: "triage" },
   ]),
   member("auditor", "Bot", "rhea", "read", [{ kind: "org", role: "read" }]),
