@@ -59,6 +59,11 @@ export const CEILINGS: Record<string, number> = {
   "DELETE /api/v3/user/agents/{a}": 5,
   "DELETE /api/v3/user/tokens/{id}": 2,
   "GET /acceptance/repos/{n}/log": 1,
+  // The image proxy (apps/gateway/src/imageproxy.ts): one Cache API match, at most three fetches
+  // (the image and two redirects, each counted, as Cloudflare counts them), one Cache API put.
+  // Held at its worst case in apps/gateway/test/imageproxy.test.ts.
+  "GET /-/img/{mac}/{url}": 5,
+  "HEAD /-/img/{mac}/{url}": 5,
   "GET /api/agents": 4, // step 4b: the caller's (or ?org='s) Tenant + the directory's rows; + 1 for an org's or an agent's home not on its credential
   "GET /api/agents/{n}": 4, // the same; a site administrator: the directory + the principal's home Tenant
   "GET /api/agents/{n}/activity": 2,
@@ -360,6 +365,8 @@ export function routeOf(method: string, path: string): string | null {
     )
   )
     return `${method} ${p}`;
+  // The image proxy (apps/gateway/src/imageproxy.ts): one key for every image.
+  if (p.startsWith("/-/img/")) return `${method} /-/img/{mac}/{url}`;
   // git: the auth path (authorize's calls) is platform's; the transport is code's.
   if (!/^\/(api|internal|acceptance)\//.test(p)) {
     if (/\/info\/refs$/.test(p)) return `${method} {git}/info/refs`;

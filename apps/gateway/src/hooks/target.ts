@@ -16,9 +16,14 @@ export function hookTargetRefusal(
   url: URL,
   env: Pick<Env, "WEBHOOK_PRIVATE_TARGETS">,
 ): string | null {
+  return targetRefusal(url, env.WEBHOOK_PRIVATE_TARGETS === "allow");
+}
+
+/** Why `url` isn't a public http(s) target, or null; `allowPrivate` lets private addresses through. */
+export function targetRefusal(url: URL, allowPrivate: boolean): string | null {
   if (url.protocol !== "http:" && url.protocol !== "https:")
     return "must be http or https";
-  if (env.WEBHOOK_PRIVATE_TARGETS === "allow") return null;
+  if (allowPrivate) return null;
   // WHATWG URL parsing has already turned decimal, octal and hex IPv4 forms into dotted quads,
   // and lowercased the host; IPv6 literals keep their brackets.
   const host = url.hostname.replace(/\.$/, "");

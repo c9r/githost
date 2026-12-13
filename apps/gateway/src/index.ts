@@ -41,7 +41,8 @@ import {
 } from "./budget";
 import { consume } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
-import { withCtx } from "./search/seam";
+import { afterResponse, withCtx } from "./search/seam";
+import { imageProxy, PROXY_PREFIX } from "./imageproxy";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -348,6 +349,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   // `pnpm selfhost`'s route (src/setup/migrate.ts), on its own public path: the command calls it
   // over the instance's hostname. It answers only to that run's SETUP_TOKEN (404 without one).
   if (path.startsWith("/-/setup/")) return setupRoute(req, env, url);
+  // External images in rendered Markdown, through the signed image proxy (imageproxy.ts).
+  if (path.startsWith(PROXY_PREFIX))
+    return imageProxy(req, env, url, afterResponse);
   // Billing (billing/billing-service.ts): 404 unless Stripe is configured. Stripe's webhook calls are
   // signed, not authenticated, so they skip the meter (an anonymous caller's limit would refuse
   // Stripe's retries); an account's checkout and portal are metered as writes.

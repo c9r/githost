@@ -67,6 +67,7 @@ Every Worker request makes a small, fixed number of subrequests, whatever the si
 
 - `GET /healthz`
 - `/acceptance/*`: admin, `Authorization: Bearer $ACCEPTANCE_TOKEN`. `POST agents {name}` → `{name, token}`. `POST repos {name, writers, readers}` → `{url}` (`<origin>/<name>.git`). `GET repos/<name>/log`.
+- `GET /-/img/<mac>/<url>`: the image proxy (`src/imageproxy.ts`). The engine's Markdown renderer rewrites every external image to a URL here, signed with a key derived from `INTERNAL_SECRET`, so readers' browsers never ask an image's host; the gateway checks the signature, fetches the image once (public addresses only, nothing of the viewer's sent, at most two redirects, 5 MiB, image types only, SVG sandboxed), caches it with the Cache API, and answers a refusal with a placeholder image. At most 5 subrequests.
 - `/<repo>[.git]/info/refs?service=git-upload-pack|git-receive-pack`, `POST /<repo>[.git]/git-upload-pack`, `POST /<repo>[.git]/git-receive-pack`: HTTP Basic (agent name and token). The gateway answers 401 with `WWW-Authenticate` when credentials are missing or wrong. Authenticated agents without a grant get 403 (404 if the repo doesn't exist), and readers who try receive-pack get 403.
 - `/internal/packs/<key>` (header `x-githost-secret`), the engine's door to R2, one R2 call per request:
   - `GET` streams a pack;
