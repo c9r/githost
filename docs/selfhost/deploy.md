@@ -81,6 +81,19 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 on the 61st, with `X-RateLimit-Remaining: 0`.
 - **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/wrangler.jsonc's service binding names it), which isn't metered at all. So browsing counts against no API limit. Signed-out pages of public repositories count against `ANON_LIMITER` per client, under their own key (60 a minute), with no setting of their own. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
+## Push hooks need the Worker Loader (off by default)
+
+A repository's `.githost/register.ts` (docs/using/hooks.md) runs in a Dynamic Worker, through a
+`worker_loaders` binding named `LOADER`. Dynamic Workers are Workers Paid and billed per use (per
+unique Worker per day past 1,000 a month, per request and per CPU ms), so `wrangler.production.jsonc`
+doesn't bind it: turning it on is your decision. To turn it on, add
+`"worker_loaders": [{ "binding": "LOADER" }]` to `wrangler.production.jsonc`.
+
+**Without it, hooks fail closed:** any push a program hook matches is refused ("this host runs no
+hooks"), and so is a push that brings a new `register.ts`. Pushes no hook matches, repositories
+without `register.ts`, and the built-ins (keep-comments) work either way, since githost runs those
+itself. Local development (`pnpm acceptance:serve`) binds it.
+
 ## Plans and limits (off by default)
 
 githost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a person or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in [Plan and usage](../api/billing.md#plan-and-usage-plans-a-githost-extension).

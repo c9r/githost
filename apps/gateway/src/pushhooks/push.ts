@@ -321,7 +321,7 @@ export async function judge(x: JudgeInput): Promise<Judged> {
       try {
         made = await register(x.env, x.repoKey, g, x.reg);
       } catch (e) {
-        made = `register.ts couldn't run: ${(e as Error).message}`;
+        made = `register.ts couldn't run: ${e instanceof Error ? e.message : String(e)}`;
       }
       if (typeof made === "string") refuse(g.ref, { refuse: made, by: MODULE });
       else {
@@ -463,7 +463,7 @@ export async function judge(x: JudgeInput): Promise<Judged> {
     const timedOut = e instanceof HooksTimedOut;
     const why = timedOut
       ? `timed out after ${HOOKS_WALL_MS / 1000} s`
-      : `couldn't run: ${(e as Error).message}`;
+      : `couldn't run: ${e instanceof Error ? e.message : String(e)}`;
     for (const r of toRun) {
       for (const i of r.hooks)
         out.runs.push(

@@ -3146,7 +3146,7 @@ export class Repo extends CountedDurableObject<Env> {
     /** Runs in the same transaction once every update has applied (commitFiles: the mirror). */
     within: (() => void) | undefined,
     /** Push hooks: the runs to record, and the registration, written only if its ref updates. */
-    pushHooks?: PushHooksWrite,
+    pushHooks: PushHooksWrite | undefined,
   ): Promise<{
     results: { ref: string; error: string | null }[];
     overlaps: ov.PushOverlap[];

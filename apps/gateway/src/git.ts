@@ -630,9 +630,9 @@ export async function receivePack(
       : undefined;
   if (hooked.refused.size > 0) {
     for (const [ref, error] of hooked.refused) results.set(ref, error);
-    const kept_ = updates.filter((u) => !hooked.refused.has(u.ref));
+    const going = updates.filter((u) => !hooked.refused.has(u.ref));
     updates.length = 0;
-    updates.push(...kept_);
+    updates.push(...going);
     if (atomic) {
       await settle();
       if (hookWrite !== undefined)
