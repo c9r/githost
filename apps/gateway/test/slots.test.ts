@@ -14,6 +14,7 @@ import { inboxStub, stateFor } from "../src/events/notify";
 import { retainBy } from "../src/retention";
 import {
   deliverSlot,
+  dropSlotsOfRepo,
   dueSlots,
   fireSlot,
   lookSlot,
@@ -466,6 +467,35 @@ describe("the settle duty in the Inbox's alarm", () => {
         sql.exec<{ now: string }>("SELECT now FROM slots").one().now,
       ) as Record<string, unknown>;
       expect(Object.keys(st)).toEqual(["event"]);
+    });
+  });
+});
+
+describe("muting a repository", () => {
+  it("drops its slots and no other repository's", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      const one = d(login, "comment", 1, { comments: "1" }, { comments: "0" });
+      deliverSlot(sql, one, T, SETTLE);
+      deliverSlot(
+        sql,
+        { ...one, repo: { ...REPO, full_name: "acme/web2" } },
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        { ...one, repo: { ...REPO, full_name: "acme/we" } },
+        T,
+        SETTLE,
+      );
+      dropSlotsOfRepo(sql, "acme/web");
+      expect(
+        sql
+          .exec<{ key: string }>("SELECT key FROM slots ORDER BY key")
+          .toArray()
+          .map((r) => r.key),
+      ).toEqual(["acme/we|Issue|12", "acme/web2|Issue|12"]);
     });
   });
 });

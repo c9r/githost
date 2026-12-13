@@ -2506,7 +2506,7 @@ async function main() {
       failures++;
       console.log(`FAIL overlap setup: ${(e as Error).message}`);
     });
-    // Watches: ring once, hold until read, on a repository of its own (tests/api/watches.ts).
+    // Watches: ring, widen one thread until read, on a repository of its own (tests/api/watches.ts).
     await (await import("./watches.ts")).run(t).catch((e) => {
       failures++;
       console.log(`FAIL watches setup: ${(e as Error).message}`);
