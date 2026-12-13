@@ -285,7 +285,8 @@ describe("queues", () => {
     await notifyConsumer(fakeBatch("githost-notify", [again]), e);
     expect([again.retried, out.map((d) => d.login)]).toEqual([
       null,
-      ["author", "a"],
+      // In recipient order (events/notify.ts keyOf): the actor's look, then the author.
+      ["a", "author"],
     ]);
   });
 
