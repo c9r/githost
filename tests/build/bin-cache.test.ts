@@ -1,0 +1,141 @@
+// scripts/bin-cache.ts: one build per source hash however many checkouts ask at once, a miss when
+// the sources change, a stale lock taken over, publishing only what verifies, eviction. The build
+// is a stand-in that writes a file (cargo isn't what's under test); the concurrent case runs in
+// separate processes, as checkouts do.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { binCacheDir, cachedBuild, evict, KEEP } from "../../scripts/bin-cache.ts";
+import type { CacheOptions } from "../../scripts/bin-cache.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const tmp = mkdtempSync(join(tmpdir(), "githost-bin-cache-"));
+after(() => rmSync(tmp, { recursive: true, force: true }));
+
+const NAMES = ["githost-engine", "githost-runner"];
+let n = 0;
+/** A fresh cache dir, and options for it with these source hashes. */
+function setup(hashes: Record<string, string>): { o: CacheOptions; out: string } {
+  const dir = join(tmp, `c${++n}`);
+  const out = join(tmp, `o${n}`);
+  mkdirSync(out, { recursive: true });
+  return { o: { dir, names: NAMES, hash: (name) => hashes[name], toolchain: "test-host-000000000000", log: () => {}, pollMs: 20 }, out };
+}
+/** A stand-in build: writes each binary with its hash as content, counting the builds. */
+function fakeBuild(out: string, content: (name: string) => string, count: { n: number }, ms = 0): () => Promise<Record<string, string>> {
+  return async () => {
+    count.n++;
+    await new Promise((r) => setTimeout(r, ms));
+    const paths: Record<string, string> = {};
+    for (const name of NAMES) writeFileSync((paths[name] = join(out, `${name}.${count.n}`)), content(name));
+    return paths;
+  };
+}
+
+test("a miss builds and publishes; the same hashes then hit without building", async () => {
+  const { o, out } = setup({ "githost-engine": "src-a", "githost-runner": "src-r" });
+  const count = { n: 0 };
+  const first = await cachedBuild(o, fakeBuild(out, (name) => `${name} 1`, count));
+  assert.equal(first.built, true);
+  const second = await cachedBuild(o, fakeBuild(out, (name) => `${name} 2`, count));
+  assert.equal(second.built, false);
+  assert.equal(count.n, 1);
+  assert.equal(readFileSync(second.paths["githost-engine"], "utf8"), "githost-engine 1");
+  assert.deepEqual(second.paths, first.paths);
+});
+
+test("a changed source misses: a new entry beside the old one", async () => {
+  const hashes: Record<string, string> = { "githost-engine": "src-a", "githost-runner": "src-r" };
+  const { o, out } = setup(hashes);
+  const count = { n: 0 };
+  const a = await cachedBuild(o, fakeBuild(out, (name) => `${name} ${hashes[name]}`, count));
+  hashes["githost-engine"] = "src-b";
+  const b = await cachedBuild(o, fakeBuild(out, (name) => `${name} ${hashes[name]}`, count));
+  assert.equal(b.built, true);
+  assert.equal(count.n, 2);
+  assert.notEqual(a.paths["githost-engine"], b.paths["githost-engine"]);
+  assert.equal(readFileSync(b.paths["githost-engine"], "utf8"), "githost-engine src-b");
+  assert.equal(readdirSync(join(o.dir, "githost-engine")).length, 2);
+  // The toolchain is part of the key too.
+  const c = await cachedBuild({ ...o, toolchain: "other-host-111111111111" }, fakeBuild(out, (name) => name, count));
+  assert.equal(c.built, true);
+});
+
+test("two processes at once: one builds, the other waits and reuses it", async () => {
+  const dir = join(tmp, "concurrent");
+  const counter = join(tmp, "concurrent-builds");
+  writeFileSync(counter, "");
+  const child = (i: number): Promise<{ built: boolean; engine: string }> =>
+    new Promise((resolve, reject) => {
+      const c = spawn(process.execPath, [join(here, "bin-cache-child.ts"), dir, counter, String(i)], { stdio: ["ignore", "pipe", "inherit"] });
+      let s = "";
+      c.stdout.on("data", (d: Buffer) => (s += d));
+      c.on("close", (code) => (code === 0 ? resolve(JSON.parse(s) as { built: boolean; engine: string }) : reject(new Error(`child ${i} exited ${code}`))));
+    });
+  const [a, b] = await Promise.all([child(1), child(2)]);
+  assert.equal(readFileSync(counter, "utf8").length, 1, "one build");
+  assert.deepEqual([a.built, b.built].sort(), [false, true], "one built, one reused");
+  assert.equal(a.engine, b.engine, "the same binary");
+  assert.equal(existsSync(join(dir, "locks")) && readdirSync(join(dir, "locks")).length, 0, "the lock is released");
+});
+
+test("a stale lock (its owner exited) is taken over", async () => {
+  const { o, out } = setup({ "githost-engine": "src-s", "githost-runner": "src-t" });
+  const count = { n: 0 };
+  // Take the lock as a process that no longer exists would have: build once to learn the lock id, then fake it.
+  await cachedBuild(o, fakeBuild(out, (name) => name, count));
+  rmSync(join(o.dir, "githost-engine"), { recursive: true });
+  const locks = join(o.dir, "locks");
+  const ghost = spawn(process.execPath, ["-e", ""]);
+  await new Promise((r) => ghost.on("close", r));
+  // Every lock id for this key set: there is one; recreate it, owned by the exited process.
+  const { createHash } = await import("node:crypto");
+  const id = createHash("sha256").update(NAMES.map((name) => `${name}:${o.hash(name)}-${o.toolchain}`).join("\n")).digest("hex").slice(0, 24);
+  mkdirSync(join(locks, id));
+  writeFileSync(join(locks, id, "owner"), JSON.stringify({ pid: ghost.pid, host: (await import("node:os")).hostname(), at: Date.now() }));
+  const r = await cachedBuild(o, fakeBuild(out, (name) => name, count));
+  assert.equal(r.built, true);
+  assert.equal(count.n, 2);
+});
+
+test("a build that doesn't verify (a stale uplift) is used but not published", async () => {
+  const { o, out } = setup({ "githost-engine": "src-v", "githost-runner": "src-w" });
+  const count = { n: 0 };
+  const r = await cachedBuild({ ...o, verify: (name) => (name === "githost-engine" ? "githost-engine built from other sources" : null) }, fakeBuild(out, (name) => name, count));
+  assert.equal(r.built, true);
+  assert.equal(existsSync(join(o.dir, "githost-engine")), false, "nothing published");
+});
+
+test("GITHOST_BIN_CACHE: opt-in, and off beside flags the source hash doesn't cover", () => {
+  assert.deepEqual(binCacheDir({}), { dir: null });
+  assert.deepEqual(binCacheDir({ GITHOST_BIN_CACHE: "" }), { dir: null });
+  assert.deepEqual(binCacheDir({ GITHOST_BIN_CACHE: "/c" }), { dir: "/c" });
+  assert.deepEqual(binCacheDir({ GITHOST_BIN_CACHE: "/c", CARGO_BUILD_JOBS: "4", CARGO_TARGET_DIR: "/t" }), { dir: "/c" });
+  for (const flag of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS", "CARGO_BUILD_TARGET"]) {
+    assert.equal(binCacheDir({ GITHOST_BIN_CACHE: "/c", [flag]: "x" }).dir, null, flag);
+  }
+});
+
+test("eviction: entries unused for a week go, and all but the newest KEEP", () => {
+  const dir = join(tmp, "evict");
+  const base = join(dir, "githost-engine");
+  const now = Date.now();
+  for (let i = 0; i < KEEP + 5; i++) {
+    const e = join(base, `src-${i}`);
+    mkdirSync(e, { recursive: true });
+    const t = new Date(now - i * 60_000);
+    utimesSync(e, t, t);
+  }
+  const old = join(base, "src-old");
+  mkdirSync(old);
+  const week = new Date(now - 8 * 86_400_000);
+  utimesSync(old, week, week);
+  evict(dir, ["githost-engine"], now);
+  const left = readdirSync(base);
+  assert.equal(left.length, KEEP);
+  assert.ok(left.includes("src-0") && !left.includes(`src-${KEEP}`) && !left.includes("src-old"));
+});
