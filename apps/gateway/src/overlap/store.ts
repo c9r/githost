@@ -51,16 +51,16 @@ export const WATCHED = [
 /** The engine's answer for one ref (EngineReceive.paths). `paths` null: unknown. */
 export interface PushPaths {
   paths: string[] | null;
-  truncated?: boolean;
-  reverted?: string[];
+  truncated?: boolean | undefined;
+  reverted?: string[] | undefined;
 }
 
 /** Who pushed, as the index keeps it. */
 export interface Pusher {
   name: string;
   kind: string;
-  id?: number;
-  owner?: string | null;
+  id?: number | undefined;
+  owner?: string | null | undefined;
 }
 
 /** One other ref's row for a path. */
@@ -92,27 +92,44 @@ export function indexed(ref: string, head: string | null): boolean {
   );
 }
 
-const pullOfRef = (ref: string) => {
+const pullOfRef = (ref: string): number | undefined => {
   const m = /^refs\/pull\/(\d+)\/head$/.exec(ref);
-  return m ? Number(m[1]) : null;
+  return m !== null ? Number(m[1]) : undefined;
 };
 
+/** Ascending order of the first difference that isn't 0 (a sort's tie-breaks). */
+const firstDiff = (...diffs: number[]): number =>
+  diffs.find((d) => d !== 0) ?? 0;
+
+/** A JSON column holding a list of strings (written by this file); [] if it isn't one. */
+function strings(json: string): string[] {
+  const v: unknown = JSON.parse(json);
+  return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+}
+
+/** A pull request's own ref: its branch in this repository, else refs/pull/<n>/head. */
+const ownRefOf = (
+  n: number,
+  r: { head_ref: string | null; head_repo: string | null } | undefined,
+): string =>
+  r !== undefined && r.head_ref !== null && r.head_repo === null
+    ? r.head_ref
+    : `refs/pull/${n}/head`;
+
 /** A ref's open pull request in this repository: refs/pull/<n>/head's own, or one from the branch. One indexed read. */
-export function prOf(sql: SqlStorage, ref: string): number | null {
+export function prOf(sql: SqlStorage, ref: string): number | undefined {
   const n = pullOfRef(ref);
-  if (n !== null) return n;
-  return (
-    sql
-      .exec<{ id: number }>(
-        "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' ORDER BY r.id DESC LIMIT 1",
-        ref,
-      )
-      .toArray()[0]?.id ?? null
-  );
+  if (n !== undefined) return n;
+  return sql
+    .exec<{ id: number }>(
+      "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' ORDER BY r.id DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0]?.id;
 }
 
 const authorOf = (p: Pusher) =>
-  p.kind === "agent" && p.owner ? p.owner : p.name;
+  p.kind === "agent" ? (p.owner ?? p.name) : p.name;
 
 /** Distinct refs checked for a shared line of work per question (one indexed read each); past it, a ref counts as separate work. */
 const LINE_REFS = 50;
@@ -121,7 +138,7 @@ const LINE_REFS = 50;
 function basesOf(sql: SqlStorage, ref: string): string[] {
   const n = pullOfRef(ref);
   const rows =
-    n !== null
+    n !== undefined
       ? sql
           .exec<{ target: string }>(
             "SELECT r.target FROM reviews r JOIN issues i ON i.number = r.id WHERE r.id = ? AND i.state = 'open'",
@@ -159,7 +176,7 @@ function lineOf(sql: SqlStorage, ref: string): (other: string) => boolean {
 
 /**
  * At push, inside the ref update's transaction: the other refs that change any of `paths`. At
- * most LOOKUP_ROWS indexed reads, newest push first; null for none. The pusher's own other
+ * most LOOKUP_ROWS indexed reads, newest push first; undefined for none. The pusher's own other
  * branches are left out: they know their own work, and a mirror's sync identity pushes every
  * branch, so it would hear about all of them.
  */
@@ -168,8 +185,8 @@ export function lookup(
   ref: string,
   paths: readonly string[],
   pusher: string,
-): PushOverlap | null {
-  if (!paths.length) return null;
+): PushOverlap | undefined {
+  if (paths.length === 0) return undefined;
   const sameLine = lineOf(sql, ref);
   const rows = sql
     .exec<Hit>(
@@ -182,9 +199,9 @@ export function lookup(
     )
     .toArray()
     .filter((r) => !sameLine(r.ref));
-  if (!rows.length) return null;
-  rows.sort(
-    (a, b) => b.last_push_at - a.last_push_at || a.path.localeCompare(b.path),
+  if (rows.length === 0) return undefined;
+  rows.sort((a, b) =>
+    firstDiff(b.last_push_at - a.last_push_at, a.path.localeCompare(b.path)),
   );
   // One line per path, newest other push first.
   const shown: Hit[] = [];
@@ -193,7 +210,7 @@ export function lookup(
     if (shown.length >= REMOTE_LINES) break;
     if (seen.has(r.path)) continue;
     seen.add(r.path);
-    shown.push({ ...r, pr: r.pr ?? prOf(sql, r.ref) });
+    shown.push({ ...r, pr: r.pr ?? prOf(sql, r.ref) ?? null });
   }
   return {
     ref,
@@ -219,8 +236,10 @@ export function record(
     ref,
     oid,
     before,
-    paths.paths ? JSON.stringify(paths.paths.slice(0, OVERLAP_PATHS)) : null,
-    paths.truncated ? 1 : 0,
+    paths.paths !== null
+      ? JSON.stringify(paths.paths.slice(0, OVERLAP_PATHS))
+      : null,
+    paths.truncated === true ? 1 : 0,
     JSON.stringify((paths.reverted ?? []).slice(0, OVERLAP_PATHS)),
     JSON.stringify({
       name: p.name,
@@ -269,7 +288,7 @@ export function watchMerge(
       n,
     )
     .toArray()[0];
-  const own = r?.head_ref && !r.head_repo ? r.head_ref : `refs/pull/${n}/head`;
+  const own = ownRefOf(n, r);
   const watched = sql
     .exec<{ path: string }>(
       "SELECT path FROM branch_paths WHERE ref = ? AND path IN (SELECT value FROM json_each(?))",
@@ -278,7 +297,7 @@ export function watchMerge(
     )
     .toArray()
     .map((x) => x.path);
-  if (watched.length)
+  if (watched.length > 0)
     sql.exec(
       "INSERT INTO watch_pages (ref, before, oid, paths, actor, at) VALUES (?, ?, ?, ?, ?, ?)",
       ref,
@@ -319,8 +338,8 @@ export function measure(
       n,
     )
     .toArray()[0];
-  if (!r) return;
-  const own = r.head_ref && !r.head_repo ? r.head_ref : `refs/pull/${n}/head`;
+  if (r === undefined) return;
+  const own = ownRefOf(n, r);
   const list = JSON.stringify(paths.slice(0, REF_PATHS));
   const like = sql
     .exec<{
@@ -350,7 +369,7 @@ export function measure(
     like.author,
     like.agent,
     like.agent_kind,
-    pullOfRef(own),
+    pullOfRef(own) ?? null,
     like.last_push_at,
     list,
     own,
@@ -358,20 +377,20 @@ export function measure(
 }
 
 /**
- * The head `ref`'s open pull request was measured against its base at (measure, above), or null.
+ * The head `ref`'s open pull request was measured against its base at (measure, above), or undefined.
  * A push folded after that pass, for the same commit, adds nothing the pass left out (its paths
  * may be measured against the default branch). One or two indexed reads.
  */
-function measuredAt(sql: SqlStorage, ref: string): string | null {
+function measuredAt(sql: SqlStorage, ref: string): string | undefined {
   const n = prOf(sql, ref);
-  if (n === null) return null;
+  if (n === undefined) return undefined;
   return (
     sql
       .exec<{ m: string | null }>(
         "SELECT json_extract(checked, '$.measured') AS m FROM reviews WHERE id = ?",
         n,
       )
-      .toArray()[0]?.m ?? null
+      .toArray()[0]?.m ?? undefined
   );
 }
 
@@ -384,7 +403,8 @@ export function forgetPull(sql: SqlStorage, n: number): void {
       n,
     )
     .toArray()[0];
-  if (r?.head_ref && !r.head_repo) forgetRef(sql, r.head_ref);
+  if (r !== undefined && r.head_ref !== null && r.head_repo === null)
+    forgetRef(sql, r.head_ref);
 }
 
 /** Overlaps for GET …/overlaps and the pull request page: ≤ API_ROWS rows, each with its pull request. */
@@ -395,39 +415,41 @@ export function overlaps(
 ): Hit[] {
   const n = Math.max(1, Math.min(limit, API_ROWS));
   // No ORDER BY in SQL: the LIMIT then stops the join early (≤ REF_PATHS rows of `ref` walked).
-  const rows = q.ref
-    ? sql
-        .exec<Hit>(
-          `SELECT b.path, b.ref, b.agent, b.agent_kind, b.author, b.pr, b.last_push_at
-           FROM branch_paths a JOIN branch_paths b ON b.path = a.path AND b.ref != a.ref
-           WHERE a.ref = ?${q.path ? " AND a.path = ?" : ""} LIMIT ?`,
-          ...(q.path ? [q.ref, q.path] : [q.ref]),
-          n,
-        )
-        .toArray()
-    : q.path
+  const rows =
+    q.ref !== undefined
       ? sql
           .exec<Hit>(
-            "SELECT path, ref, agent, agent_kind, author, pr, last_push_at FROM branch_paths WHERE path = ? LIMIT ?",
-            q.path,
+            `SELECT b.path, b.ref, b.agent, b.agent_kind, b.author, b.pr, b.last_push_at
+           FROM branch_paths a JOIN branch_paths b ON b.path = a.path AND b.ref != a.ref
+           WHERE a.ref = ?${q.path !== undefined ? " AND a.path = ?" : ""} LIMIT ?`,
+            ...(q.path !== undefined ? [q.ref, q.path] : [q.ref]),
             n,
           )
           .toArray()
-      : [];
-  if (q.ref) {
+      : q.path !== undefined
+        ? sql
+            .exec<Hit>(
+              "SELECT path, ref, agent, agent_kind, author, pr, last_push_at FROM branch_paths WHERE path = ? LIMIT ?",
+              q.path,
+              n,
+            )
+            .toArray()
+        : [];
+  if (q.ref !== undefined) {
     const sameLine = lineOf(sql, q.ref);
     rows.splice(0, rows.length, ...rows.filter((r) => !sameLine(r.ref)));
   }
-  const prs = new Map<string, number | null>();
+  const prs = new Map<string, number | undefined>();
   for (const r of rows)
     if (r.pr === null && !prs.has(r.ref)) prs.set(r.ref, prOf(sql, r.ref));
   return rows
     .map((r) => ({ ...r, pr: r.pr ?? prs.get(r.ref) ?? null }))
-    .sort(
-      (a, b) =>
-        b.last_push_at - a.last_push_at ||
-        a.ref.localeCompare(b.ref) ||
+    .sort((a, b) =>
+      firstDiff(
+        b.last_push_at - a.last_push_at,
+        a.ref.localeCompare(b.ref),
         a.path.localeCompare(b.path),
+      ),
     );
 }
 
@@ -450,8 +472,8 @@ export function pullOverlaps(
       n,
     )
     .toArray()[0];
-  if (!r) return [];
-  const ref = r.head_ref && !r.head_repo ? r.head_ref : `refs/pull/${n}/head`;
+  if (r === undefined) return [];
+  const ref = ownRefOf(n, r);
   const groups = new Map<
     string,
     {
@@ -522,12 +544,12 @@ export function step(
   for (const row of rows) {
     sql.exec("DELETE FROM branch_paths_pending WHERE seq = ?", row.seq);
     const p = JSON.parse(row.actor) as Pusher;
-    let paths = row.paths ? (JSON.parse(row.paths) as string[]) : null;
-    if (row.default_branch) {
+    let paths = row.paths !== null ? strings(row.paths) : undefined;
+    if (row.default_branch !== 0) {
       const watched = (paths ?? []).filter((x) =>
         (WATCHED as readonly string[]).includes(x),
       );
-      if (watched.length)
+      if (watched.length > 0)
         sql.exec(
           "INSERT INTO watch_pages (ref, before, oid, paths, actor, at) VALUES (?, ?, ?, ?, ?, ?)",
           row.ref,
@@ -540,7 +562,11 @@ export function step(
       continue;
     }
     if (!live(sql, row.ref)) continue;
-    if (paths?.length && measuredAt(sql, row.ref) === row.oid) {
+    if (
+      paths !== undefined &&
+      paths.length > 0 &&
+      measuredAt(sql, row.ref) === row.oid
+    ) {
       // Its pull request's pass already measured this commit against its base: keep to those paths.
       const kept = new Set(
         sql
@@ -554,8 +580,9 @@ export function step(
       );
       paths = paths.filter((x) => kept.has(x));
     }
-    fold(sql, row.ref, p, paths, JSON.parse(row.reverted) as string[], row.at);
-    if (paths?.length) announce(sql, emit, repo, row.ref, p, paths, now);
+    fold(sql, row.ref, p, paths, strings(row.reverted), row.at);
+    if (paths !== undefined && paths.length > 0)
+      announce(sql, emit, repo, row.ref, p, paths, now);
   }
   for (const w of sql
     .exec<WatchRow>("SELECT * FROM watch_pages ORDER BY id LIMIT 2")
@@ -564,13 +591,13 @@ export function step(
   const more =
     sql.exec("SELECT 1 FROM branch_paths_pending LIMIT 1").toArray().length +
     sql.exec("SELECT 1 FROM watch_pages LIMIT 1").toArray().length;
-  return more ? now + 1000 : null;
+  return more > 0 ? now + 1000 : null;
 }
 
 /** Still active work: the branch exists, or the pull request is open. */
 function live(sql: SqlStorage, ref: string): boolean {
   const n = pullOfRef(ref);
-  if (n !== null)
+  if (n !== undefined)
     return (
       sql
         .exec("SELECT 1 FROM issues WHERE number = ? AND state = 'open'", n)
@@ -586,18 +613,18 @@ function fold(
   sql: SqlStorage,
   ref: string,
   p: Pusher,
-  paths: string[] | null,
+  paths: string[] | undefined,
   reverted: string[],
   at: number,
 ): void {
   sql.exec("UPDATE branch_paths SET last_push_at = ? WHERE ref = ?", at, ref);
-  if (reverted.length)
+  if (reverted.length > 0)
     sql.exec(
       "DELETE FROM branch_paths WHERE ref = ? AND path IN (SELECT value FROM json_each(?))",
       ref,
       JSON.stringify(reverted),
     );
-  if (!paths?.length) return;
+  if (paths === undefined || paths.length === 0) return;
   const have = sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM branch_paths WHERE ref = ?",
@@ -692,7 +719,7 @@ function announce(
     if (shared.every((s) => s.agent === p.name)) continue;
     const [a, b] = ref < other ? [ref, other] : [other, ref];
     const before = new Set(
-      JSON.parse(
+      strings(
         sql
           .exec<{ paths: string }>(
             "SELECT paths FROM overlap_seen WHERE a = ? AND b = ?",
@@ -700,7 +727,7 @@ function announce(
             b,
           )
           .toArray()[0]?.paths ?? "[]",
-      ) as string[],
+      ),
     );
     if (shared.every((s) => before.has(s.path))) continue;
     sql.exec(
@@ -759,14 +786,14 @@ function announce(
         ref,
         other_ref: other,
         ...body,
-        pr,
-        other_pr: otherPr,
+        pr: pr ?? null,
+        other_pr: otherPr ?? null,
         other: {
           agent: first.agent,
           agent_kind: first.agent_kind,
           author: first.author,
         },
-        ...(participants.length
+        ...(participants.length > 0
           ? { notify: { subject: mine, participants } }
           : {}),
       },
@@ -789,14 +816,16 @@ const whoOf = (h: {
   agent_kind: string;
   author: string | null;
 }) =>
-  h.agent_kind === "agent" && h.author && h.author !== h.agent
+  h.agent_kind === "agent" && h.author !== null && h.author !== h.agent
     ? `${h.agent} for ${h.author}`
     : h.agent;
 /** "fix/diacritics (pull request #11)", "pull request #12", or a branch alone. */
-const whereOf = (ref: string, pr: number | null) =>
-  pullOfRef(ref) !== null
-    ? `pull request #${pullOfRef(ref)}`
-    : `${branchName(ref)}${pr ? ` (pull request #${pr})` : ""}`;
+const whereOf = (ref: string, pr: number | undefined) => {
+  const n = pullOfRef(ref);
+  return n !== undefined
+    ? `pull request #${n}`
+    : `${branchName(ref)}${pr !== undefined ? ` (pull request #${pr})` : ""}`;
+};
 
 type WatchRow = {
   id: number;
@@ -827,7 +856,7 @@ function watchPage(
         after,
       )
       .toArray()[0];
-    if (!next) break;
+    if (next === undefined) break;
     agents.push(next.agent);
     after = next.agent;
   }
@@ -841,8 +870,8 @@ function watchPage(
     );
   // The pusher's own other work needs no notice of its own change (notify leaves the actor out).
   const p = JSON.parse(w.actor) as Pusher;
-  const paths = JSON.parse(w.paths) as string[];
-  if (!agents.length && w.page > 0) return;
+  const paths = strings(w.paths);
+  if (agents.length === 0 && w.page > 0) return;
   emit(
     p,
     "collab.watched_path_changed",
@@ -853,7 +882,7 @@ function watchPage(
       paths,
       page: w.page + 1,
       last_page: done,
-      ...(agents.length
+      ...(agents.length > 0
         ? {
             notify: {
               subject: {
@@ -912,7 +941,7 @@ export function workOf(
   now: number,
 ): string {
   const n = pullOfRef(h.ref);
-  return `${h.path} is also changed by ${whoOf(h)} on ${n !== null ? `pull request #${n}` : branchName(h.ref)}, pushed ${ago(h.last_push_at, now)}`;
+  return `${h.path} is also changed by ${whoOf(h)} on ${n !== undefined ? `pull request #${n}` : branchName(h.ref)}, pushed ${ago(h.last_push_at, now)}`;
 }
 
 /**
@@ -924,20 +953,22 @@ export function workOf(
 export function remoteLines(
   o: PushOverlap,
   site: string,
-  base: string | null,
+  base: string | undefined,
   now: number,
 ): string[] {
   const lines = o.shown.map((h) => workOf(h, now));
   const files = o.files - new Set(o.shown.map((h) => h.path)).size;
   const top = o.shown[0];
-  const pr = top ? (pullOfRef(top.ref) ?? top.pr) : null;
-  const branch = top ? branchName(top.ref) : "";
-  const [what, url] = pr
-    ? [`pull request #${pr}`, `${site}/pull/${pr}/files`]
-    : [
-        base ? `${branch} compared with ${base}` : branch,
-        `${site}/compare?${base ? `base=${q(base)}&` : ""}head=${q(branch)}`,
-      ];
+  const pr =
+    top !== undefined ? (pullOfRef(top.ref) ?? top.pr ?? undefined) : undefined;
+  const branch = top !== undefined ? branchName(top.ref) : "";
+  const [what, url] =
+    pr !== undefined
+      ? [`pull request #${pr}`, `${site}/pull/${pr}/files`]
+      : [
+          base !== undefined ? `${branch} compared with ${base}` : branch,
+          `${site}/compare?${base !== undefined ? `base=${q(base)}&` : ""}head=${q(branch)}`,
+        ];
   const more =
     files > 0 ? `…and ${files} more ${files === 1 ? "file" : "files"}. ` : "";
   lines.push(
@@ -953,8 +984,8 @@ export function wantsPaths(
   ref: string,
   head: string | null,
   oid: string,
-): "index" | "watch" | null {
-  if (oid === ZERO_ID) return null;
+): "index" | "watch" | undefined {
+  if (oid === ZERO_ID) return undefined;
   if (ref === head) return "watch";
-  return indexed(ref, head) ? "index" : null;
+  return indexed(ref, head) ? "index" : undefined;
 }

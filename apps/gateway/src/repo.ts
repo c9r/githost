@@ -2849,7 +2849,7 @@ export class Repo extends DurableObject<Env> {
       applied.forEach((u) => {
         if (u.paths === undefined) return;
         const kind = ov.wantsPaths(u.ref, head, u.new);
-        if (kind === null) return;
+        if (kind === undefined) return;
         ov.record(
           this.sql,
           a,
@@ -2864,8 +2864,8 @@ export class Repo extends DurableObject<Env> {
         const o =
           kind === "index" && u.paths.paths !== null
             ? ov.lookup(this.sql, u.ref, u.paths.paths, a.name)
-            : null;
-        if (o !== null) overlaps.push(o);
+            : undefined;
+        if (o !== undefined) overlaps.push(o);
       });
       // Watches (watches/store.ts): what each update changed against its old tip (the engine's
       // paths and the ones it set back to the default branch's, or a server-side commit's edits),
@@ -3488,8 +3488,8 @@ export class Repo extends DurableObject<Env> {
         const o =
           p.paths.paths !== null
             ? ov.lookup(this.sql, ref, p.paths.paths, a.name)
-            : null;
-        return o !== null ? { ...r, overlap: o } : r;
+            : undefined;
+        return o !== undefined ? { ...r, overlap: o } : r;
       }),
     );
     if ("error" in out) throw new Error(out.error);
