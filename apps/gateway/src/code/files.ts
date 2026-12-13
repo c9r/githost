@@ -72,6 +72,36 @@ async function branchOf(
   return { ref, tip: s.refs.find((r) => r.name === ref)?.oid ?? ZERO_ID };
 }
 
+/** A new branch's name and where it starts (`from`: a branch, plain or refs/heads/…, or a commit id), in one read. */
+async function newBranchOf(
+  c: V3Ctx,
+  branch: unknown,
+  from: unknown,
+): Promise<{ ref: string; tip: string; from: string }> {
+  if (typeof from !== "string" || !from)
+    ghFail(422, "from must be a branch name or a commit id");
+  if (typeof branch !== "string" || !branch)
+    ghFail(422, "from needs branch: the new branch's name");
+  const name = (branch as string).replace(/^refs\/heads\//, "");
+  const src = (from as string).replace(/^refs\/heads\//, "");
+  const ref = `refs/heads/${name}`;
+  const isSha = SHA.test(src);
+  const s = await c.repo.stateFor([
+    ref,
+    ...(isSha ? [] : [`refs/heads/${src}`]),
+  ]);
+  if (s.refs.some((r) => r.name === ref))
+    ghFail(
+      422,
+      `${name} exists: commit to it with expect, or name a new branch`,
+    );
+  const at = isSha
+    ? src
+    : s.refs.find((r) => r.name === `refs/heads/${src}`)?.oid;
+  if (!at) return ghFail(404, `from: no branch ${src}`);
+  return { ref, tip: ZERO_ID, from: at };
+}
+
 /** A push's permission and protection checks for moving `ref` from `tip` to a new commit. */
 function mayCommit(c: V3Ctx, ref: string, tip: string): void {
   // The new commit isn't known yet; any non-zero id asks can() about an update, not a deletion.
@@ -162,12 +192,18 @@ async function postFiles(c: V3Ctx): Promise<Response> {
       ...(base !== undefined ? { base } : {}),
     };
   });
-  const { ref, tip } = await branchOf(c, b.branch);
+  // `from`: a new branch, `branch`, starting at a branch's tip or a commit, made by this commit.
+  const start =
+    b.from === undefined ? null : await newBranchOf(c, b.branch, b.from);
+  const { ref, tip } = start ?? (await branchOf(c, b.branch));
   // With every edit's base given, the tip doesn't matter, so `expect` may be left out: the commit
   // goes on the tip now (the bases are checked against it).
   const based = edits.every((e) => e.base !== undefined);
-  const expect =
-    b.expect === undefined && based
+  const expect = start
+    ? b.expect === undefined || b.expect === null
+      ? null
+      : ghFail(422, "a new branch has no tip: leave expect out (or null)")
+    : b.expect === undefined && based
       ? tip === ZERO_ID
         ? null
         : tip
@@ -181,7 +217,13 @@ async function postFiles(c: V3Ctx): Promise<Response> {
     b.message,
     `Edit ${edits.length === 1 ? edits[0].path : `${edits.length} files`}\n`,
   );
-  const r = await commit(c, { ref, expect, edits, message: msg });
+  const r = await commit(c, {
+    ref,
+    expect,
+    edits,
+    message: msg,
+    ...(start ? { from: start.from } : {}),
+  });
   if ("ok" in r)
     return ghJson(
       {

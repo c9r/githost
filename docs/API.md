@@ -750,7 +750,7 @@ A directory lists at most 1,000 entries, as GitHub's does. Past that the body is
 `Link: <…/git/trees/{tree sha}>; rel="tree"` points at the full listing.
 
 ### `POST /api/v3/repos/{owner}/{repo}/files` (writers): a commit githost makes for you
-`{"branch"?, "expect", "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
+`{"branch"?, "expect", "from"?, "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
 "mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "tree", "author", …}, "old",
 "files": {path: blob sha}}`. One commit of up to 100 files and 1 MiB of content on `branch` (the
 default branch if absent), whose author, committer and pusher is you; the log and the `push`
@@ -762,7 +762,13 @@ otherwise `409 {"tip", "conflicts": [{"path", "sha"}]}` says what is there now, 
 written. Without `base`, the branch must still be at `expect`. Refused with 422: paths that
 aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
 delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
-push's. Larger changes, new branches and merges are git's.
+push's (a new branch's, with `from`). Larger changes and merges are git's.
+
+**A new branch: `from`.** With `from` (a branch name, plain or `refs/heads/…`, or a commit id) and
+`branch` naming a branch that doesn't exist, the commit starts `branch` at `from`: its parent is
+`from`, each edit's `base` is read there, and the ref update is a creation (`old` all zeros).
+`expect` is left out or null. 422 when `branch` exists or `from` is no commit here; 404 when
+`from` names no branch.
 
 ### `PUT` and `DELETE /api/v3/repos/{owner}/{repo}/contents/{path}` (writers)
 GitHub's "create or update file contents" (`{"message", "content": base64, "sha"?, "branch"?}` →
@@ -836,9 +842,9 @@ would want one.
 
 | Tool | Route |
 |---|---|
-| `repos` (`limit`, `after`) | `GET /api/repos` |
-| `record` (`repo`) | `GET /api/repos/:repo/record` |
-| `project` (`repo`, `path`) | `GET /api/repos/:repo/record?project=<path>` |
+| `repos` (`limit`, `after`) | `GET /api/repos`, each with `full_name`, the `owner/name` other tools take |
+| `record` (`repo`, `brief`) | `GET /api/repos/:repo/record` (`brief`: below) |
+| `project` (`repo`, `path`, `brief`) | `GET /api/repos/:repo/record?project=<path>` |
 | `board` (`repo`, `path`) | `GET /api/repos/:repo/record/board[?project=<path>]` |
 | `decision` (`repo`, `path`) | `GET /api/repos/:repo/decisions/<path>` |
 | `read_file` (`repo`, `path`, `ref`) | `GET /api/repos/:repo/blob`: `{"path", "sha", "size", "binary", "content", "truncated", "page"}` |
@@ -848,10 +854,15 @@ would want one.
 | `pull_request` (`repo`, `number`) | `GET /api/repos/:repo/pulls/:number` |
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
 | `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps` |
-| `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added |
-| `commit_files` (`repo`, `branch`, `expect`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
+| `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
+| `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`) | `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` and `reported: true` set |
+
+**`brief`** on `record` and `project` keeps the page's top: `places`, the project and its
+sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
+and plan files' paths, `for_you` and `decisions`; no status document, notes, branches or
+activity. It's cut from the route's answer, so it costs the same.
 
 **Decision files through MCP.** `ask_decision` writes, as the agent, a file the record reads as a
 decision ("Decisions" above): `options` (2 to 20, one line each), `recommend` and `for` in its
