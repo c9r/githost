@@ -99,11 +99,10 @@ export function scan(): Flag[] {
       let src = code;
       // Repeatedly peel innermost blocks so nested @media rules are seen too.
       for (let pass = 0; pass < 6; pass++) {
-        let found = false as boolean;
-        src = src.replace(
+        // A matched block always comes back as spaces, so nothing changed means nothing matched.
+        const next = src.replace(
           re,
           (all: string, prelude: string, body: string, at: number) => {
-            found = true;
             const ruleExempt = /spacing:/.test(prelude);
             let pos = at + prelude.length + 1;
             for (const decl of body.split(";")) {
@@ -147,7 +146,8 @@ export function scan(): Flag[] {
             return all.replace(/[^\n]/g, " ");
           },
         );
-        if (!found) break;
+        if (next === src) break;
+        src = next;
       }
     }
   }
