@@ -1,7 +1,7 @@
 ---
 title: Evals
 description: Judging a program's work against what its plan meant — a rubric, an evaluator with a read grant, and judgments in the record linked to the work they judge.
-order: 4
+order: 5
 ---
 
 # Evals
@@ -205,3 +205,5 @@ still resolve after the work moves on.)*
 | keep sessions as links on commits and pushes | store or fetch transcripts |
 | narrow an evaluator's grant to read, and to its own refs | run evaluators or schedules (planned) |
 | show judgments as notes, with who wrote them | treat a judgment file as anything but a file |
+
+That's the whole practice. Back to the start: [Running a program](index.md).
