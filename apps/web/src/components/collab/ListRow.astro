@@ -62,7 +62,8 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
   /* The disc is the library's (Disc lg); only its place in the row is here, and the queue page's
      place in line (a number on the quiet fill, outlined). */
-  .lr-state { justify-self: end; align-self: start; margin-top: 2px; }
+  /* The row's mark starts at the sheet's inset (no gutter it hangs in), on the title's line. */
+  .lr-state { justify-self: start; margin-inline-start: var(--sheet-inset); align-self: start; margin-top: 2px; }
   .lr-pos { --tint: var(--bg-subtle); --tone: var(--fg-default); border: 1px solid var(--border-default); font-weight: var(--fw-semibold); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .lr-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .lr p { margin: 0; }
@@ -97,7 +98,7 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-why:empty, .lr-side:empty { visibility: hidden; }
   @media (max-width: 47.99rem) {
     .lr { grid-template-columns: 2rem minmax(0, 1fr); row-gap: var(--space-1); padding: var(--space-3) var(--card-pad); }
-    .lr-state { justify-self: start; }
+    .lr-state { justify-self: start; margin-inline-start: 0; }
     .lr-side { padding-right: 0; }
     .lr-why, .lr-side { grid-column: 2; justify-content: flex-start; }
     .lr-why:empty, .lr-side:empty { display: none; }
