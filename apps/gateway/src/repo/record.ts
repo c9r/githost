@@ -335,7 +335,7 @@ export function claimedLogin(
   if (agent !== undefined) return agent;
   // Without the instance's public origin, a noreply address can't be told from another host's.
   if (origin === undefined) return /^([^@+\s]+)@githost$/.exec(e)?.[1];
-  return emailLogin(e, origin)?.login ?? undefined;
+  return emailLogin(e, origin)?.login;
 }
 
 /** Authors → accounts in one D1 query (none when no email claims a login). */
