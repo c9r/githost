@@ -91,7 +91,7 @@ const freePort = () =>
     });
   });
 
-const PAGES = [
+const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/signin", "Sign in"],
   ["/", "Overview"],
   ["/repos", "Repositories"],
@@ -219,7 +219,7 @@ before(async () => {
       // Some sandboxes (macOS Seatbelt) forbid Chromium's mach-port rendezvous. Say so; the
       // jsdom audit below still runs. Set REQUIRE_BROWSER=1 to make this fatal.
       if (process.env.REQUIRE_BROWSER) throw e;
-      browserError = String((e as Error).message).split("\n")[0];
+      browserError = String((e as Error).message).split("\n")[0] ?? "";
       console.warn(
         `warning: Chrome would not start, skipping in-browser checks: ${browserError}`,
       );

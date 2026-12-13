@@ -822,7 +822,7 @@ export function api(
     const req = new Request(`http://gateway/api${path}${qs(query)}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     });
     let res: Response;
     try {

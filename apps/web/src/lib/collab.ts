@@ -762,9 +762,9 @@ export interface Blocker {
 
 /** The required checks a checks blocker names (its hint reads "… at <sha7>: a, b; fix and push"). */
 export function blockerChecks(b: Blocker): string[] {
-  const m = /^[^:]*: ([^;]+)/.exec(b.hint);
-  return m
-    ? m[1]
+  const names = /^[^:]*: ([^;]+)/.exec(b.hint)?.[1];
+  return names !== undefined
+    ? names
         .split(", ")
         .map((x) => x.trim())
         .filter(Boolean)

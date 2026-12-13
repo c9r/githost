@@ -186,11 +186,11 @@ const pr = (e: { repo: string; number: number }) => (
 interface RowProps {
   e: GitEvent;
   run?: RefUpdate[];
-  at?: string;
+  at?: string | undefined;
   fresh: boolean;
   showWho: boolean;
   showRepo: boolean;
-  owner?: string;
+  owner?: string | undefined;
 }
 
 function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {

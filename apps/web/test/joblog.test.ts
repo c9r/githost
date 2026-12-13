@@ -60,13 +60,14 @@ test("colour carries across lines and chunks, as in a terminal", () => {
   );
   const a = lines(`${E}[36mstart\n`);
   const b = lines("next\n", 2, a.st);
-  assert.deepEqual(b.lines[0].spans, [{ text: "next", c: "a-cyan" }]);
+  assert.deepEqual(b.lines[0]?.spans, [{ text: "next", c: "a-cyan" }]);
 });
 
 test("group, error and warning markers come off the spans too", () => {
   const [g, e] = lines(
     `##[group]Run ${E}[1mpnpm test${E}[0m\n##[error]${E}[31mboom${E}[0m\n`,
   ).lines;
+  assert.ok(g && e);
   assert.equal(g.text, "Run pnpm test");
   assert.deepEqual(g.spans, [
     { text: "Run " },

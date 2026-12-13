@@ -470,18 +470,21 @@ const handler = {
         );
       return json({ pulls: list, cursor: null });
     }
+    /** Capture group `i` of a route's match (the route's pattern has it, so it's there). */
+    const group = (m: RegExpExecArray, i: number): string => {
+      const g = m[i];
+      if (g === undefined) throw new Error(`mock: ${m[0]} has no group ${i}`);
+      return decodeURIComponent(g);
+    };
     let t: RegExpExecArray | null;
     if ((t = /^\/principals\/([^/]+)\/token$/.exec(p))) {
       if (req.method === "POST")
-        return json(
-          { name: decodeURIComponent(t[1]), token: "ghat_rotated_token" },
-          201,
-        );
+        return json({ name: group(t, 1), token: "ghat_rotated_token" }, 201);
       if (req.method === "DELETE") return new Response(null, { status: 204 });
     }
     let m: RegExpExecArray | null;
     if ((m = /^\/agents\/([^/]+)$/.exec(p))) {
-      const who = decodeURIComponent(m[1]);
+      const who = group(m, 1);
       const a = principals.find((x) => x.name === who);
       return a ? json(a) : json({ error: "not found" }, 404);
     }
@@ -503,12 +506,12 @@ const handler = {
       return page(events);
     }
     if ((m = /^\/agents\/([^/]+)\/activity$/.exec(p))) {
-      const who = decodeURIComponent(m[1]);
+      const who = group(m, 1);
       return page(events.filter((e) => e.agent === who));
     }
     if (!(m = /^\/repos\/([^/]+)(\/.*)?$/.exec(p)))
       return json({ error: "not found" }, 404);
-    const name = decodeURIComponent(m[1]);
+    const name = group(m, 1);
     const repo = repos.find((r) => r.name === name);
     if (!repo) return json({ error: "not found" }, 404);
     const rest = m[2] ?? "";
