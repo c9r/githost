@@ -159,3 +159,30 @@ export function docName(heading: string | null, path: string): string {
   const h = heading ? plain(heading) : "";
   return !h || /^(plan|status|readme|notes?|todo)$/i.test(h) ? path : h;
 }
+
+/**
+ * When the viewer last looked at each Record page, by "repo/path": one small cookie (no request
+ * of its own), at most 40 pages, the oldest dropped first. A browser's, like the Overview's.
+ */
+export const RECORD_SEEN_COOKIE = "githost_record_seen";
+export function readSeen(cookie: string | undefined): Map<string, number> {
+  try {
+    const o = JSON.parse(cookie ?? "{}") as { [page: string]: unknown };
+    return new Map(
+      Object.entries(o).filter(
+        (e): e is [string, number] => typeof e[1] === "number",
+      ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+export function writeSeen(
+  seen: Map<string, number>,
+  key: string,
+  at: number,
+): string {
+  seen.delete(key);
+  seen.set(key, at);
+  return JSON.stringify(Object.fromEntries([...seen].slice(-40)));
+}
