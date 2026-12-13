@@ -3600,17 +3600,35 @@ export async function ciChecks(t: Helpers) {
         `/commits/main/status`,
         `/commits/main/statuses`,
       ];
+      // A full answer and the 304 to its ETag, once the lists have settled: CI work from the
+      // checks before this one (a dispatch, a job's late update) can still land and move the Repo
+      // DO's counter between the two GETs, most of all when the machine is loaded. That's a new
+      // version, not a wrong 304, so take the pair again; a list that never settles fails.
+      const settled = async (path: string) => {
+        const moved: string[] = [];
+        for (let i = 0; i < 40; i++) {
+          const a = await get(path);
+          expect(
+            a.r.status === 200 && /^W\/"[A-Za-z0-9_-]{22}"$/.test(a.etag ?? ""),
+            `${path}: ${a.r.status} etag ${a.etag}`,
+          );
+          const b = await get(path, a.etag);
+          if (b.r.status === 304) return { a, b };
+          expect(
+            b.r.status === 200 && b.etag !== a.etag,
+            `${path}: an identical GET → ${b.r.status}, etag ${b.etag} (was ${a.etag})`,
+          );
+          moved.push(`${a.etag} → ${b.etag}`);
+          await new Promise((res) => setTimeout(res, 250));
+        }
+        throw new Error(`${path}: never settled: ${moved.join(", ")}`);
+      };
       const first: Record<string, string | null> = {};
       for (const path of paths) {
-        const a = await get(path);
+        const { a, b } = await settled(path);
         expect(
-          a.r.status === 200 && /^W\/"[A-Za-z0-9_-]{22}"$/.test(a.etag ?? ""),
-          `${path}: ${a.r.status} etag ${a.etag}`,
-        );
-        const b = await get(path, a.etag);
-        expect(
-          b.r.status === 304 && b.etag === a.etag && b.r.text === "",
-          `${path}: an identical GET → ${b.r.status}`,
+          b.etag === a.etag && b.r.text === "",
+          `${path}: the 304's etag ${b.etag} (the 200's ${a.etag}), body ${b.r.text.length} bytes`,
         );
         expect(
           b.n <= a.n,
@@ -3649,11 +3667,10 @@ export async function ciChecks(t: Helpers) {
         first[path] = c.etag;
       }
       // A branch that moves changes what "main" names, with no CI write.
-      const before = await get(
-        "/commits/main/check-runs",
-        first["/commits/main/check-runs"],
-      );
-      eq(before.r.status, 304, "still unchanged");
+      // The ETag main's check runs have now (settled: a 304 to itself), before the push.
+      first["/commits/main/check-runs"] = (
+        await settled("/commits/main/check-runs")
+      ).a.etag;
       writeFileSync(join(work, "moved.txt"), "moved\n");
       await git(work, "add", ".");
       await git(work, "commit", "-qm", "move main");
