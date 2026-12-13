@@ -5109,6 +5109,7 @@ try {
           r.status === 303 && (r.location ?? "").startsWith("/signin"),
           `${path}: ${r.status} ${r.location ?? ""}`,
         );
+        await b.get(path); // the budget's signed-in baseline, as above
       }
       const post = await out.post(`${R}/issues/new`, { title: "spam" });
       expect(
