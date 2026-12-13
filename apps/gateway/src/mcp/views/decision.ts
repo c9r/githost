@@ -31,7 +31,14 @@ async function decide(
     .trim();
   const s = r.structuredContent;
   if (r.isError === true || s === undefined || typeof s.decided !== "string")
-    return { ok: false, error: said !== "" ? said : "It wasn't decided." };
+    // The server's sentence alone: a tool's errors lead with its name ("view_decide: …"), which is ours, not the reader's.
+    return {
+      ok: false,
+      error:
+        said !== ""
+          ? said.replace(/^[a-z][a-z0-9_]*:\s*/, "")
+          : "It wasn't decided.",
+    };
   return {
     ok: true,
     decided: s.decided,

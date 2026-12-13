@@ -46,7 +46,8 @@ const about: Readme | null =
     : null;
 const columns = board?.columns ?? [];
 const total = columns.reduce((n, c) => n + c.count, 0);
-const label = (v: string | null) => (v === null ? "No state" : v);
+// A column's value as a title ("todo" → "Todo"); the files keep their values.
+const label = (v: string | null) => (v === null ? "No state" : v.charAt(0).toUpperCase() + v.slice(1));
 const folded = (v: string | null) => v === "done";
 const crumbs = [
   { label: "Record", href: recordPath(name) },
