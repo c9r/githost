@@ -157,7 +157,7 @@ function briefOf(d: Record<string, unknown>): Record<string, unknown> {
   });
   return {
     brief: true,
-    places: d.places,
+    config: d.config,
     config_error: d.config_error,
     pending: d.pending,
     computed_at: d.computed_at,
@@ -1078,7 +1078,7 @@ const askDecision: Tool = {
     const page = decisionPage(ctx, r, path);
     // The place isn't checked (that would be a second route): say where to look if it doesn't show.
     const note =
-      "The record lists it within seconds. If `decision` or the page answers 404, the file isn't in the folder `decisions:` names (the record's `places`): move it there.";
+      "The record lists it within seconds. If `decision` or the page answers 404, the file isn't in the folder `decisions:` names (the record's `config.decisions`): move it there.";
     return toolResult(
       false,
       { path, commit: d.commit?.sha ?? null, page, note },

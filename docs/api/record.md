@@ -192,7 +192,7 @@ type Project = {
   below: number;                                  // projects below it, at any depth
 };
 type Record = {
-  places: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null;
+  config: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null;
             issues: string | null; decisions: string | null };  // as .githost/config gives them (issues, decisions: the folder, slashes trimmed)
   config_error: string | null;
   config_warnings: string[];

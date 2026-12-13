@@ -1,6 +1,6 @@
 // The record summary (docs/api/record.md "Record"): a program repository's status, projects, branches,
 // notes, activity and "for you" lines, in one Repo DO read. Only a repository with `.githost/` on
-// its default branch has one; its places come from `.githost/config` (crates/engine/src/config.rs):
+// its default branch has one; what it reads comes from `.githost/config` (crates/engine/src/config.rs):
 // any directory holding a `status:` or `plan:` file is a project, and a place without a key is
 // left out (`branch:` alone has a default, `project/{name}`). The engine computes it (crates/engine/
 // src/record.rs) from the alarm after ref updates, coalesced: the first update arms the pass
@@ -74,8 +74,8 @@ export type ForYou = {
   text: string;
   last: Commit | null;
 };
-/** The places as `.githost/config` gives them (empty: no key, or a config that doesn't parse). */
-export type Places = {
+/** `.githost/config` as githost read it (empty: no key, or a config that doesn't parse). */
+export type Config = {
   status: string[];
   plan: string[];
   include: string[];
@@ -86,7 +86,7 @@ export type Places = {
   decisions: string | null;
 };
 export type RecordSummary = {
-  places: Places;
+  config: Config;
   /** Why the config couldn't be read (its line), or null. */
   config_error: string | null;
   /** What the config has that githost ignores (an old form, say). */
@@ -418,6 +418,24 @@ function storedConfig(json: string | null): Parsed {
     : (JSON.parse(json) as Parsed);
 }
 
+/** The record's `config`: what githost read from .githost/config. */
+function configOf(
+  p: Parsed,
+  issues: string | null,
+  decisions: string | null,
+): Config {
+  return {
+    status: listOf(p, "status"),
+    plan: listOf(p, "plan"),
+    include: listOf(p, "projects.include"),
+    exclude: listOf(p, "projects.exclude"),
+    // project/{name} unless the config names one; one without {name} turns it off.
+    branch: branchOf(p),
+    issues,
+    decisions,
+  };
+}
+
 /** An index folder as record.rs reads it: the first non-empty name, slashes trimmed; null without the key. */
 function folderOf(p: Parsed, key: "issues" | "decisions"): string | null {
   return (
@@ -445,8 +463,8 @@ type Stored = Omit<
   | "projects_total"
   | "decisions"
   | "issues"
-  | "places"
-> & { places: Omit<Places, "issues" | "decisions"> };
+  | "config"
+>;
 type Shaped = {
   body: Stored;
   projects: (Omit<Project, "below"> & {
@@ -468,14 +486,6 @@ function shape(raw: RawRecord, who: (a: RawAuthor) => Who): Shaped {
   const project = (p: string | null) => (p === "" ? null : p);
   return {
     body: {
-      places: {
-        status: listOf(parsed, "status"),
-        plan: listOf(parsed, "plan"),
-        include: listOf(parsed, "projects.include"),
-        exclude: listOf(parsed, "projects.exclude"),
-        // project/{name} unless the config names one; one without {name} turns it off.
-        branch: branchOf(parsed),
-      },
       config_error: "error" in parsed ? parsed.error : null,
       config_warnings: "error" in parsed ? [] : parsed.warnings,
       ref: raw.ref,
@@ -694,7 +704,7 @@ type IssuesAsk =
 
 /**
  * What to ask the engine for: the next page while a rebuild of this tip runs (a moved tip starts
- * it over), else a diff from the index's tip (the engine rebuilds when the places changed).
+ * it over), else a diff from the index's tip (the engine rebuilds when the folders or projects changed).
  */
 function issuesAsk(
   sql: SqlStorage,
@@ -866,7 +876,7 @@ export function readRecord(
   if (row === undefined) {
     if (page !== "") return "no-project";
     return {
-      places: {
+      config: {
         status: [],
         plan: [],
         include: [],
@@ -897,7 +907,11 @@ export function readRecord(
       issues: null,
     };
   }
-  const body = JSON.parse(row.body) as Stored;
+  // A summary stored before the rename holds `places`: the config is read from the stored config
+  // instead, so that key is left behind.
+  const { places: _places, ...body } = JSON.parse(row.body) as Stored & {
+    places?: unknown;
+  };
   const count = (p: string) => {
     const b = below(p, "path");
     return sql
@@ -948,9 +962,8 @@ export function readRecord(
   const decisions = folderOf(config, "decisions");
   const common = {
     ...body,
-    // The index's folders are read from the stored config, so a summary computed before they
-    // were listed names them too.
-    places: { ...body.places, issues, decisions },
+    // Read from the stored config, so a summary computed before a key was listed has it too.
+    config: configOf(config, issues, decisions),
     issues:
       issues === null
         ? null

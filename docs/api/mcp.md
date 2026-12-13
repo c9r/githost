@@ -47,7 +47,7 @@ would want one.
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`) | `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` and `reported: true` set |
 
-**`brief`** on `record` and `project` keeps the page's top: `places`, the project and its
+**`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
 and plan files' paths, `for_you` and `decisions`; no status document, notes, branches or
 activity. It's cut from the route's answer, so it costs the same.
@@ -56,7 +56,7 @@ activity. It's cut from the route's answer, so it costs the same.
 decision ("Decisions" in [the record](record.md)): `options` (2 to 20, one line each), `recommend` and `for` in its
 front matter as block lists, then `# <title>`, the question, and a `## <option>` section for each
 option `means` explains. The path is the agent's to give, in the folder `decisions:` names (the
-record's `places`); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
+record's `config.decisions`); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
 A file already at the path is a 409. `record_reported_decision` is for an answer given in words:
 it sets `decided` and `reported: true` and keeps every other line, refuses an answer that isn't
 one of the file's `options`, and changes nothing when the file already says so. Its commit is the
