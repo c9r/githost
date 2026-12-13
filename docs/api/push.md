@@ -72,6 +72,12 @@ everything in it. GitHub's endpoints carry both:
 
 People mute from a notification ("Mute") and unmute at Settings › Notifications.
 
+## Looking at it already
+
+Opening an issue or pull request marks its notification read, as on GitHub. For five minutes
+after, a push about that subject isn't sent to any of your devices: the page is showing it. The
+Inbox thread still updates. (The page's own read of its conversation tells your Inbox, in one call.)
+
 ## Quiet hours
 
 `start` and `end` are local times (`HH:MM`) in the device's `time_zone`. `start` may be later than
