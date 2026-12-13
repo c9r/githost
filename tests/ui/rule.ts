@@ -142,6 +142,7 @@ export function baselineRule({
       acceptNode: (t) =>
         (t.nodeValue ?? "").trim() !== "" &&
         t.parentElement !== null &&
+        t.parentElement.checkVisibility() &&
         !t.parentElement.closest("script, style, template, svg")
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_REJECT,
@@ -589,8 +590,9 @@ export function marginsRule(): Margin[] {
 }
 
 // The inset rule (the owner's, 2026-12-12): a head over a sheet starts where the sheet's content
-// starts, and inside a sheet a prose body (rendered Markdown, a document, a status) starts where
-// its head row does (a first child ruled off below it: a box header, a file's name). A sheet is a box with the container radius on the canvas; its heads are the SectionHead,
+// starts, and inside a sheet its body starts where its head row does (a first child ruled off
+// below it: a box header, a file's name): a row's first mark, icon or critter included, as no row
+// hangs its icon in a gutter (the director, 2026-12-12). A sheet is a box with the container radius on the canvas; its heads are the SectionHead,
 // description, h2 or h3 run right before it. Each side's start is its first content: a lead box (an
 // icon, a mark, a control) if one comes before the first words, else the words. `tolerance` px.
 export interface Inset {
@@ -608,7 +610,34 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
   const HEADS =
     ".sec-head, .section-head, .set-head, .sec-sub, .set-sub, .lede, .ct-h, h2, h3";
   const LEADS =
-    ".set-icon, .mark, svg, img, input, select, button, .disc, .avatar";
+    ".dot, .rf-choice, .set-icon, .mark, svg, img, input, select, button, .disc, .avatar";
+  // A mark is seen by its outermost painted box inside the row: a disc behind an icon, a pill
+  // around a label, a callout around its text. A box as wide as the body (a band) is not a mark.
+  const painted = (
+    e: Element,
+    root: Element,
+    first: { left: number; text: string },
+  ): { left: number; text: string } => {
+    const edge = root.getBoundingClientRect().left + 1;
+    let out = first;
+    for (
+      let n: Element | null = e;
+      n !== null && n !== root && root.contains(n);
+      n = n.parentElement
+    ) {
+      const s = getComputedStyle(n);
+      const q = n.getBoundingClientRect();
+      const paint =
+        s.backgroundColor !== "rgba(0, 0, 0, 0)" ||
+        parseFloat(s.borderLeftWidth) > 0;
+      if (paint && q.left > edge && q.left < out.left - 0.5)
+        out = {
+          left: q.left,
+          text: `${first.text} (its ${n.tagName.toLowerCase()}.${[...n.classList][0] ?? ""})`,
+        };
+    }
+    return out;
+  };
   const describe = (e: Element): string => {
     const parts: string[] = [];
     for (
@@ -633,6 +662,7 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
           : NodeFilter.FILTER_REJECT,
     });
     let first: { left: number; text: string } | undefined;
+    let from: Element | null = null;
     for (
       let t = w.nextNode();
       t !== null && first === undefined;
@@ -643,25 +673,34 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
       const q = [...r.getClientRects()].find(
         (x) => x.width > 0 && x.height > 0,
       );
-      if (q !== undefined)
+      if (q !== undefined) {
         first = { left: q.left, text: (t.nodeValue ?? "").trim() };
+        from = t.parentElement;
+      }
     }
     if (first === undefined) return undefined;
     for (const b of root.querySelectorAll(LEADS)) {
       const q = b.getBoundingClientRect();
-      if (q.width > 0 && q.height > 0 && q.left < first.left) {
+      // A closed menu's panel keeps its boxes (content-visibility), so ask what renders.
+      if (
+        q.width > 0 &&
+        q.height > 0 &&
+        q.left < first.left &&
+        b.checkVisibility()
+      ) {
         first = {
           left: q.left,
           text: `${first.text} (its ${b.tagName.toLowerCase()})`,
         };
+        from = b;
         break;
       }
     }
-    return first;
+    return from === null ? first : painted(from, root, first);
   };
   // A sheet: a surface on the canvas with an edge or a lift (whatever its class or corners). Not an
-  // overlay (a menu, a picker), an empty state (centered), a diff (its gutter) or a file tree (its
-  // indents): those have geometry of their own.
+  // overlay (a menu, a picker), an empty state (centered), a diff or a job log (their line-number
+  // gutters) or a file tree (its indents): those have geometry of their own.
   const sheets = [...document.querySelectorAll("main *")].filter((e) => {
     const s = getComputedStyle(e);
     return (
@@ -670,22 +709,28 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
       (parseFloat(s.borderTopWidth) > 0 || s.boxShadow !== "none") &&
       !["absolute", "fixed"].includes(s.position) &&
       e.getBoundingClientRect().width > 120 &&
-      !e.matches(".blankslate, .menu-panel, .file, .ftree, .ftree *, .file *")
+      !e.matches(
+        ".blankslate, .menu-panel, .file, .ftree, .ftree *, .file *, .job-log *",
+      )
     );
   });
   for (const s of sheets) {
     if (sheets.some((o) => o !== s && o.contains(s))) continue;
     const inner = start(s);
     if (inner === undefined) continue;
-    const head = s.firstElementChild;
-    const body = head?.nextElementSibling;
+    // The head row and the body are the first two children that show: a caption kept for screen
+    // readers (the list sheet's) or an empty slot comes before them in the markup.
+    const [head, body] = [...s.children].filter((c) => {
+      const q = c.getBoundingClientRect();
+      return q.width > 1 && q.height > 1;
+    });
     if (
       head instanceof HTMLElement &&
       body instanceof HTMLElement &&
       parseFloat(getComputedStyle(head).borderBottomWidth) > 0 &&
-      body.matches(
-        ".markdown, .doc-text, .status-body, :has(> .markdown, > .doc-text, > .status-body)",
-      )
+      getComputedStyle(body).textAlign !== "center" &&
+      body.querySelector(".blankslate") === null &&
+      getComputedStyle(body).alignItems !== "center"
     ) {
       const h = start(head),
         bd = start(body);
