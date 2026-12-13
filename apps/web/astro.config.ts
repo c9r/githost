@@ -2,7 +2,8 @@ import cloudflare from "@astrojs/cloudflare";
 import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
 import type { AstroIntegration } from "astro";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 import { buildIndex } from "./src/lib/docs/index-build";
@@ -57,6 +58,46 @@ const docs = (): AstroIntegration => ({
   },
 });
 
+/** The icons' versions: each icon file in public/ by a hash of its bytes, as the virtual module
+ * `virtual:icons`. Pages link `/favicon.svg?v=<hash>`, so a changed mark reaches browsers (Safari
+ * above all) that cache a favicon until its URL changes. */
+const icons = (): AstroIntegration => {
+  const dir = fileURLToPath(new URL("./public/", import.meta.url));
+  const isIcon = (f: string) => /^(favicon|icon-|app-icon-|badge-)/.test(f);
+  const hash = (b: string | Buffer) => createHash("sha256").update(b).digest("hex").slice(0, 10);
+  const versions = () => {
+    const v: Record<string, string> = Object.fromEntries(
+      readdirSync(dir)
+        .filter(isIcon)
+        .sort()
+        .map((f) => [f, hash(readFileSync(dir + f))]),
+    );
+    // The manifest lists icons, so its version follows theirs (src/pages/manifest.webmanifest.ts).
+    v["manifest.webmanifest"] = hash(JSON.stringify(v));
+    return v;
+  };
+  const id = "virtual:icons";
+  return {
+    name: "githost-icons",
+    hooks: {
+      "astro:config:setup": ({ updateConfig }) => {
+        updateConfig({
+          vite: {
+            plugins: [
+              {
+                name: "githost-icons",
+                resolveId: (s: string) => (s === id ? `\0${id}` : undefined),
+                load: (s: string) =>
+                  s === `\0${id}` ? `export default ${JSON.stringify(versions())};` : undefined,
+              },
+            ],
+          },
+        });
+      },
+    },
+  };
+};
+
 /** /sw.js, the service worker (src/sw/sw.ts): its types stripped, at the root so its scope is the
  * whole site; in `astro dev`, served the same way from the source. */
 const serviceWorker = (): AstroIntegration => {
@@ -99,7 +140,7 @@ export default defineConfig({
     imageService: "passthrough",
     prerenderEnvironment: "node",
   }),
-  integrations: [react(), docs(), serviceWorker()],
+  integrations: [react(), docs(), serviceWorker(), icons()],
   // ELK (elkjs, 1.5 MB) in a chunk of its own, loaded only by mermaid's ELK layout (which
   // components/Mermaid.astro doesn't choose). Left to itself, the bundler put code a flowchart
   // shares into the chunk that carries ELK.
