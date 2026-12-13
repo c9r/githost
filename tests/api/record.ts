@@ -752,7 +752,7 @@ export async function run(t: Helpers) {
           null,
           [sync.name],
           null,
-          { can_decide: true },
+          { can_decide: true, reason: null },
         ],
         "its page, for whom it asks",
       );
@@ -762,14 +762,13 @@ export async function run(t: Helpers) {
         "its blob and body",
       );
       eq(
-        (await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer
-          .can_decide,
-        false,
+        (await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer,
+        { can_decide: false, reason: "not_asked" },
         "a reader can't decide it",
       );
       eq(
-        (await one("decisions/ship.md", bearer(ana))).json.viewer.can_decide,
-        false,
+        (await one("decisions/ship.md", bearer(ana))).json.viewer,
+        { can_decide: false, reason: "no_write" },
         "nor one asking them: they can't write",
       );
       eq((await one("decisions/nope.md")).status, 404, "no such decision");
