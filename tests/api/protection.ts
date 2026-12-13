@@ -553,7 +553,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
             auth: bearer(rita),
           })
         ).waiting_on;
-      const row = (want: (x: IndexRow | undefined) => unknown) =>
+      const row = (want: (x: IndexRow | undefined) => boolean) =>
         t
           .until(
             () =>
@@ -864,7 +864,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       expect(
         p.merge_blockers[0]?.hint.startsWith(
           "1 review conversation is unresolved",
-        ),
+        ) === true,
         `one left ${JSON.stringify(p.merge_blockers)}`,
       );
       const threads = await ok<Thread[]>(

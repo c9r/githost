@@ -23,10 +23,10 @@ export function routeOf(method: string, path: string): string | null {
   let p = q < 0 ? path : path.slice(0, q);
   let base: string;
   let m: RegExpExecArray | null;
-  if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p))) {
+  if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p)) !== null) {
     base = "v3";
     p = m[1] ?? "";
-  } else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) {
+  } else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p)) !== null) {
     base = "api";
     p = m[1] ?? "";
   } else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
@@ -58,7 +58,7 @@ export function record(
   conditional = false,
 ) {
   const route = routeOf(method, path);
-  if (!route) return;
+  if (route === null) return;
   // A 304 (an early conditional answer) is its own row: it should cost less than the 200.
   // GET pull as text (Accept: …diff/…patch, its 406 included) is its own row too: it reads the engine's text.
   const text =

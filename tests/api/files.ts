@@ -43,15 +43,16 @@ interface LogEntry {
 }
 /** GET /api/admin/repos/:repo/tree-mirror. */
 interface Mirror {
-  built_from: string;
-  target?: string | null;
-  ref: string;
+  built_from: string | null;
+  /** The commit a rebuild in progress is heading for; null when none is. */
+  target: string | null;
+  ref: string | null;
   rows: number;
 }
 /** GET /api/repos/:repo/record, the fields read here. */
 interface RecordView {
-  pending?: boolean;
-  built_from?: string;
+  pending: boolean;
+  built_from: string | null;
   activity: {
     sha: string;
     subject: string;
@@ -111,7 +112,7 @@ export async function run(t: Helpers): Promise<void> {
       ["rev-parse", "--verify", "-q", `${rev}:${path}`],
       dir,
     );
-    return r.code ? null : r.stdout.trim();
+    return r.code !== 0 ? null : r.stdout.trim();
   };
 
   // A first commit by git: a README, a script, an issues/ directory.
@@ -208,7 +209,7 @@ export async function run(t: Helpers): Promise<void> {
       let m: Mirror;
       for (;;) {
         m = await mirror();
-        if (m.built_from === tip && !m.target) break;
+        if (m.built_from === tip && m.target === null) break;
         if (Date.now() - t0 > 20_000)
           throw new Error(`mirror: ${JSON.stringify(m)}`);
         await new Promise((r) => setTimeout(r, 200));
@@ -319,7 +320,7 @@ export async function run(t: Helpers): Promise<void> {
       let m: Mirror;
       for (;;) {
         m = await mirror();
-        if (m.built_from === tip && !m.target) break;
+        if (m.built_from === tip && m.target === null) break;
         if (Date.now() - t0 > 30_000)
           throw new Error(
             `mirror didn't catch up: ${JSON.stringify(m)}, tip ${tip}`,
@@ -449,7 +450,7 @@ export async function run(t: Helpers): Promise<void> {
       const rs = await Promise.all(
         Array.from({ length: 8 }, (_, i) =>
           call<FilesAnswer>("POST", `${V}/files`, {
-            ...as(i % 2 ? w : w2),
+            ...as(i % 2 === 1 ? w : w2),
             body: {
               expect: start,
               edits: [{ path: `issues/${10 + i}.md`, content: `c${i}\n` }],
@@ -468,7 +469,7 @@ export async function run(t: Helpers): Promise<void> {
       const withBases = await Promise.all(
         Array.from({ length: 8 }, async (_, i) =>
           call<FilesAnswer>("POST", `${V}/files`, {
-            ...as(i % 2 ? w : w2),
+            ...as(i % 2 === 1 ? w : w2),
             body: {
               expect: now,
               edits: [
@@ -560,12 +561,11 @@ export async function run(t: Helpers): Promise<void> {
       eq(r.status, 201, `commit (${r.text})`);
       const made = r.json.commit.sha;
       const t0 = Date.now();
-      let rec: RecordView;
+      let rec: RecordView | null;
       for (;;) {
-        rec =
-          (await call<RecordView | null>("GET", `/api/repos/${R2}/record`))
-            .json ?? ({} as RecordView);
-        if (!rec.pending && rec.built_from === made) break;
+        rec = (await call<RecordView | null>("GET", `/api/repos/${R2}/record`))
+          .json;
+        if (rec !== null && !rec.pending && rec.built_from === made) break;
         if (Date.now() - t0 > 30_000)
           throw new Error(
             `record not computed for ${made}: ${JSON.stringify(rec).slice(0, 300)}`,
@@ -573,7 +573,10 @@ export async function run(t: Helpers): Promise<void> {
         await new Promise((res) => setTimeout(res, 200));
       }
       const row = rec.activity.find((a) => a.sha === made);
-      expect(row, `activity has ${made}: ${JSON.stringify(rec.activity)}`);
+      expect(
+        row !== undefined,
+        `activity has ${made}: ${JSON.stringify(rec.activity)}`,
+      );
       eq(
         [row.subject, row.author.login, row.author.kind],
         ["Status: the board is wired", w.name, "agent"],
@@ -590,6 +593,6 @@ export async function run(t: Helpers): Promise<void> {
   await check("files: every write made at most 5 subrequests", async () => {
     expect(counts.length > 20, `counted ${counts.length}`);
     const over = counts.filter(([, , n]) => !(n >= 1 && n <= 5));
-    expect(!over.length, over.map((c) => c.join(" ")).join("; "));
+    expect(over.length === 0, over.map((c) => c.join(" ")).join("; "));
   });
 }

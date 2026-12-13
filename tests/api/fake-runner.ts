@@ -54,13 +54,17 @@ export async function startFakeRunner<
       // `down`: refuse dispatches as a runner that is still starting would (the gateway keeps them pending).
       if (state.down && req.url === "/dispatch")
         return ((res.statusCode = 503), res.end("starting"));
-      const v = (body ? JSON.parse(body) : {}) as Record<string, unknown>;
+      const v = (body !== "" ? JSON.parse(body) : {}) as Record<
+        string,
+        unknown
+      >;
       // A real runner, when a test started one, takes what `forward` picks (end to end).
       const to =
-        state.forward && (req.url === "/dispatch" || req.url === "/cancel")
+        state.forward !== null &&
+        (req.url === "/dispatch" || req.url === "/cancel")
           ? state.forward(v)
           : null;
-      if (to) {
+      if (to !== null) {
         if (req.url === "/dispatch") state.dispatches.push(v as D);
         return fetch(to + req.url, {
           method: "POST",

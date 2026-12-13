@@ -53,21 +53,24 @@ interface OkOpts {
   raw?: string;
 }
 
+// An empty variable counts as unset.
+const env = (k: string): string | undefined =>
+  process.env[k] === "" ? undefined : process.env[k];
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve")
   ? await servePort()
-  : Number(process.env.PORT || 8791);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
+  : Number(env("PORT") ?? 8791);
+const TOKEN = env("ACCEPTANCE_TOKEN") ?? "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(
-  join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-forks-gc-"),
+  join(env("GITHOST_TEST_TMP") ?? tmpdir(), "githost-forks-gc-"),
 );
 let failures = 0;
 // CI's runner, played by the deletion check below through /internal/ci/* (as in ci.ts).
 const runner = await startFakeRunner();
 
-const expect: (c: unknown, msg: string) => asserts c = (c, msg) => {
+const expect: (c: boolean, msg: string) => asserts c = (c, msg) => {
   if (!c) throw new Error(msg);
 };
 const eq = (a: unknown, b: unknown, what: string): void =>
@@ -103,7 +106,7 @@ const sh = (cmd: string, args: string[], cwd?: string) =>
       },
       (err, stdout, stderr) =>
         resolve({
-          code: err ? ((err.code as number | undefined) ?? 1) : 0,
+          code: err !== null ? ((err.code as number | undefined) ?? 1) : 0,
           stdout,
           stderr,
         }),
@@ -111,7 +114,7 @@ const sh = (cmd: string, args: string[], cwd?: string) =>
   );
 async function git(cwd: string, ...args: string[]) {
   const r = await sh("git", args, cwd);
-  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
 async function ok<T = unknown>(
@@ -130,20 +133,21 @@ async function ok<T = unknown>(
   const text = await res.text();
   if (res.status >= 300)
     throw new Error(`${method} ${path} → ${res.status} ${text}`);
-  return text ? JSON.parse(text) : (null as T);
+  return text !== "" ? JSON.parse(text) : (null as T);
 }
 const remote = (repo: string, a: Account) =>
   `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${repo}.git`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Polls `fn` until it has an answer: false or null is "not yet".
 async function until<T>(
   what: string,
-  fn: () => Promise<T>,
+  fn: () => Promise<T | false | null>,
   ms = 30_000,
-): Promise<NonNullable<T>> {
+): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
-    if (v) return v;
+    if (v !== false && v !== null) return v;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(200);
   }
@@ -229,11 +233,11 @@ async function main() {
         });
         const fk = await net(fork);
         eq(fk.packs, [shared], "the fork lists the parent's pack");
-        expect(shared, "the parent's pack");
+        expect(shared !== undefined, "the parent's pack");
         // The ledger names holders by storage key (r<id>), which renames don't change.
         const pk = (await net(parent)).key;
         const holders = (await net(parent)).holders[shared];
-        expect(holders, `ledger holders of ${shared}`);
+        expect(holders !== undefined, `ledger holders of ${shared}`);
         eq([...holders].sort(), [fk.key, pk].sort(), "ledger holders");
 
         // Repack the parent with the clock 20 minutes behind: 9 more packs make 10 > 8.
@@ -306,14 +310,14 @@ async function main() {
         const forkFull = `${rita.name}/df-${R}`;
         const fk = await net(forkFull);
         eq(fk.packs, [shared], "the fork lists the parent's pack");
-        expect(shared, "the parent's pack");
+        expect(shared !== undefined, "the parent's pack");
         // A pack only the parent holds: pushed after the fork.
         writeFileSync(join(pw, "b.txt"), "b\n");
         await git(pw, "add", ".");
         await git(pw, "commit", "-qm", "b");
         await git(pw, "push", "-q", dremote, "main");
         const own = (await net(full)).packs.find((k) => k !== shared);
-        expect(own, "the parent's own pack");
+        expect(own !== undefined, "the parent's own pack");
         // Delete with the clock 20 minutes behind, so the 15-minute grace is over on the real clock.
         await ok("PUT", "/api/dev/clock", {
           body: { at: new Date(Date.now() - 20 * 60_000).toISOString() },
@@ -410,8 +414,10 @@ async function main() {
           auth,
           body: { ref: "main" },
         });
-        const d = await until("the dispatch", async () =>
-          runner.dispatches.slice(from).find((x) => x.repo === full),
+        const d = await until(
+          "the dispatch",
+          async () =>
+            runner.dispatches.slice(from).find((x) => x.repo === full) ?? null,
         );
         const internal = async <T = unknown>(
           method: string,
@@ -432,7 +438,7 @@ async function main() {
           const text = await res.text();
           if (res.status >= 300)
             throw new Error(`${method} ${path} → ${res.status} ${text}`);
-          return text ? JSON.parse(text) : (null as T);
+          return text !== "" ? JSON.parse(text) : (null as T);
         };
         const reg = await internal<{ jobIds: Record<string, string> }>(
           "POST",
@@ -671,7 +677,8 @@ async function main() {
         await until(
           "the sweep of packs/, assets/, tmp/imports/ and search/",
           async () => {
-            for (const p of prefixes) if ((await r2(p)).length) return false;
+            for (const p of prefixes)
+              if ((await r2(p)).length > 0) return false;
             return true;
           },
         );
@@ -684,12 +691,12 @@ async function main() {
     );
   } finally {
     await ok("PUT", "/api/dev/clock", { body: { at: null } }).catch(() => {});
-    if (server) process.kill(-server.pid!, "SIGTERM");
+    if (server !== null) process.kill(-server.pid!, "SIGTERM");
     runner.close();
     rmSync(tmp, { recursive: true, force: true });
   }
-  console.log(failures ? `${failures} failed` : "all passed");
-  process.exit(failures ? 1 : 0);
+  console.log(failures > 0 ? `${failures} failed` : "all passed");
+  process.exit(failures > 0 ? 1 : 0);
 }
 main().catch((e) => {
   console.error(e);

@@ -27,11 +27,11 @@ interface PullProvenance {
 }
 interface Pull {
   number: number;
-  provenance?: PullProvenance;
+  provenance?: PullProvenance | undefined;
 }
 interface PullCommit {
   sha: string;
-  provenance?: Provenance;
+  provenance?: Provenance | undefined;
 }
 interface V3Commit {
   sha: string;
@@ -80,7 +80,7 @@ export async function run(t: Helpers) {
   const { check, eq, ok, call, git, sh, tmp, mk, bearer, remote, R } = t;
   const poll = async <T>(
     f: () => Promise<T>,
-    okf: (v: T) => unknown,
+    okf: (v: T) => boolean,
     what: string,
   ) => {
     const t0 = Date.now();
@@ -541,7 +541,7 @@ export async function run(t: Helpers) {
       );
       const pc = commits.find((x) => x.sha === c);
       expect(
-        pc?.provenance,
+        pc?.provenance !== undefined,
         `pull commits: ${JSON.stringify(commits).slice(0, 400)}`,
       );
       eq(
@@ -554,7 +554,10 @@ export async function run(t: Helpers) {
       ).find((x) => x.sha === c);
       eq(apc?.provenance?.pushed_by?.login, botLogin, "/api pull commits");
       const pull = await ok<Pull>("GET", `${V}/pulls/${n}`, as(rdr));
-      expect(pull.provenance, `pull: ${Object.keys(pull).join(",")}`);
+      expect(
+        pull.provenance !== undefined,
+        `pull: ${Object.keys(pull).join(",")}`,
+      );
       eq(
         pull.provenance.sessions.map((s) => [s.url, s.via]),
         [[S("feat-push"), "push"]],
@@ -904,7 +907,7 @@ export async function run(t: Helpers) {
         new Set([S("sq-trailer"), S("sq-push")]),
         "sessions",
       );
-      expect(sq1, "kept");
+      expect(sq1 !== undefined, "kept");
     },
   );
 

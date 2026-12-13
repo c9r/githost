@@ -35,8 +35,8 @@ interface Failed {
 }
 /** GitHub's error body. */
 interface GhError {
-  message?: string;
-  documentation_url?: string;
+  message?: string | undefined;
+  documentation_url?: string | undefined;
 }
 interface Account {
   name: string;
@@ -59,7 +59,7 @@ function run(cmd: string, args: string[], env: Record<string, string> = {}) {
       args,
       { env: { ...process.env, ...env }, maxBuffer: 16 << 20 },
       (err, stdout, stderr) =>
-        resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
+        resolve({ code: err !== null ? (err.code ?? 1) : 0, stdout, stderr }),
     ),
   );
 }
@@ -69,14 +69,14 @@ function run(cmd: string, args: string[], env: Record<string, string> = {}) {
  * node_modules/.cache (checksum verified). null if none can be had (the gh checks then skip).
  */
 async function findGh() {
-  if (process.env.GH_BIN)
-    return existsSync(process.env.GH_BIN) ? process.env.GH_BIN : null;
+  const ghBin = process.env.GH_BIN ?? "";
+  if (ghBin !== "") return existsSync(ghBin) ? ghBin : null;
   const onPath = await run("gh", ["--version"]);
   if (onPath.code === 0) return "gh";
   const os =
     platform() === "darwin" ? "macOS" : platform() === "linux" ? "linux" : null;
   const cpu = arch() === "arm64" ? "arm64" : arch() === "x64" ? "amd64" : null;
-  if (!os || !cpu) return null;
+  if (os === null || cpu === null) return null;
   const name = `gh_${GH_VERSION}_${os}_${cpu}`;
   const dir = join(root, "node_modules/.cache/githost-gh", GH_VERSION);
   const bin = join(dir, name, "bin/gh");
@@ -97,7 +97,8 @@ async function findGh() {
       .find((l) => l.endsWith(`${name}.${ext}`))
       ?.split(/\s+/)[0];
     const got = createHash("sha256").update(Buffer.from(archive)).digest("hex");
-    if (!want || want !== got) throw new Error("checksum mismatch");
+    if (want === undefined || want !== got)
+      throw new Error("checksum mismatch");
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${name}.${ext}`);
     writeFileSync(file, Buffer.from(archive));
@@ -106,7 +107,7 @@ async function findGh() {
         ? await run("unzip", ["-q", "-o", file, "-d", dir])
         : await run("tar", ["-xzf", file, "-C", dir]);
     rmSync(file, { force: true });
-    if (x.code) throw new Error(x.stderr);
+    if (x.code !== 0) throw new Error(x.stderr);
     chmodSync(bin, 0o755);
     return bin;
   } catch (e) {
@@ -131,7 +132,7 @@ export async function v3Checks(t: Helpers) {
   const kit = (token: string | null) =>
     new Octokit({
       baseUrl,
-      ...(token ? { auth: token } : {}),
+      ...(token !== null ? { auth: token } : {}),
       log: { debug() {}, info() {}, warn() {}, error() {} },
     });
   const asAlice = kit(alice.token);
@@ -279,7 +280,11 @@ export async function v3Checks(t: Helpers) {
         },
       );
       eq(w.status, 403, "reader can't write a status");
-      expect(w.json?.message && w.json?.documentation_url, `shape ${w.text}`);
+      expect(
+        (w.json?.message ?? "") !== "" &&
+          (w.json?.documentation_url ?? "") !== "",
+        `shape ${w.text}`,
+      );
       eq(
         await status(
           asOlga.rest.actions.listWorkflowRunsForRepo({
@@ -320,7 +325,7 @@ export async function v3Checks(t: Helpers) {
         auth: `Bearer ${alice.token}`,
       });
       eq(m.status, 405, "405");
-      expect(m.headers.get("allow")?.includes("GET"), "allow header");
+      expect(m.headers.get("allow")?.includes("GET") === true, "allow header");
     },
   );
 
@@ -1643,7 +1648,7 @@ export async function v3Checks(t: Helpers) {
         all.some(
           (e) =>
             e.type === "PushEvent" &&
-            (e.payload as { ref?: string }).ref?.startsWith("refs/"),
+            (e.payload as { ref?: string }).ref?.startsWith("refs/") === true,
         ),
         `no PushEvent in ${[...new Set(all.map((e) => e.type))].join(",")}`,
       );
@@ -1751,7 +1756,7 @@ export async function v3Checks(t: Helpers) {
       ] as const) {
         const f = await failure(p());
         expect(
-          f &&
+          f !== null &&
             f.status === want &&
             typeof f.message === "string" &&
             f.message.length > 0 &&
@@ -2537,7 +2542,7 @@ export async function v3Checks(t: Helpers) {
         "the actor's id is the account's",
       );
       const evLm = ev.headers.get("last-modified");
-      if (evLm)
+      if (evLm !== null && evLm !== "")
         eq(
           (
             await raw(
@@ -2589,11 +2594,11 @@ export async function v3Checks(t: Helpers) {
         const a = await call("GET", `/api/v3${p}`, {
           auth: `Bearer ${who.token}`,
         });
+        const etag = a.headers.get("etag");
         const b = await call("GET", `/api/v3${p}`, {
           auth: `Bearer ${who.token}`,
-          headers: a.headers.get("etag")
-            ? { "if-none-match": a.headers.get("etag")! }
-            : {},
+          headers:
+            etag !== null && etag !== "" ? { "if-none-match": etag } : {},
         });
         if (a.status !== 200) moving.push(`${p}: ${a.status}`);
         else if (b.status !== 304)
@@ -2602,10 +2607,10 @@ export async function v3Checks(t: Helpers) {
           );
       }
       console.log(
-        `conditional: ${paths.length - moving.length}/${paths.length} answer 304 on a repeat${moving.length ? `; not: ${moving.join("; ")}` : ""}`,
+        `conditional: ${paths.length - moving.length}/${paths.length} answer 304 on a repeat${moving.length > 0 ? `; not: ${moving.join("; ")}` : ""}`,
       );
       expect(
-        !moving.length,
+        moving.length === 0,
         `not 304 on an identical repeat: ${moving.join("; ")}`,
       );
     },
@@ -2614,7 +2619,7 @@ export async function v3Checks(t: Helpers) {
   // gh: `gh api` with a full http:// URL (gh forces https for GH_HOST's relative paths; see
   // docs/api/v3.md, "Using gh") and the token from GH_ENTERPRISE_TOKEN for that host.
   const gh = await findGh();
-  if (!gh) return;
+  if (gh === null) return;
   const host = new URL(BASE).host;
   const ghEnv = (token: string) => ({
     GH_HOST: host,

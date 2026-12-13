@@ -5,11 +5,11 @@ import { execFileSync, spawn } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
-import { staleBinary } from "../../scripts/build.ts";
+import { staleBinary, targetDir } from "../../scripts/build.ts";
 import { must } from "./types.ts";
 import { defaultOrder } from "./order.ts";
 import type { Helpers, Principal, Resp } from "./types.ts";
@@ -264,8 +264,8 @@ interface Dispatch extends Record<string, unknown> {
   inputs: unknown;
   token: string;
   vars?: unknown;
-  rerun?: { runId: number; jobs?: string[] };
-  pr?: { fork: boolean; author: string; number: number };
+  rerun?: { runId: number; jobs?: string[] | undefined } | undefined;
+  pr?: { fork: boolean; author: string; number: number } | undefined;
 }
 /** What the runner's door answers a registration with. */
 interface Registration {
@@ -363,6 +363,7 @@ export async function ciChecks(t: Helpers) {
     mk,
     runner,
     R: stamp,
+    TOKEN,
   } = t;
   const expect: Helpers["expect"] = t.expect; // an assertion function must be called through an annotated name
   const dispatches = runner.dispatches as Dispatch[]; // the same array, its entries named by the fields these checks read
@@ -519,7 +520,7 @@ export async function ciChecks(t: Helpers) {
     status?: number,
   ): Promise<Resp<T>> => {
     const r = await call<T>(method, V3 + path, {
-      auth: who ? bearer(who) : "",
+      auth: who !== undefined ? bearer(who) : "",
       body,
     });
     seen.push(r.text);
@@ -867,7 +868,7 @@ export async function ciChecks(t: Helpers) {
             .find(
               (x) => x.event === "push" && x.ref === `refs/heads/${branch}`,
             );
-          if (d) return d;
+          if (d !== undefined) return d;
         }
         expect(false, `no push dispatch for ${branch}`);
       };
@@ -922,9 +923,12 @@ export async function ciChecks(t: Helpers) {
         204,
       );
       d1 = dispatches.findLast(
-        (x) => x.event === "workflow_dispatch" && !x.rerun,
+        (x) => x.event === "workflow_dispatch" && x.rerun === undefined,
       );
-      expect(d1 && runner.secret, "runner got a dispatch with the secret");
+      expect(
+        d1 !== undefined && runner.secret !== "",
+        "runner got a dispatch with the secret",
+      );
       eq(
         [d1.repo, d1.event, d1.sha, d1.ref, d1.actor, d1.workflow, d1.inputs],
         [
@@ -972,7 +976,7 @@ export async function ciChecks(t: Helpers) {
         [1, 1, false, { DEPLOY_TOKEN: SECRET_VALUE, SEALED: SEALED_VALUE }],
         "registration",
       );
-      expect(reg.jobIds.build && reg.jobIds.test, "job ids");
+      expect(jobOf(reg, "build") > 0 && jobOf(reg, "test") > 0, "job ids");
       const runs = await api<Runs>(
         "GET",
         "/actions/runs",
@@ -1135,7 +1139,7 @@ export async function ciChecks(t: Helpers) {
                 x.repo === `acceptance/${S}` &&
                 x.ref === `refs/heads/${branch}`,
             );
-          if (d) return d;
+          if (d !== undefined) return d;
         }
         expect(false, `no push dispatch for ${S} ${branch}`);
       };
@@ -2111,7 +2115,7 @@ export async function ciChecks(t: Helpers) {
         undefined,
         201,
       );
-      const d = dispatches.findLast((x) => x.rerun)!;
+      const d = dispatches.findLast((x) => x.rerun !== undefined)!;
       eq(
         [d.rerun, d.workflow, d.sha, d.event, d.inputs],
         [
@@ -2296,7 +2300,7 @@ export async function ciChecks(t: Helpers) {
         201,
       );
       eq(
-        dispatches.findLast((x) => x.rerun)!.rerun,
+        dispatches.findLast((x) => x.rerun !== undefined)!.rerun,
         { runId: reg.runId },
         "whole re-run",
       );
@@ -2357,7 +2361,7 @@ export async function ciChecks(t: Helpers) {
         204,
       );
       const d = dispatches.findLast(
-        (x) => x.event === "workflow_dispatch" && !x.rerun,
+        (x) => x.event === "workflow_dispatch" && x.rerun === undefined,
       )!;
       reg3 = await internal<Registration>(
         "POST",
@@ -2844,7 +2848,7 @@ export async function ciChecks(t: Helpers) {
       let d;
       for (
         const t0 = Date.now();
-        Date.now() - t0 < 30_000 && !d;
+        Date.now() - t0 < 30_000 && d === undefined;
         await new Promise((r) => setTimeout(r, 250))
       )
         d = dispatches
@@ -2855,7 +2859,7 @@ export async function ciChecks(t: Helpers) {
               x.event === "pull_request" &&
               x.sha === head,
           );
-      expect(d, "the pull request reached the runner");
+      expect(d !== undefined, "the pull request reached the runner");
       eq([d.pr!.fork, d.pr!.author], [true, rita.name], "a fork, by rita");
       // The runner registers what the workflow file asks for; the gateway holds it: no jobs, no secrets.
       const held = await internal<Registration>(
@@ -3035,7 +3039,7 @@ export async function ciChecks(t: Helpers) {
       const again = dispatches
         .slice(n1)
         .find((x) => x.rerun?.runId === held.runId);
-      expect(again, "approval sent the run to the runner");
+      expect(again !== undefined, "approval sent the run to the runner");
       const approved = (
         await api<WorkflowRun>(
           "GET",
@@ -3100,7 +3104,7 @@ export async function ciChecks(t: Helpers) {
         "the PR's checks after approval",
       );
       let ev;
-      for (let after = 0, n = 0; !ev && n < 50; n++) {
+      for (let after = 0, n = 0; ev === undefined && n < 50; n++) {
         const got = (
           await api<CiEvent[]>(
             "GET",
@@ -3110,7 +3114,7 @@ export async function ciChecks(t: Helpers) {
             200,
           )
         ).json;
-        if (!got.length) break;
+        if (got.length === 0) break;
         ev = got.find(
           (e) =>
             e.type === "workflow_run" &&
@@ -3171,7 +3175,7 @@ export async function ciChecks(t: Helpers) {
                 y.event === "pull_request" &&
                 y.sha === sha,
             );
-          if (x) return x;
+          if (x !== undefined) return x;
         }
         expect(false, `no pull_request dispatch for ${sha}`);
       };
@@ -3340,7 +3344,7 @@ export async function ciChecks(t: Helpers) {
       let d;
       for (
         const t0 = Date.now();
-        !d && Date.now() - t0 < 20_000;
+        d === undefined && Date.now() - t0 < 20_000;
         await new Promise((r) => setTimeout(r, 100))
       )
         d = dispatches.find(
@@ -3349,7 +3353,7 @@ export async function ciChecks(t: Helpers) {
             x.event === "pull_request" &&
             x.pr?.number === pr.number,
         );
-      expect(d, "the pull request was dispatched");
+      expect(d !== undefined, "the pull request was dispatched");
       const prReg = await internal<Registration>(
         "POST",
         "/internal/ci/runs",
@@ -3569,17 +3573,17 @@ export async function ciChecks(t: Helpers) {
     async () => {
       const get = async (
         path: string,
-        etag?: string | null,
+        etag: string | null = null,
         who: Principal = rita,
       ) => {
         const r = await call("GET", V3 + path, {
           auth: bearer(who),
-          headers: etag ? { "if-none-match": etag } : {},
+          headers: etag !== null ? { "if-none-match": etag } : {},
         });
         seen.push(r.text);
         return {
           r,
-          n: cost("GET", V3 + path, r, undefined, !!etag),
+          n: cost("GET", V3 + path, r, undefined, etag !== null),
           etag: r.headers.get("etag"),
         };
       };
@@ -3633,7 +3637,7 @@ export async function ciChecks(t: Helpers) {
         { status: 200 },
       );
       for (const path of paths) {
-        const c = await get(path, first[path]);
+        const c = await get(path, must(first[path], `${path}'s first ETag`));
         expect(
           c.r.status === 200 && c.etag !== first[path],
           `${path}: after a job update → ${c.r.status}, etag ${c.etag}`,
@@ -3674,7 +3678,7 @@ export async function ciChecks(t: Helpers) {
         204,
       );
       const d = dispatches.findLast(
-        (x) => x.event === "workflow_dispatch" && !x.rerun,
+        (x) => x.event === "workflow_dispatch" && x.rerun === undefined,
       )!;
       const matrix = Array.from({ length: 256 }, (_, i) => ({
         key: `m${i}`,
@@ -4446,7 +4450,7 @@ export async function ciChecks(t: Helpers) {
       await git(w, "push", "-q", remote(JR, alice), "main");
       for (
         const t0 = Date.now();
-        Date.now() - t0 < 30_000 && !dispatchesFor(n0).length;
+        Date.now() - t0 < 30_000 && dispatchesFor(n0).length === 0;
       )
         await new Promise((r) => setTimeout(r, 250));
       eq(
@@ -4500,7 +4504,7 @@ export async function ciChecks(t: Helpers) {
           { status: 200 },
         )
       ).token;
-      expect(tw && tr, "tokens");
+      expect(tw !== undefined && tr !== undefined, "tokens");
       const A = `/api/v3/repos/acceptance/${JR}`;
       const as = (tok: string, method: string, path: string, body?: unknown) =>
         call(method, path, { auth: `Bearer ${tok}`, body });
@@ -4533,7 +4537,7 @@ export async function ciChecks(t: Helpers) {
         `push with the job token (contents: write): ${pushed.stderr}`,
       );
       const log = await call<RefLog[]>("GET", `/acceptance/repos/${JR}/log`, {
-        auth: `Bearer ${process.env.ACCEPTANCE_TOKEN || "api-test-token"}`,
+        auth: `Bearer ${TOKEN}`,
       });
       eq(
         log.json.at(-1)!.agent + " " + log.json.at(-1)!.ref,
@@ -4622,18 +4626,15 @@ export async function ciChecks(t: Helpers) {
 
   // End to end with the real runner (crates/runner), when it is built: the fake runner forwards
   // dispatches for e2e repositories to a runner this test starts with the gateway's secret.
-  // Where the build put it: CARGO_TARGET_DIR when set (scripts/build.ts), else target/.
-  const bin = join(
-    resolve(gw, "../..", process.env.CARGO_TARGET_DIR || "target"),
-    "release/githost-runner",
-  );
-  if (!existsSync(bin) || !runner.secret) {
+  // Where the build put it: scripts/build.ts's targetDir (CARGO_TARGET_DIR when set, else target/).
+  const bin = join(targetDir, "release/githost-runner");
+  if (!existsSync(bin) || runner.secret === "") {
     console.log(`SKIP ci: end to end (no ${bin})`);
     return;
   }
   // A runner built from other sources would test other code: fail, as serve refuses to start it.
   const stale = staleBinary("githost-runner", bin);
-  if (stale) throw new Error(stale);
+  if (stale !== null) throw new Error(stale);
   const E = `e2e${stamp}`;
   await ok("POST", "/api/repos", {
     body: { name: E, writers: [alice.name], readers: [rita.name] },
@@ -4658,7 +4659,10 @@ export async function ciChecks(t: Helpers) {
     const m = /^\/internal\/ci\/(git|workflows)\/([^/]+)\/([^/]+)/.exec(
       req.url!,
     );
-    if (m && (m[1] === "workflows" || req.url!.endsWith("/git-upload-pack"))) {
+    if (
+      m !== null &&
+      (m[1] === "workflows" || req.url!.endsWith("/git-upload-pack"))
+    ) {
       const k = `${m[1]} ${m[2]}/${m[3]}`;
       seenByRunner.set(k, (seenByRunner.get(k) ?? 0) + 1);
     }
@@ -4909,7 +4913,7 @@ export async function ciChecks(t: Helpers) {
           "deep\n",
           "artifact entry",
         );
-        expect(hello.summary_url, "hello has a summary");
+        expect(hello.summary_url !== null, "hello has a summary");
         const sum = await call("GET", `${A}/actions/jobs/${hello.id}/summary`, {
           auth: bearer(rita),
         });
@@ -5367,7 +5371,7 @@ export async function ciChecks(t: Helpers) {
                 t.repository.full_name === `acceptance/${NT}` &&
                 re.test(t.subject.title),
             );
-            if (ts.length) return ts;
+            if (ts.length > 0) return ts;
           }
           throw new Error(`no notification ${re} for ${who.name}`);
         };
@@ -5471,7 +5475,7 @@ export async function ciChecks(t: Helpers) {
             await new Promise((r) => setTimeout(r, 500))
           ) {
             const v = await f();
-            if (v) return v;
+            if (v !== false && v !== undefined) return v;
           }
           throw new Error(
             `timed out: ${what}: ${JSON.stringify(await runs())}`,
@@ -5703,7 +5707,7 @@ export async function ciChecks(t: Helpers) {
           ).workflow_runs[0];
           if (run?.status === "completed") break;
         }
-        expect(run, "no tok.yml run");
+        expect(run !== undefined, "no tok.yml run");
         const job = must(
           (
             await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
@@ -5904,7 +5908,7 @@ export async function ciChecks(t: Helpers) {
           ).workflow_runs[0];
           if (run?.status === "completed") break;
         }
-        expect(run, "no vars.yml run");
+        expect(run !== undefined, "no vars.yml run");
         const jobs = (
           await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
             auth: bearer(rita),
@@ -6003,7 +6007,7 @@ export async function ciChecks(t: Helpers) {
             ).workflow_runs[0];
             if (run?.status === "completed") break;
           }
-          expect(run, "no cache.yml run");
+          expect(run !== undefined, "no cache.yml run");
           const job = must(
             (
               await ok<Jobs>("GET", `${A}/actions/runs/${run.id}/jobs`, {
@@ -6182,7 +6186,7 @@ export async function ciChecks(t: Helpers) {
         const f = [
           ...r.text.matchAll(/id="f(\d+)-h"[^>]*>([\s\S]*?)<\/h3>/g),
         ].find((m) => m[2]?.replace(/<[^>]+>/g, "") === "src/calc.txt");
-        expect(f, `no src/calc.txt on the Files tab`);
+        expect(f !== undefined, `no src/calc.txt on the Files tab`);
         const row = r.text.indexOf(`id="f${f[1]}-RIGHT3"`);
         const next = r.text.indexOf(`id="f${f[1]}-RIGHT4"`);
         const msg = r.text.indexOf(

@@ -16,7 +16,8 @@ interface Pull {
   merged: boolean;
   merge_commit_sha: string;
   merged_by?: { login: string } | null;
-  merge_queue_entry: unknown;
+  /** Its merge queue entry, or null when it isn't queued. */
+  merge_queue_entry: Entry | null;
 }
 interface MergeGroup {
   base_sha: string;
@@ -26,8 +27,9 @@ interface MergeGroup {
 interface QueueEntry {
   pull_number: number;
   state: string;
-  position?: number;
-  merge_group?: MergeGroup | null;
+  position: number;
+  /** null until its group is built. */
+  merge_group: MergeGroup | null;
 }
 interface Queue {
   entries: QueueEntry[];
@@ -96,7 +98,7 @@ export async function mergeQueue(t: Helpers) {
   };
   const wait = async <T>(
     f: () => Promise<T>,
-    okf: (v: T) => unknown,
+    okf: (v: T) => boolean,
     what: string,
     ms = 60_000,
   ): Promise<T> => {
@@ -139,7 +141,10 @@ export async function mergeQueue(t: Helpers) {
       body: { query, variables },
     });
     eq(r.status, 200, `graphql ${r.text}`);
-    expect(!r.json.errors, `graphql errors: ${JSON.stringify(r.json.errors)}`);
+    expect(
+      r.json.errors === undefined,
+      `graphql errors: ${JSON.stringify(r.json.errors)}`,
+    );
     return r.json.data;
   };
   // gh pr merge's own queries (cli/cli pkg/cmd/pr/merge): it reads isMergeQueueEnabled and, on a
@@ -177,7 +182,7 @@ export async function mergeQueue(t: Helpers) {
             (e) =>
               e.pull_number === n &&
               e.state === "AWAITING_CHECKS" &&
-              e.merge_group,
+              e.merge_group !== null,
           ),
         `group for #${n}`,
       )
@@ -264,13 +269,13 @@ export async function mergeQueue(t: Helpers) {
       await ci(p1.head.sha, "success");
       await wait(
         () => pull(p1.number),
-        (p) => p.merge_queue_entry,
+        (p) => p.merge_queue_entry !== null,
         "#1 enters",
       );
       await ci(p2.head.sha, "success");
       await wait(
         () => pull(p2.number),
-        (p) => p.merge_queue_entry,
+        (p) => p.merge_queue_entry !== null,
         "#2 enters",
       );
       const view = await ghView(alice, p1.number);

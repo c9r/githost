@@ -88,7 +88,7 @@ interface Issue {
   assignees: User[];
   comments: number;
   reactions: Reactions;
-  pull_request?: { url: string; merged_at: string | null };
+  pull_request?: { url: string; merged_at: string | null } | undefined;
   viewer: Viewer;
 }
 interface Pull extends Issue {
@@ -169,7 +169,7 @@ interface SourceIssue {
   closed_at: string;
   user: User;
   repository: Repo;
-  pull_request?: { merged_at: string | null };
+  pull_request?: { merged_at: string | null } | undefined;
 }
 interface TimelineEvent {
   event: string;
@@ -422,7 +422,8 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         auth: bearer(rita),
       });
       expect(
-        got.pull_request && got.pull_request.url.endsWith(`/pulls/${n1}`),
+        got.pull_request !== undefined &&
+          got.pull_request.url.endsWith(`/pulls/${n1}`),
         "a PR is an issue with pull_request",
       );
       const all = await call<Issue[]>(
@@ -749,7 +750,10 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       const opened = f.events.find(
         (e) => e.type === "issues" && e.action === "opened" && e.number === i2,
       );
-      expect(opened && opened.agent === rita.name, "issues.opened by rita");
+      expect(
+        opened !== undefined && opened.agent === rita.name,
+        "issues.opened by rita",
+      );
       expect(
         opened.notify.participants.some(
           (p) => p.login === alice.name && p.reason === "mention",
@@ -760,7 +764,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         (e) => e.type === "issue_comment" && e.action === "created",
       );
       expect(
-        comm && comm.agent === alice.name && comm.comment === cm.id,
+        comm !== undefined &&
+          comm.agent === alice.name &&
+          comm.comment === cm.id,
         "issue_comment.created by alice",
       );
       for (const [t, a] of [
@@ -926,7 +932,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       const asIssue = await ok<Issue>("GET", api(`/issues/${pr.number}`), {
         auth: bearer(rita),
       });
-      expect(asIssue.pull_request, "PR as issue");
+      expect(asIssue.pull_request !== undefined, "PR as issue");
       const list = await ok<Pull[]>("GET", api("/pulls?state=open"), {
         auth: bearer(rita),
       });
@@ -966,7 +972,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       );
       expect(
         files.some(
-          (f) => f.filename === "b.txt" && f.status && f.additions === 1,
+          (f) => f.filename === "b.txt" && f.status !== "" && f.additions === 1,
         ),
         `files ${JSON.stringify(files)}`,
       );
@@ -1439,7 +1445,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       vw = await view(rita);
       expect(
         vw.can_merge === false &&
-          vw.reasons.can_merge?.reason &&
+          (vw.reasons.can_merge?.reason ?? "") !== "" &&
           vw.can_label === false &&
           vw.can_edit === false &&
           vw.can_comment === true,
@@ -1943,11 +1949,11 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
     async () => {
       const until = async <T>(
         what: string,
-        f: () => Promise<T>,
-      ): Promise<NonNullable<T>> => {
+        f: () => Promise<T | null>,
+      ): Promise<T> => {
         for (let i = 0; i < 60; i++) {
           const v = await f();
-          if (v) return v;
+          if (v !== null) return v;
           await new Promise((res) => setTimeout(res, 250));
         }
         throw new Error(`timed out waiting for ${what}`);
@@ -2030,12 +2036,14 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       // A mention reaches the mentioned agent's inbox (platform's notifications).
       const title = `ping ${Date.now()}`;
       await mk2(title, `@${rita.name} please look`);
-      const th = await until("rita's notification", async () =>
-        (
-          await ok<Notification[]>("GET", "/api/v3/notifications?all=true", {
-            auth: bearer(rita),
-          })
-        ).find((t) => t.subject.title === title),
+      const th = await until(
+        "rita's notification",
+        async () =>
+          (
+            await ok<Notification[]>("GET", "/api/v3/notifications?all=true", {
+              auth: bearer(rita),
+            })
+          ).find((t) => t.subject.title === title) ?? null,
       );
       eq(
         [th.reason, th.subject.type],
@@ -2108,7 +2116,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
           (e) =>
             e.event === "cross-referenced" &&
             e.source?.issue?.number === pr.number &&
-            e.source?.issue?.pull_request,
+            e.source?.issue?.pull_request !== undefined,
         ),
         `issue ← pull request ${JSON.stringify(tl3.map((e) => e.event))}`,
       );
@@ -2271,7 +2279,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         ).users
           .map((u) => lc(u.login))
           .sort();
-        if (asked.length) break;
+        if (asked.length > 0) break;
         await new Promise((res) => setTimeout(res, 250));
       }
       eq(asked, [lc(bob.name), lc(walt.name)].sort(), "owners asked");
@@ -2515,7 +2523,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         auth: bearer(alice),
         body: { title: "People", head: "people", base: "main" },
       });
-      const who = (u: User | null) => (u ? [u.login, u.type] : null);
+      const who = (u: User | null) => (u !== null ? [u.login, u.type] : null);
       const want = [
         [[alice.name, "Bot"], null], // the id+login form
         [[walt.name, "Bot"], null], // the older login-only form
@@ -2825,7 +2833,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
           })
         ).find((e) => e.event === "head_ref_deleted")?.actor?.login ?? null;
       let by!: string | null;
-      for (let i = 0; i < 60 && !(by = await deletedBy(fy(0))); i++)
+      for (let i = 0; i < 60 && (by = await deletedBy(fy(0))) === null; i++)
         await new Promise((res) => setTimeout(res, 500));
       eq(by, rita.name, "the event marks the first, attributed to the deleter");
       eq(await deletedBy(fy(5)), null, "the sixth is past the event's list");
@@ -2928,7 +2936,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         for (let i = 0; i < 40; i++) {
           const r = await call("GET", path, {
             auth: bearer(walt),
-            headers: tag ? { "if-none-match": tag } : {},
+            headers: tag !== null && tag !== "" ? { "if-none-match": tag } : {},
           });
           if (r.status === 304) return { tag, r, full: null };
           eq(r.status, 200, `${path}: ${r.status} ${r.text}`);

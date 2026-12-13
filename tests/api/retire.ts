@@ -46,7 +46,7 @@ export async function run(t: Helpers) {
   const { check, eq, ok, call, git, sh, tmp, bearer, remote, R } = t;
   const poll = async <T>(
     f: () => Promise<T>,
-    okf: (v: T) => unknown,
+    okf: (v: T) => boolean,
     what: string,
   ) => {
     const t0 = Date.now();
@@ -204,12 +204,13 @@ export async function run(t: Helpers) {
   });
   const S = `/api/v3/repos/${stranger.name}/${sideName}`;
   for (const login of [person.name, leadLogin, pleadLogin, workerLogin]) {
-    const inv = await ok<{ id?: number } | null>(
+    // 201 with the invitation to accept, or 204 (no body: null) when added at once.
+    const inv = await ok<{ id: number } | null>(
       "PUT",
       `${S}/collaborators/${login}`,
       { ...as(stranger), body: { permission: "push" } },
     );
-    if (inv && typeof inv.id === "number")
+    if (inv !== null)
       await ok(
         "PATCH",
         `/api/v3/users/${login}/repository_invitations/${inv.id}`,

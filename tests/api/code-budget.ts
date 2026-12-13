@@ -214,7 +214,7 @@ export async function run(t: Helpers) {
             const h = /<= Recv header: x-githost-subrequests: (\d+)/i.exec(
               l,
             )?.[1];
-            if (h !== undefined && req && !headed) {
+            if (h !== undefined && req !== null && !headed) {
               headed = true;
               const [method, path] = req;
               const k =
@@ -234,7 +234,12 @@ export async function run(t: Helpers) {
             `git ${args[0]}: ${req?.join(" ")}: no x-githost-subrequests header`,
           );
           rmSync(trace, { force: true });
-          resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr, seen });
+          resolve({
+            code: err !== null ? (err.code ?? 1) : 0,
+            stdout,
+            stderr,
+            seen,
+          });
         },
       );
     });
@@ -244,7 +249,7 @@ export async function run(t: Helpers) {
     if (typeof cwd === "object") cwd = args.shift()!;
     const r = await traced(cwd, args, suffix);
     // BUD_DEBUG=1: each git command's requests and counts.
-    if (process.env.BUD_DEBUG)
+    if ((process.env.BUD_DEBUG ?? "") !== "")
       console.log(
         `DEBUG git ${args
           .filter((a) => !a.startsWith("http"))
@@ -273,7 +278,7 @@ export async function run(t: Helpers) {
       "commit",
       "-qm",
       msg,
-      ...(email ? [`--author=T <${email}>`] : []),
+      ...(email !== undefined ? [`--author=T <${email}>`] : []),
     );
     return git(w, "rev-parse", "HEAD");
   };
@@ -310,7 +315,7 @@ export async function run(t: Helpers) {
     // Half the authors are githost's own address for alice: blame and branches look up accounts.
     await commit(
       `h: change line ${i}`,
-      i % 2 ? `${alice.name}@githost` : undefined,
+      i % 2 !== 0 ? `${alice.name}@githost` : undefined,
     );
   }
   // A branch 300 commits ahead with 400 files changed (past compare's 250 commits and 300 files).
@@ -334,7 +339,7 @@ export async function run(t: Helpers) {
     );
   await new Promise<void>((resolve, reject) => {
     const p = execFile("git", ["update-ref", "--stdin"], { cwd: w }, (e) =>
-      e ? reject(e) : resolve(),
+      e !== null ? reject(e) : resolve(),
     );
     p.stdin!.end(refLines.join("\n") + "\n");
   });
@@ -631,7 +636,7 @@ export async function run(t: Helpers) {
       ] as [string, Record<string, string>][]) {
         const first = await get(p, rita, h);
         const etag = first.res.headers.get("etag");
-        expect(etag, `${p}: no ETag`);
+        expect(etag !== null && etag !== "", `${p}: no ETag`);
         const res = await fetch(BASE + p, {
           headers: { authorization: bearer(rita), ...h, "if-none-match": etag },
         });
