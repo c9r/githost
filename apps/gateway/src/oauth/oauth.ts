@@ -500,9 +500,9 @@ async function personal(req: Request, env: Env, url: URL): Promise<Response> {
     const r = await unseal<Sealed>(
       secret,
       "oauth-authorize",
-      url.searchParams.get("req"),
+      url.searchParams.get("req") ?? undefined,
     );
-    return r === null
+    return r === undefined
       ? json(
           {
             message:
@@ -522,9 +522,9 @@ async function personal(req: Request, env: Env, url: URL): Promise<Response> {
     const r = await unseal<Sealed>(
       secret,
       "oauth-authorize",
-      typeof body.req === "string" ? body.req : null,
+      typeof body.req === "string" ? body.req : undefined,
     );
-    if (r === null)
+    if (r === undefined)
       return json(
         {
           message:

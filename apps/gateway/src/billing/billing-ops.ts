@@ -41,26 +41,26 @@ async function startCheckout(
 ): Promise<{ url: string }> {
   const { sql, account: a, stripe: cfg } = access;
   const price = cfg.plans.plans[o.plan]?.stripePrice;
-  if (!price)
+  if (price === undefined || price === "")
     throw new Refusal(
       422,
       "plan " + o.plan + " can't be bought here (it has no Stripe price)",
     );
-  if (BillingSql.selectEntitled(sql, a.id))
+  if (BillingSql.selectEntitled(sql, a.id) !== undefined)
     throw new Refusal(
       409,
       "this account already has a subscription: change or cancel it in the billing portal",
     );
   const meta = { [META_ACCOUNT]: a.login, [META_ACCOUNT_ID]: String(a.id) };
   let billing = BillingSql.select(sql, a.id);
-  if (!billing) {
+  if (billing === undefined) {
     // The idempotency key gives a concurrent first checkout the same customer, not a second one;
     // and the insert keeps whichever was recorded first (the DO interleaves at awaits).
     const c = await BillingStripe.stripe<{ id: string }>(
       cfg,
       "POST",
       "/v1/customers",
-      { name: a.name || a.login, metadata: meta },
+      { name: a.name !== "" ? a.name : a.login, metadata: meta },
       "githost-customer-" + a.id,
     );
     billing = BillingSql.insert(sql, { accountId: a.id, customerId: c.id });
@@ -80,7 +80,7 @@ async function startCheckout(
       cancel_url: o.cancelUrl,
     },
   );
-  if (!s.url)
+  if (s.url === null || s.url === "")
     throw new BillingStripe.StripeError(
       502,
       "Stripe returned a Checkout Session without a URL",
@@ -94,7 +94,7 @@ async function startPortal(
   returnUrl: string,
 ): Promise<{ url: string }> {
   const billing = BillingSql.select(access.sql, access.account.id);
-  if (!billing)
+  if (billing === undefined)
     throw new Refusal(
       409,
       "this account has no billing record yet: upgrade first",
@@ -124,7 +124,8 @@ function acceptEvent(
   ev: Billing.EventPointer,
 ): Billing.Acceptance {
   const { sql, account: a } = access;
-  if (BillingSql.selectEvent(sql, a.id, ev.id)) return { outcome: "duplicate" };
+  if (BillingSql.selectEvent(sql, a.id, ev.id) !== undefined)
+    return { outcome: "duplicate" };
   const refuse = (reason: string): Billing.Acceptance => {
     BillingSql.insertEvent(sql, {
       accountId: a.id,
@@ -148,7 +149,8 @@ function acceptEvent(
   if (ev.accountId !== null && ev.accountId !== String(a.id))
     return refuse("the event names another account id");
   const billing = BillingSql.select(sql, a.id);
-  if (!billing) return refuse("this account recorded no Stripe customer");
+  if (billing === undefined)
+    return refuse("this account recorded no Stripe customer");
   if (ev.customer !== billing.customerId)
     return refuse("the event's customer isn't this account's");
   let outcome: Billing.Acceptance = { outcome: "queued" };
@@ -157,7 +159,7 @@ function acceptEvent(
       BillingSql.update(sql, { accountId: a.id, paymentFailedAt: Date.now() });
     if (ev.type === "invoice.paid")
       BillingSql.update(sql, { accountId: a.id, paymentFailedAt: null });
-    if (!ev.subscription) {
+    if (ev.subscription === null || ev.subscription === "") {
       BillingSql.insertEvent(sql, {
         accountId: a.id,
         eventId: ev.id,
@@ -208,7 +210,12 @@ async function applyEvent(
     );
     return { refused: reason };
   };
-  if (!billing || !ev.subscription) return refuse("nothing to apply");
+  if (
+    billing === undefined ||
+    ev.subscription === null ||
+    ev.subscription === ""
+  )
+    return refuse("nothing to apply");
   const sub = await BillingStripe.stripe<BillingStripe.StripeSubscription>(
     access.stripe,
     "GET",
@@ -216,8 +223,9 @@ async function applyEvent(
   );
   if (BillingStripe.idOf(sub.customer) !== billing.customerId)
     return refuse("the subscription's customer isn't this account's");
-  const owner = sub.metadata?.[META_ACCOUNT];
-  if (owner && owner.toLowerCase() !== a.login.toLowerCase())
+  // Metadata without an owner (or an empty one) names nobody; one naming another account refuses.
+  const owner = sub.metadata?.[META_ACCOUNT] ?? "";
+  if (owner !== "" && owner.toLowerCase() !== a.login.toLowerCase())
     return refuse("the subscription names another account");
   const item = sub.items?.data?.[0];
   const before = currentPlan(access.env, sql, a.login).name;
@@ -302,8 +310,11 @@ function failEvent(
  */
 function entitledPlan(access: Billing.Access): string {
   const row = BillingSql.selectEntitled(access.sql, access.account.id);
-  const byPrice = row?.priceId ? planByPrice(access.env, row.priceId) : null;
-  if (row && !byPrice)
+  const byPrice =
+    row !== undefined && row.priceId !== null && row.priceId !== ""
+      ? planByPrice(access.env, row.priceId)
+      : null;
+  if (row !== undefined && (byPrice === null || byPrice === ""))
     console.warn(
       "stripe: subscription " +
         row.subscriptionId +
@@ -366,20 +377,24 @@ function view(access: Billing.Access): Billing.View {
     plan: currentPlan(env, sql, a.login).name,
     plans: Object.entries(cfg.plans.plans).map(([name, p]) => ({
       name,
-      label: p.label || name,
+      label: p.label !== "" ? p.label : name,
       price: p.price ?? null,
       description: p.description ?? null,
-      purchasable: !!p.stripePrice,
+      purchasable: p.stripePrice !== undefined && p.stripePrice !== "",
     })),
-    hasCustomer: !!b,
-    subscription: s
-      ? {
-          status: s.status,
-          plan: s.priceId ? (planByPrice(env, s.priceId) ?? null) : null,
-          cancelAtPeriodEnd: !!s.cancelAtPeriodEnd,
-          currentPeriodEnd: s.currentPeriodEnd,
-        }
-      : null,
+    hasCustomer: b !== undefined,
+    subscription:
+      s !== undefined
+        ? {
+            status: s.status,
+            plan:
+              s.priceId !== null && s.priceId !== ""
+                ? (planByPrice(env, s.priceId) ?? null)
+                : null,
+            cancelAtPeriodEnd: s.cancelAtPeriodEnd !== 0,
+            currentPeriodEnd: s.currentPeriodEnd,
+          }
+        : null,
     paymentFailedAt: b?.paymentFailedAt ?? null,
   };
 }

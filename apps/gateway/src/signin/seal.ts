@@ -9,8 +9,8 @@ export const b64url = (b: Uint8Array): string => {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 };
 
-export function unb64url(s: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9_-]*$/.test(s)) return null;
+export function unb64url(s: string): Uint8Array | undefined {
+  if (!/^[A-Za-z0-9_-]*$/.test(s)) return undefined;
   try {
     const bin = atob(
       s.replace(/-/g, "+").replace(/_/g, "/") +
@@ -18,7 +18,7 @@ export function unb64url(s: string): Uint8Array | null {
     );
     return Uint8Array.from(bin, (c) => c.charCodeAt(0));
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -37,7 +37,7 @@ export async function sha256b64url(s: string): Promise<string> {
 const keys = new Map<string, Promise<CryptoKey>>();
 function hmacKey(secret: string): Promise<CryptoKey> {
   let k = keys.get(secret);
-  if (!k) {
+  if (k === undefined) {
     // Domain-separated from any other use of the same secret.
     k = crypto.subtle.importKey(
       "raw",
@@ -73,17 +73,25 @@ export async function seal(
   return `${body}.${b64url(sig)}`;
 }
 
-/** The sealed value, or null if it was tampered with, is for another use, or has expired. */
+/** The sealed value, or undefined if it's missing, was tampered with, is for another use, or has expired. */
 export async function unseal<T extends Record<string, unknown>>(
   secret: string,
   use: string,
-  sealed: string | null,
-): Promise<T | null> {
-  if (!sealed || sealed.length > 4096) return null;
+  sealed: string | undefined,
+): Promise<T | undefined> {
+  if (sealed === undefined || sealed === "" || sealed.length > 4096)
+    return undefined;
   const [body, sig, extra] = sealed.split(".");
-  if (!body || !sig || extra !== undefined) return null;
+  if (
+    body === undefined ||
+    body === "" ||
+    sig === undefined ||
+    sig === "" ||
+    extra !== undefined
+  )
+    return undefined;
   const s = unb64url(sig);
-  if (!s) return null;
+  if (s === undefined) return undefined;
   if (
     !(await crypto.subtle.verify(
       "HMAC",
@@ -92,22 +100,24 @@ export async function unseal<T extends Record<string, unknown>>(
       new TextEncoder().encode(body),
     ))
   )
-    return null;
+    return undefined;
   const raw = unb64url(body);
-  if (!raw) return null;
-  let v: Record<string, unknown>;
+  if (raw === undefined) return undefined;
+  let v: unknown;
   try {
     v = JSON.parse(new TextDecoder().decode(raw));
   } catch {
-    return null;
+    return undefined;
   }
   if (
-    !v ||
     typeof v !== "object" ||
+    v === null ||
+    !("use" in v) ||
     v.use !== use ||
+    !("exp" in v) ||
     typeof v.exp !== "number" ||
     v.exp <= Date.now()
   )
-    return null;
+    return undefined;
   return v as T;
 }

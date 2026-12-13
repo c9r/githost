@@ -2546,7 +2546,7 @@ export class Account extends DurableObject<Env> {
     );
     // The actor queue (accounts/queue): aspects' serialized work, a bounded batch per alarm. It
     // exists only with billing on; queued work waits while billing is switched off.
-    if (BillingStripe.stripeConfig(this.env) !== null)
+    if (BillingStripe.stripeConfig(this.env) !== undefined)
       await QueueOps.drain(
         { sql: this.sql, storage: this.ctx.storage },
         (message, row) =>
@@ -3241,7 +3241,7 @@ export class Account extends DurableObject<Env> {
   private billingAccess(): Billing.Access | null {
     const stripe = BillingStripe.stripeConfig(this.env);
     const account = this.info();
-    if (stripe === null || account === undefined || account.type === "Bot")
+    if (stripe === undefined || account === undefined || account.type === "Bot")
       return null;
     return {
       env: this.env,
@@ -3295,7 +3295,7 @@ export class Account extends DurableObject<Env> {
    * With billing off there is nothing to cancel.
    */
   billingCancelForDeletion(): Promise<Billing.Result<{ canceled: string[] }>> {
-    if (BillingStripe.stripeConfig(this.env) === null)
+    if (BillingStripe.stripeConfig(this.env) === undefined)
       return Promise.resolve({ ok: true, value: { canceled: [] } });
     return this.billing((access) => BillingOps.cancelForDeletion(access));
   }
@@ -3303,7 +3303,7 @@ export class Account extends DurableObject<Env> {
   private async billing<T>(
     fn: (access: Billing.Access) => Promise<T>,
   ): Promise<Billing.Result<T>> {
-    if (BillingStripe.stripeConfig(this.env) === null)
+    if (BillingStripe.stripeConfig(this.env) === undefined)
       return { ok: false, status: 404, error: "billing is not configured" };
     const access = this.billingAccess();
     if (access === null)

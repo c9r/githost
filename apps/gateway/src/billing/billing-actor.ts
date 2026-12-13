@@ -21,30 +21,27 @@ async function receiveBillingMessage(
   message: BillingMessage,
   row: Queue.Row,
 ): Promise<Queue.Receipt> {
-  switch (message.type) {
-    case "billing/apply-event": {
-      // Billing switched off (or the account gone) since the event was queued: nothing to apply.
-      if (!access) return { done: true };
-      try {
-        await BillingOps.applyEvent(access, message.event);
-        return { done: true };
-      } catch (e) {
-        if (!(e instanceof BillingStripe.StripeError)) throw e;
-        if (row.attempts + 1 >= MAX_ATTEMPTS) {
-          BillingOps.failEvent(access, message.event, e.message);
-          return { done: true };
-        }
-        console.warn(
-          "stripe " +
-            message.event.id +
-            ": attempt " +
-            (row.attempts + 1) +
-            ": " +
-            e.message,
-        );
-        return { done: false, retryAt: Date.now() + retryDelay(row.attempts) };
-      }
+  // "billing/apply-event", the only message so far.
+  // Billing switched off (or the account gone) since the event was queued: nothing to apply.
+  if (access === null) return { done: true };
+  try {
+    await BillingOps.applyEvent(access, message.event);
+    return { done: true };
+  } catch (e) {
+    if (!(e instanceof BillingStripe.StripeError)) throw e;
+    if (row.attempts + 1 >= MAX_ATTEMPTS) {
+      BillingOps.failEvent(access, message.event, e.message);
+      return { done: true };
     }
+    console.warn(
+      "stripe " +
+        message.event.id +
+        ": attempt " +
+        (row.attempts + 1) +
+        ": " +
+        e.message,
+    );
+    return { done: false, retryAt: Date.now() + retryDelay(row.attempts) };
   }
 }
 

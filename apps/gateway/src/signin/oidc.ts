@@ -2,7 +2,12 @@
 // A callback makes a fixed number of fetches: OIDC 3 at most (the token endpoint, plus discovery
 // and JWKS when this isolate hasn't cached them), GitHub 3 (token, user, emails).
 
-import { GOOGLE_ISSUER, type Provider } from "./providers";
+import {
+  GOOGLE_ISSUER,
+  type GitHubProvider,
+  type OidcProvider,
+  type Provider,
+} from "./providers";
 import { unb64url } from "./seal";
 import type { External } from "./signin";
 
@@ -71,7 +76,7 @@ const isHttps = (u: unknown, issuer: string): u is string => {
 
 export async function discover(issuer: string): Promise<Discovery> {
   const hit = discoveries.get(issuer);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.doc;
+  if (hit !== undefined && Date.now() - hit.at < CACHE_MS) return hit.doc;
   const doc = await getJson(
     `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`,
   );
@@ -107,7 +112,8 @@ export async function discover(issuer: string): Promise<Discovery> {
 async function jwks(uri: string, fresh: boolean): Promise<JsonWebKey[]> {
   const hit = jwksCache.get(uri);
   // A key id we don't know refreshes the set, but at most once a minute (rotation, not abuse).
-  if (hit && Date.now() - hit.at < (fresh ? 60_000 : CACHE_MS)) return hit.keys;
+  if (hit !== undefined && Date.now() - hit.at < (fresh ? 60_000 : CACHE_MS))
+    return hit.keys;
   const doc = (await getJson(uri)) as { keys?: unknown };
   if (!Array.isArray(doc.keys))
     throw new SignInError("provider", "JWKS has no keys");
@@ -134,12 +140,16 @@ const ALGS: Record<
   },
 };
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
 function decodePart(s: string): Record<string, unknown> {
   const b = unb64url(s);
-  if (!b) throw new SignInError("token", "ID token isn't base64url");
+  if (b === undefined)
+    throw new SignInError("token", "ID token isn't base64url");
   try {
-    const v = JSON.parse(new TextDecoder().decode(b));
-    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    const v: unknown = JSON.parse(new TextDecoder().decode(b));
+    if (isRecord(v)) return v;
   } catch {
     // fall through
   }
@@ -166,7 +176,7 @@ export async function verifyIdToken(
     head === undefined ||
     body === undefined ||
     signature === undefined ||
-    more.length
+    more.length > 0
   )
     throw new SignInError("token", "ID token isn't a JWS");
   const header = decodePart(head);
@@ -175,26 +185,28 @@ export async function verifyIdToken(
   if (header.crit !== undefined)
     throw new SignInError("token", "ID token has critical header extensions");
   const alg = ALGS[String(header.alg)];
-  if (!alg)
+  if (alg === undefined)
     throw new SignInError(
       "token",
       `ID token algorithm ${String(header.alg)} isn't accepted`,
     );
   const sig = unb64url(signature);
-  if (!sig)
+  if (sig === undefined)
     throw new SignInError("token", "ID token signature isn't base64url");
-  const kid = typeof header.kid === "string" ? header.kid : null;
+  const kid = typeof header.kid === "string" ? header.kid : undefined;
+  /** A JWKS member's use or alg as the IdP's JSON may send it: null or "" counts as none given. */
+  const unset = (v: unknown) => v === undefined || v === null || v === "";
   const pick = (keys: JsonWebKey[]) =>
     keys.filter(
       (k) =>
         k.kty === alg.kty &&
-        (!k.use || k.use === "sig") &&
-        (!k.alg || k.alg === header.alg) &&
-        (kid === null || (k as { kid?: string }).kid === kid),
+        (unset(k.use) || k.use === "sig") &&
+        (unset(k.alg) || k.alg === header.alg) &&
+        (kid === undefined || (k as { kid?: string }).kid === kid),
     );
   let candidates = pick(await jwks(o.jwksUri, false));
-  if (!candidates.length) candidates = pick(await jwks(o.jwksUri, true));
-  if (!candidates.length)
+  if (candidates.length === 0) candidates = pick(await jwks(o.jwksUri, true));
+  if (candidates.length === 0)
     throw new SignInError(
       "token",
       "no key in the issuer's JWKS matches the ID token",
@@ -250,7 +262,11 @@ export async function verifyIdToken(
     throw new SignInError("token", "ID token isn't valid yet");
   if (typeof claims.nonce !== "string" || claims.nonce !== o.nonce)
     throw new SignInError("nonce", "ID token's nonce isn't the one sent");
-  if (typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 255)
+  if (
+    typeof claims.sub !== "string" ||
+    claims.sub === "" ||
+    claims.sub.length > 255
+  )
     throw new SignInError("token", "ID token has no subject");
   return claims;
 }
@@ -263,7 +279,7 @@ export async function authorizeUrl(
   const u = new URL(
     p.kind === "github"
       ? `${p.web}/login/oauth/authorize`
-      : (await discover(p.issuer!)).authorization_endpoint,
+      : (await discover(p.issuer)).authorization_endpoint,
   );
   const q = u.searchParams;
   q.set("client_id", p.clientId);
@@ -316,7 +332,7 @@ async function exchange(
   });
   let v: Record<string, unknown> = {};
   try {
-    v = (await res.json()) as Record<string, unknown>;
+    v = await res.json<Record<string, unknown>>();
   } catch {
     // not JSON
   }
@@ -330,14 +346,18 @@ async function exchange(
 }
 
 const localPart = (email: string | null) =>
-  email ? email.slice(0, email.indexOf("@")) : "";
+  email !== null ? email.slice(0, email.indexOf("@")) : "";
+
+/** The first of these that isn't "", else "". */
+const firstNonEmpty = (...xs: string[]): string =>
+  xs.find((x) => x !== "") ?? "";
 
 /** Finish an OIDC sign-in: exchange the code, verify the ID token. */
 export async function oidcCallback(
-  p: Provider,
+  p: OidcProvider,
   o: { code: string; redirectUri: string; verifier: string; nonce: string },
 ): Promise<External> {
-  const d = await discover(p.issuer!);
+  const d = await discover(p.issuer);
   const tok = await exchange(
     d.token_endpoint,
     p,
@@ -379,16 +399,16 @@ export async function oidcCallback(
     issuer: d.issuer,
     subject: c.sub as string,
     email,
-    emails: email ? [email] : [],
+    emails: email !== null ? [email] : [],
     unverifiedEmail: raw !== null && !verified,
     name,
-    suggest: pref || localPart(email) || name,
+    suggest: firstNonEmpty(pref, localPart(email), name),
   };
 }
 
 /** Finish a GitHub sign-in: exchange the code, read the user and their verified emails. */
 export async function githubCallback(
-  p: Provider,
+  p: GitHubProvider,
   o: { code: string; redirectUri: string; verifier: string },
 ): Promise<External> {
   const tok = await exchange(
@@ -429,11 +449,11 @@ export async function githubCallback(
   const email = ok.find((e) => e.primary)?.email ?? ok[0]?.email ?? null;
   return {
     provider: p.id,
-    issuer: p.web!,
+    issuer: p.web,
     subject: String(user.id),
     email,
     emails: [...new Set(ok.map((e) => e.email))].slice(0, 20),
-    unverifiedEmail: !ok.length && list.length > 0,
+    unverifiedEmail: ok.length === 0 && list.length > 0,
     name: typeof user.name === "string" ? user.name : "",
     suggest: typeof user.login === "string" ? user.login : localPart(email),
   };

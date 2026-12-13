@@ -54,7 +54,7 @@ function anyIdentityWithEmail(
   sql: SqlStorage,
   emails: readonly string[],
 ): boolean {
-  if (!emails.length) return false;
+  if (emails.length === 0) return false;
   return (
     sql
       .exec(
@@ -124,7 +124,7 @@ function selectSetting(sql: SqlStorage, key: string): unknown {
   const r = sql
     .exec("SELECT value FROM SignInSetting WHERE key = ?", key)
     .next().value as { value: string } | undefined;
-  return r ? JSON.parse(r.value) : undefined;
+  return r !== undefined ? JSON.parse(r.value) : undefined;
 }
 
 function upsertSetting(sql: SqlStorage, key: string, value: unknown): void {
@@ -159,7 +159,7 @@ function selectOpenInvite(
   sql: SqlStorage,
   emails: readonly string[],
 ): SignIn.InviteVal | undefined {
-  if (!emails.length) return undefined;
+  if (emails.length === 0) return undefined;
   return sql
     .exec(
       "SELECT " +
