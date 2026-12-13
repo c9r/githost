@@ -65,7 +65,12 @@ export function shots(s: Seed): Shot[] {
     },
     { id: "docs", title: "Docs, signed in", path: "/docs" },
     { id: "docs-out", title: "Docs, signed out", path: "/docs", auth: false },
-    { id: "changelog", title: "Changelog, signed out", path: "/changelog", auth: false },
+    {
+      id: "changelog",
+      title: "Changelog, signed out",
+      path: "/changelog",
+      auth: false,
+    },
     { id: "needs-you", title: "Overview", path: "/" },
     {
       id: "needs-you-flash",
