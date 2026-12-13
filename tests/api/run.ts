@@ -211,7 +211,7 @@ let failures = 0;
 // earlier part left: a shard with such a part must have what it needs too (they run in PARTS order).
 // The final checks (serve leaves no state; the subrequest audit of every request this run made) end
 // every shard. Without --shard every part runs, in this order, as one run.
-const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "plans", "search", "delegation", "provenance", "conversation", "retire", "record", "files"];
+const PARTS = ["core", "accounts", "code", "ci", "v3", "acceptance", "budget", "agents", "tokens", "collab", "graphql", "releases", "forks", "limits", "plans", "search", "delegation", "provenance", "conversation", "retire", "record", "files", "mcp"];
 const NEEDS: Record<string, string[]> = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
   search: ["accounts"], // rita reads 60+ repositories (accounts' scale check) when search caps at 50
@@ -1027,6 +1027,8 @@ async function main() {
   if (part("record")) await (await import("./record.ts")).run(helpers);
   // Server-side commits: POST /files and GitHub's contents writes (tests/api/files.ts).
   if (part("files")) await (await import("./files.ts")).run(helpers);
+  // githost's MCP server for agents (tests/api/mcp.ts).
+  if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
   if (part("forks")) {
   await (await import("./forks.ts")).run(helpers);
   // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.

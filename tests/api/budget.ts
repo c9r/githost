@@ -181,6 +181,29 @@ export const CEILINGS: Record<string, number> = {
   "PUT /api/admin/orgs/{org}/members/{u}": 3,
   "PUT /api/admin/repos/{r}/grants/{u}": 3,
   "GET /api/admin/repos/{r}/tree-mirror": 4, // authorize ≤ 3 + the Repo DO's read (tests/api/files.ts)
+  // githost's MCP server (src/mcp/, tests/api/mcp.ts): a tool is its route called in-process, so
+  // its ceiling is the route's (mcp.ts checks each call costs exactly what the route does). The
+  // handshake, discover, notifications and refusals before any route cost nothing; tools/list
+  // verifies the token (+ its meter charge).
+  "MCP initialize": 0,
+  "MCP server/discover": 0,
+  "MCP ping": 0,
+  "MCP (notification)": 0,
+  "MCP (not a request)": 0,
+  "MCP (unknown method)": 0,
+  "MCP tools/call (unknown tool)": 0,
+  "MCP tools/list": 2,
+  "MCP tools/call repos": 2, // GET /api/repos
+  "MCP tools/call record": 4, // GET /api/repos/{r}/record
+  "MCP tools/call read_file": 4, // GET /api/repos/{r}/blob
+  "MCP tools/call list_tree": 4, // GET /api/repos/{r}/tree
+  "MCP tools/call log": 5, // GET /api/repos/{r}/commits
+  "MCP tools/call compare": 4, // GET /api/repos/{r}/compare
+  "MCP tools/call pull_request": 7, // GET /api/repos/{r}/pulls/{n}
+  "MCP tools/call pull_files": 5, // GET /api/repos/{r}/pulls/{n}/files
+  "MCP tools/call overlaps": 3, // GET /api/v3/repos/{o}/{r}/overlaps
+  "MCP tools/call search": 3, // GET /api/v3/search/code, one repository
+  "MCP tools/call commit_files": 5, // POST …/files: ≤ 5 with a stale tree mirror (tests/api/files.ts)
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
   "PUT /api/v3/notifications": 2,
@@ -259,6 +282,25 @@ export function routeOf(method: string, path: string): string | null {
   return null;
 }
 
+/**
+ * githost's MCP server (apps/gateway/src/mcp/): one path, so a request's key is its JSON-RPC
+ * method, and a tool call's is its tool: `MCP tools/call <name>`, `MCP <method>`.
+ */
+function mcpRouteOf(body: unknown): string {
+  let m: { method?: unknown; params?: { name?: unknown } } | null = null;
+  try {
+    m = typeof body === "string" ? JSON.parse(body) : null;
+  } catch {}
+  if (!m || Array.isArray(m) || typeof m.method !== "string") return "MCP (not a request)";
+  const method = m.method;
+  if (method === "tools/call") {
+    const k = `MCP tools/call ${m.params?.name ?? ""}`;
+    return k in CEILINGS ? k : "MCP tools/call (unknown tool)";
+  }
+  if (method.startsWith("notifications/")) return "MCP (notification)";
+  return `MCP ${method}` in CEILINGS ? `MCP ${method}` : "MCP (unknown method)";
+}
+
 /** Wrap the process's fetch so every platform request to `base` is recorded. */
 export function installRecorder(base: string) {
   const inner = globalThis.fetch;
@@ -268,7 +310,7 @@ export function installRecorder(base: string) {
     if (url.startsWith(base)) {
       const u = new URL(url);
       const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")).toUpperCase();
-      const r = routeOf(method, u.pathname);
+      const r = u.pathname === "/mcp" && method === "POST" ? mcpRouteOf(init?.body) : routeOf(method, u.pathname);
       // A 304 is its own entry, held to its route's ceiling (it must never cost more than the 200).
       // A conditional request that answered 200 is charged its rate limit after the answer: one
       // more call, its own entry, held to the route's ceiling + 1 (docs/API.md "Rate limits").
