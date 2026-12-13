@@ -3,7 +3,7 @@ title: "Run workflows with Actions"
 date: "2026-12-09"
 order: 1
 docs:
-  label: "CI: GitHub Actions workflows"
+  label: "Workflows"
   href: "/docs/using/ci"
 ---
 
