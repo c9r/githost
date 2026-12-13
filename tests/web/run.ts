@@ -4604,7 +4604,7 @@ try {
       const page = "/settings/agents";
       const r = await b.get(page);
       expect(
-        r.status === 200 && r.html.includes("Your agents"),
+        r.status === 200 && r.html.includes("Agents you started"),
         `${page}: ${r.status}`,
       );
       let v = await audit(page, r.html);
