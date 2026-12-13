@@ -142,14 +142,17 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.locals.me === null &&
     !isPublic &&
     repositoryRead(ctx.request.method, path);
-  // A truly anonymous GET of a repository's page (no session cookie, no Authorization) may be
-  // served from, and fill, the edge cache: keyed by the URL alone, so it never carries one
-  // visitor's page to another, and only such requests ever touch it.
+  // A truly anonymous GET of a repository's page may be served from, and fill, the edge cache:
+  // keyed by the URL alone, so only requests whose render depends on nothing but the URL may touch
+  // it. That means no Authorization and no Cookie header at all, not just no session: a render can
+  // read any cookie it's sent (the read-your-writes bookmark does today), and the next cookie
+  // someone adds that changes a page must not carry one visitor's page to another through here.
   const cacheable =
     read &&
     ctx.request.method === "GET" &&
     session === null &&
-    !ctx.request.headers.has("authorization");
+    !ctx.request.headers.has("authorization") &&
+    !ctx.request.headers.has("cookie");
   const cacheKey = new Request(ctx.url.origin + path + ctx.url.search);
   if (read) {
     try {
@@ -247,11 +250,15 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       "cache-control",
       `public, max-age=0, s-maxage=${STRANGER_TTL_S}`,
     );
+    // Counted now, and run after the response so the stranger isn't kept waiting for it.
     budget.spend("cache.put");
-    await caches
-      .open(STRANGER_CACHE)
-      .then((c) => c.put(cacheKey, stored))
-      .catch(() => undefined);
+    const { waitUntil } = await import("cloudflare:workers");
+    waitUntil(
+      caches
+        .open(STRANGER_CACHE)
+        .then((c) => c.put(cacheKey, stored))
+        .catch(() => undefined),
+    );
     res.headers.set("x-githost-cache", "miss");
     res.headers.set("x-githost-web-subrequests", String(budget.used));
   }
