@@ -384,10 +384,15 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
   commit(O, planner, "billing: status after the planning call", {
     "projects/billing/STATUS.md": "# Billing\n\nRegions still come from the legacy table. The move to geocoding is planned for the cutover week ines chooses; the mapping is written and tested.\n",
   }, ago(9 * H));
+  // Its pushes at their commits' times, not at the clock's "1 min ago" (which reads "just now" or
+  // "1 min ago" by a second's timing, so the shots would differ run to run); then the clock as it was.
+  await clock(9 * H);
   git(O, "push", "-q", "origin", "main");
   git(O, "checkout", "-q", "-b", "project/geocoding");
   commit(O, builder, "geocoding: reverse lookups in review", { "projects/geocoding/STATUS.md": "# Geocoding\n\nForward lookups are live at 38 ms p95. Reverse lookups are in review; tile prefetch is next.\n" }, ago(3 * H));
+  await clock(3 * H);
   git(O, "remote", "set-url", "origin", url("orbit", builder)); git(O, "push", "-q", "origin", "HEAD");
+  await clock(1);
   // The summary is computed after ref updates; wait for it (bounded) so the shots show the record.
   for (let i = 0; i < 40; i++) {
     const r = (await api("GET", "/api/repos/orbit/record").catch(() => null)) as unknown as { pending: boolean; computed_at: number | null; branches: { name: string }[] } | null;
