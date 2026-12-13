@@ -84,6 +84,8 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/repos/{r}/record": 4,
   // A board (src/repo/record.ts readBoard): authorize ≤3 + 1 Repo DO read of the issue index.
   "GET /api/repos/{r}/record/board": 4,
+  // An issue file and a page of its comments (src/repo/record.ts readConversation): authorize ≤3 + 1 Repo DO read of the index.
+  "GET /api/repos/{r}/record/conversation": 4,
   // One decision (src/repo/record.ts readDecision): authorize ≤3 + 1 Repo DO read of the index, its pusher joined there.
   "GET /api/repos/{r}/decisions/{path}": 4,
   "GET /api/v3/notifications": 2,
@@ -832,6 +834,7 @@ export async function budgetChecks(h: Helpers) {
         `/api/repos/${name}/record`,
         `/api/repos/${name}/record?project=projects/x`,
         `/api/repos/${name}/record/board`,
+        `/api/repos/${name}/record/conversation?path=issues/x.md`,
         `/api/repos/${name}/decisions/decisions/x.md`,
         `/api/repos/${encodeURIComponent(big)}/record`,
       ]) {
@@ -839,7 +842,9 @@ export async function budgetChecks(h: Helpers) {
         // A repository without .githost/ has no record (404), nor projects, at the same cost as one with.
         expect(
           g.status === 200 ||
-            (/\/(record(\/board)?(\?|$)|decisions\/)/.test(path) &&
+            (/\/(record(\/(board|conversation))?(\?|$)|decisions\/)/.test(
+              path,
+            ) &&
               g.status === 404),
           `GET ${path} → ${g.status} ${g.text.slice(0, 200)}`,
         );

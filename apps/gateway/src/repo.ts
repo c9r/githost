@@ -1793,6 +1793,21 @@ export class Repo extends DurableObject<Env> {
     return record.readBoard(this.sql, project);
   }
 
+  /** GET /api/repos/:repo/record/conversation?path=&cursor= (repo/record.ts readConversation): DO SQL only. */
+  async recordConversation(
+    path: string,
+    cursor: string,
+  ): Promise<record.Conversation | null> {
+    record.recordFirst(this.sql);
+    if (record.recordStale(this.sql))
+      await retainBy(
+        this.ctx.storage,
+        "record",
+        Date.now() + record.RECORD_DELAY_MS,
+      );
+    return record.readConversation(this.sql, path, cursor);
+  }
+
   /** GET /api/repos/:repo/decisions/<path> (repo/record.ts readDecision): one decision from the index. DO SQL only. */
   async recordDecision(
     viewer: record.Viewer & { write: boolean },

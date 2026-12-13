@@ -1433,7 +1433,7 @@ mod tests {
         r.commit("issues/a.md", "---\nstate: todo\nrank: a1\n---\n# Fix the header\n", "reorder");
         let i = ask(json!({"from": from, "sig": sig}));
         assert_eq!(i["mode"], "diff");
-        assert_eq!(i["files"], json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "changed_keys": ["rank"]}]));
+        assert_eq!(i["files"], json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "body": "# Fix the header\n", "body_truncated": false, "changed_keys": ["rank"]}]));
         // A reorder with an edit: the body changed too (`#body`), so it isn't only a reorder.
         let from = i["built_from"].as_str().unwrap().to_string();
         r.commit("issues/a.md", "---\nstate: todo\nrank: a2\n---\n# Fix the header\n\nAnd the footer.\n", "reorder and edit");
@@ -1469,6 +1469,89 @@ mod tests {
         r.git(&["add", "."]);
         r.git(&["commit", "-q", "-m", "all"]);
         assert_eq!(ask(json!({"from": from, "sig": sig}))["mode"], "page");
+    }
+
+    #[test]
+    fn comments_sit_beside_their_issue_and_carry_who_added_them() {
+        let r = Repo::new("record-comments");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.write("issues/a.md", "---\nstate: todo\n---\n# Fix the header\n\nIt overlaps.\n");
+        r.write("issues/a/2026-12-01-ana.md", "Seen on mobile too.\n");
+        r.write("issues/a/README.md", "A README in a comment folder is a comment.\n");
+        r.write("issues/group/b.md", "# Grouped, not a comment\n");
+        r.write("issues/c/x.md", "# No c.md: an issue in a subfolder\n");
+        r.commit("issues/a/2026-12-02-bo.md", "Agreed.\n", "one");
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        let kinds = |i: &Value| -> Vec<(String, String, Value)> {
+            i["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["kind"].as_str().unwrap().into(), f.get("issue").cloned().unwrap_or(Value::Null))).collect()
+        };
+        let file = |i: &Value, p: &str| i["files"].as_array().unwrap().iter().find(|f| f["path"] == p).cloned().unwrap();
+        let i = ask(Value::Null);
+        assert_eq!(
+            kinds(&i),
+            vec![
+                ("issues/a.md".into(), "issue".into(), Value::Null),
+                ("issues/a/2026-12-01-ana.md".into(), "comment".into(), json!("issues/a.md")),
+                ("issues/a/2026-12-02-bo.md".into(), "comment".into(), json!("issues/a.md")),
+                ("issues/a/README.md".into(), "comment".into(), json!("issues/a.md")),
+                ("issues/c/x.md".into(), "issue".into(), Value::Null),
+                ("issues/group/b.md".into(), "issue".into(), Value::Null),
+            ]
+        );
+        assert_eq!(file(&i, "issues/a.md")["body"], "# Fix the header\n\nIt overlaps.\n", "an issue carries its body");
+        let c = file(&i, "issues/a/2026-12-01-ana.md");
+        assert_eq!((c["body"].clone(), c["added_by"]["subject"].clone()), (json!("Seen on mobile too.\n"), json!("one")), "a rebuild finds the adding commit");
+        let sig = i["sig"].as_str().unwrap().to_string();
+        // A push adds a comment: a diff, with its author.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.write("issues/a/2026-12-03-cy.md", "On it.\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-q", "--author=cy <cy@agents.invalid>", "-m", "reply"]);
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!((i["mode"].clone(), kinds(&i)), (json!("diff"), vec![("issues/a/2026-12-03-cy.md".into(), "comment".into(), json!("issues/a.md"))]));
+        assert_eq!(file(&i, "issues/a/2026-12-03-cy.md")["added_by"]["author"]["email"], "cy@agents.invalid");
+        // An issue filed with its first comment in one commit: still a diff.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.write("issues/d.md", "# New\n");
+        r.commit("issues/d/2026-12-04-ana.md", "First.\n", "file d");
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(
+            (i["mode"].clone(), kinds(&i)),
+            (json!("diff"), vec![("issues/d/2026-12-04-ana.md".into(), "comment".into(), json!("issues/d.md")), ("issues/d.md".into(), "issue".into(), Value::Null)]),
+            "in git's tree order"
+        );
+        // c.md appears beside c/x.md, which was an issue: it becomes a comment, by a rebuild.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.commit("issues/c.md", "# Now c is an issue\n", "file c");
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["mode"], "page");
+        assert!(kinds(&i).contains(&("issues/c/x.md".into(), "comment".into(), json!("issues/c.md"))));
+        // Deleting an issue with its folder in one commit: a diff of deletions.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.git(&["rm", "-q", "-r", "issues/d.md", "issues/d"]);
+        r.git(&["commit", "-q", "-m", "drop d"]);
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["mode"], "diff");
+        assert_eq!(i["files"].as_array().unwrap().iter().filter(|f| f["deleted"] == true).count(), 2);
+        // Deleting only the issue file: its comments become issues in a subfolder, by a rebuild.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.git(&["rm", "-q", "issues/c.md"]);
+        r.git(&["commit", "-q", "-m", "drop c only"]);
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["mode"], "page");
+        assert!(kinds(&i).contains(&("issues/c/x.md".into(), "issue".into(), Value::Null)));
     }
 
     #[test]
