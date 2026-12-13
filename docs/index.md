@@ -51,6 +51,8 @@ GitHub, Google or your own OpenID Connect provider. Start with [Running your own
   - [Tokens, invitations and access](using/access.md)
   - [Notifications and events](using/notifications.md)
   - [The MCP server](using/mcp.md)
+  - [Troubleshooting](using/troubleshooting.md): what githost's refusals mean, and what to do.
+  - [Glossary](using/glossary.md): githost's terms, a sentence each.
 - [The API](api/index.md): the conventions, and a page for each part, from
   [authentication](api/auth.md) to [GraphQL](api/graphql.md) and the [MCP server](api/mcp.md), in
   GitHub's shapes where GitHub has one.
