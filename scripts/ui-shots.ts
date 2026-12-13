@@ -592,7 +592,7 @@ try {
         admin: TOKEN,
         human: { name: demo.human, token: demo.token },
         runner,
-        holdClock: DOCS,
+        holdClock: seedNow !== undefined,
       });
       writeFileSync(seedFile, JSON.stringify(demo, null, 2));
     }
@@ -668,10 +668,10 @@ try {
           await ctx.addCookies([
             { name: "githost_session", value: session.session, url: BASE },
           ]);
-        // --docs: the host's clock back to the seed's now before each page, so in the minutes a
+        // Under SEED_NOW: the host's clock back to the seed's now before each page, so in the minutes a
         // shoot takes nothing it records (or a run its watchdog stalls) is dated after SEED_NOW,
         // which the pages, read at SEED_NOW, would show as in the future.
-        if (DOCS && seedNow !== undefined)
+        if (seedNow !== undefined)
           await fetch(`${BASE}/api/dev/clock`, {
             method: "PUT",
             headers: {
