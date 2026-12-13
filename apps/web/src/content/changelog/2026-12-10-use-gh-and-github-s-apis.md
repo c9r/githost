@@ -1,6 +1,6 @@
 ---
 title: "Use `gh` and GitHub's APIs"
-date: 2026-12-10
+date: "2026-12-10"
 order: 1
 docs:
   label: "gh, the GitHub CLI"

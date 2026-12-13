@@ -1,6 +1,6 @@
 ---
 title: "Run your own githost"
-date: 2026-12-11
+date: "2026-12-11"
 order: 1
 docs:
   label: "Running your own githost"

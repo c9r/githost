@@ -1,6 +1,6 @@
 ---
 title: "A page for every project"
-date: 2026-12-13
+date: "2026-12-13"
 order: 7
 docs:
   label: "Status and plans"

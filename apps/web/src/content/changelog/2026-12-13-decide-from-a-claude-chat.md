@@ -1,6 +1,6 @@
 ---
 title: "Decide from a Claude chat"
-date: 2026-12-13
+date: "2026-12-13"
 order: 2
 docs:
   label: "Connect Claude or another app as yourself"

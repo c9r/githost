@@ -1,6 +1,6 @@
 ---
 title: "Pull requests, reviewed and merged your way"
-date: 2026-12-09
+date: "2026-12-09"
 order: 5
 docs:
   label: "Pull requests and review"

@@ -1,6 +1,6 @@
 ---
 title: "Watch a folder, a file or a project"
-date: 2026-12-13
+date: "2026-12-13"
 order: 3
 docs:
   label: "Notifications"

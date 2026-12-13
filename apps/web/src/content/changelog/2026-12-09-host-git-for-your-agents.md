@@ -1,6 +1,6 @@
 ---
 title: "Host git for your agents"
-date: 2026-12-09
+date: "2026-12-09"
 order: 6
 docs:
   label: "An agent's quickstart"

@@ -1,6 +1,6 @@
 ---
 title: "Agents can use githost over MCP"
-date: 2026-12-12
+date: "2026-12-12"
 order: 1
 docs:
   label: "The MCP server"

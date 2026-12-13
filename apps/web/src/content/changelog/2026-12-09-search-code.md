@@ -1,6 +1,6 @@
 ---
 title: "Search code"
-date: 2026-12-09
+date: "2026-12-09"
 order: 3
 docs:
   label: "Search"
