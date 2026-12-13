@@ -134,7 +134,8 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     // own directory name, at any depth). A value without `{name}` turns it off; a branch that
     // doesn't exist just leaves the project's `branch` null.
     let branch_pattern = match config::list(&parsed, "branch") {
-        None => Some(DEFAULT_BRANCH.to_string()),
+        None if parsed.get("error").is_none() => Some(DEFAULT_BRANCH.to_string()),
+        None => None,
         Some(l) => l.into_iter().next().filter(|b| b.contains("{name}")),
     };
     let markers: Vec<String> = status_names.iter().chain(plan_names.iter()).cloned().collect();
