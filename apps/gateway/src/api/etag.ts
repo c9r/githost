@@ -14,11 +14,9 @@ export async function weakTag(
 }
 
 /** Whether an `If-None-Match` value names `tag` (weak comparison; `*` matches anything). */
-export function ifNoneMatchHas(
-  h: string | null | undefined,
-  tag: string,
-): boolean {
-  if (!h) return false;
+export function ifNoneMatchHas(h: string | null, tag: string): boolean {
+  // An empty header names no tag: its one empty entry matches neither `*` nor a tag.
+  if (h === null) return false;
   const bare = (t: string) => t.trim().replace(/^W\//, "");
   return h.split(",").some((t) => t.trim() === "*" || bare(t) === bare(tag));
 }

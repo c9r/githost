@@ -33,6 +33,7 @@ import { routes as forksRoutes } from "../forks/routes";
 import { codeRoutes as codeReadRoutes } from "../code/v3";
 import { provenanceRoutes } from "../provenance/routes";
 import {
+  type ChainLink,
   type Decision,
   type FineGrainedOptIn,
   fineGrainedWrite,
@@ -98,7 +99,7 @@ export interface V3Ctx {
     owner?: string | null;
     ownerId?: number | null;
     ownerType?: "User" | "Bot" | "Organization" | null;
-    chain?: import("../auth/can").ChainLink[];
+    chain?: ChainLink[];
   };
   /** Repository routes: the access table; null elsewhere. */
   policy: RepoPolicy | null;
@@ -157,14 +158,14 @@ export const noContent = () => new Response(null, { status: 204 });
 /** A request's JSON object body; GitHub's 400s for anything else. An empty body is `{}`. */
 export async function ghBody(req: Request): Promise<Record<string, unknown>> {
   const text = await req.text();
-  if (!text.trim()) return {};
+  if (text.trim() === "") return {};
   let v: unknown;
   try {
     v = JSON.parse(text);
   } catch {
     return ghFail(400, "Problems parsing JSON");
   }
-  return v && typeof v === "object" && !Array.isArray(v)
+  return typeof v === "object" && v !== null && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : ghFail(400, "Body should be a JSON object");
 }
@@ -200,7 +201,7 @@ export function refusal(d: Extract<Decision, { ok: false }>): Response {
         ? "Requires authentication"
         : d.reason,
     );
-  return ghError(403, d.reason, d.hint ? { hint: d.hint } : {});
+  return ghError(403, d.reason, d.hint === undefined ? {} : { hint: d.hint });
 }
 
 // ---- the route table ----
@@ -331,7 +332,7 @@ export function matchRoute(
     if (
       w < 0
         ? ps.length !== segs.length
-        : segs.length < ps.length - (tail ? 0 : 1)
+        : segs.length < ps.length - (tail > 0 ? 0 : 1)
     )
       continue;
     const params: Record<string, string> = {};
@@ -345,10 +346,11 @@ export function matchRoute(
       const seg = segs[at(i)];
       if (i === w) {
         const v = decode(segs.slice(w, segs.length - tail).join("/"));
-        if (v === null || (tail && !v)) ok = false;
+        if (v === null || (tail > 0 && v === "")) ok = false;
         else params[p.slice(1)] = v;
       } else if (p.startsWith(":")) {
-        const v = seg ? decode(seg) : null;
+        // An empty segment (`//`) fills no parameter.
+        const v = seg === undefined || seg === "" ? null : decode(seg);
         if (v === null) ok = false;
         else params[p.slice(1)] = v;
       } else ok = p === seg;
@@ -361,8 +363,14 @@ export function matchRoute(
       return { route, params };
     if (!allowed.includes(route.method)) allowed.push(route.method);
   }
-  return allowed.length ? { allowed } : null;
+  return allowed.length > 0 ? { allowed } : null;
 }
+
+/** The path after `/api/v3`, without a trailing slash; `/` for the root. */
+const v3Path = (url: URL): string => {
+  const p = url.pathname.slice("/api/v3".length).replace(/\/+$/, "");
+  return p === "" ? "/" : p;
+};
 
 const crossSite = (req: Request, url: URL) => {
   const origin = req.headers.get("origin");
@@ -399,7 +407,7 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
   const r = head
     ? new Request(req.url, { method: "GET", headers: req.headers })
     : req;
-  const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
+  const path = v3Path(url);
   // Rate limits (docs/api/rate-limits.md "Rate limits"): a conditional request is charged 0 now, and 1 below
   // if it answers 200; GET /rate_limit is free; writes count toward the secondary limit.
   const conditionalReq =
@@ -433,13 +441,13 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
  */
 export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
   const w = m.who;
-  if (!w || !m.rate || m.rate.refused) return;
-  let p: Promise<unknown> | null = null;
+  if (w === null || m.rate === null || m.rate.refused !== null) return;
+  let p: Promise<unknown> | undefined;
   if (w.kind === "account")
     p = accountStub(env, w.login).chargeLate(w.tokenId, m.meter.resource, 1);
   else if (w.kind === "job")
     p = repoStub(env, w.repo).chargeJobLate(w.job, m.meter.resource, 1);
-  if (!p) return;
+  if (p === undefined) return;
   const b = m.rate[m.meter.resource];
   m.rate = {
     ...m.rate,
@@ -450,7 +458,7 @@ export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
     },
   };
   const pending = afterResponse(p);
-  if (pending) await pending;
+  if (pending !== null) await pending;
 }
 
 // ---- conditional requests (docs/api/v3.md, "Conditional requests") ----
@@ -493,12 +501,13 @@ function fresh(req: Request, tag: string, modified: string | null): boolean {
 }
 
 /** 304 with the validator and caching headers, no body. */
-function notModified(tag: string, extra: Headers | null = null): Response {
+function notModified(tag: string, extra: Headers): Response {
   const h = new Headers(CACHE_HEADERS);
   h.set("etag", tag);
   for (const k of ["last-modified", "x-poll-interval", "link"]) {
-    const v = extra?.get(k);
-    if (v) h.set(k, v);
+    // Our own answer's headers: none of these is ever set empty.
+    const v = extra.get(k);
+    if (v !== null) h.set(k, v);
   }
   return new Response(null, { status: 304, headers: h });
 }
@@ -553,7 +562,7 @@ export async function conditional(
   const headers: Record<string, string> = {
     ...CACHE_HEADERS,
     etag: tag,
-    ...(lm ? { "last-modified": lm } : {}),
+    ...(lm === null ? {} : { "last-modified": lm }),
     ...extra,
   };
   if (c.req.method !== "GET" || !fresh(c.req, tag, lm))
@@ -594,15 +603,15 @@ export function repoContext(
     can: (action, ref) => decide(auth.subject, auth.policy, action, ref),
     repo: repoStub(base.env, rn.full),
     full: rn,
-    key: auth.policy ? storageKey(auth.policy.id) : null,
+    key: auth.policy === null ? null : storageKey(auth.policy.id),
   };
 }
 
 async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
-  const path = url.pathname.slice("/api/v3".length).replace(/\/+$/, "") || "/";
+  const path = v3Path(url);
   const m = matchRoute(ROUTES, req.method, path);
   // No route: still the caller's request, charged and answered with its rate headers (1 call).
-  if (!m || !("route" in m)) {
+  if (m === null || !("route" in m)) {
     try {
       await authenticate(env, req);
     } catch (e) {
@@ -618,7 +627,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
       throw e;
     }
   }
-  if (!m) return ghError(404, "Not Found");
+  if (m === null) return ghError(404, "Not Found");
   if (!("route" in m))
     return new Response(
       JSON.stringify({
@@ -644,7 +653,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
       // One Account DO call (none for the admin token or an anonymous caller).
       const a = await authenticate(env, req);
       if (a.badCredentials) return ghError(401, "Bad credentials");
-      if (!a.principal)
+      if (a.principal === null)
         return route.action === "any"
           ? await route.handler(publicCtx(base))
           : ghError(401, "Requires authentication");
@@ -652,10 +661,10 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
         return ghError(403, "cross-site request refused");
       // Account- and org-level writes: decided here once, for every route (no subrequests).
       const refused =
-        write && a.subject.token
+        write && a.subject.token !== null
           ? fineGrainedWrite(a.subject.token, route.fineGrained)
           : null;
-      if (refused) return ghError(403, refused);
+      if (refused !== null) return ghError(403, refused);
       return await route.handler({
         ...publicCtx(base),
         subject: a.subject,
@@ -670,7 +679,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
       params.owner !== undefined && params.repo !== undefined
         ? parseRepo(`${params.owner}/${params.repo}`)
         : null;
-    if (!rn)
+    if (rn === undefined)
       return credential(req, env) === undefined
         ? ghError(401, "Requires authentication")
         : ghError(404, "Not Found");
@@ -745,7 +754,7 @@ export function linkHeader(
     out.push(`${at(p.page + 1)}; rel="next"`);
   if (last !== null && p.page < last) out.push(`${at(last)}; rel="last"`);
   if (p.page > 1) out.push(`${at(1)}; rel="first"`);
-  return out.length ? out.join(", ") : null;
+  return out.length > 0 ? out.join(", ") : null;
 }
 
 /** A JSON page with its Link header. */
@@ -757,5 +766,5 @@ export function pageResponse(
   total?: number,
 ): Response {
   const link = linkHeader(c.url, c.origin, p, more, total);
-  return ghJson(items, 200, link ? { link } : {});
+  return ghJson(items, 200, link === null ? {} : { link });
 }

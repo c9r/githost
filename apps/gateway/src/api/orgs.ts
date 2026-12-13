@@ -38,6 +38,12 @@ const memberRole = (v: unknown): "member" | "owner" =>
       ? "owner"
       : fail(400, "role must be member or owner");
 
+/** `?limit=`: 100 when unset or 0, at most 500. */
+const limitParam = (url: URL): number => {
+  const n = intParam(url.searchParams.get("limit"), 100, 500);
+  return n === 0 ? 100 : n;
+};
+
 export async function orgRoutes(
   req: Request,
   env: Env,
@@ -62,9 +68,8 @@ export async function orgRoutes(
       !owners.every((o) => typeof o === "string")
     )
       fail(400, `owners must be a list of at most ${MAX_OWNERS} logins`);
-    const found = owners.length
-      ? await accountsForWrite(env, owners as string[])
-      : [];
+    const found =
+      owners.length > 0 ? await accountsForWrite(env, owners as string[]) : [];
     if (found.length !== owners.length || found.some((a) => a.type !== "User"))
       fail(422, "owners must be existing people");
     const role = v.baseRole === undefined ? "read" : baseRole(v.baseRole);
@@ -82,7 +87,7 @@ export async function orgRoutes(
     const self = found.filter(
       (o) => o.login.toLowerCase() === me.login.toLowerCase(),
     );
-    if (self.length)
+    if (self.length > 0)
       await addOwners(
         env,
         login,
@@ -113,14 +118,17 @@ export async function orgRoutes(
       201,
     );
   }
-  const [name] = parts;
-  if (!name) return fail(404, "not found");
+  // A missing segment and an empty one (`/api/orgs/x/`, `x//members`) are both none.
+  const [name, a, b, c, d] = parts.map((s) => (s === "" ? undefined : s));
+  if (name === undefined) return fail(404, "not found");
   if (name.toLowerCase() === ACCEPTANCE_ORG) await ensureAcceptanceOrg(env);
   const org = accountStub(env, name);
-  const view = await org.ownerView(me.login || null);
-  if (!view || view.type !== "Organization") fail(404, "no such organization");
-  const isOwner = me.siteAdmin || view!.membership?.role === "owner";
-  const isMember = isOwner || !!view!.membership;
+  // The anonymous subject's login is empty: it asks as no one.
+  const view = await org.ownerView(me.login === "" ? null : me.login);
+  if (view === null || view.type !== "Organization")
+    return fail(404, "no such organization");
+  const isOwner = me.siteAdmin || view.membership?.role === "owner";
+  const isMember = isOwner || view.membership !== null;
   const manage = () => {
     if (!isOwner)
       fail(
@@ -128,9 +136,7 @@ export async function orgRoutes(
         isMember ? "organization owners only" : "no such organization",
       );
   };
-  const [, a, b, c, d] = parts;
-
-  if (!a && m === "GET") {
+  if (a === undefined && m === "GET") {
     const p = (await org.profile())!;
     const out: Record<string, unknown> = {
       login: p.login,
@@ -141,69 +147,69 @@ export async function orgRoutes(
     };
     if (isMember) {
       out.baseRole = p.baseRole ?? "none";
-      out.role = view!.membership?.role ?? (me.siteAdmin ? "admin" : null);
+      out.role = view.membership?.role ?? (me.siteAdmin ? "admin" : null);
       out.teams = await org.teams();
     }
     return json(out);
   }
-  if (!a && m === "PATCH") {
+  if (a === undefined && m === "PATCH") {
     manage();
     const v = await body(req);
     const role = baseRole(v.baseRole);
     await org.setBaseRole(role, by);
-    return json({ login: view!.login, baseRole: role ?? "none" });
+    return json({ login: view.login, baseRole: role ?? "none" });
   }
   if (a === "members") {
-    if (!b && m === "GET") {
+    if (b === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
-      const limit = intParam(url.searchParams.get("limit"), 100, 500) || 100;
+      const limit = limitParam(url);
       return json(
         await org.members(url.searchParams.get("after") ?? "", limit),
       );
     }
-    if (b && !c && (m === "PUT" || m === "DELETE")) {
+    if (b !== undefined && c === undefined && (m === "PUT" || m === "DELETE")) {
       manage();
       if (m === "DELETE")
-        return (await setMembership(env, view!.login, b, null, by))
+        return (await setMembership(env, view.login, b, null, by))
           ? new Response(null, { status: 204 })
           : fail(404, "not a member");
       const role = memberRole((await body(req)).role);
       // The org's id comes with them, from the same Registry call.
-      const both = await accountsForWrite(env, [b, view!.login]);
+      const both = await accountsForWrite(env, [b, view.login]);
       const acct = both.find((x) => x.login.toLowerCase() === b.toLowerCase());
       const orgId = both.find(
-        (x) => x.login.toLowerCase() === view!.login.toLowerCase(),
+        (x) => x.login.toLowerCase() === view.login.toLowerCase(),
       )!.id;
-      if (!acct || acct.type === "Organization")
-        fail(404, "no such user or agent");
+      if (acct === undefined || acct.type === "Organization")
+        return fail(404, "no such user or agent");
       // Threat review H6, as on /api/v3: invited unless they may join at once.
       const { inviteMemberOrAdd } = await import("./v3-invitations");
       const out = await inviteMemberOrAdd(
         { env, subject: me, origin: publicOrigin(env, url) },
-        { id: orgId, login: view!.login },
-        acct!,
+        { id: orgId, login: view.login },
+        acct,
         role,
         by,
       );
       if ("invitation" in out)
         return json(
           {
-            login: acct!.login,
+            login: acct.login,
             role,
             state: "pending",
             invitation: out.invitation.id,
           },
           201,
         );
-      return json({ login: acct!.login, role });
+      return json({ login: acct.login, role });
     }
   }
   if (a === "teams") {
-    if (!b && m === "GET") {
+    if (b === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
       return json(await org.teams());
     }
-    if (!b && m === "POST") {
+    if (b === undefined && m === "POST") {
       manage();
       const v = await body(req);
       const tname = str(v.name, "name", 100);
@@ -212,28 +218,33 @@ export async function orgRoutes(
       if (!(await org.createTeam(slug, tname, by))) fail(409, "team exists");
       return json({ slug, name: tname }, 201);
     }
-    if (b && !c && m === "DELETE") {
+    if (b !== undefined && c === undefined && m === "DELETE") {
       manage();
       return (await org.deleteTeam(b, by))
         ? new Response(null, { status: 204 })
         : fail(404, "no such team");
     }
-    if (b && c === "repos" && !d && m === "GET") {
+    if (b !== undefined && c === "repos" && d === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
-      const limit = intParam(url.searchParams.get("limit"), 100, 500) || 100;
+      const limit = limitParam(url);
       const rs = await org.teamRepos(
         b,
         url.searchParams.get("after") ?? "",
         limit,
       );
-      return rs ? json(rs) : fail(404, "no such team");
+      return rs === null ? fail(404, "no such team") : json(rs);
     }
-    if (b && c === "members" && !d && m === "GET") {
+    if (b !== undefined && c === "members" && d === undefined && m === "GET") {
       if (!isMember) fail(404, "no such organization");
       const ms = await org.teamMembers(b);
-      return ms ? json(ms) : fail(404, "no such team");
+      return ms === null ? fail(404, "no such team") : json(ms);
     }
-    if (b && c === "members" && d && (m === "PUT" || m === "DELETE")) {
+    if (
+      b !== undefined &&
+      c === "members" &&
+      d !== undefined &&
+      (m === "PUT" || m === "DELETE")
+    ) {
       manage();
       if (m === "DELETE")
         return (await org.removeTeamMember(b, d, by))
@@ -242,7 +253,7 @@ export async function orgRoutes(
       const r = await org.addTeamMember(b, d, by);
       if (r === "no team") fail(404, "no such team");
       if (r === "not a member")
-        fail(422, `${d} is not a member of ${view!.login}; add them first`);
+        fail(422, `${d} is not a member of ${view.login}; add them first`);
       return json({ slug: b, login: d });
     }
   }

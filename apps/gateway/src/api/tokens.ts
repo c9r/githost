@@ -28,12 +28,12 @@ export function tokenJson(t: TokenRow, secret?: string) {
     last_used_at: iso(t.lastUsedAt),
     revoked_at: iso(t.revokedAt),
     created_at: iso(t.createdAt),
-    ...(secret ? { token: secret } : {}),
+    ...(secret === undefined ? {} : { token: secret }),
   };
 }
 
 function permissions(v: unknown): Record<string, "read" | "write"> {
-  if (!v || typeof v !== "object" || Array.isArray(v))
+  if (typeof v !== "object" || v === null || Array.isArray(v))
     return fail(
       422,
       'permissions must be an object, e.g. {"contents": "write"}',
@@ -77,41 +77,48 @@ export async function tokenRoutes(
   let rest: string[];
   if (parts[0] === "user" && parts[1] === "tokens") {
     rest = parts.slice(2);
-    if (!auth.account)
-      fail(
+    if (auth.account === null)
+      return fail(
         auth.subject.siteAdmin ? 422 : 401,
         auth.subject.siteAdmin
           ? "the administrator token has no tokens of its own"
           : "requires authentication",
       );
-    login = auth.account!.login;
-  } else if (parts[0] === "users" && parts[1] && parts[2] === "tokens") {
+    login = auth.account.login;
+    // The router matched `:login`, which is never empty.
+  } else if (
+    parts[0] === "users" &&
+    parts[1] !== undefined &&
+    parts[2] === "tokens"
+  ) {
     rest = parts.slice(3);
     login = parts[1];
   } else return null;
-  if (!auth.principal) fail(401, "requires authentication");
-  if (auth.subject.token)
+  if (auth.principal === null) fail(401, "requires authentication");
+  if (auth.subject.token !== null)
     fail(
       403,
       "fine-grained tokens can't manage tokens; use a session or a full-access token",
     );
   const stub = accountStub(env, login);
   const target =
-    auth.account && auth.account.login.toLowerCase() === login.toLowerCase()
+    auth.account !== null &&
+    auth.account.login.toLowerCase() === login.toLowerCase()
       ? auth.account
       : await stub.profile();
-  if (!target || target.type === "Organization") fail(404, "not found");
-  const self =
-    auth.account?.login.toLowerCase() === target!.login.toLowerCase();
+  if (target === null || target.type === "Organization")
+    return fail(404, "not found");
+  const self = auth.account?.login.toLowerCase() === target.login.toLowerCase();
   if (!self && !auth.subject.siteAdmin) {
     // A Bot's owner manages it; for an org-owned Bot, the org's owners do.
-    const owner = target!.type === "Bot" ? target!.owner : null;
+    const owner = target.type === "Bot" ? target.owner : null;
     let ok =
-      !!owner && owner.toLowerCase() === auth.subject.login.toLowerCase();
+      owner !== null &&
+      owner.toLowerCase() === auth.subject.login.toLowerCase();
     // V2: so do its ancestors (an agent that made it, and up), by id: a lead mints its worker's token.
-    if (!ok && target!.type === "Bot")
-      ok = target!.chain.some((l) => l.id === auth.subject.id);
-    if (!ok && owner)
+    if (!ok && target.type === "Bot")
+      ok = target.chain.some((l) => l.id === auth.subject.id);
+    if (!ok && owner !== null)
       ok =
         (await accountStub(env, owner).ownerView(auth.subject.login))
           ?.membership?.role === "owner";
@@ -122,13 +129,13 @@ export async function tokenRoutes(
     return json((await stub.listTokens()).map((t) => tokenJson(t)));
   if (rest.length === 0 && m === "POST") {
     // Revocation is sticky: an owner restores the agent first (POST …/agents/:login/restore).
-    if (target!.revokedAt !== null) fail(409, "agent revoked");
+    if (target.revokedAt !== null) fail(409, "agent revoked");
     const v = await body(req);
     const now = Date.now();
     let expiresAt: number | null;
-    if (v.expires_at === null && target!.type === "Bot") expiresAt = null;
+    if (v.expires_at === null && target.type === "Bot") expiresAt = null;
     else if (v.expires_at === undefined || v.expires_at === null)
-      expiresAt = target!.type === "Bot" ? null : now + DEFAULT_TOKEN_MS;
+      expiresAt = target.type === "Bot" ? null : now + DEFAULT_TOKEN_MS;
     else {
       expiresAt = Date.parse(
         typeof v.expires_at === "string" || typeof v.expires_at === "number"
@@ -151,8 +158,8 @@ export async function tokenRoutes(
           : patterns(v.refs, "refs"),
       expiresAt,
     });
-    if (!out) fail(404, "not found");
-    return json(tokenJson(out!.row, out!.token), 201);
+    if (out === null) return fail(404, "not found");
+    return json(tokenJson(out.row, out.token), 201);
   }
   const [tokenId] = rest;
   if (rest.length === 1 && tokenId !== undefined && m === "DELETE") {
