@@ -1,4 +1,5 @@
-import { DurableObject } from "cloudflare:workers";
+import { CEILINGS } from "../ceilings";
+import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { storedGrant, type StoredGrant } from "./grant";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
@@ -588,7 +589,12 @@ const storedRetire = (s: StoredRetire): RetireState => ({
   listed: s.listed ?? false,
 });
 
-export class Account extends DurableObject<Env> {
+export class Account extends CountedDurableObject<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.Account);
+  }
+
   // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
 
   /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */

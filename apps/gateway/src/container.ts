@@ -8,7 +8,12 @@
 // the runtime routes to EngineEgress below: the gateway's /internal/packs routes, served with
 // this Worker's R2 binding, one R2 call per request.
 
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { CEILINGS } from "./ceilings";
+import {
+  budgetEntryPoints,
+  CountedDurableObject,
+  CountedEntrypoint,
+} from "./counted";
 import { loopbackFetcher } from "./loopback";
 import type { Env } from "./env";
 import { internal } from "./internal";
@@ -23,7 +28,12 @@ const INSTANCE = "standard-2";
 // Idle time before the container sleeps (ENGINE_IDLE_MS; default 30 minutes); its disk cache
 // refills from R2 on the next start. Prewarming (prewarm.ts) starts it before a person waits.
 
-export class Engine extends DurableObject<Env> {
+export class Engine extends CountedDurableObject<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.Engine);
+  }
+
   private starting: Promise<void> | null = null;
 
   private container(): Container {
@@ -78,7 +88,12 @@ export class Engine extends DurableObject<Env> {
 }
 
 /** The container's egress: the gateway's /internal/packs routes, with this Worker's R2. */
-export class EngineEgress extends WorkerEntrypoint<Env> {
+export class EngineEgress extends CountedEntrypoint<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.EngineEgress);
+  }
+
   override async fetch(req: Request): Promise<Response> {
     return internal(req, this.env, new URL(req.url));
   }

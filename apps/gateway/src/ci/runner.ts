@@ -10,7 +10,12 @@
 // The runner never holds INTERNAL_SECRET (ci/dispatchtoken.ts): each dispatch carries a token for
 // that dispatch alone, and the runner's own door takes a derived secret.
 
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { CEILINGS } from "../ceilings";
+import {
+  budgetEntryPoints,
+  CountedDurableObject,
+  CountedEntrypoint,
+} from "../counted";
 import { loopbackFetcher } from "../loopback";
 import type { Env } from "../env";
 import { internal } from "../internal";
@@ -171,7 +176,12 @@ export async function cancelRun(
   }
 }
 
-export class Runner extends DurableObject<Env> {
+export class Runner extends CountedDurableObject<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.Runner);
+  }
+
   private starting: Promise<void> | undefined;
 
   private container(): Container {
@@ -255,7 +265,12 @@ export class Runner extends DurableObject<Env> {
  * for requests carrying a dispatch token (internal() scopes them). Nothing else: not the engine's
  * R2 door, and not INTERNAL_SECRET, which no runner has.
  */
-export class RunnerEgress extends WorkerEntrypoint<Env> {
+export class RunnerEgress extends CountedEntrypoint<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.RunnerEgress);
+  }
+
   override async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (

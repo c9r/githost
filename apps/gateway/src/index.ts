@@ -1,3 +1,4 @@
+import { BINDINGS } from "./bindings";
 import { answerStranger } from "./auth/strangers";
 import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
@@ -33,7 +34,6 @@ import { authorize, chargeDeferred } from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
 import { BodyTooLarge, isStrict, MAX_REQUEST_BODY } from "./limits";
 import {
-  type BindingKind,
   budgeted,
   newBudget,
   runWith,
@@ -385,33 +385,6 @@ async function route(req: Request, env: Env): Promise<Response> {
   return new Response("not found\n", { status: 404 });
 }
 
-/** How src/budget.ts counts each binding; any other object binding counts every call. */
-// Queue producers are listed as services: every send and sendBatch counts one.
-export const BINDINGS: Record<string, BindingKind> = {
-  REGISTRY: "durable-object",
-  REPO: "durable-object",
-  ACCOUNT: "durable-object",
-  INBOX: "durable-object",
-  TENANT: "durable-object",
-  ENGINE: "durable-object",
-  RUNNER: "durable-object",
-  // Global read copies (src/mirror.ts): one per statement run or batch.
-  DB_ACCOUNTS: "d1",
-  PACKS: "r2",
-  WEB: "service",
-  EVENTS: "service",
-  INDEX_QUEUE: "service",
-  CI_QUEUE: "service",
-  COLLAB_QUEUE: "service",
-  NOTIFY_QUEUE: "service",
-  NOTIFY_DELIVER: "service",
-  HOOKS_QUEUE: "service",
-  HOOK_DELIVERIES: "service",
-  SEARCH_INDEX: "service",
-  // Rate limits: anonymous API callers (auth/authorize.ts), one call each.
-  ANON_LIMITER: "service",
-};
-
 /** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are (its `work` reads each body). */
 const searchConsumer: Consumer = (batch, env) => consume(batch, env);
 
@@ -508,6 +481,8 @@ function auditKind(b: unknown): string {
   if (type === "") return "unknown";
   return action !== "" ? `${type}.${action}` : type;
 }
+
+export { BINDINGS };
 
 const handler = {
   // Every request gets its own subrequest budget; every binding it uses counts against it.

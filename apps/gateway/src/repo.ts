@@ -1,9 +1,10 @@
 import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
+import { CEILINGS } from "./ceilings";
+import { budgetEntryPoints, CountedDurableObject } from "./counted";
 import * as prov from "./provenance/store";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import type { OwnerView } from "./accounts/account";
 import { resolveRef } from "./code/engine";
-import { DurableObject } from "cloudflare:workers";
 import {
   type Association,
   type RepoPolicy,
@@ -500,7 +501,12 @@ export const LISTED_GRANTS = 500;
 /** Plans (M6): how long an upload in progress counts toward storage (the CI cache's own stale window). */
 const STALE_RESERVATION_MS = 6 * 3600_000;
 
-export class Repo extends DurableObject<Env> {
+export class Repo extends CountedDurableObject<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.Repo);
+  }
+
   // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
 
   /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */
