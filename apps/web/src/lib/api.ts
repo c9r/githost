@@ -402,6 +402,8 @@ export interface Review {
   topic: string | null;
   author: string;
   authorKind: Kind;
+  /** An agent author's owner, kept with the review (null on older rows; absent before it was kept). */
+  authorOwner?: string | null;
   state: ReviewState;
   head: string;
   base: string | null;
