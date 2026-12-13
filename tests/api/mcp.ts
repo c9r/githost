@@ -755,6 +755,63 @@ export async function run(t: Helpers): Promise<void> {
         "a reader can't",
       );
 
+      // from names a commit: only one this repository holds. A blob or a tree isn't one, and
+      // nor is a commit only a fork has (packs are per repository; the network shares none here).
+      for (const [id, what] of [
+        [b1.structuredContent.files["branch.md"], "a blob"],
+        [b1.structuredContent.commit.tree.sha, "a tree"],
+      ] as const) {
+        const { out } = await tool(w, "commit_files", {
+          repo,
+          branch: `from-${what.replace(" ", "-")}`,
+          from: id,
+          message: "x",
+          edits: [{ path: "x.md", content: "x\n", base: null }],
+        });
+        eq(
+          [out.isError, out.structuredContent.status],
+          [true, 422],
+          `from names ${what}`,
+        );
+      }
+      const forkName = `mcp-fork-${base}`;
+      const forked = await call("POST", `${V}/forks`, {
+        auth: bearer(rd),
+        body: { name: forkName },
+      });
+      eq(forked.status, 202, `fork: ${forked.text}`);
+      const forkRepo = `${rd.name}/${forkName}`;
+      let only = "";
+      for (let i = 0; i < 100 && !only; i++) {
+        const { out } = await tool(rd, "commit_files", {
+          repo: forkRepo,
+          message: "only in the fork",
+          edits: [{ path: "fork-only.md", content: "fork\n", base: null }],
+        });
+        if (!out.isError) only = out.structuredContent.commit.sha;
+        else await new Promise((f) => setTimeout(f, 100));
+      }
+      expect(only, "a commit in the fork");
+      const { out: b7 } = await tool(w, "commit_files", {
+        repo,
+        branch: "from-the-fork",
+        from: only,
+        message: "x",
+        edits: [{ path: "x.md", content: "x\n", base: null }],
+      });
+      eq(
+        [b7.isError, b7.structuredContent.status],
+        [true, 422],
+        "from names a commit only the fork has",
+      );
+      const tip = await call("GET", `${R}/commits?ref=from-the-fork&limit=1`, {
+        auth: bearer(rd),
+      });
+      expect(
+        tip.status !== 200,
+        `no branch from the fork's commit: ${tip.status}`,
+      );
+
       // brief: the top of the record, from the same route at the same cost.
       const full = await tool(rd, "record", { repo });
       const brief = await tool(rd, "record", { repo, brief: true });

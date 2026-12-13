@@ -609,7 +609,9 @@ function textMatches(v: unknown, budget: { left: number }): TextMatch[] {
     out.push({
       fragment,
       ...(typeof m.line === "number" ? { line: m.line } : {}),
-      matches: (m.matches ?? []).filter((x) => x.indices[1] <= fragment.length),
+      matches: (Array.isArray(m.matches) ? m.matches : []).filter(
+        (x) => Array.isArray(x?.indices) && x.indices[1] <= fragment.length,
+      ),
     });
   }
   return out;
