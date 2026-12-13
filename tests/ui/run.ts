@@ -492,6 +492,29 @@ try {
   const visual: string[] = [],
     overflows: string[] = [],
     baselines: string[] = [];
+  // Warm the server's Mermaid chunks before any page is measured. A diagram is drawn on the client
+  // from about 20 chunks fetched in a chain; a server's first serving of them took 22 s on an idle
+  // machine (8 s, then 3 s, warm), so under load the first diagram page in a lane could pass
+  // normalize()'s 30 s bound on aria-busy. One page with a diagram (atlas's README), drawn here
+  // with a generous bound, and every page after it gets the chunks warm. A miss only costs time.
+  {
+    const warm = await b.newContext({ viewport: { width: 1440, height: 900 } });
+    await warm.addCookies([
+      { name: "githost_session", value: session.session, url: BASE },
+    ]);
+    const page = await warm.newPage();
+    await page
+      .goto(`${BASE}/acceptance/atlas`, { waitUntil: "load", timeout: 120_000 })
+      .then(() =>
+        page.waitForFunction(
+          () => document.querySelector('[aria-busy="true"]') === null,
+          undefined,
+          { timeout: 120_000 },
+        ),
+      )
+      .catch(() => undefined);
+    await warm.close();
+  }
   const overflowed = (p: UiPage, theme: string, width: number, o: Overflow) =>
     `${p.id} (${p.path}) ${theme} ${width}: ${o.scrollWidth}px wide in a ${o.width}px viewport${o.culprits.length > 0 ? `\n    past the edge: ${o.culprits.join("; ")}` : ""}`;
   const written: string[] = [],
