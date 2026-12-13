@@ -374,7 +374,7 @@ export async function run(t: Helpers) {
         [],
         "where the project lead can't reach: the worker leaves it, nobody is added",
       );
-      const tl = await ok<{ event: string }[]>(
+      const tl = await ok<{ event: string; handed_from?: Login }[]>(
         "GET",
         `${V}/issues/${mine.number}/timeline?per_page=100`,
         as(person),
@@ -382,6 +382,13 @@ export async function run(t: Helpers) {
       expect(
         tl.some((e) => e.event === "auto_merge_disabled"),
         `auto_merge_disabled on the timeline: ${JSON.stringify(tl.map((e) => e.event))}`,
+      );
+      // Each hand-back says whose work it was, as a user (the web's timeline reads it).
+      const handed = tl.filter((e) => e.handed_from !== undefined);
+      expect(
+        handed.length > 0 &&
+          handed.every((e) => e.handed_from?.login === workerLogin),
+        `handed_from on the hand-back's events: ${JSON.stringify(tl.map((e) => [e.event, e.handed_from?.login]))}`,
       );
     },
   );

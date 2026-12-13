@@ -28,7 +28,7 @@ interface Props {
   canComment?: boolean;
   /** The head's check runs and statuses, to link a required check to its run. */
   checks?: CheckRun[];
-  /** The viewer's approval would count toward the rule (said in the head's subline). */
+  /** The viewer could approve; said in the head's subline only while the rule still asks for an approval. */
   counts?: boolean;
   statuses?: CommitStatus[];
   /** Other open work changing this pull request's files (V3 overlap): a row after the conflict row. */
@@ -156,7 +156,7 @@ const hd = q ?? { tone, headline, sub };
     <div class="mb-head">
       <div class="mb-head-text">
         <h2 id="merge-h" class="mb-title">{hd.headline}</h2>
-        <p class="mb-sub">{hd.sub}{counts && !can.ok && !q ? " Your approval would count." : ""}</p>
+        <p class="mb-sub">{hd.sub}{counts && !can.ok && !q && needMore !== undefined ? " Your approval would count." : ""}</p>
       </div>
       {Astro.slots.has("act") && <div class="mb-act"><slot name="act" /></div>}
     </div>

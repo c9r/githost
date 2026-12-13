@@ -23,7 +23,7 @@ import Layout from "../../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, ownersOf, type PullReview } from "../../../../../lib/collab";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
-import { pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
+import { commitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
 import { flash, load } from "../../../../../lib/page";
 import { threads } from "../../../../../lib/threads";
 
@@ -83,6 +83,8 @@ const latest = new Map<string, PullReview>();
 for (const r of [...reviews.items].sort((a, b) => ms(a.submitted_at) - ms(b.submitted_at)))
   if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED") latest.set(r.user.login, r);
   else if (r.state === "DISMISSED" && latest.get(r.user.login)?.id === r.id) latest.delete(r.user.login);
+// The viewer's own: a standing approval of this head folds the review sheet to one row.
+const mine = me !== null ? latest.get(me.name) : undefined;
 const counting = [...latest.values()].filter((r) => r.state === "CHANGES_REQUESTED" || r.commit_id === head);
 
 type Item =
@@ -172,7 +174,7 @@ const commenters = [...new Map(reviews.items.filter((r) => r.state === "COMMENTE
         {me && <div class="gutter-item">
           <span class="gutter-mark"><IdentityMark name={me.name} kind={me.kind} size={32} /></span>
           <div class="stack">
-            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} approved={me !== null && me !== undefined && latest.get(me.name)?.state === "APPROVED" && latest.get(me.name)?.commit_id === head} />
+            <ReviewForm pull={pull} can={can} me={me?.name} decision={held} approved={mine !== undefined && mine.state === "APPROVED" && mine.commit_id === head ? { at: ms(mine.submitted_at), href: commitPath(name, head) } : undefined} />
             <Composer noun="pull request" state={pull.state} merged={pull.merged} can={can} quiet={pull.state === "open" && !pull.merged} />
           </div>
         </div>}

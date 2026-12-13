@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.ts";
+import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.ts";
 
@@ -407,6 +408,13 @@ try {
   // ---- Seed: an admin human, two agents, a repo with history and two reviews on main.
   const ada = await api<Principal>("POST", "/api/principals", {
     body: { name: "ada", kind: "human", admin: true },
+  });
+  // ada writes in bulk through the whole run (settings, orgs, agents, pages): on a quiet machine
+  // that's more than 80 writes a minute, the secondary limit, and later checks were refused at
+  // random. Lift ada's caps the sanctioned way (tests/api/unthrottle.ts); every other account
+  // runs on the defaults, and tests/api/limits.ts exercises them.
+  await api("PATCH", "/api/v3/admin/users/ada/rate_limit", {
+    body: { rate_limit: UNTHROTTLED },
   });
   const builder = await api<Principal>("POST", "/acceptance/agents", {
     body: { name: "builder" },
@@ -2859,6 +2867,43 @@ try {
         const blocked = (h: Page) =>
           section(h.html, "author-h").includes("Turn lint on");
         let home = await homeWhen(blocked);
+        // The merge box, for a reviewer the rule binds (admins enforced): blocked on the check alone,
+        // it asks for an approval only when the rule asks for reviews.
+        const nLint = (
+          await api<Pull[]>("GET", `${A}/pulls?state=open&per_page=100`)
+        ).find((p) => p.title === "Turn lint on")?.number;
+        const box = async (reviews: boolean) => {
+          await api("PUT", `${A}/branches/main/protection`, {
+            body: {
+              required_status_checks: { strict: false, contexts: ["lint"] },
+              required_pull_request_reviews: reviews
+                ? { required_approving_review_count: 1 }
+                : null,
+              enforce_admins: true,
+              restrictions: null,
+            },
+          });
+          const html = (await b.get(`/acceptance/atlas/pull/${nLint}`)).html;
+          return (/<section[^>]*id="merge"[\s\S]*?<\/p>/.exec(html)?.[0] ?? "")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ");
+        };
+        const bare = await box(false);
+        const reviewed = await box(true);
+        await api("PUT", `${A}/branches/main/protection`, {
+          body: {
+            required_status_checks: { strict: false, contexts: ["lint"] },
+            required_pull_request_reviews: null,
+            enforce_admins: false,
+            restrictions: null,
+          },
+        });
+        expect(
+          bare.includes("Required checks are failing") &&
+            !bare.includes("Your approval would count") &&
+            reviewed.includes("Your approval would count"),
+          `"Your approval would count" only under a review rule: without one "${bare}", with one "${reviewed}"`,
+        );
         const why = section(home.html, "author-h");
         expect(
           blocked(home) &&
@@ -2929,6 +2974,139 @@ try {
         body: "Rebase onto main, please.",
       });
       expect(said(p, "done") !== "", `comment failed: ${p.location}`);
+    },
+  );
+
+  // The next two checks act as hale, a second administrator with a session of its own: the person
+  // a retired agent's work is handed back to, and one whose approval no earlier check has touched.
+  const hale = await api<Principal>("POST", "/api/principals", {
+    body: { name: "hale", kind: "human", admin: true },
+  });
+  const hb = browser();
+  await hb.post("/signin", { name: "hale", token: hale.token });
+
+  await check(
+    "once you've approved its head, the Review sheet folds to one row with Review again; a push brings the sheet back; axe-clean",
+    async () => {
+      await git(w, "fetch", "-q", remote, "main");
+      await git(w, "checkout", "-q", "-B", "fold", "FETCH_HEAD");
+      writeFileSync(join(w, "FOLD.md"), "One.\n");
+      await git(w, "add", "FOLD.md");
+      await git(w, "commit", "-qm", "Add fold notes");
+      await git(
+        w,
+        "push",
+        "-q",
+        remote,
+        "HEAD:refs/for/main%topic=fold",
+        "-o",
+        "title=Fold the review sheet",
+      );
+      const n = (
+        await api<Pull[]>("GET", "/api/repos/atlas/pulls?state=open")
+      ).find((p) => p.title === "Fold the review sheet")?.number;
+      expect(n !== undefined, "the fold pull request");
+      const path = `/acceptance/atlas/pull/${n}`;
+      const sheet = (html: string) =>
+        html.split('id="review"')[1]?.split("</section>")[0] ?? "";
+      let page = await hb.get(path);
+      expect(
+        !sheet(page.html).includes("You approved") &&
+          sheet(page.html).includes('value="APPROVE"') &&
+          !sheet(page.html).includes("<details"),
+        "before approving, the full sheet with Approve",
+      );
+      const r = await hb.post(path, { action: "approve" });
+      expect(outcome(r).has("done"), `approve failed: ${r.location}`);
+      const head = (await git(w, "rev-parse", "HEAD")).trim();
+      page = await hb.get(path);
+      const folded = sheet(page.html);
+      expect(
+        new RegExp(
+          `You approved <a [^>]*href="/acceptance/atlas/commit/${head}"[^>]*>${head.slice(0, 7)}`,
+        ).test(folded) &&
+          /<time [^>]*>[^<]+<\/time>/.test(folded) &&
+          /<details class="rf-again[^"]*"[^>]*>\s*<summary[^>]*>Review again<\/summary>/.test(
+            folded,
+          ),
+        `folded: "You approved <sha> · <time>" and a closed Review again (${folded.slice(0, 600)})`,
+      );
+      expect(
+        !folded.includes('value="APPROVE"') &&
+          folded.includes('value="REQUEST_CHANGES"') &&
+          folded.includes('value="DELEGATE"'),
+        "under Review again: the rest of the sheet, without Approve",
+      );
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      // A push moves the head: the full sheet is back, Approve offered again.
+      writeFileSync(join(w, "FOLD.md"), "Two.\n");
+      await git(w, "commit", "-qam", "Fold notes: two");
+      await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=fold");
+      const next = (await git(w, "rev-parse", "HEAD")).trim();
+      await until(
+        () => api<Pull>("GET", `/api/repos/atlas/pulls/${n}`),
+        (p) => p.head.sha === next,
+        "the new head",
+      );
+      page = await hb.get(path);
+      expect(
+        !sheet(page.html).includes("You approved") &&
+          sheet(page.html).includes('value="APPROVE"'),
+        "after a push, the full sheet with Approve",
+      );
+      await hb.post(path, { action: "close" });
+    },
+  );
+
+  await check(
+    "retiring an agent: the issue's timeline reads its work as handed back from it, not as the retirer assigning themselves",
+    async () => {
+      const A = "/api/v3/repos/acceptance/handback";
+      const asHale = { auth: `Bearer ${hale.token}` };
+      await api("POST", "/api/v3/user/agents", {
+        ...asHale,
+        body: {
+          login: "porter",
+          grant: {
+            permissions: { issues: "write", metadata: "read" },
+            repositories: "all",
+          },
+        },
+      });
+      // A repository porter reads, so it can hold an assignment there.
+      await api("POST", "/acceptance/repos", {
+        body: { name: "handback", writers: [], readers: ["porter"] },
+      });
+      const issue = await api<{ number: number }>("POST", `${A}/issues`, {
+        body: { title: "Port the docs" },
+      });
+      await api("POST", `${A}/issues/${issue.number}/assignees`, {
+        body: { assignees: ["porter"] },
+      });
+      await api("POST", "/api/v3/users/porter/retire", asHale);
+      await until(
+        () =>
+          api<{ assignees: { login: string }[] }>(
+            "GET",
+            `${A}/issues/${issue.number}`,
+          ),
+        (i) => i.assignees.map((a) => a.login).join() === "hale",
+        "the assignment handed back to hale",
+      );
+      const path = `/acceptance/handback/issues/${issue.number}`;
+      const page = await hb.get(path);
+      const text = page.html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+      expect(
+        /hale took this on, handed back from \w*porter/.test(text) &&
+          /hale unassigned \w*porter( \(agent\))?, who was retired/.test(
+            text,
+          ) &&
+          !/self-assigned this/.test(text),
+        `the hand-back reads as one (${/[^.]{0,80}(handed back|self-assigned)[^.]{0,80}/.exec(text)?.[0] ?? "neither"})`,
+      );
+      const v = await audit(path, page.html);
+      expect(v.length === 0, v.join("\n    "));
     },
   );
 
