@@ -89,12 +89,26 @@ export const CEILINGS: Record<string, number> = {
   // The public front page: one instance read. Signed out it's served at / (counted there); signed in,
   // /-/front adds the shell's 2.
   "-/front.astro": 3,
+  // The docs: public, the same for everyone, and no API call at all. The pages are prerendered
+  // (static assets: no Worker invocation, so no header; see PRERENDERED); search runs in the Worker
+  // over an index bundled with it, and an address with no page gets the docs 404.
+  "docs/[...slug].astro": 0,
+  "docs/search.astro": 0,
+  "docs/search.json.ts": 0,
+  "-/docs-missing.astro": 0,
   "signin.astro": 2,
   "signin/claim.astro": 1,
   "signin/refused.astro": 0,
   "signin/username.astro": 1,
   "signout.astro": 3,
 };
+
+/** Pages prerendered at build time: served as static assets, never invoking the Worker, so they
+ *  make no subrequest and carry no header. */
+export const PRERENDERED = new Set(["docs/[...slug].astro"]);
+/** A /docs address that isn't a page reaches the Worker only to be rewritten to the docs 404. */
+const docsMiss = (url: string, status: number): boolean =>
+  status === 404 && /^\/docs\//.test(url);
 
 /** Every page file, and a matcher from a URL path to it: static segments beat parameters, as
  *  Astro routes them. */
@@ -146,6 +160,9 @@ export function pageRoutes(pagesDir: string) {
     // split always yields a first element; the default is never taken.
     const [beforeQuery = ""] = path.split("?");
     const p = decodeURI(beforeQuery);
+    // /docs is the docs home, a static asset prerendered from docs/[...slug] with an empty rest,
+    // answered before any route ([org] would otherwise match it here).
+    if (p === "/docs") return "docs/[...slug].astro";
     return (
       routes.find((r) => r.re.test(p))?.file ??
       routes.find((r) => r.empty.test(p))?.file ??
@@ -181,14 +198,19 @@ export function budgetRecorder(pagesDir: string) {
         url === "/acceptance/repos"
       )
         return;
-      const h = res.headers.get(HEADER);
+      let h = res.headers.get(HEADER);
+      const asset = match(url);
+      if (h === null && res.status === 200 && asset && PRERENDERED.has(asset))
+        h = "0";
       if (h === null || !/^\d+$/.test(h)) {
         missing.push(`${method} ${url} (${res.status})`);
         return;
       }
       const n = Number(h);
       // A page that answers 404 (Astro.rewrite) is still that page's invocation: count it there.
-      const file = match(url);
+      const file = docsMiss(url, res.status)
+        ? "-/docs-missing.astro"
+        : match(url);
       if (!file) {
         unknown.add(url);
         return;

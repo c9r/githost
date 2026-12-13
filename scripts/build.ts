@@ -303,9 +303,12 @@ export async function buildWasm(): Promise<void> {
 }
 
 // What the web UI's build reads: its own sources and config, the gateway sources it imports
-// types from, and the lockfile (the versions of Astro and everything else in node_modules).
+// types from, the documentation it serves at /docs (docs/, ARCHITECTURE.md), and the lockfile
+// (the versions of Astro and everything else in node_modules).
 const webInputs = [
   "apps/web",
+  "docs",
+  "ARCHITECTURE.md",
   "apps/gateway/src",
   "pnpm-lock.yaml",
   "package.json",

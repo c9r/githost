@@ -1,0 +1,11 @@
+# What people type into /docs search, and where it should take them. Read by test/docs.test.ts:
+# some hit in the top three must start with one of the expected hrefs (space-separated, a page or
+# page#anchor). Add a line when a real query misses; fix the docs, not the line.
+# query	expected
+push refused	/docs/using/
+token	/docs/api/auth#fine-grained-tokens /docs/using/access
+merge queue	/docs/api/pulls#merge-queue /docs/using/pull-requests
+self-host	/docs/selfhost
+rate limit	/docs/api/rate-limits
+refs/for	/docs/api/pulls#pull-requests-from-git-refsforbranch /docs/using/pull-requests
+provenance	/docs/api/record#provenance /docs/using/record

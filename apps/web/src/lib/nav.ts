@@ -112,6 +112,8 @@ export function avatarMenu(me: Me): MenuLink[] {
       enabled: true,
     },
     { label: "Settings", href: settingsPath(), icon: "gear", enabled: true },
+    // The documentation, public on every instance (pages/docs).
+    { label: "Docs", href: "/docs", icon: "book", enabled: true },
   ];
   return all.filter((l) => l.enabled);
 }
@@ -300,6 +302,7 @@ export const TOP_LEVEL = [
   "500",
   "activity",
   "agents",
+  "docs",
   "notifications",
   "orgs",
   "pulls",

@@ -79,7 +79,7 @@ async function attach(c: V3Ctx): Promise<Response> {
       {
         message: r.message,
         commits: r.commits,
-        documentation_url: "docs/api/record.md#provenance",
+        documentation_url: `${publicOrigin(c.env, c.url)}/docs/api/record#provenance`,
       },
       r.status,
     );

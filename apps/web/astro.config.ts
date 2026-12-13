@@ -1,11 +1,59 @@
 import cloudflare from "@astrojs/cloudflare";
 import react from "@astrojs/react";
 import { defineConfig } from "astro/config";
+import type { AstroIntegration } from "astro";
+import { cpSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { buildIndex } from "./src/lib/docs/index-build";
+
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+
+/** /docs: the search index as a module the Worker imports (no subrequest to read it), and the
+ * docs' generated shots copied beside the prerendered pages as static assets (never bundled). */
+const docs = (): AstroIntegration => ({
+  name: "githost-docs",
+  hooks: {
+    "astro:config:setup": ({ updateConfig }) => {
+      const id = "virtual:docs-search";
+      updateConfig({
+        vite: {
+          plugins: [
+            {
+              name: "githost-docs-search",
+              resolveId: (s: string) => (s === id ? `\0${id}` : undefined),
+              load: (s: string) =>
+                s === `\0${id}`
+                  ? `export default ${JSON.stringify(buildIndex(repoRoot))};`
+                  : undefined,
+            },
+          ],
+        },
+      });
+    },
+    "astro:build:done": ({ dir }) => {
+      const shots = `${repoRoot}docs/shots`;
+      if (existsSync(shots))
+        cpSync(shots, fileURLToPath(new URL("docs/shots", dir)), {
+          recursive: true,
+          filter: (f) => !f.endsWith(".json"),
+        });
+    },
+  },
+});
 
 export default defineConfig({
   output: "server",
-  adapter: cloudflare({ imageService: "passthrough" }),
-  integrations: [react()],
+  // Prerender in Node: /docs pages are built from files, and workerd's prerender server can't
+  // start in agents' sandboxes. lib/api.ts loads cloudflare:workers only when it calls the API.
+  adapter: cloudflare({
+    imageService: "passthrough",
+    prerenderEnvironment: "node",
+  }),
+  integrations: [react(), docs()],
+  // Code in the docs looks as code does in the file view: githost's own styling, no theme.
+  markdown: { syntaxHighlight: false },
+  // Prerendered pages as files (docs/api/auth.html), so /docs/api/auth is served without a redirect.
+  build: { format: "file" },
   session: false,
   security: { checkOrigin: true },
 });

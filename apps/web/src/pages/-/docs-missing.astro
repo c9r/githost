@@ -1,0 +1,23 @@
+---
+// A /docs address with no page (the pages are static assets, so only a miss reaches the Worker):
+// a 404 that offers the docs' own search for the words in the address, and calls nothing.
+// The middleware rewrites misses here; under "-", which no login can be.
+import Button from "../../components/Button.astro";
+import ErrorState from "../../components/ErrorState.astro";
+import DocsSearch from "../../components/docs/DocsSearch.astro";
+import Layout from "../../layouts/Layout.astro";
+Astro.response.status = 404;
+const words = (Astro.locals.docsMissing ?? "")
+  .replace(/^\/docs\/?/, "")
+  .replace(/\.(md|html)$/, "")
+  .split(/[/_#.-]+/)
+  .filter((w) => w !== "")
+  .join(" ");
+---
+<Layout title="No such docs page" crumbs={[{ label: "Docs", href: "/docs" }]}>
+  <ErrorState status={404} title="No docs page at this address" icon="search">
+    <p>It may have moved when the docs were reorganized. Search for it, or start from the docs home.</p>
+    <DocsSearch q={words} id="docs-q-missing" />
+    <Fragment slot="actions"><Button href="/docs">Docs home</Button></Fragment>
+  </ErrorState>
+</Layout>

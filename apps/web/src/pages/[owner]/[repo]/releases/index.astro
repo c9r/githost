@@ -25,7 +25,7 @@ const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id :
 <Layout title={`Releases · ${name}`} repo={{ name, tab: "code", code: "releases" }}>
   <PageHeader title="Releases"><Fragment slot="description">Newest first · <a href={tagsPath(name)}>Tags</a></Fragment></PageHeader>
   {items.length === 0 ? (
-    <div class="empty stack"><p>No releases yet. A writer publishes one with <code>POST /api/v3/repos/…/releases</code> (docs/using/repositories.md, "Releases").</p></div>
+    <div class="empty stack"><p>No releases yet. A writer publishes one with <code>POST /api/v3/repos/…/releases</code> (<a href="/docs/using/repositories#releases">Releases</a>).</p></div>
   ) : (
     <ol class="releases stack-lg">
       {items.map((r) => (

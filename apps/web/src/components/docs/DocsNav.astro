@@ -1,0 +1,29 @@
+---
+/**
+ * The documentation's nav: the docs home, then each section's pages, the current one marked as
+ * the tabs mark theirs (a bar and weight, aria-current). Shown as the left column from 1024px, and
+ * inside the "Contents" disclosure on narrower screens.
+ */
+import type { NavGroup } from "../../lib/docs/pages";
+
+interface Props {
+  groups: NavGroup[];
+  current: string;
+  /** Distinguishes the two copies' landmark names and heading ids. */
+  id: string;
+}
+const { groups, current, id } = Astro.props;
+---
+<nav class="docs-nav" aria-label={id === "side" ? "Documentation" : "Documentation contents"}>
+  <a class="docs-nav-home" href="/docs" aria-current={current === "/docs" ? "page" : undefined}>Overview</a>
+  {groups.map((g) => (
+    <div class="docs-nav-group">
+      <h2 id={`${id}-${g.section.key}`}>{g.section.label}</h2>
+      <ul>
+        {g.pages.map((p) => (
+          <li><a href={p.href} aria-current={p.href === current ? "page" : undefined}>{p.title}</a></li>
+        ))}
+      </ul>
+    </div>
+  ))}
+</nav>
