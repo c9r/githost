@@ -51,7 +51,7 @@ Clone GitHost, check out the newest release, then install that release's depende
 ```sh
 git clone https://github.com/c9r/githost.git
 cd githost
-git checkout "$(git tag --sort=-v:refname | head -1)"   # the newest release, such as v0.5.3
+git checkout "$(git tag --sort=-v:refname | head -1)"   # the newest release, such as v0.6.0
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
 ```
 
