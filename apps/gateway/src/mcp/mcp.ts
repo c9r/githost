@@ -25,7 +25,7 @@ import {
   toolResult,
   VIEW_TOOLS,
 } from "./tools";
-import { seal, unseal } from "../signin/seal";
+import { seal, sealSecret, unseal } from "../signin/seal";
 import decisionView from "./views/decision.html";
 
 /** The 2026 revision, and the 2025 ones githost answers with the handshake. */
@@ -204,7 +204,7 @@ async function drawsViews(
   meta: Record<string, unknown>,
 ): Promise<boolean> {
   if (advertisesUi(meta[CAPS_META])) return true;
-  const secret = env.AUTH_SECRET;
+  const secret = sealSecret(env.AUTH_SECRET);
   const id = req.headers.get("mcp-session-id");
   if (secret === undefined || id === null) return false;
   const s = await unseal<{ ui?: unknown; name?: unknown }>(
@@ -213,7 +213,7 @@ async function drawsViews(
     id,
   );
   return (
-    s !== null &&
+    s !== undefined &&
     (s.ui === true || (typeof s.name === "string" && DRAWS_VIEWS.has(s.name)))
   );
 }
@@ -395,12 +395,13 @@ async function handle(
       });
       // A person's connection only: what its client advertised, sealed into the session id it
       // sends back on every request (no store; an agent's token never gets one).
-      if (connector && env.AUTH_SECRET !== undefined) {
+      const secret = sealSecret(env.AUTH_SECRET);
+      if (connector && secret !== undefined) {
         const client = isObj(params.clientInfo) ? params.clientInfo : {};
         answer.headers.set(
           "mcp-session-id",
           await seal(
-            env.AUTH_SECRET,
+            secret,
             SESSION_USE,
             {
               ui: advertisesUi(params.capabilities),
@@ -457,7 +458,7 @@ async function handle(
       const ctx: ToolCtx = {
         origin: url.origin,
         links: publicOrigin(env, url),
-        secret: env.AUTH_SECRET,
+        secret: sealSecret(env.AUTH_SECRET),
       };
       // One route, then the tool's `then` steps (reads before the write they decide): a fixed
       // count for each tool, charged once.

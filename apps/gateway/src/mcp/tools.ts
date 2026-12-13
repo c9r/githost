@@ -1725,9 +1725,9 @@ async function bindingOf(a: Args, ctx: ToolCtx): Promise<Binding | undefined> {
   const v = await unseal<Record<string, unknown>>(
     ctx.secret,
     BINDING_USE,
-    str(a, "binding") ?? null,
+    str(a, "binding"),
   );
-  return v !== null && isBinding(v) ? v : undefined;
+  return v !== undefined && isBinding(v) ? v : undefined;
 }
 
 /** The binding, if it's also this connection's (after the token verified). */

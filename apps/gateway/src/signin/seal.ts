@@ -51,6 +51,10 @@ function hmacKey(secret: string): Promise<CryptoKey> {
   return k;
 }
 
+/** AUTH_SECRET as seal and unseal take it: unset and empty are the same, no secret. */
+export const sealSecret = (v: string | undefined): string | undefined =>
+  v !== undefined && v !== "" ? v : undefined;
+
 /** `payload.signature`; the payload carries its own expiry (`exp`, ms) and purpose (`use`). */
 export async function seal(
   secret: string,
