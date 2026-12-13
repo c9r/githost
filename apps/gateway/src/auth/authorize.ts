@@ -172,8 +172,10 @@ function start(env: Env, req: Request): Pending {
               accountStub(env, claimed.login)
                 .verifyConnector(h, scope.resource, meter?.meter)
                 .then((v) => {
-                  if (v?.connector !== undefined)
+                  if (v?.connector !== undefined) {
                     scope.client = v.connector.clientName;
+                    scope.grant = v.connector.grantId;
+                  }
                   return v;
                 }),
             )

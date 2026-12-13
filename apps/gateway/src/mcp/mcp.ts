@@ -18,11 +18,15 @@ import { inConnectorScope } from "../oauth/scope";
 import {
   AGENT_TOOLS,
   CONNECTOR_TOOLS,
+  DECISION_VIEW,
   type Plan,
   type Tool,
   type ToolCtx,
   toolResult,
+  VIEW_TOOLS,
 } from "./tools";
+import { seal, unseal } from "../signin/seal";
+import decisionView from "./views/decision.html";
 
 /** The 2026 revision, and the 2025 ones githost answers with the handshake. */
 export const MODERN = "2026-07-28";
@@ -166,9 +170,57 @@ function unauthorized(
   return r;
 }
 
-/** The tools a credential sees: an agent's token, the agents' tools; a person's connection, its own. */
-function toolsFor(connector: boolean): Tool[] {
-  return connector ? CONNECTOR_TOOLS : AGENT_TOOLS;
+/**
+ * The tools a credential sees: an agent's token, the agents' tools; a person's connection, its own,
+ * and the view tools when its client draws views.
+ */
+function toolsFor(connector: boolean, views: boolean): Tool[] {
+  if (!connector) return AGENT_TOOLS;
+  return views ? [...CONNECTOR_TOOLS, ...VIEW_TOOLS] : CONNECTOR_TOOLS;
+}
+
+/** The MCP Apps extension a client advertises when it draws views. */
+const UI_EXT = "io.modelcontextprotocol/ui";
+/**
+ * Claude's own apps, which draw views, known by the name they give at initialize: a fallback for one
+ * that doesn't advertise the extension (mcp.md, VizMode's lessons). Claude Code doesn't draw views.
+ */
+const DRAWS_VIEWS = new Set(["claude-ai"]);
+/** The purpose sealed into a session id: never confused with another use of AUTH_SECRET. */
+const SESSION_USE = "githost mcp-session v1";
+const SESSION_MS = 30 * 86_400_000;
+
+/** Whether a capabilities object advertises the UI extension (top level, or under `extensions`). */
+function advertisesUi(caps: unknown): boolean {
+  if (!isObj(caps)) return false;
+  if (Object.hasOwn(caps, UI_EXT)) return true;
+  const ext = caps.extensions;
+  return isObj(ext) && Object.hasOwn(ext, UI_EXT);
+}
+
+/**
+ * Whether this request's client draws views: a 2026 client says so in every request's `_meta`; a
+ * 2025 one said so at initialize, which githost's signed `Mcp-Session-Id` remembers (stateless: the
+ * id is what the client advertised, sealed). A missing or bad id is "advertised nothing": no views.
+ */
+async function drawsViews(
+  env: Env,
+  req: Request,
+  meta: Record<string, unknown>,
+): Promise<boolean> {
+  if (advertisesUi(meta[CAPS_META])) return true;
+  const secret = env.AUTH_SECRET;
+  const id = req.headers.get("mcp-session-id");
+  if (secret === undefined || id === null) return false;
+  const s = await unseal<{ ui?: unknown; name?: unknown }>(
+    secret,
+    SESSION_USE,
+    id,
+  );
+  return (
+    s !== null &&
+    (s.ui === true || (typeof s.name === "string" && DRAWS_VIEWS.has(s.name)))
+  );
 }
 
 /**
@@ -337,17 +389,41 @@ async function handle(
         typeof params.protocolVersion === "string"
           ? params.protocolVersion
           : "";
-      return ok({
+      const answer = ok({
         protocolVersion: LEGACY.includes(asked) ? asked : LEGACY[0],
-        capabilities: { tools: { listChanged: false } },
+        capabilities: connector
+          ? { tools: { listChanged: false }, resources: {} }
+          : { tools: { listChanged: false } },
         serverInfo: info,
         instructions,
       });
+      // A person's connection only: what its client advertised, sealed into the session id it
+      // sends back on every request (no store; an agent's token never gets one).
+      if (connector && env.AUTH_SECRET !== undefined) {
+        const client = isObj(params.clientInfo) ? params.clientInfo : {};
+        answer.headers.set(
+          "mcp-session-id",
+          await seal(
+            env.AUTH_SECRET,
+            SESSION_USE,
+            {
+              ui: advertisesUi(params.capabilities),
+              name:
+                typeof client.name === "string"
+                  ? client.name.slice(0, 100)
+                  : "",
+              iat: Date.now(),
+            },
+            SESSION_MS,
+          ),
+        );
+      }
+      return answer;
     }
     case "server/discover":
       return ok({
         supportedVersions: SUPPORTED,
-        capabilities: { tools: {} },
+        capabilities: connector ? { tools: {}, resources: {} } : { tools: {} },
         instructions,
         ttlMs: 3_600_000,
         cacheScope: "public",
@@ -360,19 +436,26 @@ async function handle(
         const a = await authenticate(env, req);
         if (!a.principal) return unauthorized(id, "bad credentials", metadata);
         return ok({
-          tools: toolsFor(connector).map(describe),
+          tools: toolsFor(
+            connector,
+            connector && (await drawsViews(env, req, meta)),
+          ).map(describe),
           ...(modern ? { ttlMs: 300_000, cacheScope: "private" } : {}),
         });
       });
     case "tools/call": {
       const name = typeof params.name === "string" ? params.name : "";
-      const tool = toolsFor(connector).find((t) => t.name === name);
+      const tool = toolsFor(
+        connector,
+        connector && (await drawsViews(env, req, meta)),
+      ).find((t) => t.name === name);
       if (!tool)
         return rpcError(200, id, -32602, `unknown tool: ${name || "(none)"}`);
       const args = isObj(params.arguments) ? params.arguments : {};
       const ctx: ToolCtx = {
         origin: url.origin,
         links: publicOrigin(env, url),
+        secret: env.AUTH_SECRET,
       };
       // One route, then the tool's `then` steps (reads before the write they decide): a fixed
       // count for each tool, charged once.
@@ -404,18 +487,44 @@ async function handle(
         return { status: res.status, data, headers: res.headers };
       };
       return deps.limited(tool.write, false, async () => {
-        const plan = tool.plan(args, ctx);
+        const plan = await tool.plan(args, ctx);
         if (typeof plan === "string")
           return ok(toolResult(true, { error: plan }, plan));
         let r = await call(plan);
         if (!r) return unauthorized(id, "bad credentials", metadata);
         for (const step of tool.then ?? []) {
-          const next = step(r.status, r.data, args, ctx);
+          const next = await step(r.status, r.data, args, ctx);
           if (!("method" in next)) return ok(next);
           r = await call(next);
           if (r === null) return unauthorized(id, "bad credentials", metadata);
         }
-        return ok(tool.shape(r.status, r.data, args, ctx, r.headers));
+        return ok(await tool.shape(r.status, r.data, args, ctx, r.headers));
+      });
+    }
+    case "resources/list":
+    case "resources/read": {
+      // The views' pages: static, the same for everyone, for a person's connection only.
+      if (!connector)
+        return rpcError(
+          modern ? 404 : 200,
+          id,
+          -32601,
+          `method not found: ${method}`,
+        );
+      if (method === "resources/list")
+        return ok({ resources: [DECISION_RESOURCE] });
+      const uri = typeof params.uri === "string" ? params.uri : "";
+      if (uri !== DECISION_VIEW)
+        return rpcError(200, id, -32002, `resource not found: ${uri}`);
+      return ok({
+        contents: [
+          {
+            uri,
+            mimeType: VIEW_MIME,
+            text: decisionView,
+            _meta: VIEW_META,
+          },
+        ],
       });
     }
     default:
@@ -428,12 +537,38 @@ async function handle(
   }
 }
 
+/** The MCP Apps page type. */
+const VIEW_MIME = "text/html;profile=mcp-app";
+/** The view fetches nothing itself: everything comes from its tool result or the host's tools/call. */
+const VIEW_META = {
+  ui: {
+    csp: { connectDomains: [], resourceDomains: [] },
+    prefersBorder: false,
+  },
+};
+const DECISION_RESOURCE = {
+  uri: DECISION_VIEW,
+  name: "decision",
+  title: "A decision",
+  mimeType: VIEW_MIME,
+  _meta: VIEW_META,
+};
+
 function describe(t: Tool) {
+  // A view's tool names its page under both keys (hosts read one or the other); an app-only one
+  // is hidden from the model.
+  const meta =
+    t.view === "show"
+      ? { ui: { resourceUri: DECISION_VIEW }, "ui/resourceUri": DECISION_VIEW }
+      : t.view === "app"
+        ? { ui: { resourceUri: DECISION_VIEW, visibility: ["app"] } }
+        : undefined;
   return {
     name: t.name,
     title: t.title,
     description: t.description,
     inputSchema: t.inputSchema,
     annotations: t.annotations,
+    ...(meta === undefined ? {} : { _meta: meta }),
   };
 }

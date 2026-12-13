@@ -4,10 +4,12 @@
 // want one. It acts as the calling agent, through its own token.
 
 import { connectorScope } from "../oauth/scope";
+import { seal, unseal } from "../signin/seal";
 import { fullOf } from "../search/names";
 import {
   frontOf,
   frontValue,
+  withDecided,
   withoutKeys,
   yamlValue,
 } from "../repo/front-matter";
@@ -17,6 +19,8 @@ export type ToolCtx = {
   origin: string;
   /** githost's public origin, for links people open. */
   links: string;
+  /** AUTH_SECRET, which seals a view's binding (show_decision, view_decide); unset, no binding. */
+  secret: string | undefined;
 };
 export type Plan = {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -37,7 +41,7 @@ export type Step = (
   data: unknown,
   args: Args,
   ctx: ToolCtx,
-) => Plan | Result;
+) => Plan | Result | Promise<Plan | Result>;
 export type Tool = {
   name: string;
   title: string;
@@ -46,8 +50,13 @@ export type Tool = {
   annotations: Record<string, boolean | string>;
   /** Charged as a write (index.ts limited()). */
   write: boolean;
+  /**
+   * A view's tool (mcp.md, "Views"): `show` draws a view (`_meta.ui.resourceUri`), `app` is called
+   * only by a view (`_meta.ui.visibility: ["app"]`). Listed only to clients that draw views.
+   */
+  view?: "show" | "app" | undefined;
   /** The route to call, or why the arguments can't be used. */
-  plan(args: Args, ctx: ToolCtx): Plan | string;
+  plan(args: Args, ctx: ToolCtx): Plan | string | Promise<Plan | string>;
   /** The routes after the first, each decided from the one before (reads before their write): a fixed count. */
   then?: readonly Step[] | undefined;
   shape(
@@ -56,7 +65,7 @@ export type Tool = {
     args: Args,
     ctx: ToolCtx,
     headers: Headers,
-  ): Result;
+  ): Result | Promise<Result>;
 };
 
 /** The most a result's text may be: under claude.ai's ~150,000 characters and Claude Code's 25,000-token default, with room. */
@@ -1660,3 +1669,225 @@ export const CONNECTOR_TOOLS: Tool[] = [
   search,
   ownerDecide,
 ];
+
+// ---- views (mcp.md, "Views"; step 5) ----
+// A view is drawn by the host from a `show_*` tool's result and the resource it names; its taps
+// call app-only tools through the host. Both are listed only to clients that draw views.
+
+/** The decision view: pr-type's page (mcp/views/decision.ts), built to decision.html. */
+export const DECISION_VIEW = "ui://githost/decision";
+/** A binding's purpose, inside what's sealed: never confused with another use of AUTH_SECRET. */
+const BINDING_USE = "githost view-decide v1";
+const BINDING_MS = 15 * 60_000;
+
+/** What a decision view was drawn from: the connection, the file as rendered, the options shown. */
+type Binding = { g: string; r: string; p: string; o: string; opts: string[] };
+
+const isBinding = (
+  v: Record<string, unknown>,
+): v is Binding & Record<string, unknown> =>
+  typeof v.g === "string" &&
+  typeof v.r === "string" &&
+  typeof v.p === "string" &&
+  typeof v.o === "string" &&
+  Array.isArray(v.opts) &&
+  v.opts.every((x) => typeof x === "string");
+
+/**
+ * The binding this call's view gave back, if githost sealed it and it hasn't expired. Whose it is
+ * can be checked only once the token has verified (the first route): `ownBinding` then.
+ */
+async function bindingOf(a: Args, ctx: ToolCtx): Promise<Binding | undefined> {
+  if (ctx.secret === undefined) return undefined;
+  const v = await unseal<Record<string, unknown>>(
+    ctx.secret,
+    BINDING_USE,
+    str(a, "binding") ?? null,
+  );
+  return v !== null && isBinding(v) ? v : undefined;
+}
+
+/** The binding, if it's also this connection's (after the token verified). */
+async function ownBinding(a: Args, ctx: ToolCtx): Promise<Binding | undefined> {
+  const b = await bindingOf(a, ctx);
+  const grant = connectorScope()?.grant;
+  return b !== undefined && grant !== undefined && b.g === grant
+    ? b
+    : undefined;
+}
+
+/** A view tool's refusal, with the code the view and the model read (`reason`). */
+const refusal = (tool: string, reason: string, msg: string): Result =>
+  toolResult(true, { error: msg, reason }, `${tool}: ${msg}`);
+
+const showDecision: Tool = {
+  name: "show_decision",
+  title: "Show a decision",
+  description:
+    "Shows the decision file `item` as a view with its question and options, where you can decide it with one tap. The answer also carries the decision's data and its page.",
+  inputSchema: object({ repo: S.repo, item: DECISION_PATH }, ["repo", "item"]),
+  annotations: { title: "Show a decision", ...READ },
+  write: false,
+  view: "show",
+  plan(a, ctx) {
+    return decision.plan({ repo: a.repo, path: a.item }, ctx);
+  },
+  async shape(status, data, a, ctx, headers) {
+    const shown = await decision.shape(
+      status,
+      data,
+      { repo: a.repo, path: a.item },
+      ctx,
+      headers,
+    );
+    if (shown.isError === true) return shown;
+    const d = shown.structuredContent as {
+      path?: unknown;
+      oid?: unknown;
+      options?: unknown;
+      viewer?: { can_decide?: unknown };
+    };
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    const grant = connectorScope()?.grant;
+    // A binding only for someone who may decide it: the view shows the options as buttons then.
+    const binding =
+      d.viewer?.can_decide === true &&
+      ctx.secret !== undefined &&
+      grant !== undefined &&
+      typeof d.path === "string" &&
+      typeof d.oid === "string" &&
+      Array.isArray(d.options)
+        ? await seal(
+            ctx.secret,
+            BINDING_USE,
+            {
+              g: grant,
+              r: r.full,
+              p: d.path,
+              o: d.oid,
+              opts: d.options.filter((x) => typeof x === "string"),
+            },
+            BINDING_MS,
+          )
+        : "";
+    return {
+      ...shown,
+      structuredContent: { ...shown.structuredContent, repo: r.full, binding },
+    };
+  },
+};
+
+const viewDecide: Tool = {
+  name: "view_decide",
+  title: "Decide (from the view)",
+  description:
+    "The decision view's button: commits `decided: <option>` to the decision the view showed, as you, labeled as made in the view. Only for the view that drew it; refused if the decision changed since.",
+  inputSchema: object(
+    {
+      binding: { type: "string", description: "The view's binding." },
+      option: { type: "string", description: "The option tapped." },
+    },
+    ["binding", "option"],
+  ),
+  annotations: {
+    title: "Decide (from the view)",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  write: true,
+  view: "app",
+  async plan(a, ctx) {
+    const b = await bindingOf(a, ctx);
+    if (b === undefined)
+      return "binding isn't one githost drew in the last 15 minutes: show the decision again";
+    const option = str(a, "option") ?? "";
+    if (!b.opts.includes(option))
+      return `option must be one of those shown: ${b.opts.join(", ")}`;
+    const r = repoOf({ repo: b.r }) as Exclude<
+      ReturnType<typeof repoOf>,
+      string
+    >;
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/blob${qs({ path: b.p })}`,
+    };
+  },
+  then: [
+    async (status, data, a, ctx) => {
+      // The token verified with the read: the binding must be this connection's.
+      const b = await ownBinding(a, ctx);
+      if (b === undefined)
+        return refusal(
+          "view_decide",
+          "not_yours",
+          "that view was drawn for another connection: show the decision again",
+        );
+      if (status !== 200 || data === null || typeof data !== "object")
+        return failed(status, data, "view_decide");
+      const f = data as { oid?: unknown; content?: unknown };
+      // What's signed is what was seen: a file changed since it was drawn isn't decided from it.
+      if (f.oid !== b.o || typeof f.content !== "string")
+        return refusal(
+          "view_decide",
+          "stale",
+          "the decision changed since it was shown: show it again",
+        );
+      const option = str(a, "option") ?? "";
+      const content = withDecided(f.content, option);
+      if (content === undefined)
+        return refusal(
+          "view_decide",
+          "stale",
+          `${b.p} is no longer a decision file`,
+        );
+      const r = repoOf({ repo: b.r }) as Exclude<
+        ReturnType<typeof repoOf>,
+        string
+      >;
+      return {
+        method: "POST",
+        path: `/api/v3/repos/${r.owner}/${r.name}/files`,
+        body: {
+          message: `Decided: ${option}\n\n${viaTrailers("view")}`,
+          edits: [{ path: b.p, content, base: b.o }],
+        },
+      };
+    },
+  ],
+  async shape(status, data, a, ctx) {
+    const b = await ownBinding(a, ctx);
+    if (status === 409 && b !== undefined)
+      return refusal(
+        "view_decide",
+        "stale",
+        "the decision changed since it was shown: show it again",
+      );
+    if (
+      status !== 201 ||
+      data === null ||
+      typeof data !== "object" ||
+      b === undefined
+    )
+      return failed(status, data, "view_decide");
+    const r = repoOf({ repo: b.r }) as Exclude<
+      ReturnType<typeof repoOf>,
+      string
+    >;
+    const page = decisionPage(ctx, r, b.p);
+    const commit = (data as { commit?: { sha?: unknown } }).commit?.sha;
+    return toolResult(
+      false,
+      {
+        decided: str(a, "option") ?? "",
+        commit: typeof commit === "string" ? commit : null,
+        page,
+      },
+      `decided: ${page}`,
+    );
+  },
+};
+
+/** The view tools, for a connection whose client draws views. */
+export const VIEW_TOOLS: Tool[] = [showDecision, viewDecide];
