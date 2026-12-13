@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Feature — issues:** an issue file's conversation has a timeline, from the index's history: closed, reopened, moved between states, assigned, labeled and reordered, each by its commit's author. `events_earlier` says when the timeline is cut, and git's log of the file has the rest. Reading a conversation marks the reader as viewing it, as a pull request does (one more call: the read makes 5 at most).
+
 ## v0.7.14 (2026-12-14, 1d35f545)
 
 - **Fix — issues:** the duplicate hint matches forms of a word (drag and dragging, card and cards), a batch of new issues checks itself, and MCP's `issues` tool takes `similar` with a title, to check before filing.

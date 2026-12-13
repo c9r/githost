@@ -152,7 +152,9 @@ function fileConversation(
       by: by[a.toLowerCase()] ?? null,
     })),
     children: childrenOf(sql, c.path, keys),
-    events: [],
+    // The history is the file's whole recent past: on the first page, as the opening entry is.
+    events: cursor === "" ? fileEvents(c.history, keys) : [],
+    events_earlier: c.history.earlier,
     count: c.count,
     next: c.next,
     pending: c.pending,
@@ -256,6 +258,7 @@ function issueConversation(
     })),
     children: null,
     events,
+    events_earlier: null,
     count: total,
     next: more ? String(page + 1) : null,
     pending: false,
@@ -811,4 +814,86 @@ export function similarWithin(
         project: e.project,
       }));
   });
+}
+
+/**
+ * An issue file's history as timeline events, newest first as the history is (record.ts
+ * subjectHistory): each commit's changes to state, assignees, labels and rank, as a database
+ * issue's timeline names them: `closed`, `reopened`, `moved` (another state: `from`, `to`),
+ * `assigned` and `unassigned` (`assignee`), `labeled` and `unlabeled` (`label`), and `reordered`
+ * (rank: `from`, `to`). The commit that created the file is the opening entry, so it adds none.
+ */
+function fileEvents(h: record.History, keys: record.IssueKeys | null): Event[] {
+  // The history tracks these four keys by name (issues.rs HISTORY_KEYS), whatever x-githost names.
+  const [column, order] = ["state", "rank"];
+  const one = (v: string | string[] | null | undefined): string | null =>
+    v === null || v === undefined
+      ? null
+      : typeof v === "string"
+        ? v
+        : (v[0] ?? null);
+  const many = (v: string | string[] | null | undefined): string[] =>
+    v === null || v === undefined ? [] : typeof v === "string" ? [v] : v;
+  const out: Event[] = [];
+  h.entries.forEach((e, i) => {
+    // The oldest entry, when the history reaches back to it, created the file: the opening.
+    if (h.earlier === null && i === h.entries.length - 1) return;
+    const who: Who = {
+      login: e.author.login,
+      name: e.author.name,
+      kind: null,
+      pushed_by:
+        e.pushed_by !== null &&
+        e.pushed_by.toLowerCase() !== e.author.login?.toLowerCase()
+          ? e.pushed_by
+          : null,
+    };
+    const at = e.at;
+    const state = e.changed[column];
+    if (state !== undefined) {
+      const [from, to] = [one(state.old), one(state.new)];
+      const closed = keys?.closed ?? null;
+      if (closed !== null && to === closed && from !== closed)
+        out.push({ kind: "closed", who, at });
+      else if (closed !== null && from === closed && to !== closed)
+        out.push({ kind: "reopened", who, at, to });
+      else if (from !== to) out.push({ kind: "moved", who, at, from, to });
+    }
+    for (const [key, kind] of [
+      ["assignees", "assigned"],
+      ["labels", "labeled"],
+    ] as const) {
+      const c = e.changed[key];
+      if (c === undefined) continue;
+      const [was, now] = [many(c.old), many(c.new)];
+      const name = (x: string) => x.replace(/^@/, "");
+      const field = key === "assignees" ? "assignee" : "label";
+      for (const x of now)
+        if (!was.includes(x))
+          out.push({
+            kind,
+            who,
+            at,
+            [field]: key === "assignees" ? name(x) : x,
+          });
+      for (const x of was)
+        if (!now.includes(x))
+          out.push({
+            kind: `un${kind}`,
+            who,
+            at,
+            [field]: key === "assignees" ? name(x) : x,
+          });
+    }
+    const rank = e.changed[order];
+    if (rank !== undefined && one(rank.old) !== one(rank.new))
+      out.push({
+        kind: "reordered",
+        who,
+        at,
+        from: one(rank.old),
+        to: one(rank.new),
+      });
+  });
+  return out;
 }

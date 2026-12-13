@@ -6,6 +6,7 @@
 // one Repo DO call for its target, then: a comment or a new issue, a commit (≤ 3, a taken name
 // retried as the next); a change of fields, the file's blob from the engine and a commit (≤ 2 of
 // each, a moved file re-read once). A database subject's write is its GitHub route's (issues/routes.ts).
+import { viewing } from "../push/presence";
 import { codeEngine } from "../code/engine";
 import {
   type CollabCtx,
@@ -319,7 +320,17 @@ export const conversationRoutes: Route[] = [
     async handler(c) {
       const id = subjectOf(c);
       if (id.kind === "file" && !c.can("contents:read")) fail(404, "not found");
-      const r = await c.stub.conversation(id, query(c.url, "cursor") ?? "");
+      const cursor = query(c.url, "cursor") ?? "";
+      // The first page is someone looking at the subject: their Inbox holds its pushes meanwhile
+      // (push/presence.ts), one call beside the read. Later pages are the same look.
+      const [r] = await Promise.all([
+        c.stub.conversation(id, cursor),
+        cursor === ""
+          ? id.kind === "file"
+            ? viewing(c, "File", id.path)
+            : viewing(c, "Issue", id.number)
+          : undefined,
+      ]);
       if (r === null)
         return fail(
           404,
