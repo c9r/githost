@@ -694,6 +694,10 @@ on every response, redirects included. The `Budget` it uses enforces the gateway
 - **Signed out, the shell costs 1**: a public repository's page charges the anonymous page-view
   limit (`POST /api/page-view`), so the page's own calls fit the same ceiling. tests/web
   browses a public repository signed out and checks each page costs no more than signed in.
+- **A stranger's page from the edge cache costs 2**: the page-view charge and the cache's match
+  (no session cookie, no `Authorization`; `x-githost-cache: hit`). A stranger's miss is the page
+  plus the cache's match and put (`x-githost-cache: miss`), held to the page's ceiling without those
+  two. The cache keeps a page for `STRANGER_TTL_S` (5 s) in `apps/web/src/middleware.ts`.
 - **The shell costs 2**: who's signed in and the unread count (middleware, in parallel). It must
   not add calls. The repository header takes `detail` (and `openPulls`) from the page, so it
   costs nothing; a page that doesn't pass them pays 2 more. A new piece of the shell that needs
