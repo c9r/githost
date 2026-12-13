@@ -54,11 +54,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The tag is computed by scripts/selfhost/images.ts, run by Node directly: Node 24 or newer.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
       - name: Tags
         id: tags
         run: |

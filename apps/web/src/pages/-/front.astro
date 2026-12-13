@@ -17,6 +17,7 @@ import "@fontsource/red-hat-text/latin-600.css";
 import "@fontsource/host-grotesk/latin-600.css";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "../../styles/global.css";
+import Button from "../../components/Button.astro";
 import type { PublicPlan, SignInInfo } from "../../lib/api";
 import { FIELD_NARROW, FIELD_SIGNOFF, FIELD_WIDE, LEAN } from "../../lib/front-stones";
 // The shared lockup (as AppHeader inlines its small one), so the brand has one source; each theme its own drawing.
@@ -110,11 +111,11 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
           <div class="hero-cta">
             {canJoin ? (
               <>
-                <a class="btn-brand" href="/signin?join=1">Get started</a>
+                <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
                 <a class="link-brand" href="/signin">Sign in</a>
               </>
             ) : (
-              <a class="btn-brand" href="/signin">Sign in</a>
+              <Button variant="primary" size="lg" href="/signin">Sign in</Button>
             )}
           </div>
           {!canJoin && <p class="hero-note">New accounts are by invitation from an administrator.</p>}
@@ -189,7 +190,7 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
       <section class="signoff" aria-labelledby="signoff-title">
         <div class="signoff-text">
           <h2 id="signoff-title">Room to try.<br />A record to trust.</h2>
-          <a class="btn-brand" href={canJoin ? "/signin?join=1" : "/signin"}>{canJoin ? "Get started" : "Sign in"}</a>
+          <Button variant="primary" size="lg" href={canJoin ? "/signin?join=1" : "/signin"}>{canJoin ? "Get started" : "Sign in"}</Button>
         </div>
         <div class="ground signoff-ground" aria-hidden="true">
           <svg class="scene scene-wide" viewBox={`0 ${-Math.ceil(SIGNOFF.height) - 2} ${SIGNOFF.w} ${Math.ceil(SIGNOFF.height) + 2}`} preserveAspectRatio="xMidYMax meet" focusable="false">
@@ -320,21 +321,12 @@ const SIGNOFF_NARROW = { w: 390, ...lean(130, 390 - 22) };
     gap: 1.375rem;
     margin-top: 2.25rem;
   }
-  /* Square buttons (brand and product agree): ink on paper by day, paper on ink by night. */
-  .btn-brand {
-    display: inline-flex;
-    align-items: center;
+  /* The shared primary button (its colors, radius and states come from the tokens), at the front page's larger size. */
+  .hero-cta :global(.btn),
+  .signoff-text :global(.btn) {
     min-height: 3rem;
     padding: 0 1.5rem;
-    background: var(--bg-primary);
-    color: var(--fg-on-primary);
     font-size: 1rem;
-    font-weight: 600;
-    text-decoration: none;
-    border-radius: 0;
-  }
-  .btn-brand:hover {
-    background: var(--bg-primary-hover);
   }
   .link-brand {
     color: var(--fg-default);
