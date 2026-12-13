@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — `pnpm acceptance:serve`:** the local server no longer reloads when files change during a run. A reload answered a request in flight with 503 ("Your worker restarted mid-request"); serve serves one build for its whole life. No action needed.
+
 ## v0.7.6 (2026-12-13, dbd0fefe)
 
 - **Security — sign-in and connections:** with `AUTH_SECRET` unset, the sealed values that OAuth consent reads (`/api/oauth/*`) were checked against a key anyone could compute. An empty secret now verifies nothing and seals nothing. `pnpm selfhost` always sets `AUTH_SECRET`; an instance deployed without it now refuses those requests instead of trusting them. No action needed.

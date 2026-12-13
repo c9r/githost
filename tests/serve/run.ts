@@ -8,7 +8,9 @@
 //      past Node's 5 s default.
 //   3. gh's local transport (scripts/front.ts, docs/api/gh.md "gh"): an absolute-form request for
 //      api.github.localhost is the same as /api/v3; any other host, and CONNECT, get 403.
-//   4. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
+//   4. Nothing reloads: changing what `wrangler dev` would watch (a gateway source, the web UI's
+//      assets) mid-run reloads nothing, and every request in flight is answered.
+//   5. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.
 // It starts its own serve on a free port (tests/port.ts). Node built-ins only.
 import { execFileSync, spawn } from "node:child_process";
@@ -266,9 +268,64 @@ await check(
   },
 );
 
+// 4. No reload: serve serves one build for its whole life. A change in what `wrangler dev` would
+// watch (a gateway source; the web UI's assets directory) reloads nothing, and no request in
+// flight meets a reload: wrangler answers a POST it was forwarding during one with 503 "Your
+// worker restarted mid-request" (scripts/wrangler-nowatch.ts). The source is put back however
+// this process ends.
+const watchedSource = join(root, "apps/gateway/src/limits.ts");
+const sourceWas = readFileSync(watchedSource, "utf8");
+const assetProbe = join(
+  root,
+  `apps/web/dist/client/serve-test-${process.pid}.txt`,
+);
+const putBack = () => {
+  if (readFileSync(watchedSource, "utf8") !== sourceWas)
+    writeFileSync(watchedSource, sourceWas);
+  rmSync(assetProbe, { force: true });
+};
+process.on("exit", putBack);
+await check(
+  "no reload: changing what wrangler would watch reloads nothing, and every request in flight is answered",
+  async () => {
+    const statuses = new Map<number, number>();
+    let writing = true;
+    const client = async () => {
+      while (writing) {
+        const r = await fetch(`${BASE}/acceptance/agents`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "nobody" }),
+        });
+        await r.arrayBuffer();
+        statuses.set(r.status, (statuses.get(r.status) ?? 0) + 1);
+      }
+    };
+    const clients = Array.from({ length: 8 }, client);
+    // esbuild's watcher polls (a change is seen in about 2 s); each phase waits well past that.
+    const phase = () => new Promise((r) => setTimeout(r, 8_000));
+    writeFileSync(watchedSource, `${sourceWas}\n// tests/serve: no reload\n`);
+    writeFileSync(assetProbe, "tests/serve: no reload\n");
+    await phase();
+    putBack();
+    await phase();
+    writing = false;
+    await Promise.all(clients);
+    const reloads = readFileSync(join(tmp, "serve.log"), "utf8")
+      .split("\n")
+      .filter((l) => /Reloading local server/.test(l));
+    expect(reloads.length === 0, `serve reloaded:\n${reloads.join("\n")}`);
+    const seen = JSON.stringify(Object.fromEntries(statuses));
+    expect(
+      statuses.size === 1 && (statuses.get(401) ?? 0) > 0,
+      `tokenless POST /acceptance/agents: ${seen}, want only 401`,
+    );
+  },
+);
+
 stop();
 
-// 4. A stale engine: GITHOST_PREBUILT with an engine that reports another source hash. serve must
+// 5. A stale engine: GITHOST_PREBUILT with an engine that reports another source hash. serve must
 // exit before starting it (no "ready"), saying why.
 await check(
   "an engine built from other sources is refused: serve exits and says to rebuild",
