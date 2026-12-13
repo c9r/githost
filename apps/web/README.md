@@ -12,12 +12,12 @@ signed-in person (session token in the `githost_session` HttpOnly cookie).
 
 Tests (`pnpm test` here, or from the root):
 
-- `test/ui.test.mjs` builds the app and runs it in `wrangler dev` behind `test/mock`, a
+- `test/ui.test.ts` builds the app and runs it in `wrangler dev` behind `test/mock`, a
   stand-in for the gateway's API with fixtures; checks auth, redirects, CSRF and review
   actions; runs axe-core (WCAG 2.2 A/AA + best practice) over every page in jsdom; and, where
   Chrome can start (`CHROME_PATH`, `REQUIRE_BROWSER=1` to insist), runs axe in a real browser
   in light and dark themes, plus keyboard and island checks.
-- `test/contrast.test.mjs` holds every token pairing to WCAG contrast in both themes.
+- `test/contrast.test.ts` holds every token pairing to WCAG contrast in both themes.
 
 To design against the fixtures: `pnpm build`, then
 `npx wrangler dev -c test/mock/wrangler.jsonc -c dist/server/wrangler.json` and sign in as

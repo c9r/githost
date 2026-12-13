@@ -225,4 +225,4 @@ The script starts GitHost locally with billing on. It runs the pinned Stripe CLI
 
 `--interactive` prints the Checkout URL so you can pay in a browser with `4242 4242 4242 4242`. The script refuses live keys, and nothing it does is billed. The portal step needs the test-mode portal configuration saved once (step 2 above).
 
-Without an account, `node tests/billing/run.mjs --serve` runs the same flows against Stripe's official `stripe-mock`. That covers more cases (replays, reordering, bad signatures, wrong customers, Stripe being unreachable), with webhook fixtures signed as Stripe signs them.
+Without an account, `node tests/billing/run.ts --serve` runs the same flows against Stripe's official `stripe-mock`. That covers more cases (replays, reordering, bad signatures, wrong customers, Stripe being unreachable), with webhook fixtures signed as Stripe signs them.

@@ -2,7 +2,7 @@
 // the API (responses) and the store (event payloads), so both say the same thing.
 
 import { repoHtmlUrl } from "../accounts/names";
-import { nodeId as repoNodeId } from "../api/shapes";
+import { nodeId as gqlNodeId, type NodeType } from "../api/graphql/ids";
 
 export interface RunRow {
   id: number;
@@ -131,7 +131,7 @@ export function baseFor(origin: string, full: string, id: number): Base {
 /** The repository object CI's shapes carry: GitHub's minimal one, with the same id and node_id as GET /repos. */
 export const repository = (b: Base) => ({
   id: b.id,
-  node_id: repoNodeId("R", b.id),
+  node_id: gqlNodeId("Repository", nodeRepo(b)),
   name: b.full.split("/")[1],
   full_name: b.full,
   owner: { login: b.full.split("/")[0] },
@@ -142,7 +142,13 @@ export const repository = (b: Base) => ({
 export const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
+/** An opaque id, for kinds GraphQL doesn't have (artifacts). */
 export const nodeId = (kind: string, id: number) => btoa(`${kind}:${id}`).replace(/=+$/, "");
+
+/** The repository as GraphQL's ids name it (api/graphql/ids.ts). */
+const nodeRepo = (b: Base) => ({ id: b.id, owner: b.full.split("/")[0], name: b.full.split("/")[1] });
+/** The node id GraphQL gives the object (api/graphql/ids.ts): REST's node_id is the same. */
+const ciNode = (b: Base, type: NodeType, id: number) => gqlNodeId(type, nodeRepo(b), id);
 
 export function user(login: string, type = "Bot") {
   return { login, id: 0, node_id: "", type, site_admin: false };
@@ -161,7 +167,7 @@ const ACTIONS_APP = { id: RUNNER_APP_ID, slug: "github-actions", name: "GitHub A
 export function workflow(b: Base, w: WorkflowRow) {
   return {
     id: w.id,
-    node_id: nodeId("Workflow", w.id),
+    node_id: ciNode(b, "Workflow", w.id),
     name: w.name,
     path: w.path,
     state: "active",
@@ -187,7 +193,7 @@ export function run(b: Base, r: RunRow) {
   return {
     id: r.id,
     name: r.workflow_name,
-    node_id: nodeId("WorkflowRun", r.id),
+    node_id: ciNode(b, "WorkflowRun", r.id),
     head_branch: branchOf(r.ref),
     head_sha: r.sha,
     path: r.workflow_path,
@@ -198,7 +204,7 @@ export function run(b: Base, r: RunRow) {
     conclusion: r.conclusion,
     workflow_id: r.workflow_id,
     check_suite_id: r.suite_id,
-    check_suite_node_id: nodeId("CheckSuite", r.suite_id),
+    check_suite_node_id: ciNode(b, "CheckSuite", r.suite_id),
     url,
     html_url: `${b.html}/actions/runs/${r.id}`,
     pull_requests: [],
@@ -275,7 +281,7 @@ export function job(b: Base, j: CheckRow) {
     run_id: j.run_id,
     run_url: `${b.api}/actions/runs/${j.run_id}`,
     run_attempt: j.attempt,
-    node_id: nodeId("CheckRun", j.id),
+    node_id: ciNode(b, "CheckRun", j.id),
     head_sha: j.head_sha,
     head_branch: j.head_branch,
     url,
@@ -315,7 +321,7 @@ export function checkRun(b: Base, c: CheckRow) {
   return {
     id: c.id,
     head_sha: c.head_sha,
-    node_id: nodeId("CheckRun", c.id),
+    node_id: ciNode(b, "CheckRun", c.id),
     external_id: c.external_id ?? (isJob ? String(c.id) : ""),
     url: `${b.api}/check-runs/${c.id}`,
     html_url: isJob ? `${b.html}/actions/runs/${c.run_id}/job/${c.id}` : `${b.html}/runs/${c.id}`,
@@ -356,7 +362,7 @@ export function checkSuite(b: Base, s: SuiteRow) {
   const isRun = s.run_id !== null;
   return {
     id: s.id,
-    node_id: nodeId("CheckSuite", s.id),
+    node_id: ciNode(b, "CheckSuite", s.id),
     head_branch: s.head_branch ? branchOf(s.head_branch) : null,
     head_sha: s.head_sha,
     status: s.status,
@@ -383,7 +389,7 @@ export function status(b: Base, s: StatusRow) {
     url: `${b.api}/statuses/${s.sha}`,
     avatar_url: null,
     id: s.id,
-    node_id: nodeId("StatusContext", s.id),
+    node_id: ciNode(b, "StatusContext", s.id),
     state: s.state,
     description: s.description,
     target_url: s.target_url,

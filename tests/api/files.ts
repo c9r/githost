@@ -9,34 +9,29 @@
 // - the record summary (GET /api/repos/:repo/record) shows such a commit with its agent as author.
 import { writeFileSync } from "node:fs";
 
-type Principal = { name: string; token: string };
-type Res = { status: number; json: any; text: string; headers: Headers };
-type CallOpts = { auth?: string | null; body?: unknown; raw?: unknown; headers?: Record<string, string> };
-/** What tests/api/run.mjs hands each part. */
-export type Helpers = {
-  check(name: string, fn: () => Promise<void>): Promise<void>;
-  expect(c: unknown, msg: string): void;
-  eq(a: unknown, b: unknown, what: string): void;
-  ok(method: string, path: string, opts?: CallOpts): Promise<any>;
-  call(method: string, path: string, opts?: CallOpts): Promise<Res>;
-  git(cwd: string, ...args: string[]): Promise<string>;
-  sh(cmd: string, args: string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }>;
-  tmp: string;
-  mk(name: string): Promise<Principal>;
-  bearer(a: Principal): string;
-  remote(repo: string, a: Principal): string;
-  R: string;
-};
+import type { CallOpts, Helpers, Principal, Resp } from "./types.ts";
+
 /** One edit as POST /files takes it. */
 type Edit = { path: string; content?: string; content_base64?: string; delete?: true; mode?: string; base?: string | null };
+/** POST /files: the commit made (201), or the tip and what changed under the caller (409). */
+interface FilesAnswer { commit: { sha: string }; old: string; files: Record<string, string>; tip?: string; conflicts?: { path: string; sha: string }[] }
+/** PUT and DELETE /contents/{path}, as GitHub answers them. */
+interface ContentsAnswer { content: { path: string; sha: string }; commit: { sha: string } }
+/** GET /acceptance/repos/:name/log. */
+interface LogEntry { agent: string; ref: string; old: string; new: string }
+/** GET /api/admin/repos/:repo/tree-mirror. */
+interface Mirror { built_from: string; target?: string | null; ref: string; rows: number }
+/** GET /api/repos/:repo/record, the fields read here. */
+interface RecordView { pending?: boolean; built_from?: string; activity: { sha: string; subject: string; author: { login: string | null; kind: string } }[]; status?: { last?: { author?: { login: string | null } } } }
 
 export async function run(t: Helpers): Promise<void> {
-  const { check, expect, eq, ok, git, sh, tmp, mk, bearer, remote, R: base } = t;
+  const { check, eq, ok, git, sh, tmp, mk, bearer, remote, R: base } = t;
+  const expect: Helpers["expect"] = t.expect;
   // Every write here is counted: authorize ≤ 3, the branch's state 1, commitFiles 1 (the DO's own
   // R2 put and ≤ 1 engine call are the DO's), whatever the repository's size or history.
   const counts: [string, string, number][] = [];
-  const call = async (method: string, path: string, opts?: CallOpts): Promise<Res> => {
-    const r = await t.call(method, path, opts);
+  const call = async <T = unknown>(method: string, path: string, opts?: CallOpts): Promise<Resp<T>> => {
+    const r = await t.call<T>(method, path, opts);
     if (method !== "GET" && /\/(files|contents\/)/.test(path)) counts.push([method, path, Number(r.headers.get("x-githost-subrequests"))]);
     return r;
   };
@@ -55,7 +50,7 @@ export async function run(t: Helpers): Promise<void> {
     await git(dir, "fetch", "-q", remote(R, w), "+refs/heads/main:refs/remotes/o/main");
     return sha("refs/remotes/o/main");
   };
-  const mirror = async () => ok("GET", `/api/admin/repos/${R}/tree-mirror`);
+  const mirror = async () => ok<Mirror>("GET", `/api/admin/repos/${R}/tree-mirror`);
   const blobAt = async (rev: string, path: string): Promise<string | null> => {
     const r = await sh("git", ["rev-parse", "--verify", "-q", `${rev}:${path}`], dir);
     return r.code ? null : r.stdout.trim();
@@ -72,7 +67,7 @@ export async function run(t: Helpers): Promise<void> {
   let tip = await sha("HEAD");
 
   await check("files: a commit of three edits is git's, by the caller", async () => {
-    const r = await call("POST", `${V}/files`, {
+    const r = await call<FilesAnswer>("POST", `${V}/files`, {
       ...as(w),
       body: {
         expect: tip,
@@ -95,14 +90,14 @@ export async function run(t: Helpers): Promise<void> {
     eq(await git(dir, "ls-tree", got, "new/dir/run.sh").then((l) => l.split(" ")[0]), "100755", "mode");
     eq(await git(dir, "diff", "--name-only", tip, got).then((s) => s.split("\n").sort()), ["issues/3.md", "issues/4.md", "new/dir/run.sh"], "changed paths");
     eq(r.json.files["issues/3.md"], await blobAt(got, "issues/3.md"), "returned blob");
-    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
     eq(log.at(-1), { agent: w.name, ref: "refs/heads/main", old: tip, new: got }, "log attributes the update");
     tip = got;
   });
 
   await check("files: the mirror describes the tip after a commit made here", async () => {
     const t0 = Date.now();
-    let m;
+    let m: Mirror;
     for (;;) {
       m = await mirror();
       if (m.built_from === tip && !m.target) break;
@@ -116,19 +111,19 @@ export async function run(t: Helpers): Promise<void> {
   await check("files: a moved tip, unchanged files: lands on the new tip; changed file: 409 with what's there", async () => {
     const stale = tip;
     const b5 = await blobAt(stale, "issues/5.md");
-    const r1 = await call("POST", `${V}/files`, { ...as(w2), body: { expect: stale, edits: [{ path: "issues/6.md", content: "six\n", base: await blobAt(stale, "issues/6.md") }] } });
+    const r1 = await call<FilesAnswer>("POST", `${V}/files`, { ...as(w2), body: { expect: stale, edits: [{ path: "issues/6.md", content: "six\n", base: await blobAt(stale, "issues/6.md") }] } });
     eq(r1.status, 201, `first (${r1.text})`);
     // Same stale expect, a different file with its base: rebuilt on r1's commit.
-    const r2 = await call("POST", `${V}/files`, { ...as(w), body: { expect: stale, edits: [{ path: "issues/5.md", content: "five\n", base: b5 }] } });
+    const r2 = await call<FilesAnswer>("POST", `${V}/files`, { ...as(w), body: { expect: stale, edits: [{ path: "issues/5.md", content: "five\n", base: b5 }] } });
     eq(r2.status, 201, `second (${r2.text})`);
     eq(r2.json.old, r1.json.commit.sha, "built on the moved tip");
     // Same stale base for issues/5.md again: it changed, so 409, with the blob there now.
-    const r3 = await call("POST", `${V}/files`, { ...as(w2), body: { expect: stale, edits: [{ path: "issues/5.md", content: "FIVE\n", base: b5 }, { path: "issues/7.md", content: "seven\n", base: await blobAt(stale, "issues/7.md") }] } });
+    const r3 = await call<FilesAnswer>("POST", `${V}/files`, { ...as(w2), body: { expect: stale, edits: [{ path: "issues/5.md", content: "FIVE\n", base: b5 }, { path: "issues/7.md", content: "seven\n", base: await blobAt(stale, "issues/7.md") }] } });
     eq(r3.status, 409, `conflict (${r3.text})`);
     eq(r3.json.tip, r2.json.commit.sha, "tip in the conflict");
     eq(r3.json.conflicts, [{ path: "issues/5.md", sha: r2.json.files["issues/5.md"] }], "conflicts");
     // No base and a stale expect: the branch moved, 409.
-    const r4 = await call("POST", `${V}/files`, { ...as(w), body: { expect: stale, edits: [{ path: "x.md", content: "x\n" }] } });
+    const r4 = await call<FilesAnswer>("POST", `${V}/files`, { ...as(w), body: { expect: stale, edits: [{ path: "x.md", content: "x\n" }] } });
     eq(r4.status, 409, `moved (${r4.text})`);
     tip = await fetchMain();
     eq(tip, r2.json.commit.sha, "nothing else was written");
@@ -142,14 +137,14 @@ export async function run(t: Helpers): Promise<void> {
     await git(dir, "commit", "-q", "-am", "push");
     await git(dir, "push", "-q", remote(R, w), "work:main");
     const pushed = await sha("HEAD");
-    const r = await call("POST", `${V}/files`, { ...as(w), body: { expect: pushed, edits: [{ path: "docs/deep/more.md", content: "more\n", base: null }, { path: "issues/1.md", delete: true }] } });
+    const r = await call<FilesAnswer>("POST", `${V}/files`, { ...as(w), body: { expect: pushed, edits: [{ path: "docs/deep/more.md", content: "more\n", base: null }, { path: "issues/1.md", delete: true }] } });
     eq(r.status, 201, `commit (${r.text})`);
     tip = await fetchMain();
     eq(await git(dir, "ls-tree", "--name-only", `${tip}:docs/deep`).then((s) => s.split("\n")), ["more.md", "notes.md"], "docs/deep");
     eq(await blobAt(tip, "issues/1.md"), null, "deleted");
     eq(await blobAt(tip, "issues/0.md"), null, "the push's delete kept");
     const t0 = Date.now();
-    let m;
+    let m: Mirror;
     for (;;) {
       m = await mirror();
       if (m.built_from === tip && !m.target) break;
@@ -157,7 +152,7 @@ export async function run(t: Helpers): Promise<void> {
       await new Promise((res) => setTimeout(res, 250));
     }
     // And a commit on the caught-up mirror, deleting the last file of a directory.
-    const r2 = await call("POST", `${V}/files`, { ...as(w), body: { expect: tip, edits: [{ path: "new/dir/run.sh", delete: true }] } });
+    const r2 = await call<FilesAnswer>("POST", `${V}/files`, { ...as(w), body: { expect: tip, edits: [{ path: "new/dir/run.sh", delete: true }] } });
     eq(r2.status, 201, `on the mirror (${r2.text})`);
     tip = await fetchMain();
     eq(await blobAt(tip, "new"), null, "emptied directories are gone");
@@ -166,17 +161,17 @@ export async function run(t: Helpers): Promise<void> {
   });
 
   await check("files: GitHub's PUT and DELETE contents", async () => {
-    const c1 = await call("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "Add today", content: btoa("today\n") } });
+    const c1 = await call<ContentsAnswer>("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "Add today", content: btoa("today\n") } });
     eq(c1.status, 201, `create (${c1.text})`);
     eq(c1.json.content.path, "notes/today.md", "path");
     const s1 = c1.json.content.sha;
-    const noSha = await call("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "x", content: btoa("x\n") } });
+    const noSha = await call<ContentsAnswer>("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "x", content: btoa("x\n") } });
     eq(noSha.status, 422, `update without sha (${noSha.text})`);
-    const c2 = await call("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "Edit today", content: btoa("today, edited\n"), sha: s1 } });
+    const c2 = await call<ContentsAnswer>("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "Edit today", content: btoa("today, edited\n"), sha: s1 } });
     eq(c2.status, 200, `update (${c2.text})`);
-    const wrong = await call("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "x", content: btoa("x\n"), sha: s1 } });
+    const wrong = await call<ContentsAnswer>("PUT", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "x", content: btoa("x\n"), sha: s1 } });
     eq(wrong.status, 409, `stale sha (${wrong.text})`);
-    const d = await call("DELETE", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "Remove today", sha: c2.json.content.sha } });
+    const d = await call<ContentsAnswer>("DELETE", `${V}/contents/notes/today.md`, { ...as(w), body: { message: "Remove today", sha: c2.json.content.sha } });
     eq(d.status, 200, `delete (${d.text})`);
     tip = await fetchMain();
     eq(tip, d.json.commit.sha, "tip");
@@ -186,8 +181,8 @@ export async function run(t: Helpers): Promise<void> {
   await check("files: readers, outsiders and bad edits are refused, and nothing moves", async () => {
     const before = await fetchMain();
     const body = { expect: before, edits: [{ path: "r.md", content: "r\n", base: null }] };
-    expect([403, 404].includes((await call("POST", `${V}/files`, { ...as(rd), body })).status), "reader");
-    expect([403, 404].includes((await call("POST", `${V}/files`, { ...as(out), body })).status), "outsider");
+    expect([403, 404].includes((await call<FilesAnswer>("POST", `${V}/files`, { ...as(rd), body })).status), "reader");
+    expect([403, 404].includes((await call<FilesAnswer>("POST", `${V}/files`, { ...as(out), body })).status), "outsider");
     for (const [edit, what] of [
       [{ path: ".git/config", content: "x" }, ".git"],
       [{ path: "a/../b", content: "x" }, "dot-dot"],
@@ -196,34 +191,34 @@ export async function run(t: Helpers): Promise<void> {
       [{ path: "nope.md", delete: true }, "delete of a missing file"],
       [{ path: "x", content: "x", mode: "120000" }, "symlink mode"],
     ] as [Edit, string][]) {
-      const r = await call("POST", `${V}/files`, { ...as(w), body: { expect: before, edits: [edit] } });
+      const r = await call<FilesAnswer>("POST", `${V}/files`, { ...as(w), body: { expect: before, edits: [edit] } });
       eq(r.status, 422, `${what} (${r.text})`);
     }
     const big = "x".repeat((1 << 20) + 1);
-    eq((await call("POST", `${V}/files`, { ...as(w), body: { expect: before, edits: [{ path: "big", content: big }] } })).status, 413, "over 1 MiB");
+    eq((await call<FilesAnswer>("POST", `${V}/files`, { ...as(w), body: { expect: before, edits: [{ path: "big", content: big }] } })).status, 413, "over 1 MiB");
     eq(await fetchMain(), before, "nothing moved");
   });
 
   await check("files: 8 concurrent commits to different files all land; 4 to one file: one lands", async () => {
     const start = await fetchMain();
     const rs = await Promise.all(
-      Array.from({ length: 8 }, (_, i) => call("POST", `${V}/files`, { ...as(i % 2 ? w : w2), body: { expect: start, edits: [{ path: `issues/${10 + i}.md`, content: `c${i}\n` }] } })),
+      Array.from({ length: 8 }, (_, i) => call<FilesAnswer>("POST", `${V}/files`, { ...as(i % 2 ? w : w2), body: { expect: start, edits: [{ path: `issues/${10 + i}.md`, content: `c${i}\n` }] } })),
     );
     // Without bases, only the first lands; with bases, all do. Both are right: check each.
     const landed = rs.filter((r) => r.status === 201).length;
     eq(landed, 1, `no bases: one lands (${rs.map((r) => r.status)})`);
     const now = await fetchMain();
     const withBases = await Promise.all(
-      Array.from({ length: 8 }, async (_, i) => call("POST", `${V}/files`, { ...as(i % 2 ? w : w2), body: { expect: now, edits: [{ path: `issues/${20 + i}.md`, content: `d${i}\n`, base: await blobAt(now, `issues/${20 + i}.md`) }] } })),
+      Array.from({ length: 8 }, async (_, i) => call<FilesAnswer>("POST", `${V}/files`, { ...as(i % 2 ? w : w2), body: { expect: now, edits: [{ path: `issues/${20 + i}.md`, content: `d${i}\n`, base: await blobAt(now, `issues/${20 + i}.md`) }] } })),
     );
     eq(withBases.map((r) => r.status), Array(8).fill(201), "with bases: all land");
     const mid = await fetchMain();
     const b = await blobAt(mid, "issues/29.md");
-    const same = await Promise.all(Array.from({ length: 4 }, (_, i) => call("POST", `${V}/files`, { ...as(w), body: { expect: mid, edits: [{ path: "issues/29.md", content: `e${i}\n`, base: b }] } })));
+    const same = await Promise.all(Array.from({ length: 4 }, (_, i) => call<FilesAnswer>("POST", `${V}/files`, { ...as(w), body: { expect: mid, edits: [{ path: "issues/29.md", content: `e${i}\n`, base: b }] } })));
     eq(same.map((r) => r.status).sort(), [201, 409, 409, 409], "one file: one lands");
     const end = await fetchMain();
     eq(Number(await git(dir, "rev-list", "--count", `${now}..${end}`)), 9, "9 commits, each once");
-    const log = await ok("GET", `/acceptance/repos/${R}/log`);
+    const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
     const tail: { old: string; new: string }[] = log.slice(-9);
     expect(tail.every((e, i) => i === 0 || e.old === tail[i - 1].new), "the log is one chain");
   });
@@ -241,21 +236,21 @@ export async function run(t: Helpers): Promise<void> {
     await git(d2, "commit", "-q", "-m", "seed");
     await git(d2, "push", "-q", remote(R2, w), "main");
     const seed = await git(d2, "rev-parse", "HEAD");
-    const r = await call("POST", `/api/v3/repos/acceptance/${R2}/files`, {
+    const r = await call<FilesAnswer>("POST", `/api/v3/repos/acceptance/${R2}/files`, {
       ...as(w),
       body: { expect: seed, message: "Status: the board is wired", edits: [{ path: "STATUS.md", content: "# Status\n\nThe board is wired.\n" }] },
     });
     eq(r.status, 201, `commit (${r.text})`);
     const made = r.json.commit.sha;
     const t0 = Date.now();
-    let rec: any;
+    let rec: RecordView;
     for (;;) {
-      rec = (await call("GET", `/api/repos/${R2}/record`)).json ?? {};
+      rec = (await call<RecordView | null>("GET", `/api/repos/${R2}/record`)).json ?? ({} as RecordView);
       if (!rec.pending && rec.built_from === made) break;
       if (Date.now() - t0 > 30_000) throw new Error(`record not computed for ${made}: ${JSON.stringify(rec).slice(0, 300)}`);
       await new Promise((res) => setTimeout(res, 200));
     }
-    const row = (rec.activity as { sha: string; subject: string; author: { login: string | null; kind: string } }[]).find((a) => a.sha === made);
+    const row = rec.activity.find((a) => a.sha === made);
     expect(row, `activity has ${made}: ${JSON.stringify(rec.activity)}`);
     eq([row!.subject, row!.author.login, row!.author.kind], ["Status: the board is wired", w.name, "agent"], "activity row");
     eq(rec.status?.last?.author?.login, w.name, "the status file's last author");

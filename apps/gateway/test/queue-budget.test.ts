@@ -4,7 +4,7 @@
 // same counting Env as production (src/index.ts: budgeted(env, budget, BINDINGS)). Its count is
 // held to a fixed ceiling, so a change that makes it grow with the batch fails here. The table
 // is in program projects/platform/notebooks/events.md. CI, collab and search consumers are their
-// streams' (ci-gateway's ci/budget-audit pattern); the HTTP routes are plat-api's (tests/api/budget.mjs).
+// streams' (ci-gateway's ci/budget-audit pattern); the HTTP routes are plat-api's (tests/api/budget.ts).
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, BUDGET, budgeted, runWith } from "../src/budget";

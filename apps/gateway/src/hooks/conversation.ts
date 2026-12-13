@@ -24,7 +24,7 @@ export function conversationPayload(sql: SqlStorage, ev: RepoEvent, handle: stri
   const p = ev.payload as { comment?: number; number?: number; body?: string; changes?: unknown; removed?: CommentData };
   if (typeof p.comment !== "number" || typeof p.number !== "number") return null;
   const enc = encodeURIComponent;
-  const c = { origin, apiBase: `${origin}/api/v3/repos/${enc(owner)}/${enc(name)}`, htmlBase: repoHtmlUrl(origin, { owner, name }), repo: handle };
+  const c = { origin, apiBase: `${origin}/api/v3/repos/${enc(owner)}/${enc(name)}`, htmlBase: repoHtmlUrl(origin, { owner, name }), repo: handle, node: { id: ev.repo.id, owner, name } };
   const row = commentById(sql, p.comment) ?? p.removed ?? null;
   if (!row) return null;
   const comment = { ...row, body: typeof p.body === "string" ? p.body : row.body };

@@ -3,6 +3,7 @@
 import { repoHtmlUrl } from "../accounts/names";
 import type { Role } from "../auth/actions";
 import { permissionsOf } from "./permissions";
+import { nodeId as gqlNodeId } from "./graphql/ids";
 
 export const iso = (ms: number | null | undefined): string | null => (ms == null ? null : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z"));
 
@@ -118,7 +119,7 @@ export function repoShape(origin: string, r: RepoLike) {
   const branch = r.defaultBranch?.replace(/^refs\/heads\//, "") ?? "main";
   return {
     id,
-    node_id: nodeId("R", id),
+    node_id: gqlNodeId("Repository", { id, owner: r.owner.login, name: r.name }),
     name: r.name,
     full_name: full,
     private: r.visibility !== "public",

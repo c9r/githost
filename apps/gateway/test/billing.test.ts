@@ -1,6 +1,6 @@
 // Billing's units (src/billing): signature verification, Stripe's form encoding, when billing is
 // on, what an event points at, and the Account DO's side (accept, queue, apply) with Stripe faked.
-// End to end against stripe-mock and a real serve: tests/billing/run.mjs.
+// End to end against stripe-mock and a real serve: tests/billing/run.ts.
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { accountStub } from "../src/env";
