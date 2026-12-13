@@ -614,6 +614,32 @@ export async function run(t: Helpers): Promise<void> {
         options: ["a", "b"],
       });
       eq(badPath.isError, true, "not a .md file");
+      // An option named like an Object.prototype key that `means` leaves out has no section; it
+      // doesn't find the prototype's function (which threw).
+      const { out: proto } = await tool<Asked>(w, "ask_decision", {
+        repo,
+        path: "decisions/proto.md",
+        title: "Proto",
+        question: "Which?",
+        options: ["constructor", "toString", "b"],
+        means: { b: "Ship b." },
+      });
+      expect(
+        proto.isError !== true,
+        `ask_decision with an option named constructor: ${proto.content[0]?.text}`,
+      );
+      const { out: protoFile } = await tool<{ content: string }>(
+        w,
+        "read_file",
+        { repo, path: "decisions/proto.md" },
+      );
+      const body = protoFile.structuredContent.content;
+      expect(
+        body.includes("## b\n\nShip b.") &&
+          !body.includes("## constructor") &&
+          !body.includes("## toString"),
+        `decisions/proto.md: ${body}`,
+      );
 
       // Reported: the agent records the answer it was told; the record says the agent set it.
       const { out: rep, cost } = await tool<Asked>(
