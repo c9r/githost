@@ -49,7 +49,10 @@ import type { Commit, DiffFile, GitEvent, LogEntry, RepoDetail } from "../../lib
 import { commitPath, repoPath } from "../../lib/format";
 import { builder, events, merges, peopleGroups, pull, reactions, reader, rhea, sam, writer } from "../../lib/ui-samples";
 
-const now = Date.now();
+// The specimens' "now" is fixed, the UI gate's own story time (tests/ui SEED_NOW), not the clock: this
+// page renders in the web worker, which the gateway's dev clock doesn't reach, so Date.now() moved its
+// day groups and an invitation's expiry with the hour of the run.
+const now = Date.parse("2026-12-01T12:00:00.000Z");
 // A highlighted diff, as compare renders files[] with hl=1: tokens are data, rendered as text.
 const diffSample: DiffFile[] = [{
   path: "src/geocode.ts", oldPath: null, status: "modified", additions: 2, deletions: 1, binary: false,
