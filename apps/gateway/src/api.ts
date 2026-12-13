@@ -720,12 +720,12 @@ async function repoRoutes(
       );
     return json(r);
   }
-  if (a === "record" && b === "schema" && m === "GET") {
-    // What a project's issues' front matter holds (repo/record.ts readSchema, docs/api/record.md
-    // "Schema"): one Repo DO read of the index's inferred schema.
+  if (a === "record" && b === "counts" && m === "GET") {
+    // What a project's issues' front matter holds, counted (repo/record.ts readValueCounts,
+    // docs/api/record.md "Value counts"): one Repo DO read of the index's counts.
     need(c, "contents:read");
     const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
-    const r = await c.stub.recordSchema(project);
+    const r = await c.stub.recordCounts(project);
     if (r === null)
       fail(
         404,

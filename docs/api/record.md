@@ -322,32 +322,36 @@ branch's last tip. Issue files aren't notes. Front matter is read leniently, as 
 skipped. What it holds is kept whole, empty values included: `assignees: []`, and a bare
 `assignees:` with no items, are both an empty list.
 
-### Schema: `GET /api/repos/:repo/record/schema[?project=<path>]`
+### Value counts: `GET /api/repos/:repo/record/counts[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most). There's no declared schema. The index infers one per project's issue folder: every
-front-matter key the project's own issues use, how many use it and as what, and the values in use
-with their counts. It's for filters, a composer's suggestions, and telling an agent what's already
-there ("issues here usually have state: todo, doing or done"). It's not validation: a push with a
-new key or value is accepted, and widens it.
+most). What a project's own issues' front matter holds, counted: every key they use, how many use
+it and as what, and its values with their counts. It's for suggestions ("4 issues use `blocked`;
+add it to the schema?") and filters. It's not a schema and validates nothing: a push with a new key
+or value is accepted, and counted.
 
 ```ts
-type Schema = {
+type ValueCounts = {
   project: string;
   issues: number;            // the project's own issues (not those of projects below it)
   keys: { key: string;
           count: number;     // issues using the key
           types: { string?: number; number?: number; date?: number; list?: number };
           values: { value: string; count: number }[];   // most used first, ≤ 50; a list's items one by one
-          values_complete: boolean;  // false past 100 distinct values: free text or ids
+          values_complete: boolean;  // false when there are more than 50 distinct values: free text or ids
         }[];                 // most used first, ≤ 50
+  keys_complete: boolean;    // false when more than 50 keys are in use
   pending: boolean;
 };
 ```
 
 A date is `YYYY-MM-DD`, with a time allowed after it. A number is digits, with an optional sign and
-decimals. Values longer than 100 characters are never counted. Each push's diff updates the schema
-with no extra read: an issue's old front matter goes out and its new front matter comes in. A
-rebuild recomputes it. 404 without a record or `issues:`, or when `project` names no project.
+decimals. Values longer than 100 characters are never counted. The counts are the sum of each
+issue's contribution (one per key and type, one per key and value), kept exactly, every key and
+value however many: the 50s above are what a read lists, not what's kept. So each push's diff
+updates them with no extra read, an issue's old front matter out and its new front matter in, and
+they come out the same whatever the history between two tips (a force push, a rewind, a branch
+switch). A rebuild recounts them to the same numbers. 404 without a record or `issues:`, or when
+`project` names no project.
 
 ### Conversations: `GET /api/repos/:repo/record/conversation?path=<issue path>[&cursor=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
