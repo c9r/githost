@@ -127,6 +127,12 @@ export function shots(s: Seed): Shot[] {
         "The board by assignee: each person's open cards in orbit, as their queue",
       path: "/acceptance/orbit/board?by=assignees",
     },
+    {
+      id: "issue-file",
+      title:
+        "An issue file's page: prefetching in orbit, its child, its text and who it's for",
+      path: "/acceptance/orbit/issues/file/projects/geocoding/issues/tile-prefetch.md",
+    },
     { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
     { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
     { id: "releases", title: "Releases", path: "/acceptance/atlas/releases" },
