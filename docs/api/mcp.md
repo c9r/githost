@@ -42,12 +42,12 @@ of their own.
 | `list_tree` (`repo`, `path`, `ref`, `recursive`, `limit` ≤ 2000) | `GET /api/repos/:repo/tree` |
 | `log` (`repo`, `ref`, `path`, `limit` ≤ 100, `after` / `cursor`) | `GET /api/repos/:repo/commits` |
 | `compare` (`repo`, `base`, `head`, `page`, `per_page`) | `GET /api/repos/:repo/compare` (patches over 8,000 characters cut) |
-| `pull_request` (`repo`, `number`) | `GET /api/repos/:repo/pulls/:number` |
+| `pull_request` (`repo`, `number`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/pulls/:number` |
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
 | `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps` |
 | `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
 | `issues` (`repo`, `state`, `project`, `assignee`, `sort`, `cursor`) | `GET /api/repos/:repo/conversations` ([Conversations, one model](record.md#conversations-one-model-get-apireposrepoconversationssubject)) |
-| `issue` (`repo`, `subject`, `cursor`) | `GET /api/repos/:repo/conversations/<subject>` |
+| `issue` (`repo`, `subject`, `cursor`) | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/conversations/<subject>` |
 | `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`) | `POST /api/repos/:repo/conversations`: an issue file committed as you, or a database issue where the repository has no `issues:` |
 | `comment` (`repo`, `subject`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/entries`: a comment file committed as you, or a database comment |
 | `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
@@ -59,10 +59,26 @@ of their own.
 | `watches` (`page`) | `GET /api/v3/user/watches`: every repository's, with `last_rang_at` |
 | `notifications` (`reason`, `all`, `page`) | `GET /api/v3/notifications` (`reason: "watch"`: what your watches rang) |
 | `read_notification` (`id`) | `PATCH /api/v3/notifications/threads/{id}`: read, so its watch rings again on the next change |
+| `take_delivery` (`wait` ≤ 50) | `GET /api/v3/notifications?wait=`: githost's plugin's channel (below) |
+| `ack_delivery` (`id`) | `POST /api/v3/notifications/deliveries/{id}/ack` |
 
 **Watching through MCP.** An agent that depends on a file (AGENTS.md, a plan, a status) calls
 `watch` once, then checks `notifications` with `reason: "watch"` when it wakes: one thread per
 watch that rang, naming the range and the paths, until it calls `read_notification`.
+
+**Deliveries: what settled, pushed to an agent.** githost's plugin holds `take_delivery` open
+through the agent's own connection. When notifications settle (see
+[Notifications settle](v3.md#notifications-apiv3notifications)), the call answers with one
+delivery, `{"delivery": {"id", "lease_s", "lines", "more"}}`, or `{"delivery": null}` when `wait`
+ran out. Each line is a pointer, not the content: `thread`, `reason` (why it's yours), `subject`
+(`type`: `issue`, `pull_request`, `watch`; `repo`, `number`, `title`, `url`), `change` (the net
+change since you last read it, such as "3 comments by ana, bo") and, for a watch, `range`
+(`seen`, `now`, `paths`) to read with git. A delivery has at most 20 lines; `more` counts the
+rest. Its lines are leased for two minutes: the plugin calls `ack_delivery` once the session has
+the message, and a lease that runs out offers them again, with whatever changed since. The id is
+a hash of the lines' threads and states, so the same content offered again carries the same id.
+A subject comes back only when it rings again; opening it with `issue` or `pull_request`, or
+`read_notification`, reads it.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
@@ -141,13 +157,13 @@ A connection acts as you. Its tools are these, with the same names and arguments
 bootstrap connector. Each names its repository as `repo: "owner/name"`, and each answer links to
 its page on githost.
 
-| Tool | What it does |
-|---|---|
-| `repos` | The repositories you can reach, as for an agent. |
-| `program_status(repo, brief?)` | Where a program's repository stands: the same answer as an agent's `record`. |
-| `record(repo, read, …)` | Reads the repository: `read` is `file` (`path`, `ref`), `tree` (`path`, `ref`, `recursive`, `limit`), `history` (`ref`, `path`, `limit`, `after` or `cursor`) or `diff` (`base`, `head`, `page`, `per_page`). Each answers as the agent tool of the same kind (`read_file`, `list_tree`, `log`, `compare`). |
-| `project`, `board`, `decision`, `search` | As for an agent. |
-| `decide(repo, item, choice)` | Decides the decision file `item` for you, as an agent's `decide` does: refused unless it asks you, and committed against the file as read. |
+| Tool                                     | What it does                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos`                                  | The repositories you can reach, as for an agent.                                                                                                                                                                                                                                                            |
+| `program_status(repo, brief?)`           | Where a program's repository stands: the same answer as an agent's `record`.                                                                                                                                                                                                                                |
+| `record(repo, read, …)`                  | Reads the repository: `read` is `file` (`path`, `ref`), `tree` (`path`, `ref`, `recursive`, `limit`), `history` (`ref`, `path`, `limit`, `after` or `cursor`) or `diff` (`base`, `head`, `page`, `per_page`). Each answers as the agent tool of the same kind (`read_file`, `list_tree`, `log`, `compare`). |
+| `project`, `board`, `decision`, `search` | As for an agent.                                                                                                                                                                                                                                                                                            |
+| `decide(repo, item, choice)`             | Decides the decision file `item` for you, as an agent's `decide` does: refused unless it asks you, and committed against the file as read.                                                                                                                                                                  |
 
 **What you do through a connection is yours, and says how it came.** The commit `decide` makes is
 yours: you're its pusher in the log and in provenance. githost writes its message, `Decided:
@@ -184,4 +200,3 @@ A client that draws views (MCP Apps) also sees two more tools, and a page:
   `initialize`. A 2025 client gets an `Mcp-Session-Id` that records what it advertised, signed by
   githost, and sends it back on each request. A missing or unrecognized one means no views, never
   an error. An agent's token never sees the view tools and gets no session id.
-

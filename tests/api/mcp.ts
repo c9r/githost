@@ -52,6 +52,7 @@ const TOOLS = [
   "list_tree",
   "log",
   "compare",
+  "issue",
   "pull_request",
   "pull_files",
   "overlaps",
@@ -65,6 +66,8 @@ const TOOLS = [
   "watches",
   "notifications",
   "read_notification",
+  "take_delivery",
+  "ack_delivery",
 ];
 const WRITES = [
   "open_issue",
@@ -76,6 +79,7 @@ const WRITES = [
   "watch",
   "unwatch",
   "read_notification",
+  "ack_delivery",
 ];
 
 export async function run(t: Helpers): Promise<void> {
@@ -1476,6 +1480,79 @@ export async function run(t: Helpers): Promise<void> {
       expect(
         gone.out.isError !== true,
         `unwatch: ${gone.out.content[0]?.text}`,
+      );
+    },
+  );
+
+  await check(
+    "mcp: take_delivery hands an agent what settled as one leased delivery; ack_delivery takes it; opening the issue reads it",
+    async () => {
+      type Line = {
+        thread: string;
+        reason: string;
+        subject: { type: string; repo: string; number?: number };
+        change: string;
+      };
+      type Taken = {
+        delivery: { id: string; lines: Line[]; more: number } | null;
+      };
+      // Whatever rd has from earlier checks goes first.
+      for (let i = 0; i < 10; i++) {
+        const old = await tool<Taken>(rd, "take_delivery", { wait: 0 });
+        if (old.out.structuredContent.delivery === null) break;
+        await tool(rd, "ack_delivery", {
+          id: old.out.structuredContent.delivery.id,
+        });
+      }
+      // w opens an issue assigned to rd (this serve settles at once: GITHOST_NOTIFY_SETTLE=0).
+      const issue = await ok<{ number: number }>(
+        "POST",
+        `/api/v3/repos/${repo}/issues`,
+        {
+          auth: bearer(w),
+          body: { title: "Tabs or spaces", assignees: [rd.name] },
+        },
+      );
+      const got = await tool<Taken>(rd, "take_delivery", { wait: 20 });
+      const d = got.out.structuredContent.delivery;
+      expect(
+        d !== null,
+        `a delivery: ${got.out.content[0]?.text?.slice(0, 300)}`,
+      );
+      const line = d.lines.find((l) => l.subject.number === issue.number);
+      eq(
+        [line?.subject.type, line?.subject.repo, line?.reason],
+        ["issue", repo, "assign"],
+        "one line: the issue, why it's rd's",
+      );
+      // Leased: nothing else to take until it's acknowledged or the lease lapses.
+      eq(
+        (await tool<Taken>(rd, "take_delivery", { wait: 0 })).out
+          .structuredContent.delivery,
+        null,
+        "leased",
+      );
+      const acked = await tool(rd, "ack_delivery", { id: d.id });
+      expect(acked.out.isError !== true, `ack: ${acked.out.content[0]?.text}`);
+      // Opening the issue reads its thread.
+      const opened = await tool<{ number: number; title: string }>(
+        rd,
+        "issue",
+        {
+          repo,
+          number: issue.number,
+        },
+      );
+      eq(opened.out.structuredContent.title, "Tabs or spaces", "the issue");
+      const unread = await ok<{ id: string; subject: { title: string } }[]>(
+        "GET",
+        `/api/v3/repos/${repo}/notifications`,
+        { auth: bearer(rd) },
+      );
+      eq(
+        unread.filter((x) => x.subject.title === "Tabs or spaces").length,
+        0,
+        "read by opening it",
       );
     },
   );
