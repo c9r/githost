@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { binCacheDir, cachedBuild, install, toolchainId } from "./bin-cache.ts";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,7 +58,8 @@ const cargo = (prefix: string, args: string[], opts?: RunOptions): Promise<void>
 /**
  * <targetDir>/release/githost-engine and <targetDir>/release/githost-runner. `onBinary(name, path)` is
  * called as soon as each binary is linked (or found up to date), while the other may still be
- * building: serve starts the engine then and doesn't wait for the runner.
+ * building: serve starts the engine then and doesn't wait for the runner. With GITHOST_BIN_CACHE (scripts/bin-cache.ts),
+ * binaries another checkout built from the same sources are copied there instead, and cargo doesn't run.
  *
  * One invocation for both, always: the engine and the runner enable different features of shared
  * dependencies (serde_json's preserve_order, for one), so building them one at a time rebuilds
@@ -71,8 +73,34 @@ interface CargoMessage {
   target?: { name?: string };
 }
 
+/** The native binaries, as cargo names them. */
+const NATIVE = ["githost-engine", "githost-runner"];
+
 export async function buildNative({ onBinary }: { onBinary?: (name: string, path: string) => void } = {}): Promise<void> {
   const t0 = performance.now();
+  // GITHOST_BIN_CACHE (scripts/bin-cache.ts): binaries another checkout built from these sources.
+  const { dir, why } = binCacheDir();
+  if (why) log(`GITHOST_BIN_CACHE not used: ${why} (the source hash doesn't cover it)`);
+  if (!dir) return cargoNative(t0, onBinary);
+  const { paths, built } = await cachedBuild(
+    { dir, names: NATIVE, hash: sourceHash, toolchain: toolchainId(), log, verify: staleBinary },
+    async () => {
+      const out: Record<string, string> = {};
+      await cargoNative(t0, (name, path) => ((out[name] = path), onBinary?.(name, path)));
+      return out;
+    },
+  );
+  if (built) return;
+  // From the cache: at cargo's own paths too, where the gate and the tests look for them.
+  for (const n of NATIVE) {
+    const to = join(targetDir, "release", n);
+    install(paths[n], to);
+    log(`${n} from the bin cache (${since(t0)})`);
+    onBinary?.(n, to);
+  }
+}
+
+async function cargoNative(t0: number, onBinary?: (name: string, path: string) => void): Promise<void> {
   const seen = new Set<string>();
   await cargo("[cargo]", ["--message-format=json-render-diagnostics", "-p", "githost-engine", "-p", "githost-runner"], {
     onStdout: (l) => {
