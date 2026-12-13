@@ -3,6 +3,7 @@
 import { expect, it } from "vitest";
 import {
   consequence,
+  decisionHtml,
   decisionParts,
   decisionText,
   firstSentence,
@@ -40,10 +41,11 @@ it("the intro's first paragraph is the reason, in plain text", () => {
   );
 });
 
-it("each option says what it means: its section's first sentence, matched as written or ignoring case and code marks", () => {
+it("each option says what it means: its section's first paragraph, matched as written or ignoring case and code marks", () => {
   const t = decisionText(BODY);
-  expect(consequence(t, "friday")).toBe("Ship Friday at 10:00.");
-  expect(consequence(t, "Friday")).toBe("Ship Friday at 10:00.");
+  const friday = "Ship Friday at 10:00. planner watches the first hours.";
+  expect(consequence(t, "friday")).toBe(friday);
+  expect(consequence(t, "Friday")).toBe(friday);
   // A section that opens with a list has no sentence to show.
   expect(consequence(t, "monday")).toBeUndefined();
   expect(consequence(t, "after-the-freeze")).toBeUndefined();
@@ -77,4 +79,22 @@ it("plain text and first sentences", () => {
   expect(plain("a `b` *c* __d__ [e](f)")).toBe("a b c d e");
   expect(firstSentence("Ship at 10:00. Then wait.")).toBe("Ship at 10:00.");
   expect(firstSentence("No stop here")).toBe("No stop here");
+});
+
+it("the rendered text splits into the intro, what each option says past its first paragraph, and the rest", () => {
+  const html = [
+    '<h1 id="t">Ship?</h1>\n<p>Context.</p>\n',
+    '<h2 id="f">friday</h2>\n<p>Ship Friday.</p>\n<p>Then watch.</p>\n',
+    '<h2 id="m"><code>monday</code></h2>\n<ul><li>everyone</li></ul>\n',
+    '<h2 id="a">after &amp; freeze</h2>\n<p>Only this.</p>\n',
+    '<h2 id="b">Feedback</h2>\n<p>Make it Monday.</p>\n',
+  ].join("");
+  const d = decisionHtml(html, ["friday", "monday", "after & freeze", "never"]);
+  expect(d.intro).toBe('<h1 id="t">Ship?</h1>\n<p>Context.</p>\n');
+  expect(d.more.get("friday")).toBe("<p>Then watch.</p>");
+  // A section that doesn't open with a paragraph has nothing on its button, so it's all "more".
+  expect(d.more.get("monday")).toBe("<ul><li>everyone</li></ul>");
+  // Nothing past the first paragraph: nothing more to show.
+  expect(d.more.has("after & freeze")).toBe(false);
+  expect(d.rest).toBe('<h2 id="b">Feedback</h2>\n<p>Make it Monday.</p>\n');
 });

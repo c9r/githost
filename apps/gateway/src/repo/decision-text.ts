@@ -6,7 +6,7 @@
 /** A decision body's parts. `intro` is its first paragraph only: the reason, in a sentence or few. */
 export interface DecisionText {
   intro: string | undefined;
-  /** Each "## " section's first sentence, keyed by its heading as written. */
+  /** Each "## " section's first paragraph, in plain text, keyed by its heading as written. */
   sections: Map<string, string>;
 }
 
@@ -78,11 +78,13 @@ export function decisionText(body: string): DecisionText {
   secs.forEach((h, i) => {
     const end = secs[i + 1]?.at ?? lines.length;
     const p = firstParagraph(lines.slice(h.at + 1, end));
-    if (p !== undefined && !sections.has(h.text))
-      sections.set(h.text, firstSentence(p));
+    if (p !== undefined && !sections.has(h.text)) sections.set(h.text, p);
   });
   return { intro: firstParagraph(lines.slice(introStart, introEnd)), sections };
 }
+
+/** A heading or option as compared: its words without code marks, in lower case. */
+const key = (s: string) => plain(s).toLowerCase();
 
 /** What choosing `option` means, from its section: matched as written, then ignoring case and code marks. */
 export function consequence(
@@ -91,10 +93,66 @@ export function consequence(
 ): string | undefined {
   const exact = text.sections.get(option);
   if (exact !== undefined) return exact;
-  const key = (s: string) => plain(s).toLowerCase();
-  for (const [head, sentence] of text.sections)
-    if (key(head) === key(option)) return sentence;
+  for (const [head, paragraph] of text.sections)
+    if (key(head) === key(option)) return paragraph;
   return undefined;
+}
+
+/**
+ * A decision's rendered HTML (the engine's, front matter off) split at its top-level `<h2>`s, so a
+ * page can lay it out without saying anything twice: `intro` is what comes before the first
+ * section (the title and the question's context); `more` holds, for each option with a section,
+ * what that section says past the first paragraph its button already carries (only where there
+ * is more); `rest` is every section that isn't an option's, headings and all, in order.
+ */
+export interface DecisionHtml {
+  intro: string;
+  more: Map<string, string>;
+  rest: string;
+}
+
+const ENTITIES: { [k: string]: string } = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  "#39": "'",
+  "#x27": "'",
+};
+/** An element's text: tags out, the escapes the renderer writes undone. */
+const textOf = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, "")
+    .replace(
+      /&(amp|lt|gt|quot|#39|#x27);/g,
+      (m, e: string) => ENTITIES[e] ?? m,
+    );
+
+export function decisionHtml(
+  html: string,
+  options: readonly string[],
+): DecisionHtml {
+  const [intro = "", ...sections] = html.split(/(?=<h2[\s>])/);
+  const more = new Map<string, string>();
+  let rest = "";
+  for (const section of sections) {
+    const head = /^<h2[^>]*>([\s\S]*?)<\/h2>\s*/.exec(section);
+    const option =
+      head?.[1] !== undefined
+        ? options.find((o) => key(o) === key(textOf(head[1] ?? "")))
+        : undefined;
+    if (head === null || option === undefined || more.has(option)) {
+      rest += section;
+      continue;
+    }
+    // The first paragraph is on the button (consequence()); a section that opens otherwise keeps it all.
+    const body = section
+      .slice(head[0].length)
+      .replace(/^<p[\s>][\s\S]*?<\/p>\s*/, "")
+      .trim();
+    if (body !== "") more.set(option, body);
+  }
+  return { intro, more, rest };
 }
 
 /** A decision body's text as paragraphs: the intro, then each "## " section, for a view that pages through them. */
