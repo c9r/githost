@@ -98,8 +98,7 @@ export type ReleasePatch = Partial<NewRelease>;
 export class ReleaseStore {
   constructor(private sql: SqlStorage) {}
 
-  private withAssets(r: ReleaseRow | undefined): Release | null {
-    if (!r) return null;
+  private withAssets(r: ReleaseRow): Release {
     return {
       ...r,
       assets: this.sql
@@ -109,6 +108,10 @@ export class ReleaseStore {
         )
         .toArray(),
     };
+  }
+
+  private withAssetsIf(r: ReleaseRow | undefined): Release | undefined {
+    return r === undefined ? undefined : this.withAssets(r);
   }
 
   /** Newest first; drafts only when `drafts`. */
@@ -121,7 +124,7 @@ export class ReleaseStore {
         offset,
       )
       .toArray()
-      .map((r) => this.withAssets(r)!);
+      .map((r) => this.withAssets(r));
   }
 
   /** The published releases of these tags (at most 100 asked): the Tags page's links. */
@@ -129,7 +132,7 @@ export class ReleaseStore {
     tags: string[],
   ): { id: number; tag: string; name: string | null; prerelease: number }[] {
     const t = tags.slice(0, 100);
-    if (!t.length) return [];
+    if (t.length === 0) return [];
     return this.sql
       .exec<{
         id: number;
@@ -144,9 +147,9 @@ export class ReleaseStore {
   }
 
   /** By id (drafts only when `drafts`), by tag (published only unless `drafts`: ours, for writers), or the latest. */
-  get(w: Which, drafts: boolean): Release | null {
+  get(w: Which, drafts: boolean): Release | undefined {
     if ("id" in w)
-      return this.withAssets(
+      return this.withAssetsIf(
         this.sql
           .exec<ReleaseRow>(
             `SELECT ${RCOLS} FROM releases WHERE id = ? AND (? OR draft = 0)`,
@@ -156,7 +159,7 @@ export class ReleaseStore {
           .toArray()[0],
       );
     if ("tag" in w)
-      return this.withAssets(
+      return this.withAssetsIf(
         this.sql
           .exec<ReleaseRow>(
             `SELECT ${RCOLS} FROM releases WHERE tag = ? AND (? OR draft = 0)`,
@@ -165,7 +168,7 @@ export class ReleaseStore {
           )
           .toArray()[0],
       );
-    return this.withAssets(
+    return this.withAssetsIf(
       this.sql
         .exec<ReleaseRow>(
           `SELECT ${RCOLS} FROM releases WHERE draft = 0 AND prerelease = 0 ORDER BY created_at DESC, id DESC LIMIT 1`,
@@ -174,7 +177,7 @@ export class ReleaseStore {
     );
   }
 
-  tagTaken(tag: string, except: number | null): boolean {
+  tagTaken(tag: string, except: number | undefined): boolean {
     return (
       this.sql
         .exec(
@@ -206,8 +209,9 @@ export class ReleaseStore {
   }
 
   update(id: number, p: ReleasePatch, now: number): void {
-    const cur = this.get({ id }, true)!;
-    const draft = p.draft ?? !!cur.draft;
+    const cur = this.get({ id }, true);
+    if (cur === undefined) throw new Error(`release ${id} not found`);
+    const draft = p.draft ?? cur.draft !== 0;
     this.sql.exec(
       "UPDATE releases SET tag = ?, target = ?, name = ?, body = ?, draft = ?, prerelease = ?, published_at = ? WHERE id = ?",
       p.tag ?? cur.tag,
@@ -215,18 +219,19 @@ export class ReleaseStore {
       p.name === undefined ? cur.name : p.name,
       p.body === undefined ? cur.body : p.body,
       draft ? 1 : 0,
-      (p.prerelease ?? !!cur.prerelease) ? 1 : 0,
+      (p.prerelease ?? cur.prerelease !== 0) ? 1 : 0,
       draft ? null : (cur.publishedAt ?? now),
       id,
     );
   }
 
   /** Delete a release and its asset rows; returns the asset ids (their R2 keys go next). */
-  delete(id: number): number[] | null {
+  delete(id: number): number[] | undefined {
     if (
-      !this.sql.exec("SELECT 1 FROM releases WHERE id = ?", id).toArray().length
+      this.sql.exec("SELECT 1 FROM releases WHERE id = ?", id).toArray()
+        .length === 0
     )
-      return null;
+      return undefined;
     const ids = this.sql
       .exec<{ id: number }>(
         "SELECT id FROM release_assets WHERE release = ?",
@@ -239,24 +244,20 @@ export class ReleaseStore {
     return ids;
   }
 
-  asset(id: number): AssetRow | null {
-    return (
-      this.sql
-        .exec<AssetRow>(`SELECT ${ACOLS} FROM release_assets WHERE id = ?`, id)
-        .toArray()[0] ?? null
-    );
+  asset(id: number): AssetRow | undefined {
+    return this.sql
+      .exec<AssetRow>(`SELECT ${ACOLS} FROM release_assets WHERE id = ?`, id)
+      .toArray()[0];
   }
 
-  assetByName(release: number, name: string): AssetRow | null {
-    return (
-      this.sql
-        .exec<AssetRow>(
-          `SELECT ${ACOLS} FROM release_assets WHERE release = ? AND name = ?`,
-          release,
-          name,
-        )
-        .toArray()[0] ?? null
-    );
+  assetByName(release: number, name: string): AssetRow | undefined {
+    return this.sql
+      .exec<AssetRow>(
+        `SELECT ${ACOLS} FROM release_assets WHERE release = ? AND name = ?`,
+        release,
+        name,
+      )
+      .toArray()[0];
   }
 
   assetCount(release: number): number {
@@ -287,8 +288,9 @@ export class ReleaseStore {
   ): AssetRow | "exists" | "full" {
     const old = this.assetByName(release, a.name);
     if (old?.state === "uploaded") return "exists";
-    if (!old && this.assetCount(release) >= MAX_ASSETS) return "full";
-    if (old)
+    if (old === undefined && this.assetCount(release) >= MAX_ASSETS)
+      return "full";
+    if (old !== undefined)
       this.sql.exec(
         "UPDATE release_assets SET label = ?, content_type = ?, size = ?, upload_id = ?, uploader = ?, uploader_kind = ?, updated_at = ? WHERE id = ?",
         a.label,
@@ -314,10 +316,13 @@ export class ReleaseStore {
         now,
         now,
       );
-    return this.assetByName(release, a.name)!;
+    const row = this.assetByName(release, a.name);
+    if (row === undefined)
+      throw new Error(`asset ${a.name} not found after its write`);
+    return row;
   }
 
-  finishAsset(id: number, size: number, now: number): AssetRow | null {
+  finishAsset(id: number, size: number, now: number): AssetRow | undefined {
     this.sql.exec(
       "UPDATE release_assets SET state = 'uploaded', size = ?, upload_id = NULL, updated_at = ? WHERE id = ?",
       size,
@@ -329,13 +334,17 @@ export class ReleaseStore {
 
   patchAsset(
     id: number,
-    name: string | null,
-    label: string | null,
+    name: string | undefined,
+    label: string | undefined,
     now: number,
-  ): AssetRow | "exists" | null {
+  ): AssetRow | "exists" | undefined {
     const a = this.asset(id);
-    if (!a) return null;
-    if (name && name !== a.name && this.assetByName(a.release, name))
+    if (a === undefined) return undefined;
+    if (
+      name !== undefined &&
+      name !== a.name &&
+      this.assetByName(a.release, name) !== undefined
+    )
       return "exists";
     this.sql.exec(
       "UPDATE release_assets SET name = ?, label = ?, updated_at = ? WHERE id = ?",
@@ -347,9 +356,10 @@ export class ReleaseStore {
     return this.asset(id);
   }
 
-  deleteAsset(id: number): AssetRow | null {
+  deleteAsset(id: number): AssetRow | undefined {
     const a = this.asset(id);
-    if (a) this.sql.exec("DELETE FROM release_assets WHERE id = ?", id);
+    if (a !== undefined)
+      this.sql.exec("DELETE FROM release_assets WHERE id = ?", id);
     return a;
   }
 
@@ -357,7 +367,7 @@ export class ReleaseStore {
   download(
     w: { id: number } | { tag: string; name: string },
     drafts: boolean,
-  ): AssetRow | null {
+  ): AssetRow | undefined {
     const a =
       "id" in w
         ? this.sql
@@ -375,11 +385,11 @@ export class ReleaseStore {
               drafts ? 1 : 0,
             )
             .toArray()[0];
-    if (a)
+    if (a !== undefined)
       this.sql.exec(
         "UPDATE release_assets SET downloads = downloads + 1 WHERE id = ?",
         a.id,
       );
-    return a ?? null;
+    return a;
   }
 }

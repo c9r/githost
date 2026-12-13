@@ -4848,7 +4848,7 @@ export class Repo extends DurableObject<Env> {
     return this.rel.list(drafts, limit, offset);
   }
 
-  getRelease(w: Which, drafts: boolean): Release | null {
+  getRelease(w: Which, drafts: boolean): Release | undefined {
     return this.rel.get(w, drafts);
   }
 
@@ -4892,48 +4892,48 @@ export class Repo extends DurableObject<Env> {
    */
   async saveRelease(
     a: Actor,
-    id: number | null,
+    id: number | undefined,
     r: NewRelease | ReleasePatch,
-    tag: Update | null,
+    tag: Update | undefined,
     base: ShapeBase,
   ): Promise<{
-    error: "not found" | "tag taken" | "stale" | null;
-    release: Release | null;
+    error: "not found" | "tag taken" | "stale" | undefined;
+    release: Release | undefined;
   }> {
     const out = this.ctx.storage.transactionSync(() => {
-      const before = id === null ? null : this.rel.get({ id }, true);
-      if (id !== null && before === null)
-        return { error: "not found" as const, release: null };
+      const before = id === undefined ? undefined : this.rel.get({ id }, true);
+      if (id !== undefined && before === undefined)
+        return { error: "not found" as const, release: undefined };
       if (r.tag !== undefined && this.rel.tagTaken(r.tag, id))
-        return { error: "tag taken" as const, release: null };
-      if (tag !== null && this.cur(tag.ref) !== tag.old)
-        return { error: "stale" as const, release: null };
+        return { error: "tag taken" as const, release: undefined };
+      if (tag !== undefined && this.cur(tag.ref) !== tag.old)
+        return { error: "stale" as const, release: undefined };
       const now = Date.now();
-      if (tag !== null) this.apply(a, tag, "release", now);
+      if (tag !== undefined) this.apply(a, tag, "release", now);
       let rid: number;
-      if (id === null)
+      if (id === undefined)
         rid = this.rel.insert(r as NewRelease, a.name, a.kind, now);
       else this.rel.update((rid = id), r, now);
       const rel = this.rel.get({ id: rid }, true);
       // Rolls the write back: what was just written can't be read.
-      if (rel === null)
+      if (rel === undefined)
         throw new Error(`release ${rid} not found after its write`);
       this.releaseEvents(a, before, rel, base, now);
-      return { error: null, release: rel };
+      return { error: undefined, release: rel };
     });
     await this.flush();
     return out;
   }
 
   /**
-   * GitHub's `release` events for a change from `before` (null: created) to `after` (null:
+   * GitHub's `release` events for a change from `before` (undefined: created) to `after` (undefined:
    * deleted), in the caller's transaction: created, published, released / prereleased, edited
    * (with `changes`), unpublished, deleted. Publishing notifies the repository's watchers.
    */
   private releaseEvents(
     a: Actor,
-    before: Release | null,
-    after: Release | null,
+    before: Release | undefined,
+    after: Release | undefined,
     base: ShapeBase,
     at: number,
   ): void {
@@ -4948,13 +4948,13 @@ export class Repo extends DurableObject<Env> {
         { action, release: releaseJson(base, r), ...extra },
         at,
       );
-    if (after === null) {
-      if (before !== null) one("deleted", before);
+    if (after === undefined) {
+      if (before !== undefined) one("deleted", before);
       return;
     }
     // draft and prerelease are the rows' 0 or 1.
     const published =
-      after.draft === 0 && (before === null || before.draft !== 0);
+      after.draft === 0 && (before === undefined || before.draft !== 0);
     const notify: NotifySpec = {
       subject: {
         type: "Release",
@@ -4965,7 +4965,7 @@ export class Repo extends DurableObject<Env> {
       },
       participants: [],
     };
-    if (before === null) one("created", after);
+    if (before === undefined) one("created", after);
     else {
       const changes: Record<string, { from: unknown }> = {};
       if (before.name !== after.name) changes.name = { from: before.name };
@@ -4981,7 +4981,7 @@ export class Repo extends DurableObject<Env> {
     if (published) one("published", after, { notify });
     if (
       published ||
-      (before !== null &&
+      (before !== undefined &&
         after.draft === 0 &&
         before.prerelease !== 0 &&
         after.prerelease === 0)
@@ -4994,11 +4994,12 @@ export class Repo extends DurableObject<Env> {
     a: Actor,
     id: number,
     base: ShapeBase,
-  ): Promise<number[] | null> {
+  ): Promise<number[] | undefined> {
     const out = this.ctx.storage.transactionSync(() => {
       const r = this.rel.get({ id }, true);
       const ids = this.rel.delete(id);
-      if (r !== null) this.releaseEvents(a, r, null, base, Date.now());
+      if (r !== undefined)
+        this.releaseEvents(a, r, undefined, base, Date.now());
       return ids;
     });
     await this.flush();
@@ -5017,7 +5018,7 @@ export class Repo extends DurableObject<Env> {
     },
   ) {
     const r = this.rel.get({ id: release }, true);
-    if (r === null) return "no release" as const;
+    if (r === undefined) return "no release" as const;
     // Plans: room for it in the owner's storage (M6), asked when it's first reserved (not again
     // when a multipart upload records its id); then reported, so the reservation counts at once.
     const m =
@@ -5052,7 +5053,7 @@ export class Repo extends DurableObject<Env> {
     return this.rel.asset(id);
   }
 
-  patchAsset(id: number, name: string | null, label: string | null) {
+  patchAsset(id: number, name: string | undefined, label: string | undefined) {
     return this.rel.patchAsset(id, name, label, Date.now());
   }
 
