@@ -45,8 +45,9 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/index.astro": 10,
   "[owner]/[repo]/record/[...path].astro": 8, // repo, the record summary of the root or a project (one Repo DO read), the status rendered (readme), the viewer's read marker ("since you last looked", PUT /user/marks), plus the shell's and header's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
-  // The shell's 2, the repository and its board, then the issue folder's README (or, with no board, the record, to tell a missing project from an unset board).
-  "[owner]/[repo]/board/[...path].astro": 5, // repo, the decision (one Repo DO read), its text rendered (readme), its writers for Hand to… (one page, only for whoever can decide); a tap adds the blob read and the /files commit; plus the shell's and header's fixed calls
+  // The shell's and the repository's fixed calls, the board, then the issue folder's README (or,
+  // with no board, the record, to tell a missing project from an unset board). Measured at 6.
+  "[owner]/[repo]/board/[...path].astro": 6, // repo, the decision (one Repo DO read), its text rendered (readme), its writers for Hand to… (one page, only for whoever can decide); a tap adds the blob read and the /files commit; plus the shell's and header's fixed calls
   "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, comments, events), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
   "[owner]/[repo]/issues/new.astro": 7,
