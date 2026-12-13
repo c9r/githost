@@ -339,11 +339,17 @@ type Conversation = {
   branch: string | null; updated: string;
   opening: Entry;            // the issue's own text, and who filed it
   count: number;             // all its comments
-  comments: Entry[];         // after `cursor`, in file-name order (a date prefix orders them), ≤ 50
-  next: string | null;       // the cursor for the next page: the last comment's path; null on the last
+  comments: Entry[];         // after `cursor`, in conversation order (below), ≤ 50
+  next: string | null;       // the cursor for the next page (opaque); null on the last
   pending: boolean;          // the index is being rebuilt: this is its last complete build
 };
 ```
+
+**Order.** By the file name's date prefix (`YYYY-MM-DD`, a real date). Within one date, by when
+each comment's commit added it, so two comments of a day keep the order they were written in, not
+their authors' alphabetical order. A name without a date prefix sorts by its adding commit's date
+and time. The order is kept with each comment as it's indexed, and the cursor is that place, so
+paging is stable while comments are added.
 
 400 without `path`; 404 when `path` isn't an issue file the index holds (a comment isn't one).
 Comments ride the issue index: a push that adds one is in that push's diff, with no engine call of
