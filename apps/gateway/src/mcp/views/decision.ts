@@ -2,12 +2,7 @@
 // draws the decision from the tool result's structuredContent, decides through view_decide, and
 // opens githost through the host. build.ts bundles it with decision.css into decision.html.
 import { connect, type Bridge, type ToolResult } from "./bridge.ts";
-import {
-  render,
-  viewDecision,
-  type Decided,
-  type ViewDecision,
-} from "./decision-view.ts";
+import { render, viewDecision, type Decided } from "./decision-view.ts";
 
 const root = document.getElementById("app");
 
@@ -18,13 +13,13 @@ const say = (text: string): void => {
   root?.replaceChildren(p);
 };
 
-/** view_decide's answer: `{decided, commit, page}`, or an error whose text is shown as is. */
+/** view_decide's answer: `{decided, commit, page, binding}` (the binding for the file as it now is), or an error whose text is shown as is. */
 async function decide(
   host: Bridge,
-  d: ViewDecision,
   option: string,
+  binding: string,
 ): Promise<Decided> {
-  const r = await host.callTool("view_decide", { binding: d.binding, option });
+  const r = await host.callTool("view_decide", { binding, option });
   const said = (r.content ?? [])
     .flatMap((c) => (c.type === "text" && c.text !== undefined ? [c.text] : []))
     .join("\n")
@@ -43,6 +38,8 @@ async function decide(
     ok: true,
     decided: s.decided,
     commit: typeof s.commit === "string" ? s.commit : undefined,
+    binding:
+      typeof s.binding === "string" && s.binding !== "" ? s.binding : undefined,
   };
 }
 
@@ -58,7 +55,7 @@ const show = (host: Bridge, result: ToolResult): void => {
     return;
   }
   render(root, d, {
-    decide: (option) => decide(host, d, option),
+    decide: (option, binding) => decide(host, option, binding),
     open: (url) => void host.openLink(url),
   });
 };
