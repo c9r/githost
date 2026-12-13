@@ -29,7 +29,9 @@ export type Blocker = {
 };
 
 export type MethodState = {
-  state: "up-to-date" | "fast-forward" | "clean" | "conflict";
+  /** "unavailable": rebase only, past the engine's REBASE_LIMIT (merge and squash still answer). */
+  state: "up-to-date" | "fast-forward" | "clean" | "conflict" | "unavailable";
+  reason?: string | undefined;
   conflicts: string[];
 };
 export type Methods = {

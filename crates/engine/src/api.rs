@@ -501,7 +501,11 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     // The new tip as a commit (`commit_json`), for callers that describe it (the merge queue's
     // merge_group.head_commit); never on a dry run, whose objects are in memory only.
     let described = |id: ObjectId| -> Res<Value> { if dry { Ok(Value::Null) } else { commit_json(&g.find_commit(id)?) } };
-    let (method, commit, commits, rewritten) = match run(&g, ours, theirs, &opts)? {
+    let outcome = match run(&g, ours, theirs, &opts) {
+        Ok(out) => out,
+        Err(e) => return too_far(e),
+    };
+    let (method, commit, commits, rewritten) = match outcome {
         Outcome::UpToDate => {
             return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "commit": described(ours)?})));
         }
@@ -573,6 +577,15 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectI
 /// `owners`: the code owners the change needs, from CODEOWNERS at ours (see `owners.rs`). With
 /// `paths: N`, also `paths: {paths, truncated}`: the paths the change makes, at most N. With
 /// `size: true`, also `size: {files, additions, deletions}`: merge-base(ours, theirs)..theirs.
+/// A merge's error as the answer: past the merge base's caps, compare's 422 with what to do
+/// (a clear, final answer, not a failure to retry); anything else stays an error.
+fn too_far(e: Box<dyn std::error::Error + Send + Sync>) -> Res<Out> {
+    match e.downcast::<super::merge::MergeBaseTooFar>() {
+        Ok(far) => Ok(Out::Json(422, far.0)),
+        Err(e) => Err(e),
+    }
+}
+
 pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
@@ -597,7 +610,10 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     // `size: true`: the change's size, merge-base(ours, theirs)..theirs as the pull request's diff
     // counts it (`diff` with `base` and `stats`), so one call answers mergeability and size.
     let size = if o.get("size").and_then(Value::as_bool) == Some(true) {
-        let mb = g.merge_base(ours, theirs).ok().flatten().map(|i| i.detach());
+        let mb = match super::code::merge_base(&g, ours, theirs) {
+            Ok(mb) => mb,
+            Err(v) => return Ok(Out::Json(422, v)),
+        };
         let old_tree = match mb {
             Some(c) => Some(g.find_commit(c)?.tree_id()?.detach()),
             None => None,
@@ -636,7 +652,10 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
                 let v = match &merged {
                     Some(v) => v.clone(),
                     None => {
-                        let v = state(run(&g, ours, theirs, &opts(Method::Merge))?);
+                        let v = match run(&g, ours, theirs, &opts(Method::Merge)) {
+                            Ok(out) => state(out),
+                            Err(e) => return too_far(e),
+                        };
                         merged = Some(v.clone());
                         v
                     }
@@ -644,7 +663,14 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
                 // A squash never fast-forwards: it makes a commit with the head's tree.
                 if m == Method::Squash && v["state"] == "fast-forward" { json!({"state": "clean", "conflicts": []}) } else { v }
             }
-            Method::Rebase => state(run(&g, ours, theirs, &opts(Method::Rebase))?),
+            // Past REBASE_LIMIT only the rebase is unavailable; merge and squash still answer.
+            Method::Rebase => match run(&g, ours, theirs, &opts(Method::Rebase)) {
+                Ok(out) => state(out),
+                Err(e) if e.downcast_ref::<super::merge::TooManyToRebase>().is_some() => {
+                    json!({"state": "unavailable", "conflicts": [], "reason": e.to_string()})
+                }
+                Err(e) => return too_far(e),
+            },
         };
         res.insert(m.as_str().into(), v);
     }
@@ -774,5 +800,56 @@ mod open_tests {
             assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')), "temp files left");
         }
         std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    /// Past REBASE_LIMIT, only the rebase is unavailable: merge and squash still answer.
+    #[test]
+    fn mergeability_past_the_rebase_cap_reports_rebase_alone_unavailable() {
+        let r = crate::merge::tests::Repo::new("rebase-cap");
+        let base = r.commit("a.txt", "base\n", "base");
+        // REBASE_LIMIT + 1 commits on a branch, in one fast-import (a process per commit is slow).
+        let n = crate::merge::REBASE_LIMIT + 1;
+        let mut stream = String::new();
+        for i in 0..n {
+            stream.push_str(&format!(
+                "commit refs/heads/long\ncommitter alice <alice@example> {} +0000\ndata 2\nc\n",
+                1_700_000_000 + i
+            ));
+            if i == 0 {
+                stream.push_str(&format!("from {base}\n"));
+            }
+            let body = format!("{i}\n");
+            stream.push_str(&format!("M 100644 inline b.txt\ndata {}\n{body}\n", body.len()));
+        }
+        let mut child = Command::new("git")
+            .args(["fast-import", "--quiet"])
+            .current_dir(&r.dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+        let head = ObjectId::from_hex(r.git(&["rev-parse", "long"]).as_bytes()).unwrap();
+        // The base moves on too, so nothing fast-forwards and a rebase would replay every commit.
+        let ours = r.commit("c.txt", "main\n", "main moves");
+        let Out::Json(status, v) =
+            mergeability(r.open(), &json!({"ours": ours.to_string(), "theirs": head.to_string()})).unwrap()
+        else {
+            panic!("mergeability answers JSON");
+        };
+        assert_eq!(status, 200);
+        assert_eq!(v["merge"]["state"], "clean");
+        assert_eq!(v["squash"]["state"], "clean");
+        assert_eq!(v["rebase"]["state"], "unavailable");
+        assert!(v["rebase"]["reason"].as_str().unwrap_or("").contains("commits to rebase"));
     }
 }

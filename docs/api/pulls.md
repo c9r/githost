@@ -299,9 +299,12 @@ plus ours: `"review_state"` (`open`, `approved`, `rejected`, `merged` or `closed
 `"revision"`, `"source"` (`refs/pull/<n>/head`: the ref git fetches the head from), `"topic"`,
 `"merge_method"`, `"conflicts"`, `"waiting_on"` and `"checks"` (see "Pull requests from git";
 `checks` also on list items), and `"mergeability"`: per merge method, `{"merge"|"squash"|"rebase":
-{"state": "up-to-date"|"fast-forward"|"clean"|"conflict", "conflicts": [path],
-"conflictCommit"?: oid}}` (a rebase can conflict where a merge doesn't; `conflictCommit` is the
-head commit whose replay conflicted). `mergeable` is GitHub's (the merge method applies
+{"state": "up-to-date"|"fast-forward"|"clean"|"conflict"|"unavailable", "conflicts": [path],
+"conflictCommit"?: oid, "reason"?: string}}` (a rebase can conflict where a merge doesn't;
+`conflictCommit` is the head commit whose replay conflicted; `unavailable` is a rebase only, past
+5,000 commits to replay, with `reason`, and then `rebaseable` is false while merge and squash
+still answer). A base and head too far apart for the merge base's walk (compare's caps: 10 s,
+300,000 commits) can't be checked or merged: both answer compare's 422 `Timeout` with what to do. `mergeable` is GitHub's (the merge method applies
 cleanly), `rebaseable` the same for rebase; `mergeable_state` is `dirty` on conflict,
 `blocked` while a protected base still needs an approval of this head, else `clean`. This
 endpoint computes mergeability and size now (three engine calls, one dry run for all three
@@ -350,8 +353,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head by someone other than
-its author. Anyone who can write may then merge it, its author too.
+reviews rule holds: the pull request must be approved at its current head, and the merger
+must be one who approved it (never the author).
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.

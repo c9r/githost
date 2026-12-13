@@ -83,12 +83,33 @@ pub enum Outcome {
 /// Most commits a rebase replays in one request.
 pub const REBASE_LIMIT: usize = 5_000;
 
+/// The merge base walked past compare's caps (code.rs merge_base): the 422 body to answer with.
+/// Typed, so mergeability and merge answer it as compare does rather than as a failure.
+#[derive(Debug)]
+pub struct MergeBaseTooFar(pub serde_json::Value);
+
+impl std::fmt::Display for MergeBaseTooFar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0["error"].as_str().unwrap_or("Timeout"))
+    }
+}
+
+impl std::error::Error for MergeBaseTooFar {}
+
 pub fn run(g: &gix::Repository, ours: ObjectId, theirs: ObjectId, o: &Opts) -> Res<Outcome> {
-    let mb = g
-        .merge_base(ours, theirs)
-        .ok()
-        .flatten()
-        .map(|i| i.detach());
+    run_within(g, ours, theirs, o, &|b, h| crate::code::merge_base(g, b, h))
+}
+
+/// `run` with the merge-base walk given (tests narrow its caps). The walk is capped, and gix's
+/// merge_commits below finds the same base over the same commits, so it is bounded by it too.
+pub(crate) fn run_within(
+    g: &gix::Repository,
+    ours: ObjectId,
+    theirs: ObjectId,
+    o: &Opts,
+    merge_base: &dyn Fn(ObjectId, ObjectId) -> Result<Option<ObjectId>, serde_json::Value>,
+) -> Res<Outcome> {
+    let mb = merge_base(ours, theirs).map_err(MergeBaseTooFar)?;
     if mb == Some(theirs) {
         return Ok(Outcome::UpToDate);
     }
@@ -259,6 +280,19 @@ fn commit_with(
     Ok(Some(g.write_object(&c)?.detach()))
 }
 
+/// A rebase past REBASE_LIMIT. Typed, so mergeability can report the rebase alone as unavailable
+/// (merge and squash don't replay commits, so the cap says nothing about them).
+#[derive(Debug)]
+pub struct TooManyToRebase;
+
+impl std::fmt::Display for TooManyToRebase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "more than {REBASE_LIMIT} commits to rebase")
+    }
+}
+
+impl std::error::Error for TooManyToRebase {}
+
 /// Commits of ours..theirs, parents before children, merges left out.
 fn to_replay(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Vec<ObjectId>> {
     let mut parents: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
@@ -266,7 +300,7 @@ fn to_replay(g: &gix::Repository, ours: ObjectId, theirs: ObjectId) -> Res<Vec<O
         let info = info?;
         parents.insert(info.id, info.parent_ids.iter().copied().collect());
         if parents.len() > REBASE_LIMIT {
-            return Err(format!("more than {REBASE_LIMIT} commits to rebase").into());
+            return Err(Box::new(TooManyToRebase));
         }
     }
     // Iterative post-order DFS from the head: every commit after all its (in-range) parents.
@@ -645,6 +679,40 @@ pub(crate) mod tests {
             msg,
             "Squashed\n\nAgent-Session: https://agents.example/s/0\nAgent-Session: https://agents.example/s/1\nAgent-Session: https://agents.example/s/2\n"
         );
+    }
+
+    /// Past the merge base's caps the merge answers MergeBaseTooFar (compare's 422 body), for
+    /// every method, rather than walking all of history.
+    #[test]
+    fn merge_base_past_its_caps_is_a_clear_answer() {
+        let r = Repo::new("mb-cap");
+        r.commit("a.txt", "base\n", "base");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        for i in 0..12 {
+            r.commit("s.txt", &format!("{i}\n"), "side");
+        }
+        let theirs = r.head();
+        r.git(&["checkout", "-q", "main"]);
+        for i in 0..12 {
+            r.commit("m.txt", &format!("{i}\n"), "main");
+        }
+        let ours = r.head();
+        let g = r.open();
+        let long = std::time::Duration::from_secs(60);
+        for method in [Method::Merge, Method::Squash, Method::Rebase] {
+            let e = run_within(&g, ours, theirs, &opts(method), &|b, h| {
+                crate::code::merge_base_capped(&g, b, h, long, 10)
+            })
+            .unwrap_err();
+            let far = e.downcast::<MergeBaseTooFar>().expect("MergeBaseTooFar");
+            assert_eq!(far.0["cap"], "commits", "{}", far.0);
+        }
+        // Within the caps, the same merge answers as before.
+        let ok = run_within(&g, ours, theirs, &opts(Method::Merge), &|b, h| {
+            crate::code::merge_base_capped(&g, b, h, long, 1000)
+        })
+        .unwrap();
+        assert!(matches!(ok, Outcome::Created { .. }));
     }
 
     #[test]

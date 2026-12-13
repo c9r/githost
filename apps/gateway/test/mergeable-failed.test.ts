@@ -1,6 +1,7 @@
 // A mergeability check whose engine call fails (pulls/consumer.ts check): on the collab queue's
 // last delivery it's noted as "error", so the pull request never says "Checking" for good; on any
-// earlier delivery it throws, so the queue retries it, and notes nothing.
+// earlier delivery it throws, so the queue retries it, and notes nothing. Past the engine's caps
+// (its 422) the answer is final, so it's noted at once.
 import { describe, expect, it } from "vitest";
 import { check, LAST_ATTEMPT, lastDelivery } from "../src/pulls/consumer";
 import type { Check } from "../src/repo";
@@ -64,5 +65,27 @@ describe("a failed mergeability check", () => {
       /engine mergeability: 503/,
     );
     expect(s.noted).toHaveLength(0);
+  });
+
+  it("past the engine's caps (a 422), is noted as error at once: a retry can't change it", async () => {
+    const capped = {
+      ...env,
+      ENGINE: {
+        idFromName: (name: string) => name,
+        get: () => ({
+          fetch: () =>
+            Promise.resolve(
+              Response.json(
+                { error: "Timeout", cap: "commits" },
+                { status: 422 },
+              ),
+            ),
+        }),
+      },
+    };
+    const s = stub();
+    await check(capped, s, job, 7, true, false);
+    expect(s.noted).toHaveLength(1);
+    expect(s.noted[0]?.mergeable).toBe("error");
   });
 });

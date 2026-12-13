@@ -297,7 +297,9 @@ type DiffFile = {
 };
 
 type MethodState = {
-  state: "up-to-date" | "fast-forward" | "clean" | "conflict";
+  /** "unavailable": rebase only, past the engine's REBASE_LIMIT (merge and squash still answer). */
+  state: "up-to-date" | "fast-forward" | "clean" | "conflict" | "unavailable";
+  reason?: string | undefined;
   conflicts: string[];
   conflictCommit?: string | null;
 };
@@ -497,7 +499,11 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
     version: st.version,
     live: {
       mergeable: methods === null ? null : mergeable !== "conflict",
-      rebaseable: methods === null ? null : methods.rebase.state !== "conflict",
+      rebaseable:
+        methods === null
+          ? null
+          : methods.rebase.state !== "conflict" &&
+            methods.rebase.state !== "unavailable",
       mergeableState: g?.mergeableState ?? "unknown",
       blockers: g?.blockers ?? [],
       delegated: g?.delegated ?? {},

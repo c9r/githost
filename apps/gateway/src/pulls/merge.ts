@@ -98,7 +98,11 @@ async function engine<T>(
   if (!res.ok)
     return {
       ok: false,
-      status: res.status === 404 || res.status === 409 ? res.status : 502,
+      // 422: past the engine's caps (a merge base too far back), with what to do.
+      status:
+        res.status === 404 || res.status === 409 || res.status === 422
+          ? res.status
+          : 502,
       message: v.reason ?? v.error ?? `engine: ${res.status}`,
     };
   return { ok: true, v };
