@@ -4,6 +4,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
+import { commentSort } from "../src/repo/record";
 
 let k = 0;
 const fresh = async () => {
@@ -76,5 +77,25 @@ describe("record scheduling", () => {
             .one().v,
       ),
     ).toBe(gen);
+  });
+});
+
+describe("a comment's place in its conversation (commentSort)", () => {
+  const day = Date.UTC(2026, 11, 5, 9);
+  it("is the name's date, then when it was added, then the path", () => {
+    const zed = commentSort("issues/a/2026-12-05-zed.md", day);
+    const amy = commentSort("issues/a/2026-12-05-amy.md", day + 60_000);
+    expect(zed < amy).toBe(true);
+    expect(zed.startsWith("2026-12-05|")).toBe(true);
+  });
+  it("takes the commit's date for a name without a real date", () => {
+    for (const p of ["issues/a/note.md", "issues/a/2026-13-40-x.md"])
+      expect(commentSort(p, day).slice(0, 10)).toBe("2026-12-05");
+  });
+  it("puts an earlier date first whenever it was added", () => {
+    expect(
+      commentSort("issues/a/2026-12-01-x.md", day + 86_400_000) <
+        commentSort("issues/a/2026-12-02-y.md", day),
+    ).toBe(true);
   });
 });

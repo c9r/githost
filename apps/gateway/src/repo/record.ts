@@ -950,8 +950,8 @@ function applyIssues(
           : // Not looked for, or not found: the adding commit it was indexed with.
             keptAdder(sql, f.path);
     sql.exec(
-      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue, sort)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       f.path,
       f.project,
       f.title,
@@ -975,6 +975,7 @@ function applyIssues(
       asks.feedback === undefined ? null : JSON.stringify(asks.feedback.author),
       f.kind === "decision" ? null : (f.branch ?? null),
       f.kind === "comment" ? f.issue : null,
+      f.kind === "comment" ? commentSort(f.path, asks.asked?.at ?? i.at) : null,
     );
   };
   const sources = JSON.stringify(i.sources);
@@ -1475,7 +1476,7 @@ export function readBoard(
   };
 }
 
-/** Each listed issue's comments: how many, and the newest by the time it was added. One indexed read. */
+/** Each listed issue's comments: how many, and the newest (the last in conversation order). One indexed read. */
 function commentsOf(
   sql: SqlStorage,
   paths: string[],
@@ -1485,7 +1486,7 @@ function commentsOf(
     { n: number; last: Asker | null; lastAt: number }
   >();
   if (paths.length === 0) return out;
-  // SQLite takes the bare columns from the row MAX() picked: the newest comment's.
+  // SQLite takes the bare columns from the row MAX() picked: the last comment in conversation order.
   const rows = sql
     .exec<{
       issue: string;
@@ -1495,7 +1496,7 @@ function commentsOf(
       asked_at: number | null;
       agent: string | null;
     }>(
-      `SELECT c.issue, COUNT(*) AS n, MAX(COALESCE(c.asked_at, c.at)) AS last_at, c.asked_author, c.asked_at, cp.agent
+      `SELECT c.issue, COUNT(*) AS n, MAX(c.sort) AS last_sort, COALESCE(c.asked_at, c.at) AS last_at, c.asked_author, c.asked_at, cp.agent
        FROM record_issues c LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
        WHERE c.kind = 'comment' AND c.issue IN (SELECT value FROM json_each(?))
        GROUP BY c.issue`,
@@ -1521,6 +1522,28 @@ function cardTalk(
     last_comment: t?.last ?? null,
     activity: new Date(Math.max(at, t?.lastAt ?? 0)).toISOString(),
   };
+}
+
+/**
+ * A comment's place in its conversation: its file name's date prefix (`YYYY-MM-DD`, a real date),
+ * else the date of the commit that added it; then that commit's time (`added`, ms; the pass's when
+ * the commit wasn't found); then its path. So two comments of one date come in the order they
+ * were added, not by author, and an undated name sits where its commit's time puts it.
+ */
+export function commentSort(path: string, added: number): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(name);
+  const named =
+    m === null
+      ? undefined
+      : new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const date =
+    named !== undefined &&
+    m !== null &&
+    named.toISOString().slice(0, 10) === m[0]
+      ? m[0]
+      : new Date(added).toISOString().slice(0, 10);
+  return `${date}|${String(Math.max(0, added)).padStart(16, "0")}|${path}`;
 }
 
 /** Comments a conversation page holds at most. */
@@ -1550,9 +1573,9 @@ export type Conversation = {
   opening: Entry;
   /** All its comments, past this page too. */
   count: number;
-  /** Comments after `cursor`, in file-name order (a date prefix orders them), at most CONVERSATION_PAGE. */
+  /** Comments after `cursor` in conversation order (commentSort: a name's date, then when each was added), at most CONVERSATION_PAGE. */
   comments: Entry[];
-  /** The cursor for the next page: the last comment's path; null on the last page. */
+  /** The cursor for the next page (opaque); null on the last page. */
   next: string | null;
   /** The issue index is being rebuilt: this is its last complete build. */
   pending: boolean;
@@ -1605,12 +1628,12 @@ export function readConversation(
     .toArray()[0];
   if (issue === undefined) return null;
   const page = sql
-    .exec<EntryRow & { total: number }>(
-      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent,
+    .exec<EntryRow & { total: number; sort: string }>(
+      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.sort,
          (SELECT COUNT(*) FROM record_issues WHERE kind = 'comment' AND issue = ?) AS total
        FROM record_issues c LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
-       WHERE c.kind = 'comment' AND c.issue = ? AND c.path > ?
-       ORDER BY c.path LIMIT ?`,
+       WHERE c.kind = 'comment' AND c.issue = ? AND c.sort > ?
+       ORDER BY c.sort LIMIT ?`,
       path,
       path,
       cursor,
@@ -1618,7 +1641,8 @@ export function readConversation(
     )
     .toArray();
   const more = page.length > CONVERSATION_PAGE;
-  const comments = page.slice(0, CONVERSATION_PAGE).map(entryOf);
+  const shown = page.slice(0, CONVERSATION_PAGE);
+  const comments = shown.map(entryOf);
   const count =
     page[0]?.total ??
     sql
@@ -1637,7 +1661,7 @@ export function readConversation(
     opening: entryOf(issue),
     count,
     comments,
-    next: more ? (comments.at(-1)?.path ?? null) : null,
+    next: more ? (shown.at(-1)?.sort ?? null) : null,
     pending: issuesBuilding(sql),
   };
 }

@@ -902,9 +902,9 @@ export async function run(t: Helpers) {
         )
       ).json;
       eq(
-        [p1.comments.length, p1.next],
-        [50, "issues/root-2/2026-12-03-47.md"],
-        "a page of 50",
+        [p1.comments.length, p1.comments.at(-1)?.path, p1.next !== null],
+        [50, "issues/root-2/2026-12-03-47.md", true],
+        "a page of 50, and a cursor",
       );
       const p2 = (await conv("issues/root-2.md", p1.next ?? "")).json;
       eq(
@@ -914,6 +914,31 @@ export async function run(t: Helpers) {
           null,
         ],
         "and the rest",
+      );
+      // Two comments of one date come in the order they were added, not by name; an undated name
+      // sits where its commit's time puts it.
+      put("issues/root-1/2026-12-05-zed.md", "First, from zed.\n");
+      await commit("zed comments", stranger);
+      put("issues/root-1/2026-12-05-amy.md", "Then amy.\n");
+      await commit("amy comments", bot);
+      put("issues/root-1/note.md", "Undated, added last.\n");
+      await commit("an undated comment", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const same = (
+        await poll(
+          () => conv("issues/root-1.md"),
+          (x) => x.status === 200 && x.json.count === 3,
+          "root-1's comments",
+        )
+      ).json;
+      eq(
+        same.comments.map((c) => c.path),
+        [
+          "issues/root-1/2026-12-05-zed.md",
+          "issues/root-1/2026-12-05-amy.md",
+          "issues/root-1/note.md",
+        ],
+        "by date, then when each was added",
       );
       eq((await conv("issues/nope.md")).status, 404, "no such issue");
       eq(
