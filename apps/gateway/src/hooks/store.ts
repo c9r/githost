@@ -6,6 +6,7 @@ import { repoHtmlUrl } from "../accounts/names";
 import { handleOf } from "../events/emit";
 import { CONVERSATION_EVENTS, conversationPayload } from "./conversation";
 import { prunePrefix } from "../retention";
+import { parseJson } from "../json";
 
 export interface HookConfig {
   url: string;
@@ -142,17 +143,68 @@ type RawHook = {
   last_response: string | null;
 };
 
+const isObject = (v: unknown): v is object =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const isStrings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
+
+const isStringRecord = (v: unknown): v is Record<string, string> =>
+  isObject(v) && Object.values(v).every((x) => typeof x === "string");
+
+const isHookConfig = (v: unknown): v is HookConfig =>
+  isObject(v) &&
+  "url" in v &&
+  typeof v.url === "string" &&
+  "content_type" in v &&
+  (v.content_type === "json" || v.content_type === "form") &&
+  "insecure_ssl" in v &&
+  (v.insecure_ssl === "0" || v.insecure_ssl === "1") &&
+  "secret" in v &&
+  (v.secret === null || typeof v.secret === "string");
+
+const isLastResponse = (v: unknown): v is HookRow["last_response"] =>
+  isObject(v) &&
+  "code" in v &&
+  (v.code === null || typeof v.code === "number") &&
+  "status" in v &&
+  typeof v.status === "string" &&
+  "message" in v &&
+  (v.message === null || typeof v.message === "string");
+
+/** A stored request or response: `headers` and `payload` (a response's may be null), `cut` when cut. */
+const isStoredBody = (v: unknown, nullablePayload: boolean): boolean =>
+  isObject(v) &&
+  "headers" in v &&
+  isStringRecord(v.headers) &&
+  "payload" in v &&
+  (typeof v.payload === "string" || (nullablePayload && v.payload === null)) &&
+  (!("cut" in v) || typeof v.cut === "number");
+
+const isStoredRequest = (v: unknown): v is DeliveryRow["request"] =>
+  isStoredBody(v, false);
+const isStoredResponse = (v: unknown): v is DeliveryRow["response"] =>
+  isStoredBody(v, true);
+
+/** The row's JSON column, which this file wrote: checked, so a damaged row says so. */
+function column<T>(text: string, what: string, is: (v: unknown) => v is T): T {
+  const v = parseJson(text);
+  if (!is(v)) throw new Error(`stored ${what} is not what was written`);
+  return v;
+}
+
 const hookOf = (r: RawHook): HookRow => ({
   id: r.id,
   name: r.name,
-  active: !!r.active,
-  events: JSON.parse(r.events),
-  config: JSON.parse(r.config),
+  active: r.active !== 0,
+  events: column(r.events, "hook events", isStrings),
+  config: column(r.config, "hook config", isHookConfig),
   created_at: r.created_at,
   updated_at: r.updated_at,
-  last_response: r.last_response
-    ? JSON.parse(r.last_response)
-    : { code: null, status: "unused", message: null },
+  last_response:
+    r.last_response !== null
+      ? column(r.last_response, "hook last_response", isLastResponse)
+      : { code: null, status: "unused", message: null },
 });
 
 export function listHooks(sql: SqlStorage): HookRow[] {
@@ -166,7 +218,7 @@ export function getHook(sql: SqlStorage, id: number): HookRow | null {
   const r = sql
     .exec<RawHook>("SELECT * FROM hooks WHERE id = ?", id)
     .toArray()[0];
-  return r ? hookOf(r) : null;
+  return r !== undefined ? hookOf(r) : null;
 }
 
 export function createHook(
@@ -186,10 +238,12 @@ export function createHook(
     now,
     now,
   );
-  return getHook(
-    sql,
-    sql.exec<{ id: number }>("SELECT last_insert_rowid() AS id").one().id,
-  )!;
+  const id = sql
+    .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
+    .one().id;
+  const made = getHook(sql, id);
+  if (made === null) throw new Error(`hook ${id} was just inserted`);
+  return made;
 }
 
 export function updateHook(
@@ -198,7 +252,7 @@ export function updateHook(
   u: { active?: boolean; events?: string[]; config?: Partial<HookConfig> },
 ): HookRow | null {
   const h = getHook(sql, id);
-  if (!h) return null;
+  if (h === null) return null;
   const config = { ...h.config, ...u.config };
   sql.exec(
     "UPDATE hooks SET active = ?, events = ?, config = ?, updated_at = ? WHERE id = ?",
@@ -234,9 +288,9 @@ type RawDelivery = Omit<
 
 const deliveryOf = (r: RawDelivery): DeliveryRow => ({
   ...r,
-  redelivery: !!r.redelivery,
-  request: JSON.parse(r.request),
-  response: JSON.parse(r.response),
+  redelivery: r.redelivery !== 0,
+  request: column(r.request, "delivery request", isStoredRequest),
+  response: column(r.response, "delivery response", isStoredResponse),
 });
 
 /** Newest first; `before` is a delivery id (the cursor). */
@@ -269,7 +323,7 @@ export function getDelivery(
       id,
     )
     .toArray()[0];
-  return r ? deliveryOf(r) : null;
+  return r !== undefined ? deliveryOf(r) : null;
 }
 
 export function recordDelivery(
@@ -306,7 +360,7 @@ export function recordDelivery(
   sql.exec(
     "UPDATE hooks SET last_response = ? WHERE id = ?",
     JSON.stringify({
-      code: d.status_code || null,
+      code: d.status_code !== 0 ? d.status_code : null,
       status: d.status_code >= 200 && d.status_code < 300 ? "active" : "failed",
       message: d.status,
     }),
@@ -383,7 +437,7 @@ export function deliveryBody(
   const name = second ?? ev.repo.full_name;
   // Comments: GitHub's `comment` and `issue` / `pull_request` objects (hooks/conversation.ts).
   const shaped =
-    sql && CONVERSATION_EVENTS.has(ev.type)
+    sql !== undefined && CONVERSATION_EVENTS.has(ev.type)
       ? conversationPayload(
           sql,
           ev,
@@ -395,7 +449,7 @@ export function deliveryBody(
       : null;
   return {
     ...(shaped ?? {
-      ...(ev.action ? { action: ev.action } : {}),
+      ...(ev.action !== null ? { action: ev.action } : {}),
       ...ev.payload,
     }),
     repository: repositoryObject(
