@@ -31,16 +31,18 @@ const sessionUrl = p?.sessions.at(-1)?.url ?? null;
 const author = c.author.name;
 const by = pusher && pusher !== author ? pusher : null;
 const at = c.pushedBy?.at ?? c.author.at;
+// Profiles need an account: signed out, names are text.
+const linked = !!Astro.locals.me;
 ---
 <span class:list={["cw", cls]}>
   <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : `pushed ${absolute(at)}: recorded by the host`}>
     <IdentityMark name={author} kind={pusher === author ? kind : null} size={size} />
-    {pusher === author ? <a class="cw-name" href={profilePath(author)}>{author}</a> : <span class="cw-name">{author}</span>}
-    {pusher === author && owner && <span class="cw-for">for <a href={profilePath(owner)}>{owner}</a></span>}
+    {pusher === author && linked ? <a class="cw-name" href={profilePath(author)}>{author}</a> : <span class="cw-name">{author}</span>}
+    {pusher === author && owner && <span class="cw-for">for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</span>}
   </span>
   {by && (
     <span class="cw-by" title={`pushed ${absolute(at)}: recorded by the host`}>
-      pushed by <a href={profilePath(by)}>{by}</a>{owner && <> for <a href={profilePath(owner)}>{owner}</a></>}
+      pushed by {linked ? <a href={profilePath(by)}>{by}</a> : by}{owner && <> for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</>}
     </span>
   )}
   {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
