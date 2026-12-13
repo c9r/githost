@@ -48,7 +48,7 @@ export function routeOf(method: string, path: string): string | null {
     .replace(/\/reactions\/[^/]+$/, "/reactions/{id}")
     .replace(/^\/watches\/[^/]+$/, "/watches/{id}")
     .replace(
-      /^\/conversations\/(?:file:.+\.md|[^/]+)(?=\/entries$|$)/,
+      /^\/conversations\/(?:file:.+\.md|[^/]+)(?=\/entries$|\/promote$|$)/,
       "/conversations/{subject}",
     )
     .replace(/\/\d+(?=\/|$)/g, "/{n}");
@@ -229,6 +229,7 @@ export const CEILINGS: Record<string, number> = {
   "POST {repo}/conversations": 7,
   "POST {repo}/conversations/{subject}/entries": 7,
   "PATCH {repo}/conversations/{subject}": 8,
+  "POST {repo}/conversations/{subject}/promote": 8, // as PATCH: the target, then ≤ 2 rounds of the file read and one commit
   "PATCH {repo}/issues/{n}": 6,
   "PATCH {repo}/issues/comments/{n}": 6,
   "PATCH {repo}/labels/{name}": 4,
@@ -418,6 +419,7 @@ export const ROUTES = [
   "POST /conversations",
   "POST /conversations/{subject}/entries",
   "PATCH /conversations/{subject}",
+  "POST /conversations/{subject}/promote",
 ];
 
 export function collabAuditCheck(t: Helpers, log: string) {

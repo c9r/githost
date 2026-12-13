@@ -1822,11 +1822,62 @@ const comment: Tool = {
   },
 };
 
+const promote: Tool = {
+  name: "promote",
+  title: "Make a checklist item a child issue",
+  description:
+    "Makes an unticked checklist item (- [ ] text) of an issue file a child issue, in one commit as you: a new issue file beside it whose parent: names it, and the item ticked with a link to the child (- [x] [text](child.md)). `item` is the item's text as written; `title` defaults to it.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      subject: SUBJECT,
+      item: { type: "string" },
+      title: { type: "string" },
+      markdown: { type: "string" },
+    },
+    ["repo", "subject", "item"],
+  ),
+  annotations: { title: "Make a checklist item a child issue", ...WRITE_ONCE },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const subject = str(a, "subject");
+    const item = str(a, "item");
+    if (subject === undefined || item === undefined)
+      return "subject and item are required";
+    const title = str(a, "title");
+    const markdown = str(a, "markdown");
+    return {
+      method: "POST",
+      path: `${conversationPath(r, subject)}/promote`,
+      body: {
+        item,
+        ...(title !== undefined ? { title } : {}),
+        ...(markdown !== undefined ? { markdown } : {}),
+      },
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 201 || data === null || typeof data !== "object")
+      return failed(status, data, "promote");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    const d = data as { subject?: unknown };
+    const subject = typeof d.subject === "string" ? d.subject : "";
+    return toolResult(
+      false,
+      { ...data, page: `${ctx.links}${subjectPage(r, subject)}` },
+      `opened ${subject}`,
+    );
+  },
+};
+
 export const AGENT_TOOLS: Tool[] = [
   issues,
   issue,
   openIssue,
   comment,
+  promote,
   repos,
   record,
   project,

@@ -509,6 +509,9 @@ export async function collabAudit(t: Helpers) {
       // Taken names: the next comment and the next issue each retry once.
       put(`issues/a/${day}-${writer.name}.md`, "First.\n");
       put("issues/b.md", "# B\n");
+      // A checklist item whose child's name is taken: promote retries once with the next.
+      put("issues/c.md", "# C\n\n- [ ] Child\n");
+      put("issues/child.md", "# Child\n");
       await git(w, "add", ".");
       await git(w, "commit", "-qm", "conversations");
       await git(w, "push", "-q", remote(C, writer), "main");
@@ -545,6 +548,17 @@ export async function collabAudit(t: Helpers) {
         ).status,
         200,
         "close",
+      );
+      eq(
+        (
+          await call(
+            "POST",
+            `${api}/${encodeURIComponent("file:issues/c.md")}/promote`,
+            { ...as, body: { item: "Child" } },
+          )
+        ).status,
+        201,
+        "promote, the child's name taken once",
       );
     },
   );

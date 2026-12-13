@@ -107,3 +107,37 @@ export function frontFirst(text: string, key: string): string | undefined {
   const v = frontValue(frontOf(text)?.lines ?? [], key);
   return typeof v === "string" ? v : v?.[0];
 }
+
+/** An unticked checklist item: its list marker, and its text. */
+const UNTICKED = /^(\s*(?:[-*+]|\d+[.)])\s+)\[ \]\s+(.*?)\s*$/;
+/** A fenced code block's opening or closing line. */
+const FENCE = /^\s{0,3}(```|~~~)/;
+
+/** Text as a Markdown link's text: brackets and backslashes escaped. */
+const linkText = (s: string) => s.replace(/[\\[\]]/g, (c) => `\\${c}`);
+
+/**
+ * `text` with its first unticked checklist item reading `item` (`- [ ] item`, compared trimmed)
+ * ticked and linked to `href`: `- [x] [item](href)`. Front matter and fenced code are skipped.
+ * Undefined when no such item.
+ */
+export function tickItem(
+  text: string,
+  item: string,
+  href: string,
+): string | undefined {
+  const front = frontOf(text);
+  const start = front?.end ?? 0;
+  const lines = text.slice(start).split("\n");
+  let fenced = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i] ?? "";
+    if (FENCE.test(l)) fenced = !fenced;
+    if (fenced) continue;
+    const m = UNTICKED.exec(l);
+    if (m === null || m[2] !== item.trim()) continue;
+    lines[i] = `${m[1] ?? ""}[x] [${linkText(m[2])}](${encodeURI(href)})`;
+    return text.slice(0, start) + lines.join("\n");
+  }
+  return undefined;
+}

@@ -856,14 +856,19 @@ async function repoRoutes(
   }
   if (a === "conversations") {
     // A subject is one segment, percent-encoded; a file subject's raw path (`file:issues/x.md`,
-    // slashes and all) is read the same, with `/entries` after it naming its entries.
+    // slashes and all) is read the same, with `/entries` or `/promote` after it naming an action
+    // (a file subject ends in `.md`, so neither is ever part of it).
     const tail = rest.slice(1);
-    const entries = tail.length > 1 && tail.at(-1) === "entries";
-    const subject = (entries ? tail.slice(0, -1) : tail).join("/");
+    const last = tail.at(-1);
+    const action =
+      tail.length > 1 && (last === "entries" || last === "promote")
+        ? last
+        : undefined;
+    const subject = (action !== undefined ? tail.slice(0, -1) : tail).join("/");
     const path =
       subject === ""
         ? "/conversations"
-        : `/conversations/${encodeURIComponent(subject.includes("/") ? subject : safeDecode(subject))}${entries ? "/entries" : ""}`;
+        : `/conversations/${encodeURIComponent(subject.includes("/") ? subject : safeDecode(subject))}${action !== undefined ? `/${action}` : ""}`;
     const res = await dispatch(
       conversationRoutes,
       m,
