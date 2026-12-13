@@ -298,7 +298,8 @@ describe("GET /search/issues and /search/commits need repo:", () => {
       )
     ).json<{ total_count: number }>();
     expect(mine.total_count).toBe(1);
-    // An outsider can't search it (422, as GitHub); anonymous gets 401; six repo: are too many.
+    // An outsider can't search it (422, as GitHub); a stranger is told it doesn't exist (404, as
+    // its pages say); six repo: are too many.
     expect(
       (
         await SELF.fetch("http://h/api/v3/search/issues?q=quokka+repo:sr-api", {
@@ -309,7 +310,7 @@ describe("GET /search/issues and /search/commits need repo:", () => {
     expect(
       (await SELF.fetch("http://h/api/v3/search/issues?q=quokka+repo:sr-api"))
         .status,
-    ).toBe(401);
+    ).toBe(404);
     const six = [1, 2, 3, 4, 5, 6].map((i) => `repo:r${i}`).join("+");
     expect(
       (

@@ -2874,6 +2874,61 @@ async function main() {
       },
     );
     await check(
+      "search: a stranger searches a public repository in as many subrequests as a member (the anonymous limit for verify, the Repo DO, the engine)",
+      async () => {
+        const pub = await ok<Account>("POST", "/api/users", {
+          body: { login: `sp-${R}` },
+        });
+        await ok("POST", "/api/repos", {
+          auth: bearer(pub),
+          body: { owner: pub.name, name: "open", visibility: "public" },
+        });
+        await git(
+          sw,
+          "push",
+          "-q",
+          `http://${pub.name}:${encodeURIComponent(pub.token)}@127.0.0.1:${PORT}/${pub.name}/open.git`,
+          "HEAD:refs/heads/main",
+        );
+        const P = `${pub.name}/open`;
+        for (
+          let t = Date.now();
+          Date.now() - t < 60_000;
+          await new Promise((r) => setTimeout(r, 250))
+        ) {
+          const st = await ok<IndexStatus>("GET", `/api/v3/search/index/${P}`, {
+            auth: bearer(pub),
+          });
+          if (st.indexed === tip1) break;
+        }
+        const anon = await call<Search>(
+          "GET",
+          `/api/v3/search/code?q=zebra_unicorn+repo:${P}`,
+          { auth: null },
+        );
+        expect(anon.status === 200, `status ${anon.status} ${anon.text}`);
+        eq(anon.json.total_count, 2, "total_count");
+        const member = await call<Search>(
+          "GET",
+          `/api/v3/search/code?q=zebra_unicorn+repo:${P}`,
+          { auth: bearer(pub) },
+        );
+        eq(
+          Number(anon.headers.get("x-githost-subrequests")),
+          Number(member.headers.get("x-githost-subrequests")),
+          "a stranger's subrequests, as a member's",
+        );
+        expect(
+          Number(anon.headers.get("x-githost-subrequests")) <= 3,
+          `subrequests ${anon.headers.get("x-githost-subrequests")} (the anonymous limit, Repo DO, engine)`,
+        );
+        expect(
+          !/agent_owner|on_behalf_of|delegated_by|"chain"/.test(anon.text),
+          `scrubbed: ${anon.text}`,
+        );
+      },
+    );
+    await check(
       "search: outsiders and the unauthenticated get nothing",
       async () => {
         const named = await sq(`zebra_unicorn repo:${S}`, olga);
@@ -2887,7 +2942,8 @@ async function main() {
           `/api/v3/search/code?q=zebra_unicorn+repo:${S}`,
           { auth: null },
         );
-        eq(anon.status, 401, "anonymous");
+        // A private repository answers a stranger as a missing one does (404), as its pages do.
+        eq(anon.status, 404, "anonymous, private");
         eq((await sq("repo:" + S, alice)).status, 422, "qualifiers alone");
         // An unreadable query is refused even when nothing searchable is indexed.
         eq(
@@ -3196,8 +3252,8 @@ async function main() {
               auth: null,
             })
           ).status,
-          401,
-          "anonymous",
+          404,
+          "anonymous, private: as missing",
         );
         eq(
           (
@@ -3409,7 +3465,7 @@ async function main() {
       },
     );
     await check(
-      "search: outsiders find no issues or pull requests; anonymous is refused",
+      "search: outsiders find no issues or pull requests; a stranger is told the private repository is missing",
       async () => {
         eq((await isearch(iw, olga)).status, 422, "no scope");
         eq(
@@ -3423,8 +3479,8 @@ async function main() {
               auth: null,
             })
           ).status,
-          401,
-          "anonymous",
+          404,
+          "anonymous, private: as missing",
         );
         eq(
           (await isearch(`${iw} repo:${I}`, rita)).json.total_count,
