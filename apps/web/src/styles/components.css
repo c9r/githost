@@ -550,10 +550,12 @@
   background: var(--bgc);
   color: var(--fg-default);
 }
-/* Focused after a post (data-focus-on-load), a flash rings in its own state's color, not clay. */
-.flash:focus-visible,
-.notice:focus-visible {
-  outline-color: var(--c);
+/* Focused after a post (data-focus-on-load) so a screen reader reads the outcome, a flash is a
+   status, not a control: its own border is all it draws, never a second ring outside it. */
+.flash[tabindex="-1"]:focus,
+.notice[tabindex="-1"]:focus {
+  outline: none;
+  box-shadow: none;
 }
 .notice.stack,
 .flash.stack {
@@ -567,9 +569,10 @@
   top: calc((16px - 1cap) / 2);
   flex-shrink: 0;
 }
+/* The words stay beside their icon; the actions wrap below when the line is short. */
 .flash-body {
-  flex: 1 1 16rem;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: min(12rem, 100%);
 }
 .flash.ok,
 .notice.ok,
