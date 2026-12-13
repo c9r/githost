@@ -20,6 +20,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **API:** watches. `PUT`/`DELETE /api/v3/repos/{owner}/{repo}/watches/{id}` with `{paths, ref?}` (up to 10 path globs on one branch, the default branch unless named), and `GET /api/v3/user/watches` with each one's `last_rang_at`. When someone else's push, server-side commit or merge changes a watched path, the watcher gets one notification (reason `watch`, one thread per watch, with githost's `watch` naming the range and paths); later changes only widen the unread thread, and reading it re-arms the watch. Your own commits never ring. `GET /notifications` takes `reason=` (ours). Read markers: `PUT /api/v3/user/marks/{thing}` keeps one marker per person per thing, forward only. **Migrations:** Repo migration watches/1, Inbox migration inbox/7. No action needed.
 - **API:** reordering is quiet: an issue file whose change touched only the board's order key rings no watch; a move to another column, or an edit with it, rings. The issue index's `changed_keys` gains `#body` when the text after the front matter changed. **Migrations:** Repo migration watches/2. No action needed.
 - **API — MCP:** `watch`, `unwatch`, `watches`, `notifications` and `read_notification`, each its route. No action needed.
+- **Behavior — API:** `GET /api/pulls` reads an empty `repo`, `state`, `kind` or `after` as absent, as `/api/events` already did; an empty `repo` used to list nothing. No action needed.
 
 ## v0.7.2 (2026-12-13, 260506e2)
 

@@ -55,7 +55,7 @@ export function subjectOf(a: AccountInfo): Subject {
     type: a.type === "Bot" ? "Bot" : "User",
     siteAdmin: a.siteAdmin,
     owner: a.owner,
-    ownerId: a.ownerId,
+    ownerId: a.ownerId ?? undefined,
     ownerType: a.ownerType,
     orgs: {},
     token: null,

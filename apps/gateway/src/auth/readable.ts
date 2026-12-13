@@ -11,7 +11,6 @@ import {
   ACCEPTANCE_ORG,
   type Authenticated,
   authenticate,
-  grantIds,
   readerOf,
 } from "./authorize";
 import type {
@@ -20,7 +19,7 @@ import type {
 } from "../search/meta";
 import { can, type RepoPolicy, type Subject } from "./can";
 import { tenantStub } from "../env";
-import { homeOf, homeTenant } from "../events/tenant-reads";
+import { homeTenant } from "../events/tenant-reads";
 import type { Reader } from "../events/feed";
 
 export const MAX_READABLE_PAGE = 500;
@@ -82,15 +81,12 @@ export async function readableEach(
   const subject = auth.subject;
   if (p === null || subject.type === "Anonymous")
     return { subject, repos: {}, next: null };
-  const reader = {
-    name: p.name,
-    admin: p.admin,
-    grant: grantIds(subject),
-    home: homeOf(subject),
-  };
+  const reader = readerOf(p, subject);
   const t = await homeTenant(env, reader);
   const rows =
-    t === null ? [] : await tenantStub(env, t).repoPage(reader, after, limit);
+    t === undefined
+      ? []
+      : await tenantStub(env, t).repoPage(reader, after, limit);
   const repos: Partial<Record<Action, ReadablePage["repos"]>> = {};
   for (const a of actions) repos[a] = [];
   for (const r of rows) {
@@ -155,7 +151,7 @@ export async function searchHome(
     return { admin: true, ...(await searchNamed(env, reader, s)) };
   const t = await homeTenant(env, reader);
   if (p.admin) {
-    if (t === null) return { admin: true, total: 0, rows: [] };
+    if (t === undefined) return { admin: true, total: 0, rows: [] };
     return {
       admin: true,
       ...(await tenantStub(env, t).searchRepos(
@@ -165,7 +161,7 @@ export async function searchHome(
       )),
     };
   }
-  if (t === null) return { total: 0, rows: [] };
+  if (t === undefined) return { total: 0, rows: [] };
   return tenantStub(env, t).searchRepos(reader, s);
 }
 
