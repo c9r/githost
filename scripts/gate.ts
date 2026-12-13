@@ -335,8 +335,7 @@ chosen = chosen.filter((s) => {
     );
     process.exit(1);
   }
-  // TypeScript only (scripts/sources.ts): no .js, .mjs, .cjs, .mts or .cts outside node_modules,
-  // apart from the files on its list that are still being converted.
+  // TypeScript only (scripts/sources.ts): no .js, .mjs, .cjs, .jsx, .mts or .cts outside node_modules.
   const sources = checkSources(root);
   if (sources.length) {
     console.error(
