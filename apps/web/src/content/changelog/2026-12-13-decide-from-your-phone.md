@@ -1,7 +1,7 @@
 ---
 title: "Decide from your phone"
 date: "2026-12-13"
-order: 4
+order: 5
 docs:
   label: "Decisions"
   href: "/docs/program/decisions"

@@ -1,7 +1,7 @@
 ---
 title: "A page for every project"
 date: "2026-12-13"
-order: 7
+order: 8
 docs:
   label: "Status and plans"
   href: "/docs/program/status-and-plans"

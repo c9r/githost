@@ -66,8 +66,8 @@ const changelog = defineCollection({
         alt: z.string().min(1),
         width: z.number().int().positive(),
         height: z.number().int().positive(),
-        /** A phone's screen: shown at a phone's width, not the column's. */
-        phone: z.boolean().default(false),
+        /** A phone's screen, or a detail of a page: shown at most a phone's width, not the column's. */
+        narrow: z.boolean().default(false),
       })
       .optional(),
   }),
