@@ -70,6 +70,7 @@ import {
   GENERATED_HEADER,
   renamer,
   renderGateway,
+  shardTemplate,
   renderWeb,
   resourcesOf,
   type BuiltWeb,
@@ -356,9 +357,13 @@ process.on("exit", () => {
 });
 
 try {
-  const template = parseJsonc<Template>(
-    readFileSync(flags.template, "utf8"),
-    relative(root, flags.template),
+  // With the instance's event shards: provisioned, rendered and kept like the template's own queues.
+  const template = shardTemplate(
+    parseJsonc<Template>(
+      readFileSync(flags.template, "utf8"),
+      relative(root, flags.template),
+    ),
+    cfg.eventShards,
   );
   const res = resourcesOf(template);
   const created: string[] = [];

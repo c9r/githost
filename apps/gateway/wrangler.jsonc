@@ -42,10 +42,14 @@
   // here events, index, notify and ci keep larger batches and retry what's past a consumer's cap
   // after 1 s, as they did before production's were sized. test/batches.test.ts checks both; program
   // projects/platform/notebooks/events.md has the measurements.
+  // Shard 1 of the event path (src/events/shards.ts) is declared, and used only when EVENT_SHARDS is
+  // 2: the gate's api suites and battery serve so (scripts/gate.ts); everything else runs with 1.
   "queues": {
     "producers": [
       { "binding": "EVENTS", "queue": "githost-events" },
       { "binding": "INDEX_QUEUE", "queue": "githost-index" },
+      { "binding": "EVENTS_1", "queue": "githost-events-1" },
+      { "binding": "INDEX_QUEUE_1", "queue": "githost-index-1" },
       { "binding": "CI_QUEUE", "queue": "githost-ci" },
       { "binding": "COLLAB_QUEUE", "queue": "githost-collab" },
       { "binding": "NOTIFY_QUEUE", "queue": "githost-notify" },
@@ -65,6 +69,20 @@
       },
       {
         "queue": "githost-index",
+        "max_batch_size": 100,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
+      {
+        "queue": "githost-events-1",
+        "max_batch_size": 50,
+        "max_batch_timeout": 0,
+        "max_retries": 10,
+        "dead_letter_queue": "githost-dead",
+      },
+      {
+        "queue": "githost-index-1",
         "max_batch_size": 100,
         "max_batch_timeout": 0,
         "max_retries": 10,

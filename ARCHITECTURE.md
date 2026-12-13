@@ -182,6 +182,19 @@ Program repository, `projects/platform/MODEL.md` §5. Queues (`wrangler.producti
 | `githost-hooks` | router (every event) | subscribed hooks per repository (one Repo DO call each), batch ≤ 5 → `hook-deliveries` | ≤ 6 |
 | `githost-hook-deliveries` | hooks, ping, redeliver | build (Repo DO) + signed `fetch` + record (Repo DO) per message, batch ≤ 4; 5xx/timeouts retry 1 m … 6 h | ≤ 12 |
 
+**Shards.** The event path is sharded by tenant (`src/events/shards.ts`). There are N pairs of `events` and `index` queues: N is `EVENT_SHARDS`, a var that defaults to 1 (`eventShards` in a self-hosted instance's config, rendered by `scripts/selfhost/render.ts` `shardTemplate`). Shard 0 is `githost-events` and `githost-index`, bound as `EVENTS` and `INDEX_QUEUE`. Shard i > 0 is `githost-events-i` and `githost-index-i`, bound as `EVENTS_i` and `INDEX_QUEUE_i`, with consumers configured as shard 0's. A Repo or Account DO's outbox sends to its tenant's shard: the tenant id mod N, or the owner's login hashed for a DO from before tenants. Shard i's router sends to shard i's index, so a tenant's events stay in one pair, and a busy tenant fills its own shard rather than everyone's. Every other queue is single. Local development runs with 1 and declares shard 1; the gate's api suites and battery serve with 2 (`scripts/gate.ts`). N should only be raised: lowering it leaves the events waiting in the dropped queues undelivered.
+
+**Load.** A queue takes 5,000 messages a second (Cloudflare's limit; past it `send` throws). A consumer runs up to 250 invocations at once, so at a router batch of 4 and 100 ms an invocation it drains 10,000 a second: the queue's limit binds before the batch size does. Each outbox flush sends one request's events plus one state message (`githost.state`), and the router copies all of them to the index. Messages per operation, with r the recipients of a notification:
+
+| operation | events, and index (each) | hooks | notify | notify-deliver | ci, collab, search |
+|---|---|---|---|---|---|
+| a push moving one existing branch | 2 (push, state) | 1 | 0 (1 with a matching watch) | 0 (r + 1) | ci 1; collab and search 1 each when it moves the default branch |
+| a push creating or deleting a branch | 3 (push, create or delete, state) | 2 | 0 | 0 | ci 1 |
+| a comment | 2 | 1 | 1 | r + 1 (each recipient, and the actor's look) | 0 |
+| a review with c inline comments, in one request | c + 2 | c + 1 | c + 1 | (c + 1)(r + 1) | 0 |
+
+So a shard carries about 2,500 pushes or comments a second, and the instance 2,500 × N. Spread over 300,000 tenants, that is one per tenant every 120 / N seconds. The single queues bind next. `hooks` takes every GitHub-typed event, about 5,000 operations a second whatever N is. `notify-deliver` takes r + 1 messages for each notified event, about 1,250 comments a second with three recipients. Raising N past about 2 buys nothing until those are sharded too (program `projects/platform/issues/event-downstream-queues-single-ceiling.md`). Miniflare counts a deliberate `retry()` toward `max_retries` as it counts an error: after the last attempt the message goes to the dead-letter queue. Cloudflare's documentation doesn't say either way, so production is built to be right in both cases: its batches are what one invocation takes whole, so a retry only ever means a failure.
+
 Every queue handler runs under the same 16-subrequest counter as fetch, always enforced. Writes don't touch the index on the request path; a write appears in cross-repository views once the two queue hops have run (tens of milliseconds locally).
 
 ## Push (receive-pack)

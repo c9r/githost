@@ -79,6 +79,10 @@ interface Result {
   why?: string;
 }
 
+// The api suites and the battery serve with two event shards (apps/gateway/src/events/shards.ts),
+// so /api/v3, notify, the index and acceptance are checked across shards; every other suite serves
+// with one, as local development does.
+const twoShards = () => ({ GITHOST_EVENT_SHARDS: "2" });
 const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
   ? [
       {
@@ -86,6 +90,7 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
         group: "api",
         cmd: [node, "tests/api/run.ts", "--serve"],
         prebuilt: true,
+        env: twoShards,
       },
     ]
   : ["--shard", "--skip"].map((flag, i) => ({
@@ -93,6 +98,7 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
       group: "api",
       cmd: [node, "tests/api/run.ts", "--serve", flag, API_FIRST],
       prebuilt: true,
+      env: twoShards,
     }));
 const SUITES: Suite[] = [
   // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
@@ -153,6 +159,7 @@ const SUITES: Suite[] = [
     cmd: [node, "tests/battery/run.ts", "--serve"],
     prebuilt: true,
     env: () => ({
+      ...twoShards(),
       BATTERY_SKIP_LARGE: "1",
       ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
     }),
