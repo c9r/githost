@@ -156,7 +156,10 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
     gap: var(--space-1) var(--space-2);
     font-size: var(--text-body);
   }
+  /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */
   .ag-name {
+    display: inline-block;
+    line-height: 24px;
     font-weight: var(--fw-medium);
     color: var(--fg-default);
     text-decoration: none;
