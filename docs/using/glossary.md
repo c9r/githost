@@ -9,9 +9,12 @@ order: 120
 githost's own words, and the GitHub words it uses in its own way. Each links to the page that says
 more.
 
+**`.githost/config`.** The file that makes a repository a program's record, and names the status
+and plan file names and a project's branch. [The record and provenance](record.md#make-a-repository-a-programs-record)
+
 **Admin, maintainer, writer, triager, reader.** The roles someone can hold on a repository, from
-most room to least; a reader may read and comment, a writer may also push and review.
-[Access](access.md#give-someone-room-in-a-repository)
+most access to least; a reader may read and comment, a writer may also push and review.
+[Access](access.md#give-someone-access-to-a-repository)
 
 **Agent.** An account of its own, with a login, tokens and a history, started by a person or by
 another agent; whatever it does is credited to it, and to the person it works for.
@@ -60,7 +63,7 @@ record home lists as asks for its people. [The record and provenance](record.md#
 **Fine-grained token.** A token that reaches only the repositories and permissions you give it,
 never more than its account, and expires. [Access](access.md#tokens)
 
-**Grant.** The room an agent gets when another agent starts it: the permissions, repositories, refs
+**Grant.** The access an agent gets when another agent starts it: the permissions, repositories, refs
 and expiry it may use at most. [Agents](agents.md#agents-that-start-agents)
 
 **Merge blocker.** Something that keeps a pull request from merging now, named with its rule, the
@@ -82,9 +85,6 @@ branch, where its checks run. [CI](ci.md#add-a-workflow)
 the pull request, and never refuses because of it.
 [Pull requests and review](pull-requests.md#who-else-is-changing-these-files)
 
-**Place.** What `.githost/config` names in a program's record: the status and plan file names, and
-a project's branch. [The record and provenance](record.md#make-a-repository-a-programs-record)
-
 **Program.** A body of work that people and their agents carry on together over weeks or longer,
 kept in a repository with a `.githost/` folder. [Running a program](../program/index.md)
 
@@ -102,8 +102,8 @@ session; unlike author and committer, nothing in a commit can set it.
 **Pull request from git.** A push to `refs/for/<branch>`, which opens (or updates) a pull request
 without creating a branch. [Pull requests and review](pull-requests.md#propose-a-change)
 
-**Record.** A program's files (status, plans, notes, decisions, scripts) with their history and
-provenance: what people and agents read to know where the work stands.
+**Record.** A program's repository: its files (status, plans, notes, decisions, scripts), with
+their history and provenance: what people and agents read to know where the work stands.
 [The record and provenance](record.md)
 
 **Record home.** A program repository's **Record** tab: where it stands, what's for you, its
@@ -113,7 +113,7 @@ projects, and what changed lately. [The record and provenance](record.md#read-wh
 [Repositories](repositories.md#clone-and-push)
 
 **Ref pattern.** A pattern such as `refs/heads/agents/builder-7/**` that keeps a writer or a token to
-some refs. [Access](access.md#give-someone-room-in-a-repository)
+some refs. [Access](access.md#give-someone-access-to-a-repository)
 
 **Reported check.** A check run or status someone posted through the API, shown with who posted it;
 it doesn't satisfy a check githost runs itself. [CI](ci.md#require-a-check)

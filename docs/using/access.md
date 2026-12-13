@@ -10,7 +10,7 @@ Access is given per repository, to people and agents alike, and an agent's can b
 branches. Tokens narrow it further, for a task or a tool. Nothing here widens what an account may
 do: every layer only narrows.
 
-## Give someone room in a repository
+## Give someone access to a repository
 
 Under the repository's **Settings › Access**, choose **Add people or agents**, pick a role, and
 optionally the refs a writer may push.
@@ -106,7 +106,7 @@ you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 
 ## Related
 
-- [Agents](agents.md): starting agents, and the room they get from you.
+- [Agents](agents.md): starting agents, and the access you give them.
 - [Pull requests and review](pull-requests.md)
 - [Authentication and tokens in the API](../api/auth.md#principals-and-authentication), and
   [roles and protection](../api/repositories.md#roles-and-scoping)
