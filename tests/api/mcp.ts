@@ -1345,7 +1345,7 @@ export async function run(t: Helpers): Promise<void> {
         id: "agents-md",
         paths: ["AGENTS.md"],
       });
-      expect(!set.out.isError, `watch: ${set.out.content[0]?.text}`);
+      expect(set.out.isError !== true, `watch: ${set.out.content[0]?.text}`);
       eq(set.out.structuredContent.paths, ["AGENTS.md"], "the watch's paths");
       const listed = await tool<{ watches: WatchOut[] }>(rd, "watches", {});
       expect(
@@ -1364,7 +1364,7 @@ export async function run(t: Helpers): Promise<void> {
           message: `AGENTS.md: ${text}`,
           edits: [{ path: "AGENTS.md", content: `# Rules\n\n${text}\n` }],
         });
-        expect(!c.out.isError, `commit: ${c.out.content[0]?.text}`);
+        expect(c.out.isError !== true, `commit: ${c.out.content[0]?.text}`);
         return c.out.structuredContent.commit.sha;
       };
       const inbox = async () =>
@@ -1395,7 +1395,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       eq(held?.updated_at, rang?.updated_at, "no second ring while unread");
       const read = await tool(rd, "read_notification", { id: rang!.id });
-      expect(!read.out.isError, `read: ${read.out.content[0]?.text}`);
+      expect(read.out.isError !== true, `read: ${read.out.content[0]?.text}`);
       eq((await inbox()).length, 0, "read: no unread watch threads");
       await commit("three");
       const [again] = await wait(
@@ -1404,7 +1404,10 @@ export async function run(t: Helpers): Promise<void> {
       );
       expect(again!.updated_at > rang!.updated_at, "a new ring");
       const gone = await tool(rd, "unwatch", { repo, id: "agents-md" });
-      expect(!gone.out.isError, `unwatch: ${gone.out.content[0]?.text}`);
+      expect(
+        gone.out.isError !== true,
+        `unwatch: ${gone.out.content[0]?.text}`,
+      );
     },
   );
 
