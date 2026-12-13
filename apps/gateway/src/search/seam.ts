@@ -16,6 +16,7 @@ import type { Env } from "../env";
 import type { Principal } from "../registry";
 import { handleOf } from "./names";
 import type { SearchMessage } from "./message";
+import type { QueueBody } from "../events/emit";
 
 export type { IndexMessage, SearchMessage } from "./message";
 
@@ -42,8 +43,8 @@ export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
 }
 
 export interface SearchEnv extends Env {
-  /** The Search DO of earlier releases: on no path since S4; its class goes in the next release (projects/platform/notebooks/search.md). */
-  SEARCH_INDEX?: Queue<SearchMessage>;
+  /** The Search DO of earlier releases: on no path since S4; its class goes in the next release (projects/platform/notebooks/search.md). Carries search's own follow-ups and the envelopes the events router forwards as they are (events/queue.ts). */
+  SEARCH_INDEX?: Queue<SearchMessage | QueueBody>;
 }
 
 /** The caller, or null (one Account DO call). */
