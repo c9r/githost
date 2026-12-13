@@ -709,6 +709,26 @@ async function repoRoutes(
       );
     return json(r);
   }
+  if (a === "record" && b === "schema" && m === "GET") {
+    // What a project's issues' front matter holds (repo/record.ts readSchema, docs/api/record.md
+    // "Schema"): one Repo DO read of the index's inferred schema.
+    need(c, "contents:read");
+    const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+    const r = await c.stub.recordSchema(project);
+    if (r === null)
+      fail(
+        404,
+        "this repository has no record: add .githost/config to its default branch",
+      );
+    if (r === "no-project")
+      fail(
+        404,
+        `no project at ${project}: a project is a directory holding a status or plan file (.githost/config)`,
+      );
+    if (r === "no-issues")
+      fail(404, "no issues: add `issues:` to .githost/config");
+    return json(r);
+  }
   if (a === "record" && b === "conversation" && m === "GET") {
     // An issue file and a page of its comments (repo/record.ts readConversation, docs/api/record.md
     // "Conversations"): one Repo DO read of the issue index.
