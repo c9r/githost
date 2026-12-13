@@ -56,8 +56,18 @@ const moreProjects = Math.max(0, projects.length - 8);
 // Sub-projects past what the summary lists (it lists 100).
 const unlisted = Math.max(0, record.projects_total - projects.length);
 // The branch a status or change is on, named only when it isn't the page's own.
-const own = project?.branch ? shortRef(project.branch.name) : ref;
+// That's the project's branch, or the one the config names for it (`project/{name}`) when the
+// summary has none to report.
+const own = project?.branch
+  ? shortRef(project.branch.name)
+  : project && record.places.branch
+    ? record.places.branch.replace("{name}", project.name)
+    : ref;
 const elsewhere = (b: string) => (shortRef(b) === own || shortRef(b) === ref ? null : shortRef(b));
+// A project's latest changes: when every one is on the same other branch, it's said once, above.
+const shown = record.activity.slice(0, 10);
+const shownOn = [...new Set(shown.map((r) => elsewhere(r.branch)))];
+const allOn = path && shownOn.length === 1 ? shownOn[0] : null;
 // The trail: the root, the nearest project above (when it isn't the root), then this one.
 const crumbs = path
   ? [
@@ -99,7 +109,7 @@ const moreBranches = record.branches_total - record.branches.length;
         )}
       </section>) : <Unset key="status" example="STATUS.md" what="Where it stands: the file that says where the work is" />}
 
-      {record.for_you.length === 0 && <p class="small muted nothing">Nothing in the status or plans is set aside for you.</p>}
+      {record.for_you.length === 0 && !path && <p class="small muted nothing">Nothing in the status or plans is set aside for you.</p>}
 
       {(projects.length > 0 || !path) && (<section class="stack" aria-labelledby="projects-h">
         <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2>{!path && <a class="small" href={branchesPath(name)}>Branches</a>}</div>
@@ -123,9 +133,9 @@ const moreBranches = record.branches_total - record.branches.length;
       {record.activity.length > 0 && (
         <section class="stack" aria-labelledby="changes-h">
           <h2 id="changes-h">Latest changes</h2>
-          <p class="muted small lede">What changed lately, by project and who wrote it, newest first.</p>
+          <p class="muted small lede">{path ? <>What changed lately, newest first{allOn && <>, all on <span class="ref"><span class="ref-t">{allOn}</span></span></>}.</> : "What changed lately, by project and who wrote it, newest first."}</p>
           <div class="box box-pad">
-            {path ? <ChangePeople repo={name} rows={record.activity.slice(0, 10)} where={elsewhere} /> : <Changes repo={name} rows={record.activity} base={ref} root={rootName} />}
+            {path ? <ChangePeople repo={name} rows={shown} where={allOn ? () => null : elsewhere} /> : <Changes repo={name} rows={record.activity} base={ref} root={rootName} />}
           </div>
         </section>
       )}
