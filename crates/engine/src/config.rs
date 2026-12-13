@@ -124,6 +124,12 @@ fn parse_inner(text: &str) -> Result<Value, String> {
             if !v.is_object() {
                 return Err(format!("{k}: takes keys on the lines below"));
             }
+            if k == "board" {
+                warnings.push(
+                    "board: is the old form, read until v0.8.0 and only where an issue folder has no schema file: a board's columns are its schema's state values, so write the schema out (GET /api/repos/:repo/record/schema hands out the default) as <issues folder>/schema.yaml with your columns as the state enum, then remove board:"
+                        .into(),
+                );
+            }
         } else if PLACES.contains(&k.as_str()) {
             if v.is_object() {
                 return Err(format!("{k}: a name or a list of names"));
