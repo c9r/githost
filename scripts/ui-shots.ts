@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // `node scripts/ui-shots.ts --shoot [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.ts --readme [--base URL --seed FILE]`
 // `node scripts/ui-shots.ts --check [...]`
 //
-// Screenshot every page and state of the web UI, in light and dark, at 1440 and 390 wide,
-// full page, into <program>/ui-review/<githost-sha>/ with a README index, then refresh the
-// README's images in docs/screenshots/ (WebP) and their captions.
+// --shoot: every page of the web UI, in light and dark, at 1440 and 390 wide, full page, into
+// <program>/ui-review/<githost-sha>/ with a README index. Each image is one screencast frame
+// (tests/ui/capture.ts) with a caption band on top: the page, the githost commit, day or night, and
+// the width, so an image read on its own says what it is.
+// --readme: just the README's seven images (docs/screenshots/*.webp), with no caption band (they
+// are the product shown to the world), and the commit the README's text names. Nothing else is shot.
 //
 // It serves githost (scripts/serve.ts on a free port), seeds it (scripts/seed-demo.ts),
 // signs the seeded human admin in through POST /api/session, and drives Chrome through
@@ -12,9 +16,9 @@
 // With --base and --seed it uses a host that is already running and seeded.
 // --check does everything except shooting: it fetches every URL with the session cookie and
 // checks its status. With neither flag it prints the shot list.
-// A whole shoot (no --only) also crops every interaction state (STATE_TARGETS: rest, hover, focus,
-// active, at 2x) into states/; --states shoots those alone.
-// --rows crops dense text rows (ROW_TARGETS: Lately, a review timeline, a table) into rows/, one
+// --states crops every interaction state (STATE_TARGETS: rest, hover, focus, active, at 2x) into
+// states/; with --shoot, after the pages, else alone.
+// --rows crops dense text rows (ROW_TARGETS: Agent activity, a pull request's timeline, a table) into rows/, one
 // page load per page, the first rows of each cut out of screencast frames at 2x (--scales 1,2 for
 // 1x as well), light and dark, 1440 and 390. Alone, it shoots nothing else: for checking text on
 // its baseline, a mark beside a name, a row's rhythm, up close.
@@ -42,23 +46,24 @@ import type { Dispatch } from "./seed-ci.ts";
 import { startFakeRunner } from "../tests/api/fake-runner.ts";
 import type { FakeRunner } from "../tests/api/fake-runner.ts";
 
-// tests/ui/shoot.ts is checked under tests/ui/tsconfig.json, with the DOM lib its page.evaluate
+// tests/ui/capture.ts is checked under tests/ui/tsconfig.json, with the DOM lib its page.evaluate
 // functions need and this program leaves out: a static import would pull it in here without that
 // lib. So it is imported by a name tsc does not follow, and given the shape of what is used here.
-interface Shoot {
+interface Capture {
   capture: (
     page: Page,
-    opts?: { clip?: { x: number; y: number; width: number; height: number } },
+    opts?: {
+      full?: boolean | undefined;
+      clip?:
+        | { x: number; y: number; width: number; height: number }
+        | undefined;
+      above?: Buffer | undefined;
+    },
   ) => Promise<Buffer>;
   captures: { n: number };
-  fullShot: (page: Page) => Promise<Buffer>;
 }
-const shootModule = "../tests/ui/shoot.ts";
-const {
-  capture,
-  captures,
-  fullShot: fullPng,
-}: Shoot = await import(shootModule);
+const captureModule = "../tests/ui/capture.ts";
+const { capture, captures }: Capture = await import(captureModule);
 
 // What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
 interface PageElement {
@@ -76,6 +81,8 @@ interface PageContext2D {
   font: string;
   fillRect(x: number, y: number, w: number, h: number): void;
   fillText(text: string, x: number, y: number): void;
+  measureText(text: string): { width: number };
+  textBaseline: string;
   drawImage(img: PageImage, x: number, y: number): void;
 }
 interface PageCanvas {
@@ -98,8 +105,8 @@ declare const getComputedStyle: (el: PageElement) => { position: string };
 interface DemoSeed extends Seed {
   token: string;
 }
-// A focused text field's caret blinks, so no two screencast frames agree and capture() gives up
-// (the sign-in pages autofocus the name). tests/ui's normalize() hides it the same way.
+// A focused text field's caret blinks, so a frame catches it on or off by chance (the sign-in pages
+// autofocus the name). tests/ui's normalize() hides it the same way.
 const still = (page: Page) =>
   page.addStyleTag({
     content: "*, *::before, *::after { caret-color: transparent !important; }",
@@ -118,6 +125,10 @@ const EXECUTABLE = opt("--executable");
 const ONLY = opt("--only")?.split(",");
 // --states: the interaction-state crops (STATE_TARGETS); alone, or with --only, those pages too.
 const STATES_ONLY = flag("--states");
+// --readme: the README's images alone (README_SHOTS), written to docs/screenshots/.
+const README = flag("--readme");
+// Shots taken at once (each in its own browser context and window).
+const WORKERS = Number(opt("--workers") ?? "4");
 const ROWS_ONLY = flag("--rows");
 // `--rows counts,labels`: those ROW_TARGETS alone.
 const rowsArg = opt("--rows");
@@ -128,13 +139,13 @@ const SCALES = (opt("--scales") ?? "2").split(",").map(Number);
 const ROW_TARGETS = [
   {
     id: "lately",
-    title: "Overview, Lately",
+    title: "Overview, Agent activity",
     shot: "needs-you",
     rows: 'section[aria-labelledby="since-h"] li.event',
   },
   {
     id: "timeline",
-    title: "A review's timeline",
+    title: "A pull request's timeline",
     shot: "pull-branch",
     rows: "li.ev",
   },
@@ -350,9 +361,53 @@ const STATE_TARGETS = [
 ];
 const STATES = ["rest", "hover", "focus", "active"];
 
-if (!CHECK && !SHOOT) {
+// The README's images: a shot, theme and width, and the WebP it becomes (cut to maxHeight).
+const README_SHOTS: {
+  id: string;
+  theme: "light" | "dark";
+  width: number;
+  to: string;
+  maxHeight?: number | undefined;
+}[] = [
+  // The Overview, a Record home and the pull request page, light and dark, and the pull request page on a phone.
+  {
+    id: "needs-you",
+    theme: "light",
+    width: 1440,
+    to: "overview.light.1440.webp",
+  },
+  {
+    id: "needs-you",
+    theme: "dark",
+    width: 1440,
+    to: "overview.dark.1440.webp",
+  },
+  { id: "record", theme: "light", width: 1440, to: "record.light.1440.webp" },
+  { id: "record", theme: "dark", width: 1440, to: "record.dark.1440.webp" },
+  {
+    id: "pull-branch",
+    theme: "light",
+    width: 1440,
+    to: "pull.light.1440.webp",
+  },
+  { id: "pull-branch", theme: "dark", width: 1440, to: "pull.dark.1440.webp" },
+  {
+    id: "pull-branch",
+    theme: "dark",
+    width: 390,
+    to: "pull.dark.390.webp",
+    maxHeight: 3200,
+  },
+];
+const wanted = (id: string, theme: string, width: number) =>
+  !README ||
+  README_SHOTS.some(
+    (r) => r.id === id && r.theme === theme && r.width === width,
+  );
+
+if (!CHECK && !SHOOT && !README) {
   console.log(
-    "Pass --shoot to shoot or --check to check. The shot list (review ids come from the seed):\n",
+    "Pass --shoot to shoot, --readme for the README's images, or --check to check. The shot list (review ids come from the seed):\n",
   );
   for (const s of shots({
     human: "<human>",
@@ -384,8 +439,16 @@ const dirty =
     cwd: root,
     encoding: "utf8",
   }).trim() !== "";
+// --readme shoots into a temp dir (removed on exit) and keeps only the WebPs.
+// The shot is of main when HEAD is origin/main's tip (as last fetched).
+const onMain =
+  spawnSync("git", ["rev-parse", "origin/main"], {
+    cwd: root,
+    encoding: "utf8",
+  }).stdout.trim() === sha;
 const out = resolve(
   opt("--out") ??
+    (README ? mkdtempSync(join(tmpdir(), "githost-readme-")) : undefined) ??
     join(
       process.env.PROGRAM_DIR ?? join(root, "..", "program"),
       "ui-review",
@@ -398,6 +461,8 @@ let seedFile = opt("--seed");
 let server: ChildProcessByStdio<null, Readable, Readable> | undefined;
 let browser: Browser | undefined;
 let runner: FakeRunner<Dispatch> | undefined;
+// A blank page that draws caption bands (captionBand()), opened once by whichever worker asks first.
+let composer: Promise<Page> | undefined;
 // The seed's temp dir: its path is printed when made, and it is removed on every exit path
 // (success, failure, SIGINT, SIGTERM, SIGHUP), so a crashed run leaves nothing behind.
 let work: string | null = null;
@@ -414,6 +479,8 @@ const removeWork = () => {
 process.on("exit", () => {
   server?.kill("SIGTERM");
   removeWork();
+  if (README && opt("--out") === undefined)
+    rmSync(out, { recursive: true, force: true });
 });
 // On a signal the browser is closed first (at most 5 s), so no Chrome outlives the run.
 for (const [sig, code] of [
@@ -430,6 +497,8 @@ for (const [sig, code] of [
       .finally(() => process.exit(code)),
   );
 
+const began = Date.now();
+const since = () => `${((Date.now() - began) / 1000).toFixed(0)} s`;
 try {
   if (!BASE) {
     const port = process.env.PORT ? Number(process.env.PORT) : await freePort();
@@ -468,7 +537,7 @@ try {
       await new Promise((ok) => setTimeout(ok, 500));
     }
     await new Promise((ok) => setTimeout(ok, 2000));
-    console.error(`serving ${BASE}`);
+    console.error(`serving ${BASE} after ${since()}`);
   }
   if (!seedFile) {
     work = mkdtempSync(join(tmpdir(), "githost-shots-"));
@@ -496,7 +565,7 @@ try {
       });
       writeFileSync(seedFile, JSON.stringify(demo, null, 2));
     }
-    console.error("seeded");
+    console.error(`seeded after ${since()}`);
   }
   const seed: DemoSeed = JSON.parse(readFileSync(seedFile, "utf8"));
   const session = await post("/api/session", {
@@ -505,13 +574,12 @@ try {
   });
   const cookie = `githost_session=${session.session}`;
   seed.commits = await findCommits(BASE, seed, cookie);
-  if (!ONLY || ONLY.some((id) => id.startsWith("search")))
-    await waitForIndex(cookie);
-
-  const list =
-    (STATES_ONLY || ROWS_ONLY) && !ONLY
+  const list = README
+    ? shots(seed).filter((s) => README_SHOTS.some((r) => r.id === s.id))
+    : (STATES_ONLY || ROWS_ONLY) && !SHOOT && !ONLY
       ? []
       : shots(seed).filter((s) => !ONLY || ONLY.includes(s.id));
+  if (list.some((s) => s.id.startsWith("search"))) await waitForIndex(cookie);
   let bad = 0;
   for (const s of list) {
     const res = await fetch(BASE + s.path, {
@@ -542,91 +610,107 @@ try {
         : await chromium.launch(
             EXECUTABLE ? { executablePath: EXECUTABLE } : { channel: "chrome" },
           );
-    // Every image is a screencast frame (tests/ui/shoot.ts capture()), never a screenshot: a
-    // screenshot holds a display-sleep assertion that keeps the owner's display awake. Pages taller
-    // than the viewport are strips, one frame per window-height, stitched.
-    const fullShot = async (page: Page, path: string) => {
-      // No caret: a page that focuses an input on load (sign-in, search) blinks it, and then no two
-      // frames agree. The focus ring still shows.
-      await page.addStyleTag({
-        content:
-          "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } * { caret-color: transparent !important; }",
+    // Every image is one screencast frame (tests/ui/capture.ts), never a screenshot: a screenshot
+    // holds a display-sleep assertion that keeps the owner's display awake. A whole page is one frame,
+    // the window made as tall as the page. WORKERS shots go at once, each in a browser context (and
+    // so a window) of its own, since capture() sizes the window to the page.
+    const started = Date.now();
+    let taken = 0;
+    const jobs = THEMES.flatMap((theme) =>
+      WIDTHS.flatMap((width) =>
+        list
+          .filter((s) => wanted(s.id, theme, width))
+          .map((s) => ({ s, theme, width })),
+      ),
+    );
+    const shoot = async ({ s, theme, width }: (typeof jobs)[number]) => {
+      const ctx = await browser!.newContext({
+        viewport: { width, height: width < 600 ? 844 : 900 },
+        colorScheme: theme,
+        reducedMotion: "reduce",
       });
-      writeFileSync(path, await fullPng(page));
-    };
-    for (const theme of THEMES)
-      for (const width of WIDTHS) {
-        const ctx = await browser.newContext({
-          viewport: { width, height: width < 600 ? 844 : 900 },
-          colorScheme: theme,
-          reducedMotion: "reduce",
-        });
-        for (const s of list) {
-          await ctx.clearCookies();
-          if (s.auth !== false)
-            await ctx.addCookies([
-              { name: "githost_session", value: session.session, url: BASE },
-            ]);
-          const page = await ctx.newPage();
-          const res = await page.goto(BASE + s.path, { waitUntil: "load" });
-          await page.evaluate(() => document.fonts.ready);
-          // Let layout and paint settle: two animation frames.
-          await page.evaluate(
-            () =>
-              new Promise<void>((r) =>
-                requestAnimationFrame(() => requestAnimationFrame(() => r())),
-              ),
-          );
-          if (res?.status() !== (s.status ?? 200)) {
-            bad++;
-            console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`);
-          }
-          // No page scrolls sideways at any width (390 especially): wide content scrolls in its own frame.
-          const sw = await page.evaluate(
-            () => document.documentElement.scrollWidth,
-          );
-          if (sw > width) {
-            bad++;
-            console.error(
-              `FAIL ${s.id} ${theme} ${width}: the page is ${sw}px wide, wider than the viewport`,
-            );
-          }
-          if (s.focus) {
-            await page.keyboard.press("Tab");
-            const el = page.locator(s.focus).first();
-            // At 390 the header's search sits in the drawer: a hidden target is skipped, not failed.
-            if (!(await el.isVisible())) {
-              console.error(
-                `skip ${s.id} ${theme} ${width}: ${s.focus} isn't visible`,
-              );
-              await page.close();
-              continue;
-            }
-            await el.focus();
-            await el.scrollIntoViewIfNeeded();
-          }
-          await still(page);
-          const shot = join(out, `${s.id}.${theme}.${width}.png`);
-          if (s.focus) writeFileSync(shot, await capture(page));
-          else await fullShot(page, shot);
-          await page.close();
+      try {
+        if (s.auth !== false)
+          await ctx.addCookies([
+            { name: "githost_session", value: session.session, url: BASE! },
+          ]);
+        const page = await ctx.newPage();
+        const res = await page.goto(BASE + s.path, { waitUntil: "load" });
+        await page.evaluate(() => document.fonts.ready);
+        if (res?.status() !== (s.status ?? 200)) {
+          bad++;
+          console.error(`FAIL ${s.id} ${theme} ${width}: ${res?.status()}`);
         }
+        // No page scrolls sideways at any width (390 especially): wide content scrolls in its own frame.
+        const sw = await page.evaluate(
+          () => document.documentElement.scrollWidth,
+        );
+        if (sw > width) {
+          bad++;
+          console.error(
+            `FAIL ${s.id} ${theme} ${width}: the page is ${sw}px wide, wider than the viewport`,
+          );
+        }
+        if (s.focus !== undefined) {
+          await page.keyboard.press("Tab");
+          const el = page.locator(s.focus).first();
+          // At 390 the header's search sits in the drawer: a hidden target is skipped, not failed.
+          if (!(await el.isVisible())) {
+            console.error(
+              `skip ${s.id} ${theme} ${width}: ${s.focus} isn't visible`,
+            );
+            return;
+          }
+          await el.focus();
+          await el.scrollIntoViewIfNeeded();
+        }
+        // No caret (a page that focuses an input on load blinks it) and no scrollbar; the focus ring still shows.
+        await page.addStyleTag({
+          content:
+            "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } * { caret-color: transparent !important; }",
+        });
+        // The README's images are the product shown to the world: no band (review shots only).
+        const above = README
+          ? undefined
+          : await captionBand(width, [
+              s.title,
+              `githost ${onMain ? "main " : ""}${sha.slice(0, 7)}${dirty ? " with uncommitted changes" : ""} · ${theme === "dark" ? "night" : "day"} · ${width} wide at 1x${s.focus !== undefined ? " · the first screen, focused" : " · full page"}`,
+              s.path,
+            ]);
+        writeFileSync(
+          join(out, `${s.id}.${theme}.${width}.png`),
+          await capture(page, { full: s.focus === undefined, above }),
+        );
+        taken++;
+      } catch (e) {
+        bad++;
+        console.error(
+          `FAIL ${s.id} ${theme} ${width}: ${(e as Error).message.split("\n")[0]}`,
+        );
+      } finally {
         await ctx.close();
-        console.error(`shot ${theme} ${width}`);
       }
-    if (list.length) {
+    };
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: WORKERS }, async () => {
+        while (next < jobs.length) {
+          await shoot(jobs[next++]!);
+          if (taken > 0 && taken % 50 === 0)
+            console.error(`${taken} of ${jobs.length} shot, ${since()}`);
+        }
+      }),
+    );
+    if (README) await readmeImages(out, sha);
+    else if (taken > 0) {
       writeReadme(out, list, sha, dirty);
       console.error(
-        `${list.length * THEMES.length * WIDTHS.length} shots in ${out}${bad ? `, ${bad} failed` : ""}`,
+        `${taken} shots in ${out}, ${((Date.now() - started) / 1000).toFixed(0)} s${bad ? `, ${bad} failed` : ""}`,
       );
     }
     if (ROWS_ONLY)
       bad += await rowShots(out, session.session, sha, shots(seed));
-    else {
-      if (!ONLY && !STATES_ONLY) await readmeImages(out, sha);
-      if (!ONLY || STATES_ONLY)
-        bad += await stateShots(out, session.session, sha);
-    }
+    if (STATES_ONLY) bad += await stateShots(out, session.session, sha);
     process.exitCode = bad ? 1 : 0;
   }
 } finally {
@@ -927,7 +1011,11 @@ async function rowShots(
 /** The README's seven images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
 async function readmeImages(dir: string, sha: string) {
   const page = await browser!.newPage();
-  const webp = async (from: string, to: string, maxHeight?: number) => {
+  const webp = async (
+    from: string,
+    to: string,
+    maxHeight: number | undefined,
+  ) => {
     const b64 = readFileSync(join(dir, from)).toString("base64");
     const url = await page.evaluate(
       async ({
@@ -953,14 +1041,8 @@ async function readmeImages(dir: string, sha: string) {
       Buffer.from(url.slice(url.indexOf(",") + 1), "base64"),
     );
   };
-  // The Overview, a Record home and the pull request page, light and dark, and the pull request page on a phone.
-  await webp("needs-you.light.1440.png", "overview.light.1440.webp");
-  await webp("needs-you.dark.1440.png", "overview.dark.1440.webp");
-  await webp("record.light.1440.png", "record.light.1440.webp");
-  await webp("record.dark.1440.png", "record.dark.1440.webp");
-  await webp("pull-branch.light.1440.png", "pull.light.1440.webp");
-  await webp("pull-branch.dark.1440.png", "pull.dark.1440.webp");
-  await webp("pull-branch.dark.390.png", "pull.dark.390.webp", 3200);
+  for (const r of README_SHOTS)
+    await webp(`${r.id}.${r.theme}.${r.width}.png`, r.to, r.maxHeight);
   await page.close();
   const readme = join(root, "README.md");
   const text = readFileSync(readme, "utf8");
@@ -975,6 +1057,69 @@ async function readmeImages(dir: string, sha: string) {
     .replace(/githost `[0-9a-f]{7,12}`/g, `githost \`${sha.slice(0, 7)}\``);
   writeFileSync(readme, before + section + rest.slice(end));
   console.error("README images and captions refreshed");
+}
+
+/**
+ * A caption band for a review shot, w wide: its first line bold (what it shows), the rest below it
+ * (the commit, day or night, width and scale; the path). Sized to read on a phone at the image's own
+ * width. Drawn on a canvas in the browser (no image library for text); capture() puts it on top.
+ */
+async function captionBand(w: number, lines: string[]): Promise<Buffer> {
+  composer ??= browser!.newPage();
+  const url = await (
+    await composer
+  ).evaluate(
+    ({ w, lines }: { w: number; lines: string[] }) => {
+      const big = Math.round(Math.min(32, Math.max(20, w / 40)));
+      const small = Math.round(big * 0.72);
+      const pad = Math.round(big * 0.8);
+      const c = document.createElement("canvas");
+      const g0 = c.getContext("2d")!;
+      // Each line wrapped to the width at spaces (or before a slash, for a long path), never cut short.
+      const wrap = (t: string, font: string): string[] => {
+        g0.font = font;
+        const out: string[] = [];
+        let line = "";
+        for (const word of t.split(/(?<= )|(?=\/)/)) {
+          if (line !== "" && g0.measureText(line + word).width > w - 2 * pad) {
+            out.push(line.trimEnd());
+            line = "";
+          }
+          line += word;
+        }
+        out.push(line);
+        return out;
+      };
+      const fonts = lines.map((_, i) =>
+        i === 0
+          ? `bold ${big}px system-ui, sans-serif`
+          : `${small}px system-ui, sans-serif`,
+      );
+      const rows = lines.flatMap((t, i) =>
+        wrap(t, fonts[i]!).map((text) => ({
+          text,
+          font: fonts[i]!,
+          height: Math.round((i === 0 ? big : small) * 1.45),
+        })),
+      );
+      c.width = w;
+      c.height = pad + rows.reduce((a, r) => a + r.height, 0) + pad;
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = "#111";
+      g.textBaseline = "top";
+      let y = pad;
+      for (const r of rows) {
+        g.font = r.font;
+        g.fillText(r.text, pad, y);
+        y += r.height;
+      }
+      return c.toDataURL("image/png");
+    },
+    { w, lines },
+  );
+  return Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
 }
 
 function writeReadme(dir: string, list: Shot[], sha: string, dirty: boolean) {

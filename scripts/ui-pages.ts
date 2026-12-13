@@ -50,10 +50,10 @@ export function shots(s: Seed): Shot[] {
       path: "/signin?next=%2Facceptance%2Fatlas",
       auth: false,
     },
-    { id: "needs-you", title: "Needs you (front page)", path: "/" },
+    { id: "needs-you", title: "Overview", path: "/" },
     {
       id: "needs-you-flash",
-      title: "Needs you, after an action failed",
+      title: "Overview, after an action failed",
       path: "/?failed=%E2%80%9CCache%20lookups%20for%20an%20hour%E2%80%9D%3A%20The%20target%20branch%20moved%20while%20merging.%20Try%20again.",
     },
     { id: "repos", title: "Repositories", path: "/repos" },
@@ -232,7 +232,7 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "commit-merge",
-      title: "The commit a merged review landed",
+      title: "The commit a merged pull request landed",
       path: `/acceptance/atlas/commit/${s.commits.merged}`,
     },
     {
@@ -451,31 +451,39 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "review-open",
-      title: "Review open, with line and general comments",
+      title: "Pull request, open, with line and general comments",
       path: R("reverse"),
     },
     {
       id: "review-approved",
-      title: "Review approved by me, ready to merge, long title",
+      title: "Pull request approved by me, ready to merge, long title",
       path: R("billing-regions"),
     },
-    { id: "review-rejected", title: "Review rejected", path: R("ttl") },
-    { id: "review-conflict", title: "Review with conflicts", path: R("intro") },
-    { id: "review-merged", title: "Review merged", path: R("readme") },
+    {
+      id: "review-rejected",
+      title: "Pull request with changes requested",
+      path: R("ttl"),
+    },
+    {
+      id: "review-conflict",
+      title: "Pull request with conflicts",
+      path: R("intro"),
+    },
+    { id: "review-merged", title: "Pull request, merged", path: R("readme") },
     {
       id: "review-done",
-      title: "Review, after an action succeeded",
+      title: "Pull request, after an action succeeded",
       path: `${R("reverse")}?done=Comment%20posted.%20The%20author%20sees%20it%20in%20their%20event%20feed.`,
     },
     // The merge banner exists only after a POST; these show it as the redirect does, with the seed's real merge.
     {
       id: "review-merged-done",
-      title: "Review, just merged (the merge banner)",
+      title: "Pull request, just merged (the merge banner)",
       path: `${R("readme")}?done=${encodeURIComponent(banner(s))}`,
     },
     {
       id: "needs-you-merged",
-      title: "Needs you, just merged a review from it",
+      title: "Overview, just merged a pull request from it",
       path: `/?done=${encodeURIComponent(banner(s).replace(/^Merged /, "Merged \u201cTighten README\u201d "))}`,
     },
     { id: "search", title: "Search, no query yet", path: "/search" },
