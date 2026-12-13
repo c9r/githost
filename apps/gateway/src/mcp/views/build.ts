@@ -1,0 +1,62 @@
+// Build the MCP views: each <name>.ts here, bundled for the browser with its <name>.css into one
+// self-contained <name>.html beside it (inline style and script, nothing fetched), which the
+// gateway serves as a ui:// resource. The .html files are build output and gitignored.
+//
+// `node apps/gateway/src/mcp/views/build.ts` builds them; scripts/build.ts runs it before the
+// gateway starts. Offline: esbuild bundles from node_modules.
+import { build } from "esbuild";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/** The views, by name: decision (show_decision). */
+export const VIEWS = ["decision"] as const;
+
+/** Bundle one view into its .html; returns the file written. */
+export async function buildView(name: (typeof VIEWS)[number]): Promise<string> {
+  const out = await build({
+    entryPoints: [join(here, `${name}.ts`)],
+    bundle: true,
+    write: false,
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    minify: true,
+    legalComments: "none",
+    logLevel: "warning",
+  });
+  const [js] = out.outputFiles;
+  if (js === undefined) throw new Error(`${name}: esbuild wrote nothing`);
+  const css = readFileSync(join(here, `${name}.css`), "utf8");
+  // Inline, a closing tag inside the script or style would end it early.
+  const script = js.text.replace(/<\/(script)/gi, "<\\/$1");
+  const style = css.replace(/<\/(style)/gi, "<\\/$1");
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A decision · githost</title>
+<style>${style}</style>
+</head>
+<body>
+<main id="app"></main>
+<script>${script}</script>
+</body>
+</html>
+`;
+  const file = join(here, `${name}.html`);
+  writeFileSync(file, html);
+  return file;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  for (const v of VIEWS) {
+    const file = await buildView(v);
+    process.stderr.write(
+      `[views] ${v}: ${(readFileSync(file).length / 1024).toFixed(0)} KiB\n`,
+    );
+  }
+}
