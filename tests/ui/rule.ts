@@ -625,6 +625,8 @@ export interface Inset {
   offset: number;
 }
 export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
+  // Controls (a choice button, a field) are things you touch, never a sheet.
+  const CONTROLS = "input, select, textarea, button, summary, a, .btn";
   const out: Inset[] = [];
   const probe = document.createElement("div");
   probe.style.background = "var(--bg-canvas)";
@@ -734,7 +736,8 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
       !["absolute", "fixed"].includes(s.position) &&
       e.getBoundingClientRect().width > 120 &&
       !e.matches(
-        ".blankslate, .menu-panel, .file, .ftree, .ftree *, .file *, .job-log *",
+        ".blankslate, .menu-panel, .file, .ftree, .ftree *, .file *, .job-log *, " +
+          CONTROLS,
       )
     );
   });
@@ -794,7 +797,8 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
       s.backgroundColor === canvas &&
       (parseFloat(s.borderTopWidth) > 0 || s.boxShadow !== "none") &&
       !["absolute", "fixed"].includes(s.position) &&
-      e.getBoundingClientRect().width > 120
+      e.getBoundingClientRect().width > 120 &&
+      !e.matches(CONTROLS)
     );
   };
   const shows = (e: Element): boolean => {
@@ -873,6 +877,75 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
         selector: `${describe(h)} over ${describe(s)}`,
         text: `"${at.text.slice(0, 24)}" over the sheet's inset`,
         offset,
+      });
+  }
+  return out;
+}
+
+// A sheet on the page's ground takes the container radius: square marks the ground, a radius an
+// object (tokens.css "Radius"). A sheet joined to a touching sheet (a stack of steps) and a
+// full-bleed bar are parts of a whole; a control keeps its own, smaller radius.
+export function squareRule(): Inset[] {
+  const probe = document.createElement("div");
+  probe.style.background = "var(--bg-canvas)";
+  probe.style.borderRadius = "var(--radius-container)";
+  document.body.append(probe);
+  const canvas = getComputedStyle(probe).backgroundColor;
+  const radius = parseFloat(getComputedStyle(probe).borderTopLeftRadius);
+  probe.remove();
+  const isSheet = (e: Element): boolean => {
+    const s = getComputedStyle(e);
+    return (
+      s.display !== "inline" &&
+      s.display !== "contents" &&
+      s.backgroundColor === canvas &&
+      (parseFloat(s.borderTopWidth) > 0 || s.boxShadow !== "none") &&
+      !["absolute", "fixed"].includes(s.position) &&
+      e.getBoundingClientRect().width > 120 &&
+      e.checkVisibility() &&
+      !e.matches(
+        "input, select, textarea, button, summary, a, .btn, .specimen-pane .radius",
+      )
+    );
+  };
+  const sheets = [...document.querySelectorAll("main *")].filter(isSheet);
+  const out: Inset[] = [];
+  const describe = (e: Element): string => {
+    const parts: string[] = [];
+    for (
+      let n: Element | null = e;
+      n !== null && n !== document.body && parts.length < 3;
+      n = n.parentElement
+    ) {
+      const cls = [...n.classList].slice(0, 2).join(".");
+      parts.unshift(n.tagName.toLowerCase() + (cls !== "" ? `.${cls}` : ""));
+    }
+    return parts.join(" > ");
+  };
+  const touches = (a: Element, b: Element | null): boolean => {
+    if (b === null || !isSheet(b)) return false;
+    const p = a.getBoundingClientRect(),
+      q = b.getBoundingClientRect();
+    return Math.abs(p.bottom - q.top) <= 1 || Math.abs(q.bottom - p.top) <= 1;
+  };
+  for (const s of sheets) {
+    if (sheets.some((o) => o !== s && o.contains(s))) continue;
+    if (
+      touches(s, s.previousElementSibling) ||
+      touches(s, s.nextElementSibling)
+    )
+      continue;
+    if (
+      s.getBoundingClientRect().width >=
+      document.documentElement.clientWidth - 2
+    )
+      continue;
+    const r = parseFloat(getComputedStyle(s).borderTopLeftRadius);
+    if (r < radius - 0.5)
+      out.push({
+        selector: describe(s),
+        text: `radius ${r}px, not ${radius}px`,
+        offset: r - radius,
       });
   }
   return out;

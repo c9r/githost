@@ -196,12 +196,12 @@ const creds = `${profileTabPath(name)}#credentials`;
   .pf-sub { font-size: var(--text-meta); color: var(--fg-muted); margin-right: auto; }
   .pf-more { font-size: var(--text-meta); color: var(--fg-muted); }
   /* What it did lately, counted: a strip of figures on one sheet, each with its words under it. */
-  .pf-stats { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .pf-stats { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   /* Hairlines between figures however they wrap: each draws its left and top edge, and the sheet clips the outer ones. */
   .pf-stats li { flex: 1 1 9rem; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--card-pad); box-shadow: -1px -1px 0 var(--border-muted); }
   .pf-num { font-size: var(--text-xl); font-weight: var(--fw-medium); line-height: 1.2; font-variant-numeric: tabular-nums; }
   .pf-what { font-size: var(--text-meta); color: var(--fg-muted); }
-  .pf-creds { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .pf-creds { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .pf-creds li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4) var(--card-pad); }
   .pf-creds li + li { border-top: 1px solid var(--border-muted); }
   .pf-creds p { margin: 0; }
