@@ -136,20 +136,22 @@ export function baselineRule({
   const SKIP =
     ".mark, .sr-only, svg, script, style, template, [hidden], [aria-hidden='true']";
   // Measured ascents, by text node (see above).
-  const measured = new Map();
+  const measured = new Map<Text, number>();
   {
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: (t) =>
-        t.nodeValue.trim() &&
+        (t.nodeValue ?? "").trim() !== "" &&
+        t.parentElement !== null &&
         !t.parentElement.closest("script, style, template, svg")
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_REJECT,
     });
-    const probes = [];
-    for (let t = w.nextNode(); t; t = w.nextNode()) probes.push(t);
-    const placed = probes.map((t) => {
-      const p = t.parentElement;
-      let wrap = null;
+    const probes: { t: Text; p: HTMLElement }[] = [];
+    for (let t = w.nextNode(); t; t = w.nextNode())
+      if (t instanceof Text && t.parentElement)
+        probes.push({ t, p: t.parentElement });
+    const placed = probes.map(({ t, p }) => {
+      let wrap: HTMLSpanElement | null = null;
       if (/(^|-)(flex|grid)$/.test(getComputedStyle(p).display)) {
         wrap = document.createElement("span");
         p.insertBefore(wrap, t);
@@ -158,7 +160,7 @@ export function baselineRule({
       const m = document.createElement("i");
       m.style.cssText =
         "display:inline-block;width:0;height:0;margin:0;padding:0;border:0;vertical-align:baseline;position:static;float:none";
-      t.parentNode.insertBefore(m, t);
+      (wrap ?? p).insertBefore(m, t);
       return { t, m, wrap };
     });
     for (const { t, m } of placed) {
@@ -177,7 +179,8 @@ export function baselineRule({
       if (wrap) wrap.replaceWith(t);
     }
   }
-  const ascentOf = (t) => measured.get(t) ?? ascent(t.parentElement);
+  const ascentOf = (t: Text): number =>
+    measured.get(t) ?? (t.parentElement ? ascent(t.parentElement) : 0);
   // Boxes beside text with no text of their own, checked against the cap height below: icons only.
   // A count is text in the line (its figures on the baseline), checked as every inline component.
   const BOXES = ":not(*)";
@@ -222,6 +225,8 @@ export function baselineRule({
   const fragments = (t: Text): Fragment[] => {
     const r = document.createRange();
     r.selectNodeContents(t);
+    const el = t.parentElement;
+    if (!el) return [];
     const a = ascentOf(t);
     return [...r.getClientRects()]
       .filter((q) => q.width > 0 && q.height > 0)
@@ -353,12 +358,12 @@ export function baselineRule({
       if (c.nodeType === 3) {
         const t = c as Text;
         if (!t.data.trim()) continue;
-        const f = fragments(t);
-        if (f.length === 1)
+        const [only, ...more] = fragments(t);
+        if (only && more.length === 0)
           items.push({
-            rect: f[0].rect,
-            baseline: f[0].baseline,
-            text: f[0].text,
+            rect: only.rect,
+            baseline: only.baseline,
+            text: only.text,
             el: row,
           });
         continue;
@@ -378,44 +383,52 @@ export function baselineRule({
       const own = texts(n, () => true);
       if (!own.length) continue;
       const fs = own.flatMap(fragments);
+      const first = fs[0];
       const box = n.getBoundingClientRect();
       const lh =
         parseFloat(getComputedStyle(n).lineHeight) ||
         parseFloat(getComputedStyle(n).fontSize) * 1.5;
       if (
-        !fs.length ||
+        !first ||
         box.height > 1.8 * lh + 8 ||
-        fs.some((q) => Math.abs(q.baseline - fs[0].baseline) > 1)
+        fs.some((q) => Math.abs(q.baseline - first.baseline) > 1)
       )
         continue; // more than one line
       items.push({
         rect: box,
-        baseline: fs[0].baseline,
-        text: fs[0].text,
+        baseline: first.baseline,
+        text: first.text,
         el: n,
       });
     }
     if (items.length < 2) continue;
     const lines: (typeof items)[] = [];
     for (const it of items) {
-      const line = lines.find(
-        (l) => l[0].rect.top < it.rect.bottom && it.rect.top < l[0].rect.bottom,
-      );
+      const line = lines.find((l) => {
+        const head = l[0];
+        return (
+          head !== undefined &&
+          head.rect.top < it.rect.bottom &&
+          it.rect.top < head.rect.bottom
+        );
+      });
       if (line) line.push(it);
       else lines.push([it]);
     }
-    for (const line of lines)
-      for (const it of line.slice(1)) {
-        const offset = Math.round((it.baseline - line[0].baseline) * 100) / 100;
+    for (const [head, ...rest] of lines) {
+      if (!head) continue;
+      for (const it of rest) {
+        const offset = Math.round((it.baseline - head.baseline) * 100) / 100;
         if (debug || Math.abs(offset) > tolerance)
           out.push({
             selector: describe(it.el === row ? row : it.el),
-            text: `"${it.text.slice(0, 24)}" beside "${line[0].text.slice(0, 24)}" in a row`,
+            text: `"${it.text.slice(0, 24)}" beside "${head.text.slice(0, 24)}" in a row`,
             offset,
             row: true,
             ok: Math.abs(offset) <= tolerance,
           });
       }
+    }
   }
   // A mark beside a name is centered on the name's cap height: its middle within `markTolerance`
   // px of half the cap height above the name's baseline (cap height from canvas metrics, "H").
@@ -448,7 +461,7 @@ export function baselineRule({
       ? (() => {
           const w = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT);
           for (let x = w.nextNode(); x; x = w.nextNode())
-            if (x.nodeValue.trim()) return x;
+            if (x instanceof Text && x.data.trim()) return x;
           return null;
         })()
       : null;
@@ -458,7 +471,7 @@ export function baselineRule({
       if (debug || Math.abs(offset) > tolerance)
         out.push({
           selector: describe(mark),
-          text: `mark's letter beside "${t.nodeValue.trim().slice(0, 30)}"`,
+          text: `mark's letter beside "${f.text.slice(0, 30)}"`,
           offset,
           ok: Math.abs(offset) <= tolerance,
         });
