@@ -1,7 +1,7 @@
 // The REST JSON /api/graphql's resolvers read (resolvers.ts), declared. A Dispatcher answer is
 // `unknown` until one of the readers below takes it, once, where it arrives: each reads only the
 // fields the resolvers use, and a field that is absent or of another type reads as null (as
-// `?? default` treated it before). The few fields a node can't exist without (a conversation's
+// `?? default` treated it before; a flag reads as false unless it is `true`). The few fields a node can't exist without (a conversation's
 // number, a pull's head and base, a queue entry's pull number) throw when missing: the route
 // handlers always send them.
 
@@ -40,8 +40,9 @@ export interface UserJson {
 }
 export function userJson(v: unknown): UserJson | null {
   const o = obj(v);
-  const login = str(o?.login);
-  if (!o || !login) return null;
+  if (o === null) return null;
+  const login = str(o.login);
+  if (login === null || login === "") return null;
   return {
     login,
     id: num(o.id),
@@ -76,7 +77,7 @@ export function repoJson(v: unknown): RepoJson {
     name: str(o?.name),
     owner: userJson(o?.owner),
     visibility: str(o?.visibility),
-    private: !!o?.private,
+    private: o?.private === true,
     role_name: str(o?.role_name),
     description: str(o?.description),
     default_branch: str(o?.default_branch),
@@ -110,7 +111,7 @@ export interface MilestoneJson {
 }
 export function milestoneJson(v: unknown): MilestoneJson | null {
   const o = obj(v);
-  if (!o) return null;
+  if (o === null) return null;
   return {
     number: num(o.number),
     title: str(o.title),
@@ -163,14 +164,14 @@ export function conversationJson(v: unknown): ConversationJson {
     updated_at: str(o?.updated_at),
     user: userJson(o?.user),
     author_association: str(o?.author_association),
-    locked: !!o?.locked,
+    locked: o?.locked === true,
     milestone: milestoneJson(o?.milestone),
     assignees: list(o?.assignees, userJson),
     labels: list(o?.labels, labelJson),
     reactions: obj(o?.reactions),
     comments: num(o?.comments),
-    pull_request: pr ? { merged_at: str(pr.merged_at) } : null,
-    merged: !!o?.merged,
+    pull_request: pr !== null ? { merged_at: str(pr.merged_at) } : null,
+    merged: o?.merged === true,
     merged_at: str(o?.merged_at),
   };
 }
@@ -214,11 +215,12 @@ export function queueEntryJson(v: unknown): QueueEntryJson {
     state: str(o?.state),
     enqueued_at: str(o?.enqueued_at),
     enqueuer: userJson(o?.enqueuer),
-    jump: !!o?.jump,
-    solo: !!o?.solo,
-    merge_group: g
-      ? { head_sha: str(g.head_sha), base_sha: str(g.base_sha) }
-      : null,
+    jump: o?.jump === true,
+    solo: o?.solo === true,
+    merge_group:
+      g !== null
+        ? { head_sha: str(g.head_sha), base_sha: str(g.base_sha) }
+        : null,
     base_ref: str(o?.base_ref),
   };
 }
@@ -260,32 +262,33 @@ export function pullJson(v: unknown): PullJson {
   const m = o?.mergeable;
   return {
     ...conversationJson(o),
-    draft: !!o?.draft,
-    maintainer_can_modify: !!o?.maintainer_can_modify,
+    draft: o?.draft === true,
+    maintainer_can_modify: o?.maintainer_can_modify === true,
     base: {
       ref: need(str(base?.ref), "base.ref"),
       sha: need(str(base?.sha), "base.sha"),
-      repo: baseRepo ? { full_name: str(baseRepo.full_name) } : null,
+      repo: baseRepo !== null ? { full_name: str(baseRepo.full_name) } : null,
     },
     head: {
       ref: need(str(head?.ref), "head.ref"),
       sha: need(str(head?.sha), "head.sha"),
-      repo: headRepo ? repoJson(headRepo) : null,
+      repo: headRepo !== null ? repoJson(headRepo) : null,
       user: userJson(head?.user),
     },
-    auto_merge: am
-      ? {
-          commit_message: str(am.commit_message),
-          commit_title: str(am.commit_title),
-          merge_method: str(am.merge_method),
-          enabled_at: str(am.enabled_at),
-          enabled_by: userJson(am.enabled_by),
-        }
-      : null,
+    auto_merge:
+      am !== null
+        ? {
+            commit_message: str(am.commit_message),
+            commit_title: str(am.commit_title),
+            merge_method: str(am.merge_method),
+            enabled_at: str(am.enabled_at),
+            enabled_by: userJson(am.enabled_by),
+          }
+        : null,
     mergeable: typeof m === "boolean" ? m : null,
     mergeable_state: str(o?.mergeable_state),
-    merge_queue_entry: qe ? queueEntryJson(qe) : null,
-    merge_queue_required: !!o?.merge_queue_required,
+    merge_queue_entry: qe !== null ? queueEntryJson(qe) : null,
+    merge_queue_required: o?.merge_queue_required === true,
     additions: num(o?.additions),
     deletions: num(o?.deletions),
     changed_files: num(o?.changed_files),
@@ -373,7 +376,7 @@ export function checkRunJson(v: unknown): CheckRunJson {
     completed_at: str(o?.completed_at),
     details_url: str(o?.details_url),
     html_url: str(o?.html_url),
-    check_suite: suite ? { id: num(suite.id) } : null,
+    check_suite: suite !== null ? { id: num(suite.id) } : null,
     workflow_run_id: num(o?.workflow_run_id),
     workflow_name: str(o?.workflow_name),
     event: str(o?.event),
@@ -417,19 +420,22 @@ export function mergeQueueJson(v: unknown): MergeQueueJson {
   const o = obj(v);
   const c = obj(o?.configuration);
   return {
-    configuration: c
-      ? {
-          check_response_timeout_minutes: num(c.check_response_timeout_minutes),
-          max_entries_to_build: num(c.max_entries_to_build),
-          max_entries_to_merge: num(c.max_entries_to_merge),
-          merge_method: str(c.merge_method),
-          grouping_strategy: str(c.grouping_strategy),
-          min_entries_to_merge: num(c.min_entries_to_merge),
-          min_entries_to_merge_wait_minutes: num(
-            c.min_entries_to_merge_wait_minutes,
-          ),
-        }
-      : null,
+    configuration:
+      c !== null
+        ? {
+            check_response_timeout_minutes: num(
+              c.check_response_timeout_minutes,
+            ),
+            max_entries_to_build: num(c.max_entries_to_build),
+            max_entries_to_merge: num(c.max_entries_to_merge),
+            merge_method: str(c.merge_method),
+            grouping_strategy: str(c.grouping_strategy),
+            min_entries_to_merge: num(c.min_entries_to_merge),
+            min_entries_to_merge_wait_minutes: num(
+              c.min_entries_to_merge_wait_minutes,
+            ),
+          }
+        : null,
     entries: list(o?.entries, queueEntryJson),
   };
 }
@@ -467,11 +473,11 @@ export function pullView(v: Obj, pull: PullJson): PullView {
       ? list(comments.body, commentJson)
       : null,
     commentsLast:
-      last && Array.isArray(last.body)
+      last !== null && Array.isArray(last.body)
         ? { offset: num(last.offset) ?? 0, body: list(last.body, commentJson) }
         : null,
-    checkRuns: runs ? list(runs.check_runs, checkRunJson) : null,
-    statuses: status ? list(status.statuses, statusJson) : null,
+    checkRuns: runs !== null ? list(runs.check_runs, checkRunJson) : null,
+    statuses: status !== null ? list(status.statuses, statusJson) : null,
     requiredChecks: list(v.required_checks, (x) => str(obj(x)?.context)).filter(
       (c): c is string => c !== null,
     ),
