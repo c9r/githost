@@ -346,10 +346,7 @@ describe("presence", () => {
         )
         .toArray(),
     );
-    expect(rows.map((x) => x.key)).toEqual([
-      "pa-iris/seen|issue|1",
-      "pa-iris/seen|pullrequest|1",
-    ]);
+    expect(rows.map((x) => x.key)).toEqual(["pa-iris/seen|issue|1"]);
     expect(rows.every((x) => x.until > Date.now())).toBe(true);
   });
 });

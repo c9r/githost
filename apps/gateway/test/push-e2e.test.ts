@@ -244,7 +244,7 @@ describe("Web Push from the Inbox alarm", () => {
         state.storage.sql.exec("UPDATE threads SET unread = 1 WHERE id = ?", t);
       });
     // The page names the repository as typed: presence matches without regard to case.
-    await inbox(who).viewing("ACME/Atlas", 21);
+    await inbox(who).viewing("ACME/Atlas|Issue|21");
     expect((await inbox(who).get(t))?.unread).toBe(false);
     // Something new while it's on screen: the thread updates, the push doesn't go.
     await unreadAgain();

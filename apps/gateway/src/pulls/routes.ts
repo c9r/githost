@@ -1,6 +1,7 @@
 // GitHub v3 pull request endpoints, relative to a repository (docs/api/pulls.md "Pull requests").
 // A pull request is the same row refs/for pushes open (the internal `reviews` table).
 // Bounded: at most one state read, three engine calls and two Repo DO writes per request.
+import { viewing } from "../push/presence";
 import { provenanceJson } from "../provenance/shape";
 import type { ProvRow } from "../provenance/store";
 import { type RepoName, parseRepo, storageKey } from "../accounts/names";
@@ -1091,13 +1092,18 @@ export const pullRoutes: Route[] = [
       const n = int(c.params.number, "pull request");
       const first = { page: 1, perPage: 100 };
       const required = c.can("checks:read");
-      const view =
-        (await c.stub.pullView(n, {
+      // Presence (push/presence.ts): every tab of a pull request reads this once, so it tells
+      // the viewer's Inbox here, beside the view.
+      const [found] = await Promise.all([
+        c.stub.pullView(n, {
           reviews: first,
           reviewComments: first,
           overlaps: true,
           required,
-        })) ?? fail(404, "pull request not found");
+        }),
+        viewing(c, "PullRequest", n),
+      ]);
+      const view = found ?? fail(404, "pull request not found");
       const settled = await forkCheck(c, n, await live(c, view));
       // Each list's Link as its own GET would give it.
       const at = (path: string) => new URL(`${c.apiBase}/pulls/${n}${path}`);

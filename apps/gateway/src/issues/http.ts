@@ -208,6 +208,14 @@ export async function bundle(
   c: CollabCtx,
   parts: BundlePart[],
 ): Promise<Response> {
+  return reply(await bundleParts(c, parts));
+}
+
+/** bundle()'s parts, before they're answered: for a route that reads one of them first. */
+export async function bundleParts(
+  c: CollabCtx,
+  parts: BundlePart[],
+): Promise<Record<string, Awaited<ReturnType<typeof part>>>> {
   const { params: _, ...base } = c;
   const out = await Promise.all(
     parts.map(async (p) => {
@@ -222,7 +230,7 @@ export async function bundle(
       ] as const;
     }),
   );
-  return reply(Object.fromEntries(out));
+  return Object.fromEntries(out);
 }
 
 // ---- request parsing ----

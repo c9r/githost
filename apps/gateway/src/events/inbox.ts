@@ -31,7 +31,7 @@ import { warnIfLarge } from "../storagewatch";
 import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
 import push0003 from "../../migrations/push/0003-viewing.sql";
-import { markViewing } from "../push/presence";
+import { markViewing, threadKey } from "../push/presence";
 import { getMute, mute, mutes, unmute, type Mute } from "./mutes";
 import { drainPushes } from "./channels";
 import {
@@ -286,7 +286,11 @@ export class Inbox extends CountedDurableObject<Env> {
         ? `account|${d.subject.type}|${d.event}`
         : d.watch !== undefined
           ? `${d.repo.full_name}|Watch|${d.watch.id}`
-          : `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`;
+          : threadKey(
+              d.repo.full_name,
+              d.subject.type,
+              d.subject.number ?? d.subject.url,
+            );
     // A notice's thread is the notice: once written, a resend changes nothing, even after `seen` forgets it.
     if (
       d.repo === undefined &&
@@ -798,11 +802,12 @@ export class Inbox extends CountedDurableObject<Env> {
   }
 
   /**
-   * Its owner has subject `n` of `repo` (`owner/name`) on screen (GET …/issues/:n/page): mark
-   * its thread read and hold its pushes for a few minutes (push/presence.ts).
+   * Its owner has the subject `key` (a thread key, push/presence.ts threadKey) on screen: mark
+   * its thread read and hold its pushes for a few minutes.
    */
-  viewing(repo: string, n: number): void {
-    if (markViewing(this.sql, repo, n, Date.now())) this.touch();
+  viewing(key: string): void {
+    if (key.length > 1024) return;
+    if (markViewing(this.sql, key, Date.now())) this.touch();
   }
 
   markRead(id: number): boolean {
