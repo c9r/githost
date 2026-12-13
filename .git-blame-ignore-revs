@@ -1,0 +1,6 @@
+# Commits that only reformat: `git blame` skips them with
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub reads this file by itself). scripts/fmt-rebase.ts finds the reformat here.
+
+# oxfmt: the TypeScript reformatted, printWidth 80
+12eea0dbfd4330e9e072548074dbabe6dbad462a
