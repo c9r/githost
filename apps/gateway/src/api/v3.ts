@@ -441,7 +441,8 @@ export async function v3(req: Request, env: Env, url: URL): Promise<Response> {
  */
 export async function chargeAfter(env: Env, m: MeterCtx): Promise<void> {
   const w = m.who;
-  if (w === null || m.rate === null || m.rate.refused !== null) return;
+  if (w === undefined || m.rate === undefined || m.rate.refused !== undefined)
+    return;
   let p: Promise<unknown> | undefined;
   if (w.kind === "account")
     p = accountStub(env, w.login).chargeLate(w.tokenId, m.meter.resource, 1);
@@ -679,7 +680,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
       params.owner !== undefined && params.repo !== undefined
         ? parseRepo(`${params.owner}/${params.repo}`)
         : null;
-    if (rn === undefined)
+    if (rn === null)
       return credential(req, env) === undefined
         ? ghError(401, "Requires authentication")
         : ghError(404, "Not Found");
