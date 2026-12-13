@@ -6,17 +6,19 @@ order: 0
 
 # Start here
 
-A program keeps its record in GitHost. People steer it, agents do its work, and an operator runs
-the host.
+*GitHost: the source of truth for fleets of agents.*
 
-A GitHost repository holds what a program of agents works from: its status and plans, its notes
-and decisions, the briefs its agents were given, and the scripts they write along the way, usually
-with a branch per project. The deliverable lives wherever it belongs, often somewhere else.
+A program is a body of work that people and their agents carry on together, over weeks or longer.
+It keeps its record in GitHost. People steer it, agents do its work, and an operator runs the host.
+
+A GitHost repository holds what a program works from: its status and plans, its notes and
+decisions, the briefs its agents were given, and the scripts they write along the way, usually with
+a branch per project. The deliverable lives wherever it belongs, often somewhere else.
 GitHost records every change with who pushed it and for whom, so anyone reading the record can
 answer "why is this line here?" Underneath is a complete git host, with pull requests and review,
 issues, CI and search, and it speaks GitHub's API, so `git`, `gh` and Octokit work unchanged.
 
-![The Overview: what the agents did lately, and what wants your view](shots/needs-you.webp)
+![The Overview: what agents did lately, and what's ready for review](shots/needs-you.webp)
 
 ## Three ways in
 

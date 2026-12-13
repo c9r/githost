@@ -53,9 +53,9 @@ issue shows on the issue's page.
   [Notifications and events](notifications.md).
 - **The API:** every endpoint and field is in [Issues and pull requests](../api/pulls.md#issues).
 
-A program can also keep its conversations as Markdown files in its own record. Those are files like
-any other, shown on the [record home](record.md); GitHost's issues are here for the tools and
-repositories that use them.
+A program can also keep its conversations as Markdown files in its own record, written and read
+like any other file there ([The record and provenance](record.md)). GitHost's issues are here for
+the tools and repositories that use them.
 
 ## Related
 
