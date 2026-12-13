@@ -130,8 +130,8 @@ export function shots(s: Seed): Shot[] {
     {
       id: "issue-file",
       title:
-        "An issue file's page: prefetching in orbit, its child, its text and who it's for",
-      path: "/acceptance/orbit/record/projects/geocoding/issues/tile-prefetch.md",
+        "An issue file's page: orbit's reverse geocoding GA, its children by state, its text and who it's for",
+      path: "/acceptance/orbit/record/issues/reverse-ga.md",
     },
     { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
     { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
