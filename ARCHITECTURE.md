@@ -86,7 +86,7 @@ Program repository, `projects/platform/MODEL.md` §5. Queues (`wrangler.jsonc`; 
 | `githost-collab` | router (pull requests opened or given a new head, pushes, auto-merge, cross-references, merge queue steps, deleted repositories with fork links) | `src/pulls/consumer.ts`, one envelope per invocation: code owners 3; a push closing and referencing issues 4 (+ 1 merged pull request); a fork branch's pull requests re-synced 1 + 3 × 3; auto-merge ≤ 10; a merge queue step ≤ 5; fork links told ≤ 10. The worst, a fork's default branch: 4 + 1 + 3 × 3 | ≤ 14 |
 | `githost-search` | router (`push` to the default branch, `repository` created, issue and pull request events) | search stream (`src/search/consumer.ts`), batch ≤ 2: ≤ 6 per repository message, ≤ 7 per commit-walk message | ≤ 14 |
 | `githost-notify` | router (events with `notify`) | recipients = participants − actor − non-readers (one directory query, then one Tenant `readersOf` per repository's tenant, ≤ 6 tenants, the rest retried), batch ≤ 10 → `notify-deliver` in sendBatches, ≤ 7 by bytes (`DELIVER_BYTES`): 1 + 6 + 7 | ≤ 14 |
-| `githost-notify-deliver` | notify | one Inbox DO call per message (`src/events/inbox.ts`), batch ≤ 10 | ≤ 10 |
+| `githost-notify-deliver` | notify | one Inbox DO call per message (`src/events/inbox.ts`), batch ≤ 10; a watch's ring or widen (`src/watches/store.ts`) is decided inside that one call | ≤ 10 |
 | `githost-hooks` | router (every event) | subscribed hooks per repository (one Repo DO call each), batch ≤ 5 → `hook-deliveries` | ≤ 6 |
 | `githost-hook-deliveries` | hooks, ping, redeliver | build (Repo DO) + signed `fetch` + record (Repo DO) per message, batch ≤ 4; 5xx/timeouts retry 1 m … 6 h | ≤ 12 |
 

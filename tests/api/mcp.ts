@@ -55,12 +55,20 @@ const TOOLS = [
   "ask_decision",
   "decide",
   "record_reported_decision",
+  "watch",
+  "unwatch",
+  "watches",
+  "notifications",
+  "read_notification",
 ];
 const WRITES = [
   "commit_files",
   "ask_decision",
   "decide",
   "record_reported_decision",
+  "watch",
+  "unwatch",
+  "read_notification",
 ];
 
 export async function run(t: Helpers): Promise<void> {
@@ -1286,6 +1294,90 @@ export async function run(t: Helpers): Promise<void> {
     );
   });
   // Claude Code draws no views, so a result's link is what a person gets: each must open.
+  await check(
+    "mcp: an agent watches AGENTS.md; another agent's commit rings it once, and nothing more until it reads the thread",
+    async () => {
+      // rd reads the repository; w writes it. rd watches, w changes AGENTS.md (twice).
+      type WatchOut = {
+        id: string;
+        paths: string[];
+        last_rang_at: string | null;
+      };
+      type Th = {
+        id: string;
+        unread: boolean;
+        updated_at: string;
+        reason: string;
+        watch?: { id: string; after: string };
+      };
+      const set = await tool<WatchOut>(rd, "watch", {
+        repo,
+        id: "agents-md",
+        paths: ["AGENTS.md"],
+      });
+      expect(!set.out.isError, `watch: ${set.out.content[0]?.text}`);
+      eq(set.out.structuredContent.paths, ["AGENTS.md"], "the watch's paths");
+      const listed = await tool<{ watches: WatchOut[] }>(rd, "watches", {});
+      expect(
+        listed.out.structuredContent.watches.some((x) => x.id === "agents-md"),
+        `watches lists it: ${listed.out.content[0]?.text?.slice(0, 300)}`,
+      );
+      const commit = async (text: string) => {
+        const head = await ok<{ commit: { sha: string } }>(
+          "GET",
+          `/api/v3/repos/${repo}/branches/main`,
+          { auth: bearer(w) },
+        );
+        const c = await tool<{ commit: { sha: string } }>(w, "commit_files", {
+          repo,
+          expect: head.commit.sha,
+          message: `AGENTS.md: ${text}`,
+          edits: [{ path: "AGENTS.md", content: `# Rules\n\n${text}\n` }],
+        });
+        expect(!c.out.isError, `commit: ${c.out.content[0]?.text}`);
+        return c.out.structuredContent.commit.sha;
+      };
+      const inbox = async () =>
+        (
+          await tool<{ threads: Th[] }>(rd, "notifications", {
+            reason: "watch",
+          })
+        ).out.structuredContent.threads.filter(
+          (x) => x.watch?.id === "agents-md",
+        );
+      const wait = async (done: (l: Th[]) => boolean, what: string) => {
+        for (let i = 0; i < 150; i++) {
+          const l = await inbox();
+          if (done(l)) return l;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        throw new Error(
+          `${what}: not after 30 s: ${JSON.stringify(await inbox())}`,
+        );
+      };
+      const one = await commit("one");
+      const [rang] = await wait((l) => l.length === 1, "the ring");
+      eq(rang?.watch?.after, one, "the thread names the commit");
+      const two = await commit("two");
+      const [held] = await wait(
+        (l) => l[0]?.watch?.after === two,
+        "the second change widens the thread",
+      );
+      eq(held?.updated_at, rang?.updated_at, "no second ring while unread");
+      const read = await tool(rd, "read_notification", { id: rang!.id });
+      expect(!read.out.isError, `read: ${read.out.content[0]?.text}`);
+      eq((await inbox()).length, 0, "read: no unread watch threads");
+      await commit("three");
+      const [again] = await wait(
+        (l) => l.length === 1,
+        "rings again once read",
+      );
+      expect(again!.updated_at > rang!.updated_at, "a new ring");
+      const gone = await tool(rd, "unwatch", { repo, id: "agents-md" });
+      expect(!gone.out.isError, `unwatch: ${gone.out.content[0]?.text}`);
+    },
+  );
+
   await check("mcp: every page a tool linked to opens on the web", async () => {
     expect(pages.size > 10, `pages collected: ${pages.size}`);
     const sessions = new Map<string, string>();

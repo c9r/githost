@@ -1,14 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
-import type { NotifySpec, RepoRef } from "./emit";
+import type { NotifySpec, RepoRef, WatchMatch } from "./emit";
 import { pruneByTime, retain, retainBy } from "../retention";
 import inbox0002 from "../../migrations/inbox/0002-threads-age.sql";
 import inbox0003 from "../../migrations/inbox/0003-involve.sql";
 import inbox0004 from "../../migrations/inbox/0004-involved-author.sql";
 import inbox0005 from "../../migrations/inbox/0005-owner-type.sql";
 import inbox0006 from "../../migrations/inbox/0006-retired-mention.sql";
+import inbox0007 from "../../migrations/inbox/0007-watches.sql";
 import { handleOf } from "./emit";
+import { NAMED_PATHS, watchTitle, watchUrl } from "../watches/store";
 import {
   type Involved,
   keepInvolved,
@@ -41,6 +43,8 @@ export interface Delivery {
   actor?: { login: string; type: string } | undefined;
   /** A mention of this retired agent, delivered to the recipient as its nearest active ancestor (V2-3). */
   retired_mention?: string | undefined;
+  /** A watch's match (reason `watch`): the thread is the watch's own, and holds while unread. */
+  watch?: WatchMatch | undefined;
   at: number;
 }
 
@@ -61,6 +65,17 @@ export function isDelivery(b: unknown): b is Delivery {
   );
 }
 
+/** A watch as its watcher's Inbox keeps it (GET /user/watches). */
+export interface InboxWatch {
+  repo: RepoRef;
+  id: string;
+  ref: string | null;
+  paths: string[];
+  created_at: number;
+  updated_at: number;
+  last_rang_at: number | undefined;
+}
+
 export interface Thread {
   id: number;
   /** undefined for an account notice. */
@@ -73,6 +88,8 @@ export interface Thread {
   actor: { login: string; type: string } | undefined;
   /** The retired agent the latest mention named, when it reached this principal for it (V2-3). */
   retired_mention: string | undefined;
+  /** A watch's thread: what it covers since it last rang. */
+  watch: WatchMatch | undefined;
 }
 
 type Raw = {
@@ -86,6 +103,7 @@ type Raw = {
   last_read_at: number | null;
   actor: string | null;
   retired_mention: string | null;
+  watch: string | null;
 };
 
 // The row's own spellings of absence (repo_name '' for an account notice, SQL nulls) end here.
@@ -99,10 +117,11 @@ const threadOf = (r: Raw): Thread => ({
   last_read_at: r.last_read_at ?? undefined,
   actor: r.actor !== null ? JSON.parse(r.actor) : undefined,
   retired_mention: r.retired_mention ?? undefined,
+  watch: r.watch !== null ? (JSON.parse(r.watch) as WatchMatch) : undefined,
 });
 
 const COLS =
-  "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention";
+  "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention, watch";
 
 const PARTICIPATING = [
   "author",
@@ -159,6 +178,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 4, name: "involved-author", sql: inbox0004 },
   { aspect: "inbox", version: 5, name: "owner-type", sql: inbox0005 },
   { aspect: "inbox", version: 6, name: "retired-mention", sql: inbox0006 },
+  { aspect: "inbox", version: 7, name: "watches", sql: inbox0007 },
 ];
 
 /** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/selfhost/retention.md). */
@@ -186,7 +206,12 @@ export class Inbox extends DurableObject<Env> {
   }
 
   /** Upsert the event's thread: unread again, newest reason and title. Idempotent per event. */
-  async deliver(d: Delivery): Promise<boolean> {
+  async deliver(delivery: Delivery): Promise<boolean> {
+    // One push can match several of one principal's watches: each is its own delivery of the event.
+    const d =
+      delivery.watch !== undefined
+        ? { ...delivery, event: `${delivery.event}#${delivery.watch.id}` }
+        : delivery;
     if (
       this.sql.exec("SELECT 1 FROM seen WHERE event = ?", d.event).toArray()
         .length > 0
@@ -215,9 +240,11 @@ export class Inbox extends DurableObject<Env> {
     // An account notice is its own thread (keyed by its event); repo_name '' keeps it out of
     // GitHub's list, where every thread has a repository.
     const key =
-      d.repo !== undefined
-        ? `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`
-        : `account|${d.subject.type}|${d.event}`;
+      d.repo === undefined
+        ? `account|${d.subject.type}|${d.event}`
+        : d.watch !== undefined
+          ? `${d.repo.full_name}|Watch|${d.watch.id}`
+          : `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`;
     // A notice's thread is the notice: once written, a resend changes nothing, even after `seen` forgets it.
     if (
       d.repo === undefined &&
@@ -225,6 +252,16 @@ export class Inbox extends DurableObject<Env> {
         .length > 0
     )
       return false;
+    if (d.watch !== undefined && d.repo !== undefined) {
+      const repo = d.repo;
+      const w = d.watch;
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
+        this.watchDeliver(key, repo, d, w, reason);
+      });
+      await retainBy(this.ctx.storage, "threads", d.at + THREAD_KEEP_MS);
+      return true;
+    }
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
       this.sql.exec(
@@ -250,6 +287,164 @@ export class Inbox extends DurableObject<Env> {
     });
     await retainBy(this.ctx.storage, "threads", d.at + THREAD_KEEP_MS);
     return true;
+  }
+
+  /**
+   * A watch's match (watches/store.ts). Its thread unread: the match only widens it (the range
+   * from its first unrung push to this one, the paths together), keeping its time, so nothing
+   * rings again. Read, done or new: it turns unread with this match alone, and rings.
+   */
+  private watchDeliver(
+    key: string,
+    repo: RepoRef,
+    d: Delivery,
+    w: WatchMatch,
+    reason: string,
+  ): void {
+    const had = this.sql
+      .exec<{ unread: number; done: number; watch: string | null }>(
+        "SELECT unread, done, watch FROM threads WHERE key = ?",
+        key,
+      )
+      .toArray()[0];
+    const actor = d.actor !== undefined ? JSON.stringify(d.actor) : null;
+    if (
+      had !== undefined &&
+      had.unread === 1 &&
+      had.done === 0 &&
+      had.watch !== null
+    ) {
+      const old = JSON.parse(had.watch) as WatchMatch;
+      const named = [...new Set([...old.paths, ...w.paths])].sort();
+      const whole =
+        old.paths.length === old.total && w.paths.length === w.total;
+      const wide: WatchMatch = {
+        ...w,
+        before: old.before,
+        paths: named.slice(0, NAMED_PATHS),
+        total: whole
+          ? named.length
+          : Math.max(old.total, w.total, named.length),
+      };
+      this.sql.exec(
+        "UPDATE threads SET subject = ?, watch = ?, actor = ?, last_event = ? WHERE key = ?",
+        JSON.stringify({
+          ...d.subject,
+          title: watchTitle(wide.paths, wide.total, wide.ref),
+          url: watchUrl(repo.full_name, wide.before, wide.after),
+        }),
+        JSON.stringify(wide),
+        actor,
+        d.event,
+        key,
+      );
+      this.touch();
+      return;
+    }
+    this.sql.exec(
+      `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor, watch) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, actor = excluded.actor, watch = excluded.watch,
+         updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
+      key,
+      repo.full_name,
+      JSON.stringify(repo),
+      JSON.stringify(d.subject),
+      reason,
+      d.at,
+      d.event,
+      actor,
+      JSON.stringify(w),
+    );
+    this.sql.exec(
+      "UPDATE watches SET last_rang_at = ? WHERE repo_name = ? AND id = ?",
+      d.at,
+      repo.full_name,
+      w.id,
+    );
+    this.touch();
+  }
+
+  /** PUT a watch's copy here (GET /user/watches), after the Repo DO took it. Returns when it last rang. */
+  putWatch(w: Omit<InboxWatch, "last_rang_at">): number | undefined {
+    this.sql.exec(
+      `INSERT INTO watches (repo_name, id, repo, ref, paths, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (repo_name, id) DO UPDATE SET repo = excluded.repo, ref = excluded.ref, paths = excluded.paths, updated_at = excluded.updated_at`,
+      w.repo.full_name,
+      w.id,
+      JSON.stringify(w.repo),
+      w.ref ?? "",
+      JSON.stringify(w.paths),
+      w.created_at,
+      w.updated_at,
+    );
+    return this.lastRang(w.repo.full_name, w.id);
+  }
+
+  /** DELETE a watch's copy; its thread stays, as a notification already sent. */
+  removeWatch(repo: string, id: string): void {
+    this.sql.exec(
+      "DELETE FROM watches WHERE repo_name = ? AND id = ?",
+      repo,
+      id,
+    );
+  }
+
+  /** One watch's last ring (PUT's answer): undefined if it never rang. */
+  lastRang(repo: string, id: string): number | undefined {
+    return (
+      this.sql
+        .exec<{ t: number | null }>(
+          "SELECT last_rang_at AS t FROM watches WHERE repo_name = ? AND id = ?",
+          repo,
+          id,
+        )
+        .toArray()[0]?.t ?? undefined
+    );
+  }
+
+  /** This principal's watches, by repository then id, a page at a time (≤ 100). */
+  watches(perPage: number, page: number): InboxWatch[] {
+    return this.sql
+      .exec<{
+        repo: string;
+        id: string;
+        ref: string;
+        paths: string;
+        created_at: number;
+        updated_at: number;
+        last_rang_at: number | null;
+      }>(
+        "SELECT repo, id, ref, paths, created_at, updated_at, last_rang_at FROM watches ORDER BY repo_name, id LIMIT ? OFFSET ?",
+        Math.min(Math.max(perPage, 1), 100),
+        (Math.max(1, page) - 1) * perPage,
+      )
+      .toArray()
+      .map((r) => ({
+        repo: JSON.parse(r.repo) as RepoRef,
+        id: r.id,
+        ref: r.ref === "" ? null : r.ref,
+        paths: JSON.parse(r.paths) as string[],
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        last_rang_at: r.last_rang_at ?? undefined,
+      }));
+  }
+
+  /**
+   * A read marker (a thing that isn't a thread: the Record home of a project): sets it to `at`
+   * unless it's already later, so two open tabs can't move it back. Returns the one before.
+   */
+  mark(thing: string, at: number): number | undefined {
+    const before = this.sql
+      .exec<{ at: number }>("SELECT at FROM marks WHERE thing = ?", thing)
+      .toArray()[0]?.at;
+    if (before === undefined || at > before)
+      this.sql.exec(
+        "INSERT INTO marks (thing, at) VALUES (?, ?) ON CONFLICT (thing) DO UPDATE SET at = MAX(marks.at, excluded.at)",
+        thing,
+        at,
+      );
+    return before;
   }
 
   /** Involvement search for this principal (search/involve.ts searchInvolved), in the repositories `readable` names. */
@@ -306,6 +501,7 @@ export class Inbox extends DurableObject<Env> {
     perPage: number;
     page: number;
     notices?: boolean | undefined;
+    reason?: string | undefined;
   }): Thread[] {
     // GitHub's list has repository threads only; `notices` lists the account notices instead.
     const where = [
@@ -329,6 +525,10 @@ export class Inbox extends DurableObject<Env> {
     if (q.repo !== undefined) {
       where.push("repo_name = ?");
       args.push(q.repo);
+    }
+    if (q.reason !== undefined) {
+      where.push("reason = ?");
+      args.push(q.reason);
     }
     return this.sql
       .exec<Raw>(

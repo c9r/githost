@@ -55,13 +55,27 @@ export type NotifySpec = {
       | "delegated"
       | "account"
       | "invitation"
-      | "subscribed";
+      | "subscribed"
+      | "watch";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean | undefined;
     /** This participant's own subject, and so its own thread (collab.overlap: each side is told
      *  about the other branch); the event's `subject` otherwise. */
     subject?: NotifySpec["subject"] | undefined;
+    /** A watch's match (reason `watch`, watches/store.ts): its own thread, which the Inbox widens
+     *  while unread rather than ringing again. */
+    watch?: WatchMatch | undefined;
   }[];
+};
+
+/** What a watch's notification covers: its id, the ref, the range, and the paths it matched (≤ 5 named, `total` in all). */
+export type WatchMatch = {
+  id: string;
+  ref: string;
+  before: string;
+  after: string;
+  paths: string[];
+  total: number;
 };
 
 export interface RepoRef {

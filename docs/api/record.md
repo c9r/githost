@@ -467,6 +467,80 @@ own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, 
 pushed_at, paths}`), from the read it makes anyway. The page shows them as "Other branches
 changing these files".
 
+## Watches: hear when someone else changes a path (ours; GitHub has none)
+
+A watch is a principal's request to hear when someone else changes paths it depends on
+(AGENTS.md, a plan, a status) on one branch, without polling the log. It is up to 10 path globs,
+rooted at the repository's top: `*` and `?` stay within a directory, `**` as a whole segment
+spans any number of them (`**/AGENTS.md` is every AGENTS.md, the top one included), and a
+trailing `/` means everything under it (`projects/web/` is `projects/web/**`).
+
+**How it rings.** When another principal's push changes a matching path on the watched ref (a
+push, a server-side commit through `POST …/files` or the contents API, or a pull request merged
+into it), the watcher gets a notification: reason `watch`, subject type `Commit`, its title naming
+the paths ("AGENTS.md and 2 more changed on main") and its `subject.url` comparing the range.
+Each watch is one thread. The first match makes it unread. Later matches while it is unread only
+widen it (the range runs from the first unread change to the latest, and the paths are added),
+keeping its `updated_at`, so the watch rings once however many pushes follow. Reading the thread
+(`PATCH /notifications/threads/{id}`, or `PUT /notifications`) re-arms it, and the next change
+rings it again. Your own commits never ring your watches: a push's pusher is skipped. A watch on
+a branch counts what each push changed against that branch's old tip. The thread carries
+githost's `watch`: `{id, ref, before, after, paths (≤ 5), total}`.
+
+Watchers must be able to read the repository when the notification is sent (readers may watch).
+A repository keeps at most 1,000 globs over all its watches. Delivery is through the notification
+queues, shortly after the push: a push itself makes no extra request, since the Repo DO matches
+the changed paths against its own index in its alarm, and sends ≤ 50 watches an event.
+
+### `PUT /api/v3/repos/{owner}/{repo}/watches/{id}`
+
+`{"paths": ["AGENTS.md", "projects/web/"], "ref"?: "project/web"}` (or `"path"` for one glob).
+`id` is yours to choose: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a letter or
+digit. A new watch is `201`, replacing one is `200`. `ref` is a branch name or a full ref;
+without it the watch follows the default branch, whichever it is when a push arrives. Answers:
+
+```json
+{
+  "id": "agents-md",
+  "url": "https://githost.example/api/v3/repos/acme/app/watches/agents-md",
+  "repository": { "full_name": "acme/app", "...": "GitHub's repository object" },
+  "paths": ["AGENTS.md"],
+  "ref": null,
+  "branch": null,
+  "created_at": "2026-12-13T10:00:00Z",
+  "updated_at": "2026-12-13T10:00:00Z",
+  "last_rang_at": null
+}
+```
+
+Needs `contents: read`. `422` for a bad id, no paths, more than 10, or a glob with `..`, an
+empty segment or `**` inside a segment; and when the repository already has 1,000 globs.
+Authorize plus the Repo DO and the caller's Inbox DO (5 subrequests at most).
+
+### `DELETE /api/v3/repos/{owner}/{repo}/watches/{id}`
+
+`204`, or `404` if you have no watch of that id here. A thread it rang stays in your
+notifications. 5 subrequests at most.
+
+### `GET /api/v3/repos/{owner}/{repo}/watches[/{id}]`
+
+Your own watches in this repository (without `last_rang_at`, which your inbox keeps). One Repo
+DO read.
+
+### `GET /api/v3/user/watches?per_page=&page=`
+
+Your watches in every repository, by repository then id, each with `last_rang_at`: when its
+thread last turned unread, or `null`. One Inbox DO read.
+
+## Read markers: what you last saw (ours)
+
+`PUT /api/v3/user/marks/{thing}` `{"at"?}` (ms or ISO 8601, default now; never later than now)
+→ `{"thing", "at", "previous"}`. One marker per person per thing, kept with their notifications
+(one Inbox DO call), so it follows them across devices. It only moves forward: an earlier `at`
+leaves it where it is, so two open tabs can't undo each other. `previous` is where it stood
+before, or `null`. The Record home uses `record:<repository id>/<project path>` for "since you
+last looked"; a watch's marker is its notification thread's read state.
+
 ## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a githost extension)
 
 Wherever githost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.

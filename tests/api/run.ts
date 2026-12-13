@@ -2475,6 +2475,11 @@ async function main() {
       failures++;
       console.log(`FAIL overlap setup: ${(e as Error).message}`);
     });
+    // Watches: ring once, hold until read, on a repository of its own (tests/api/watches.ts).
+    await (await import("./watches.ts")).run(t).catch((e) => {
+      failures++;
+      console.log(`FAIL watches setup: ${(e as Error).message}`);
+    });
     await collabAudit(t);
   } // part "collab"
   // /api/graphql: gh's operations end to end and their subrequest audit (tests/api/graphql.ts).

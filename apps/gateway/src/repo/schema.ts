@@ -29,6 +29,7 @@ import ci0005 from "../../migrations/ci/0005-in-flight.sql";
 import queue0001 from "../../migrations/queue/0001-merge-queue.sql";
 import plans0001 from "../../migrations/plans/repo/0001-ci-charges.sql";
 import overlap0001 from "../../migrations/overlap/0001-branch-paths.sql";
+import watches0001 from "../../migrations/watches/0001-watches.sql";
 import provenance0002 from "../../migrations/provenance/0002-chain.sql";
 import core0003 from "../../migrations/core/0003-author-chain.sql";
 import core0004 from "../../migrations/core/0004-merged-oid.sql";
@@ -210,4 +211,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "record", version: 6, name: "askers", sql: record0006 },
   { aspect: "record", version: 7, name: "branches", sql: record0007 },
   { aspect: "core", version: 4, name: "merged-oid", sql: core0004 },
+  { aspect: "watches", version: 1, name: "watches", sql: watches0001 },
 ];

@@ -9,7 +9,7 @@ import RecordHome from "../../../../components/record/RecordHome.astro";
 import type { Readme } from "../../../../lib/api";
 import { repoPath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
-import { loadRecord, readSeen, RECORD_SEEN_COOKIE, shortRef, writeSeen, type Record } from "../../../../lib/record";
+import { loadRecord, shortRef, type Record } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
 const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
@@ -21,22 +21,22 @@ if (!record && !project) return Astro.redirect(repoPath(name), 302);
 if (!record) return Astro.rewrite("/404");
 // The status as the engine renders it (the web app renders no Markdown of its own), from the branch it was read on.
 const ref = shortRef(record.status?.branch ?? record.ref ?? repo.defaultBranch ?? "main");
-const statusHtml: Readme | null = record.status
-  ? await api.readme(name, { ref, path: record.status.path }).catch((e) => (console.warn("record status readme:", e instanceof Error ? e.message : e), null))
-  : null;
-// Since you last looked: when this page was last seen here, then now's newest change remembered.
-const seen = readSeen(Astro.cookies.get(RECORD_SEEN_COOKIE)?.value);
-const seenKey = `${name}/${project}`;
-const seenAt = seen.get(seenKey) ?? null;
+// Since you last looked: the signed-in person's read marker for this page, kept server-side with
+// their notifications (one call, beside the status), so a phone and a laptop share one place. It
+// moves to the newest change shown, never back. Signed out: no marker, nothing set apart.
 const newest = Math.max(0, ...record.activity.map((r) => Date.parse(r.date) || 0));
-if (newest > (seenAt ?? 0))
-  Astro.cookies.set(RECORD_SEEN_COOKIE, writeSeen(seen, seenKey, newest), {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    secure: Astro.url.protocol === "https:",
-    maxAge: 60 * 60 * 24 * 365,
-  });
+const thing = repo.id !== undefined ? `record:${repo.id}/${project}` : null;
+const [statusHtml, seenAt] = await Promise.all([
+  record.status
+    ? api.readme(name, { ref, path: record.status.path }).catch((e): Readme | null => (console.warn("record status readme:", e instanceof Error ? e.message : e), null))
+    : Promise.resolve<Readme | null>(null),
+  Astro.locals.me !== null && thing !== null && newest > 0
+    ? api
+        .mark(thing, newest)
+        .then((p) => (p === null ? null : Date.parse(p)))
+        .catch((e): number | null => (console.warn("record mark:", e instanceof Error ? e.message : e), null))
+    : Promise.resolve<number | null>(null),
+]);
 ---
 <Layout title={`${project ? `${record.project?.name || project} · ` : ""}Record · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
   <RecordHome repo={name} record={record} statusHtml={statusHtml} seenAt={seenAt} />

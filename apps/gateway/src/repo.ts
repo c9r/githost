@@ -165,6 +165,7 @@ import { retain, retainBy } from "./retention";
 import { normalizePattern } from "./patterns";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
+import * as wt from "./watches/store";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
 export const ADVERTISE_PAGE = 2000;
@@ -189,6 +190,8 @@ export interface Update {
   paths?: ov.PushPaths;
   /** A commit githost made (commitFiles): its author, for the push event's head_commit. */
   author?: { name: string; email: string; username: string };
+  /** A commit githost made (commitFiles): the paths it edited, for watches (watches/store.ts). */
+  edited?: string[];
 }
 
 /** At most this many files, and this many bytes of content, per server-side commit (commitFiles). */
@@ -521,7 +524,7 @@ export class Repo extends DurableObject<Env> {
       return { error: e.message, status: e.status };
     }
     // A merge's watch, or a refs/for push's paths, for the index step (overlap/store.ts).
-    if (ov.due(this.sql))
+    if (ov.due(this.sql) || wt.due(this.sql))
       await retainBy(this.ctx.storage, "overlap", Date.now());
     await this.flush();
     return out;
@@ -1622,15 +1625,15 @@ export class Repo extends DurableObject<Env> {
       console.error(`merge queue: ${(e as Error).message}`),
     );
     // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
+    // Watches' step (watches/store.ts) rides the same pass: local SQL, events out with this flush.
     await retain(this.ctx.storage, "overlap", Date.now(), (t) =>
-      this.ctx.storage.transactionSync(() =>
-        ov.step(
-          this.sql,
-          this.overlapEmit,
-          repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "",
-          t,
-        ),
-      ),
+      this.ctx.storage.transactionSync(() => {
+        const repo =
+          repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "";
+        const a = ov.step(this.sql, this.overlapEmit, repo, t);
+        const b = wt.step(this.sql, this.overlapEmit, repo, t);
+        return a === null ? b : b === null ? a : Math.min(a, b);
+      }),
     );
     await this.flush();
     // The tree mirror (treemirror.ts): one engine page when the default branch moved.
@@ -2796,6 +2799,18 @@ export class Repo extends DurableObject<Env> {
             : null;
         if (o) overlaps.push(o);
       });
+      // Watches (watches/store.ts): what each update changed against its old tip (the engine's
+      // paths and the ones it set back to the default branch's, or a server-side commit's edits),
+      // left for the alarm's watch step when anyone watches the ref.
+      for (const u of applied) {
+        const changed =
+          u.edited ??
+          (u.paths?.paths !== undefined && u.paths.paths !== null
+            ? [...u.paths.paths, ...(u.paths.reverted ?? [])]
+            : null);
+        if (wt.pend(this.sql, a, u.ref, head, u.old, u.new, changed, now))
+          recorded = true;
+      }
       return results;
     });
     if (recorded) await retainBy(this.ctx.storage, "overlap", Date.now());
@@ -2980,6 +2995,7 @@ export class Repo extends DurableObject<Env> {
               old: tip,
               new: out.commit,
               author: { name: a.name, email: who.email, username: a.name },
+              edited: req.edits.map((e) => e.path),
             },
           ],
           true,
@@ -3384,6 +3400,34 @@ export class Repo extends DurableObject<Env> {
     );
     if ("error" in out) throw new Error(out.error);
     return out.ok;
+  }
+
+  // ---- watches (watches/store.ts) ----
+
+  /** PUT /repos/:o/:r/watches/:id: the watch as stored, or why not. */
+  watchPut(
+    login: string,
+    id: string,
+    ref: string,
+    paths: string[],
+  ): wt.PutResult {
+    return this.ctx.storage.transactionSync(() =>
+      wt.put(this.sql, login, id, ref, paths, Date.now()),
+    );
+  }
+
+  /** DELETE /repos/:o/:r/watches/:id: whether it was there. */
+  watchRemove(login: string, id: string): boolean {
+    return this.ctx.storage.transactionSync(() =>
+      wt.remove(this.sql, login, id),
+    );
+  }
+
+  /** GET /repos/:o/:r/watches[/:id]: the caller's watches here, or one. */
+  watchesOf(login: string, id: string | null): wt.Watch[] {
+    if (id === null) return wt.mine(this.sql, login);
+    const w = wt.get(this.sql, login, id);
+    return w !== undefined ? [w] : [];
   }
 
   /** GET /repos/:o/:r/overlaps (overlap/store.ts): ≤ 50 rows, by ref or path. */

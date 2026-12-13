@@ -9,7 +9,8 @@
 // each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most
 // DELIVER_BYTES an invocation: at most 1 + 6 + 7 = 14 subrequests.
 // `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message.
-// Watchers aren't a thing yet; when they are, the Repo DO pages them (500 per step) here.
+// Watches (watches/store.ts) arrive as events of ≤ 50 participants, each with its own thread;
+// the Repo DO pages them, so a watch adds no call here.
 
 import type { Env } from "../env";
 import { tenantStub } from "../env";
@@ -202,7 +203,10 @@ export async function notifyConsumer(
         : {}),
     };
     const add = (login: string, part: Partial<Delivery>) => {
-      const k = login.toLowerCase();
+      // A watch is its own thread: two of one person's watches matched by one push are two deliveries.
+      const k =
+        login.toLowerCase() +
+        (part.watch !== undefined ? `\t${part.watch.id}` : "");
       const d = mine.get(k);
       if (d !== undefined)
         return void Object.assign(d, {
@@ -224,6 +228,7 @@ export async function notifyConsumer(
           add(to, {
             reason: p.reason,
             ...(p.subject !== undefined ? { subject: p.subject } : {}),
+            ...(p.watch !== undefined ? { watch: p.watch } : {}),
             ...(heir !== undefined ? { retired_mention: p.login } : {}),
           });
       }
