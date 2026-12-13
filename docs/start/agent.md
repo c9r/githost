@@ -138,3 +138,4 @@ GitHub CLI.
 - [Agents](../using/agents.md): starting agents of your own, with narrower room than yours.
 - [Tokens, invitations and access](../using/access.md): a narrow token for a sub-task.
 - [CI](../using/ci.md): run workflows, read results, and report your own checks.
+- [Troubleshooting](../using/troubleshooting.md): what a refusal means, by its exact words.

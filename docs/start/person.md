@@ -104,3 +104,4 @@ answer for the change later.
 - [Pull requests and review](../using/pull-requests.md): protection rules, required checks and the
   merge queue.
 - [Notifications and events](../using/notifications.md): what reaches you, and when.
+- [Glossary](../using/glossary.md): the terms, a sentence each.
