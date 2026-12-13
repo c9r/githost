@@ -958,3 +958,84 @@ export function squareRule(): Inset[] {
   }
   return out;
 }
+
+// A control's words sit in its middle: the middle of their cap height is the middle of the box
+// inside its border, so the box's space is shared evenly above the caps and below the baseline.
+// Centering the line box isn't enough (a font's ascent and descent differ), and a fixed height
+// over a short line rides the words to the top (Notifications' chips at 390 once sat 4.9px high).
+// Painted controls only (a border, or a fill of their own), one line each. Layout is in CSS px, so
+// a page measured at 1x reads the same at 2x and 3x. The font's own metrics come from a canvas.
+export function centerRule({ tolerance = 1.5 } = {}): Inset[] {
+  const c = document.createElement("canvas").getContext("2d");
+  if (c === null) return [];
+  const metrics = new Map<string, { ascent: number; cap: number }>();
+  const fontOf = (e: Element): { ascent: number; cap: number } => {
+    const s = getComputedStyle(e);
+    const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const known = metrics.get(font);
+    if (known !== undefined) return known;
+    c.font = font;
+    const m = c.measureText("H");
+    const got = {
+      ascent: m.fontBoundingBoxAscent,
+      cap: m.actualBoundingBoxAscent,
+    };
+    metrics.set(font, got);
+    return got;
+  };
+  const painted = (e: Element): boolean => {
+    const s = getComputedStyle(e);
+    if (parseFloat(s.borderTopWidth) > 0 && parseFloat(s.borderBottomWidth) > 0)
+      return true;
+    const p = e.parentElement;
+    return (
+      p !== null &&
+      s.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+      s.backgroundColor !== getComputedStyle(p).backgroundColor
+    );
+  };
+  const out: Inset[] = [];
+  for (const e of document.querySelectorAll(
+    "main :is(button, summary, .btn, nav a, [role='tab'])",
+  )) {
+    if (!e.checkVisibility() || e.closest(".sr-only") !== null) continue;
+    const r = e.getBoundingClientRect();
+    if (r.height < 20 || r.height > 56 || !painted(e)) continue;
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) =>
+        (n.textContent ?? "").trim() !== "" &&
+        n.parentElement !== null &&
+        n.parentElement.closest(".sr-only, svg") === null &&
+        n.parentElement.checkVisibility()
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_SKIP,
+    });
+    const t = walk.nextNode();
+    if (t === null || t.parentElement === null) continue;
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    const lines = range.getClientRects();
+    const first = lines[0];
+    // Wrapped words aren't a control's one line: overflow and the baseline rule have them.
+    if (first === undefined || lines.length > 1) continue;
+    const f = fontOf(t.parentElement);
+    const capMiddle = first.top + f.ascent - f.cap / 2;
+    const s = getComputedStyle(e);
+    const middle =
+      (r.top +
+        parseFloat(s.borderTopWidth) +
+        r.bottom -
+        parseFloat(s.borderBottomWidth)) /
+      2;
+    const offset = Math.round((capMiddle - middle) * 100) / 100;
+    if (Math.abs(offset) > tolerance) {
+      const cls = [...e.classList].slice(0, 2).join(".");
+      out.push({
+        selector: `${e.tagName.toLowerCase()}${cls !== "" ? `.${cls}` : ""}`,
+        text: `"${(t.textContent ?? "").trim().slice(0, 24)}"`,
+        offset,
+      });
+    }
+  }
+  return out;
+}

@@ -64,6 +64,7 @@ import {
   marginsRule,
   overflowRule,
   squareRule,
+  centerRule,
 } from "./rule.ts";
 import type { Overflow } from "./rule.ts";
 import {
@@ -574,6 +575,11 @@ try {
                     baselines.push(
                       `${p.id} (${p.path}) ${theme} ${width}: a square sheet: ${v.selector} ${v.text}`,
                     );
+                if (RULE !== "overflow")
+                  for (const v of await page.evaluate(centerRule, {}))
+                    baselines.push(
+                      `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
+                    );
                 return;
               }
               const shot = await fullShot(page);
@@ -659,6 +665,10 @@ try {
               for (const v of await page.evaluate(squareRule))
                 baselines.push(
                   `${p.id} (${p.path}) ${theme} ${width}: a square sheet: ${v.selector} ${v.text}`,
+                );
+              for (const v of await page.evaluate(centerRule, {}))
+                baselines.push(
+                  `${p.id} (${p.path}) ${theme} ${width}: ${v.offset > 0 ? "+" : ""}${v.offset}px a control's words off its middle: ${v.selector} ${v.text}`,
                 );
             } finally {
               await page.close();
