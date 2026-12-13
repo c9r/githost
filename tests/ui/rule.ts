@@ -748,6 +748,21 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
       const q = c.getBoundingClientRect();
       return q.width > 1 && q.height > 1;
     });
+    // A sheet's title goes above it, as its head; a band at its top is a head row (tabs, filters,
+    // a file's name and actions), never the bare heading (the director, 2026-12-13).
+    if (
+      head instanceof HTMLElement &&
+      head.matches("h2, h3") &&
+      !["rgba(0, 0, 0, 0)", canvas].includes(
+        getComputedStyle(head).backgroundColor,
+      )
+    ) {
+      out.push({
+        selector: describe(head),
+        text: `"${(head.textContent ?? "").trim().slice(0, 24)}" in a band inside its sheet`,
+        offset: 0,
+      });
+    }
     if (
       head instanceof HTMLElement &&
       body instanceof HTMLElement &&
@@ -768,22 +783,97 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
           });
       }
     }
+  }
+  // Heads above a sheet stand on its inset: the sheet's edge, its border, then --sheet-inset. The
+  // sheet may follow the head directly or open what follows it: a stack or grid of sheets, a day's
+  // head and its list, an empty state, a diff. A head is a heading or a row holding one (a title
+  // with its links). Heads inside a sheet are its head row's business, above.
+  const isSheet = (e: Element): boolean => {
+    const s = getComputedStyle(e);
+    return (
+      s.backgroundColor === canvas &&
+      (parseFloat(s.borderTopWidth) > 0 || s.boxShadow !== "none") &&
+      !["absolute", "fixed"].includes(s.position) &&
+      e.getBoundingClientRect().width > 120
+    );
+  };
+  const shows = (e: Element): boolean => {
+    const q = e.getBoundingClientRect();
+    return q.width > 1 && q.height > 1 && e.checkVisibility();
+  };
+  // A row holding a heading is a head; a section holding a heading and its sheet is not, nor a nav.
+  const isHead = (e: Element): boolean =>
+    e.matches(HEADS) ||
+    (!e.matches("nav") &&
+      e.querySelector(":scope > :is(h2, h3)") !== null &&
+      ![...e.querySelectorAll("*")].some(isSheet));
+  const inSheet = (e: Element): boolean => {
     for (
-      let p = s.previousElementSibling;
-      p !== null;
-      p = p.previousElementSibling
-    ) {
-      if (!p.matches(HEADS)) break;
-      const h = start(p);
-      if (h === undefined) continue;
-      const offset = Math.round((h.left - inner.left) * 100) / 100;
-      if (Math.abs(offset) > tolerance)
-        out.push({
-          selector: `${describe(p)} over ${describe(s)}`,
-          text: `"${h.text.slice(0, 24)}" over "${inner.text.slice(0, 24)}"`,
-          offset,
-        });
+      let n = e.parentElement;
+      n !== null && n !== document.body;
+      n = n.parentElement
+    )
+      if (isSheet(n)) return true;
+    return false;
+  };
+  const boxless = (e: Element): boolean =>
+    getComputedStyle(e).display === "contents";
+  const opens = (h: Element): Element | undefined => {
+    const left = h.getBoundingClientRect().left;
+    let n: Element | null = h.nextElementSibling;
+    for (let depth = 0; depth < 6; depth++) {
+      // Past heads, and past a bar or note that holds no sheet (a log's status line), to the sheet.
+      while (
+        n !== null &&
+        ((!shows(n) && !boxless(n)) ||
+          isHead(n) ||
+          (!isSheet(n) && ![...n.querySelectorAll("*")].some(isSheet)))
+      )
+        n = n.nextElementSibling;
+      if (n === null) return undefined;
+      // A box-less wrapper (an island's display: contents) stands for its content.
+      if (boxless(n)) {
+        n = n.firstElementChild;
+        continue;
+      }
+      if (Math.abs(n.getBoundingClientRect().left - left) > 1) return undefined;
+      if (isSheet(n)) return n;
+      n = n.firstElementChild;
     }
+    return undefined;
+  };
+  const insetOf = (s: Element): number => {
+    const p = document.createElement("div");
+    p.style.cssText =
+      "position: absolute; visibility: hidden; width: var(--sheet-inset)";
+    s.append(p);
+    const w = p.getBoundingClientRect().width;
+    p.remove();
+    return w;
+  };
+  for (const h of document.querySelectorAll(
+    `main :is(${HEADS}), main :has(> :is(h2, h3)), main table > caption`,
+  )) {
+    // A table's caption stands outside the table's box, so a table that is the sheet has its
+    // caption for a head.
+    const table = h.matches("caption") ? h.parentElement : null;
+    if (!shows(h)) continue;
+    if (table === null && (!isHead(h) || inSheet(h))) continue;
+    const s = table !== null && isSheet(table) ? table : opens(h);
+    if (s === undefined) continue;
+    const at = start(h);
+    if (at === undefined) continue;
+    const expect =
+      s.getBoundingClientRect().left +
+      parseFloat(getComputedStyle(s).borderLeftWidth) +
+      insetOf(s);
+    const offset = Math.round((at.left - expect) * 100) / 100;
+    if (Math.abs(offset) > tolerance)
+      out.push({
+        selector: `${describe(h)} over ${describe(s)}`,
+        text: `"${at.text.slice(0, 24)}" over the sheet's inset`,
+        offset,
+      });
   }
   return out;
 }
