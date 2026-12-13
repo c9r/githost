@@ -262,9 +262,10 @@ const missing: string[] = []; // platform requests that came back without the he
 
 /** The platform route of a request path (no query), or null when it isn't platform's. */
 export function routeOf(method: string, path: string): string | null {
-  let p = must(path.split("?")[0], "the path").replace(/\/+$/, "") || "/";
+  const bare = must(path.split("?")[0], "the path").replace(/\/+$/, "");
+  let p = bare === "" ? "/" : bare;
   const v3 = /^\/api\/v3(\/.*)?$/.exec(p);
-  if (v3) {
+  if (v3 !== null) {
     let s = v3[1] ?? "/";
     s = s
       .replace(/^\/repos\/[^/]+\/[^/]+/, "/repos/{o}/{r}")
@@ -299,7 +300,7 @@ export function routeOf(method: string, path: string): string | null {
   if (/^\/acceptance\/(agents|repos)(\/|$)/.test(p))
     return `${method} ${p.replace(/^\/acceptance\/repos\/[^/]+\/log$/, "/acceptance/repos/{n}/log")}`;
   const api = /^\/api(\/.*)$/.exec(p);
-  if (api) {
+  if (api !== null) {
     let s = must(api[1], "the path under /api")
       .replace(
         /^\/admin\/(orgs|repos)\/[^/]+/,
@@ -352,7 +353,7 @@ function mcpRouteOf(body: unknown): string {
   try {
     m = typeof body === "string" ? JSON.parse(body) : null;
   } catch {}
-  if (!m || Array.isArray(m) || typeof m.method !== "string")
+  if (m === null || Array.isArray(m) || typeof m.method !== "string")
     return "MCP (not a request)";
   const method = m.method;
   if (method === "tools/call") {
@@ -395,19 +396,19 @@ export function installRecorder(base: string) {
       );
       const cond = hdrs.has("if-none-match") || hdrs.has("if-modified-since");
       const k =
-        r && res.status === 304
+        r !== null && res.status === 304
           ? `${r} (304)`
-          : r && cond && res.status === 200
+          : r !== null && cond && res.status === 200
             ? `${r} (conditional 200)`
             : r;
-      if (k) {
+      if (k !== null) {
         const h = res.headers.get(HEADER);
         if (h === null || !/^\d+$/.test(h))
           missing.push(`${k} (${u.pathname}${u.search}) → ${res.status}`);
         else {
           const n = Number(h);
           const c = costs.get(k);
-          if (!c || n > c.max)
+          if (c === undefined || n > c.max)
             costs.set(k, {
               max: n,
               path: `${u.pathname}${u.search}`,
@@ -592,7 +593,11 @@ export async function budgetChecks(h: Helpers) {
     "budget: v3 accounts, orgs, teams and repositories at the largest pages",
     async () => {
       const get = async (path: string, who: Account | null = owner) => {
-        const r = await call("GET", path, who ? bearer(who) : { auth: "" });
+        const r = await call(
+          "GET",
+          path,
+          who !== null ? bearer(who) : { auth: "" },
+        );
         expect(
           r.status === 200,
           `GET ${path} → ${r.status} ${r.text.slice(0, 200)}`,
@@ -606,7 +611,7 @@ export async function budgetChecks(h: Helpers) {
       const next = /<([^>]+)>; rel="next"/.exec(
         p1.headers.get("link") ?? "",
       )?.[1];
-      expect(next, "a next link");
+      expect(next !== undefined, "a next link");
       await get(new URL(next).pathname + new URL(next).search);
       await get(`${V}/user/orgs?per_page=100`, person(0));
       await get(`${V}/users/${owner.name}`, null);
@@ -920,14 +925,14 @@ export async function auditCheck(opts: {
   const { check, plans = false } = opts;
   const expect: Helpers["expect"] = opts.expect; // an assertion function must be called through an annotated name
   const table = [...costs.entries()].sort(([a], [b]) => a.localeCompare(b));
-  if (process.env.BUDGET_TABLE)
+  if ((process.env.BUDGET_TABLE ?? "") !== "")
     for (const [k, c] of table)
       console.log(`budget ${c.max}\t${k}\t${c.path} → ${c.status}`);
   await check(
     `budget: ${table.length} platform routes held to their ceilings; the counter header on every response`,
     async () => {
       expect(
-        !missing.length,
+        missing.length === 0,
         `no ${HEADER} header: ${missing.slice(0, 10).join("; ")}`,
       );
       // A 304, and HEAD (GET without the body), are held to the GET's ceiling; a conditional 200 to
@@ -951,7 +956,7 @@ export async function auditCheck(opts: {
         ([k, c]) => ceiling(k) === undefined || c.max > ceiling(k)!,
       );
       expect(
-        !over.length,
+        over.length === 0,
         over
           .map(
             ([k, c]) =>

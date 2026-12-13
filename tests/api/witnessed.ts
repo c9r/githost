@@ -25,7 +25,7 @@ interface Pull {
   head: { sha: string };
   merged: boolean;
   mergeable_state: string;
-  merge_blockers?: Blocker[];
+  merge_blockers?: Blocker[] | undefined;
 }
 interface RequiredCheck {
   context: string;
@@ -51,7 +51,8 @@ interface Rule {
 interface QueueEntry {
   pull_number: number;
   state: string;
-  merge_group: { head_sha: string };
+  /** null until its group is built. */
+  merge_group: { head_sha: string } | null;
   checks?: {
     contexts?: {
       name: string;
@@ -106,7 +107,7 @@ export async function witnessedChecks(t: Helpers) {
 
   const wait = async <V>(
     f: () => Promise<V> | V,
-    okf: (v: V) => unknown,
+    okf: (v: V) => boolean,
     what: string,
     ms = 60_000,
   ): Promise<V> => {
@@ -137,7 +138,7 @@ export async function witnessedChecks(t: Helpers) {
       res.status === status,
       `POST ${path} → ${res.status} ${text}, want ${status}`,
     );
-    return text ? JSON.parse(text) : null;
+    return text !== "" ? JSON.parse(text) : null;
   };
   /** Play githost's runner: the dispatch for `sha` registers a run with one job, `gate`, which passes. */
   const runGate = async (sha: string) => {
@@ -146,7 +147,7 @@ export async function witnessedChecks(t: Helpers) {
         runner.dispatches.find(
           (x) => x.repo === `acceptance/${R}` && x.sha === sha,
         ),
-      Boolean,
+      (x) => x !== undefined,
       `dispatch for ${sha.slice(0, 7)}`,
     ))! as Dispatch;
     const reg = await internal(
@@ -297,7 +298,7 @@ export async function witnessedChecks(t: Helpers) {
         (r) =>
           r.json.merge_blockers?.some(
             (b) => b.rule === "required_check_source",
-          ),
+          ) === true,
         "required_check_source",
       );
       const b = blocked.json.merge_blockers!.find(
@@ -399,20 +400,26 @@ export async function witnessedChecks(t: Helpers) {
         ok<MergeQueue>("GET", v3("/merge-queue?branch=main"), {
           auth: bearer(alice),
         });
-      const groupOf = async (n: number) =>
-        (
-          await wait(
-            queue,
-            (x) =>
-              x.entries.some(
-                (e) =>
-                  e.pull_number === n &&
-                  e.state === "AWAITING_CHECKS" &&
-                  e.merge_group,
-              ),
-            `group for #${n}`,
-          )
-        ).entries.find((e) => e.pull_number === n)!;
+      /** #n's merge group, once it is built and awaiting checks. */
+      const groupOf = async (n: number) => {
+        const q = await wait(
+          queue,
+          (x) =>
+            x.entries.some(
+              (e) =>
+                e.pull_number === n &&
+                e.state === "AWAITING_CHECKS" &&
+                e.merge_group !== null,
+            ),
+          `group for #${n}`,
+        );
+        const group = must(
+          q.entries.find((e) => e.pull_number === n),
+          `#${n}'s entry`,
+        ).merge_group;
+        if (group === null) throw new Error(`#${n}: no merge group`);
+        return group;
+      };
       const merged = async (n: number) => (await pull(n)).json.merged;
 
       eq((await protect(15368, true)).status, 200, "protect with a queue");
@@ -428,8 +435,8 @@ export async function witnessedChecks(t: Helpers) {
         true,
         "enqueued",
       );
-      const e = await groupOf(p.number);
-      await report(e.merge_group.head_sha);
+      const g = await groupOf(p.number);
+      await report(g.head_sha);
       const held = await wait(
         queue,
         (x) =>
@@ -450,8 +457,12 @@ export async function witnessedChecks(t: Helpers) {
         false,
         "a report alone doesn't land the group",
       );
-      await runGate(e.merge_group.head_sha);
-      await wait(() => merged(p.number), Boolean, "landed on the runner's job");
+      await runGate(g.head_sha);
+      await wait(
+        () => merged(p.number),
+        (m) => m,
+        "landed on the runner's job",
+      );
 
       eq((await protect(null, true)).status, 200, "queue, any source");
       const q = await branchPr("queued-report");
@@ -467,10 +478,10 @@ export async function witnessedChecks(t: Helpers) {
         "enqueued",
       );
       const f = await groupOf(q.number);
-      await report(f.merge_group.head_sha);
+      await report(f.head_sha);
       await wait(
         () => merged(q.number),
-        Boolean,
+        (m) => m,
         "a reported group lands under null",
       );
       // Leave main as other parts expect nothing of it: this repository is the test's own.

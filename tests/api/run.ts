@@ -68,7 +68,7 @@ interface Pull {
 }
 interface PullsPage {
   pulls: { id: number; source: string; repo: string }[];
-  cursor?: string;
+  cursor: string | null;
 }
 interface SearchRepo {
   full_name: string;
@@ -96,7 +96,7 @@ interface SearchItem {
   repository: SearchRepo;
   user: { login: string };
   labels: { name: string }[];
-  pull_request?: { merged_at?: string };
+  pull_request?: { merged_at: string | null } | undefined;
   text_matches: {
     fragment: string;
     matches: { indices: [number, number] }[];
@@ -116,11 +116,16 @@ interface IndexStatus {
   documents: number;
   stats: { subrequests: number };
 }
+/** A token as GET /api/v3/user/tokens lists it: never with its secret (`token`), which only the mint returns. */
 interface Tok {
-  token: string;
   id: number;
-  expires_at?: string;
-  last_used_at?: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  token?: string | undefined;
+}
+/** A token as POST /api/v3/user/tokens mints it: with its secret. */
+interface Minted extends Tok {
+  token: string;
 }
 interface RepoRow {
   name: string;
@@ -203,11 +208,16 @@ interface Review {
   state: string;
 }
 
+/** The environment's `name`, or `fallback` when it's unset or empty. */
+function envOr(name: string, fallback: string): string {
+  const v = process.env[name];
+  return v === undefined || v === "" ? fallback : v;
+}
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve")
   ? await servePort()
-  : Number(process.env.PORT || 8790);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
+  : Number(envOr("PORT", "8790"));
+const TOKEN = envOr("ACCEPTANCE_TOKEN", "api-test-token");
 const BASE = `http://127.0.0.1:${PORT}`;
 // Platform's subrequest audit records every request this run makes (tests/api/budget.ts).
 installRecorder(BASE);
@@ -220,7 +230,7 @@ console.log(`scratch: ${tmp}`);
 // mustn't leave a server or its state behind.
 let serverPid: number | null = null;
 process.on("exit", () => {
-  if (serverPid)
+  if (serverPid !== null)
     try {
       process.kill(-serverPid, "SIGTERM");
     } catch {}
@@ -277,16 +287,17 @@ const argOf = (k: string): string | undefined =>
 const listOf = (k: string): string[] =>
   (argOf(k) ?? "").split(",").filter(Boolean);
 const skip = listOf("--skip");
-const shard = argOf("--shard")
-  ? new Set(listOf("--shard"))
-  : skip.length
-    ? new Set(PARTS.filter((p) => !skip.includes(p)))
-    : null;
-if (shard) {
+const shard =
+  (argOf("--shard") ?? "") !== ""
+    ? new Set(listOf("--shard"))
+    : skip.length > 0
+      ? new Set(PARTS.filter((p) => !skip.includes(p)))
+      : null;
+if (shard !== null) {
   const unknown = [...listOf("--shard"), ...skip].filter(
     (p) => !PARTS.includes(p),
   );
-  if (unknown.length) {
+  if (unknown.length > 0) {
     console.error(
       `error: unknown part ${unknown.join(", ")} (parts: ${PARTS.join(", ")})`,
     );
@@ -295,7 +306,7 @@ if (shard) {
   const missing = [...shard].flatMap((p) =>
     (NEEDS[p] ?? []).filter((n) => !shard.has(n)).map((n) => `${p} needs ${n}`),
   );
-  if (missing.length) {
+  if (missing.length > 0) {
     console.error(
       `error: --shard ${[...shard].join(",")}: ${missing.join("; ")}`,
     );
@@ -306,8 +317,9 @@ if (shard) {
 let partName: string | null = null;
 let partT0 = 0;
 function part(name: string | null): boolean {
-  if (partName) console.log(`INFO part ${partName}: ${Date.now() - partT0} ms`);
-  partName = name && (!shard || shard.has(name)) ? name : null;
+  if (partName !== null)
+    console.log(`INFO part ${partName}: ${Date.now() - partT0} ms`);
+  partName = name !== null && (shard === null || shard.has(name)) ? name : null;
   partT0 = Date.now();
   return partName !== null;
 }
@@ -349,7 +361,8 @@ const sh: Helpers["sh"] = (cmd, args, cwd) => {
       },
       (err, stdout, stderr) =>
         resolve({
-          code: err ? (typeof err.code === "number" ? err.code : 1) : 0,
+          code:
+            err !== null ? (typeof err.code === "number" ? err.code : 1) : 0,
           stdout,
           stderr,
         }),
@@ -358,7 +371,7 @@ const sh: Helpers["sh"] = (cmd, args, cwd) => {
 };
 const git: Helpers["git"] = async (cwd, ...args) => {
   const r = await sh("git", args, cwd);
-  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 };
 
@@ -385,14 +398,14 @@ async function oldTreeBody(
   }[] = [];
   let truncated = false;
   const stack: [string, string][] = [["", root]];
-  walk: while (stack.length) {
+  walk: while (stack.length > 0) {
     const [dir, tid] = stack.pop()!;
     const r = await new Promise<string>((res, rej) =>
       execFile(
         "git",
         ["ls-tree", "-z", "-l", tid],
         { cwd, maxBuffer: 1 << 28 },
-        (e, so) => (e ? rej(e) : res(so)),
+        (e, so) => (e !== null ? rej(e) : res(so)),
       ),
     );
     for (const line of r.split("\0").filter(Boolean)) {
@@ -406,7 +419,7 @@ async function oldTreeBody(
         string,
         string,
       ];
-      const path = dir ? `${dir}/${name}` : name;
+      const path = dir !== "" ? `${dir}/${name}` : name;
       if (recursive && type === "tree") stack.push([path, oid]);
       out.push({
         path,
@@ -451,7 +464,7 @@ const call: Call = async <T>(
   const res = await fetch(BASE + path, {
     method,
     headers: {
-      ...(auth ? { authorization: auth } : {}),
+      ...(auth !== null && auth !== "" ? { authorization: auth } : {}),
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
       ...headers,
     },
@@ -601,7 +614,7 @@ async function main() {
         `expected refusal, got ${r.code} ${r.stderr}`,
       );
     });
-    if (server && process.env.GITHOST_DEV_CLOCK !== "1")
+    if (server !== null && process.env.GITHOST_DEV_CLOCK !== "1")
       await check(
         "the dev hooks (demo clock, R2 listing) are off unless serve was asked for them",
         async () => {
@@ -727,9 +740,11 @@ async function main() {
               method,
               headers: {
                 authorization: bearer(who),
-                ...(body ? { "content-type": "application/json" } : {}),
+                ...(body !== undefined
+                  ? { "content-type": "application/json" }
+                  : {}),
               },
-              body: body ? JSON.stringify(body) : null,
+              body: body !== undefined ? JSON.stringify(body) : null,
             });
             const text = await r.text();
             expect(
@@ -854,7 +869,7 @@ async function main() {
       );
       const e = f.events.find((x) => x.repo === R);
       expect(
-        e &&
+        e !== undefined &&
           e.body === "please add b" &&
           e.agent === rita.name &&
           e.number === rid,
@@ -1346,7 +1361,7 @@ async function main() {
         auth: bearer(alice),
       });
       expect(
-        act.events.length && act.events.every((e) => e.agent === rita.name),
+        act.events.length > 0 && act.events.every((e) => e.agent === rita.name),
         "activity",
       );
     });
@@ -1470,7 +1485,7 @@ async function main() {
             "repository.html_url is GitHub's /<owner>/<name>",
           );
           console.log(
-            `INFO webhook: push to first delivery ${pushes[0] && Date.now() - t0} ms (incl. 1 s retry)`,
+            `INFO webhook: push to first delivery ${Date.now() - t0} ms (incl. 1 s retry)`,
           );
           // The receiver answers before the attempt is recorded: poll the log until it has it.
           const log = await until(
@@ -2035,7 +2050,7 @@ async function main() {
           body: { owner: tess.name, name: "other" },
         });
         const mint = (body: object) =>
-          ok<Tok>("POST", "/api/v3/user/tokens", {
+          ok<Minted>("POST", "/api/v3/user/tokens", {
             auth: `token ${tess.token}`,
             body,
           });
@@ -2047,7 +2062,7 @@ async function main() {
         expect(
           /^ghp_[A-Za-z0-9_-]{43}/.test(ro.token) &&
             ro.token.endsWith(tess.name) &&
-            ro.expires_at,
+            ro.expires_at !== null,
           `format ${JSON.stringify(ro)}`,
         );
         const remote = (t: string, repo: Made) =>
@@ -2126,8 +2141,8 @@ async function main() {
           auth: bearer(tess),
         });
         expect(
-          list.some((t) => t.id === ro.id && t.last_used_at) &&
-            !list.some((t) => t.token),
+          list.some((t) => t.id === ro.id && t.last_used_at !== null) &&
+            !list.some((t) => t.token !== undefined),
           `list ${JSON.stringify(list)}`,
         );
         await ok("DELETE", `/api/v3/user/tokens/${ro.id}`, {
@@ -2346,14 +2361,14 @@ async function main() {
         for (let i = 0; i < 20; i++) {
           const page = await ok<PullsPage>(
             "GET",
-            `/api/pulls?state=open&order=waiting&limit=25${after ? `&after=${encodeURIComponent(after)}` : ""}`,
+            `/api/pulls?state=open&order=waiting&limit=25${after !== "" ? `&after=${encodeURIComponent(after)}` : ""}`,
             { auth: bearer(rita) },
           );
           expect(page.pulls.length <= 25, "page cap");
           seen += page.pulls.filter((r) =>
             r.repo.startsWith(`scale-${R}`),
           ).length;
-          if (!page.cursor) break;
+          if (page.cursor === null) break;
           after = page.cursor;
         }
         eq(seen, N, "pull requests across pages");
@@ -2458,12 +2473,12 @@ async function main() {
       failures++;
       console.log(`FAIL collab setup: ${(e as Error).message}`);
     });
-    if (collabRepo)
+    if (collabRepo !== undefined)
       await pullsEngine(t, collabRepo).catch((e) => {
         failures++;
         console.log(`FAIL pulls engine setup: ${(e as Error).message}`);
       });
-    if (collabRepo)
+    if (collabRepo !== undefined)
       await protection(t, collabRepo).catch((e) => {
         failures++;
         console.log(`FAIL protection setup: ${(e as Error).message}`);
@@ -2511,7 +2526,7 @@ async function main() {
     // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.
     await (await import("./code-budget.ts")).run(helpers);
     // Needs the demo clock, so it serves its own host on a free port (tests/api/forks-gc.ts).
-    if (server)
+    if (server !== null)
       await check(
         "forks: the parent's repack and collection keep packs a fork lists (own host, demo clock)",
         async () => {
@@ -2544,7 +2559,7 @@ async function main() {
 
     // The repack merge cap (#124): a streamed clone after a merge around a frozen pack. Serves its
     // own host with a tiny cap (tests/api/repack-cap.ts).
-    if (server)
+    if (server !== null)
       await check(
         "forks: a streamed clone is complete after a merge around a frozen pack (own host, 200 KB cap)",
         async () => {
@@ -2653,7 +2668,7 @@ async function main() {
           }
       },
     );
-  if (partName === "limits" && server)
+  if (partName === "limits" && server !== null)
     await check(
       "limits: rate limits end to end (own host, tiny limits): headers, 403/429, reset, free 304s, caps, admin, anonymous, git charged, Octokit throttling",
       async () => {
@@ -2688,7 +2703,7 @@ async function main() {
 
   // ---- part "plans": plans on a host of its own with tiny plans (tests/api/plans.ts).
   // That they're off without PLANS is part "accounts"' check, on this host. ----
-  if (part("plans") && server)
+  if (part("plans") && server !== null)
     await check(
       "plans: end to end (own host, tiny plans): each limit at its boundary, git's and GitHub's refusals, months, plan changes, exact counters under concurrent pushes",
       async () => {
@@ -2929,7 +2944,7 @@ async function main() {
         `/api/v3/search/${kind}?q=${encodeURIComponent(q)}${extra}`,
         { auth: bearer(who) },
       );
-    const eventually = async (fn: () => Promise<unknown>, what: string) => {
+    const eventually = async (fn: () => Promise<boolean>, what: string) => {
       for (
         let t = Date.now();
         Date.now() - t < 60_000;
@@ -2964,14 +2979,14 @@ async function main() {
         expect(r.status === 200, `status ${r.status} ${r.text}`);
         eq(Number(r.headers.get("x-githost-subrequests")), 2, "subrequests");
         const it = r.json.items.find((i) => i.name === M);
-        expect(it, `found ${M}: ${r.text}`);
+        expect(it !== undefined, `found ${M}: ${r.text}`);
         eq(
           [it.full_name, it.default_branch, it.private],
           [`acceptance/${M}`, "main", true],
           "item",
         );
         expect(
-          it.pushed_at && !Number.isNaN(Date.parse(it.pushed_at)),
+          it.pushed_at !== null && !Number.isNaN(Date.parse(it.pushed_at)),
           "pushed_at",
         );
         expect(
@@ -3240,7 +3255,8 @@ async function main() {
         );
         const it = r.json.items.find((i) => i.number === pr.number)!;
         expect(
-          it.pull_request?.merged_at &&
+          it.pull_request !== undefined &&
+            it.pull_request.merged_at !== null &&
             it.state === "closed" &&
             it.repository.full_name === `acceptance/${I}`,
           `pr item ${JSON.stringify(it)}`,
@@ -3694,7 +3710,7 @@ async function main() {
           headers: Record<string, string> = {},
         ) =>
           call("GET", path, {
-            auth: who ? bearer(who) : `Bearer ${TOKEN}`,
+            auth: bearer(who),
             headers,
           }).then((r) => (cost(route, r), r));
         const q = (s: string) => encodeURIComponent(s);
@@ -3780,14 +3796,14 @@ async function main() {
   } // part "search"
   part(null);
 
-  if (server)
+  if (server !== null)
     await check(
       "serve: stopping it leaves no state directory behind (nothing writes there after it's removed)",
       async () => {
         const state = /state in (\S+?)\)/.exec(
           readFileSync(join(tmp, "serve.log"), "utf8"),
         )?.[1];
-        expect(state, "serve didn't say where its state is");
+        expect(state !== undefined, "serve didn't say where its state is");
         process.kill(-server.pid!, "SIGTERM");
         // serve's group (pnpm and serve) is gone once serve has stopped its children and removed the state.
         const alive = () => {
@@ -3813,7 +3829,7 @@ async function main() {
     );
   // Collab's audit: every collab route any part called, and the collab queue's jobs from serve's
   // log (so it needs the host this run started, and runs before tmp goes).
-  if (part("collab") && server)
+  if (part("collab") && server !== null)
     await collabAuditCheck(t, readFileSync(join(tmp, "serve.log"), "utf8"));
   rmSync(tmp, { recursive: true, force: true });
   await auditCheck({ check, expect });
@@ -3823,8 +3839,8 @@ async function main() {
       `lag ${what} (ms, write returned → visible): n=${xs.length} median=${xs[xs.length >> 1]} max=${xs[xs.length - 1]}`,
     );
   }
-  console.log(failures ? `${failures} failed` : "all passed");
-  process.exit(failures ? 1 : 0);
+  console.log(failures > 0 ? `${failures} failed` : "all passed");
+  process.exit(failures > 0 ? 1 : 0);
 }
 interface Blame {
   ranges: { lines: number; commit: string }[];
@@ -3965,7 +3981,7 @@ async function codeReads({
     // Paging by cursor: one commit per page, following Link.
     const seen: string[] = [];
     let next: string | null = `${A}/commits?ref=main&path=a.txt&limit=1`;
-    while (next) {
+    while (next !== null) {
       const r: Resp<{ message: string }[]> = await call("GET", next, as);
       seen.push(...r.json.map((c) => c.message.trim()));
       next =
@@ -4091,7 +4107,7 @@ async function codeReads({
             : (await sh("tar", ["-tzf", f])).stdout;
         const files = list
           .split("\n")
-          .filter((l) => l && !l.endsWith("/"))
+          .filter((l) => l !== "" && !l.endsWith("/"))
           .sort();
         eq(
           files,
@@ -4190,7 +4206,7 @@ async function codeReads({
           `git/trees${q}`,
         );
         expect(
-          r.text === (await oldTreeBody(w, "main", !!q, `${BASE}${V}`)),
+          r.text === (await oldTreeBody(w, "main", q !== "", `${BASE}${V}`)),
           `git/trees${q}: not the old bytes: ${r.text.slice(0, 300)}`,
         );
       }
@@ -4299,7 +4315,7 @@ async function codeReads({
       const all = await subjects("main");
       const got: string[] = [];
       let next: string | null = `${V}/commits?sha=main&per_page=3`;
-      while (next) {
+      while (next !== null) {
         const r: Resp<V3Commit[]> = await call(
           "GET",
           next.replace(BASE, ""),
@@ -4415,13 +4431,17 @@ async function codeReads({
       });
       eq(x.hl[0], null, "hunk header");
       expect(
-        x.hl.some((t) =>
-          t?.some(([cls, s]) => cls === "t-s" && s.includes("<script>")),
+        x.hl.some(
+          (t) =>
+            t !== null &&
+            t.some(([cls, s]) => cls === "t-s" && s.includes("<script>")),
         ),
         "the string token holds <script> as text",
       );
       expect(
-        x.hl.some((t) => t?.some(([, s]) => s.includes("onerror"))),
+        x.hl.some(
+          (t) => t !== null && t.some(([, s]) => s.includes("onerror")),
+        ),
         "the comment line is tokens too",
       );
       eq(
@@ -4693,7 +4713,7 @@ async function codeReads({
       // Pages: one branch per page, following Link, give every branch once.
       const seen: string[] = [];
       let next: string | null = `${A}/branches?per_page=1`;
-      while (next) {
+      while (next !== null) {
         const p: Resp<BranchPage> = await call("GET", next, as);
         seen.push(...p.json.branches.map((b) => b.name));
         next =
@@ -4737,7 +4757,7 @@ async function codeReads({
         const a = await call("GET", path, { ...as, headers });
         eq(a.status, 200, `${path} first`);
         const etag = a.headers.get("etag");
-        expect(etag, `${path}: ETag`);
+        expect(etag !== null, `${path}: ETag`);
         const b = await call("GET", path, {
           ...as,
           headers: { ...headers, "if-none-match": etag },
@@ -4803,10 +4823,8 @@ async function codeReads({
         headers: { "if-none-match": json },
       });
       eq(moved.status, 200, "after a push");
-      expect(
-        moved.headers.get("etag") && moved.headers.get("etag") !== json,
-        "a new ETag",
-      );
+      const etag = moved.headers.get("etag");
+      expect(etag !== null && etag !== "" && etag !== json, "a new ETag");
     },
   );
 }

@@ -80,7 +80,7 @@ export async function acceptanceChecks(h: Helpers) {
         eq(
           [u.status, u.json],
           [401, { error: "unauthorized" }],
-          `auth ${auth ? auth.split(" ")[0] : "none"}`,
+          `auth ${auth !== null ? auth.split(" ")[0] : "none"}`,
         );
       }
     },
@@ -129,7 +129,7 @@ export async function acceptanceChecks(h: Helpers) {
         eq(
           [u.status, u.json],
           [401, { error: "unauthorized" }],
-          `auth ${auth ? auth.split(" ")[0] : "none"}`,
+          `auth ${auth !== null ? auth.split(" ")[0] : "none"}`,
         );
       }
     },
@@ -208,7 +208,7 @@ export async function acceptanceChecks(h: Helpers) {
         eq(
           [u.status, u.json],
           [401, { error: "unauthorized" }],
-          `auth ${auth ? auth.split(" ")[0] : "none"}`,
+          `auth ${auth !== null ? auth.split(" ")[0] : "none"}`,
         );
       }
     },

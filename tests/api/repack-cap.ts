@@ -19,19 +19,22 @@ import type { ChildProcess } from "node:child_process";
 import type { Principal, ShResult } from "./types.ts";
 import { servePort } from "../port.ts";
 
+// An empty variable counts as unset.
+const env = (k: string): string | undefined =>
+  process.env[k] === "" ? undefined : process.env[k];
 const PORT = process.argv.includes("--serve")
   ? await servePort()
-  : Number(process.env.PORT || 8792);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
+  : Number(env("PORT") ?? 8792);
+const TOKEN = env("ACCEPTANCE_TOKEN") ?? "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 const CAP = 200_000;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(
-  join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-repack-cap-"),
+  join(env("GITHOST_TEST_TMP") ?? tmpdir(), "githost-repack-cap-"),
 );
 let failures = 0;
 
-const expect: (c: unknown, msg: string) => asserts c = (c, msg) => {
+const expect: (c: boolean, msg: string) => asserts c = (c, msg) => {
   if (!c) throw new Error(msg);
 };
 async function check(name: string, fn: () => Promise<void>) {
@@ -69,7 +72,7 @@ const sh = (
       },
       (err, stdout, stderr) =>
         resolve({
-          code: err ? ((err.code as number | undefined) ?? 1) : 0,
+          code: err !== null ? ((err.code as number | undefined) ?? 1) : 0,
           stdout,
           stderr,
         }),
@@ -77,7 +80,7 @@ const sh = (
   );
 async function git(cwd: string, ...args: string[]) {
   const r = await sh("git", args, cwd);
-  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
 async function ok<T = unknown>(
@@ -96,18 +99,19 @@ async function ok<T = unknown>(
   const text = await res.text();
   if (res.status >= 300)
     throw new Error(`${method} ${path} → ${res.status} ${text}`);
-  return text ? JSON.parse(text) : (null as T);
+  return text !== "" ? JSON.parse(text) : (null as T);
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Polls `fn` until it has an answer: false or null is "not yet".
 async function until<T>(
   what: string,
-  fn: () => Promise<T>,
+  fn: () => Promise<T | false | null>,
   ms = 60_000,
-): Promise<NonNullable<T>> {
+): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
-    if (v) return v;
+    if (v !== false && v !== null) return v;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(200);
   }
@@ -184,7 +188,7 @@ async function main() {
         writeFileSync(join(work, "base.txt"), lines.join("\n") + "\n");
         await commit("c0: small, unfrozen");
         const [p1] = await packs();
-        expect(p1, "c0 made a pack");
+        expect(p1 !== undefined, "c0 made a pack");
         lines[100] = "line 100: changed";
         writeFileSync(join(work, "base.txt"), lines.join("\n") + "\n");
         writeFileSync(join(work, "big.bin"), randomBytes(150_000));
@@ -238,7 +242,7 @@ async function main() {
       },
     );
   } finally {
-    if (server) {
+    if (server !== null) {
       try {
         process.kill(-server.pid!, "SIGTERM");
       } catch {}
@@ -246,8 +250,8 @@ async function main() {
         server.exitCode !== null ? r() : server.once("exit", () => r()),
       );
     }
-    if (!failures) rmSync(tmp, { recursive: true, force: true });
+    if (failures === 0) rmSync(tmp, { recursive: true, force: true });
   }
-  process.exit(failures ? 1 : 0);
+  process.exit(failures > 0 ? 1 : 0);
 }
 await main();

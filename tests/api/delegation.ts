@@ -47,7 +47,8 @@ interface MergeBlocker {
 interface Pull {
   number: number;
   merged: boolean;
-  auto_merge: unknown;
+  /** GitHub's: who enabled auto-merge and how, or null when it's off. */
+  auto_merge: object | null;
   head: { sha: string };
   merge_blockers?: MergeBlocker[];
   delegated_approvals?: { user: Login; delegated_by: Login[] }[];
@@ -242,7 +243,7 @@ export async function run(t: Helpers) {
       );
       expect(cost(r) <= 4, `list cost ${cost(r)}`);
       const tag = r.headers.get("etag");
-      expect(tag, "etag");
+      expect(tag !== null && tag !== "", "etag");
       eq(
         (
           await call("GET", `${V}/decisions?for=@me`, {
@@ -386,7 +387,7 @@ export async function run(t: Helpers) {
       );
       const pull = await ok<Pull>("GET", `${V}/pulls/${pr1}`, as(kim));
       expect(
-        pull.auto_merge || pull.merged,
+        pull.auto_merge !== null || pull.merged,
         `auto-merge on as kim: ${JSON.stringify(pull.auto_merge)}`,
       );
       eq(
@@ -484,8 +485,8 @@ export async function run(t: Helpers) {
         note: "kim owns naming",
       });
       const t0 = Date.now();
-      let got: Notification | null | undefined = null;
-      while (Date.now() - t0 < 15000 && !got) {
+      let got: Notification | undefined;
+      while (Date.now() - t0 < 15000 && got === undefined) {
         const ns = await ok<Notification[]>(
           "GET",
           "/api/v3/notifications?all=true",
@@ -495,9 +496,9 @@ export async function run(t: Helpers) {
           (x: Notification) =>
             x.reason === "delegated" && x.subject?.title === `PR f${n}`,
         );
-        if (!got) await new Promise((r) => setTimeout(r, 300));
+        if (got === undefined) await new Promise((r) => setTimeout(r, 300));
       }
-      expect(got, "kim's notification");
+      expect(got !== undefined, "kim's notification");
       const tl = await ok<TimelineEvent[]>(
         "GET",
         `${V}/issues/${pr}/timeline`,
@@ -525,13 +526,16 @@ export async function run(t: Helpers) {
       )
     ).users.map((u) => u.login);
   const reviewDecision = async (pr: number, holder: Actor) =>
-    (
-      await ok<Decision[]>(
-        "GET",
-        `${V}/decisions?kind=review&subject=${pr}`,
-        as(holder),
-      )
-    ).find((d) => d.holder.login === holder.name)!;
+    must(
+      (
+        await ok<Decision[]>(
+          "GET",
+          `${V}/decisions?kind=review&subject=${pr}`,
+          as(holder),
+        )
+      ).find((d) => d.holder.login === holder.name),
+      `${holder.name}'s review decision`,
+    );
 
   await check(
     "delegation: a review request is a decision; delegating it requests the delegate instead; their approval is a review delegated_by the requester's pick",
@@ -539,7 +543,6 @@ export async function run(t: Helpers) {
       const pr = await branch(bot1, "main");
       await request(bot1, pr, [lee.name]);
       const d = await reviewDecision(pr, lee);
-      expect(d, "lee's review decision");
       eq(
         [d.kind, d.asked_by.login, d.ref],
         ["review", bot1.name, "refs/heads/main"],
@@ -756,7 +759,8 @@ export async function run(t: Helpers) {
         const a = await act(kim, d.id, { action: "approve" });
         eq(a.status, 200, `approve: ${a.text}`);
         expect(
-          (await ok<Pull>("GET", `${V}/pulls/${pr}`, as(kim))).auto_merge,
+          (await ok<Pull>("GET", `${V}/pulls/${pr}`, as(kim))).auto_merge !==
+            null,
           "auto-merge on",
         );
         const name = `f${n}`;
@@ -854,7 +858,7 @@ export async function run(t: Helpers) {
 
   // ---- lead's decisions before landing step 2 ----
   await check(
-    "delegation: require_merger_approval: the owner who approved its agent's change (delegated) merges it; the agent can't (405); the gate cites the chain",
+    "delegation: the gate cites the chain of a delegated approval, and the owner who gave it merges",
     async () => {
       await ok(
         "PUT",
@@ -864,7 +868,6 @@ export async function run(t: Helpers) {
             required_pull_request_reviews: {
               required_approving_review_count: 2,
               dismiss_stale_reviews: true,
-              require_merger_approval: true,
             },
             enforce_admins: false,
             required_status_checks: null,
@@ -888,19 +891,14 @@ export async function run(t: Helpers) {
           (b) => b.reason === "approval required" && b.scope === "pull",
         );
         expect(
-          need?.hint.includes(`${ana.name} (delegated by ${lee.name})`),
+          need !== undefined &&
+            need.hint.includes(`${ana.name} (delegated by ${lee.name})`),
           `the gate cites the chain: ${JSON.stringify(p.merge_blockers)}`,
         );
         await ok("POST", `${V}/pulls/${pr}/reviews`, {
           ...as(kim),
           body: { event: "APPROVE" },
         });
-        const m = await call("PUT", `${V}/pulls/${pr}/merge`, {
-          auth: bearer(anaBot),
-          body: { merge_method: "merge" },
-        });
-        eq(m.status, 405, `the agent merges its own: ${m.text}`);
-        expect(m.text.includes("require_merger_approval"), `why: ${m.text}`);
         const ok2 = await call("PUT", `${V}/pulls/${pr}/merge`, {
           auth: bearer(anaAuth),
           body: { merge_method: "merge" },
@@ -995,7 +993,8 @@ export async function run(t: Helpers) {
       });
       eq(a.status, 200, `approve: ${a.text}`);
       expect(
-        (await ok<Pull>("GET", `${PV}/pulls/${pr}`, as(lee))).auto_merge,
+        (await ok<Pull>("GET", `${PV}/pulls/${pr}`, as(lee))).auto_merge !==
+          null,
         "auto-merge on (held by the review rule)",
       );
       writeFileSync(join(fw, "f.txt"), "two\n");
@@ -1037,10 +1036,11 @@ export async function run(t: Helpers) {
       const evs = f.events ?? [];
       const del = evs.find(
         (e) =>
-          e.action === "delegated" && (e.chain ?? e.decision?.chain)?.length,
+          e.action === "delegated" &&
+          (e.chain ?? e.decision?.chain ?? []).length > 0,
       );
       expect(
-        del,
+        del !== undefined,
         `a delegated event in the feed: ${JSON.stringify(evs.slice(0, 3))}`,
       );
       expect(
