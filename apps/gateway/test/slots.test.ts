@@ -495,7 +495,8 @@ describe("muting a repository", () => {
           .exec<{ key: string }>("SELECT key FROM slots ORDER BY key")
           .toArray()
           .map((r) => r.key),
-      ).toEqual(["acme/we|Issue|12", "acme/web2|Issue|12"]);
+        // "2" sorts before "|".
+      ).toEqual(["acme/web2|Issue|12", "acme/we|Issue|12"]);
     });
   });
 });
