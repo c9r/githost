@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.8 (2026-12-13, 62237bff)
+
 - **Fix — scale:** `GET /api/agents` read every account in the directory database for anyone not a site administrator (a scan, not an index), and an administrator's lists, `repo:` and `user:` searches looked repositories up by lowercased name without an index. Each is now found by an index, and a test holds every such query to its plan. **Migrations:** accounts database 9 (indexes, and the `agents` view's `name_lc`). No action needed.
 - **Development:** `pnpm install` reuses the native engine and runner binaries across checkouts. A build keeps what it compiles in a per-user cache (`~/Library/Caches/githost/bin` on macOS, `~/.cache/githost/bin` on Linux, or under `$XDG_CACHE_HOME`), and a fresh clone of the same Rust sources copies them instead of compiling for about three minutes. Only your own builds fill it, nothing is downloaded into it, and a cache directory others can write is not used. `GITHOST_BIN_CACHE=off` turns it off ([Building githost locally](docs/contributing/building.md)). No action needed.
 - **Development:** the gate's lint suite runs `pnpm lint`, the whole of `.oxlintrc.json`, type-aware: strict booleans with no allowances, no unnecessary conditions or type assertions, no `any` or unsafe use of one, type-only imports. A declaration file may name a module's types with `import()`. `pnpm lint:correctness` and `lint:gate` are gone. No action needed.
