@@ -3,7 +3,13 @@
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "../../../gateway/src/budget";
-import { collabApi, type ListPage, type Pull } from "./collab";
+import {
+  collabApi,
+  type CommitProvenance,
+  type ListPage,
+  type Pull,
+} from "./collab";
+import type { Board, DecisionPage, Record as RecordSummary } from "./record";
 
 export type Kind = "agent" | "human" | "admin";
 export type Role = "reader" | "writer" | "admin";
@@ -203,8 +209,12 @@ export interface Commit {
   message: string;
   pushedBy: { agent: string; at: number } | null;
   /** Who pushed it, for whom, and the sessions behind it (docs/api/record.md "Provenance"), where the API joins it. */
-  provenance?: import("./collab").CommitProvenance;
+  provenance?: CommitProvenance | undefined;
 }
+/** A string that says something: not absent, not null, not "". */
+const given = (s: string | null | undefined): s is string =>
+  s !== undefined && s !== null && s !== "";
+
 export interface DiffFile {
   path: string;
   oldPath: string | null;
@@ -837,7 +847,7 @@ function qs(q: Query = {}): string {
   for (const [k, v] of Object.entries(q))
     if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
   const s = p.toString();
-  return s ? `?${s}` : "";
+  return s !== "" ? `?${s}` : "";
 }
 
 const seg = encodeURIComponent;
@@ -874,10 +884,10 @@ export function api(
   ): Promise<{ data: T; headers: Headers }> {
     budget?.spend(`API ${method} ${path}`);
     const headers = new Headers({ accept, ...extra });
-    if (session) headers.set("authorization", `Bearer ${session}`);
+    if (given(session)) headers.set("authorization", `Bearer ${session}`);
     if (body !== undefined) headers.set("content-type", "application/json");
     const bm = bookmarks?.header();
-    if (bm) headers.set(BOOKMARK_HEADER, bm);
+    if (given(bm)) headers.set(BOOKMARK_HEADER, bm);
     const req = new Request(`http://gateway/api${path}${qs(query)}`, {
       method,
       headers,
@@ -898,15 +908,14 @@ export function api(
     const text = await res.text();
     let data: unknown = null;
     try {
-      data = text ? JSON.parse(text) : null;
+      data = text !== "" ? JSON.parse(text) : null;
     } catch {
       /* not JSON */
     }
     if (!res.ok) {
-      const obj = (data && typeof data === "object" ? data : {}) as Record<
-        string,
-        unknown
-      >;
+      const obj = (
+        typeof data === "object" && data !== null ? data : {}
+      ) as Record<string, unknown>;
       const msg =
         typeof obj.error === "string"
           ? obj.error
@@ -923,7 +932,7 @@ export function api(
     query?: Query,
     accept?: string,
   ): Promise<ListPage<T>> {
-    const { data, headers } = await send<T[]>(
+    const { data, headers } = await send<T[] | null>(
       "GET",
       path,
       query,
@@ -933,12 +942,14 @@ export function api(
     const link = headers.get("link") ?? "";
     const rel = (r: string) => {
       const m = new RegExp(`<([^>]*)>; rel="${r}"`).exec(link);
-      const n = m
-        ? Number(new URL(m[1]!, "http://x").searchParams.get("page"))
-        : NaN;
+      const n =
+        m !== null
+          ? Number(new URL(m[1]!, "http://x").searchParams.get("page"))
+          : NaN;
       return Number.isFinite(n) ? n : null;
     };
-    const page = Number(query?.page ?? 1) || 1;
+    const asked = Number(query?.page ?? 1);
+    const page = asked !== 0 && !Number.isNaN(asked) ? asked : 1;
     return {
       items: data ?? [],
       page,
@@ -962,7 +973,7 @@ export function api(
   ): Promise<{ text: string; complete: boolean }> {
     budget?.spend(`API GET ${path}`);
     const headers = new Headers({ accept: "text/plain" });
-    if (session) headers.set("authorization", `Bearer ${session}`);
+    if (given(session)) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {
       res = await (
@@ -1012,9 +1023,10 @@ export function api(
         } = {},
       ) => {
         const { workflow, ...rest } = q;
-        const path = workflow
-          ? `${v3(r)}/actions/workflows/${seg(String(workflow))}/runs`
-          : `${v3(r)}/actions/runs`;
+        const path =
+          workflow !== undefined && workflow !== "" && workflow !== 0
+            ? `${v3(r)}/actions/workflows/${seg(String(workflow))}/runs`
+            : `${v3(r)}/actions/runs`;
         return call<{ total_count: number; workflow_runs: CiRun[] }>(
           "GET",
           path,
@@ -1027,7 +1039,7 @@ export function api(
       jobs: (r: string, id: string | number, attempt?: number) =>
         call<{ total_count: number; jobs: CiJob[] }>(
           "GET",
-          attempt
+          attempt !== undefined && attempt !== 0
             ? `${v3(r)}/actions/runs/${seg(String(id))}/attempts/${attempt}/jobs`
             : `${v3(r)}/actions/runs/${seg(String(id))}/jobs`,
           { per_page: 100 },
@@ -1090,7 +1102,7 @@ export function api(
         }),
       /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
       commitStates: (r: string, shas: string[]) =>
-        shas.length
+        shas.length > 0
           ? call<{ states: Record<string, CommitCheckState> }>(
               "GET",
               `${v3(r)}/actions/commit-states`,
@@ -1230,7 +1242,7 @@ export function api(
       call<Decision>("POST", `${v3(r)}/decisions/${id}`, undefined, {
         action: "delegate",
         to,
-        ...(note ? { note } : {}),
+        ...(given(note) ? { note } : {}),
       }),
     /** Answer a held decision: approve (a merge decision turns on auto-merge as you) or feedback. */
     answerDecision: (
@@ -1241,7 +1253,7 @@ export function api(
     ) =>
       call<Decision>("POST", `${v3(r)}/decisions/${id}`, undefined, {
         action,
-        ...(note ? { note } : {}),
+        ...(given(note) ? { note } : {}),
       }),
     /** Ask someone to decide a merge (the author's "Ask ‹who› to decide"). */
     askDecision: (r: string, n: number, asked_of: string, question?: string) =>
@@ -1249,7 +1261,7 @@ export function api(
         kind: "merge",
         subject: n,
         asked_of,
-        ...(question ? { question } : {}),
+        ...(given(question) ? { question } : {}),
       }),
     /**
      * A signed-out page view of a public repository, from the address Cloudflare saw (the
@@ -1283,12 +1295,12 @@ export function api(
       ) =>
         call<NotificationThread[]>(
           "GET",
-          q.repo
+          given(q.repo)
             ? `/v3/repos/${repoSeg(q.repo)}/notifications`
             : "/v3/notifications",
           {
-            all: q.all ? "true" : undefined,
-            participating: q.participating ? "true" : undefined,
+            all: q.all === true ? "true" : undefined,
+            participating: q.participating === true ? "true" : undefined,
             page: q.page,
             per_page: q.per_page,
           },
@@ -1296,7 +1308,7 @@ export function api(
       /** Account notices (a plan's warnings, billing; githost's GET /api/v3/user/notices): no repository. */
       notices: (q: { all?: boolean } = {}) =>
         call<AccountNotice[]>("GET", "/v3/user/notices", {
-          all: q.all ? "true" : undefined,
+          all: q.all === true ? "true" : undefined,
           per_page: 20,
         }),
       read: (id: string) =>
@@ -1312,7 +1324,7 @@ export function api(
       readAll: (repo?: string | null) =>
         call<unknown>(
           "PUT",
-          repo
+          given(repo)
             ? `/v3/repos/${repoSeg(repo)}/notifications`
             : "/v3/notifications",
           undefined,
@@ -1390,10 +1402,7 @@ export function api(
       call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
     /** The pull requests that landed as this commit (merge, squash or rebase), and open ones headed at it. */
     commitPulls: (r: string, oid: string) =>
-      call<import("./collab").Pull[]>(
-        "GET",
-        `${v3(r)}/commits/${seg(oid)}/pulls`,
-      ),
+      call<Pull[]>("GET", `${v3(r)}/commits/${seg(oid)}/pulls`),
     tree: (r: string, q: { ref?: string; path?: string; limit?: number }) =>
       call<Tree>("GET", `${repo(r)}/tree`, q),
     /** The directory's README, or null when it has none. */
@@ -1409,23 +1418,23 @@ export function api(
       }),
     /** The record summary (docs/api/record.md "The record summary"): one Repo DO read; 404 without `.githost/`. */
     record: (r: string, project = "") =>
-      call<import("./record").Record>(
+      call<RecordSummary>(
         "GET",
         `${repo(r)}/record`,
-        project ? { project } : undefined,
+        project !== "" ? { project } : undefined,
       ),
     blob: (r: string, q: { ref?: string; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
     /** One decision file, with what this viewer may do (docs/api/record.md "Decisions"): 404 when there's none at `path`. */
     /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
     board: (r: string, project = "") =>
-      call<import("./record").Board>(
+      call<Board>(
         "GET",
         `${repo(r)}/record/board`,
         project !== "" ? { project } : undefined,
       ),
     decision: (r: string, path: string) =>
-      call<import("./record").DecisionPage>(
+      call<DecisionPage>(
         "GET",
         `${repo(r)}/decisions/${path.split("/").map(seg).join("/")}`,
       ),
@@ -1477,7 +1486,7 @@ export function api(
       )?.[1];
       return {
         commits: data,
-        next: link
+        next: given(link)
           ? new URL(link, "http://x").searchParams.get("cursor")
           : null,
       };
@@ -1488,13 +1497,13 @@ export function api(
       r: string,
       q: { after?: string; per_page?: number } = {},
     ): Promise<{ items: unknown[]; next: string | null; trimmed: boolean }> => {
-      const { data, headers } = await send<unknown[]>(
+      const { data, headers } = await send<unknown[] | null>(
         "GET",
         `${v3(r)}/collaborators`,
         {
           affiliation: "all",
           per_page: q.per_page ?? 100,
-          ...(q.after ? { after: q.after } : {}),
+          ...(given(q.after) ? { after: q.after } : {}),
         },
       );
       const link = /<([^>]+)>;\s*rel="next"/.exec(
@@ -1503,7 +1512,9 @@ export function api(
       // Trimmed: a reader outside the owning org sees direct grants, the owner and admins, not the org's members and teams.
       return {
         items: data ?? [],
-        next: link ? new URL(link, "http://x").searchParams.get("after") : null,
+        next: given(link)
+          ? new URL(link, "http://x").searchParams.get("after")
+          : null,
         trimmed: headers.get("x-githost-people") === "trimmed",
       };
     },
@@ -1529,7 +1540,7 @@ export function api(
 
     /** Who works in the viewer's space, or with `org` in that org's (its members only). */
     agents: (org?: string) =>
-      call<Principal[]>("GET", "/agents", org ? { org } : undefined),
+      call<Principal[]>("GET", "/agents", given(org) ? { org } : undefined),
     /** Rotate: a new token, the old one and every session end at once (admin, or oneself). */
     rotateToken: (name: string) =>
       call<{ name: string; token: string }>(
