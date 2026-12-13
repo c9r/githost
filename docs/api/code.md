@@ -107,10 +107,14 @@ repositories they search with `repo:owner/name` (or `repo:<name>` for the accept
 ```
 
 Every named repository must exist and be readable by you, or the answer is 422 (GitHub's
-"cannot be searched" error; 401 when you aren't signed in), so an outsider learns nothing about
-a repository's existence or contents. Each `repo:` is one call to that repository, which checks
-your access and runs the query in the same call: a search costs your credential check, ≤5
-repository calls and, for code and commits, one engine call, **7 subrequests at most**.
+"cannot be searched" error), so an outsider learns nothing about a repository's existence or
+contents. **Signed out**, code, commit, and issue and pull request searches answer when every
+`repo:` names a public repository, as that repository's pages do, through the same scrub as any
+anonymous answer; a private or missing one answers 404, as its pages do, and a search without
+`repo:` asks for one (422), as signed in. Each `repo:` is one call to that repository, which
+checks your access and runs the query in the same call: a search costs your credential check (the
+anonymous limit, signed out), ≤5 repository calls and, for code and commits, one engine call,
+**7 subrequests at most**, signed in or out.
 Repository search (`/search/repositories`) stays across everything you can read. So does
 **your own involvement**: an issue search with no `repo:` whose person qualifiers all name you
 (`@me` or your login) or an agent you own is answered from your own inbox (see
