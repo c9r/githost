@@ -439,7 +439,11 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     const n = await drain(
       Q.notify,
       Array.from({ length: N }, (_, i) => ev(i)),
-      (sink) => envWith({ NOTIFY_DELIVER: sink, NOTIFY_QUEUE: sink }),
+      (sink) =>
+        envWith({
+          NOTIFY_DELIVER: sink,
+          NOTIFY_QUEUE: { send: (b: NotifyMessage) => sink.send(b) },
+        }),
     );
     // 51 deliveries an event (its 50 readers and the actor's look): a run fills at most MAX_SENDS
     // batches and an event cut short resumes in a message of its own (resume_after), so the runs are
