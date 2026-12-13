@@ -648,7 +648,7 @@ try {
       expect(Date.now() - t < 60_000, "atlas never indexed");
     }
     // The fork (an earlier check) holds the same README.md: wait for its index too. Named by repo:,
-    // a fork is searched (each result labelled by its repository; landmark-unique); fork:only keeps
+    // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps
     // just the forks. Without repo:, code search answers with the hint to add one.
     for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
       if ((await api<{ indexed: string | null }>("GET", "/api/v3/search/index/critic/atlas-fork")).indexed) break;
@@ -663,8 +663,8 @@ try {
       const r = await b.get(path);
       expect(r.status === 200, `${path}: status ${r.status}`);
       expect(r.html.includes("Search"), `${path}: heading`);
-      if (path === one) expect(/<mark[^>]*>toolkit<\/mark>/i.test(r.html) && r.html.includes('aria-label="Matches in README.md"'), `${path}: README.md with highlight, labelled by its path`);
-      if (path === both) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labelled by repository`);
+      if (path === one) expect(/<mark[^>]*>toolkit<\/mark>/i.test(r.html) && r.html.includes('aria-label="Matches in README.md"'), `${path}: README.md with highlight, labeled by its path`);
+      if (path === both) expect(r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: both README.md results, labeled by repository`);
       if (path === forks) expect(!r.html.includes('aria-label="Matches in acceptance/atlas/README.md"') && r.html.includes('aria-label="Matches in critic/atlas-fork/README.md"'), `${path}: only the fork`);
       if (path === moved) expect(r.html.includes("searched per repository") && r.html.includes('/search?q=toolkit&amp;type=code"'), `${path}: code is per repository, with links to repositories' search`);
       // The regex parser's message keeps its lines, so its caret points at the query.
@@ -720,7 +720,7 @@ try {
 
   // In a real browser (the platform's Chrome at $PROGRAM_BROWSER, or none: skipped): every page
   // fits a 390px phone without scrolling sideways, and axe-core finds nothing jsdom can't see
-  // (colour contrast, link-in-text-block), in light at 390 and dark at 1440.
+  // (color contrast, link-in-text-block), in light at 390 and dark at 1440.
   await check("in a real browser: every page fits 390px and is axe-clean in light and dark", async () => {
     if (!process.env.PROGRAM_BROWSER) return console.log("SKIP real-browser checks: $PROGRAM_BROWSER is not set");
     const { chromium } = createRequire(join(root, "package.json"))("playwright-core") as typeof import("playwright-core");
@@ -832,7 +832,7 @@ try {
     const r = await b.get("/acceptance/atlas");
     const h = r.html;
     expect(/<form[^>]*role="search"[^>]*action="\/search"/.test(h) || /<form[^>]*action="\/search"[^>]*role="search"/.test(h) || (h.includes('role="search"') && h.includes('action="/search"')), "no search form posting to /search");
-    expect(h.includes('name="q"') && h.includes('id="global-search"'), "no labelled q input");
+    expect(h.includes('name="q"') && h.includes('id="global-search"'), "no labeled q input");
     expect(h.includes('href="/notifications"'), "no notifications entry");
     expect(h.includes('aria-label="Create new…"') && h.includes('aria-label="Account: ada"'), "no create or avatar menu");
     expect(h.includes('action="/signout"'), "no sign-out in the avatar menu");
