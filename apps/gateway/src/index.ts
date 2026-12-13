@@ -385,8 +385,26 @@ async function route(req: Request, env: Env): Promise<Response> {
     return limited(false, true, () => git(req, env, url, repo, rest));
   // Everything else is the web UI (apps/web), reached through a service binding.
   if (env.WEB !== undefined && !path.startsWith("/api/"))
-    return env.WEB.fetch(req);
+    return withPagePolicy(await env.WEB.fetch(req));
   return new Response("not found\n", { status: 404 });
+}
+
+/**
+ * The part of the site-wide Content-Security-Policy a `<meta>` can't carry, on every HTML page,
+ * prerendered or not: no framing (frame-ancestors is ignored in a meta policy), no plugins, no
+ * <base>, and images from the host only (outside ones come through /-/img/). Scripts and styles
+ * are the page's own `<meta>` policy, with Astro's hashes (apps/web/astro.config.ts). Appended,
+ * so a page's own policy (OAuth consent's form-action) stands beside it: each one must allow.
+ */
+const PAGE_POLICY =
+  "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; img-src 'self' data: blob:";
+
+function withPagePolicy(res: Response): Response {
+  if (!(res.headers.get("content-type") ?? "").startsWith("text/html"))
+    return res;
+  const out = new Response(res.body, res);
+  out.headers.append("content-security-policy", PAGE_POLICY);
+  return out;
 }
 
 /** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are (its `work` reads each body). */

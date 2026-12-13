@@ -124,5 +124,31 @@ export default defineConfig({
   // Prerendered pages as files (docs/api/auth.html), so /docs/api/auth is served without a redirect.
   build: { format: "file" },
   session: false,
-  security: { checkOrigin: true },
+  security: {
+    checkOrigin: true,
+    // The site-wide Content-Security-Policy, behind the Markdown sanitizer: were user content ever
+    // to carry a script or an outside image past it, the browser still runs and fetches nothing.
+    // Astro hashes every script it emits (islands' bootstraps included) into a <meta> policy on
+    // each page, prerendered or not; the gateway adds what a <meta> can't say (frame-ancestors)
+    // as a header (apps/gateway/src/index.ts). Images are the host's own, and outside ones come
+    // through its image proxy (/-/img/), so img-src is 'self'. Styles keep 'unsafe-inline': the
+    // renderer's table alignment, components' style attributes and Mermaid's SVG use them, and a
+    // style can't run anything.
+    csp: {
+      directives: [
+        "default-src 'self'",
+        "img-src 'self' data: blob:",
+        "media-src 'self'",
+        "connect-src 'self'",
+        "font-src 'self'",
+        "worker-src 'self'",
+        "manifest-src 'self'",
+        "frame-src 'none'",
+        "object-src 'none'",
+        "base-uri 'none'",
+      ],
+      scriptDirective: { resources: ["'self'"] },
+      styleDirective: { resources: ["'self'", "'unsafe-inline'"] },
+    },
+  },
 });
