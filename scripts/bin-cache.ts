@@ -17,31 +17,54 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync,
-  statSync, utimesSync, writeFileSync,
+  closeSync,
+  copyFileSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
 /** Environment that changes what cargo builds without changing the source hash. */
-const UNCOVERED = /^(RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_TARGET|CARGO_PROFILE_.*|CARGO_TARGET_.*_RUSTFLAGS|CARGO_TARGET_.*_LINKER)$/;
+const UNCOVERED =
+  /^(RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_TARGET|CARGO_PROFILE_.*|CARGO_TARGET_.*_RUSTFLAGS|CARGO_TARGET_.*_LINKER)$/;
 export const STALE_MS = 30 * 60_000;
 export const KEEP_DAYS = 7;
 export const KEEP = 40;
 
 /** The cache directory, or null: unset, or set beside a flag the source hash doesn't cover. */
-export function binCacheDir(env: NodeJS.ProcessEnv = process.env): { dir: string | null; why?: string } {
+export function binCacheDir(env: NodeJS.ProcessEnv = process.env): {
+  dir: string | null;
+  why?: string;
+} {
   const dir = env.GITHOST_BIN_CACHE;
-  if (!dir) return { dir: null };
-  const flag = Object.keys(env).find((k) => UNCOVERED.test(k) && env[k]);
-  return flag ? { dir: null, why: `${flag} is set` } : { dir };
+  if (dir === undefined || dir === "") return { dir: null };
+  const flag = Object.keys(env).find(
+    (k) => UNCOVERED.test(k) && (env[k] ?? "") !== "",
+  );
+  return flag !== undefined ? { dir: null, why: `${flag} is set` } : { dir };
 }
 
 /** `<host triple>-<rustc commit, 12 hex>` for the compiler cargo would run (RUSTC, else rustc). */
 export function toolchainId(env: NodeJS.ProcessEnv = process.env): string {
-  const v = execFileSync(env.RUSTC || "rustc", ["-vV"], { encoding: "utf8" });
+  const v = execFileSync(
+    env.RUSTC === undefined || env.RUSTC === "" ? "rustc" : env.RUSTC,
+    ["-vV"],
+    { encoding: "utf8" },
+  );
   const host = /^host: (\S+)$/m.exec(v)?.[1] ?? "unknown-host";
-  const commit = /^commit-hash: ([0-9a-f]+)$/m.exec(v)?.[1]?.slice(0, 12) ?? createHash("sha256").update(v).digest("hex").slice(0, 12);
+  const commit =
+    /^commit-hash: ([0-9a-f]+)$/m.exec(v)?.[1]?.slice(0, 12) ??
+    createHash("sha256").update(v).digest("hex").slice(0, 12);
   return `${host}-${commit}`;
 }
 
@@ -72,8 +95,10 @@ interface Owner {
   at: number;
 }
 
-const keyOf = (o: CacheOptions, name: string): string => `${o.hash(name)}-${o.toolchain}`;
-const entry = (o: CacheOptions, name: string): string => join(o.dir, name, keyOf(o, name));
+const keyOf = (o: CacheOptions, name: string): string =>
+  `${o.hash(name)}-${o.toolchain}`;
+const entry = (o: CacheOptions, name: string): string =>
+  join(o.dir, name, keyOf(o, name));
 
 /** Every binary's cached path, touched (for eviction), or null if any is missing. */
 function lookup(o: CacheOptions): Record<string, string> | null {
@@ -124,7 +149,14 @@ function tryLock(lock: string): boolean {
   } catch {
     return false;
   }
-  writeFileSync(join(lock, "owner"), JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now() } satisfies Owner));
+  writeFileSync(
+    join(lock, "owner"),
+    JSON.stringify({
+      pid: process.pid,
+      host: hostname(),
+      at: Date.now(),
+    } satisfies Owner),
+  );
   return true;
 }
 
@@ -151,13 +183,17 @@ export function evict(dir: string, names: string[], now = Date.now()): void {
     const base = join(dir, n);
     let entries: { path: string; mtime: number }[];
     try {
-      entries = readdirSync(base).map((e) => ({ path: join(base, e), mtime: statSync(join(base, e)).mtimeMs }));
+      entries = readdirSync(base).map((e) => ({
+        path: join(base, e),
+        mtime: statSync(join(base, e)).mtimeMs,
+      }));
     } catch {
       continue;
     }
     entries.sort((a, b) => b.mtime - a.mtime);
     entries.forEach((e, i) => {
-      if (i >= KEEP || now - e.mtime > KEEP_DAYS * 86_400_000) rmSync(e.path, { recursive: true, force: true });
+      if (i >= KEEP || now - e.mtime > KEEP_DAYS * 86_400_000)
+        rmSync(e.path, { recursive: true, force: true });
     });
   }
 }
@@ -167,11 +203,17 @@ export function evict(dir: string, names: string[], now = Date.now()): void {
  * binaries' paths) and its output is published, unless another builder of the same keys is at
  * work: then this waits for what that one publishes.
  */
-export async function cachedBuild(o: CacheOptions, build: () => Promise<Record<string, string>>): Promise<CacheResult> {
+export async function cachedBuild(
+  o: CacheOptions,
+  build: () => Promise<Record<string, string>>,
+): Promise<CacheResult> {
   const { staleMs = STALE_MS, waitMs = 60 * 60_000, pollMs = 2000 } = o;
   const hit = lookup(o);
   if (hit) return { paths: hit, built: false };
-  const id = createHash("sha256").update(o.names.map((n) => `${n}:${keyOf(o, n)}`).join("\n")).digest("hex").slice(0, 24);
+  const id = createHash("sha256")
+    .update(o.names.map((n) => `${n}:${keyOf(o, n)}`).join("\n"))
+    .digest("hex")
+    .slice(0, 24);
   mkdirSync(join(o.dir, "locks"), { recursive: true });
   const lock = join(o.dir, "locks", id);
   const t0 = Date.now();
@@ -185,10 +227,17 @@ export async function cachedBuild(o: CacheOptions, build: () => Promise<Record<s
       continue;
     }
     if (Date.now() - t0 > waitMs) {
-      o.log(`bin cache: waited ${Math.round(waitMs / 60_000)} min for another build; building here, not publishing`);
+      o.log(
+        `bin cache: waited ${Math.round(waitMs / 60_000)} min for another build; building here, not publishing`,
+      );
       return { paths: await build(), built: true };
     }
-    if (!said) o.log("bin cache: another checkout is building these binaries; waiting for it"), (said = true);
+    if (!said) {
+      o.log(
+        "bin cache: another checkout is building these binaries; waiting for it",
+      );
+      said = true;
+    }
     await new Promise((r) => setTimeout(r, pollMs));
   }
   try {
@@ -196,8 +245,10 @@ export async function cachedBuild(o: CacheOptions, build: () => Promise<Record<s
     const done = lookup(o);
     if (done) return { paths: done, built: false };
     const built = await build();
-    const wrong = o.names.map((n) => o.verify?.(n, built[n])).find((w) => w);
-    if (wrong) {
+    const wrong = o.names
+      .map((n) => o.verify?.(n, built[n]))
+      .find((w) => w !== undefined && w !== null);
+    if (wrong !== undefined && wrong !== null) {
       o.log(`bin cache: not publishing: ${wrong}`);
       return { paths: built, built: true };
     }
