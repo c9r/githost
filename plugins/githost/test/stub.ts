@@ -64,7 +64,7 @@ export async function startStub(
       (s) => s.now !== s.delivered && s.leaseUntil <= t,
     );
 
-  function take(): { delivery: object | null } {
+  function take(): { delivery: Record<string, unknown> | null } {
     const t = Date.now();
     const all = ready(t);
     if (all.length === 0) return { delivery: null };
@@ -92,7 +92,7 @@ export async function startStub(
 
   async function takeWaiting(
     wait: number,
-  ): Promise<{ delivery: object | null }> {
+  ): Promise<{ delivery: Record<string, unknown> | null }> {
     const deadline = Date.now() + Math.min(Math.max(wait, 0), 50) * 1000;
     for (;;) {
       const r = take();
@@ -113,7 +113,7 @@ export async function startStub(
     }
   }
 
-  function ack(id: string): unknown {
+  function ack(id: string): { acked: true } {
     acks.push(id);
     for (const [thread, now] of deliveries.get(id) ?? []) {
       const s = slots.get(thread);
@@ -146,8 +146,10 @@ export async function startStub(
     },
   ];
 
-  const text = (v: unknown) => ({
+  // As githost's tools answer: structured content, and the same JSON as text.
+  const text = (v: Record<string, unknown>) => ({
     content: [{ type: "text", text: JSON.stringify(v) }],
+    structuredContent: v,
     isError: false,
   });
 
