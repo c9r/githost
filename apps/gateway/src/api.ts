@@ -95,6 +95,16 @@ import {
 import { exportRoutes, restoreRoutes } from "./repo/export-routes";
 import { assignableHere, type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
+import { conversationRoutes } from "./conversations/routes";
+
+/** A percent-encoded segment decoded, or as it is when it isn't valid. */
+const safeDecode = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
 import { MAX_RULES, protectionRoutes } from "./pulls/protection";
@@ -822,6 +832,24 @@ async function repoRoutes(
     const res = await protectionRoutes(
       m,
       `/${rest.join("/")}`,
+      collabCtx(req, c, url),
+    );
+    if (res !== null) return res;
+  }
+  if (a === "conversations") {
+    // A subject is one segment, percent-encoded; a file subject's raw path (`file:issues/x.md`,
+    // slashes and all) is read the same, with `/entries` after it naming its entries.
+    const tail = rest.slice(1);
+    const entries = tail.length > 1 && tail.at(-1) === "entries";
+    const subject = (entries ? tail.slice(0, -1) : tail).join("/");
+    const path =
+      subject === ""
+        ? "/conversations"
+        : `/conversations/${encodeURIComponent(subject.includes("/") ? subject : safeDecode(subject))}${entries ? "/entries" : ""}`;
+    const res = await dispatch(
+      conversationRoutes,
+      m,
+      path,
       collabCtx(req, c, url),
     );
     if (res !== null) return res;

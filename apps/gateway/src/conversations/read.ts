@@ -1,0 +1,438 @@
+// The conversations read layer, inside the Repo DO: DO SQL only, a fixed number of queries per call.
+// File subjects come from the record index (repo/record.ts readConversation, the one function that
+// knows where a shape C comment lives); database subjects from issues/store.ts.
+import * as record from "../repo/record";
+import { getIssue, issueComments } from "../issues/store";
+import {
+  type Conversation,
+  type Entry,
+  type Event,
+  PAGE,
+  type Subject,
+  type SubjectFilter,
+  type SubjectId,
+  type SubjectPage,
+  type Who,
+} from "./model";
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** A commit author as the index stores it (record.ts Who), with the pusher githost saw. */
+function whoOf(author: string | null, pusher: string | null): Who | null {
+  if (author === null) return null;
+  const w = JSON.parse(author) as record.Who;
+  return {
+    login: w.login,
+    name: w.name,
+    kind: w.kind === "unknown" ? null : w.kind,
+    pushed_by:
+      pusher === null || pusher.toLowerCase() === w.login?.toLowerCase()
+        ? null
+        : pusher,
+  };
+}
+
+const dbWho = (login: string, kind: string): Who => ({
+  login,
+  name: login,
+  kind: kind === "human" ? "human" : "agent",
+  pushed_by: null,
+});
+
+const first = (v: string | string[] | undefined): string | null =>
+  v === undefined ? null : typeof v === "string" ? v : (v[0] ?? null);
+const list = (v: string | string[] | undefined): string[] =>
+  v === undefined ? [] : typeof v === "string" ? [v] : v;
+
+/** One conversation page, or null when the subject isn't there (a pull request isn't an issue here). */
+export function readConversation(
+  sql: SqlStorage,
+  id: SubjectId,
+  cursor: string,
+): Conversation | null {
+  return id.kind === "file"
+    ? fileConversation(sql, id.path, cursor)
+    : issueConversation(sql, id.number, cursor);
+}
+
+function fileConversation(
+  sql: SqlStorage,
+  path: string,
+  cursor: string,
+): Conversation | null {
+  const c = record.readConversation(sql, path, cursor);
+  if (c === null) return null;
+  const keys = record.issueKeys(sql);
+  // What the index's read leaves out: each row's author kind. One read.
+  const paths = [c.path, ...c.comments.map((e) => e.path)];
+  const rows = new Map(
+    sql
+      .exec<{ path: string; kind: string | null }>(
+        `SELECT path, json_extract(asked_author, '$.kind') AS kind
+         FROM record_issues WHERE path IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(paths),
+      )
+      .toArray()
+      .map((r) => [r.path, r]),
+  );
+  const entry = (e: record.Entry): Entry => {
+    const kind = rows.get(e.path)?.kind;
+    return {
+      id: e.path,
+      author:
+        e.author === null
+          ? null
+          : {
+              login: e.author.login,
+              name: e.author.name,
+              kind: kind === "human" || kind === "agent" ? kind : null,
+              pushed_by: e.author.pushed_by,
+            },
+      at: e.author?.at ?? null,
+      markdown: e.markdown,
+      truncated: e.truncated,
+    };
+  };
+  const opening = entry(c.opening);
+  const comments = c.comments.map(entry);
+  const column = first(c.front[keys?.column ?? "state"]);
+  const lastAt = sql
+    .exec<{ at: number | null }>(
+      "SELECT MAX(COALESCE(asked_at, at)) AS at FROM record_issues WHERE kind = 'comment' AND issue = ?",
+      c.path,
+    )
+    .one().at;
+  return {
+    subject: {
+      id: `file:${c.path}`,
+      kind: "file",
+      title: c.title,
+      state:
+        column !== null && column === (keys?.closed ?? "done")
+          ? "closed"
+          : "open",
+      column,
+      rank:
+        keys?.order === null || keys === null
+          ? null
+          : first(c.front[keys.order]),
+      assignees: list(c.front["assignees"]).map((a) => a.replace(/^@/, "")),
+      labels: list(c.front["labels"]),
+      author: opening.author,
+      created: opening.at,
+      updated: iso(Math.max(Date.parse(c.updated), lastAt ?? 0)),
+      comments: c.count,
+      path: c.path,
+      project: c.project,
+      branch: c.branch,
+      number: null,
+      front: c.front,
+    },
+    entries: cursor === "" ? [opening, ...comments] : comments,
+    events: [],
+    count: c.count,
+    next: c.next,
+    pending: c.pending,
+  };
+}
+
+function issueConversation(
+  sql: SqlStorage,
+  n: number,
+  cursor: string,
+): Conversation | null {
+  const d = getIssue(sql, n);
+  if (d === undefined || d.pull === 1) return null;
+  const page = cursor === "" ? 1 : Number(cursor);
+  if (!Number.isInteger(page) || page < 1) return null;
+  const { items, total } = issueComments(sql, n, undefined, page, PAGE);
+  const author = dbWho(d.author, d.authorKind);
+  const opening: Entry = {
+    id: `issue:${n}`,
+    author,
+    at: iso(d.createdAt),
+    markdown: d.body,
+    truncated: false,
+  };
+  const entries = items.map((cm): Entry => ({
+    id: String(cm.id),
+    author: dbWho(cm.author, cm.authorKind),
+    at: iso(cm.at),
+    markdown: cm.body,
+    truncated: false,
+  }));
+  // This page's span of the timeline: from its first entry to the next page's first (≤ 4 × PAGE events).
+  const from = page === 1 ? 0 : (items[0]?.at ?? Number.MAX_SAFE_INTEGER);
+  const more = page * PAGE < total;
+  const to = more ? (items.at(-1)?.at ?? 0) : Number.MAX_SAFE_INTEGER;
+  const events = sql
+    .exec<{
+      event: string;
+      actor: string;
+      kind: string;
+      at: number;
+      data: string;
+    }>(
+      `SELECT event, actor, actor_kind AS kind, at, data FROM issue_events
+       WHERE issue = ? AND at >= ? AND at < ? AND event IN ('closed', 'reopened', 'labeled', 'unlabeled', 'assigned', 'unassigned', 'renamed')
+       ORDER BY id LIMIT ?`,
+      n,
+      from,
+      to,
+      PAGE * 4,
+    )
+    .toArray()
+    .map((e): Event => {
+      const data = JSON.parse(e.data) as {
+        label?: { name?: string | undefined } | undefined;
+        assignee?: { login?: string | undefined } | undefined;
+      };
+      return {
+        kind: e.event,
+        who: dbWho(e.actor, e.kind),
+        at: iso(e.at),
+        ...(data.label?.name !== undefined ? { label: data.label.name } : {}),
+        ...(data.assignee?.login !== undefined
+          ? { assignee: data.assignee.login }
+          : {}),
+      };
+    });
+  return {
+    subject: {
+      id: `issue:${n}`,
+      kind: "issue",
+      title: d.title,
+      state: d.state,
+      column: null,
+      rank: null,
+      assignees: d.assignees.map((a) => a.login),
+      labels: d.labels.map((l) => l.name),
+      author,
+      created: iso(d.createdAt),
+      updated: iso(d.updatedAt),
+      comments: d.comments,
+      path: null,
+      project: null,
+      branch: null,
+      number: n,
+      front: {},
+    },
+    entries: page === 1 ? [opening, ...entries] : entries,
+    events,
+    count: total,
+    next: more ? String(page + 1) : null,
+    pending: false,
+  };
+}
+
+type Row = {
+  kind: "file" | "issue";
+  path: string | null;
+  number: number | null;
+  project: string | null;
+  branch: string | null;
+  title: string;
+  col: string | null;
+  rnk: string | null;
+  closed: number;
+  assignees: string;
+  labels: string;
+  author: string | null;
+  author_kind: string | null;
+  pusher: string | null;
+  created: number | null;
+  updated: number;
+  comments: number;
+};
+
+/**
+ * Issue files and database issues together, as one SQL query over both: the Issues tab, For you,
+ * and MCP `issues`. Newest activity first, or the board's order (file subjects only). One query.
+ */
+export function listSubjects(sql: SqlStorage, f: SubjectFilter): SubjectPage {
+  const keys = record.issueKeys(sql);
+  const files = keys !== null && f.kind !== "issue";
+  const issues =
+    f.kind !== "file" &&
+    f.sort !== "board" &&
+    (f.project === undefined || f.project === "");
+  const parts: string[] = [];
+  const args: (string | number)[] = [];
+  const state = (closed: string) =>
+    f.state === "all"
+      ? ""
+      : f.state === "closed"
+        ? ` AND ${closed}`
+        : ` AND NOT (${closed})`;
+  const who = f.assignee?.replace(/^@/, "").toLowerCase();
+  if (files) {
+    // Keys go into JSON paths, so only record.ts's KEY-checked names are used.
+    const col = `COALESCE(json_extract(i.front, '$."${keys.column}"[0]'), json_extract(i.front, '$."${keys.column}"'))`;
+    const rnk =
+      keys.order === null
+        ? "NULL"
+        : `COALESCE(json_extract(i.front, '$."${keys.order}"[0]'), json_extract(i.front, '$."${keys.order}"'))`;
+    const lists = (k: string) =>
+      `CASE json_type(i.front, '$.${k}') WHEN 'array' THEN json_extract(i.front, '$.${k}') WHEN 'text' THEN json_array(json_extract(i.front, '$.${k}')) ELSE '[]' END`;
+    let where = "i.kind = 'issue'";
+    const whereArgs: (string | number)[] = [];
+    if (f.project !== undefined && f.project !== "") {
+      where += " AND (i.project = ? OR (i.project > ? AND i.project < ?))";
+      whereArgs.push(f.project, `${f.project}/`, `${f.project}0`);
+    }
+    if (who !== undefined) {
+      where += ` AND EXISTS (SELECT 1 FROM json_each(${lists("assignees")}) a WHERE lower(ltrim(a.value, '@')) = ?)`;
+      whereArgs.push(who);
+    }
+    where += state(`COALESCE(${col}, '') = ?`);
+    if (f.state !== "all") whereArgs.push(keys.closed);
+    // Bound in the SQL's order: the closed column, then the WHERE.
+    args.push(keys.closed, ...whereArgs);
+    parts.push(
+      `SELECT 'file' AS kind, i.path, NULL AS number, i.project, i.branch, i.title, ${col} AS col, ${rnk} AS rnk,
+         COALESCE(${col}, '') = ? AS closed, ${lists("assignees")} AS assignees, ${lists("labels")} AS labels,
+         i.asked_author AS author, NULL AS author_kind, cp.agent AS pusher, i.asked_at AS created,
+         MAX(i.at, COALESCE((SELECT MAX(COALESCE(c.asked_at, c.at)) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path), 0)) AS updated,
+         (SELECT COUNT(*) FROM record_issues c WHERE c.kind = 'comment' AND c.issue = i.path) AS comments
+       FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha WHERE ${where}`,
+    );
+  }
+  if (issues) {
+    let where = "n.pull = 0";
+    if (f.state !== "all") {
+      where += " AND n.state = ?";
+      args.push(f.state);
+    }
+    if (who !== undefined) {
+      where +=
+        " AND EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = n.number AND lower(a.login) = ?)";
+      args.push(who);
+    }
+    parts.push(
+      `SELECT 'issue' AS kind, NULL AS path, n.number, NULL AS project, NULL AS branch, n.title, NULL AS col, NULL AS rnk,
+         n.state = 'closed' AS closed,
+         (SELECT json_group_array(login) FROM (SELECT login FROM issue_assignees WHERE issue = n.number ORDER BY login)) AS assignees,
+         (SELECT json_group_array(name) FROM (SELECT l.name FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = n.number ORDER BY l.name)) AS labels,
+         n.author, n.author_kind, NULL AS pusher, n.created_at AS created, n.updated_at AS updated,
+         (SELECT COUNT(*) FROM comments c WHERE c.review = n.number AND c.path IS NULL) AS comments
+       FROM issues n WHERE ${where}`,
+    );
+  }
+  if (parts.length === 0) return { subjects: [], next: null, pending: false };
+  const order =
+    f.sort === "board"
+      ? "rnk IS NULL, rnk, updated DESC, path"
+      : "updated DESC, kind, path, number DESC";
+  const rows = sql
+    .exec<Row>(
+      `SELECT * FROM (${parts.join(" UNION ALL ")}) ORDER BY ${order} LIMIT ? OFFSET ?`,
+      ...args,
+      PAGE + 1,
+      f.cursor,
+    )
+    .toArray();
+  const more = rows.length > PAGE;
+  return {
+    subjects: rows.slice(0, PAGE).map(subjectOf),
+    next: more ? String(f.cursor + PAGE) : null,
+    pending: files ? record.issuesBuilding(sql) : false,
+  };
+}
+
+function subjectOf(r: Row): Subject {
+  const author =
+    r.kind === "file"
+      ? whoOf(r.author, r.pusher)
+      : r.author === null
+        ? null
+        : dbWho(r.author, r.author_kind ?? "agent");
+  return {
+    id: r.kind === "file" ? `file:${r.path ?? ""}` : `issue:${r.number ?? 0}`,
+    kind: r.kind,
+    title: r.title,
+    state: r.closed === 1 ? "closed" : "open",
+    column: r.col === null ? null : String(r.col),
+    rank: r.rnk === null ? null : String(r.rnk),
+    assignees: (JSON.parse(r.assignees) as unknown[])
+      .filter((x): x is string => typeof x === "string")
+      .map((a) => a.replace(/^@/, "")),
+    labels: (JSON.parse(r.labels) as unknown[]).filter(
+      (x): x is string => typeof x === "string",
+    ),
+    author,
+    created: r.created === null ? null : iso(r.created),
+    updated: iso(r.updated),
+    comments: r.comments,
+    path: r.path,
+    project: r.project,
+    branch: r.branch,
+    number: r.number,
+  };
+}
+
+/** Where a write to a file subject goes: the issue's branch. */
+export type FileTarget = {
+  /** refs/heads/<branch>, or null for the default branch (the caller resolves it). */
+  ref: string | null;
+  /** A new issue's folder; null for an existing issue. */
+  dir: string | null;
+  /** An existing issue's title, for its commit messages; "" for a new one. */
+  title: string;
+  /** The board's column key and the value that closes an issue (record.ts issueKeys). */
+  column: string;
+  closed: string;
+  /** A new issue's column value (record.ts issueKeys). */
+  opened: string;
+};
+
+/** The issue file's branch, or null when the index doesn't hold it. One read. */
+export function issueTarget(sql: SqlStorage, path: string): FileTarget | null {
+  const r = sql
+    .exec<{ branch: string | null; title: string }>(
+      "SELECT branch, title FROM record_issues WHERE path = ? AND kind = 'issue'",
+      path,
+    )
+    .toArray()[0];
+  const keys = record.issueKeys(sql);
+  return r === undefined || keys === null
+    ? null
+    : {
+        ref: r.branch === null ? null : `refs/heads/${r.branch}`,
+        dir: null,
+        title: r.title,
+        column: keys.column,
+        closed: keys.closed,
+        opened: keys.opened,
+      };
+}
+
+/**
+ * Where a new issue in `project` goes: `<project>/<folder>/`, on the project's branch when it has
+ * one. Null without `issues:` or without that project.
+ */
+export function newIssueTarget(
+  sql: SqlStorage,
+  project: string,
+): FileTarget | null {
+  const keys = record.issueKeys(sql);
+  if (keys === null || keys.folder === null) return null;
+  const common = {
+    title: "",
+    column: keys.column,
+    closed: keys.closed,
+    opened: keys.opened,
+  };
+  if (project === "") return { dir: keys.folder, ref: null, ...common };
+  const p = sql
+    .exec<{ branch: string | null }>(
+      "SELECT json_extract(body, '$.branch.name') AS branch FROM record_projects WHERE path = ?",
+      project,
+    )
+    .toArray()[0];
+  if (p === undefined) return null;
+  return {
+    ...common,
+    dir: `${project}/${keys.folder}`,
+    ref: p.branch === null ? null : `refs/heads/${p.branch}`,
+  };
+}

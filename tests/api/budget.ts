@@ -225,6 +225,10 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call commit_files": 5, // POST …/files: ≤ 5 with a stale tree mirror (tests/api/files.ts)
   "MCP tools/call project": 4, // GET /api/repos/{r}/record?project=
   "MCP tools/call board": 4, // GET /api/repos/{r}/record/board
+  "MCP tools/call issues": 4, // GET /api/repos/{r}/conversations
+  "MCP tools/call issue": 4, // GET /api/repos/{r}/conversations/{subject}
+  "MCP tools/call open_issue": 7, // POST …/conversations: the target, then ≤ 3 commits (a taken name the next)
+  "MCP tools/call comment": 7, // POST …/conversations/{subject}/entries: the same
   "MCP tools/call decision": 4, // GET /api/repos/{r}/decisions/{path}
   "MCP tools/call ask_decision": 5, // POST …/files, one new file
   // The owner's connector: githost as the OAuth authorization server for /mcp (oauth/oauth.ts).

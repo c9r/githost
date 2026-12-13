@@ -1,0 +1,366 @@
+// The conversations routes, relative to a repository (docs/API.md "Conversations"): one read layer
+// over issue files (shape C, the record index) and database issues (issues/store.ts). Pull requests
+// keep their own routes.
+//
+// Subrequests, besides authorize(): reads make one Repo DO call each. A file subject's write makes
+// one Repo DO call for its target, then: a comment or a new issue, a commit (≤ 3, a taken name
+// retried as the next); a change of fields, the file's blob from the engine and a commit (≤ 2 of
+// each, a moved file re-read once). A database subject's write is its GitHub route's (issues/routes.ts).
+import { codeEngine } from "../code/engine";
+import {
+  type CollabCtx,
+  type Route,
+  body,
+  dispatch,
+  fail,
+  optStr,
+  query,
+  reply,
+  str,
+  strList,
+} from "../issues/http";
+import { issueRoutes } from "../issues/routes";
+import type { CommitResult, FileEdit } from "../repo";
+import {
+  commentPath,
+  commentText,
+  frontFirst,
+  issuePath,
+  issueText,
+  withFront,
+} from "./shape";
+import {
+  PAGE,
+  parseSubject,
+  type SubjectFilter,
+  type SubjectId,
+} from "./model";
+
+/** The subject a route names (one URL segment, percent-encoded), or 404. */
+export function subjectOf(c: CollabCtx): SubjectId {
+  const raw = c.params.subject ?? "";
+  return (
+    parseSubject(raw) ??
+    fail(
+      404,
+      `no conversation ${raw}: a subject is file:<issue file path> or issue:<number>`,
+    )
+  );
+}
+
+const STATES = ["open", "closed", "all"] as const;
+
+function filterOf(url: URL): SubjectFilter {
+  const state = query(url, "state") ?? "open";
+  const kind = query(url, "kind");
+  const sort = query(url, "sort") ?? "updated";
+  const cursor = Number(query(url, "cursor") ?? "0");
+  if (!STATES.some((s) => s === state))
+    fail(422, "state must be open, closed or all");
+  if (kind !== undefined && kind !== "file" && kind !== "issue")
+    fail(422, "kind must be file or issue");
+  if (sort !== "updated" && sort !== "board")
+    fail(422, "sort must be updated or board");
+  if (!Number.isInteger(cursor) || cursor < 0 || cursor % PAGE !== 0)
+    fail(422, "cursor must be a page's `next`");
+  return {
+    state: state as SubjectFilter["state"],
+    kind: kind as SubjectFilter["kind"],
+    project: query(url, "project")?.replace(/^\/+|\/+$/g, ""),
+    assignee: query(url, "assignee"),
+    sort: sort as SubjectFilter["sort"],
+    cursor,
+  };
+}
+
+/** What the caller may do here: edit and move files, comment, triage (assignees, labels, state). */
+function viewerOf(c: CollabCtx, id: SubjectId, branch: string | null) {
+  if (id.kind === "issue")
+    return {
+      write: false,
+      comment: c.can("issues:write"),
+      triage: c.can("issues:triage"),
+    };
+  const ref = branch === null ? undefined : `refs/heads/${branch}`;
+  const write = c.can("contents:write", ref);
+  return { write, comment: write, triage: write };
+}
+
+type Target = NonNullable<
+  Awaited<ReturnType<CollabCtx["stub"]["conversationTarget"]>>
+>;
+
+/** A file subject's target, the caller allowed to write to its branch, or a refusal. */
+async function writable(
+  c: CollabCtx,
+  to: { path: string } | { project: string },
+): Promise<Target> {
+  const t = await c.stub.conversationTarget(to);
+  if (t === null)
+    return fail(
+      404,
+      "path" in to
+        ? `no issue at ${to.path}: an issue is a Markdown file in a folder \`issues:\` names in .githost/config`
+        : `no project ${to.project} with \`issues:\` in .githost/config`,
+    );
+  return allowed(c, t);
+}
+
+/** The caller may write to the target's branch: a push's permission, and no protection. */
+function allowed(c: CollabCtx, t: Target): Target {
+  if (!c.can("contents:write", t.ref))
+    fail(403, `writing an issue file is a push: you may not push to ${t.ref}`);
+  if (c.isProtected(t.ref))
+    fail(422, `${t.ref} is protected: change its issues with a pull request`);
+  return t;
+}
+
+const enc = new TextEncoder();
+
+/** One commit of `edits` as the caller, on the target's branch: compare-and-swap on each edit's base. */
+const commitAs = (
+  c: CollabCtx,
+  t: Target,
+  edits: FileEdit[],
+  message: string,
+): Promise<CommitResult> =>
+  c.stub.commitFiles(c.actor, {
+    ref: t.ref,
+    expect: t.tip,
+    edits,
+    message: `${message}\n`,
+  });
+
+/** A new file at the first free name `name(n)` gives (n = 1, 2, 3): a name taken meanwhile is the next. */
+async function create(
+  c: CollabCtx,
+  t: Target,
+  name: (n: number) => string,
+  content: string,
+  message: string,
+): Promise<{ path: string; commit: string }> {
+  for (let n = 1; n <= 3; n++) {
+    const path = name(n);
+    const r = await commitAs(
+      c,
+      t,
+      [{ path, content: enc.encode(content), base: null }],
+      message,
+    );
+    if ("ok" in r) return { path, commit: r.ok.commit };
+    if (r.conflict?.paths.some((p) => p.path === path) !== true)
+      return fail(r.status, r.error);
+  }
+  return fail(409, "the names for this file are taken: try again");
+}
+
+/** The issue file at the branch's tip `tip`: its text and blob. */
+async function fileAt(
+  c: CollabCtx,
+  t: Target,
+  path: string,
+  tip: string,
+): Promise<{ text: string; oid: string }> {
+  const res = await codeEngine(c.env, c.key, "blob", t.packs, {
+    commit: tip,
+    path,
+  });
+  if (res.status === 404) return fail(404, `no issue at ${path}`);
+  if (!res.ok) return fail(502, "engine error");
+  const oid = res.headers.get("x-githost-oid") ?? "";
+  if (!/^[0-9a-f]{40,64}$/.test(oid))
+    return fail(502, "engine error: no blob id");
+  return { text: await res.text(), oid };
+}
+
+/** A database subject's write: its GitHub route, as the caller, with `payload` as the body. */
+async function viaIssues(
+  c: CollabCtx,
+  method: string,
+  path: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const { params: _, ...base } = c;
+  const req = new Request(c.req.url, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const res =
+    (await dispatch(issueRoutes, method, path, { ...base, req })) ??
+    fail(404, "not found");
+  const v: unknown = await res.json();
+  const o =
+    typeof v === "object" && v !== null && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : {};
+  if (!res.ok)
+    fail(res.status, typeof o.message === "string" ? o.message : "refused");
+  return o;
+}
+
+const STATE = (v: unknown): "open" | "closed" | undefined =>
+  v === undefined
+    ? undefined
+    : v === "open" || v === "closed"
+      ? v
+      : fail(422, "state must be open or closed");
+
+const names = (v: unknown, field: string): string[] | undefined =>
+  v === undefined ? undefined : strList(v, field);
+
+export const conversationRoutes: Route[] = [
+  {
+    // Issue files and database issues together: the Issues tab, For you, MCP `issues`.
+    method: "GET",
+    pattern: "/conversations",
+    action: "issues:read",
+    handler: async (c) => reply(await c.stub.subjects(filterOf(c.url))),
+  },
+  {
+    // One conversation page: its subject, its entries (the opening first) and its events.
+    method: "GET",
+    pattern: "/conversations/:subject",
+    action: "issues:read",
+    async handler(c) {
+      const id = subjectOf(c);
+      if (id.kind === "file" && !c.can("contents:read")) fail(404, "not found");
+      const r = await c.stub.conversation(id, query(c.url, "cursor") ?? "");
+      if (r === null)
+        return fail(
+          404,
+          id.kind === "file"
+            ? `no issue at ${id.path}: an issue is a Markdown file in a folder \`issues:\` names in .githost/config`
+            : `no issue ${id.number}`,
+        );
+      return reply({ ...r, viewer: viewerOf(c, id, r.subject.branch) });
+    },
+  },
+  {
+    // Open an issue: an issue file in the project's `issues:` folder, else a database issue.
+    method: "POST",
+    pattern: "/conversations",
+    action: "issues:read",
+    async handler(c) {
+      const v = await body(c.req);
+      const title = str(v.title, "title", 256).trim();
+      if (title === "") fail(422, "title cannot be blank");
+      const markdown = optStr(v.markdown, "markdown") ?? "";
+      const assignees = names(v.assignees, "assignees") ?? [];
+      const labels = names(v.labels, "labels") ?? [];
+      const project = optStr(v.project, "project", 1024)?.replace(
+        /^\/+|\/+$/g,
+        "",
+      );
+      const t =
+        project === undefined
+          ? await c.stub.conversationTarget({ project: "" })
+          : await writable(c, { project });
+      if (t === null) {
+        const o = await viaIssues(c, "POST", "/issues", {
+          title,
+          body: markdown,
+          assignees,
+          labels,
+        });
+        return reply(
+          { subject: `issue:${String(o.number)}`, commit: null },
+          201,
+        );
+      }
+      const at = project === undefined ? allowed(c, t) : t;
+      const dir = at.dir ?? "issues";
+      const made = await create(
+        c,
+        at,
+        (n) => issuePath(dir, title, n),
+        issueText(title, markdown, {
+          [at.column]: at.opened,
+          assignees,
+          labels,
+        }),
+        `Issue: ${title}`,
+      );
+      return reply({ subject: `file:${made.path}`, commit: made.commit }, 201);
+    },
+  },
+  {
+    // A comment: a new file beside a file subject's issue, or a database issue's comment.
+    method: "POST",
+    pattern: "/conversations/:subject/entries",
+    action: "issues:read",
+    async handler(c) {
+      const id = subjectOf(c);
+      const v = await body(c.req);
+      const markdown = str(v.markdown, "markdown");
+      if (markdown.trim() === "") fail(422, "markdown cannot be blank");
+      if (id.kind === "issue") {
+        const o = await viaIssues(c, "POST", `/issues/${id.number}/comments`, {
+          body: markdown,
+        });
+        return reply({ entry: String(o.id), commit: null }, 201);
+      }
+      const t = await writable(c, { path: id.path });
+      const now = new Date();
+      const made = await create(
+        c,
+        t,
+        (n) => commentPath(id.path, c.actor.name, now, n),
+        commentText(markdown),
+        `Comment on ${t.title}`,
+      );
+      return reply({ entry: made.path, commit: made.commit }, 201);
+    },
+  },
+  {
+    // State, assignees and labels: a file subject's front matter, set in place; a database issue's fields.
+    method: "PATCH",
+    pattern: "/conversations/:subject",
+    action: "issues:read",
+    async handler(c) {
+      const id = subjectOf(c);
+      const v = await body(c.req);
+      const state = STATE(v.state);
+      const assignees = names(v.assignees, "assignees");
+      const labels = names(v.labels, "labels");
+      if (id.kind === "issue") {
+        await viaIssues(c, "PATCH", `/issues/${id.number}`, {
+          ...(state !== undefined ? { state } : {}),
+          ...(assignees !== undefined ? { assignees } : {}),
+          ...(labels !== undefined ? { labels } : {}),
+        });
+        return reply({ subject: `issue:${id.number}`, commit: null });
+      }
+      const t = await writable(c, { path: id.path });
+      let tip = t.tip ?? fail(404, `no issue at ${id.path}`);
+      for (let tries = 0; tries < 2; tries++) {
+        const { text, oid } = await fileAt(c, t, id.path, tip);
+        const set: Record<string, string | string[] | undefined> = {
+          ...(assignees !== undefined ? { assignees } : {}),
+          ...(labels !== undefined ? { labels } : {}),
+        };
+        if (state === "closed") set[t.column] = t.closed;
+        // Reopening clears the closing column (the issue goes back to "No state").
+        else if (state === "open" && frontFirst(text, t.column) === t.closed)
+          set[t.column] = undefined;
+        const next = withFront(text, set);
+        if (next === text)
+          return reply({ subject: `file:${id.path}`, commit: null });
+        const verb =
+          state === "closed" ? "Close" : state === "open" ? "Reopen" : "Update";
+        const r = await commitAs(
+          c,
+          { ...t, tip },
+          [{ path: id.path, content: enc.encode(next), base: oid }],
+          `${verb} ${t.title}`,
+        );
+        if ("ok" in r)
+          return reply({ subject: `file:${id.path}`, commit: r.ok.commit });
+        // The file changed under us: read it again at the tip the commit found.
+        if (r.conflict === undefined) return fail(r.status, r.error);
+        tip = r.conflict.tip;
+      }
+      return fail(409, `${id.path} keeps changing: try again`);
+    },
+  },
+];

@@ -2257,3 +2257,42 @@ export function readDecision(
     })(),
   };
 }
+
+/** What the conversations layer reads of `.githost/config`: the issue folder and the board's keys. */
+export type IssueKeys = {
+  /** The folder `issues:` names in each project (`issues/`, trimmed); null without the key. */
+  folder: string | null;
+  /** The front-matter key the board groups by: `board.column`, else `state`. */
+  column: string;
+  /** The key it orders by, or null without a board. */
+  order: string | null;
+  /** The value that closes an issue: the board's last listed column, else `done`. */
+  closed: string;
+  /** A new issue's: the board's first listed column, else `todo`. */
+  opened: string;
+};
+
+/** The issue keys of the stored config: one indexed read. Null when the repository has no record. */
+export function issueKeys(sql: SqlStorage): IssueKeys | null {
+  const row = sql
+    .exec<{ githost: number; config: string | null }>(
+      "SELECT githost, config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  if (row === undefined || row.githost === 0) return null;
+  const parsed = storedConfig(row.config);
+  const b = boardOf(parsed);
+  const column =
+    typeof b["column"] === "string" && KEY.test(b["column"])
+      ? b["column"]
+      : "state";
+  const order =
+    typeof b["order"] === "string" && KEY.test(b["order"]) ? b["order"] : null;
+  return {
+    folder: folderOf(parsed, "issues"),
+    column,
+    order,
+    closed: strings(b["columns"]).at(-1) ?? "done",
+    opened: strings(b["columns"])[0] ?? "todo",
+  };
+}

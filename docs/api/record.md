@@ -382,6 +382,71 @@ paging is stable while comments are added.
 Comments ride the issue index: a push that adds one is in that push's diff, with no engine call of
 its own. A comment is read where its issue is, at its project's branch when it has one.
 
+### Conversations, one model: `GET /api/repos/:repo/conversations[/<subject>]`
+An issue is read the same way wherever it lives: as an issue file (above) or as a database
+issue (GitHub's `/issues`). A subject is `file:<path>` or `issue:<n>`, one URL segment
+percent-encoded (`file%3Aissues%2Fcache-miss.md`); a file subject's raw path, slashes and all,
+reads the same. Pull requests keep their own reads ([Issues and pull requests](pulls.md)).
+Readers of the repository. Each is the repository's `authorize` plus one Repo DO read (4
+subrequests at most).
+
+```ts
+type Who = { login: string | null; name: string; kind: "human" | "agent" | null; pushed_by: string | null };
+type Subject = {
+  id: string;                    // file:<path> | issue:<n>
+  kind: "file" | "issue";
+  title: string;
+  state: "open" | "closed";      // a file is closed when its column key is the board's last column (`done` without a board)
+  column: string | null; rank: string | null;     // the board's keys (`state` and none without a board)
+  assignees: string[]; labels: string[];
+  author: Who | null;            // a file's: the commit that added it; null when the index didn't find it
+  created: string | null; updated: string;        // updated: the later of the last change and the newest comment
+  comments: number;
+  path: string | null; project: string | null; branch: string | null;  // file subjects
+  number: number | null;                                                // database subjects
+};
+type Entry = { id: string /* a file's path, or a comment's id */; author: Who | null; at: string | null;
+               markdown: string; truncated: boolean /* past 16 KiB: the whole file is at its path */ };
+type Event = { kind: "closed" | "reopened" | "labeled" | "unlabeled" | "assigned" | "unassigned" | "renamed";
+               who: Who | null; at: string; label?: string; assignee?: string };
+```
+
+- `GET …/conversations?state=open|closed|all&kind=file|issue&project=<path>&assignee=<login>&sort=updated|board&cursor=`
+  answers `{subjects: Subject[] /* ≤ 50 */, next: string | null, pending: boolean}`: issue files and
+  database issues together, newest activity first. `sort=board` is the board's order (rank, then
+  newest), issue files only; `project` is that project's issue files and those below it (database
+  issues have no project). `state` defaults to `open`; `next` is the next page's `cursor`.
+- `GET …/conversations/<subject>[?cursor=]` answers `{subject: Subject & {front}, entries: Entry[],
+  events: Event[], count, next, pending, viewer: {write, comment, triage}}`. `front` is a file's
+  front matter, whole: keys beyond state, assignees, labels and rank pass through. `entries` is
+  the opening first (first page only), then up to 50 comments; `next` is opaque. `events` are a
+  database issue's timeline over this page's span; a file's are empty until the index keeps file
+  history. `viewer` says what the caller may do: for a file, writing to its branch is all three.
+  404 for an unknown subject, a comment file, or a pull request.
+
+**Writing a conversation.** Writes on a file subject are commits as the caller (author,
+committer and pusher), on the issue's branch, through the same commit path as `POST …/files`:
+the caller needs to be able to push there, and a protected branch refuses them (change its
+issues with a pull request). Readers and outsiders are refused. A database subject's writes are
+its GitHub route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), with their
+permissions. Each is the repository's `authorize`, one Repo DO read and at most 4 more calls (8
+subrequests at most).
+
+- `POST …/conversations` with `{title, markdown?, project?, assignees?, labels?}` opens an issue:
+  `<project>/<issues folder>/<slug>.md` (`-2`, `-3` when the name is taken), front matter with the board's
+  first column (`todo` without a board's columns), the assignees and labels, then `# Title` and the body, on the project's branch when it has one,
+  with the message `Issue: <title>`. A repository without `issues:` opens a database issue.
+  201 `{subject, commit}` (`commit` null for a database issue).
+- `POST …/conversations/<subject>/entries` with `{markdown}` comments: the file
+  `issues/<slug>/<yyyy-mm-dd>-<login>.md`, plain Markdown, with the message `Comment on <title>`.
+  A second comment the same day, or two at once, takes the next name (`-2`): both land. 201
+  `{entry, commit}`: the comment's path (a database comment's id).
+- `PATCH …/conversations/<subject>` with `{state?, assignees?, labels?}` sets front matter in
+  place against the blob it read (compare-and-swap; a file changed meanwhile is read again once,
+  then 409). Closing sets the board's column key to its last column (`done` without a board);
+  reopening removes it. Every other line of the file stays as it was. 200 `{subject, commit}`
+  (`commit` null when nothing changed).
+
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). A decision is a Markdown file in a folder `.githost/config` names, per project like

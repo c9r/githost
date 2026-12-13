@@ -1572,7 +1572,219 @@ const readNotification: Tool = {
 };
 
 /** What an agent's token sees, in this order (tools/list is deterministic). */
+// ---- conversations (conversations/routes.ts): issues wherever they live, read and written as you ----
+
+const SUBJECT = {
+  type: "string",
+  description:
+    "The issue: `file:<path>` for an issue file (issues/<slug>.md), or `issue:<n>` for a database issue. From `issues`.",
+};
+const WRITE_ONCE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+/** The conversation route for `subject` (one segment, percent-encoded). */
+const conversationPath = (
+  r: Exclude<ReturnType<typeof repoOf>, string>,
+  subject: string,
+) => `/api/repos/${r.api}/conversations/${encodeURIComponent(subject)}`;
+
+/** A file subject's page, or a database issue's. */
+function subjectPage(
+  r: Exclude<ReturnType<typeof repoOf>, string>,
+  subject: string,
+): string {
+  const n = /^issue:(\d+)$/.exec(subject)?.[1];
+  return n !== undefined
+    ? `${r.page}/issues/${n}`
+    : `${r.page}/blob${qs({ path: subject.replace(/^file:/, "") })}`;
+}
+
+const issue: Tool = {
+  name: "issue",
+  title: "Read an issue",
+  description:
+    "An issue and its conversation: its state, assignees, labels and front matter, then its entries (the opening first, then comments, 50 a page), with who wrote each. Issue files (shape C: issues/<slug>.md, comments in issues/<slug>/) and database issues read the same.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      subject: SUBJECT,
+      cursor: { type: "string", description: "The previous page's `next`." },
+    },
+    ["repo", "subject"],
+  ),
+  annotations: { title: "Read an issue", ...READ },
+  write: false,
+  plan(a) {
+    const r = repoOf(a);
+    const subject = str(a, "subject");
+    if (typeof r === "string") return r;
+    if (subject === undefined) return "subject is required";
+    return {
+      method: "GET",
+      path: `${conversationPath(r, subject)}${qs({ cursor: str(a, "cursor") })}`,
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "issue");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    return toolResult(false, {
+      ...data,
+      page: `${ctx.links}${subjectPage(r, str(a, "subject") ?? "")}`,
+    });
+  },
+};
+
+const issues: Tool = {
+  name: "issues",
+  title: "List issues",
+  description:
+    "Issues in a repository, issue files and database issues together: open ones by default, newest activity first. `sort: board` lists issue files in the board's order; with `assignee` set to you, that is your next work.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      state: { type: "string", enum: ["open", "closed", "all"] },
+      project: {
+        type: "string",
+        description: "A project's path: its issue files and those below it.",
+      },
+      assignee: { type: "string", description: "A login." },
+      sort: { type: "string", enum: ["updated", "board"] },
+      cursor: { type: "string", description: "The previous page's `next`." },
+    },
+    ["repo"],
+  ),
+  annotations: { title: "List issues", ...READ },
+  write: false,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    return {
+      method: "GET",
+      path: `/api/repos/${r.api}/conversations${qs({
+        state: str(a, "state"),
+        project: str(a, "project"),
+        assignee: str(a, "assignee"),
+        sort: str(a, "sort"),
+        cursor: str(a, "cursor"),
+      })}`,
+    };
+  },
+  shape(status, data) {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, "issues");
+    return toolResult(false, data as Record<string, unknown>);
+  },
+};
+
+const openIssue: Tool = {
+  name: "open_issue",
+  title: "Open an issue",
+  description:
+    "Opens an issue: in a repository with `issues:` in .githost/config, the file <project>/issues/<slug>.md committed as you (front matter: assignees, labels; then # Title and the body), on the project's branch when it has one; elsewhere a database issue. The same file written by hand with git is equally an issue.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      title: { type: "string" },
+      markdown: { type: "string", description: "The body, in Markdown." },
+      project: {
+        type: "string",
+        description: "The project's path (default: the root).",
+      },
+      assignees: { type: "array", items: { type: "string" } },
+      labels: { type: "array", items: { type: "string" } },
+    },
+    ["repo", "title"],
+  ),
+  annotations: { title: "Open an issue", ...WRITE_ONCE },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const title = str(a, "title");
+    if (title === undefined) return "title is required";
+    return {
+      method: "POST",
+      path: `/api/repos/${r.api}/conversations`,
+      body: {
+        title,
+        ...(str(a, "markdown") !== undefined
+          ? { markdown: str(a, "markdown") }
+          : {}),
+        ...(str(a, "project") !== undefined
+          ? { project: str(a, "project") }
+          : {}),
+        ...(Array.isArray(a.assignees) ? { assignees: a.assignees } : {}),
+        ...(Array.isArray(a.labels) ? { labels: a.labels } : {}),
+      },
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 201 || data === null || typeof data !== "object")
+      return failed(status, data, "open_issue");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    const d = data as { subject?: unknown };
+    const subject = typeof d.subject === "string" ? d.subject : "";
+    return toolResult(
+      false,
+      { ...data, page: `${ctx.links}${subjectPage(r, subject)}` },
+      `opened ${subject}`,
+    );
+  },
+};
+
+const comment: Tool = {
+  name: "comment",
+  title: "Comment on an issue",
+  description:
+    "Adds a comment as you. On an issue file, the file issues/<slug>/<date>-<you>.md beside it, committed as you (a second the same day is -2); on a database issue, a comment row. Two comments at once both land.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      subject: SUBJECT,
+      markdown: { type: "string" },
+    },
+    ["repo", "subject", "markdown"],
+  ),
+  annotations: { title: "Comment on an issue", ...WRITE_ONCE },
+  write: true,
+  plan(a) {
+    const r = repoOf(a);
+    if (typeof r === "string") return r;
+    const subject = str(a, "subject");
+    const markdown = str(a, "markdown");
+    if (subject === undefined || markdown === undefined)
+      return "subject and markdown are required";
+    return {
+      method: "POST",
+      path: `${conversationPath(r, subject)}/entries`,
+      body: { markdown },
+    };
+  },
+  shape(status, data, a, ctx) {
+    if (status !== 201 || data === null || typeof data !== "object")
+      return failed(status, data, "comment");
+    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+    return toolResult(
+      false,
+      {
+        ...data,
+        page: `${ctx.links}${subjectPage(r, str(a, "subject") ?? "")}`,
+      },
+      "commented",
+    );
+  },
+};
+
 export const AGENT_TOOLS: Tool[] = [
+  issues,
+  issue,
+  openIssue,
+  comment,
   repos,
   record,
   project,
