@@ -27,7 +27,9 @@ export function parseToken(
   token: string,
 ): { kind: TokenKind; login: string } | null {
   const m = FORMAT.exec(token);
-  return m ? { kind: m[1] === "o" ? "s" : "p", login: m[3] } : null;
+  if (!m) return null;
+  const [, k, , login] = m;
+  return login === undefined ? null : { kind: k === "o" ? "s" : "p", login };
 }
 
 /** Most a token may live: a year. People's default: 90 days. */

@@ -345,7 +345,7 @@ export class Tenant extends DurableObject<Env> {
     return Number(this.meta("tenant") ?? 0);
   }
 
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     // Who reads what (bounded pages), then their homes' items (bounded rounds).
     for (let i = 0; i < RECHECK_PAGES && this.step(); i++);
     await this.fillFacts();
@@ -692,8 +692,12 @@ export class Tenant extends DurableObject<Env> {
             all.add(r.login);
         const logins = [...all].sort().slice(0, RECHECK_PAGE);
         for (const l of logins) this.check(rid, l);
-        if (all.size > RECHECK_PAGE || logins.length === RECHECK_PAGE)
-          next = logins[logins.length - 1];
+        const last = logins.at(-1);
+        if (
+          last !== undefined &&
+          (all.size > RECHECK_PAGE || logins.length === RECHECK_PAGE)
+        )
+          next = last;
       } else if (j.kind === "login") {
         const after = Number(j.after || 0);
         const rids = this.sql
@@ -715,7 +719,9 @@ export class Tenant extends DurableObject<Env> {
           .sort((x, y) => x - y)
           .slice(0, RECHECK_PAGE);
         for (const id of page) this.check(id, j.arg);
-        if (page.length === RECHECK_PAGE) next = String(page[page.length - 1]);
+        const last = page.at(-1);
+        if (last !== undefined && page.length === RECHECK_PAGE)
+          next = String(last);
       } else if (j.kind === "all") {
         const rids = this.sql
           .exec<{ id: number }>(
@@ -725,8 +731,9 @@ export class Tenant extends DurableObject<Env> {
           )
           .toArray();
         for (const r of rids) this.job("repo", r.id);
-        if (rids.length === RECHECK_PAGE)
-          next = String(rids[rids.length - 1].id);
+        const last = rids.at(-1);
+        if (last !== undefined && rids.length === RECHECK_PAGE)
+          next = String(last.id);
       } else if (j.kind === "copy") {
         next = this.copy(j.arg, j.after);
       }
@@ -739,6 +746,9 @@ export class Tenant extends DurableObject<Env> {
   /** One page of a repository's recent feed, then its reviews, for a home that just gained a reader of it. */
   private copy(arg: string, after: string): string | null {
     const [rid, home] = arg.split(":").map(Number);
+    // job("copy", `${rid}:${home}`) is the only writer of this arg.
+    if (rid === undefined || home === undefined)
+      throw new Error(`copy job: bad arg ${arg}`);
     if (!after.startsWith("r")) {
       const from = Number(after.slice(1) || 0);
       const rows = this.sql
@@ -766,9 +776,8 @@ export class Tenant extends DurableObject<Env> {
             data: f.data,
           } satisfies FanItem),
         );
-      return rows.length === RECHECK_PAGE
-        ? `f${rows[rows.length - 1].seq}`
-        : "r";
+      const last = rows.at(-1);
+      return rows.length === RECHECK_PAGE && last ? `f${last.seq}` : "r";
     }
     const [kind, number] =
       after.length > 1
@@ -800,8 +809,9 @@ export class Tenant extends DurableObject<Env> {
         home,
         JSON.stringify({ k: "review", rid, ...r } satisfies FanItem),
       );
-    return rows.length === RECHECK_PAGE
-      ? `r${rows[rows.length - 1].kind}|${rows[rows.length - 1].number}`
+    const last = rows.at(-1);
+    return rows.length === RECHECK_PAGE && last
+      ? `r${last.kind}|${last.number}`
       : null;
   }
 
@@ -819,7 +829,7 @@ export class Tenant extends DurableObject<Env> {
       )
       .toArray();
     if (!homes.length) return true;
-    const pages = homes.map(({ home }) => {
+    const pages = homes.flatMap(({ home }) => {
       const rows = this.sql
         .exec<{ n: number; item: string }>(
           "SELECT n, item FROM outbox WHERE home = ? ORDER BY n LIMIT ?",
@@ -827,18 +837,25 @@ export class Tenant extends DurableObject<Env> {
           DELIVER_ITEMS,
         )
         .toArray();
+      // The first item always goes, whatever its size; then as many as fit.
       let bytes = 0;
-      let k = 0;
-      while (
-        k < rows.length &&
-        (k === 0 || bytes + rows[k].item.length <= DELIVER_BYTES)
-      )
-        bytes += rows[k++].item.length;
-      return {
-        home,
-        items: rows.slice(0, k).map((r) => JSON.parse(r.item) as FanItem),
-        last: rows[k - 1].n,
-      };
+      const take: typeof rows = [];
+      for (const r of rows) {
+        if (take.length && bytes + r.item.length > DELIVER_BYTES) break;
+        bytes += r.item.length;
+        take.push(r);
+      }
+      const last = take.at(-1);
+      // A home listed from the outbox has items there; with none, there's nothing to send it.
+      return last
+        ? [
+            {
+              home,
+              items: take.map((r) => JSON.parse(r.item) as FanItem),
+              last: last.n,
+            },
+          ]
+        : [];
     });
     const done = await Promise.allSettled(
       pages.map((p) =>
@@ -846,21 +863,20 @@ export class Tenant extends DurableObject<Env> {
       ),
     );
     let ok = true;
-    done.forEach((d, i) => {
+    for (const [i, d] of done.entries()) {
+      const p = pages[i];
+      if (!p) throw new Error("allSettled answers each page");
       if (d.status === "fulfilled")
         this.sql.exec(
           "DELETE FROM outbox WHERE home = ? AND n <= ?",
-          pages[i].home,
-          pages[i].last,
+          p.home,
+          p.last,
         );
       else {
         ok = false;
-        console.error(
-          `tenant ${self}: delivery to ${pages[i].home} failed`,
-          d.reason,
-        );
+        console.error(`tenant ${self}: delivery to ${p.home} failed`, d.reason);
       }
-    });
+    }
     return ok;
   }
 
@@ -1304,10 +1320,8 @@ export class Tenant extends DurableObject<Env> {
       .toArray();
     if (q.last) rows.reverse();
     // With `last`, or no match, the cursor is the head: everything up to it has been considered.
-    const cursor =
-      !q.last && rows.length
-        ? rows[rows.length - 1].seq
-        : Math.max(q.after, top);
+    const last = rows.at(-1);
+    const cursor = !q.last && last ? last.seq : Math.max(q.after, top);
     return { events: rows.map(outEvent), cursor: String(cursor) };
   }
 
@@ -1882,8 +1896,9 @@ export class Tenant extends DurableObject<Env> {
         .exec<{ login: string }>(q, ...args, after, L)
         .toArray();
       for (const r of rows) all.add(r.login);
-      if (rows.length === L && (bound === null || rows[L - 1].login < bound))
-        bound = rows[L - 1].login;
+      const last = rows.at(-1);
+      if (last && rows.length === L && (bound === null || last.login < bound))
+        bound = last.login;
     }
     const logins = [...all].filter((l) => bound === null || l <= bound).sort();
     const page = logins.slice(0, n);
@@ -1944,7 +1959,11 @@ export class Tenant extends DurableObject<Env> {
         rows.push({ login, role, sources: bySourceRole(src), refs: null });
     }
     // Complete through the page's last login when more remain, else to the end.
-    return { rows, through: logins.length > n ? page[page.length - 1] : bound };
+    const last = page.at(-1);
+    return {
+      rows,
+      through: logins.length > n && last !== undefined ? last : bound,
+    };
   }
 
   /**

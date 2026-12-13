@@ -123,8 +123,8 @@ export async function notifyConsumer(
     tenantOf.set(m, t);
     msgs.push(m);
   }
-  const people = msgs.map(peopleOfMsg);
-  const wanted = msgs.map((m, i) => {
+  const plan = msgs.map((m) => {
+    const people = peopleOfMsg(m);
     const ev = m.body;
     const ps = participantsOf(m);
     const teams = [
@@ -138,25 +138,25 @@ export async function notifyConsumer(
       )
       .map(recipientOf);
     const involved = [
-      ...people[i],
-      ...people[i].flatMap((l) => dir.agentOwners.get(l.toLowerCase()) ?? []),
+      ...people,
+      ...people.flatMap((l) => dir.agentOwners.get(l.toLowerCase()) ?? []),
     ];
-    return {
+    const want = {
       repo: handleOf(ev.repo.full_name),
-      seq:
-        ev.type !== INVOLVE && m.attempts < CATCH_UP_TRIES
-          ? (ev as RepoEvent).seq
-          : undefined,
+      ...(ev.type !== INVOLVE && m.attempts < CATCH_UP_TRIES
+        ? { seq: (ev as RepoEvent).seq }
+        : {}),
       logins: [...new Set([...notified, ...involved])].slice(0, PER_EVENT),
       ...(teams.length ? { teams, actor: (ev as RepoEvent).actor.login } : {}),
     };
+    return { m, want };
   });
-  const byTenant = new Map<number, typeof wanted>();
-  msgs.forEach((m, i) => {
-    if (!wanted[i].logins.length && !wanted[i].teams) return;
+  const byTenant = new Map<number, (typeof plan)[number]["want"][]>();
+  for (const { m, want } of plan) {
+    if (!want.logins.length && !want.teams) continue;
     const t = tenantOf.get(m)!;
-    byTenant.set(t, [...(byTenant.get(t) ?? []), wanted[i]]);
-  });
+    byTenant.set(t, [...(byTenant.get(t) ?? []), want]);
+  }
   const admins = [...dir.admins];
   const parts = await Promise.all(
     [...byTenant].map(
@@ -177,8 +177,8 @@ export async function notifyConsumer(
   const behind = new Set(readers.behind ?? []);
   const out: Delivery[] = [];
   let bytes = 0;
-  msgs.forEach((m, i) => {
-    if (wanted[i].seq !== undefined && behind.has(wanted[i].repo))
+  plan.forEach(({ m, want }) => {
+    if (want.seq !== undefined && behind.has(want.repo))
       return m.retry({ delaySeconds: 1 });
     const ev = m.body;
     const repo = handleOf(ev.repo.full_name);
@@ -226,7 +226,7 @@ export async function notifyConsumer(
               add(login, { reason: "team_mention" });
     }
     if (ev.involved)
-      for (const login of wanted[i].logins)
+      for (const login of want.logins)
         if (ok.has(login)) add(login, { involved: ev.involved });
     const ds = [...mine.values()];
     const n = ds.reduce((t, d) => t + byteSize(d), 0);

@@ -30,6 +30,7 @@ import {
   type Route,
   type V3Ctx,
 } from "./v3";
+import { param } from "./param";
 import { lookupAccounts } from "../registry-client";
 import { tenantStub } from "../env";
 import { homeOf, homeTenant, tenantOfAccount } from "../events/tenant-reads";
@@ -222,12 +223,13 @@ async function repoList(
   const items = page.map((r) => repoItem(c, r, owner, view.floor, owners));
   const res = pageResponse(c, pg, items, more);
   const link = res.headers.get("link");
-  if (more && link && page.length)
+  const last = page.at(-1);
+  if (more && link && last)
     res.headers.set(
       "link",
       link.replace(/<([^>]*)>; rel="next"/, (_m, u: string) => {
         const n = new URL(u);
-        n.searchParams.set("after", page[page.length - 1].name);
+        n.searchParams.set("after", last.name);
         return `<${n.href}>; rel="next"`;
       }),
     );
@@ -306,7 +308,7 @@ interface Reach {
 
 /** `GET /users/:username/repos` (an org's too, as GitHub). 2 calls (3 for an org). */
 async function listAccountRepos(c: V3Ctx): Promise<Response> {
-  const a = await profile(c.env, c.params.username);
+  const a = await profile(c.env, param(c, "username"));
   if (a.type === "Organization") return orgRepos(c, a);
   const self =
     c.principal !== null &&
@@ -319,7 +321,7 @@ async function listAccountRepos(c: V3Ctx): Promise<Response> {
 
 /** `GET /orgs/:org/repos`. 3 calls (4 on the built-in org's first use). */
 async function listOrgRepos(c: V3Ctx): Promise<Response> {
-  const v = await orgView(c, c.params.org);
+  const v = await orgView(c, param(c, "org"));
   return orgRepos(c, v.org, v);
 }
 
@@ -338,7 +340,7 @@ async function orgRepos(
 
 /** `GET /users/:username` (users, Bots, organizations). 1 call. */
 async function getUserByLogin(c: V3Ctx): Promise<Response> {
-  const a = await profile(c.env, c.params.username);
+  const a = await profile(c.env, param(c, "username"));
   if (a.type === "Organization")
     return ghJson(orgShape(c.origin, a, { member: false, role: null }));
   return ghJson({
@@ -403,7 +405,7 @@ async function agentTree(
 
 /** `GET /orgs/:org`. 2 calls. */
 async function getOrg(c: V3Ctx): Promise<Response> {
-  const v = await orgView(c, c.params.org);
+  const v = await orgView(c, param(c, "org"));
   return ghJson(orgShape(c.origin, v.org, v));
 }
 
@@ -415,7 +417,7 @@ async function listMembers(c: V3Ctx): Promise<Response> {
   const want = c.url.searchParams.get("role") ?? "all";
   if (want !== "all" && want !== "admin" && want !== "member")
     ghFail(422, "role must be all, admin or member");
-  const v = await orgView(c, c.params.org);
+  const v = await orgView(c, param(c, "org"));
   const p = paging(c.url);
   if (!v.member) return pageResponse(c, p, [], false);
   const end = p.page * p.perPage;
@@ -450,7 +452,7 @@ async function listMembers(c: V3Ctx): Promise<Response> {
 
 /** `GET /orgs/:org/teams` (members; others 404). 3 calls; ≤ 500 teams. */
 async function listTeams(c: V3Ctx): Promise<Response> {
-  const v = await orgView(c, c.params.org);
+  const v = await orgView(c, param(c, "org"));
   if (!v.member) ghFail(404, "Not Found");
   const teams = await accountStub(c.env, v.org.login).teams();
   const p = paging(c.url);

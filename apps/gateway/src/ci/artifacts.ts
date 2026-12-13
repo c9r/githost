@@ -604,9 +604,16 @@ export async function artifactInternal(
     /^\/internal\/ci\/(artifacts|summaries)\/([^/]+)\/([^/]+)\/(.+)$/.exec(
       url.pathname,
     );
-  if (!m) return bad(404, "not found");
-  const owner = decodeURIComponent(m[2]);
-  const name = decodeURIComponent(m[3]);
+  const [, kind, ownerPart, namePart, restPart] = m ?? [];
+  if (
+    kind === undefined ||
+    ownerPart === undefined ||
+    namePart === undefined ||
+    restPart === undefined
+  )
+    return bad(404, "not found");
+  const owner = decodeURIComponent(ownerPart);
+  const name = decodeURIComponent(namePart);
   const doName = repoDoName(owner, name);
   if (!doName || !scopeCovers(scope, doName))
     return bad(404, "repository not found");
@@ -615,10 +622,10 @@ export async function artifactInternal(
   const scoped = scopedCi(env, doName, scope);
   const ci = (op: string, args: Record<string, unknown>, names: ScopeNames) =>
     scoped(op, { repo: full, ...args }, names);
-  const rest = m[4].split("/");
+  const rest = restPart.split("/");
   const method = req.method;
 
-  if (m[1] === "summaries") {
+  if (kind === "summaries") {
     const jobId = Number(rest[0]);
     if (rest.length !== 1 || !Number.isSafeInteger(jobId) || method !== "PUT")
       return bad(404, "not found");

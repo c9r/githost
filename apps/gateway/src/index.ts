@@ -152,7 +152,8 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
   }
   const m = ACCEPTANCE_LOG.exec(path);
   if (req.method === "GET" && m) {
-    const r = parseRepo(decodeURIComponent(m[1]));
+    const [, name] = m;
+    const r = name === undefined ? null : parseRepo(decodeURIComponent(name));
     const log = r ? await repoStub(env, r.full).logIfExists() : null;
     return log ? json(log) : json({ error: "not found" }, 404);
   }
@@ -198,7 +199,7 @@ async function git(
         : undefined;
   const auth = await authorize(env, req, repo, {
     action: write ? "contents:write" : "contents:read",
-    also,
+    ...(also ? { also } : {}),
   });
   const refuse = (res: Response) => (
     void auth.also?.advertisement?.cancel().catch(() => {}),
@@ -355,13 +356,16 @@ async function route(req: Request, env: Env): Promise<Response> {
   // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
   if (isSignInFlow(req.method, path, url.searchParams))
     return signInFlow(req, env, url);
-  const m = GIT_PATH.exec(path);
-  const repo = m && parseRepo(m[2] === undefined ? m[1] : `${m[1]}/${m[2]}`);
+  const [, owner, name, rest] = GIT_PATH.exec(path) ?? [];
+  const repo =
+    owner !== undefined && rest !== undefined
+      ? parseRepo(name === undefined ? owner : `${owner}/${name}`)
+      : null;
   // Git is charged as the API is (H4 2): anonymous callers per IP, accounts to their own core
   // limit. Pushes aren't writes toward the secondary limit: a push is how an agent works, and
   // 80 a minute would refuse ordinary bursts (the acceptance battery pushes 220 in a row).
-  if (m && repo)
-    return limited(false, true, () => git(req, env, url, repo, m[3]));
+  if (repo && rest !== undefined)
+    return limited(false, true, () => git(req, env, url, repo, rest));
   // Everything else is the web UI (apps/web), reached through a service binding.
   if (env.WEB && !path.startsWith("/api/")) return env.WEB.fetch(req);
   return new Response("not found\n", { status: 404 });
@@ -512,7 +516,7 @@ export default handler;
  * client sends can claim it.
  */
 export class UiApi extends WorkerEntrypoint<Env> {
-  fetch(req: Request): Promise<Response> {
+  override fetch(req: Request): Promise<Response> {
     const run = () =>
       handler.fetch(
         req as Parameters<typeof handler.fetch>[0],

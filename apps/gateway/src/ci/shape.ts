@@ -121,9 +121,17 @@ export interface Base {
   id: number; // the repository's id, as GET /repos/:owner/:repo answers it
 }
 
+/** `owner/name`'s two halves. CI only ever names repositories in full, so one without its slash is a bug. */
+function halves(full: string): { owner: string; name: string } {
+  const [owner, name] = full.split("/");
+  if (owner === undefined || name === undefined)
+    throw new Error(`not an owner/name: ${full}`);
+  return { owner, name };
+}
+
 export function baseFor(origin: string, full: string, id: number): Base {
   const o = origin.replace(/\/+$/, "");
-  const [owner, name] = full.split("/");
+  const { owner, name } = halves(full);
   // The page: the same helper as every other html_url (/<owner>/<name>, web's routes since the URL move).
   return {
     api: `${o}/api/v3/repos/${full}`,
@@ -154,11 +162,7 @@ export const nodeId = (kind: string, id: number) =>
   btoa(`${kind}:${id}`).replace(/=+$/, "");
 
 /** The repository as GraphQL's ids name it (api/graphql/ids.ts). */
-const nodeRepo = (b: Base) => ({
-  id: b.id,
-  owner: b.full.split("/")[0],
-  name: b.full.split("/")[1],
-});
+const nodeRepo = (b: Base) => ({ id: b.id, ...halves(b.full) });
 /** The node id GraphQL gives the object (api/graphql/ids.ts): REST's node_id is the same. */
 const ciNode = (b: Base, type: NodeType, id: number) =>
   gqlNodeId(type, nodeRepo(b), id);

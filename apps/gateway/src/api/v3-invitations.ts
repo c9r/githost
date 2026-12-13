@@ -340,7 +340,7 @@ async function acceptInvitation(c: V3Ctx): Promise<Response> {
     repo: h.repo,
     name: c.actor.name,
     kind: c.actor.kind,
-    id: c.actor.id,
+    ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
   };
   const inv = await repoStub(c.env, h.repo).acceptInvitation(
     id,

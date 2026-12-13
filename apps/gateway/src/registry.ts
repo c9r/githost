@@ -234,7 +234,7 @@ export class Registry extends DurableObject<Env> {
     );
   }
 
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     await this.mirror.alarm();
     // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts): the split trigger.
     await warnIfLarge(this.ctx.storage, "the Registry DO");
@@ -742,8 +742,8 @@ export class Registry extends DurableObject<Env> {
             .toArray().length > 0;
         if (!person) return "missing";
         return SignInOps.link(this.sql, login, id, id.email, {
-          createdAt: id.createdAt,
-          lastUsedAt: id.lastUsedAt,
+          ...(id.createdAt !== undefined ? { createdAt: id.createdAt } : {}),
+          ...(id.lastUsedAt !== undefined ? { lastUsedAt: id.lastUsedAt } : {}),
         });
       }),
     );

@@ -73,7 +73,8 @@ export function resolveRef(
     const hits = new Set(
       s.refs.map((x) => x.peeled ?? x.oid).filter((o) => o.startsWith(ref!)),
     );
-    if (hits.size === 1) return { ref, oid: [...hits][0] };
+    const [oid] = hits;
+    if (hits.size === 1 && oid !== undefined) return { ref, oid };
   }
   return null;
 }

@@ -44,8 +44,8 @@ export function work(body: unknown): IndexMessage | null {
     return null;
   const repo = handleOf(ev.repo.full_name);
   const at = ev.at ? Date.parse(ev.at) || undefined : undefined;
-  if (ev.type === "repository")
-    return ev.action === "created" ? { repo, at } : null;
+  const msg: IndexMessage = at !== undefined ? { repo, at } : { repo };
+  if (ev.type === "repository") return ev.action === "created" ? msg : null;
   if (ev.type !== "push") return null;
   const ref = ev.payload?.ref;
   if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return null;
@@ -62,7 +62,7 @@ export function work(body: unknown): IndexMessage | null {
     ref !== (def.startsWith("refs/") ? def : `refs/heads/${def}`)
   )
     return null;
-  return { repo, at };
+  return msg;
 }
 
 /** The repository a message asks to index, or null for one to drop. */

@@ -12,8 +12,8 @@ import { type Env, json, publicOrigin, repoStub } from "../env";
 import { MAX_REQUEST_BODY } from "../limits";
 import { ghRefusal } from "../plans/plans-refusal";
 import { PART } from "../packstore";
-import type { Kind } from "../registry";
 import type { Actor, RefRow, Update } from "../repo";
+import { param } from "../api/param";
 import { ghError, type Route, type V3Ctx } from "../v3mount";
 import { validRefName, ZERO_ID } from "../wire";
 import {
@@ -23,7 +23,7 @@ import {
   type Release,
   type ReleasePatch,
 } from "./store";
-import { assetJson, type Base, releaseJson, user } from "./shape";
+import { assetJson, type Base, releaseJson } from "./shape";
 import { candidates, link, type Resolved } from "./autolink";
 import { lookupAccounts } from "../registry-client";
 import { nodeId as gqlNodeId } from "../api/graphql/ids";
@@ -40,11 +40,7 @@ const nodeId = (prefix: string, id: number | string) => btoa(`${prefix}_${id}`);
 const refNode = (c: V3Ctx, ref: string) =>
   gqlNodeId(
     "Ref",
-    {
-      id: c.repo.id,
-      owner: c.repo.full.split("/")[0],
-      name: c.repo.full.split("/")[1],
-    },
+    { id: c.repo.id, owner: c.repo.owner, name: c.repo.name },
     ref,
   );
 const actorOf = (c: V3Ctx): Actor => ({
@@ -269,7 +265,7 @@ type TagObject = {
 };
 
 async function gitTag(c: V3Ctx): Promise<Response> {
-  const sha = c.params.sha;
+  const sha = param(c, "sha");
   if (!HEX40.test(sha)) return ghError(404, "Not Found");
   const state = await c.stub.stateFor([]); // packs only
   const [t] = await engineJson<(TagObject | null)[]>(c, "tags", state.packs, {
@@ -773,13 +769,21 @@ export async function browserDownload(
   env: Env,
   url: URL,
 ): Promise<Response | null> {
-  const m = /^\/([^/]+)\/([^/]+)\/releases\/download\/(.+)\/([^/]+)$/.exec(
-    url.pathname,
-  );
-  if (!m || (req.method !== "GET" && req.method !== "HEAD")) return null;
+  const [, owner, name, tagPath, file] =
+    /^\/([^/]+)\/([^/]+)\/releases\/download\/(.+)\/([^/]+)$/.exec(
+      url.pathname,
+    ) ?? [];
+  if (
+    owner === undefined ||
+    name === undefined ||
+    tagPath === undefined ||
+    file === undefined ||
+    (req.method !== "GET" && req.method !== "HEAD")
+  )
+    return null;
   let rn;
   try {
-    rn = parseRepo(`${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`);
+    rn = parseRepo(`${decodeURIComponent(owner)}/${decodeURIComponent(name)}`);
   } catch {
     return null;
   }
@@ -796,10 +800,10 @@ export async function browserDownload(
         })
       : new Response("not found\n", { status: 404 });
   const writer = auth.can("contents:write").ok;
-  const tag = m[3].split("/").map(decodeURIComponent).join("/");
+  const tag = tagPath.split("/").map(decodeURIComponent).join("/");
   const asset = auth.policy
     ? await repoStub(env, rn.full).downloadAsset(
-        { tag, name: decodeURIComponent(m[4]) },
+        { tag, name: decodeURIComponent(file) },
         writer,
       )
     : null;
@@ -893,7 +897,7 @@ export const routes: Route[] = [
     action: READ,
     handler: async (c) => {
       // Ours: writers also find a draft by its tag (its html_url names the tag).
-      const r = await c.stub.getRelease({ tag: c.params.tag }, canWrite(c));
+      const r = await c.stub.getRelease({ tag: param(c, "tag") }, canWrite(c));
       return r
         ? json((await withHtml(c, [releaseOut(c, r)]))[0])
         : ghError(404, "Not Found");

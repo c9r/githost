@@ -296,9 +296,10 @@ const table: Route[] = [
         n,
         before,
       )) as DeliveryRow[];
+      const last = rows.at(-1);
       const headers =
-        rows.length === n
-          ? linkNext(c.url, "cursor", String(rows[rows.length - 1].id))
+        rows.length === n && last
+          ? linkNext(c.url, "cursor", String(last.id))
           : {};
       return ghJson(
         rows.map((d) => deliveryOut(c, d, false)),

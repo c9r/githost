@@ -134,14 +134,15 @@ export async function dispatch(
       }
     };
     // Parameters decoded, as platform's router does (a label "good first" is good%20first).
-    if (
-      !pat.every((p, i) =>
-        p.startsWith(":")
-          ? (params[p.slice(1)] = dec(parts[i]) ?? "\u0000") !== "\u0000"
-          : p === parts[i],
-      )
-    )
-      continue;
+    // (pat and parts have the same length, so every part is there.)
+    const matches = pat.every((p, i) => {
+      const part = parts[i];
+      if (part === undefined) return false;
+      return p.startsWith(":")
+        ? (params[p.slice(1)] = dec(part) ?? "\u0000") !== "\u0000"
+        : p === part;
+    });
+    if (!matches) continue;
     allowed = true;
     if (r.method !== method) continue;
     try {

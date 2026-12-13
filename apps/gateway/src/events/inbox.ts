@@ -248,7 +248,7 @@ export class Inbox extends DurableObject<Env> {
   }
 
   /** Threads past 5 months, a page at a time (src/retention.ts). */
-  async alarm(): Promise<void> {
+  override async alarm(): Promise<void> {
     await retain(this.ctx.storage, "threads", Date.now(), (t) =>
       pruneThreads(this.sql, t),
     );

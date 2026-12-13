@@ -126,10 +126,8 @@ export function teamsOf(
   subject: { orgs: Record<string, { teams: string[]; slugs?: string[] }> },
   owner: string,
 ): string[] {
-  const k = Object.keys(subject.orgs).find(
-    (o) => o.toLowerCase() === owner.toLowerCase(),
-  );
-  return k
-    ? (subject.orgs[k].slugs ?? []).map((t) => `${owner}/${t}`.toLowerCase())
-    : [];
+  const org = Object.entries(subject.orgs).find(
+    ([o]) => o.toLowerCase() === owner.toLowerCase(),
+  )?.[1];
+  return org ? (org.slugs ?? []).map((t) => `${owner}/${t}`.toLowerCase()) : [];
 }

@@ -6,13 +6,13 @@
 // (dispatch, re-run, cancel; a failed re-run dispatch adds one DO call to undo), or one R2 get
 // (a whole log), or at most LIVE_PAGE R2 gets (live log parts). Never a loop over data.
 
-import type { Env } from "../env";
 import {
   conditional,
   linkHeader,
   paging as v3paging,
   type V3Ctx,
 } from "../api/v3";
+import { param } from "../api/param";
 import { apiAnnotations } from "./annotations";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
@@ -478,7 +478,7 @@ async function runLogs(c: CiCtx): Promise<Response> {
 // ---- secrets (values go in, never out) ----
 
 function secretName(c: CiCtx): string {
-  const n = c.params.secret_name.toUpperCase();
+  const n = param(c, "secret_name").toUpperCase();
   if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255)
     fail(
       422,
@@ -659,7 +659,7 @@ async function createCheck(c: CiCtx): Promise<Response> {
 }
 
 async function createStatus(c: CiCtx): Promise<Response> {
-  const sha = c.params.sha;
+  const sha = param(c, "sha");
   if (!/^[0-9a-f]{40}$/.test(sha)) fail(422, "sha must be a full commit id");
   const v = await body(c);
   if (!(STATUS_STATES as readonly string[]).includes(v.state as string))
@@ -1085,16 +1085,19 @@ export function matchRoute(
     if (ps.length !== segs.length) continue;
     const params: Record<string, string> = {};
     let ok = true;
-    for (let i = 0; i < ps.length && ok; i++) {
-      if (ps[i].startsWith(":")) {
-        if (!segs[i]) ok = false;
+    for (const [i, p] of ps.entries()) {
+      const seg = segs[i];
+      if (seg === undefined) ok = false;
+      else if (p.startsWith(":")) {
+        if (!seg) ok = false;
         else
           try {
-            params[ps[i].slice(1)] = decodeURIComponent(segs[i]);
+            params[p.slice(1)] = decodeURIComponent(seg);
           } catch {
             ok = false;
           }
-      } else ok = ps[i] === segs[i];
+      } else ok = p === seg;
+      if (!ok) break;
     }
     if (!ok) continue;
     if (

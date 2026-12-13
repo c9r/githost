@@ -21,6 +21,7 @@ import {
   type Route,
   type V3Ctx,
 } from "../api/v3";
+import { param } from "../api/param";
 import { pushCheck } from "../policy";
 import { protectedPush } from "../pulls/push";
 import type { Actor, CommitRequest, CommitResult, FileEdit } from "../repo";
@@ -155,10 +156,11 @@ async function postFiles(c: V3Ctx): Promise<Response> {
           ? enc.encode(o.content)
           : b64(o.content_base64 as string);
     const base = sha(o.base, `edits[${i}].base`);
+    const m = mode(o.mode);
     return {
       path: o.path,
       content,
-      ...(mode(o.mode) ? { mode: mode(o.mode) } : {}),
+      ...(m ? { mode: m } : {}),
       ...(base !== undefined ? { base } : {}),
     };
   });
@@ -169,9 +171,10 @@ async function postFiles(c: V3Ctx): Promise<Response> {
       422,
       "expect must be the branch tip you read (null for an empty repository)",
     );
+  const [only] = edits;
   const msg = message(
     b.message,
-    `Edit ${edits.length === 1 ? edits[0].path : `${edits.length} files`}\n`,
+    `Edit ${edits.length === 1 && only ? only.path : `${edits.length} files`}\n`,
   );
   const r = await commit(c, { ref, expect, edits, message: msg });
   if ("ok" in r)
@@ -228,7 +231,7 @@ const contentOut = (
  */
 async function putContents(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
-  const path = c.params.path;
+  const path = param(c, "path");
   if (typeof b.message !== "string" || !b.message.trim())
     return ghError(422, 'Invalid request.\n\n"message" wasn\'t supplied.');
   if (typeof b.content !== "string")
@@ -243,14 +246,17 @@ async function putContents(c: V3Ctx): Promise<Response> {
     edits: [{ path, content, base }],
     message: msg,
   });
-  if ("ok" in r)
+  if ("ok" in r) {
+    const blob = r.ok.blobs[path];
+    if (blob === undefined) throw new Error(`commit wrote no blob for ${path}`);
     return ghJson(
       {
-        content: contentOut(c, path, r.ok.blobs[path], ref, content.length),
+        content: contentOut(c, path, blob, ref, content.length),
         commit: commitOut(c, r.ok.commit, r.ok.tree, msg),
       },
       base ? 200 : 201,
     );
+  }
   if (r.conflict?.paths.length && base === null)
     return ghError(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
   if (r.conflict?.paths.length)
@@ -261,7 +267,7 @@ async function putContents(c: V3Ctx): Promise<Response> {
 /** GitHub's "delete a file": `DELETE /repos/{o}/{r}/contents/{path}` with `{message, sha, branch?}`. */
 async function deleteContents(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
-  const path = c.params.path;
+  const path = param(c, "path");
   if (typeof b.message !== "string" || !b.message.trim())
     return ghError(422, 'Invalid request.\n\n"message" wasn\'t supplied.');
   const base = sha(b.sha, "sha");

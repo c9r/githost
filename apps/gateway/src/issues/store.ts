@@ -277,7 +277,10 @@ function pr(
 
 export function getIssue(sql: SqlStorage, n: number): IssueData | null {
   const r = issueRow(sql, n);
-  return r ? issueData(sql, [r])[0] : null;
+  if (!r) return null;
+  const [d] = issueData(sql, [r]);
+  if (!d) throw new Error(`issueData gave nothing for issue ${n}`);
+  return d;
 }
 
 export interface IssueQuery {
@@ -359,8 +362,8 @@ export function listIssues(
 const MENTION = /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
 export function mentions(text: string | null | undefined): string[] {
   const out = new Set<string>();
-  for (const m of (text ?? "").matchAll(MENTION))
-    out.add(m[1].replace(/[._-]+$/, ""));
+  for (const [, login] of (text ?? "").matchAll(MENTION))
+    if (login !== undefined) out.add(login.replace(/[._-]+$/, ""));
   return [...out];
 }
 
@@ -371,8 +374,9 @@ const TEAM_MENTION =
 export const MAX_TEAM_MENTIONS = 10;
 export function teamMentions(text: string | null | undefined): string[] {
   const out = new Set<string>();
-  for (const m of (text ?? "").matchAll(TEAM_MENTION))
-    out.add(`${m[1]}/${m[2].replace(/[._-]+$/, "")}`.toLowerCase());
+  for (const [, org, team] of (text ?? "").matchAll(TEAM_MENTION))
+    if (org !== undefined && team !== undefined)
+      out.add(`${org}/${team.replace(/[._-]+$/, "")}`.toLowerCase());
   return [...out].slice(0, MAX_TEAM_MENTIONS);
 }
 /** People mentioned in text: `@login`, but not the org half of an `@org/team`. */
@@ -611,8 +615,8 @@ function labelIds(
         )
         .one();
     }
-    if (!l) refuse(422, `label ${name} does not exist`);
-    if (!out.some((x) => x.id === l.id)) out.push(l);
+    const label = l ?? refuse(422, `label ${name} does not exist`);
+    if (!out.some((x) => x.id === label.id)) out.push(label);
   }
   return out;
 }

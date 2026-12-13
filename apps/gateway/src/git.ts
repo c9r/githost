@@ -630,6 +630,7 @@ export async function receivePack(
           actor,
           reviews.map((c) => {
             const t = reviewTarget(c.ref)!;
+            const paths = pathsOf.get(c.ref);
             return {
               target: t.target,
               topic: t.topic ?? opts.get("topic") ?? "",
@@ -641,17 +642,20 @@ export async function receivePack(
               description: opts.get("description") ?? null,
               reason: "push" as const,
               association: assoc,
-              ...(pathsOf.has(c.ref) ? { paths: pathsOf.get(c.ref) } : {}),
+              ...(paths !== undefined ? { paths } : {}),
             };
           }),
         );
         for (const c of reviews) results.set(c.ref, null);
         const base = repoHtmlUrl(publicOrigin(env, new URL(req.url)), repo);
-        opened.forEach((o, i) =>
+        for (const [i, o] of opened.entries()) {
+          const c = reviews[i];
+          if (c === undefined)
+            throw new Error("proposeMany answers once per ref");
           proposed.push(
-            `${o.created ? "Opened" : "Updated"} pull request #${o.id} (${reviews[i].ref}): ${base}/pull/${o.id}`,
-          ),
-        );
+            `${o.created ? "Opened" : "Updated"} pull request #${o.id} (${c.ref}): ${base}/pull/${o.id}`,
+          );
+        }
         for (const o of opened)
           if (o.overlap)
             overlapNotes.push(

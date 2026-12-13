@@ -81,31 +81,6 @@ export interface OutEvent {
   [k: string]: unknown;
 }
 
-type EventRow = {
-  seq: number;
-  repo: string;
-  type: string;
-  agent: string;
-  agent_id: number | null;
-  kind: string;
-  at: number;
-  data: string;
-};
-
-function outEvent(r: EventRow): OutEvent {
-  return {
-    ...(JSON.parse(r.data) as Record<string, unknown>),
-    id: r.seq,
-    cursor: String(r.seq),
-    at: r.at,
-    repo: r.repo,
-    agent: r.agent,
-    agent_id: r.agent_id ?? null,
-    kind: r.kind,
-    type: r.type,
-  };
-}
-
 /**
  * Types the feed leaves out: access changes, duplicates of `push`, and CI's per-job and per-check
  * churn (webhooks get those; the feed keeps `workflow_run`).
@@ -233,7 +208,7 @@ const identity = (o: unknown, depth = 1): unknown => {
   return out;
 };
 const ends = <T>(a: T[]): T[] =>
-  a.length > FEED_LIST ? [...a.slice(0, FEED_LIST - 1), a[a.length - 1]] : a;
+  a.length > FEED_LIST ? [...a.slice(0, FEED_LIST - 1), ...a.slice(-1)] : a;
 
 /**
  * A feed row's data, slim (~300 B; the storage audit, program reads.md): the global feed says who

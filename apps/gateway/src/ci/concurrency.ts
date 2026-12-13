@@ -330,8 +330,10 @@ export async function concurrencyInternal(
       url.pathname,
     );
   if (!m || req.method !== "POST") return bad(404, "not found");
-  const owner = decodeURIComponent(m[1]);
-  const name = decodeURIComponent(m[2]);
+  const [, o, n] = m;
+  if (o === undefined || n === undefined) return bad(404, "not found");
+  const owner = decodeURIComponent(o);
+  const name = decodeURIComponent(n);
   const doName = repoDoName(owner, name);
   if (!doName || !scopeCovers(scope, doName))
     return bad(404, "repository not found");

@@ -5,7 +5,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { parseRepo } from "../accounts/names";
 import type { Action } from "../auth/actions";
 import {
-  ACCEPTANCE_ORG,
   type Authenticated,
   authenticate,
   authorizeAll,
@@ -89,11 +88,15 @@ export async function authorizeHandles(
   const auth = valid.length ? await authorizeAll(env, req, valid) : [];
   const who: Authenticated = auth[0] ?? (await authenticate(env, req));
   let i = 0;
-  return {
-    all: names.map((n) => (n ? auth[i++] : null)),
-    anonymous: who.subject.type === "Anonymous",
-    who,
-  };
+  // authorizeAll answers each valid handle, in order.
+  const all = names.map((n) => {
+    if (!n) return null;
+    const a = auth[i++];
+    if (a === undefined)
+      throw new Error("authorizeAll gave fewer answers than handles");
+    return a;
+  });
+  return { all, anonymous: who.subject.type === "Anonymous", who };
 }
 
 /**

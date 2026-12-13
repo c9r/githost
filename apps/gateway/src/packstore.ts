@@ -150,24 +150,31 @@ export function repackPlan(
   max = MAX_STREAM_PACKS,
   rMax = Infinity,
 ): number[] | null {
-  const idx = packs.flatMap((p, i) => (p.bytes > rMax / 2 ? [] : [i]));
-  const u = idx.map((i) => packs[i]);
+  const kept = packs.flatMap((p, i) => (p.bytes > rMax / 2 ? [] : [{ p, i }]));
+  const idx = kept.map((k) => k.i);
+  const u = kept.map((k) => k.p);
   const n = u.length;
+  /** The kept pack at `i`: the loops below stay within [0, n). */
+  const at = (i: number) => {
+    const p = u[i];
+    if (p === undefined) throw new Error(`repackPlan: no pack at ${i} of ${n}`);
+    return p;
+  };
   const share = Math.max(max - (packs.length - n), Math.ceil(max / 2));
   const firstDup = u.findIndex((p) => p.duplicates > 0);
   if (n <= share && firstDup < 0) return null;
   let from = Math.min(n - 1, share - 1, firstDup < 0 ? n : firstDup);
   let tail = u.slice(from).reduce((a, p) => a + p.bytes, 0);
-  while (tail > rMax && from < n - 1) tail -= u[from++].bytes;
+  while (tail > rMax && from < n - 1) tail -= at(from++).bytes;
   while (
     from > 0 &&
-    u[from - 1].bytes < 2 * tail &&
-    tail + u[from - 1].bytes <= rMax
+    at(from - 1).bytes < 2 * tail &&
+    tail + at(from - 1).bytes <= rMax
   ) {
     from--;
-    tail += u[from].bytes;
+    tail += at(from).bytes;
   }
   // Merging one pack only helps if it overlaps earlier packs.
-  if (n - from < 2 && u[from].duplicates === 0) return null;
+  if (n - from < 2 && at(from).duplicates === 0) return null;
   return idx.slice(from);
 }

@@ -21,6 +21,7 @@ import {
 } from "../issues/http";
 // Types only: api/v3.ts imports this module for its route table.
 import type { Route as V3Route, V3Ctx } from "../api/v3";
+import { param } from "../api/param";
 
 export const MAX_RULES = 100;
 
@@ -630,9 +631,10 @@ async function branchRules(c: PCtx): Promise<Response> {
 }
 
 const pctx = (c: CollabCtx): PCtx => {
+  const raw = param(c, "branch");
   let b: string;
   try {
-    b = decodeURIComponent(c.params.branch);
+    b = decodeURIComponent(raw);
   } catch {
     return fail(404, "Branch not found");
   }
@@ -687,11 +689,11 @@ export async function protectionRoutes(
   base: Omit<CollabCtx, "params">,
 ): Promise<Response | null> {
   for (const re of PATHS) {
-    const m = re.exec(path);
-    if (!m) continue;
-    const one = encodeURIComponent(safeDecode(m[1]));
+    const seg = re.exec(path)?.[1];
+    if (seg === undefined) continue;
+    const one = encodeURIComponent(safeDecode(seg));
     try {
-      return await dispatch(routes, method, path.replace(m[1], one), base);
+      return await dispatch(routes, method, path.replace(seg, one), base);
     } catch (e) {
       if (e instanceof ApiError) return reply({ message: e.message }, e.status);
       throw e;
@@ -728,7 +730,7 @@ const ghError = (
 function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
   return async (c: V3Ctx): Promise<Response> => {
     try {
-      let b = c.params.rest;
+      let b = param(c, "rest");
       if (suffix !== null) {
         if (!b.endsWith(suffix)) return ghError(404, "Not Found");
         b = b.slice(0, -suffix.length);
@@ -742,7 +744,7 @@ function v3(handler: (c: PCtx) => Promise<Response>, suffix: string | null) {
           repo: full.handle,
           name: c.actor.name,
           kind: c.actor.kind,
-          id: c.actor.id,
+          ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
         },
         repo: full.handle,
         apiBase: `${c.origin}/api/v3/repos/${encodeURIComponent(full.owner)}/${encodeURIComponent(full.name)}`,

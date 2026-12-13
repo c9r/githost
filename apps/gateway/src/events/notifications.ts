@@ -15,9 +15,11 @@ function threadOut(c: V3Ctx, t: Thread) {
   const url = `${c.origin}/api/v3/notifications/threads/${t.id}`;
   let repository = null;
   if (t.repo) {
-    const [owner, name] = t.repo.full_name.includes("/")
-      ? t.repo.full_name.split("/", 2)
-      : ["acceptance", t.repo.full_name];
+    const [first, second] = t.repo.full_name.split("/", 2);
+    const [owner, name] =
+      first !== undefined && second !== undefined
+        ? [first, second]
+        : ["acceptance", t.repo.full_name];
     repository = repositoryObject(
       t.repo.id,
       owner,

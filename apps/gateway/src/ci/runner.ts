@@ -102,7 +102,11 @@ export async function trySend(
   origin = "",
 ): Promise<string | null | Refusal> {
   if (plansOn(env)) {
-    const r = await accountStub(env, d.repo.split("/")[0]).admitCompute();
+    const slash = d.repo.indexOf("/");
+    const r = await accountStub(
+      env,
+      slash < 0 ? d.repo : d.repo.slice(0, slash),
+    ).admitCompute();
     if (r)
       return {
         refused: gitLine(
@@ -186,9 +190,11 @@ export class Runner extends DurableObject<Env> {
       ).RunnerEgress;
       const egress =
         typeof loopback === "function" ? loopback({ props: {} }) : loopback;
+      if (!egress) throw new Error("Runner: no RunnerEgress in ctx.exports");
       await c.interceptOutboundHttp(RUNNER_EGRESS_HOST, egress);
+      const image = c.images.runner;
       c.start({
-        image: c.images.runner,
+        ...(image !== undefined ? { image } : {}),
         instance: INSTANCE,
         enableInternet: false,
         // Never INTERNAL_SECRET: the runner's door takes the derived secret, its calls carry tokens.
@@ -232,7 +238,7 @@ export class Runner extends DurableObject<Env> {
     return d;
   }
 
-  async fetch(req: Request): Promise<Response> {
+  override async fetch(req: Request): Promise<Response> {
     if (!this.container().running) this.starting = null;
     this.starting ??= this.start(this.dispatchOf(req)).catch((e) => {
       this.starting = null;
@@ -249,7 +255,7 @@ export class Runner extends DurableObject<Env> {
  * R2 door, and not INTERNAL_SECRET, which no runner has.
  */
 export class RunnerEgress extends WorkerEntrypoint<Env> {
-  async fetch(req: Request): Promise<Response> {
+  override async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (
       !url.pathname.startsWith("/internal/ci/") ||

@@ -118,10 +118,11 @@ export async function readableEach(
       if (d.ok) repos[a]!.push({ full_name: repo.full, role: d.role });
     }
   }
+  const last = rows.at(-1);
   return {
     subject,
     repos,
-    next: rows.length === limit ? rows[rows.length - 1].name : null,
+    next: rows.length === limit && last ? last.name : null,
   };
 }
 

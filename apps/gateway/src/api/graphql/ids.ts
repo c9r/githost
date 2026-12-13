@@ -65,16 +65,13 @@ export function nodeId(
 
 /** The node an id names, or null for anything that isn't one of ours. */
 export function parseNodeId(id: string): NodeRef | null {
-  const m = /^([A-Z]+)_([A-Za-z0-9_-]+)$/.exec(id);
-  if (!m || !(m[1] in TYPE_OF)) return null;
-  const s = unb64u(m[2]);
-  const p = s && /^(\d+):([^/:]+)\/([^/:]+)(?::(.+))?$/.exec(s);
-  if (!p) return null;
-  return {
-    type: TYPE_OF[m[1]],
-    repoId: Number(p[1]),
-    owner: p[2],
-    name: p[3],
-    key: p[4] ?? "",
-  };
+  const [, prefix, payload] = /^([A-Z]+)_([A-Za-z0-9_-]+)$/.exec(id) ?? [];
+  const type = prefix === undefined ? undefined : TYPE_OF[prefix];
+  if (type === undefined || payload === undefined) return null;
+  const s = unb64u(payload);
+  const [, repoId, owner, name, key] =
+    (s && /^(\d+):([^/:]+)\/([^/:]+)(?::(.+))?$/.exec(s)) || [];
+  if (repoId === undefined || owner === undefined || name === undefined)
+    return null;
+  return { type, repoId: Number(repoId), owner, name, key: key ?? "" };
 }

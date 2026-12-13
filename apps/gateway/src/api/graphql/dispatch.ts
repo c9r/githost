@@ -164,7 +164,7 @@ export class Dispatcher {
     const req = new Request(url, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     });
     this.calls++;
     let res: Response;

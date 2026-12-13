@@ -23,16 +23,19 @@ export function terms(q: string): string[] {
   const out: string[] = [];
   let i = 0;
   while (i < q.length) {
-    while (i < q.length && /\s/.test(q[i])) i++;
+    while (i < q.length && /\s/.test(q.charAt(i))) i++;
     if (i >= q.length) break;
     const start = i;
     let quote: string | null = null;
     while (i < q.length) {
-      const c = q[i];
+      const c = q.charAt(i);
       if (quote) {
         if (c === "\\" && quote === "/") i++;
         else if (c === quote) quote = null;
-      } else if (c === '"' || (c === "/" && (i === start || q[i - 1] === ":")))
+      } else if (
+        c === '"' ||
+        (c === "/" && (i === start || q.charAt(i - 1) === ":"))
+      )
         quote = c;
       else if (/\s/.test(c)) break;
       i++;
@@ -48,19 +51,19 @@ export function parseQuery(q: string): ParsedQuery {
   let owners: string[] | null = null;
   let fork: ParsedQuery["fork"] = null;
   for (const t of terms(q)) {
-    const f = /^fork:(true|only|false)$/i.exec(t);
-    if (f) {
-      const v = f[1].toLowerCase();
-      fork = v === "false" ? null : (v as "true" | "only");
+    const f = /^fork:(true|only|false)$/i.exec(t)?.[1];
+    if (f !== undefined) {
+      const v = f.toLowerCase();
+      fork = v === "true" ? "true" : v === "only" ? "only" : null;
       continue;
     }
-    const m = /^(repo|org|user):(.+)$/i.exec(t);
-    if (!m) {
+    const [, qualifier, value] = /^(repo|org|user):(.+)$/i.exec(t) ?? [];
+    if (qualifier === undefined || value === undefined) {
       keep.push(t);
       continue;
     }
-    const v = m[2].replace(/^"(.*)"$/, "$1");
-    if (m[1].toLowerCase() === "repo") {
+    const v = value.replace(/^"(.*)"$/, "$1");
+    if (qualifier.toLowerCase() === "repo") {
       // A malformed name can't exist here: kept, impossible, so the access check refuses it.
       (repos ??= []).push(qualifierHandle(v) ?? `\0${v}`);
     } else (owners ??= []).push(v.toLowerCase());

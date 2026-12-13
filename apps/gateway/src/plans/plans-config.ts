@@ -181,5 +181,7 @@ export function periodOf(t: number): string {
 /** The first instant of the month after `period`, in ms. */
 export function periodEnd(period: string): number {
   const [y, m] = period.split("-").map(Number);
+  if (y === undefined || m === undefined)
+    throw new Error(`not a period: ${period}`);
   return Date.UTC(y, m, 1);
 }

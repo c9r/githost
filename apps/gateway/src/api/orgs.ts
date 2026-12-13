@@ -14,7 +14,7 @@ import type { Authenticated } from "../auth/authorize";
 import { accountStub, type Env, json, publicOrigin } from "../env";
 import { actorOf } from "../events/emit";
 import { body, fail, intParam, optStr, str } from "./http";
-import { accountsForWrite, lookupAccounts } from "../registry-client";
+import { accountsForWrite } from "../registry-client";
 
 /** POST /api/orgs: registry lookup + create (2) + base role + the owners. */
 // The creator owns it at once (one call to its memberships copy). Owners a site admin names are
@@ -113,8 +113,8 @@ export async function orgRoutes(
       201,
     );
   }
-  const name = parts[0];
-  if (!name) fail(404, "not found");
+  const [name] = parts;
+  if (!name) return fail(404, "not found");
   if (name.toLowerCase() === ACCEPTANCE_ORG) await ensureAcceptanceOrg(env);
   const org = accountStub(env, name);
   const view = await org.ownerView(me.login || null);

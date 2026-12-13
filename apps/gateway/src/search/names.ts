@@ -15,8 +15,16 @@ export const handleOf = (full: string): string => {
     : full;
 };
 
+/** A handle's owner and name, as written: fullOf's answer always has its slash. */
+const halves = (handle: string): { owner: string; name: string } => {
+  const [owner, name] = fullOf(handle).split("/");
+  if (owner === undefined || name === undefined)
+    throw new Error(`not a repository handle: ${handle}`);
+  return { owner, name };
+};
+
 /** The owner's login, as written in the handle. */
-export const ownerOf = (handle: string): string => fullOf(handle).split("/")[0];
+export const ownerOf = (handle: string): string => halves(handle).owner;
 
 /** The handle a `repo:` qualifier names (`name` means the acceptance org's), or null if malformed. */
 export const qualifierHandle = (v: string): string | null => {
@@ -33,8 +41,7 @@ export const apiUrl = (origin: string, handle: string): string =>
 
 /** The repository's page in the UI (accounts/names.ts repoHtmlUrl, `/<owner>/<name>`). Every html_url search returns starts here. */
 export const htmlUrl = (origin: string, handle: string): string => {
-  const [owner, name] = fullOf(handle).split("/");
-  return repoHtmlUrl(origin, { owner, name });
+  return repoHtmlUrl(origin, halves(handle));
 };
 
 /** A file at a commit in the UI: the blob page, `…/blob?ref=<ref>&path=<path>` (apps/web's blobPath). */
@@ -49,7 +56,7 @@ export const blobUrl = (
 /** GitHub's minimal repository object in search results. */
 export function repoObject(origin: string, handle: string) {
   const full = fullOf(handle);
-  const [owner, name] = full.split("/");
+  const { owner, name } = halves(handle);
   return {
     name,
     full_name: full,
