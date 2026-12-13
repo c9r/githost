@@ -69,7 +69,13 @@ interface Generated {
 interface State {
   d1: { name: string; uuid: string }[];
   queues: string[];
-  r2: Record<string, { objects?: Record<string, string> }>;
+  r2: Record<
+    string,
+    {
+      lifecycle: { id: string; prefix: string; action: string }[];
+      objects?: Record<string, string>;
+    }
+  >;
 }
 /** The record of what an instance deployed (selfhost/deployed.json). */
 interface Deployed {
@@ -390,6 +396,45 @@ await check(
       deploys(r3).join(" ") ===
         "wrangler.selfhost-dry-run.jsonc wrangler.selfhost-dry-run.json",
       `deploy order: ${deploys(r3)}`,
+    );
+  },
+);
+
+await check(
+  "lifecycle: each rule records what its flags say; a lost multipart-abort rule comes back as one",
+  () => {
+    const stateFile = join(dir, "acme-state.json");
+    const actions = () => {
+      const b = (JSON.parse(readFileSync(stateFile, "utf8")) as State).r2[
+        "acme-packs"
+      ];
+      assert(b, "no acme-packs bucket");
+      return b.lifecycle.map((r) => `${r.id}: ${r.action}`);
+    };
+    eqSet(
+      actions(),
+      [
+        "Default Multipart Abort Rule: Abort incomplete multipart uploads after 7 days",
+        "expire-fetch-tmp: Expire objects after 1 days",
+        "expire-ci-live: Expire objects after 7 days",
+      ],
+      "rules",
+    );
+    const st = JSON.parse(readFileSync(stateFile, "utf8")) as State;
+    const b = st.r2["acme-packs"];
+    assert(b, "no acme-packs bucket");
+    b.lifecycle = b.lifecycle.filter((r) => !/^Abort/.test(r.action));
+    writeFileSync(stateFile, JSON.stringify(st));
+    const r = selfhost("acme-lifecycle", acmeArgs);
+    eqSet(r.created, ["R2 lifecycle abort-multipart"], "created");
+    eqSet(
+      actions(),
+      [
+        "expire-fetch-tmp: Expire objects after 1 days",
+        "expire-ci-live: Expire objects after 7 days",
+        "abort-multipart: Abort incomplete multipart uploads after 7 days",
+      ],
+      "rules",
     );
   },
 );
