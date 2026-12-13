@@ -36,6 +36,8 @@ export type EngineClass = {
   maxObjects: number | null;
   /** The most pack bytes its disk holds with room for a push and a merge; null for the largest. */
   maxBytes: number | null;
+  /** Its memory in bytes. */
+  memory: number;
 };
 
 /** What the Engine DO knows of a repository: its object count and pack bytes, when told. */
@@ -51,9 +53,24 @@ export type EngineSize = {
  * basic's 4 GB holds 1.5 GB of packs, standard-1's 8 GB holds 3.5 GB.
  */
 export const ENGINE_CLASSES: readonly EngineClass[] = [
-  { instance: "basic", maxObjects: 2_000_000, maxBytes: 1_500_000_000 },
-  { instance: "standard-1", maxObjects: 12_000_000, maxBytes: 3_500_000_000 },
-  { instance: "standard-2", maxObjects: null, maxBytes: null },
+  {
+    instance: "basic",
+    maxObjects: 2_000_000,
+    maxBytes: 1_500_000_000,
+    memory: 2 ** 30,
+  },
+  {
+    instance: "standard-1",
+    maxObjects: 12_000_000,
+    maxBytes: 3_500_000_000,
+    memory: 4 * 2 ** 30,
+  },
+  {
+    instance: "standard-2",
+    maxObjects: null,
+    maxBytes: null,
+    memory: 6 * 2 ** 30,
+  },
 ];
 
 /**
@@ -90,6 +107,7 @@ export function classFor(
     instance: "standard-2",
     maxObjects: null,
     maxBytes: null,
+    memory: 6 * 2 ** 30,
   };
   const { objects, bytes = 0 } = size;
   if (objects === undefined || !(objects > 0)) return largest;
@@ -162,4 +180,84 @@ export async function localSized(
       objects: Math.max(needs, size.objects ?? 0),
     });
   return res;
+}
+
+/**
+ * Push bytes an engine takes in before it is restarted: half its memory. On macOS the engine's
+ * anonymous memory grew by about a pack's size per push and stayed (program notebook
+ * engine-ceiling.md, "Unexplained: anonymous memory that stays"), so a run of big pushes inside one
+ * idle window could exhaust a basic engine. Until the first deploy's RssAnon check says whether
+ * Linux keeps it too, the Engine DO restarts an engine past this, between requests.
+ */
+export function restartAfter(c: EngineClass): number {
+  return c.memory / 2;
+}
+
+/**
+ * When an engine may be stopped: the Engine DO's requests in flight, a response's body counting
+ * until it has been read or cancelled, and a stop asked for while any is open waits for the last.
+ */
+export class Quiesce {
+  private open = 0;
+  private wanted = false;
+
+  /** A request starts. */
+  begin(): void {
+    this.open++;
+  }
+
+  /** Ask for a stop: true when it can happen now, else it happens when the last request ends. */
+  want(): boolean {
+    if (this.open === 0) return true;
+    this.wanted = true;
+    return false;
+  }
+
+  /** Forget a wanted stop (it happened). */
+  reset(): void {
+    this.wanted = false;
+  }
+
+  /** A request ended: true when a stop was waiting for it. */
+  end(): boolean {
+    this.open = Math.max(0, this.open - 1);
+    if (this.open > 0 || !this.wanted) return false;
+    this.wanted = false;
+    return true;
+  }
+}
+
+/**
+ * `body` passed through unchanged, natively (its length kept when `length` is known), with `done`
+ * called once when it has been read to the end, failed or been cancelled. A cancel is noticed at
+ * the source's next chunk, so a source that stalls never calls it: the Engine DO's stop has a
+ * deadline for that.
+ */
+export function untilRead(
+  body: ReadableStream,
+  length: number | undefined,
+  done: () => void,
+): ReadableStream<Uint8Array> {
+  const { readable, writable } =
+    length !== undefined
+      ? new FixedLengthStream(length)
+      : new IdentityTransformStream();
+  void body.pipeTo(writable).then(done, done);
+  return readable;
+}
+
+/** `body` with each chunk's size told to `add` as it passes. */
+export function counting(
+  body: ReadableStream,
+  add: (n: number) => void,
+): ReadableStream<Uint8Array> {
+  // Request and Response bodies are byte streams, though typed ReadableStream<any>.
+  return (body as ReadableStream<Uint8Array>).pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, c) {
+        add(chunk.byteLength);
+        c.enqueue(chunk);
+      },
+    }),
+  );
 }
