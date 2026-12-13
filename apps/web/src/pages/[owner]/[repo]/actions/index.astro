@@ -21,6 +21,7 @@ import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
+import { viewerCan } from "../../../../lib/can";
 
 const PER_PAGE = 25;
 const name = repoParam(Astro.params);
@@ -36,11 +37,16 @@ const { api } = Astro.locals;
 const data = await load(Astro, () =>
   Promise.all([
     api.ci.workflows(name),
+    api.repo(name),
     api.ci.runs(name, { workflow: filter.workflow || undefined, status: filter.status || undefined, branch: filter.branch || undefined, actor: filter.actor || undefined, page: pageNo, per_page: PER_PAGE }),
   ]),
 );
 if (data instanceof Response) return data;
-const [{ workflows }, { total_count, workflow_runs: runs }] = data;
+const [{ workflows }, repo, { total_count, workflow_runs: runs }] = data;
+// No workflow has ever run: one empty state, without filters over nothing, and the way to add one
+// only for someone who can push it.
+const none = workflows.length === 0 && total_count === 0;
+const canWrite = viewerCan(repo, "contents:write");
 const at = (over: Partial<typeof filter> & { page?: number }) => actionsPath(name, { ...filter, page: undefined, ...over });
 const wf = workflows.find((w) => String(w.id) === filter.workflow || w.path.endsWith(`/${filter.workflow}`));
 const statuses = [
@@ -55,7 +61,7 @@ const narrowed = filter.branch || filter.actor;
 const lastPage = Math.ceil(total_count / PER_PAGE);
 const title = wf ? wf.name : "All workflows";
 ---
-<Layout title={`Actions · ${name}`} repo={{ name, tab: "actions" }}>
+<Layout title={`Actions · ${name}`} repo={{ name, tab: "actions", detail: repo }}>
   <div class="actions">
     <nav class="wf-nav" aria-labelledby="wf-h">
       <h2 id="wf-h" class="wf-h">Workflows</h2>
@@ -65,18 +71,21 @@ const title = wf ? wf.name : "All workflows";
           <li><a href={at({ workflow: String(w.id) })} aria-current={wf?.id === w.id ? "page" : undefined} title={w.path}><span class="wf-name">{w.name}</span><span class="wf-file mono">{w.path.split("/").pop()}</span></a></li>
         ))}
       </ul>
-      {workflows.length === 0 && <p class="muted small">No workflow has run yet.</p>}
     </nav>
     <div class="stack-lg">
       <PageHeader title={title}>
-        <Fragment slot="description">{wf ? <span class="mono">{wf.path}</span> : "Workflows in .github/workflows run on pushes and pull requests; agents read the same runs through /api/v3."}</Fragment>
+        {wf && <Fragment slot="description"><span class="mono">{wf.path}</span></Fragment>}
       </PageHeader>
-      <ListSheet caption={`${total_count} ${total_count === 1 ? "run" : "runs"}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
+      {none ? (
+        <Blankslate level={2} icon="play" title="No workflow runs yet">
+          {canWrite ? <>Add a workflow under <code>.github/workflows/</code> and push: it runs on pushes and pull requests, and its jobs report here and as checks on the commit.</> : "This repository has no workflows yet."}
+        </Blankslate>
+      ) : <ListSheet caption={`${total_count} ${total_count === 1 ? "run" : "runs"}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
         <SubNav slot="tabs" label="Filter runs by status" items={statuses.map((s) => ({ label: s.label, href: at({ status: s.v }), current: filter.status === s.v }))} />
         <form slot="filters" method="get" action={actionsPath(name)} class="run-search" role="search" aria-label="Filter runs by branch and actor">
           {filter.workflow && <input type="hidden" name="workflow" value={filter.workflow} />}
           {filter.status && <input type="hidden" name="status" value={filter.status} />}
-          <label for="f-branch" class="sr-only">Branch</label><input id="f-branch" type="text" name="branch" value={filter.branch} class="input mono" placeholder="Branch" autocomplete="off" spellcheck="false" />
+          <label for="f-branch" class="sr-only">Branch</label><input id="f-branch" type="text" name="branch" value={filter.branch} class="input" placeholder="Branch" autocomplete="off" spellcheck="false" />
           <label for="f-actor" class="sr-only">Actor</label><input id="f-actor" type="text" name="actor" value={filter.actor} class="input" placeholder="Actor" autocomplete="off" spellcheck="false" />
           <Button type="submit" size="sm" icon="filter">Filter</Button>{narrowed && <Button size="sm" variant="invisible" href={at({ branch: "", actor: "" })}>Clear</Button>}
         </form>
@@ -108,7 +117,7 @@ const title = wf ? wf.name : "All workflows";
             </ListRow>
           );
         })}
-      </ListSheet>
+      </ListSheet>}
       <Pagination label="Run pages" newest={pageNo > 2 ? at({}) : undefined} newer={pageNo > 1 ? at({ page: pageNo - 1 }) : undefined} older={pageNo < lastPage && pageNo < 40 ? at({ page: pageNo + 1 }) : undefined} />
     </div>
   </div>
@@ -123,7 +132,8 @@ const title = wf ? wf.name : "All workflows";
   .wf-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wf-file { margin-left: auto; font-size: var(--text-xs); color: var(--fg-muted); }
   .run-search { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-  .run-search .input { width: 9rem; min-height: var(--control-sm); font-size: var(--text-sm); }
+  /* The fields as tall as the Filter button beside them (a small button: 28px). */
+  .run-search .input { width: 9rem; height: var(--control-sm); min-height: var(--control-sm); padding-block: 0; font-size: var(--text-sm); }
   .took { display: inline-flex; align-items: baseline; gap: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .took > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .took :global(svg) { color: var(--fg-subtle); }

@@ -734,7 +734,7 @@ function failingDetail(
   if (e.group_head === null || contexts.length === 0) return null;
   const f = requiredChecksState(sql, e.group_head, contexts, runner).failing;
   return f.length > 0
-    ? `required checks failed at ${e.group_head.slice(0, 7)}: ${f.join(", ")}`
+    ? `required checks failed at ${e.group_head.slice(0, 8)}: ${f.join(", ")}`
     : null;
 }
 

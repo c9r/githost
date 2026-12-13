@@ -75,7 +75,8 @@ export interface Who {
   auto?: boolean | undefined;
 }
 
-const short = (s: string) => s.slice(0, 7);
+// 8 characters, as the web names a commit everywhere around these hints (lib/format.ts short).
+const short = (s: string) => s.slice(0, 8);
 const branch = (r: string) => r.replace(/^refs\/heads\//, "");
 
 /**
