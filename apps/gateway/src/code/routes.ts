@@ -11,7 +11,9 @@ import { type ArchiveFormat, archiveResponse } from "./archive";
 import {
   codeEngine,
   codeJson,
+  bytesOf,
   EngineError,
+  noRef,
   type RepoState,
   resolveRef,
   shortRef,
@@ -77,11 +79,11 @@ const HEX40 = /^[0-9a-f]{40}$/;
  * JSON and +62 MB of workerd; the UI asks for 1,000, and a whole big tree is v3 git/trees' job.
  */
 const TREE_MAX = 10_000;
+/** An integer parameter in 0..max; absent and 0 both mean `def`. */
 const intParam = (v: string | null, def: number, max: number): number => {
   const n = v === null ? def : Number(v);
-  return Number.isInteger(n) && n >= 0
-    ? Math.min(n, max)
-    : fail(400, "bad integer parameter");
+  if (!Number.isInteger(n) || n < 0) return fail(400, "bad integer parameter");
+  return n === 0 ? def : Math.min(n, max);
 };
 
 /**
@@ -92,13 +94,14 @@ export async function withPushedBy(
   c: { stub: CodeCtx["stub"] },
   commits: Commit[],
 ) {
-  if (!commits.length) return [];
+  if (commits.length === 0) return [];
   const rows = await c.stub.provenance(commits.map((x) => x.oid));
   return commits.map(({ tree: _tree, sessions, ...x }) => {
     const r = rows[x.oid];
     return {
       ...x,
-      pushedBy: r ? { agent: r.agent, at: r.at, seq: r.seq } : null,
+      pushedBy:
+        r !== undefined ? { agent: r.agent, at: r.at, seq: r.seq } : null,
       provenance: provenanceJson(r, sessions),
     };
   });
@@ -112,7 +115,7 @@ export async function withBlameProvenance<
   T extends { commits: Record<string, object> },
 >(stub: CodeCtx["stub"], out: T): Promise<T & { provenance_truncated?: true }> {
   const oids = Object.keys(out.commits);
-  if (!oids.length) return out;
+  if (oids.length === 0) return out;
   // The commits object is edited in place: the caller returns `out` (or this) as the response.
   const rows = await stub.provenance(oids.slice(0, MAX_JOIN));
   for (const oid of oids.slice(0, MAX_JOIN)) {
@@ -132,7 +135,7 @@ export async function withBlameProvenance<
 }
 
 function resolve(s: RepoState, ref: string | null) {
-  if (!ref && !s.head) fail(404, "repository is empty");
+  if (noRef(ref) && s.head === null) fail(404, "repository is empty");
   return resolveRef(s, ref) ?? fail(404, `unknown ref ${ref}`);
 }
 
@@ -156,7 +159,8 @@ async function readCapped(
   const chunks: Uint8Array[] = [];
   let kept = 0;
   let size = 0;
-  const reader = res.body!.getReader();
+  if (res.body === null) throw new Error("the engine's answer has no body");
+  const reader = bytesOf(res.body).getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -216,13 +220,13 @@ function blobOut(path: string, oid: string, data: Uint8Array, size: number) {
 
 /** Ranges as `1-10,20-30` → [[1,10],[20,30]]. */
 export function parseRanges(v: string | null): [number, number][] | null {
-  if (!v) return null;
+  if (v === null || v === "") return null;
   return v.split(",").map((r) => {
     const m =
       /^(\d+)(?:-(\d+))?$/.exec(r.trim()) ??
       fail(400, "ranges must look like 1-10,20-30");
     const a = Number(m[1]);
-    const b = m[2] ? Number(m[2]) : a;
+    const b = m[2] !== undefined ? Number(m[2]) : a;
     return a >= 1 && b >= a
       ? ([a, b] as [number, number])
       : fail(400, "ranges are 1-based, start <= end");
@@ -236,7 +240,9 @@ export async function codeApi(
   url: URL,
   rest: string[],
 ): Promise<Response | null> {
-  const [a, b, ...more] = rest;
+  const [a, first, ...more] = rest;
+  // An empty segment (a trailing slash) names nothing.
+  const b = first === "" ? undefined : first;
   if (
     a === undefined ||
     !CODE_AREAS.has(a) ||
@@ -264,9 +270,9 @@ async function route(
   const q = url.searchParams;
 
   if (a === "commits") {
-    const s = await c.state(b ? [] : [q.get("ref")]);
-    if (b) {
-      if (!HEX40.test(b) || more.length) fail(404, "unknown commit");
+    const s = await c.state(b !== undefined ? [] : [q.get("ref")]);
+    if (b !== undefined) {
+      if (!HEX40.test(b) || more.length > 0) fail(404, "unknown commit");
       const commit = await codeJson<Commit & { files: unknown[] }>(
         env,
         key,
@@ -276,9 +282,9 @@ async function route(
       );
       return json((await withPushedBy(c, [commit]))[0]);
     }
-    if (!s.head && !q.get("ref")) return json([]);
+    if (s.head === null && noRef(q.get("ref"))) return json([]);
     const { oid } = resolve(s, q.get("ref"));
-    const limit = intParam(q.get("limit"), 50, 500) || 50;
+    const limit = intParam(q.get("limit"), 50, 500);
     const path = q.get("path");
     if (path !== null || q.get("cursor") !== null) {
       // History by path: bounded per request; the next page's cursor is in the Link header.
@@ -295,7 +301,7 @@ async function route(
         },
       );
       const res = json(await withPushedBy(c, h.commits));
-      if (h.next) {
+      if (h.next !== null) {
         const next = new URL(url);
         next.searchParams.set("cursor", h.next);
         res.headers.set("link", `<${next.pathname}${next.search}>; rel="next"`);
@@ -310,7 +316,7 @@ async function route(
     return json(await withPushedBy(c, commits));
   }
 
-  if (a === "compare" && !b) {
+  if (a === "compare" && b === undefined) {
     const s = await c.state([q.get("base"), q.get("head")]);
     const base = resolve(s, q.get("base"));
     const head = resolve(s, q.get("head") ?? fail(400, "head is required"));
@@ -322,8 +328,8 @@ async function route(
       {
         base: base.oid,
         head: head.oid,
-        page: intParam(q.get("page"), 1, 1_000_000) || 1,
-        perPage: intParam(q.get("per_page"), 250, 250) || 250,
+        page: intParam(q.get("page"), 1, 1_000_000),
+        perPage: intParam(q.get("per_page"), 250, 250),
         // hl=1: files[] carry per-line highlighting tokens (docs/api/repositories.md, "Compare").
         hl: q.get("hl") === "1",
       },
@@ -336,13 +342,13 @@ async function route(
     });
   }
 
-  if ((a === "tree" || a === "blob" || a === "raw") && !b) {
+  if ((a === "tree" || a === "blob" || a === "raw") && b === undefined) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
     const path = q.get("path") ?? "";
     if (a === "tree") {
       // At most `limit` entries (default and most TREE_MAX); past it `truncated` (#103).
-      const limit = intParam(q.get("limit"), TREE_MAX, TREE_MAX) || TREE_MAX;
+      const limit = intParam(q.get("limit"), TREE_MAX, TREE_MAX);
       const t = await codeJson<Record<string, unknown>>(
         env,
         key,
@@ -370,7 +376,7 @@ async function route(
 
   // code-lead's syntax highlighting: `{ref, path, oid, language, lines}` (lines null when the
   // file isn't highlighted; docs/API.md).
-  if (a === "highlight" && !b) {
+  if (a === "highlight" && b === undefined) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
     const path = q.get("path") ?? "";
@@ -384,7 +390,7 @@ async function route(
     return json({ ref, path, ...h });
   }
 
-  if (a === "readme" && !b) {
+  if (a === "readme" && b === undefined) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
     const out = await codeJson<Record<string, unknown>>(
@@ -401,10 +407,11 @@ async function route(
     );
     return json({ ref, commit: oid, ...out });
   }
-  if (a === "blame" && !b) {
+  if (a === "blame" && b === undefined) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
-    const path = q.get("path") || fail(400, "path is required");
+    const path = q.get("path");
+    if (path === null || path === "") return fail(400, "path is required");
     const out = await codeJson<
       { commits: Record<string, { author: { email: string } }> } & Record<
         string,
@@ -428,25 +435,25 @@ async function route(
     ]);
     for (const x of Object.values(out.commits)) {
       const p = person(x.author.email);
-      (x as Record<string, unknown>).account = p
-        ? { login: p.login, type: p.type }
-        : null;
+      (x as Record<string, unknown>).account =
+        p !== null ? { login: p.login, type: p.type } : null;
     }
     return json({ ref, ...joined });
   }
 
-  if (a === "branches" && !b) {
+  if (a === "branches" && b === undefined) {
     // A page of branches (the default first, then the most recently committed) with ahead/behind
     // against the default, the tip's author, protection, and the open pull request from each:
     // Repo state 1, engine 1, Repo pulls 1 (the 100 most recently updated open pull requests),
     // Registry 1 for the tip authors' accounts (none when no email is a noreply address).
     const s = await c.state();
-    const perPage = intParam(q.get("per_page"), 30, 100) || 30;
-    const page = intParam(q.get("page"), 1, 100_000) || 1;
+    const perPage = intParam(q.get("per_page"), 30, 100);
+    const page = intParam(q.get("page"), 1, 100_000);
     const heads = s.refs.filter((r) => r.name.startsWith("refs/heads/"));
-    const base = s.head
-      ? (s.refs.find((r) => r.name === s.head)?.oid ?? null)
-      : null;
+    const base =
+      s.head !== null
+        ? (s.refs.find((r) => r.name === s.head)?.oid ?? null)
+        : null;
     const [out, pulls] = await Promise.all([
       codeJson<{
         total: number;
@@ -475,12 +482,12 @@ async function route(
       { number: number; title: string; state: string; draft: boolean }
     >();
     for (const p of pulls.items)
-      if (p.pull.headRef && !byHead.has(p.pull.headRef))
+      if (p.pull.headRef !== null && !byHead.has(p.pull.headRef))
         byHead.set(p.pull.headRef, {
           number: p.pull.id,
           title: p.issue.title,
           state: p.pull.state,
-          draft: !!p.pull.draft,
+          draft: p.pull.draft !== 0,
         });
     const person = await commitPeople(
       env,
@@ -497,7 +504,8 @@ async function route(
         ...x,
         default: x.name === s.head,
         protected: c.isProtected?.(x.name) ?? false,
-        account: ((p) => (p ? { login: p.login, type: p.type } : null))(
+        account: ((p) =>
+          p !== null ? { login: p.login, type: p.type } : null)(
           person(x.author.email),
         ),
         pull: byHead.get(x.name) ?? null,
@@ -511,13 +519,13 @@ async function route(
     return res;
   }
 
-  if (a === "tags" && !b) {
+  if (a === "tags" && b === undefined) {
     // A page of tags, newest commit first, each with its commit's author and time and its
     // published release: Repo state 1, engine 1 (the branches action over the tags, no base),
     // Repo 1 (releases of the page's tags). Fixed, whatever the number of tags.
     const s = await c.state();
-    const perPage = intParam(q.get("per_page"), 30, 100) || 30;
-    const page = intParam(q.get("page"), 1, 100_000) || 1;
+    const perPage = intParam(q.get("per_page"), 30, 100);
+    const page = intParam(q.get("page"), 1, 100_000);
     const tags = s.refs.filter((r) => r.name.startsWith("refs/tags/"));
     const out = await codeJson<{
       total: number;
@@ -552,9 +560,10 @@ async function route(
           oid: x.oid,
           author: x.author,
           committedAt: x.committedAt,
-          release: r
-            ? { id: r.id, name: r.name, prerelease: !!r.prerelease }
-            : null,
+          release:
+            r !== undefined
+              ? { id: r.id, name: r.name, prerelease: r.prerelease !== 0 }
+              : null,
         };
       }),
     });
@@ -566,7 +575,7 @@ async function route(
     return res;
   }
 
-  if (a === "archive" && b && !more.length) {
+  if (a === "archive" && b !== undefined && more.length === 0) {
     // /archive/<ref>.tar.gz | /archive/<ref>.zip (a ref with slashes: encode them as %2F)
     const [, ref, ext] = /^(.+)\.(tar\.gz|zip)$/.exec(b) ?? [];
     if (ref === undefined || ext === undefined)

@@ -6,7 +6,7 @@
 // Cost: engine 1 + R2 get 1, or 2 + 2 when the object expired under a fresh marker.
 import type { Env } from "../env";
 import { packKey, sliced } from "../packstore";
-import { codeJson } from "./engine";
+import { bytesOf, codeJson } from "./engine";
 
 export type ArchiveFormat = "tar.gz" | "zip";
 
@@ -31,13 +31,14 @@ export async function archiveResponse(
     method === "HEAD"
       ? await env.PACKS.head(packKey(a.key))
       : await env.PACKS.get(packKey(a.key));
-  if (!obj) {
+  if (obj === null) {
     a = await codeJson(env, repo, "archive", packs, { ...req, force: true });
     obj =
       method === "HEAD"
         ? await env.PACKS.head(packKey(a.key))
         : await env.PACKS.get(packKey(a.key));
-    if (!obj) return new Response("archive unavailable\n", { status: 503 });
+    if (obj === null)
+      return new Response("archive unavailable\n", { status: 503 });
   }
   const headers = {
     "content-type": format === "zip" ? "application/zip" : "application/x-gzip",
@@ -51,7 +52,7 @@ export async function archiveResponse(
   // streamed at ~8.5 MB/s (#104). Re-sliced into 1 MiB BYOB reads, as the clone's packs are; a
   // FixedLengthStream keeps the content-length.
   const { readable, writable } = new FixedLengthStream(obj.size);
-  void sliced((obj as R2ObjectBody).body)
+  void sliced(bytesOf((obj as R2ObjectBody).body))
     .pipeTo(writable)
     .catch(() => {});
   return new Response(readable, { headers });
