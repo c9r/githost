@@ -55,7 +55,7 @@ export function putDevice(
   name: string | undefined,
   quiet: Quiet | undefined,
   now: number,
-  renews?: string | undefined,
+  renews?: string,
 ): Device | "full" {
   const endpoint = endpointOf(address);
   const had =
