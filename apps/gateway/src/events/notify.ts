@@ -6,8 +6,9 @@
 // involves and the owners of the agents among them, minus anyone who can't read the repository
 // (one directory batch for tenants, site admins and agents' owners, then one Tenant DO call per
 // tenant, ≤ NOTIFY_TENANTS; events of other tenants come back), → one `notify-deliver` message
-// each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most
-// DELIVER_BYTES an invocation: at most 1 + 6 + 7 = 14 subrequests.
+// each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most MAX_SENDS an
+// invocation; an event that doesn't fit whole goes on after its last recipient delivered
+// (resume_after, 1 send): at most 1 + 6 + 7 + 1 = 15 subrequests.
 // `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message, a delivery or one
 // repository's record feed entries for one login: decisions asked of them (repo/record-feed.ts).
 // Watches (watches/store.ts) arrive as events of ≤ 50 participants, each with its own thread;
@@ -22,6 +23,7 @@ import {
   byteSize,
   handleOf,
   MAX_BATCH_BYTES,
+  type NotifyMessage,
   type NotifySpec,
   type QueueBody,
   type RepoEvent,
@@ -38,8 +40,50 @@ const SEND = 100;
 export const NOTIFY_EVENTS = 10;
 /** Tenants per invocation (one readersOf each). */
 export const NOTIFY_TENANTS = 6;
-/** Delivery bytes one invocation sends (involvement snapshots make deliveries larger): ≤ 7 sendBatches. */
-export const DELIVER_BYTES = 7 * MAX_BATCH_BYTES;
+/**
+ * sendBatches one invocation makes, whatever its deliveries' sizes. Involvement snapshots make a
+ * delivery up to a message's size, so one event alone can need more: what doesn't fit goes on as
+ * the event again, `resume_after` its last recipient delivered (1 send more).
+ */
+export const MAX_SENDS = 7;
+
+/** A notify message the consumer works: an event or an involvement message (NotifyMessage). */
+type NotifyBody = Extract<NotifyMessage, RepoEvent | InvolveMessage>;
+
+/** A delivery's key: its recipient, and a watch's own thread. Deliveries go out in key order. */
+const keyOf = (d: Delivery) =>
+  d.login.toLowerCase() + (d.watch !== undefined ? `\t${d.watch.id}` : "");
+
+/** Deliveries packed into sendBatches of ≤ SEND and ≤ MAX_BATCH_BYTES, in order, at most MAX_SENDS. */
+class Packer {
+  readonly chunks: Delivery[][] = [];
+  private size = 0;
+  /** A packer holding what this one does, to try an event's deliveries on. */
+  copy(): Packer {
+    const p = new Packer();
+    p.chunks.push(...this.chunks.map((c) => [...c]));
+    p.size = this.size;
+    return p;
+  }
+  /** Add `d` if the batches stay within MAX_SENDS; false (and nothing added) if not. */
+  add(d: Delivery): boolean {
+    const n = byteSize(d);
+    const last = this.chunks.at(-1);
+    if (
+      last !== undefined &&
+      last.length < SEND &&
+      this.size + n <= MAX_BATCH_BYTES
+    ) {
+      last.push(d);
+      this.size += n;
+      return true;
+    }
+    if (this.chunks.length >= MAX_SENDS) return false;
+    this.chunks.push([d]);
+    this.size = n;
+    return true;
+  }
+}
 
 /** Retries while the repository's Tenant catches up on a repository's earlier events (then it delivers anyway). */
 const CATCH_UP_TRIES = 8;
@@ -56,7 +100,7 @@ export async function notifyConsumer(
       ((b as RepoEvent).notify !== undefined ||
         (b as RepoEvent).involved !== undefined)
     );
-  }) as Message<RepoEvent | InvolveMessage>[];
+  }) as Message<NotifyBody>[];
   // Past the cap (a batch larger than configured): come back for the rest.
   for (const m of all.slice(NOTIFY_EVENTS)) m.retry();
   const first = all.slice(0, NOTIFY_EVENTS);
@@ -64,7 +108,7 @@ export async function notifyConsumer(
   if (first.length === 0 || deliver === undefined) return;
   // Involvement (search/involve.ts): everyone the item involves, and the owners of the agents
   // among them (in the directory batch below), get the snapshot.
-  const peopleOfMsg = (m: Message<RepoEvent | InvolveMessage>) =>
+  const peopleOfMsg = (m: Message<NotifyBody>) =>
     m.body.involved !== undefined ? peopleOf(m.body.involved) : [];
   // The router sends each event to the index and here at once: who may read the repository is
   // only known once the Tenant has applied the events before this one (a new repository's grants).
@@ -74,13 +118,13 @@ export async function notifyConsumer(
     p.reason === "team_mention" && p.login.includes("/");
   // Each event's tenant (carried, or its owner's), which participants are site admins, and the
   // owners of the agents its item involves: one batch.
-  const ownerOf = (m: Message<RepoEvent | InvolveMessage>) => {
+  const ownerOf = (m: Message<NotifyBody>) => {
     const f = m.body.repo.full_name;
     return f.includes("/") ? f.slice(0, f.indexOf("/")) : "acceptance";
   };
-  const participantsOf = (m: Message<RepoEvent | InvolveMessage>) =>
+  const participantsOf = (m: Message<NotifyBody>) =>
     "notify" in m.body ? (m.body.notify?.participants ?? []) : [];
-  const actorOf = (m: Message<RepoEvent | InvolveMessage>) =>
+  const actorOf = (m: Message<NotifyBody>) =>
     "actor" in m.body ? m.body.actor.login : undefined;
   const dir = await ownersAndAdmins(
     env.DB_ACCOUNTS,
@@ -110,8 +154,8 @@ export async function notifyConsumer(
   const heirOf = (p: Participant): string | undefined =>
     p.reason === "mention" ? dir.heirs.get(p.login.toLowerCase()) : undefined;
   const recipientOf = (p: Participant): string => heirOf(p) ?? p.login;
-  const tenantOf = new Map<Message<RepoEvent | InvolveMessage>, number>();
-  const msgs: Message<RepoEvent | InvolveMessage>[] = [];
+  const tenantOf = new Map<Message<NotifyBody>, number>();
+  const msgs: Message<NotifyBody>[] = [];
   const seenTenants = new Set<number>();
   for (const m of first) {
     const owner = ownerOf(m).toLowerCase();
@@ -182,8 +226,9 @@ export async function notifyConsumer(
     (readers as { teams?: Record<string, Record<string, string[]>> }).teams ??
     {};
   const behind = new Set(readers.behind ?? []);
-  const out: Delivery[] = [];
-  let bytes = 0;
+  let packed = new Packer();
+  /** The one event this invocation delivers in part: it goes on after its last recipient here. */
+  let resume: { m: Message<NotifyBody>; after: string } | undefined;
   plan.forEach(({ m, want }) => {
     if (want.seq !== undefined && behind.has(want.repo))
       return m.retry({ delaySeconds: 1 });
@@ -243,35 +288,30 @@ export async function notifyConsumer(
     if (ev.involved !== undefined)
       for (const login of want.logins)
         if (ok.has(login)) add(login, { involved: ev.involved });
-    const ds = [...mine.values()];
-    const n = ds.reduce((t, d) => t + byteSize(d), 0);
-    // Bounded sendBatches by construction: past the byte budget, the event comes back later.
-    if (out.length > 0 && bytes + n > DELIVER_BYTES)
-      return m.retry({ delaySeconds: 1 });
-    out.push(...ds);
-    bytes += n;
+    // In key order, past where a previous invocation left off.
+    const from = ev.resume_after;
+    const ds = [...mine.values()]
+      .filter((d) => from === undefined || keyOf(d) > from)
+      .sort((x, y) => (keyOf(x) < keyOf(y) ? -1 : 1));
+    // Bounded sendBatches by construction: what fits goes, and an event that doesn't fit whole
+    // comes back later, or (the first such, when some of it fits) goes on after what fit.
+    const trial = packed.copy();
+    const fit = ds.findIndex((d) => !trial.add(d));
+    const last = fit > 0 ? ds[fit - 1] : undefined;
+    if (fit === -1) packed = trial;
+    else if (resume === undefined && last !== undefined) {
+      packed = trial;
+      resume = { m, after: keyOf(last) };
+    } else m.retry({ delaySeconds: 1 });
   });
-  let chunk: Delivery[] = [];
-  let size = 0;
-  for (const d of out) {
-    const n = byteSize(d);
-    if (
-      chunk.length > 0 &&
-      (chunk.length >= SEND || size + n > MAX_BATCH_BYTES)
-    ) {
-      await deliver.sendBatch(
-        chunk.map((body) => ({ body, contentType: "json" as const })),
-      );
-      chunk = [];
-      size = 0;
-    }
-    chunk.push(d);
-    size += n;
-  }
-  if (chunk.length > 0)
+  for (const chunk of packed.chunks)
     await deliver.sendBatch(
       chunk.map((body) => ({ body, contentType: "json" as const })),
     );
+  const again = env.NOTIFY_QUEUE;
+  if (resume !== undefined && again !== undefined)
+    await again.send({ ...resume.m.body, resume_after: resume.after });
+  else if (resume !== undefined) resume.m.retry({ delaySeconds: 1 });
 }
 
 export function inboxStub(env: Env, login: string) {

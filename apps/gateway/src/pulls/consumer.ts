@@ -11,8 +11,8 @@
 // - `collab.cross_reference_out` from a public repository: the issues it named in other
 //   repositories get a cross-referenced event (1 each, at most MAX_FOREIGN_REFS);
 // - a push naming the fork branch's pull requests (`outgoing_pulls`): each is re-synced
-//   (pulls/forks.ts: the fork's state 1, then 3 each, at most FORK_PULLS_FOLLOWED).
-// A push can be both (a fork's default branch): 4 + 1 + 3 × 3 = 14.
+//   (pulls/forks.ts syncForkPulls: at most 12). A push that is both (a fork's default branch)
+//   reads its commits here (4) and sends the re-sync as its own `collab.fork_sync` envelope (1).
 // - `repository deleted` naming fork links: each other side is told (1 each, at most 10).
 // - `collab.queue` (pulls/queue.ts), one merge queue entry per envelope: build its group (Repo DO
 //   1, engine 1, Repo DO 1 = 3), land it (Repo DO 1 ‖ authorizeAs 3, then Repo DO 1 = 5), enter
@@ -52,6 +52,9 @@ type Source = {
   repo: string;
 };
 
+/** A push's fork pull requests to re-sync, sent on by the push's own invocation (handle). */
+export const FORK_SYNC = "collab.fork_sync";
+
 const actorOf = (e: RepoEvent, repo: string) => ({
   repo,
   name: e.actor.login,
@@ -63,7 +66,9 @@ export async function collabConsumer(
   batch: MessageBatch<QueueBody>,
   env: Env,
 ): Promise<void> {
-  for (const msg of batch.messages) {
+  // One envelope an invocation (max_batch_size 1), in code as well as config: the rest come back.
+  for (const msg of batch.messages.slice(1)) msg.retry();
+  for (const msg of batch.messages.slice(0, 1)) {
     try {
       await handle(env, msg.body);
       msg.ack();
@@ -79,14 +84,20 @@ async function handle(env: Env, b: QueueBody): Promise<void> {
   const e = b as RepoEvent;
   if (e.type === "push") {
     const p = e.payload as PushPayload;
-    if (
+    const moved =
       !p.created &&
       !p.deleted &&
       p.default_branch !== null &&
-      p.ref === `refs/heads/${p.default_branch}`
-    )
-      await commitRefs(env, e, p);
+      p.ref === `refs/heads/${p.default_branch}`;
+    if (moved) await commitRefs(env, e, p);
     const fork = forkPushOf(e);
+    // Both in one invocation would be 4 + 12 of BUDGET's 16: the re-sync goes on as its own envelope.
+    const queue = env.COLLAB_QUEUE;
+    if (fork !== undefined && moved && queue !== undefined)
+      await queue.send({ ...e, type: FORK_SYNC });
+    else if (fork !== undefined) await syncForkPulls(env, fork);
+  } else if (e.type === FORK_SYNC) {
+    const fork = forkPushOf({ ...e, type: "push" });
     if (fork !== undefined) await syncForkPulls(env, fork);
   } else if (e.type === "pull_request") {
     await codeOwners(env, e);

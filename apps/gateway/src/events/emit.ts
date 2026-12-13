@@ -9,6 +9,7 @@
 // that a repository keeps its newest REPO_EVENTS_MAX for up to 90 days (GET /repos/:o/:r/events).
 
 import { prunePrefix, retain, retainBy } from "../retention";
+import type { InvolveMessage } from "../search/involve";
 import type { JsonObject } from "../json";
 import { type Involved, itemOf } from "../search/involve";
 
@@ -164,6 +165,15 @@ export type OrgEvent = Omit<RepoEvent, "repo" | "notify"> & {
 };
 
 export type QueueBody = RepoEvent | OrgEvent | StateMessage;
+
+/**
+ * What the notify queue carries: the router's envelopes, a Repo DO's involvement messages
+ * (search/involve.ts), and an event the notify consumer delivered in part, which goes on after
+ * `resume_after`, the last recipient key it delivered (events/notify.ts MAX_SENDS).
+ */
+export type NotifyMessage = (QueueBody | InvolveMessage) & {
+  resume_after?: string | undefined;
+};
 
 /**
  * A repository's event (not an org event, not a state message). An org event's `repo` is null on

@@ -3,7 +3,8 @@
 // manifest + state, engine index, Repo DO swap, R2 delete, and the commit walk's first message.
 // Per `{repo, kind: "commits"}`, at most 7: Repo DO
 // state + walk, two steps of engine log + Repo DO insert, and a re-enqueue if the walk isn't
-// done. Batches hold at most 2 messages (wrangler.jsonc), so an invocation makes at most 14 of
+// done. An invocation takes at most MAX_BATCH (2) repositories, whatever the batch holds (the rest
+// come back), so it makes at most 14 of
 // its 16. Issue and pull request text needs no queue: the Repo DO's triggers index it as it's
 // written (migrations/search/0001-repo.sql).
 import { budgetOf, engineFetch } from "../budget";
@@ -168,7 +169,10 @@ export async function consume(
     const key = `${w.kind === "commits" ? "c" : "r"}:${w.repo}`;
     byRepo.set(key, [...(byRepo.get(key) ?? []), { m, w }]);
   }
-  for (const [key, items] of byRepo) {
+  // MAX_BATCH pieces of work an invocation, whatever the batch size: the rest come back.
+  for (const [, items] of [...byRepo].slice(MAX_BATCH))
+    for (const { m } of items) m.retry();
+  for (const [key, items] of [...byRepo].slice(0, MAX_BATCH)) {
     const repo = key.slice(2);
     const msgs = items.map((i) => i.m);
     try {

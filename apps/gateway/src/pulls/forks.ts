@@ -35,9 +35,8 @@ export interface ForkPush {
 
 /**
  * Pull requests one fork branch keeps in step (the push event lists at most these). Re-syncing
- * costs the fork's state (1) and whether the pull requests' authors still read it (the fork's tenant, 1 + 1 directory query)
- * once, then 3 per pull request (base, engine, base): 3 keep one consumer invocation at 15
- * subrequests (of BUDGET's 16) even when the push also moved the default branch (commit refs, 3).
+ * them is at most 12 subrequests (syncForkPulls), its own collab invocation when the push also
+ * moved the default branch (pulls/consumer.ts FORK_SYNC).
  */
 export const FORK_PULLS_FOLLOWED = 3;
 
@@ -109,7 +108,8 @@ export function forkPushOf(e: RepoEvent): ForkPush | undefined {
 /**
  * Re-sync the pull requests a fork push moved: the fork's state (1, once), then each: the base's
  * view of the pull request and its packs (1); whether their authors can still read the fork (the
- * Index, 1 for all); then each: adopt (1), the new revision (1). At most 11.
+ * fork's tenant from the directory, 1, and its readersOf, 1, for all); then each: adopt (1), the new
+ * revision (1). At most 1 + 3 + 2 + 3 × 2 = 12.
  *
  * Only while the pull request's author can read the fork: someone who opened one from a
  * repository they could read then, and can't now, gets none of its later commits (hardening.md M1).
