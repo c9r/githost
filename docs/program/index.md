@@ -54,10 +54,9 @@ branch: project/{name}
   warning on the record. [The record](../using/record.md#narrowing-which-directories-count) has
   the details.
 
-A key you leave out leaves its section out (except `branch:`, which defaults to
-`project/{name}`); githost doesn't guess. If the config doesn't parse,
-the record says which line. The format and every field of the summary githost builds from it are
-in the API reference, under [The record summary](../api/record.md#the-record-summary-ours-github-has-none).
+What happens when a key is missing or a line doesn't parse, and every field of the summary
+githost builds from the file, are in [The record](../using/record.md) and
+[The record summary](../api/record.md#the-record-summary-ours-github-has-none).
 
 With that file in place the repository gets a **Record** tab: the root status, each project
 with its status line, plan, branch and who has been working in it, recently changed notes,
@@ -66,8 +65,7 @@ view of the files at the default branch's tip, rebuilt a second or two after eac
 read it is in [The record](../using/record.md).
 
 Everything else in the repository (notebooks, scripts, briefs, templates) is ordinary files that
-githost shows well, with no special meaning. A dot-directory (`.githost/`, `.claude/`) never
-shows as a note or as activity, so a program can keep its machinery there.
+githost shows well, with no special meaning.
 
 ## What githost holds, and what it doesn't
 
