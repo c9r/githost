@@ -15,3 +15,6 @@ apps/gateway/wrangler.selfhost*.jsonc
 
 # pnpm ui:same: the base tree's shots and the harness it was shot with.
 .ui-same/
+
+# The MCP views (apps/gateway/src/mcp/views/build.ts): each view bundled into one .html, built, never committed.
+apps/gateway/src/mcp/views/*.html
