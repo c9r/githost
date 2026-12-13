@@ -141,7 +141,7 @@ const threadId = (c: V3Ctx) => {
 
 /** A repository's notifications are someone's own: a stranger is asked to sign in, as on GitHub. */
 function signedIn(c: V3Ctx): void {
-  if (c.subject.type === "Anonymous" || !c.subject.id)
+  if (c.subject.type === "Anonymous" || c.subject.id === 0)
     ghFail(401, "Requires authentication");
 }
 

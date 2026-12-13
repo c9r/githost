@@ -1205,7 +1205,9 @@ export function api(
         undefined,
         undefined,
         "application/json",
-        clientIp ? { "x-githost-client-ip": clientIp } : {},
+        clientIp !== null && clientIp !== ""
+          ? { "x-githost-client-ip": clientIp }
+          : {},
       ),
     /** Platform's unread count for the header (GET /api/v3/notifications/count). */
     unreadCount: () =>
