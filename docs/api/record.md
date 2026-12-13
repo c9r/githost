@@ -116,7 +116,7 @@ request; 2000 commits per blame join; 100 commits per attach.
 
 A program's repository says where it stands in ordinary files: status documents, plans, notes.
 The record summary reads them in one bounded request, for the Record home and for agents. Only a
-repository with a `.githost/` folder on its default branch has one. Its places come from
+repository with a `.githost/` folder on its default branch has one. Which files and folders it reads comes from
 `.githost/config`, a strict subset of YAML:
 
 ```yaml
@@ -139,12 +139,12 @@ everything under it. A directory counts when it holds a marker file, matches `in
 `include` is absent) and matches no `exclude`. Dot-directories are always skipped. The old form,
 `projects: [folder/]`, is ignored with a warning in `config_warnings`.
 
-A missing key leaves its place out, with no guessing, except `branch:`, which defaults to
+A missing key leaves that part out, with no guessing, except `branch:`, which defaults to
 `project/{name}`. `{name}` is the project's own directory name at any depth, so
 `projects/web/ui` looks for `project/ui`, and two projects with one name share a branch. A
 project whose branch doesn't exist has a null `branch`: no ahead or behind, and no warning. A
 `branch:` without `{name}` (`branch: none`) turns project branches off. A config that doesn't parse
-leaves every place out, and `config_error` names the line. Unknown keys are kept.
+leaves everything out, and `config_error` names the line. Unknown keys are kept.
 
 **When it's computed.** The engine computes the record after ref updates, never on a read. The
 first update arms a pass 1.5 s ahead, and later updates in that window ride along. The record
@@ -308,7 +308,7 @@ What choosing it means.
 
 A file without `decided` is open. Who decided and when are never front-matter keys: they are the
 commit that set `decided` (the commit whose file says it while none of its parents' does, so a
-merge that only carries the answer in isn't it), and who pushed that commit as githost witnessed
+merge that only carries the answer in isn't it), and who pushed that commit as githost saw it
 it: the push, or a `/files` commit's caller (`pusher`, null where githost has no record of it, as
 for history from before). Removing `decided` reopens a decision. The engine finds that commit in
 each push's range, else in history from the tip, walking at most 500 and 2000 commits; when
