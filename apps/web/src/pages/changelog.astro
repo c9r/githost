@@ -1,0 +1,281 @@
+---
+/**
+ * The changelog: what people and agents can newly do or see, newest first, one entry per change
+ * (src/content/changelog/). Prerendered like /docs, so reading it costs no Worker work and makes no
+ * subrequest; readable signed out. Wide, each day's head sits in a rail beside its entries and stays
+ * in view while they scroll past, until the next day's pushes it out; on a phone it's a bar across
+ * the top. Pictures follow the reader's theme and link to their full size.
+ */
+import { getCollection, render } from "astro:content";
+import Layout from "../layouts/Layout.astro";
+import { BEGAN, byDay, dayHead, FIRST_COMMIT, totals } from "../lib/changelog";
+
+export const prerender = true;
+
+const entries = await getCollection("changelog");
+const days = await Promise.all(
+  byDay(entries).map(async (d) => ({
+    ...d,
+    entries: await Promise.all(d.entries.map(async (e) => ({ e, shot: e.data.shot, Content: (await render(e)).Content }))),
+  })),
+);
+const first = days[0]?.entries[0]?.e.id;
+const began = dayHead(BEGAN);
+const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${theme}.webp`;
+---
+<Layout title="Changelog" description="What's new in githost, newest first." readerHeader="Changelog">
+  <div class="cl">
+    <header class="cl-head">
+      <h1>Changelog</h1>
+      <p class="cl-lede">New in githost, newest first: {totals(entries)}.</p>
+    </header>
+    <div class="cl-days">
+      {days.map((day) => (
+        <section class="cl-day" aria-labelledby={`d-${day.date}`}>
+          <h2 class="cl-day-head" id={`d-${day.date}`}>
+            <span class="cl-weekday">{day.weekday}<span class="cl-comma">,</span></span>
+            <span class="cl-date">{day.label}</span>
+            <span class="cl-n"><span class="sr-only">, </span>Day {day.n}</span>
+          </h2>
+          <div class="cl-entries">
+            {day.entries.map(({ e, shot, Content }) => (
+              <article class="cl-entry" id={e.id} aria-labelledby={`t-${e.id}`}>
+                <h3 class="cl-title" id={`t-${e.id}`}>{e.data.title}</h3>
+                <div class="cl-body"><Content /></div>
+                {e.data.docs !== undefined && (
+                  <p class="cl-docs"><a href={e.data.docs.href}>{e.data.docs.label}</a></p>
+                )}
+                {shot !== undefined && (
+                  <div class:list={["cl-shot", { "cl-shot-phone": shot.phone }]}>
+                    {(["light", "dark"] as const).map((theme) => (
+                      <a class={`cl-shot-${theme}`} href={src(shot.name, theme)} aria-label={`${shot.alt} (full size)`}>
+                        <img src={src(shot.name, theme)} alt={shot.alt} width={shot.width} height={shot.height} loading={e.id === first ? "eager" : "lazy"} decoding="async" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+      <section class="cl-day cl-began" aria-labelledby="d-began">
+        <h2 class="cl-day-head" id="d-began">
+          <span class="cl-weekday">{began.weekday}<span class="cl-comma">,</span></span>
+          <span class="cl-date">{began.label}</span>
+          <span class="cl-n"><span class="sr-only">, </span>Day {began.n}</span>
+        </h2>
+        <div class="cl-entries">
+          <div class="cl-entry">
+            <p class="cl-title">Work on githost began</p>
+            <p class="cl-body cl-muted">{FIRST_COMMIT}</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</Layout>
+
+<style>
+  .cl {
+    --rail: 11.5rem;
+    --gap: 4rem;
+    --column: 47.5rem;
+    max-width: calc(var(--rail) + var(--gap) + var(--column));
+    margin-inline: auto;
+    padding-block: var(--space-7) var(--space-8);
+  }
+  .cl-head {
+    margin-left: calc(var(--rail) + var(--gap));
+    margin-bottom: var(--space-8);
+  }
+  .cl-head h1 {
+    font-family: var(--font-display);
+    font-size: var(--text-2xl);
+    line-height: 1.2;
+    margin: 0 0 var(--space-2);
+  }
+  .cl-lede {
+    color: var(--fg-muted);
+    font-size: var(--text-md);
+    margin: 0;
+    max-width: 36em;
+  }
+  .cl-days {
+    position: relative;
+  }
+  /* The line down the middle of the gap, behind each day's dot. */
+  .cl-days::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: calc(var(--rail) + var(--gap) / 2);
+    border-left: 1px solid var(--border-default);
+  }
+  .cl-day {
+    display: grid;
+    grid-template-columns: var(--rail) minmax(0, 1fr);
+    column-gap: var(--gap);
+    padding-bottom: 7rem;
+  }
+  .cl-day-head {
+    position: sticky;
+    top: var(--space-5);
+    align-self: start;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    font-weight: 400;
+    font-size: var(--text-sm);
+  }
+  .cl-weekday,
+  .cl-n {
+    color: var(--fg-subtle);
+    font-size: var(--text-sm);
+  }
+  .cl-comma {
+    display: none;
+  }
+  .cl-date {
+    font-family: var(--font-display);
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--fg-default);
+  }
+  /* The day's dot on the line, ringed in the page's ground so the line seems to pass behind it. */
+  .cl-day-head::after {
+    content: "";
+    position: absolute;
+    top: 2.1rem;
+    left: calc(var(--rail) + var(--gap) / 2 - 4px);
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--fg-subtle);
+    box-shadow: 0 0 0 4px var(--bg-page);
+  }
+  .cl-entries {
+    display: flex;
+    flex-direction: column;
+    gap: 4.5rem;
+  }
+  .cl-entry {
+    scroll-margin-top: var(--space-5);
+  }
+  .cl-title {
+    font-family: var(--font-display);
+    font-size: 1.375rem;
+    font-weight: 600;
+    line-height: 1.25;
+    text-wrap: balance;
+    margin: 0 0 var(--space-3);
+  }
+  .cl-body {
+    font-size: 1.0625rem;
+    line-height: 1.55;
+    max-width: 36em;
+  }
+  .cl-body :global(p) {
+    margin: 0 0 var(--space-3);
+  }
+  .cl-muted {
+    color: var(--fg-muted);
+  }
+  .cl-docs {
+    margin: 0;
+    font-size: var(--text-sm);
+  }
+  .cl-shot {
+    margin-top: var(--space-5);
+  }
+  .cl-shot a {
+    display: block;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-container);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+  .cl-shot img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .cl-shot-phone a {
+    max-width: 24.375rem;
+  }
+  /* The picture in the reader's theme; the other isn't drawn (nor fetched, being lazy). */
+  .cl-shot-dark {
+    display: none !important;
+  }
+  @media (prefers-color-scheme: dark) {
+    .cl-shot-light {
+      display: none !important;
+    }
+    .cl-shot-dark {
+      display: block !important;
+    }
+  }
+  .cl-began {
+    padding-bottom: 0;
+  }
+
+  /* Between a phone and a wide screen: a narrower rail. */
+  @media (max-width: 68.75rem) {
+    .cl {
+      --rail: 9.25rem;
+      --gap: 3rem;
+    }
+  }
+  /* A phone: one column, no line and no dots; each day a bar across the top while its entries scroll. */
+  @media (max-width: 47.5rem) {
+    .cl-head {
+      margin-left: 0;
+      margin-bottom: var(--space-6);
+    }
+    .cl-days::before,
+    .cl-day-head::after {
+      display: none;
+    }
+    .cl-day {
+      display: block;
+      padding-bottom: var(--space-8);
+    }
+    .cl-day-head {
+      top: 0;
+      z-index: 1;
+      flex-direction: row;
+      align-items: baseline;
+      gap: var(--space-1);
+      margin-inline: calc(-1 * var(--page-pad));
+      padding: var(--space-3) var(--page-pad);
+      margin-bottom: var(--space-5);
+      background: var(--bg-page);
+      border-bottom: 1px solid var(--border-default);
+    }
+    .cl-weekday,
+    .cl-date {
+      color: var(--fg-default);
+      font-family: var(--font-sans);
+      font-size: var(--text-body);
+      font-weight: 600;
+    }
+    .cl-comma {
+      display: inline;
+    }
+    .cl-n {
+      margin-left: auto;
+      font-size: var(--text-meta);
+    }
+    .cl-entries {
+      gap: 3.5rem;
+    }
+    .cl-title {
+      font-size: 1.3125rem;
+    }
+    .cl-body {
+      font-size: var(--text-body);
+    }
+  }
+</style>
