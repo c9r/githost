@@ -501,8 +501,9 @@
   color: inherit;
 }
 /* Phones (below 640px): a SubNav is secondary, so nothing of it hides off the edge. Up to four
-   segments share the full width in one row, without icons; five or more wrap onto more rows as
-   separate segments (the group's border can't wrap). */
+   segments share the full width in one row, icons kept and closer to their words; five or more
+   wrap onto more rows as separate, quieter segments, words only (the group's border can't
+   wrap). Only the inline padding narrows: the block padding centers the words in the segment. */
 @media (max-width: 39.99rem) {
   .subnav {
     max-width: 100%;
@@ -523,14 +524,23 @@
   .subnav ul:not(:has(> li:nth-child(5))) {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    /* Equal shares of a full row, never narrower than a segment's words (a switch squeezed
+       into a header row keeps them). */
+    grid-auto-columns: minmax(max-content, 1fr);
   }
-  .subnav ul:not(:has(> li:nth-child(5))) a {
+  /* :where() keeps these at .subnav a's weight, so a strip styled as tabs (a list sheet's,
+     search's) keeps its own padding. */
+  .subnav :where(ul:not(:has(> li:nth-child(5)))) a {
     width: 100%;
     justify-content: center;
-    padding: 0 var(--space-1);
+    padding-inline: var(--space-2);
+    gap: var(--space-1);
   }
-  .subnav a .octicon {
+  /* Four to a row leaves each little room: the words keep it, the padding gives it. */
+  .subnav :where(ul:has(> li:nth-child(4)):not(:has(> li:nth-child(5)))) a {
+    padding-inline: var(--space-1);
+  }
+  .subnav ul:has(> li:nth-child(5)) a .octicon {
     display: none;
   }
 }
