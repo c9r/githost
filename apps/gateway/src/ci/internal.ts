@@ -94,6 +94,10 @@ const isTime = (v: unknown) =>
   v === null ||
   (typeof v === "string" && Number.isFinite(Date.parse(v)));
 
+/** A JSON object from outside, its fields still unchecked. */
+const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+
 function validUpdate(v: Record<string, unknown>): string | undefined {
   if (!STATUSES.includes(v.status as string))
     return "status must be queued, in_progress or completed";
@@ -110,13 +114,13 @@ function validUpdate(v: Record<string, unknown>): string | undefined {
     return "a completed job needs a conclusion";
   if (!isTime(v.startedAt) || !isTime(v.completedAt))
     return "times must be ISO 8601";
-  const steps = v.steps ?? [];
+  const steps: unknown = v.steps ?? [];
   if (!Array.isArray(steps) || steps.length > MAX_STEPS)
     return `steps must be a list of at most ${MAX_STEPS}`;
-  for (const s of steps as Record<string, unknown>[]) {
+  const list: unknown[] = steps;
+  for (const s of list) {
     if (
-      typeof s !== "object" ||
-      s === null ||
+      !isRecord(s) ||
       !Number.isInteger(s.number) ||
       typeof s.name !== "string" ||
       !STATUSES.includes(s.status as string)
@@ -215,13 +219,14 @@ export async function ciInternal(
       return bad(404, "repository not found");
     if (scope !== undefined && v.dispatchId !== scope.d)
       return bad(403, "dispatchId isn't this token's dispatch");
-    const jobs = v.jobs;
-    if (!Array.isArray(jobs) || jobs.length === 0 || jobs.length > MAX_JOBS)
+    const given: unknown = v.jobs;
+    if (!Array.isArray(given) || given.length === 0 || given.length > MAX_JOBS)
       return bad(400, `jobs must be a list of 1..${MAX_JOBS}`);
-    for (const j of jobs as Record<string, unknown>[])
+    const jobs: unknown[] = given;
+    if (!jobs.every(isRecord))
+      return bad(400, "each job needs a key, a name, and needs: [key]");
+    for (const j of jobs)
       if (
-        typeof j !== "object" ||
-        j === null ||
         typeof j.key !== "string" ||
         typeof j.name !== "string" ||
         !(
@@ -231,7 +236,7 @@ export async function ciInternal(
         )
       )
         return bad(400, "each job needs a key, a name, and needs: [key]");
-    for (const j of jobs as Record<string, unknown>[]) {
+    for (const j of jobs) {
       const p = j.permissions;
       if (p === undefined || p === null) continue;
       if (

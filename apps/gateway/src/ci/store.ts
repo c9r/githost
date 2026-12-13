@@ -3686,14 +3686,14 @@ async function ciOpRaw(
       return s.createCheck(
         args.check as never,
         args.actor as Who,
-        (args.annotations as Annotation[]) ?? [],
+        (args.annotations as Annotation[] | undefined) ?? [],
       );
     case "updateCheck":
       return s.updateCheck(
         n("id"),
         args.patch as never,
         args.actor as Who,
-        (args.annotations as Annotation[]) ?? [],
+        (args.annotations as Annotation[] | undefined) ?? [],
       );
     case "listAnnotations":
       return listAnnotations(s.sql, s.b.html, n("id"), ...lim());

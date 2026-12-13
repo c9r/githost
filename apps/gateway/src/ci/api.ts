@@ -132,7 +132,7 @@ async function condPage(
   render = (body: Paged) => page(c, body, p),
 ): Promise<Response> {
   const $cond = {
-    who: c.subject?.login ?? "",
+    who: c.subject.login,
     url: `${c.url.pathname}${c.url.search}`,
     inm: c.req.headers.get("if-none-match"),
   };
@@ -427,9 +427,9 @@ async function workflowDispatch(c: CiCtx): Promise<Response> {
     typeof v.ref === "string" && v.ref !== ""
       ? v.ref
       : fail(422, "ref is required");
-  const inputs = v.inputs ?? {};
+  const inputs: unknown = v.inputs ?? {};
   if (typeof inputs !== "object" || inputs === null || Array.isArray(inputs))
-    fail(422, "inputs must be an object");
+    return fail(422, "inputs must be an object");
   if (Object.keys(inputs).length > 25) fail(422, "at most 25 inputs");
   if (JSON.stringify(inputs).length > 65_535) fail(422, "inputs too large");
   const d = await op<Dispatch>(c, "workflowDispatch", {
