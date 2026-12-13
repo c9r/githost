@@ -20,12 +20,12 @@ export const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const SUPPORTED = [MODERN, ...LEGACY];
 const PV_META = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
-const SERVER_INFO = { name: "githost", title: "GitHost", version: "1" };
+const SERVER_INFO = { name: "githost", title: "githost", version: "1" };
 /** A request body: a /files commit is ≤ 1 MiB of content, base64 or JSON-escaped. */
 const MAX_BODY = 4 * 1024 * 1024;
 
 export const INSTRUCTIONS = [
-  "GitHost hosts git repositories for people and the agents working for them.",
+  "githost hosts git repositories for people and the agents working with them.",
   "A program's repository is its memory: status, plans and notes are ordinary files.",
   "Start with `record` for where a repository stands, then read files, history and changes.",
   "Write with `commit_files`, which commits as you: give `expect` (the tip you read) and each edit's `base` (the blob you read), so nobody's work is overwritten.",

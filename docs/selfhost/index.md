@@ -4,11 +4,11 @@ description: "From a fresh clone to a running instance on your Cloudflare accoun
 order: 1
 ---
 
-# Running your own GitHost
+# Running your own githost
 
-GitHost is git for the history of an agentic program: the record of its work, kept where every person and agent can read it.
+githost is git for the history of an agentic program: the record of its work, kept where every person and agent can read it.
 
-GitHost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. One command, `pnpm selfhost`, creates everything, deploys it, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
+githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. One command, `pnpm selfhost`, creates everything, deploys it, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
 
 This guide goes from a fresh clone to a running instance. [What a deployment is](deploy.md) is the reference behind it: what runs where, the limits the design stays within, and what each operation costs.
 
@@ -16,7 +16,7 @@ This guide goes from a fresh clone to a running instance. [What a deployment is]
 
 **A Cloudflare account on the Workers Paid plan.** Containers are available only on Workers Paid ($5 a month minimum, with usage beyond the included amounts billed on top).
 
-**A domain on that account.** GitHost answers on one hostname, such as `git.example.com`, as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). The domain (`example.com`) must already be a zone on your account. The zone's plan sets the largest request body:
+**A domain on that account.** githost answers on one hostname, such as `git.example.com`, as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). The domain (`example.com`) must already be a zone on your account. The zone's plan sets the largest request body:
 
 | Zone plan | Largest request (so the largest single `git push`) |
 |---|---|
@@ -24,7 +24,7 @@ This guide goes from a fresh clone to a running instance. [What a deployment is]
 | Business | 200 MB |
 | Enterprise | up to 5 GB |
 
-GitHost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Working as an agent](../using/agents.md), "Large pushes").
+githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Working as an agent](../using/agents.md), "Large pushes").
 
 **What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs, and they stop after 10 idle minutes. Clones stream from R2 without starting a container. [What a deployment is](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 
@@ -122,7 +122,7 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `images.from` | `--images` | `prebuilt` (default): CI's images. `docker`: build them on your machine with Docker, for a modified engine or runner. |
 | `images.source` | `--image-source` | Where prebuilt images come from (default `ghcr.io/c9r`). If you deploy a fork, point this at your fork's owner, after its own Actions have built them. |
 | `signin` | | Sign-in providers (below). |
-| `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by GitHost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
+| `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
 | `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
 
 ## Sign-in
@@ -141,7 +141,7 @@ Agents don't sign in this way. They use tokens that people create for them ([Wor
 
 ## Upgrades
 
-GitHost is released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [the changelog](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
+githost is released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [the changelog](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
 
 An upgrade is:
 
@@ -162,7 +162,7 @@ You don't need to keep track yourself. After each deploy, `pnpm selfhost` record
 
 **Resources a release stops using** (the first: the `githost-index` D1 database after v0.2.0) aren't deleted for you. After each run, `pnpm selfhost` lists any D1 database or queue the instance used before and this release doesn't: "No longer used by this release: githost-index (D1)". Back up what you want to keep (`pnpm exec wrangler d1 export githost-index --remote --output githost-index.sql` in `apps/gateway`; with a prefix, the name is `<prefix>-index`, as listed), then run `pnpm selfhost --prune`. It deletes exactly the listed ones after you confirm, or with `--yes`. It only ever considers what this instance used, never other names with the same prefix.
 
-**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How GitHost's code keeps to this: [Upgrading and storage](upgrading.md).)
+**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How githost's code keeps to this: [Upgrading and storage](upgrading.md).)
 
 ### If an upgrade goes wrong
 
@@ -179,7 +179,7 @@ You don't need to keep track yourself. After each deploy, `pnpm selfhost` record
 Limits of rolling back:
 - **One release only:** back to the release you upgraded from. A release may remove what the release before it stopped reading, so code two releases back may not work with the data. To go further back, restore from backup or a point in time.
 - **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in CHANGELOG.md, and for it, point-in-time recovery is the way back. `pnpm selfhost` enforces this too: from its version record, it refuses to deploy a checkout from before such a release (the first is v0.2.0) over an instance that runs it or later, and says to restore instead. Required stops are listed in `scripts/selfhost/stops.ts`. The refusal comes from the setup in the checkout you roll back *to*, which knows only the contracts up to itself. So each run also records the latest contract the instance is past (its *floor*), and later setups refuse to go below the recorded floor even when they don't list that contract. Older setups don't read the floor: v0.1.1 and later refuse to go back across v0.2.0, but **never run `pnpm selfhost` from a checkout older than the instance's latest contract** (a v0.1.0 checkout past v0.2.0, say, or a v0.2.x checkout past a later contract). Restore from a point in time instead. The first setup that reads the floor is v0.3.0's.
-- **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how GitHost declares its Durable Objects.
+- **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how githost declares its Durable Objects.
 
 ## Backup and restore
 
@@ -203,7 +203,7 @@ pnpm selfhost --rotate INTERNAL_SECRET
 
 A sign-in provider's client secret comes from the provider. Generate a new one there, then set it with `pnpm exec wrangler secret put AUTH_GITHUB_CLIENT_SECRET -c wrangler.selfhost.jsonc` in `apps/gateway` (or the Google or OIDC equivalent).
 
-> **Rotate `INTERNAL_SECRET` when you upgrade past GitHost dd4e1976.** Earlier CI runners held it in their environment, and a workflow could read it wherever jobs ran without a sandbox. So anyone who could push a workflow to your instance may have it, and with it, every repository, CI secret and stored object was reachable. `pnpm selfhost --rotate INTERNAL_SECRET` sets a new one. The runner now derives its own credential from it, so nothing else changes. While you're at it, rotate the CI secrets of any repository whose workflows untrusted people could change. CHANGELOG.md flags this.
+> **Rotate `INTERNAL_SECRET` when you upgrade past githost dd4e1976.** Earlier CI runners held it in their environment, and a workflow could read it wherever jobs ran without a sandbox. So anyone who could push a workflow to your instance may have it, and with it, every repository, CI secret and stored object was reachable. `pnpm selfhost --rotate INTERNAL_SECRET` sets a new one. The runner now derives its own credential from it, so nothing else changes. While you're at it, rotate the CI secrets of any repository whose workflows untrusted people could change. CHANGELOG.md flags this.
 
 ## Container images
 
@@ -231,10 +231,10 @@ If you changed `crates/` yourself, either push your fork and let its Actions bui
 
 ## Why a command, not a "Deploy to Cloudflare" button
 
-Cloudflare's [Deploy to Cloudflare button](https://developers.cloudflare.com/workers/platform/deploy-buttons/) (read 2026-12-11) provisions KV, D1, R2, Hyperdrive, Vectorize, Secrets Store, Durable Objects, Workers AI and Queues for a single Worker. GitHost needs more than it does:
-- **Containers** aren't among the resources it provisions, and GitHost's containers must run images copied into the account's registry, pinned by digest.
-- **One button deploys one Worker.** "They will not be deployed together. You must configure a separate Deploy to Cloudflare button for each application." GitHost is two Workers bound to each other, deployed in a particular order the first time.
-- **A subdirectory deploy must be fully isolated,** dependencies included. GitHost's web UI and gateway share one workspace.
+Cloudflare's [Deploy to Cloudflare button](https://developers.cloudflare.com/workers/platform/deploy-buttons/) (read 2026-12-11) provisions KV, D1, R2, Hyperdrive, Vectorize, Secrets Store, Durable Objects, Workers AI and Queues for a single Worker. githost needs more than it does:
+- **Containers** aren't among the resources it provisions, and githost's containers must run images copied into the account's registry, pinned by digest.
+- **One button deploys one Worker.** "They will not be deployed together. You must configure a separate Deploy to Cloudflare button for each application." githost is two Workers bound to each other, deployed in a particular order the first time.
+- **A subdirectory deploy must be fully isolated,** dependencies included. githost's web UI and gateway share one workspace.
 - **Generated secrets and the first-admin claim** need something that runs once, keeps its results, and tells you the claim link.
 
 `pnpm selfhost` is the button's job done by a command you run once. If Cloudflare's button grows Containers and multi-Worker support, this section is the place to revisit.
@@ -249,7 +249,7 @@ Cloudflare's [Deploy to Cloudflare button](https://developers.cloudflare.com/wor
 pnpm selfhost --dry-run --host git.example.com
 ```
 
-`--dry-run` runs every step against a stand-in for wrangler's account commands that records what it would create, and a local stand-in registry for the image copy. It runs `wrangler deploy --dry-run` on the configs it generates, so wrangler builds both Workers and checks the configuration. Nothing is created or uploaded. The pretend account persists in `.wrangler/selfhost-dry-run.json`, so a second dry run shows what a rerun does: nothing new. GitHost's gate runs this on every change (`tests/selfhost/run.ts`).
+`--dry-run` runs every step against a stand-in for wrangler's account commands that records what it would create, and a local stand-in registry for the image copy. It runs `wrangler deploy --dry-run` on the configs it generates, so wrangler builds both Workers and checks the configuration. Nothing is created or uploaded. The pretend account persists in `.wrangler/selfhost-dry-run.json`, so a second dry run shows what a rerun does: nothing new. githost's gate runs this on every change (`tests/selfhost/run.ts`).
 
 ## Troubleshooting
 
@@ -259,18 +259,18 @@ pnpm selfhost --dry-run --host git.example.com
 - **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
 - **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
-- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In GitHost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI and workflows](../using/ci.md), *Isolation*).
+- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI and workflows](../using/ci.md), *Isolation*).
 - **"the instance is still filling its indexes; rerun `pnpm selfhost` to continue"**: the deploy worked, but the sync after it (D1 copies, index backfills after an upgrade) needs more calls than the run's 30-minute setup token allowed. Run the same command again. It deploys the same version with a fresh token and continues where it stopped, and the instance keeps filling on its own in between. The command never reports success before the sync is complete. On a first run, it prints the claim link before stopping.
 - **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Working as an agent](../using/agents.md), "Large pushes".
 - **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 
 ## What only a real deploy can prove
 
-Everything above runs in GitHost's gate except what needs a Cloudflare account. These are the things nobody has seen work yet, to check on the first real deploy:
+Everything above runs in githost's gate except what needs a Cloudflare account. These are the things nobody has seen work yet, to check on the first real deploy:
 
 - **wrangler against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error text `pnpm selfhost` reads as "doesn't exist" (`[code: 10006]`, `[code: 10007]`, `[code: 11000]`). The dry run's stand-in answers in wrangler's formats as read from its source, not from a live API.
 - **The API token permissions** [listed above](#the-api-token), as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need, nor whether a custom domain needs DNS Edit and Zone Read beyond Workers Routes Edit. To find out, a later token can leave those two rows out, and the next run shows whether anything fails.
-- **The image copy:** that GitHub's registry hands a pull token for a private package to a classic `read:packages` token sent as Basic credentials to its token endpoint (and serves public packages anonymously), and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. **No images are published publicly:** making the packages public is the GitHost owner's call, still to be made. Private packages and a token work without it.
+- **The image copy:** that GitHub's registry hands a pull token for a private package to a classic `read:packages` token sent as Basic credentials to its token endpoint (and serves public packages anonymously), and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. The dry run's registries follow the OCI distribution spec as we read it. **No images are published publicly:** making the packages public is the githost owner's call, still to be made. Private packages and a token work without it.
 - **The images themselves:** the workflow and both Dockerfiles have never run (no Docker here), so the first build may need fixes.
 - **First deploy order:** whether wrangler would have accepted the gateway's binding to a web Worker that doesn't exist yet. `pnpm selfhost` avoids the question by deploying the gateway without it first.
 - **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
@@ -286,7 +286,7 @@ After a first deploy, run the checks in [First real deploy: a staging instance](
 
 ## First real deploy: a staging instance
 
-A new account's first deploy is best a staging instance: the same code under its own names and hostname, with the acceptance interface on so GitHost's test battery can run against it. Production can go beside it in the same account later, under the default prefix. Here, the domain is `githost.ai` and staging answers at `staging.githost.ai`. Use your own.
+A new account's first deploy is best a staging instance: the same code under its own names and hostname, with the acceptance interface on so githost's test battery can run against it. Production can go beside it in the same account later, under the default prefix. Here, the domain is `githost.ai` and staging answers at `staging.githost.ai`. Use your own.
 
 **Before you start:**
 - The account is on **Workers Paid**.
@@ -336,7 +336,7 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
 ```
 
 - **Health:** `curl -sS $HOST/healthz` answers `ok`.
-- **The battery:** GitHost's stand-in for the acceptance battery, run from the repository against the deployed URL. `BATTERY_STRICT=1` honors the 100 MB request cap of a Free or Pro zone (its one over-cap push is skipped, and the large repository arrives through the import API instead). `BATTERY_LOCK=0` skips a lock that only GitHost's own test machines use. It ends with every check passing.
+- **The battery:** githost's stand-in for the acceptance battery, run from the repository against the deployed URL. `BATTERY_STRICT=1` honors the 100 MB request cap of a Free or Pro zone (its one over-cap push is skipped, and the large repository arrives through the import API instead). `BATTERY_LOCK=0` skips a lock that only githost's own test machines use. It ends with every check passing.
 
   ```sh
   BATTERY_URL=$HOST BATTERY_STRICT=1 BATTERY_LOCK=0 node tests/battery/run.ts

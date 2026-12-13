@@ -4,7 +4,7 @@ description: "For anyone building a page in apps/web: page structure, tokens, co
 order: 2
 ---
 
-# The GitHost UI: conventions, tokens and components
+# The githost UI: conventions, tokens and components
 
 For anyone building a page in `apps/web` (Astro 7.4, server-rendered; React islands only where
 state changes live). The live library is **`/-/ui`** (sign in, then open it): every component on
@@ -31,7 +31,7 @@ footer
 
 | prop | meaning |
 |---|---|
-| `title` | document title; " · GitHost" is appended |
+| `title` | document title; " · githost" is appended |
 | `section` | the global section to highlight: `home`, `repos`, `agents`, `activity` (`pulls` and `reviews`, the cross-repository lists, mark `home`) |
 | `crumbs` | breadcrumbs above the page header (pages outside a repository) |
 | `repo` | renders the repository header: `{ name, tab, code?, detail?, openPulls?, primary? }` (see "Repository pages") |
@@ -762,7 +762,7 @@ every measurement, passing or not. It serves and seeds, then reads the DOM: no c
 ### The UI gate: visual regressions and layout defects (`pnpm test:ui`)
 
 `pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.mjs`); `pnpm test:ui` runs it alone
-(`--only ui,code` for some pages). It serves GitHost, seeds it with `scripts/seed-demo.ts` and
+(`--only ui,code` for some pages). It serves githost, seeds it with `scripts/seed-demo.ts` and
 `seed-ci.ts` at a fixed `SEED_NOW` (2026-12-01 12:00 UTC: commit ids and every recorded time
 repeat run to run), signs in as the seeded admin and, for /-/ui, the Overview, a PR's conversation
 and files, the Code tab, a pull request list, Actions, notifications and settings, light and dark,

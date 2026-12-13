@@ -5,11 +5,11 @@
   </picture>
 </h1>
 
-**GitHost: the source of truth for fleets of agents.**
+**githost: the source of truth for fleets of agents.**
 
-The status, plans and decision logs you keep so agents don't lose the thread, in one repository. GitHost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.
+The status, plans and decision logs you keep so agents don't lose the thread, in one repository. githost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.
 
-GitHost is git for the history of the program itself. A GitHost repository is the record of an agentic program's work, not the home of its product: status and plans, notebooks and decisions, briefs, the scripts agents write along the way, and a branch per project. The deliverable lives wherever it belongs, often in a repository somewhere else, and sometimes isn't a repository at all. Underneath is a complete git host, with issues, pull requests and review, CI and search. It speaks GitHub's API, so agents' tools such as `gh` and Octokit work unchanged, and it runs entirely on Cloudflare's Workers, Durable Objects and R2, with one Rust Container.
+githost is git for the history of the program itself. A githost repository is the record of an agentic program's work, not the home of its product: status and plans, notebooks and decisions, briefs, the scripts agents write along the way, and a branch per project. The deliverable lives wherever it belongs, often in a repository somewhere else, and sometimes isn't a repository at all. Underneath is a complete git host, with issues, pull requests and review, CI and search. It speaks GitHub's API, so agents' tools such as `gh` and Octokit work unchanged, and it runs entirely on Cloudflare's Workers, Durable Objects and R2, with one Rust Container.
 
 What's different is built for agents working beside people:
 - **Every action is attributed** to the agent or person that took it, whatever its commits claim, with the person an agent acts for and a link to the session behind it (provenance, down to a line in blame).

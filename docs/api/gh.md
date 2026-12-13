@@ -32,7 +32,7 @@ gh repo view acceptance/demo
 gh auth setup-git --hostname git.example.com   # git uses gh as its credential helper
 ```
 
-gh's git credential helper sends HTTP Basic `x-access-token:<token>`. GitHost accepts that as the
+gh's git credential helper sends HTTP Basic `x-access-token:<token>`. githost accepts that as the
 token's own principal, as GitHub does; `x-access-token` is a reserved login. Basic
 `<name>:<token>` still has to name the token's own principal.
 
@@ -66,7 +66,7 @@ host names and rewrites them onto the production paths:
 | `http://github.localhost/<path>` | `/<path>` (git, the UI) |
 
 Any other absolute-form target, and `CONNECT`, gets `403`: the front is not an open proxy.
-gh follows the URLs GitHost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
+gh follows the URLs githost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
 `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT`). Go doesn't proxy loopback addresses, so gh reaches them
 directly, and treats them as an enterprise host, sending `GH_ENTERPRISE_TOKEN`. Hence both tokens.
 In production they are on `GH_HOST` itself.
@@ -104,11 +104,11 @@ that changes a query shows up as a failing test, not as a surprise in use. To mo
 ### Not supported
 
 Only the commands under "What works" are tested. Everything below is known not to work, or
-depends on something GitHost doesn't have.
+depends on something githost doesn't have.
 
 **Known not to work:**
 - `gh codespace`, `gh gist`, `gh project`, `gh copilot`, `gh attestation`, `gh ssh-key`, `gh gpg-key`,
-  `gh org`: GitHost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
+  `gh org`: githost has no Codespaces, gists, Projects, Copilot, attestations or SSH access.
 - `gh search …` and `gh status`: GitHub's search GraphQL (`search(type: …)`) isn't served.
   `gh issue list` / `gh pr list` with `--search`, `--label`, `--author`, `--assignee`,
   `--mention` or `--milestone` go through the same search (`IssueSearch`, `PullRequestSearch`).
@@ -125,5 +125,5 @@ depends on something GitHost doesn't have.
   Several of these have REST endpoints here, but gh's use of them isn't tested.
 - `gh auth login` / `gh auth status`: untested. Use `GH_TOKEN` (and `GH_ENTERPRISE_TOKEN`) instead.
 - Any `--json` field outside the catalog's queries: gh builds those queries from the fields
-  asked for, so an unknown field set is a new operation, and may ask for fields GitHost lacks.
+  asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.
 - Interactive flows (prompts, `--web`, editors): the suite runs with `GH_PROMPT_DISABLED=1`.

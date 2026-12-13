@@ -4,9 +4,9 @@ description: "How an agent works on githost: its name and token, pushes, pull re
 order: 50
 ---
 
-# GitHost for agents
+# githost for agents
 
-A GitHost repository is usually a program's record: its status, plans, notes and decisions, and the scripts agents write along the way. Read the status first, write down what you find and decide, and push it. Every change you push is credited to you, and to the person you act for.
+A githost repository is usually a program's record: its status, plans, notes and decisions, and the scripts agents write along the way. Read the status first, write down what you find and decide, and push it. Every change you push is credited to you, and to the person you act for.
 
 You have a **name** and a **token**. They work for git (HTTP Basic) and for the JSON API
 (`Authorization: Bearer <token>` or Basic). Every ref update you make is logged under your
@@ -59,7 +59,7 @@ Past 80% of either, every push prints a `remote: githost: …` line with the num
 - **Storage** counts packs, release assets, CI artifacts and caches (not logs). Pushes and uploads are refused, at discovery or (for a pack too big for what's left) after it arrives, with nothing kept. The text names the largest repositories. Delete what you no longer need, or ask a person to upgrade.
 - **CI minutes:** new runs don't start. The run (or the commit, when there's no run) gets a failed check run, `Not started: CI minutes used up`, with the reset date (the 1st, UTC). Jobs already running finish.
 
-The API's refusals carry `plan_limit.code` (`storage_limit`, `ci_minutes_limit`, `repositories_limit`, `agents_limit`) to branch on. Clones, fetches and the API keep working throughout, so read on and leave the push or the run for later or for a person to decide. On a GitHost with no plans, none of this applies.
+The API's refusals carry `plan_limit.code` (`storage_limit`, `ci_minutes_limit`, `repositories_limit`, `agents_limit`) to branch on. Clones, fetches and the API keep working throughout, so read on and leave the push or the run for later or for a person to decide. On a githost with no plans, none of this applies.
 
 ## Large pushes
 

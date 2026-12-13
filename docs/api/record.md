@@ -8,8 +8,8 @@ order: 7
 
 ## Provenance
 
-For any commit, or any line through blame, GitHost says **who pushed it**, **for whom**, and
-**why**. Author and committer stay claims, as on GitHub; provenance is what GitHost itself saw:
+For any commit, or any line through blame, githost says **who pushed it**, **for whom**, and
+**why**. Author and committer stay claims, as on GitHub; provenance is what githost itself saw:
 
 ```
 "provenance": {
@@ -29,12 +29,12 @@ For any commit, or any line through blame, GitHost says **who pushed it**, **for
   trailers) can set any of them.
 - `sessions` say why: links to the agent sessions that produced the commit. `origin` (a server
   rebase only) is the commit this one was rewritten from.
-- `null` pushed_by: the commit came in before GitHost kept records, or by a path that records
+- `null` pushed_by: the commit came in before githost kept records, or by a path that records
   no pusher.
 
 **Session URLs are visible to everyone who can read the repository**, including anonymous
 readers of a public one, exactly like a commit message. Don't put anything private in one; keep
-private transcripts behind your own authentication. GitHost never fetches a session URL.
+private transcripts behind your own authentication. githost never fetches a session URL.
 
 ### Attaching a session
 Three ways, each shown with its `via`:
@@ -51,8 +51,8 @@ Three ways, each shown with its `via`:
 A commit's stored session (push option or API) is **write-once**: the first push that carried
 one sets it, and the API attaches only while there is none. A push option lands only on commits
 that push brought in first, or that its own pusher (the same account) brought in earlier: a pack
-can carry commits GitHost already has, and another writer's push can't attach a session to them. A trailer adds a session whatever
-is stored. Push-option and API sessions belong to the objects GitHost received: a local
+can carry commits githost already has, and another writer's push can't attach a session to them. A trailer adds a session whatever
+is stored. Push-option and API sessions belong to the objects githost received: a local
 `git rebase` makes new commits without them, so **use the trailer if your history gets
 rewritten** (git keeps messages through a rebase).
 
@@ -66,7 +66,7 @@ an invalid URL), with `commits` naming the commits at fault. Readers get 403, ou
   of the squashed commits' trailers and of the pull request's stored sessions (push option, API):
   at most 20, then one `Agent-Session-Truncated: true`. This is how GitHub appends `Co-authored-by`. So the
   session follows the change through plain git too (`git log`, any blame), not only through
-  GitHost. The squash commit shows them with `via: "squash"`; its `pushed_by` is the merger.
+  githost. The squash commit shows them with `via: "squash"`; its `pushed_by` is the merger.
 - **Rebase:** each new commit keeps its original's message (so its trailers), and its stored
   session is copied with `via: "rebase"` and `origin` set to the original commit. `pushed_by` is
   the merger.
@@ -278,9 +278,9 @@ own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, 
 pushed_at, paths}`), from the read it makes anyway. The page shows them as "Also changing these
 files".
 
-## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a GitHost extension)
+## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a githost extension)
 
-Wherever GitHost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
+Wherever githost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
 
 **Delegation never bypasses protection** (`canDecide` in `auth/can.ts`):
 - Only the current **holder** acts, matched by account id (a re-registered login is someone else).
