@@ -5,7 +5,6 @@ import { execFile } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  readFileSync,
   writeFileSync,
   chmodSync,
   rmSync,
@@ -17,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { Octokit } from "@octokit/rest";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Helpers } from "./types.ts";
+import { must, type Helpers } from "./types.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const GH_VERSION = "2.106.1";
@@ -463,8 +462,9 @@ export async function v3Checks(t: Helpers) {
           /after=/.test(first.headers.link!),
         `link ${first.headers.link}`,
       );
+      const firstRepo = must(first.data[0], "page 1's first repository");
       eq(
-        first.data[0].permissions,
+        firstRepo.permissions,
         {
           admin: false,
           maintain: false,
@@ -474,7 +474,7 @@ export async function v3Checks(t: Helpers) {
         },
         "member: base role read",
       );
-      eq(first.data[0].full_name, `${org}/a1`, "full_name");
+      eq(firstRepo.full_name, `${org}/a1`, "full_name");
       const all = await asMo.paginate(asMo.rest.repos.listForOrg, {
         org,
         per_page: 2,
@@ -485,7 +485,10 @@ export async function v3Checks(t: Helpers) {
         "paginate",
       );
       eq(
-        (await asUma.rest.repos.listForOrg({ org })).data[0].permissions!.admin,
+        must(
+          (await asUma.rest.repos.listForOrg({ org })).data[0],
+          "the owner's first repository",
+        ).permissions!.admin,
         true,
         "owner: admin",
       );
@@ -612,8 +615,14 @@ export async function v3Checks(t: Helpers) {
         [o.id, o.id],
         "org id",
       );
-      const [t1] = (await asMo.rest.teams.list({ org })).data;
-      const [t2] = (await asUma.rest.teams.list({ org })).data;
+      const t1 = must(
+        (await asMo.rest.teams.list({ org })).data[0],
+        "the member's first team",
+      );
+      const t2 = must(
+        (await asUma.rest.teams.list({ org })).data[0],
+        "the owner's first team",
+      );
       expect(
         Number.isInteger(t1.id) && t1.id === t2.id,
         `team id ${t1.id} ${t2.id}`,
@@ -1401,9 +1410,11 @@ export async function v3Checks(t: Helpers) {
         org: io,
         username: mo.name,
       });
-      const [pend] = (
-        await asUma.request("GET /orgs/{org}/invitations", { org: io })
-      ).data;
+      const pend = must(
+        (await asUma.request("GET /orgs/{org}/invitations", { org: io }))
+          .data[0],
+        "the pending invitation",
+      );
       eq(
         (
           await asUma.request(
@@ -1593,7 +1604,7 @@ export async function v3Checks(t: Helpers) {
         "team repos",
       );
       eq(
-        trs[0].id,
+        must(trs[0], "the team's first repository").id,
         (await asMo.rest.repos.get({ owner: org, repo: "a1" })).data.id,
         "team repo id is the repository's",
       );
@@ -1636,11 +1647,13 @@ export async function v3Checks(t: Helpers) {
         `no PushEvent in ${[...new Set(all.map((e) => e.type))]}`,
       );
       expect(
-        all.every(
-          (e, i) =>
-            i === 0 ||
-            Date.parse(all[i - 1].created_at!) >= Date.parse(e.created_at!),
-        ),
+        all.every((e, i) => {
+          const prev = all[i - 1];
+          return (
+            prev === undefined ||
+            Date.parse(prev.created_at!) >= Date.parse(e.created_at!)
+          );
+        }),
         "newest first",
       );
       eq(
@@ -2186,15 +2199,16 @@ export async function v3Checks(t: Helpers) {
           (d) => d.length > 0,
           "hook delivery",
         );
+        const d0 = must(ds[0], "the hook's first delivery");
         eq(
           (
             await asUma.rest.repos.getWebhookDelivery({
               ...own,
               hook_id: hook.id,
-              delivery_id: ds[0].id,
+              delivery_id: d0.id,
             })
           ).data.id,
-          ds[0].id,
+          d0.id,
           "getWebhookDelivery",
         );
         eq(
@@ -2202,7 +2216,7 @@ export async function v3Checks(t: Helpers) {
             await asUma.rest.repos.redeliverWebhookDelivery({
               ...own,
               hook_id: hook.id,
-              delivery_id: ds[0].id,
+              delivery_id: d0.id,
             })
           ).status,
           202,
@@ -2517,7 +2531,7 @@ export async function v3Checks(t: Helpers) {
         "a1 events: the 200 makes no Registry call",
       );
       eq(
-        a1j[0].actor.id,
+        must(a1j[0], "a1's first event").actor.id,
         (await asUma.rest.users.getByUsername({ username: uma.name })).data.id,
         "the actor's id is the account's",
       );

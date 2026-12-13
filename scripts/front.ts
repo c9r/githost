@@ -94,7 +94,10 @@ export function startFront({
   const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity });
   const server = http.createServer({ requestTimeout: 0 }, (req, res) => {
     const fail = (status: number, text: string) => {
-      if (res.headersSent) return res.destroy();
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
       res.writeHead(status, {
         "content-type": "text/plain",
         connection: "close",
@@ -146,7 +149,10 @@ export function startFront({
       );
       up.on("close", body!.done);
       res.on("close", () => (res.writableFinished ? null : up.destroy()));
-      if (!hasBody) return up.end();
+      if (!hasBody) {
+        up.end();
+        return;
+      }
       if (body!.file)
         createReadStream(body!.file, { highWaterMark: 1 << 20 })
           .on("error", () => up.destroy())
@@ -159,11 +165,15 @@ export function startFront({
     const path = ghLocalPath(req.url!);
     if (path === null) {
       refused(`${req.method} ${req.url} (upgrade)`);
-      return socket.end(
+      socket.end(
         "HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
       );
+      return;
     }
-    if (!(await whenReady())) return socket.destroy();
+    if (!(await whenReady())) {
+      socket.destroy();
+      return;
+    }
     const s = net.connect(upstream(), "127.0.0.1", () => {
       const lines = [`${req.method} ${path} HTTP/1.1`];
       for (let i = 0; i < req.rawHeaders.length; i += 2)

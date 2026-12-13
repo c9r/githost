@@ -33,7 +33,7 @@ export async function exercise({
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? null : JSON.stringify(body),
     });
     const t = await r.text();
     let json: unknown = null;
@@ -51,7 +51,7 @@ export async function exercise({
       problems.push(`${what}: ${(e as Error).message}`);
     }
   };
-  const expect = (cond: unknown, msg: string): void => {
+  const expect: (cond: unknown, msg: string) => asserts cond = (cond, msg) => {
     if (!cond) throw new Error(msg);
   };
   const env = {
@@ -76,6 +76,9 @@ export async function exercise({
       `://${encodeURIComponent(who.name)}:${encodeURIComponent(who.token)}@`,
     ) + `/${path}.git`;
   const upa = m.repos.upa;
+  if (!botA) return ["the manifest has no principal bot-a"];
+  if (!ada) return ["the manifest has no principal ada"];
+  if (!upa) return ["the manifest has no repository upa"];
 
   let pushed: string | null = null;
   await step("a push to a seeded repository", async () => {
@@ -116,7 +119,8 @@ export async function exercise({
   });
 
   await step("a comment on a seeded issue", async () => {
-    const n = m.issues!.upa.crash;
+    const n = m.issues!.upa?.crash;
+    expect(n !== undefined, "the manifest has no seeded issue upa/crash");
     const r = await call(
       "POST",
       `${upa.v3}/issues/${n}/comments`,
@@ -133,9 +137,11 @@ export async function exercise({
       undefined,
       ada.token,
     );
+    const seededComments = m.issueComments!.upa?.[n];
+    expect(seededComments, `the manifest has no comments seeded on issue ${n}`);
     expect(
       Array.isArray(list.json) &&
-        list.json.length === m.issueComments!.upa[n].length + 1,
+        list.json.length === seededComments.length + 1,
       `issue ${n} has ${(list.json as unknown[] | null)?.length} comments`,
     );
   });
@@ -157,10 +163,13 @@ export async function exercise({
       r.status === 201,
       `POST pull → ${r.status} ${JSON.stringify(r.json)}`,
     );
-    const seeded = [
-      ...Object.values(m.issues!.upa),
-      ...Object.values(m.pulls!.upa),
-    ];
+    const issues = m.issues!.upa,
+      pulls = m.pulls!.upa;
+    expect(
+      issues && pulls,
+      "the manifest has no seeded issues or pulls on upa",
+    );
+    const seeded = [...Object.values(issues), ...Object.values(pulls)];
     const pulled = (r.json as { number: number }).number;
     expect(
       pulled > Math.max(...seeded),

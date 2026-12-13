@@ -36,7 +36,7 @@ export function parseJsonc<T = unknown>(text: string, name = "input"): T {
       k = j;
     } else if (c === ",") {
       let j = k + 1;
-      while (j < out.length && /\s/.test(out[j])) j++;
+      while (j < out.length && /\s/.test(out.charAt(j))) j++;
       if (out[j] !== "}" && out[j] !== "]") clean += c;
     } else clean += c;
   }

@@ -712,6 +712,8 @@ export async function findCommits(BASE: string, seed: Seed, cookie: string) {
   const [migration] = await get<{ oid: string }[]>(
     `/api/repos/atlas/commits?ref=${encodeURIComponent("agents/migration/billing-regions")}&limit=1`,
   );
+  if (migration === undefined)
+    throw new Error("no commit on agents/migration/billing-regions");
   const merged = (
     await get<{ merge_commit_sha: string }>(
       `/api/repos/atlas/pulls/${seed.reviews.readme}`,

@@ -91,7 +91,7 @@ async function ok<T = unknown>(
       authorization: `Bearer ${TOKEN}`,
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   if (res.status >= 300)
@@ -181,6 +181,7 @@ async function main() {
         writeFileSync(join(work, "base.txt"), lines.join("\n") + "\n");
         await commit("c0: small, unfrozen");
         const [p1] = await packs();
+        expect(p1, "c0 made a pack");
         lines[100] = "line 100: changed";
         writeFileSync(join(work, "base.txt"), lines.join("\n") + "\n");
         writeFileSync(join(work, "big.bin"), randomBytes(150_000));

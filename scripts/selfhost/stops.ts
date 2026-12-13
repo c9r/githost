@@ -49,10 +49,12 @@ export const REQUIRED_STOPS: Stop[] = [
 ];
 
 /** "v0.1.0" or "v0.1.0:v0.2.0" (tests) to { stop, contract }. */
-export const parseStop = (x: string | Stop): Stop =>
-  typeof x === "string"
-    ? { stop: x.split(":")[0], contract: x.split(":")[1] }
-    : x;
+export const parseStop = (x: string | Stop): Stop => {
+  if (typeof x !== "string") return x;
+  // split always yields a first element; the default is never taken.
+  const [stop = "", contract] = x.split(":");
+  return { stop, contract };
+};
 
 export const RECORD_KEY = "selfhost/deployed.json";
 

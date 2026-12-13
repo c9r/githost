@@ -31,6 +31,12 @@ const tmp = mkdtempSync(join(tmpdir(), "githost-bin-cache-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 const NAMES = ["githost-engine", "githost-runner"];
+/** The engine's path in a build's paths: missing fails the test. */
+function enginePath(paths: Record<string, string>): string {
+  const p = paths["githost-engine"];
+  assert.ok(p !== undefined, "no githost-engine path");
+  return p;
+}
 let n = 0;
 /** A fresh cache dir, and options for it with these source hashes. */
 function setup(hashes: Record<string, string>): {
@@ -44,7 +50,11 @@ function setup(hashes: Record<string, string>): {
     o: {
       dir,
       names: NAMES,
-      hash: (name) => hashes[name],
+      hash: (name) => {
+        const h = hashes[name];
+        assert.ok(h !== undefined, `no source hash for ${name}`);
+        return h;
+      },
       toolchain: "test-host-000000000000",
       log: () => {},
       pollMs: 20,
@@ -90,7 +100,7 @@ void test("a miss builds and publishes; the same hashes then hit without buildin
   assert.equal(second.built, false);
   assert.equal(count.n, 1);
   assert.equal(
-    readFileSync(second.paths["githost-engine"], "utf8"),
+    readFileSync(enginePath(second.paths), "utf8"),
     "githost-engine 1",
   );
   assert.deepEqual(second.paths, first.paths);
@@ -116,7 +126,7 @@ void test("a changed source misses: a new entry beside the old one", async () =>
   assert.equal(count.n, 2);
   assert.notEqual(a.paths["githost-engine"], b.paths["githost-engine"]);
   assert.equal(
-    readFileSync(b.paths["githost-engine"], "utf8"),
+    readFileSync(enginePath(b.paths), "utf8"),
     "githost-engine src-b",
   );
   assert.equal(readdirSync(join(o.dir, "githost-engine")).length, 2);

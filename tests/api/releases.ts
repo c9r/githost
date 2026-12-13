@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
 import type { Delivery } from "./hookserver.ts";
+import { must } from "./types.ts";
 import type { Helpers, Resp } from "./types.ts";
 
 interface Tag {
@@ -131,9 +132,10 @@ export async function run(t: Helpers) {
         ],
         "tags",
       );
+      const first = must(r.json[0], "first tag");
       expect(
-        r.json[0].tarball_url.endsWith(`${V}/tarball/v0.2`),
-        `tarball_url ${r.json[0].tarball_url}`,
+        first.tarball_url.endsWith(`${V}/tarball/v0.2`),
+        `tarball_url ${first.tarball_url}`,
       );
       expect(cost(r) <= 4, `tags cost ${cost(r)}`);
       eq((await call("GET", `${V}/tags`, as(olga))).status, 404, "outsider");
@@ -157,7 +159,11 @@ export async function run(t: Helpers) {
       ],
       "refs",
     );
-    eq(refs[1].object.sha, tagOid, "annotated ref points to the tag object");
+    eq(
+      must(refs[1], "second tag ref").object.sha,
+      tagOid,
+      "annotated ref points to the tag object",
+    );
     const one = await ok<GitRef>("GET", `${V}/git/ref/tags/v0.2`, as(rita));
     eq(one.ref, "refs/tags/v0.2", "single ref");
     eq(
@@ -224,7 +230,7 @@ export async function run(t: Helpers) {
       const tag = await ok<GitRef>("GET", `${V}/git/ref/tags/v1.0`, as(rita));
       eq(tag.object.sha, c1, "tag created at main");
       const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${repo}/log`);
-      const last = log[log.length - 1];
+      const last = must(log.at(-1), "log entry");
       eq(
         [last.agent, last.ref, last.old, last.new],
         [alice.name, "refs/tags/v1.0", "0".repeat(40), c1],

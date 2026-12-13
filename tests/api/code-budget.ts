@@ -14,7 +14,7 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Helpers, Principal } from "./types.ts";
+import { must, type Helpers, type Principal } from "./types.ts";
 
 interface TreePage {
   entries: unknown[];
@@ -93,12 +93,12 @@ export async function run(t: Helpers) {
   const A = `/api/repos/${repo}`;
   const V = (r = repo) =>
     `/api/v3/repos/${r.includes("/") ? r : `acceptance/${r}`}`;
-  const as = (a: Principal) => ({ auth: bearer(a) });
 
   // ---- the counter, per route ----
   const costs = new Map<string, number>();
-  const routeOf = (method: string, path: string) =>
-    `${method} ${decodeURIComponent(path.split("?")[0])
+  const routeOf = (method: string, path: string) => {
+    const [route = "", query] = path.split("?");
+    return `${method} ${decodeURIComponent(route)
       .replace(/^\/api\/v3\/repos\/[^/]+\/[^/]+/, "{v3}")
       .replace(/^\/api\/repos\/[^/]+/, "{api}")
       .replace(
@@ -114,7 +114,8 @@ export async function run(t: Helpers) {
       .replace(
         /\/\d+(?=\/|$)/g,
         "/{n}",
-      )}${/[?&]service=/.test(path) ? `?${path.split("?")[1]}` : ""}`;
+      )}${/[?&]service=/.test(path) ? `?${query}` : ""}`;
+  };
   const cost = (method: string, path: string, res: { headers: Headers }) => {
     const h = res.headers.get("x-githost-subrequests");
     expect(
@@ -194,34 +195,38 @@ export async function run(t: Helpers) {
           },
         },
         (err, stdout, stderr) => {
-          let req: string[] | null = null;
+          let req: [method: string, path: string] | null = null;
           let headed = true;
           const seen: [string, number][] = [];
           for (const l of readFileSync(trace, "utf8").split("\n")) {
-            const s = /=> Send header: (GET|POST) (\S+) HTTP/.exec(l);
-            if (s) {
+            const [, sentMethod, sentPath] =
+              /=> Send header: (GET|POST) (\S+) HTTP/.exec(l) ?? [];
+            if (sentMethod !== undefined && sentPath !== undefined) {
               expect(
                 headed,
                 `git ${args[0]}: ${req?.join(" ")}: no x-githost-subrequests header`,
               );
-              req = [s[1], s[2]];
+              req = [sentMethod, sentPath];
               headed = false;
             }
-            const via = /<= Recv header: x-githost-path: (\S+)/i.exec(l);
-            if (via) servedBy.add(via[1]);
-            const h = /<= Recv header: x-githost-subrequests: (\d+)/i.exec(l);
-            if (h && req && !headed) {
+            const via = /<= Recv header: x-githost-path: (\S+)/i.exec(l)?.[1];
+            if (via !== undefined) servedBy.add(via);
+            const h = /<= Recv header: x-githost-subrequests: (\d+)/i.exec(
+              l,
+            )?.[1];
+            if (h !== undefined && req && !headed) {
               headed = true;
+              const [method, path] = req;
               const k =
                 routeOf(
-                  req[0],
-                  req[1].replace(
+                  method,
+                  path.replace(
                     /^\/[^?]*?(?=\/(info\/refs|git-upload-pack|git-receive-pack))/,
                     "{git}",
                   ),
-                ) + (req[0] === "POST" ? suffix : "");
-              costs.set(k, Math.max(costs.get(k) ?? 0, Number(h[1])));
-              seen.push([k, Number(h[1])]);
+                ) + (method === "POST" ? suffix : "");
+              costs.set(k, Math.max(costs.get(k) ?? 0, Number(h)));
+              seen.push([k, Number(h)]);
             }
           }
           expect(
@@ -742,7 +747,9 @@ export async function run(t: Helpers) {
       await get(`${V()}/releases/assets/${s.id}`, rita, {
         accept: "application/octet-stream",
       });
-      await get(`${V()}/releases/assets/${assets[0].id}`);
+      await get(
+        `${V()}/releases/assets/${must(assets[0], "page 10's first asset").id}`,
+      );
       const dl = await fetch(
         `${BASE}/acceptance/${repo}/releases/download/v1.0/big.bin`,
         { headers: { authorization: basic(rita) } },
@@ -751,14 +758,14 @@ export async function run(t: Helpers) {
       cost("GET", `/acceptance/${repo}/releases/download/v1.0/big.bin`, dl);
       await send(
         "PATCH",
-        `${V()}/releases/assets/${assets[0].id}`,
+        `${V()}/releases/assets/${must(assets[0], "page 10's first asset").id}`,
         alice,
         { label: "L" },
         200,
       );
       await send(
         "DELETE",
-        `${V()}/releases/assets/${assets[1].id}`,
+        `${V()}/releases/assets/${must(assets[1], "page 10's second asset").id}`,
         alice,
         undefined,
         204,
@@ -795,7 +802,8 @@ export async function run(t: Helpers) {
         url(`${repo}-p`, alice),
         `${old}:refs/heads/main`,
       );
-      const forker = forkers[0];
+      const [forker, ...others] = forkers;
+      if (forker === undefined) throw new Error("no forkers made");
       const f = (
         await send<Fork>(
           "POST",
@@ -805,12 +813,12 @@ export async function run(t: Helpers) {
           202,
         )
       ).json;
-      for (let i = 1; i < 20; i++)
+      for (const [j, other] of others.entries())
         await send(
           "POST",
           `${V(`${repo}-p`)}/forks`,
-          forkers[i],
-          { name: `${repo}-f${i}` },
+          other,
+          { name: `${repo}-f${j + 1}` },
           202,
         );
       await get(`${V(`${repo}-p`)}/forks?per_page=100`, alice);
@@ -1026,11 +1034,13 @@ export async function run(t: Helpers) {
       console.log(
         `code subrequests (most seen per route):\n${table.map(([k, n]) => `  ${String(n).padStart(2)}  ${k}`).join("\n")}`,
       );
-      for (const [k, n] of table)
+      for (const [k, n] of table) {
+        const ceiling = CEILINGS[k];
         expect(
-          k in CEILINGS && n <= CEILINGS[k],
-          `${k}: ${n} subrequests, ceiling ${CEILINGS[k] ?? "none: audit the route"}`,
+          ceiling !== undefined && n <= ceiling,
+          `${k}: ${n} subrequests, ceiling ${ceiling ?? "none: audit the route"}`,
         );
+      }
     },
   );
 }

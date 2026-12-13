@@ -509,7 +509,10 @@ export async function run(t: Helpers): Promise<void> {
       const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
       const tail: { old: string; new: string }[] = log.slice(-9);
       expect(
-        tail.every((e, i) => i === 0 || e.old === tail[i - 1].new),
+        tail.every((e, i) => {
+          const prev = tail[i - 1];
+          return prev === undefined || e.old === prev.new;
+        }),
         "the log is one chain",
       );
     },

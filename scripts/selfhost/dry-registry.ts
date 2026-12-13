@@ -103,10 +103,11 @@ export async function startRegistry({
         uploads.set(id, true);
         return send(202, "", { location: `/v2/${m[1]}/blobs/uploads/${id}` });
       }
-      if (req.method === "PUT" && uploads.has(m[2])) {
+      const upload = m[2];
+      if (req.method === "PUT" && upload !== undefined && uploads.has(upload)) {
         const digest = url.searchParams.get("digest");
         if (sha(body) !== digest) return send(400, "digest mismatch");
-        uploads.delete(m[2]);
+        uploads.delete(upload);
         blobs.set(digest, body);
         counts.blobPuts++;
         return send(201, "", { "docker-content-digest": digest });
@@ -114,7 +115,8 @@ export async function startRegistry({
       return send(404);
     }
     if ((m = /^\/v2\/(.+)\/blobs\/(sha256:[a-f0-9]{64})$/.exec(url.pathname))) {
-      const b = blobs.get(m[2]);
+      const digest = m[2];
+      const b = digest === undefined ? undefined : blobs.get(digest);
       if (!b) return send(404);
       return send(200, req.method === "HEAD" ? "" : b, {
         "content-length": String(b.length),

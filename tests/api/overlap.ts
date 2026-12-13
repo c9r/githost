@@ -276,7 +276,7 @@ export async function overlap(t: Helpers) {
         [["src/geo.ts", "pia/fix", pr.number, pia.name]],
         "quin/fix's overlaps",
       );
-      expect(typeof byRef[0].pushed_at === "string", "pushed_at");
+      expect(typeof byRef[0]?.pushed_at === "string", "pushed_at");
       const byPath = await ok<Hit[]>(
         "GET",
         `${V}/overlaps?path=src/geo.ts`,
@@ -489,7 +489,7 @@ export async function overlap(t: Helpers) {
       const ev = f.events.filter(pair);
       eq(ev.length, 1, "one collab.overlap for the pair");
       eq(
-        ev[0].notify.participants.map((p) => p.login).sort(),
+        ev[0]?.notify.participants.map((p) => p.login).sort(),
         [botLogin, bot2Login].sort(),
         "both agents are told, and only they",
       );

@@ -156,20 +156,18 @@ function traceOf(stderr: string): GhCall[] {
     /^\* Request to (\S+)\n> (\w+) (\S+) HTTP\/1\.1\n[\s\S]*?(?=^\* Request took|^\* Request to |(?![\s\S]))/gm;
   for (const m of stderr.matchAll(re)) {
     const [block, url, method] = m;
+    if (url === undefined || method === undefined)
+      throw new Error(
+        `gh trace: a request without its url or method: ${block}`,
+      );
     const u = new URL(url);
-    const g = /^GraphQL query:\n([\s\S]*?)\nGraphQL variables: (.*)$/m.exec(
-      block,
-    );
-    if (g) {
+    const [, query, variables] =
+      /^GraphQL query:\n([\s\S]*?)\nGraphQL variables: (.*)$/m.exec(block) ??
+      [];
+    if (query !== undefined && variables !== undefined) {
       const name =
-        /^\s*(?:query|mutation|subscription)\s+(\w+)/m.exec(g[1])?.[1] ?? null;
-      calls.push({
-        kind: "graphql",
-        url: u.href,
-        name,
-        query: g[1],
-        variables: g[2],
-      });
+        /^\s*(?:query|mutation|subscription)\s+(\w+)/m.exec(query)?.[1] ?? null;
+      calls.push({ kind: "graphql", url: u.href, name, query, variables });
     } else
       calls.push({
         kind: "rest",
@@ -286,7 +284,7 @@ async function admin<T = unknown>(
       authorization: `Bearer ${TOKEN}`,
       "content-type": "application/json",
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? JSON.stringify(body) : null,
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${text}`);

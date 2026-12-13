@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { unthrottle } from "./unthrottle.ts";
 import { dirname, join } from "node:path";
-import type { Helpers, Principal } from "./types.ts";
+import { must, type Helpers, type Principal } from "./types.ts";
 
 // The API shapes this file reads (only the fields it reads).
 interface Account {
@@ -41,7 +41,8 @@ export async function collabAudit(t: Helpers) {
       for (let i = 0; i < 10; i++) people.push(await mk(`aud${i}`));
       // 100 comments and 100 issues in a burst: past the secondary limit (tests/api/unthrottle.ts).
       await unthrottle(call, ...people.map((p) => p.name));
-      const [alice, walt] = people;
+      const alice = must(people[0], "alice");
+      const walt = must(people[1], "walt");
       const reader = await mk("audr");
       await ok("POST", "/api/repos", {
         body: {
@@ -61,7 +62,8 @@ export async function collabAudit(t: Helpers) {
         "CODEOWNERS",
         Array.from(
           { length: 51 },
-          (_, i) => `/d${i}/ @${people[i % 10].name} @acceptance/team${i}`,
+          (_, i) =>
+            `/d${i}/ @${must(people[i % 10], `person ${i % 10}`).name} @acceptance/team${i}`,
         ).join("\n") + "\n",
       );
       put("README.md", "audit\n");
@@ -220,8 +222,13 @@ export async function collabAudit(t: Helpers) {
       const left = Object.keys(per).filter(
         (k) => !co.sets.some((x) => x.pattern === k),
       );
+      const leftOut = must(left[0], "the left-out set");
       eq(
-        [left.length, co.sets.reduce((a, x) => a + x.paths, 0) + per[left[0]]],
+        [
+          left.length,
+          co.sets.reduce((a, x) => a + x.paths, 0) +
+            must(per[leftOut], "the left-out set's count"),
+        ],
         [1, 300],
         "the left-out set holds the rest",
       );
@@ -265,19 +272,18 @@ export async function collabAudit(t: Helpers) {
         { auth: bearer(reader) },
       );
       eq(threads.length, 100, "100 threads");
-      await ok("POST", v3(`/pulls/${n}/comments/${threads[0].id}/replies`), {
+      const thread = must(threads[0], "the first thread");
+      await ok("POST", v3(`/pulls/${n}/comments/${thread.id}/replies`), {
         auth: bearer(alice),
         body: { body: refs(1) },
       });
-      await ok("PUT", v3(`/pulls/${n}/threads/${threads[0].id}/resolution`), {
+      await ok("PUT", v3(`/pulls/${n}/threads/${thread.id}/resolution`), {
         auth: bearer(alice),
       });
-      await ok(
-        "DELETE",
-        v3(`/pulls/${n}/threads/${threads[0].id}/resolution`),
-        { auth: bearer(alice) },
-      );
-      await ok("GET", v3(`/pulls/${n}/threads/${threads[0].id}`), {
+      await ok("DELETE", v3(`/pulls/${n}/threads/${thread.id}/resolution`), {
+        auth: bearer(alice),
+      });
+      await ok("GET", v3(`/pulls/${n}/threads/${thread.id}`), {
         auth: bearer(reader),
       });
       for (const p of [v3, legacy]) {
@@ -329,11 +335,14 @@ export async function collabAudit(t: Helpers) {
       });
       await call("DELETE", v3(`/issues/${n2}/lock`), { auth: bearer(alice) });
       await ok("GET", v3(`/issues/${n2}/reactions`), { auth: bearer(reader) });
-      const ic = (
-        await ok<Ided[]>("GET", v3(`/issues/${n1}/comments?per_page=1`), {
-          auth: bearer(reader),
-        })
-      )[0];
+      const ic = must(
+        (
+          await ok<Ided[]>("GET", v3(`/issues/${n1}/comments?per_page=1`), {
+            auth: bearer(reader),
+          })
+        )[0],
+        "an issue comment",
+      );
       const icr = await ok<Ided>(
         "POST",
         v3(`/issues/comments/${ic.id}/reactions`),
@@ -370,11 +379,14 @@ export async function collabAudit(t: Helpers) {
         auth: bearer(walt),
         body: { body: refs(1) },
       });
-      const pc = (
-        await ok<Ided[]>("GET", v3(`/pulls/${n}/comments?per_page=1`), {
-          auth: bearer(reader),
-        })
-      )[0];
+      const pc = must(
+        (
+          await ok<Ided[]>("GET", v3(`/pulls/${n}/comments?per_page=1`), {
+            auth: bearer(reader),
+          })
+        )[0],
+        "a review comment",
+      );
       await ok("GET", v3(`/pulls/comments/${pc.id}`), { auth: bearer(reader) });
       await ok("PATCH", v3(`/pulls/comments/${pc.id}`), {
         auth: bearer(walt),

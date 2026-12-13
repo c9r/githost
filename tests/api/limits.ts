@@ -21,6 +21,7 @@ import { Octokit } from "@octokit/rest";
 import { throttling } from "@octokit/plugin-throttling";
 import { servePort } from "../port.ts";
 import { auditCheck, installRecorder } from "./budget.ts";
+import { must } from "./types.ts";
 import type { CallOpts, Helpers, ShResult } from "./types.ts";
 
 /** A principal made through POST /acceptance/agents or /api/users: its name and token. */
@@ -153,7 +154,7 @@ async function call<T = unknown>(
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
       ...headers,
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   let json: unknown = null;
@@ -910,10 +911,8 @@ async function main() {
       const err = await octo.rest.users.getAuthenticated().catch((e) => e);
       eq(err?.status, 403, "refused");
       eq(seen.primary.length, 1, "onRateLimit called once");
-      expect(
-        seen.primary[0].after >= 0,
-        `retry after ${seen.primary[0].after}`,
-      );
+      const primary = must(seen.primary[0], "onRateLimit call");
+      expect(primary.after >= 0, `retry after ${primary.after}`);
       const b = await agent("octo2");
       const octo2 = new Throttled({
         auth: b.token,
@@ -933,10 +932,8 @@ async function main() {
         .catch((e) => e);
       eq(e2?.status, 429, "secondary");
       eq(seen.secondary.length, 1, "onSecondaryRateLimit called once");
-      expect(
-        seen.secondary[0].after >= 1,
-        `retry after ${seen.secondary[0].after}`,
-      );
+      const secondary = must(seen.secondary[0], "onSecondaryRateLimit call");
+      expect(secondary.after >= 1, `retry after ${secondary.after}`);
     },
   );
 

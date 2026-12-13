@@ -14,7 +14,7 @@ const P = "." + "agent-programs";
 const RUN = "capstone" + "-2026-12-09T14-28";
 
 test("hits: real home paths and this program's machine markers", () => {
-  for (const [line, what] of [
+  const cases: readonly (readonly [line: string, what: string])[] = [
     [`cd ${U}ana/src/githost`, "home path"],
     [`CARGO_TARGET_DIR=${H}ci/target`, "home path"],
     [`see C:${"\\"}Users${"\\"}ana${"\\"}githost`, "Windows profile path"],
@@ -23,7 +23,8 @@ test("hits: real home paths and this program's machine markers", () => {
     ["clone into ~/" + "Code/githost", "home checkout"],
     ["the ." + "githost-dogfood checkout", "dogfood folder"],
     [`agents/${RUN}/plat-retire`, "run folder"],
-  ])
+  ];
+  for (const [line, what] of cases)
     assert.deepEqual(pathHits(line), [what], line);
 });
 
@@ -65,15 +66,19 @@ test("the scan: the tracked tree and the commits being landed, by file:line and 
     git("commit", "-q", "-m", `notes\n\nfrom ~/${P}/runs`);
     const hits = checkPaths(dir, "base");
     assert.equal(hits.length, 2, hits.join("\n"));
-    assert.match(hits[0], /^notes\.md:2: home path: /);
-    assert.match(hits[1], /^commit [0-9a-f]{8}: program folder: /);
+    const [inTree, inCommit] = hits;
+    assert.ok(inTree !== undefined && inCommit !== undefined, "two hits");
+    assert.match(inTree, /^notes\.md:2: home path: /);
+    assert.match(inCommit, /^commit [0-9a-f]{8}: program folder: /);
     // The likeliest slip: a home path in a commit message alone, the tree clean.
     git("rm", "-q", "notes.md");
     git("commit", "-q", "-m", `tidy\n\nran the gate in ${U}ana/src/githost`);
     git("branch", "-f", "base", "HEAD~1");
     const msg = checkPaths(dir, "base");
     assert.equal(msg.length, 1, msg.join("\n"));
-    assert.match(msg[0], /^commit [0-9a-f]{8}: home path: ran the gate in /);
+    const [inMessage] = msg;
+    assert.ok(inMessage !== undefined, "one hit");
+    assert.match(inMessage, /^commit [0-9a-f]{8}: home path: ran the gate in /);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -8,7 +8,7 @@
 // .githost/config (the program repository's own is the fixture).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Helpers, Principal } from "./types.ts";
+import { must, type Helpers, type Principal } from "./types.ts";
 
 /** A commit as the record names it, and who wrote it (an agent mapped to the person it works for). */
 interface Author {
@@ -191,7 +191,11 @@ export async function run(t: Helpers) {
         [{ status: "STATUS.md", plan: null, projects: ["projects/"] }, null],
         "places from .githost/config",
       );
-      eq([r.plan, r.projects[0].plan], [null, null], "no plan: key, no plans");
+      eq(
+        [r.plan, must(r.projects[0], "the first project").plan],
+        [null, null],
+        "no plan: key, no plans",
+      );
       eq(
         (await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record,
         true,
@@ -226,7 +230,8 @@ export async function run(t: Helpers) {
         ["alpha", "beta"],
         "projects, most recently active first",
       );
-      const [alpha, beta] = r.projects;
+      const alpha = must(r.projects[0], "project alpha");
+      const beta = must(r.projects[1], "project beta");
       eq(
         [alpha.last.sha, alpha.authors.map((a) => a.login)],
         [a1, [botLogin]],
@@ -323,7 +328,10 @@ export async function run(t: Helpers) {
         "the root's, then each project's from its branch",
       );
       eq(
-        [asAdmin.for_you[0].last.sha, asAdmin.for_you[1].last.sha],
+        [
+          must(asAdmin.for_you[0], "the root's line").last.sha,
+          must(asAdmin.for_you[1], "alpha's line").last.sha,
+        ],
         [c1, a1],
         "each line's last change",
       );
