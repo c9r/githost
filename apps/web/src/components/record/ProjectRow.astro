@@ -8,7 +8,7 @@ import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import { blobPath, commitPath, comparePath } from "../../lib/format";
-import { isByline, plain, recordPath, shortRef, whoName, type RecordProject } from "../../lib/record";
+import { docName, isByline, plain, recordPath, shortRef, whoName, type RecordProject } from "../../lib/record";
 
 interface Props {
   repo: string;
@@ -35,7 +35,7 @@ const extra = Math.max(0, p.authors.length - 2);
     </span>
   </div>
   {line && <p class="p-status clamp">{plain(line)}</p>}
-  {p.plan && <p class="p-plan small"><span class="muted">Plan:</span> <a href={blobPath(repo, base, p.plan.path)}>{plain(p.plan.heading)}</a></p>}
+  {p.plan && <p class="p-plan small"><span class="muted">Plan:</span> <a href={blobPath(repo, base, p.plan.path)}>{docName(p.plan.heading, p.plan.path)}</a></p>}
   <p class="small muted p-last">
     {p.branch ? (
       <>
