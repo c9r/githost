@@ -83,7 +83,7 @@ export async function run(t: Helpers) {
   });
   // The program repository's .githost/config (program main b97ad954).
   put(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
-  put("STATUS.md", "# The program\n\nEverything is green.\n\n## For the owner\n\n- Name the host.\n");
+  put("STATUS.md", "# The program\n\nEverything is green.\n\n## For you\n\n- Name the host.\n");
   put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha builds the page.\n");
   put("projects/beta/STATUS.md", "# Beta\n\nBeta measures.\n");
   const c1 = await commit("start the record", bot);
@@ -92,7 +92,7 @@ export async function run(t: Helpers) {
   await git(work, "push", "-q", remote(R, sync), "main");
   // project/alpha: a commit the default branch hasn't got, naming kim and asking the owner.
   await git(work, "checkout", "-q", "-b", "project/alpha");
-  put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is waiting on review.\n\n## For the owner\n\n- Approve alpha's spend.\n\n## Notes\n\nNot for the owner.\n");
+  put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is waiting on review.\n\n## For you\n\n- Approve alpha's spend.\n\n## Notes\n\nNot for the owner.\n");
   const a1 = await commit("alpha: status", bot);
   await git(work, "push", "-q", remote(R, sync), "project/alpha");
   await git(work, "checkout", "-q", "-b", "fix/typo", c2);
@@ -109,7 +109,7 @@ export async function run(t: Helpers) {
     eq((await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record, true, "GET repo: record");
     expect(typeof r.computed_at === "number" && r.computed_at > 0, `computed_at ${r.computed_at}`);
     eq(r.status.path, "STATUS.md", "status path");
-    eq(r.status.markdown, "# The program\n\nEverything is green.\n\n## For the owner\n\n- Name the host.\n", "status markdown");
+    eq(r.status.markdown, "# The program\n\nEverything is green.\n\n## For you\n\n- Name the host.\n", "status markdown");
     eq(r.status.last.sha, c1, "status last");
     // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
     eq(r.status.last.author, { login: botLogin, name: "Bot", email: `${botLogin}@agents.invalid`, kind: "agent", owner: ana.login ?? ana.name }, "status author");
@@ -131,7 +131,7 @@ export async function run(t: Helpers) {
     for (const a of r.activity) expect(a.author.email !== `${sync.name}@agents.invalid` && typeof a.date === "string", `activity row ${JSON.stringify(a)}`);
   });
 
-  await check("record: for_you is the lines under \"For the owner\", for the repository's administrators", async () => {
+  await check("record: for_you is the lines under \"For you\", for the repository's administrators", async () => {
     const asAdmin = await rec();
     eq(asAdmin.for_you.map((f) => [f.path, f.branch, f.project, f.line, f.text]), [
       ["STATUS.md", "main", null, 7, "Name the host."],
@@ -163,7 +163,7 @@ export async function run(t: Helpers) {
 
   await check("record: an answered ask leaves for_you", async () => {
     await git(work, "checkout", "-q", "project/alpha");
-    put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is reviewed.\n\n## For the owner\n\nNothing.\n");
+    put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is reviewed.\n\n## For you\n\nNothing.\n");
     const a2 = await commit("alpha: reviewed", bot);
     await git(work, "push", "-q", remote(R, sync), "project/alpha");
     await poll(() => rec(), (v) => v.projects?.find((p) => p.name === "alpha")?.branch?.sha === a2, "after the answer");

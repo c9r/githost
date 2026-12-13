@@ -1090,8 +1090,8 @@ type Record = {
 the branch's work), walking at most 1000 each way (`capped`). An activity row's `branch` is the default
 branch for its recent history, else the first branch whose walk reached the commit.
 
-**For you.** The owner's list is written, not guessed: the lines under a heading "For the owner"
-(any level, any case), up to the next heading of the same or a higher level, in the status and
+**For you.** The owner's list is written, not guessed: the lines under a heading "For you"
+("For the owner", as older files say, too; any level, any case), up to the next heading of the same or a higher level, in the status and
 plan files at the root and in each project. A project's files are read from `project/<name>`
 when that branch exists, since that's where its status is fresh. List markers are dropped, and
 blank lines and fenced code are skipped. An answered ask leaves when its line does. `last` is the
