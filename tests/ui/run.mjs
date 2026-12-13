@@ -19,6 +19,7 @@
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
+// 0. tests/ui/inline-baseline.ts: no inline box with overflow (Safari lifts its text off the line).
 // 1. Self-test (tests/ui/selftest.mjs): a planted 1px shift, faint fill, misaligned name, ref,
 //    mark, count and icon, and a page wider than its viewport must each fail; clean controls pass.
 // 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
@@ -43,6 +44,7 @@ import { servePort } from "../port.ts";
 import { baselineRule, marginsRule, overflowRule } from "./rule.mjs";
 import { captures, compare, fullShot, normalize, normalized, openDetails, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
+import { scan as inlineBaseline } from "./inline-baseline.ts";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
 
 const args = process.argv.slice(2);
@@ -148,6 +150,8 @@ for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
   process.once(sig, () => { closeBrowser().finally(() => process.exit(code)); });
 
 let failures = 0;
+// 0. Safari's baseline, read from the source (Chromium can't see it): no inline box clips its own text.
+for (const f of inlineBaseline()) { console.log(`FAIL inline-baseline: ${f.file}:${f.line} ${f.selector}: an inline box with overflow has its baseline at its bottom edge in Safari (docs/UI.md "Baselines")`); failures++; }
 try {
   const { chromium } = await import("playwright-core");
   browser = process.env.PROGRAM_BROWSER
