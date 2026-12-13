@@ -3,6 +3,7 @@
 // are cited across the program). lib/docs/ builds the pages; lib/docs/loader.ts says why it isn't
 // Astro's glob loader.
 import { defineCollection } from "astro:content";
+import { glob } from "astro/loaders";
 import { z } from "astro/zod";
 import { fileURLToPath } from "node:url";
 import { docsLoader, markdownFiles } from "./lib/docs/loader";
@@ -46,4 +47,30 @@ const docs = defineCollection({
   }),
 });
 
-export const collections = { docs };
+// The changelog (/changelog): one Markdown file per change a person or an agent would notice
+// (githost-product's rule, project/product notebooks/changelog-2026-12-13.md), named
+// <yyyy-mm-dd>-<slug>.md. lib/changelog.ts derives the days, their numbers and the totals.
+const changelog = defineCollection({
+  loader: glob({ pattern: "*.md", base: "./src/content/changelog" }),
+  schema: z.object({
+    title: z.string(),
+    /** The day it became usable on main. */
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    /** Its place within its day, 1 the newest. */
+    order: z.number().int().positive(),
+    docs: z.object({ href: z.string(), label: z.string() }).optional(),
+    /** A picture in public/changelog/: <name>.light.webp and <name>.dark.webp, at 2x. */
+    shot: z
+      .object({
+        name: z.string().regex(/^[a-z0-9-]+$/),
+        alt: z.string().min(1),
+        width: z.number().int().positive(),
+        height: z.number().int().positive(),
+        /** A phone's screen: shown at a phone's width, not the column's. */
+        phone: z.boolean().default(false),
+      })
+      .optional(),
+  }),
+});
+
+export const collections = { docs, changelog };
