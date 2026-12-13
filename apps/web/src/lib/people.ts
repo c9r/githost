@@ -99,7 +99,7 @@ export function personOf(j: Json): Person | null {
     : null;
   return {
     login,
-    type: j.type as "User" | "Bot",
+    type: j.type,
     owner,
     role: roleOf(j.role_name),
     sources,

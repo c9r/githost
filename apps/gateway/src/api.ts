@@ -375,7 +375,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
         // The repository's direct collaborators (bounded: accessInfo lists at most 500).
         const out = (i?.collaborators ?? []).map((g) => ({
           login: g.login,
-          kind: kindOf(g.type) as Principal["kind"],
+          kind: kindOf(g.type),
         }));
         if (
           c.p.name &&
@@ -1085,15 +1085,15 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         ? ((await accountStub(env, a!.creator.login).profile())?.grant ?? null)
         : null;
     const excess = exceeds(
-      g!.grant,
+      g.grant,
       parent,
-      (id) => g!.names.get(id) ?? `repository ${id}`,
+      (id) => g.names.get(id) ?? `repository ${id}`,
     );
     if (excess) fail(422, `the grant exceeds its creator's: ${excess}`);
-    const r = await stub.setGrant(g!.grant);
+    const r = await stub.setGrant(g.grant);
     if (r === "not agent") fail(404, "no such agent");
     if (r === "set already") fail(409, SET);
-    return json({ login: a!.login, grant: grantJson(g!.grant, g!.names) });
+    return json({ login: a!.login, grant: grantJson(g.grant, g.names) });
   }
 
   if (
@@ -1416,12 +1416,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const r =
         parseRepo(str(v.name, "name", 200)) ??
         fail(400, "name must be owner/name");
-      name = r!.full;
-      stub = repoStub(env, r!.full) as never;
+      name = r.full;
+      stub = repoStub(env, r.full);
     } else if (object === "account") {
       name = str(v.name, "name", 100);
-      stub = accountStub(env, name) as never;
-    } else stub = registry(env) as never;
+      stub = accountStub(env, name);
+    } else stub = registry(env);
     let done: { bookmark: string; undo: string };
     try {
       done = await stub.pitr(to);
@@ -1536,7 +1536,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         !!p.admin && owner.toLowerCase() === ACCEPTANCE_ORG;
       const r = await createRepo(env, owner, name, {
         grants: [...grants.values()],
-        visibility: visibility as "private" | "public",
+        visibility: visibility,
         protected: prot,
         ...(acceptancePath
           ? {}

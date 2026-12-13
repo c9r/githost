@@ -148,7 +148,7 @@ const hookId = (c: V3Ctx) => {
 };
 
 async function hook(c: V3Ctx): Promise<HookRow> {
-  const h = (await c.repo.getHook(hookId(c))) as HookRow | null;
+  const h = await c.repo.getHook(hookId(c));
   return h ?? ghFail(404, "Not Found");
 }
 
@@ -212,12 +212,12 @@ const table: Route[] = [
       const config = parseConfig(c, v.config, null);
       const events = v.events === undefined ? ["push"] : parseEvents(v.events);
       const active = v.active === undefined ? true : v.active === true;
-      const h = (await c.repo.createHook(c.full!.full, {
+      const h = await c.repo.createHook(c.full!.full, {
         name: "web",
         active,
         events,
         config,
-      })) as HookRow | { error: string };
+      });
       if ("error" in h) return unprocessable(h.error);
       // GitHub pings a new hook.
       if (h.active) await ping(c, h);
@@ -321,10 +321,10 @@ const table: Route[] = [
     pattern: `${P}/:hook_id/deliveries/:delivery_id`,
     action: "metadata:read",
     handler: async (c) => {
-      const d = (await c.repo.hookDelivery(
+      const d = await c.repo.hookDelivery(
         hookId(c),
         Number(c.params.delivery_id) || 0,
-      )) as DeliveryRow | null;
+      );
       return d ? ghJson(deliveryOut(c, d, true)) : ghFail(404, "Not Found");
     },
   },
@@ -333,10 +333,10 @@ const table: Route[] = [
     pattern: `${P}/:hook_id/deliveries/:delivery_id/attempts`,
     action: "metadata:read",
     handler: async (c) => {
-      const d = (await c.repo.hookDelivery(
+      const d = await c.repo.hookDelivery(
         hookId(c),
         Number(c.params.delivery_id) || 0,
-      )) as DeliveryRow | null;
+      );
       if (!d) ghFail(404, "Not Found");
       if (d!.redeliverable === false)
         ghFail(

@@ -20,7 +20,7 @@ const call = async (
     headers,
     body: body === undefined ? null : JSON.stringify(body),
   });
-  const r = await worker.fetch!(
+  const r = await worker.fetch(
     req as never,
     { ...env, ...e } as never,
     createExecutionContext(),

@@ -149,7 +149,7 @@ function Section({
     <details
       className="step"
       open={open}
-      onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)}
+      onToggle={(e) => onToggle(e.currentTarget.open)}
     >
       <summary>
         <StateIcon state={state} />

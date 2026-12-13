@@ -89,7 +89,7 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
   const q = c.url.searchParams;
   const n = perPage(c.url, 50);
   const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
-  const { threads, changedAt } = (await inboxStub(
+  const { threads, changedAt } = await inboxStub(
     c.env,
     c.subject.login,
   ).listPage({
@@ -100,7 +100,7 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
     repo,
     perPage: n,
     page,
-  })) as { threads: Thread[]; changedAt: number | null };
+  });
   // Every change to the inbox moves changedAt: it is the version (GitHub's Last-Modified,
   // If-Modified-Since and X-Poll-Interval; docs/api/v3.md, "Conditional requests").
   const cond = await conditional(c, changedAt ?? "none", changedAt, {
@@ -120,7 +120,7 @@ async function markAll(c: V3Ctx, repo: string | null): Promise<Response> {
   let v: Record<string, unknown> = {};
   if (c.req.headers.get("content-length") !== "0") {
     try {
-      v = ((await c.req.json()) ?? {}) as Record<string, unknown>;
+      v = (await c.req.json()) ?? {};
     } catch {
       v = {};
     }
@@ -164,9 +164,7 @@ export const routes: Route[] = [
     pattern: "/notifications/threads/:thread_id",
     action: "user",
     handler: async (c) => {
-      const t = (await inboxStub(c.env, c.subject.login).get(
-        threadId(c),
-      )) as Thread | null;
+      const t = await inboxStub(c.env, c.subject.login).get(threadId(c));
       return t ? ghJson(threadOut(c, t)) : ghFail(404, "Not Found");
     },
   },

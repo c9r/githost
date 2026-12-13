@@ -12,7 +12,6 @@ import { adopt } from "../forks/adopt";
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import { tenantOfRepo } from "../events/tenant-reads";
-import type { Readers } from "../events/feed";
 import type { Kind } from "../registry";
 import type { RepoEvent } from "../events/emit";
 import { parseRepo, storageKey } from "../accounts/names";
@@ -140,13 +139,12 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
   if (!due.length) return;
   const repo = m.fork; // tenants key repositories by handle too, as forkPushOf names the fork
   const t = await tenantOfRepo(env, repo);
-  const readers = (
+  const readers =
     t === null
       ? {}
       : await tenantStub(env, t).readersOf([
           { repo, logins: due.map((d) => d.info.author) },
-        ])
-  ) as Readers;
+        ]);
   const reads = new Set((readers[repo] ?? []).map((l) => l.toLowerCase()));
   for (const { p, base, info } of due) {
     if (!reads.has(info.author.toLowerCase())) continue;

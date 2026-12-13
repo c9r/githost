@@ -437,7 +437,7 @@ describe("queues", () => {
       })),
     );
     const ctx = createExecutionContext();
-    await worker.queue(batch as MessageBatch<QueueBody>, env);
+    await worker.queue(batch, env);
     const r = await getQueueResult(batch, ctx);
     expect(r.outcome).toBe("ok");
     expect(r.retryMessages).toEqual([]);
@@ -507,7 +507,7 @@ describe("queues", () => {
           actor: { id: 0, login: "admin", type: "User" },
           at: new Date().toISOString(),
           payload: { truncated: true },
-        } as RepoEvent),
+        }),
       );
       const { indexConsumer, REFETCH } = await import("../src/events/queue");
       await indexConsumer(fakeBatch("githost-index", ms), env);

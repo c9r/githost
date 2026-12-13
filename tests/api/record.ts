@@ -411,7 +411,7 @@ export async function run(t: Helpers) {
           `${path}?project=${encodeURIComponent(p)}`,
           auth ? { auth } : undefined,
         );
-      const beta = (await page("projects/beta")).json!;
+      const beta = (await page("projects/beta")).json;
       eq(
         [beta.project.path, beta.project.status_line, beta.project.below],
         ["projects/beta", "Beta measures.", 1],
@@ -447,7 +447,7 @@ export async function run(t: Helpers) {
         ["projects/beta/STATUS.md", "main", "# Beta\n\nBeta measures.\n", null],
         "its own status document",
       );
-      const alpha = (await page("projects/alpha")).json!;
+      const alpha = (await page("projects/alpha")).json;
       eq(
         [alpha.status.branch, alpha.status.markdown.split("\n")[2]],
         ["project/alpha", "Alpha is waiting on review."],
@@ -461,7 +461,7 @@ export async function run(t: Helpers) {
         ],
         "its work on any branch",
       );
-      const gauge = (await page("projects/beta/parts/gauge/")).json!;
+      const gauge = (await page("projects/beta/parts/gauge/")).json;
       eq(
         [
           gauge.project.parent,
@@ -477,12 +477,12 @@ export async function run(t: Helpers) {
         "a plain directory is no project",
       );
       eq(
-        (await page("projects/alpha", bearer(kim))).json!.for_you,
+        (await page("projects/alpha", bearer(kim))).json.for_you,
         [],
         "a reader sees no for_you on a page",
       );
       eq(
-        (await page("projects/alpha")).json!.for_you.map((f) => f.text),
+        (await page("projects/alpha")).json.for_you.map((f) => f.text),
         ["Approve alpha's spend."],
         "an admin sees the page's",
       );
@@ -638,10 +638,10 @@ export async function run(t: Helpers) {
       const b = (
         await poll(
           () => board(),
-          (x) => x.status === 200 && x.json!.built_from === i1,
+          (x) => x.status === 200 && x.json.built_from === i1,
           "the board",
         )
-      ).json!;
+      ).json;
       eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
       const cols = (x: Board) =>
         x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
@@ -663,7 +663,7 @@ export async function run(t: Helpers) {
         ["issues/root-2.md", "", "a0", ["ana"], ["ui"]],
         "a card",
       );
-      const beta = (await board("projects/beta")).json!;
+      const beta = (await board("projects/beta")).json;
       eq(
         cols(beta)
           .filter((c) => c[1])
@@ -689,10 +689,10 @@ export async function run(t: Helpers) {
       const b2 = (
         await poll(
           () => board(),
-          (x) => x.status === 200 && x.json!.built_from === i2,
+          (x) => x.status === 200 && x.json.built_from === i2,
           "after the drag",
         )
-      ).json!;
+      ).json;
       eq(
         b2.columns.find((c) => c.value === "doing")!.cards.map((k) => k.title),
         ["Name the host", "Measure the gauge"],

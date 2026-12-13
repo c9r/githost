@@ -42,7 +42,7 @@ export default async function issue(t: GhCtx) {
       ]);
       const m = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim());
       expect(m, `no issue URL in: ${r.stdout}`);
-      n = Number(m![1]);
+      n = Number(m[1]);
       const j = await rest<Issue>(`repos/${full}/issues/${n}`);
       eq(
         [j.title, j.body, j.state, j.user.login],

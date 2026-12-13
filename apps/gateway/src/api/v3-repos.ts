@@ -15,7 +15,7 @@ import {
 } from "../auth/can";
 import { accountStub, repoStub, tenantStub } from "../env";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
-import { REPO_EVENTS_MAX, type recentEvents } from "../events/emit";
+import { REPO_EVENTS_MAX } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
 import type { AccountRef } from "../registry";
 import type { Actor } from "../repo";
@@ -214,7 +214,7 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
     if (f.parent) {
       const parent = await repoStub(c.env, f.parent).policy(null);
       const same = parent && (f.parentId === null || parent.id === f.parentId);
-      if (!same || parent!.visibility !== "public")
+      if (!same || parent.visibility !== "public")
         ghFail(422, "a fork of a private repository can't be made public", {
           errors: [
             { resource: "Repository", field: "visibility", code: "invalid" },
@@ -603,7 +603,7 @@ async function putCollaborator(c: V3Ctx): Promise<Response> {
     pats === undefined || pats === null
       ? null
       : Array.isArray(pats) && pats.length && pats.every(validPattern)
-        ? (pats as string[]).map(normalizePattern)
+        ? pats.map(normalizePattern)
         : ghFail(
             422,
             "ref_patterns must be a non-empty list of ref patterns, or null",
@@ -787,9 +787,9 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const from = (p.page - 1) * p.perPage;
   if (from >= REPO_EVENTS_MAX) return pageResponse(c, p, [], false);
-  const { top, events } = await (c.repo.recentEvents(from, p.perPage + 1, [
+  const { top, events } = await c.repo.recentEvents(from, p.perPage + 1, [
     ...NOT_IN_FEED,
-  ]) as Promise<ReturnType<typeof recentEvents>>);
+  ]);
   // The newest event fixes every page: a client that has it gets 304.
   const cond = await conditional(
     c,
@@ -813,7 +813,7 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
       agent_id: ev.actor.id || null,
       kind: ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human"),
       type: row.type,
-    } as OutEvent);
+    });
   }
   const logins = [
     ...new Set(

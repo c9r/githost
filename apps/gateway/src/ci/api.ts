@@ -21,7 +21,6 @@ import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
 import {
   CHECK_CONCLUSIONS,
-  type CiError,
   type Dispatch,
   isErr,
   MAX_SECRET_BYTES,
@@ -114,7 +113,7 @@ async function op<T>(
   args: Record<string, unknown> = {},
 ): Promise<T> {
   const v = await c.repo.ci(name, { repo: full(c), ...args });
-  if (isErr(v)) fail((v as CiError).$error, (v as CiError).message);
+  if (isErr(v)) fail(v.$error, v.message);
   return v as T;
 }
 
@@ -419,7 +418,7 @@ async function workflowDispatch(c: CiCtx): Promise<Response> {
   const inputs = v.inputs ?? {};
   if (!inputs || typeof inputs !== "object" || Array.isArray(inputs))
     fail(422, "inputs must be an object");
-  if (Object.keys(inputs as object).length > 25) fail(422, "at most 25 inputs");
+  if (Object.keys(inputs).length > 25) fail(422, "at most 25 inputs");
   if (JSON.stringify(inputs).length > 65_535) fail(422, "inputs too large");
   const d = await op<Dispatch>(c, "workflowDispatch", {
     workflow: c.params.workflow_id,

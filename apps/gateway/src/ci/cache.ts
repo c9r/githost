@@ -151,7 +151,7 @@ function lookup(
     return err(400, "keys: 1..10 keys of 1..512 characters, no commas");
   if (!validVersion(a.version))
     return err(400, "version must be 64 hex digits");
-  for (const [i, k] of (keys as string[]).entries()) {
+  for (const [i, k] of keys.entries()) {
     for (const scope of sc.read) {
       const hit =
         i === 0
@@ -496,7 +496,7 @@ export async function cacheOp(
           (bytes as number) > MAX_CACHE_BYTES
         )
           return err(422, `the limit is 1..${MAX_CACHE_BYTES} bytes`);
-        s.setMeta("cache_max_bytes", String(bytes as number));
+        s.setMeta("cache_max_bytes", String(bytes));
       }
       const b = capOf(s);
       return {

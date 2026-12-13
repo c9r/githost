@@ -50,13 +50,13 @@ export function inline(text: string): Inline[] {
     /`([^`\n]+)`|(?<![\w&])#(\d+)\b|(?<![\w.])@([A-Za-z0-9][\w.-]*[\w])/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
-    if (m.index! > last)
+    if (m.index > last)
       out.push({ k: "text", text: text.slice(last, m.index) });
     if (m[1] !== undefined) out.push({ k: "code", text: m[1] });
     else if (m[2] !== undefined)
       out.push({ k: "ref", text: m[0], n: Number(m[2]) });
     else out.push({ k: "mention", text: m[0], login: m[3]! });
-    last = m.index! + m[0].length;
+    last = m.index + m[0].length;
   }
   if (last < text.length) out.push({ k: "text", text: text.slice(last) });
   return out;

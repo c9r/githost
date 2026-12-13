@@ -113,8 +113,7 @@ async function stripeApi(
   const walk = (k: string, v: unknown): unknown =>
     v && typeof v === "object"
       ? Object.entries(v).forEach(([kk, vv]) => walk(`${k}[${kk}]`, vv))
-      : v !== undefined &&
-        body.append(k, String(v as string | number | boolean | null));
+      : v !== undefined && body.append(k, String(v));
   Object.entries(params).forEach(([k, v]) => walk(k, v));
   const url = `https://api.stripe.com${path}${method === "GET" && body.size ? `?${body.toString()}` : ""}`;
   const res = await fetch(url, {

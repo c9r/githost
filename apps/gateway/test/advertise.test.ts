@@ -3,7 +3,7 @@
 // at 100,000 refs, with pull request heads merged in and HEAD resolved without reading every ref.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { ADVERTISE_PAGE, type RefRow, type Repo } from "../src/repo";
+import { ADVERTISE_PAGE, type RefRow } from "../src/repo";
 import { advertise, lsRefs } from "../src/wire";
 
 const CAPS = [
@@ -39,9 +39,7 @@ async function seeded(
   pulls: number,
   defaultBranch?: string,
 ) {
-  const stub = env.REPO.get(
-    env.REPO.idFromName(name),
-  ) as DurableObjectStub<Repo>;
+  const stub = env.REPO.get(env.REPO.idFromName(name));
   await runInDurableObject(stub, (_o, state) => {
     const sql = state.storage.sql;
     for (let i = 0; i < n; i++) {

@@ -545,7 +545,7 @@ export async function run(t: Helpers) {
         `pull commits: ${JSON.stringify(commits).slice(0, 400)}`,
       );
       eq(
-        pc!.provenance!.sessions,
+        pc.provenance.sessions,
         [{ url: S("feat-trailer"), via: "trailer" }],
         "pull commits",
       );
@@ -556,12 +556,12 @@ export async function run(t: Helpers) {
       const pull = await ok<Pull>("GET", `${V}/pulls/${n}`, as(rdr));
       expect(pull.provenance, `pull: ${Object.keys(pull).join(",")}`);
       eq(
-        pull.provenance!.sessions.map((s) => [s.url, s.via]),
+        pull.provenance.sessions.map((s) => [s.url, s.via]),
         [[S("feat-push"), "push"]],
         "summary sessions (pushes since it opened)",
       );
       eq(
-        pull.provenance!.agents,
+        pull.provenance.agents,
         [
           {
             login: botLogin,

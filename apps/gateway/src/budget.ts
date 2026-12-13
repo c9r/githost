@@ -60,14 +60,14 @@ let patched = false;
 function patchGlobalFetch() {
   if (patched) return;
   patched = true;
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const b = als.getStore();
     if (b)
       b.spend(
         `fetch ${typeof input === "string" ? input : input instanceof URL ? input.href : input.url}`,
       );
     return rawFetch(input, init);
-  }) as typeof fetch;
+  };
 }
 
 /** A fetch to the engine, counted against the request's budget (one subrequest). */

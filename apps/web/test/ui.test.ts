@@ -518,7 +518,6 @@ void describe("in a browser", () => {
         await page.addScriptTag({ content: axeSource });
         const result = await page.evaluate(
           (off: string[]) =>
-            // eslint-disable-next-line no-undef
             axe.run(document, {
               runOnly: {
                 type: "tag",
