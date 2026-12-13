@@ -45,6 +45,15 @@ const full = me !== null || reader;
 /** Signed out, both ways in come back to this page (inside the island, Astro.url is the island's). */
 const back = encodeURIComponent(path === Astro.url.pathname ? path + Astro.url.search : path);
 const unread = Astro.locals.unread ?? 0;
+// Signed out, "Get started" is offered only where someone can join by signing in (front.astro's
+// rule); on an invitation-only instance the header says Sign in alone.
+const canJoin =
+  me === null
+    ? await Astro.locals.api.signInInfo().then(
+        (i) => i.providers.length > 0 && i.join !== undefined && i.join !== "invite",
+        () => false,
+      )
+    : false;
 const create = me ? createMenu(me) : [];
 const mine = me ? avatarMenu(me) : [];
 /** Narrow screens show the current section beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
@@ -86,7 +95,7 @@ const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
     {!full && (
       <div class="app-header-tools signed-out">
         <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
-        <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>
+        {canJoin && <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>}
       </div>
     )}
     {full && (

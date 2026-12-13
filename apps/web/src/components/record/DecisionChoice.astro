@@ -1,32 +1,40 @@
 ---
 /**
  * One answer to a decision, inside the decide form: a button that commits it in one tap, or, for
- * the answer already chosen, a quiet "chosen" row (no dead button). The recommended one is the
- * primary button while the decision is open, and says "Recommended". Used by the decision page
- * and the show_decision view, so the two stay one design.
+ * the answer already chosen, a quiet "chosen" row (no dead button). Every answer is the same
+ * outlined button, so deciding is a deliberate tap on any of them; the recommended one carries an
+ * amber edge and says "Recommended". Under the answer, what choosing it means (the first sentence
+ * of its section in the file), so a person can decide from one screen. The show_decision view
+ * (apps/gateway/src/mcp/views/decision.ts) draws the same button with the same classes.
  *
- * @example <form method="post"><input type="hidden" name="action" value="decide" /><DecisionChoice option="friday" recommended open /></form>
+ * @example <form method="post"><input type="hidden" name="action" value="decide" /><DecisionChoice option="friday" detail="Ship Friday at 10:00." recommended open /></form>
  */
 import Icon from "../Icon.astro";
 interface Props {
   option: string;
+  /** What choosing it means, in a sentence. */
+  detail?: string | undefined;
   recommended?: boolean;
   chosen?: boolean;
   /** Still open: plain answers; once decided, the others read "Choose ‹option› instead". */
   open?: boolean;
 }
-const { option, recommended = false, chosen = false, open = true } = Astro.props;
+const { option, detail, recommended = false, chosen = false, open = true } = Astro.props;
 ---
 {chosen ? (
-  <p class="dc-choice chosen"><Icon name="check" /><span class="dc-choice-t">{option}</span><span class="small">chosen</span></p>
+  <p class="dc-choice chosen"><span class="dc-choice-t"><Icon name="check" /> {option}</span><span class="dc-choice-rec small">chosen</span>{detail !== undefined && <span class="dc-choice-d small">{detail}</span>}</p>
 ) : (
-  <button type="submit" name="answer" value={option} class:list={["dc-choice", "btn", { "btn-primary": open && recommended }]}>
-    <span class="dc-choice-t">{open ? option : `Choose ${option} instead`}</span>{recommended && <span class="dc-choice-rec small">Recommended</span>}
+  <button type="submit" name="answer" value={option} class:list={["dc-choice", "btn", { rec: recommended }]}>
+    <span class="dc-choice-t">{open ? option : `Choose ${option} instead`}</span>{recommended && <span class="dc-choice-rec small">Recommended</span>}{detail !== undefined && <span class="dc-choice-d small">{detail}</span>}
   </button>
 )}
 <style>
-  .dc-choice { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); width: 100%; min-height: 48px; padding: var(--space-3) var(--space-4); text-align: start; font-size: var(--text-md); }
-  .dc-choice-t { flex: 1; overflow-wrap: anywhere; }
-  .dc-choice-rec { opacity: 0.85; }
+  .dc-choice { display: grid; grid-template-columns: 1fr auto; align-items: baseline; column-gap: var(--space-3); row-gap: var(--space-1); width: 100%; min-height: 48px; padding: var(--space-3) var(--space-4); text-align: start; font-size: var(--text-md); white-space: normal; line-height: var(--lh-tight); }
+  .dc-choice-t { overflow-wrap: anywhere; font-weight: var(--fw-semibold); }
+  .dc-choice-rec { font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  .dc-choice-d { grid-column: 1 / -1; color: var(--fg-muted); font-weight: var(--fw-normal); line-height: var(--lh-normal); overflow-wrap: anywhere; }
+  .dc-choice.rec { border-color: var(--bg-primary); box-shadow: inset 4px 0 0 var(--bg-primary); }
+  .dc-choice.rec .dc-choice-rec { color: var(--fg-default); }
   .dc-choice.chosen { margin: 0; border: 1px solid var(--border-default); border-radius: var(--radius-control, 6px); }
+  .dc-choice.chosen .dc-choice-t { font-weight: var(--fw-semibold); }
 </style>

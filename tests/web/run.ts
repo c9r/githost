@@ -3842,8 +3842,14 @@ try {
           /value="friday"[^>]*>[\s\S]{0,200}Recommended</.test(r.html) &&
           r.html.includes('name="answer" value="friday"') &&
           r.html.includes('name="answer" value="monday"') &&
-          r.html.includes("Ship with everyone around."),
-        "the question, the recommendation, a button per option, the file's text",
+          r.html.includes("Ship with everyone around.") &&
+          /value="monday"[^>]*>[\s\S]{0,300}Ship with everyone around\.<\/span>/.test(
+            r.html,
+          ) &&
+          /Recommended: <strong[^>]*>friday<\/strong>/.test(r.html) &&
+          r.html.includes("The tiles are warm.") &&
+          />For </.test(r.html),
+        "the question, the recommendation with its reason, a button per option saying what it means, the file's text",
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
@@ -5211,15 +5217,16 @@ try {
           expect(r.html.includes(t), `${path}: missing "${t}"`);
         for (const t of VIEWER)
           expect(!r.html.includes(t), `${path}: a stranger sees ${t}`);
-        // Nothing to submit (every action says sign in instead), and the header offers both ways in.
+        // Nothing to submit (every action says sign in instead), and the header offers Sign in; the
+        // test host enables no sign-in provider, so nobody can join and there's no "Get started".
         expect(
           !/<form[^>]*method="post"/i.test(r.html),
           `${path}: a stranger is offered a form that posts`,
         );
         expect(
           r.html.includes(`href="/signin?next=${encodeURIComponent(path)}"`) &&
-            r.html.includes("Get started"),
-          `${path}: the header doesn't offer Sign in (back here) and Get started`,
+            !r.html.includes("Get started"),
+          `${path}: the header doesn't offer Sign in (back here) alone, on an instance nobody can join`,
         );
         // The same page costs a stranger no more than a signed-in reader: the ceiling holds.
         const n = async (cookie: string) =>
