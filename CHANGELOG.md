@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** in the record summary, a project is a directory with its own status document, nested as deep as it goes, and `GET /api/repos/:repo/record?project=<path>` is a project's page: its status and plan, the projects below it, and its activity on any branch. Walks are bounded, and a summary that stopped early says so (`projects_truncated`). **Migrations:** Repo migration record/2. No action needed.
+
 ## v0.5.2 (2026-12-12, 2cd11594)
 
 - **UI:** a repository with `.githost/` opens on its Record home: where it stands (its status), its projects with their plans and what each has not yet merged, the latest changes grouped by project and author, recent notes, and the lines its status sets aside for you, beside who's doing what. Its files are under the Files tab. Built on v0.5.1's record summary; no action needed.
