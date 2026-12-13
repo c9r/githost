@@ -57,8 +57,8 @@ export function conversationPayload(
     body: typeof p.body === "string" ? p.body : row.body,
   };
   const head = {
-    ...(ev.action ? { action: ev.action } : {}),
-    ...(p.changes ? { changes: p.changes } : {}),
+    ...(ev.action !== null ? { action: ev.action } : {}),
+    ...(p.changes !== undefined ? { changes: p.changes } : {}),
   };
   if (ev.type === "pull_request_review_comment") {
     const pull = getPull(sql, p.number);

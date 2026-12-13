@@ -25,7 +25,7 @@ export function hookTargetRefusal(
   if (host.startsWith("["))
     return ipv6Private(host.slice(1, -1)) ? "is not a public address" : null;
   const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
-  if (v4) {
+  if (v4 !== null) {
     const [, a, b, c] = v4;
     // The pattern captures all four; were one missing, refuse (fail closed).
     if (a === undefined || b === undefined || c === undefined)
@@ -68,7 +68,8 @@ function ipv6Private(h: string): boolean {
     h.startsWith("2002:")
   )
     return true;
-  const first = parseInt(h.split(":")[0] || "0", 16);
+  const head = h.split(":")[0];
+  const first = parseInt(head === undefined || head === "" ? "0" : head, 16);
   return (
     (first & 0xfe00) === 0xfc00 || // unique local fc00::/7
     (first & 0xffc0) === 0xfe80 || // link-local fe80::/10

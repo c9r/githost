@@ -21,7 +21,7 @@ export function backoff(env: Env): number[] {
   const v = env.HOOK_BACKOFF?.split(",")
     .map((x) => Number(x.trim()))
     .filter((n) => Number.isInteger(n) && n > 0);
-  return v?.length ? v : DEFAULT_BACKOFF;
+  return v !== undefined && v.length > 0 ? v : DEFAULT_BACKOFF;
 }
 
 /** `X-Hub-Signature-256`: `sha256=` + hex HMAC-SHA256 of the body with the hook's secret. */
@@ -91,9 +91,10 @@ export async function hooksConsumer(
           guid: await deliveryGuid(ev.id, hook),
         });
   }
-  if (env.HOOK_DELIVERIES)
+  const queue = env.HOOK_DELIVERIES;
+  if (queue !== undefined)
     for (let i = 0; i < out.length; i += 100)
-      await env.HOOK_DELIVERIES.sendBatch(
+      await queue.sendBatch(
         out
           .slice(i, i + 100)
           .map((body) => ({ body, contentType: "json" as const })),
@@ -119,7 +120,7 @@ export async function deliverOne(
 ): Promise<"done" | "retry"> {
   const stub = repoStub(env, m.repo);
   const p = await stub.prepareDelivery(m);
-  if (!p) return "done"; // hook deleted or deactivated, or event gone
+  if (p === null) return "done"; // hook deleted or deactivated, or event gone
   const headers: Record<string, string> = {
     "content-type":
       p.contentType === "form"
@@ -136,7 +137,7 @@ export async function deliverOne(
   };
   const sent =
     p.contentType === "form" ? `payload=${encodeURIComponent(p.body)}` : p.body;
-  if (p.secret) {
+  if (p.secret !== null) {
     headers["x-hub-signature-256"] = await sign(p.secret, sent);
     headers["x-hub-signature"] = await sign(p.secret, sent, "SHA-1");
   }
@@ -146,15 +147,16 @@ export async function deliverOne(
   let resHeaders: Record<string, string> = {};
   let resBody: string | null = null;
   // Saved before the target check, or the operator's setting changed: refused, not retried.
-  let target: URL | null = null;
+  let target: URL | undefined;
   try {
     target = new URL(p.url);
   } catch {
     // refused below
   }
-  const refused = target ? hookTargetRefusal(target, env) : "is not a URL";
+  const refused =
+    target !== undefined ? hookTargetRefusal(target, env) : "is not a URL";
   try {
-    if (refused) statusText = `refused: the URL ${refused}`;
+    if (refused !== null) statusText = `refused: the URL ${refused}`;
     else {
       const res = await send(p.url, {
         method: "POST",
@@ -164,7 +166,12 @@ export async function deliverOne(
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       status = res.status;
-      statusText = res.statusText || (res.ok ? "OK" : `HTTP ${res.status}`);
+      statusText =
+        res.statusText !== ""
+          ? res.statusText
+          : res.ok
+            ? "OK"
+            : `HTTP ${res.status}`;
       resHeaders = Object.fromEntries(res.headers);
       resBody = await excerpt(res);
     }
@@ -174,14 +181,14 @@ export async function deliverOne(
       (e as Error).name === "TimeoutError" ? "timed out" : "failed to connect";
   }
   const duration = (Date.now() - t0) / 1000;
-  const retry = !refused && (status === 0 || status >= 500);
+  const retry = refused === null && (status === 0 || status >= 500);
   await stub.recordDelivery({
     guid: m.guid,
     hook_id: m.hook,
     event: m.event,
     action: m.action,
     event_seq: m.seq,
-    redelivery: !!m.redeliver,
+    redelivery: m.redeliver !== undefined,
     status_code: status,
     status: statusText,
     duration,
@@ -195,8 +202,9 @@ export async function deliverOne(
 
 /** At most RESPONSE_EXCERPT characters of the response, reading no more than that from it. */
 async function excerpt(res: Response): Promise<string> {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
+  if (res.body === null) return "";
+  // A Response body is bytes (workers-types leaves the chunk type `any`).
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
   const chunks: Uint8Array[] = [];
   let n = 0;
   // UTF-8 is at most 4 bytes a character: this many bytes always hold RESPONSE_EXCERPT of them.
