@@ -4204,7 +4204,7 @@ try {
           "GET",
           "/api/repos/brd/record/board?project=launch",
         ).catch(() => null);
-        if (s && !s.pending && s.columns.length > 0) break;
+        if (s !== null && !s.pending && s.columns.length > 0) break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
       const page = "/acceptance/brd/board/launch";
