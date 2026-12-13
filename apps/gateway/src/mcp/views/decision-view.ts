@@ -7,11 +7,7 @@
 // means; the reasons page sideways after it, one section at a time. Feedback and handing it on
 // happen on the full page in githost. The buttons are the web's DecisionChoice: same classes, same
 // marks (an amber edge and "Recommended"), so a decision looks the same wherever it's decided.
-import {
-  consequence,
-  decisionParts,
-  decisionText,
-} from "../../repo/decision-text.ts";
+import { decisionParts } from "../../repo/decision-text.ts";
 
 /** Who asked, or who left feedback: a commit's author (docs/api/record.md "Decisions"). */
 export interface ViewAsker {
@@ -138,13 +134,13 @@ export function render(
   let busy: string | undefined;
   let at = 0;
   let unfolded = false;
-  const text = decisionText(d.body);
   const parts = decisionParts(d.body);
 
+  // One line each, the name only: what an option means is its own page, so page one fits the
+  // inline height a phone gives a view (about 200px) with nothing to scroll.
   const choice = (o: string): HTMLElement => {
     const open = decided === null;
     const rec = o === d.recommend;
-    const detail = consequence(text, o);
     if (o === decided) {
       const t = el("span", { class: "dc-choice-t" });
       t.innerHTML = CHECK;
@@ -154,17 +150,18 @@ export function render(
         { class: "dc-choice chosen" },
         t,
         el("span", { class: "dc-choice-rec small" }, "chosen"),
-        detail !== undefined &&
-          el("span", { class: "dc-choice-d small" }, detail),
       );
     }
+    // Once decided, the others are the way to change it: the name shows, the button says the rest.
     const b = el(
       "button",
-      { type: "button", class: `dc-choice btn${rec ? " rec" : ""}` },
-      el("span", { class: "dc-choice-t" }, open ? o : `Choose ${o} instead`),
+      {
+        type: "button",
+        class: `dc-choice btn${rec ? " rec" : ""}`,
+        ...(open ? {} : { "aria-label": `Choose ${o} instead` }),
+      },
+      el("span", { class: "dc-choice-t" }, o),
       rec && el("span", { class: "dc-choice-rec small" }, "Recommended"),
-      detail !== undefined &&
-        el("span", { class: "dc-choice-d small" }, detail),
     );
     if (busy !== undefined) b.setAttribute("disabled", "");
     if (busy === o) b.setAttribute("aria-busy", "true");
@@ -185,15 +182,15 @@ export function render(
       decided = r.decided;
       note = {
         ok: true,
-        text: `Decided: ${r.decided}. Committed as you${r.commit !== undefined ? ` in ${r.commit.slice(0, 7)}` : ""}.`,
+        text: `${r.decided}, committed as you${r.commit !== undefined ? ` (${r.commit.slice(0, 7)})` : ""}`,
       };
     } else note = { ok: false, text: r.error };
     at = 0;
     draw();
   };
 
-  const link = (label: string, cls = "link"): HTMLElement => {
-    const a = el("a", { href: d.page, class: cls }, label);
+  const link = (label: string): HTMLElement => {
+    const a = el("a", { href: d.page }, label);
     a.addEventListener("click", (e) => {
       e.preventDefault();
       host.open(d.page);
@@ -201,40 +198,43 @@ export function render(
     return a;
   };
 
-  // Page one: the question, then the options; for someone not deciding, the options as a list.
+  // Page one: the state and whom it's for (or what just happened), the question, the options; for
+  // someone not deciding, the options as a list.
   const first = (): HTMLElement => {
     const who =
       d.for.length > 0 ? list(d.for) : "the repository's administrators";
     const from =
       d.asked_by !== null ? (d.asked_by.login ?? d.asked_by.name) : undefined;
-    const meta = el(
-      "p",
-      { class: "meta small" },
-      el(
-        "span",
-        { class: `state ${decided === null ? "open" : "done"}` },
-        decided === null ? "Open" : "Decided",
-      ),
-      ` For ${who}${from !== undefined ? ` · from ${from}` : ""}`,
+    const state = el(
+      "span",
+      { class: `state ${decided === null ? "open" : "done"}` },
+      decided === null ? "Open" : "Decided",
     );
+    const meta =
+      note !== undefined
+        ? el(
+            "p",
+            {
+              class: `meta small ${note.ok ? "ok" : "bad"}`,
+              role: note.ok ? "status" : "alert",
+            },
+            note.ok && state,
+            ` ${note.text}`,
+          )
+        : el(
+            "p",
+            { class: "meta small" },
+            state,
+            ` For ${who}${from !== undefined ? ` · from ${from}` : ""}`,
+          );
     const page = el(
       "section",
       { class: "page", "aria-label": "Decide" },
       meta,
       el("h1", {}, d.title),
     );
-    if (note !== undefined)
-      page.append(
-        el(
-          "p",
-          {
-            class: `note ${note.ok ? "ok" : "bad"}`,
-            role: note.ok ? "status" : "alert",
-          },
-          note.text,
-        ),
-      );
     if (d.viewer.can_decide && d.options.length > 0) {
+      // Up to four fit, two to a row; past four, the recommended one (and the answer) and "Other options…".
       const shown =
         d.options.length <= 4 || unfolded
           ? d.options
@@ -254,42 +254,25 @@ export function render(
         box.append(b);
       }
       page.append(box);
-      page.append(
-        el(
-          "p",
-          { class: "acts small" },
-          link("Send feedback"),
-          link("Hand to…"),
-        ),
-      );
     } else if (d.viewer.can_decide) {
       page.append(
         el(
           "p",
           { class: "small" },
-          "No options are set: ",
-          link("answer it in githost"),
-          ".",
+          "No options are set: answer it in githost.",
         ),
       );
     } else {
       page.append(
         el(
-          "ul",
-          { class: "dc-list" },
-          ...d.options.map((o) =>
-            el(
-              "li",
-              o === decided ? { class: "chosen" } : {},
-              o,
-              o === d.recommend
-                ? el("span", { class: "muted" }, " · Recommended")
-                : undefined,
-            ),
-          ),
+          "p",
+          { class: "small" },
+          ...d.options.flatMap((o, i) => [
+            i > 0 ? " · " : "",
+            o === decided || o === d.recommend ? el("strong", {}, o) : o,
+            o === d.recommend ? " (recommended)" : "",
+          ]),
         ),
-      );
-      page.append(
         el(
           "p",
           { class: "small muted" },
@@ -302,14 +285,15 @@ export function render(
     return page;
   };
 
-  // The reasons, one page each: why it's asked, then what each option means.
+  // The reasons, one page each: why it's asked, then what each option means. A page shows what
+  // fits; the rest is in githost.
   const reasons = (): HTMLElement[] => {
     const pages: HTMLElement[] = [];
     if (parts.intro.length > 0)
       pages.push(
         el(
           "section",
-          { class: "page", "aria-label": "Why" },
+          { class: "page text", "aria-label": "Why" },
           el("h2", {}, "Why"),
           ...parts.intro.map((p) => el("p", {}, p)),
         ),
@@ -319,7 +303,7 @@ export function render(
       pages.push(
         el(
           "section",
-          { class: "page", "aria-label": s.head },
+          { class: "page text", "aria-label": s.head },
           el(
             "h2",
             {},
@@ -335,21 +319,26 @@ export function render(
     return pages;
   };
 
+  // One row under every page: feedback and handing on (both on the decision's page in githost),
+  // githost itself, and the pager.
   const draw = (): void => {
     const pages = [first(), ...reasons()];
     at = Math.min(at, pages.length - 1);
     const page = pages[at] ?? first();
-    const nav = el("nav", { class: "pager small", "aria-label": "Pages" });
+    const bar = el("nav", { class: "bar small", "aria-label": "Decision" });
+    if (d.viewer.can_decide && decided === null)
+      bar.append(link("Feedback"), link("Hand to…"));
+    bar.append(link("Open in githost"));
     if (pages.length > 1) {
       const prev = el(
         "button",
-        { type: "button", class: "btn sm" },
-        "‹ Previous",
+        { type: "button", class: "btn pg", "aria-label": "Previous page" },
+        "‹",
       );
       const next = el(
         "button",
-        { type: "button", class: "btn sm" },
-        at === 0 ? "Why ›" : "Next ›",
+        { type: "button", class: "btn pg", "aria-label": "Next page" },
+        "›",
       );
       if (at === 0) prev.setAttribute("disabled", "");
       if (at === pages.length - 1) next.setAttribute("disabled", "");
@@ -361,18 +350,22 @@ export function render(
         at = Math.min(pages.length - 1, at + 1);
         draw();
       });
-      nav.append(
-        prev,
+      bar.append(
         el(
           "span",
-          { class: "count muted", "aria-live": "polite" },
-          `${at + 1} of ${pages.length}`,
+          { class: "pager" },
+          prev,
+          el(
+            "span",
+            { class: "count muted", "aria-live": "polite" },
+            el("span", { class: "sr-only" }, "Page "),
+            `${at + 1}/${pages.length}`,
+          ),
+          next,
         ),
-        next,
       );
     }
-    nav.append(link("Open in githost", "open"));
-    root.replaceChildren(page, nav);
+    root.replaceChildren(page, bar);
   };
   draw();
 }
