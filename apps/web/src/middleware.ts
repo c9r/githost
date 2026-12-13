@@ -19,8 +19,12 @@ export function deleteSessionCookie(
   cookies.delete(SESSION_COOKIE, { path: "/" });
   if (https) cookies.delete(HOST_SESSION_COOKIE, { path: "/", secure: true });
 }
-// The sign-in pages, including a new person choosing a username and the first-admin claim.
+// The sign-in pages, including a new person choosing a username and the first-admin claim, and the
+// status pages a page rewrites to (a signed-out page of a private repository renders /404).
 const PUBLIC = new Set([
+  "/404",
+  "/429",
+  "/500",
   "/signin",
   "/signin/username",
   "/signin/refused",
