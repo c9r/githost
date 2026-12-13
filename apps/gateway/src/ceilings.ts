@@ -11,7 +11,7 @@ export const CEILINGS = {
   // Alarm ≤ 26: one page of paged work (≤ 12), the outbox (≤ 3), billing's drain (≤ 10).
   // RPC: revokeTree ≤ 14.
   Account: 32,
-  // Alarm ≤ 16 (the mirror's rounds), + ≤ 9 once for D1 migrations; RPC: sync ≤ 17, writes ≤ 8.
+  // Alarm ≤ 16 (the mirror's rounds), + ≤ 9 once for D1 migrations; RPC: sync ≤ 25, writes ≤ 8.
   Registry: 32,
   // Alarm ≤ 11: DELIVER_HOMES receives, the facts query, forgetFacts, the reach page.
   Tenant: 16,
