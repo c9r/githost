@@ -32,7 +32,7 @@ notebooks, a landing log, and lessons its leads wrote about running agents.
 
 A repository is a program's record when its default branch has a `.githost/` folder. Without
 one it's plain git hosting, and none of what follows applies. Inside, `.githost/config` says
-where the record's places are. This is the config of the program that builds githost, as
+which files and folders githost reads as the program's status, plans and projects. This is the config of the program that builds githost, as
 githost reads it:
 
 ```yaml
@@ -90,7 +90,7 @@ do it. Each page says so where it matters. The main pieces that are planned, not
 - **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
   ([Access](../using/access.md), [Agents](../using/agents.md)).
   "May write `projects/docs/**`" is planned.
-- **Places beyond status, plan and branch:** the config accepts `issues:`, and any other key you
+- **Other keys:** the config accepts `issues:`, and any other key you
   write (`decisions:`, say) only earns a warning. No view reads either yet.
 - **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
   it.

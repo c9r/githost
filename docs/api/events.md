@@ -54,7 +54,7 @@ Every `GET` works with only the `githost_session` cookie, so browsers can load t
 base branch. A refs/for push produces `pull_request` (`opened`, or `synchronize` with
 `revision`) and no `ref.updated`: the head lives at `refs/pull/<n>/head`.
 
-The feed has only these names for pull request acts: older event types from before pull
+The feed has only these names for pull request actions: older event types from before pull
 requests are never served, whatever `types` names (CHANGELOG.md, v0.2.0, has the old names and
 their twins).
 

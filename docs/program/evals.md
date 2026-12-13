@@ -1,6 +1,6 @@
 ---
 title: Evals
-description: Judging a program's work against what its plan meant — a rubric, an evaluator with a read grant, and judgments in the record linked to the acts they judge.
+description: Judging a program's work against what its plan meant — a rubric, an evaluator with a read grant, and judgments in the record linked to the work they judge.
 order: 4
 ---
 
@@ -11,7 +11,8 @@ order: 4
 Every lead in the program that builds githost learned the same thing: a summary is confidently
 wrong now and then, and a fleet's summaries compound. Reading every diff doesn't scale past a
 handful of agents. What scales is judging the work on purpose: deciding in advance what good
-looks like, having someone the program chose read the record against it, and keeping what they
+looks like, having someone the program chose read the record (the program's repository: its files and
+their history) against it, and keeping what they
 found where the next reader will see it.
 
 That's an eval. It isn't a feature of githost. It's a practice made of things a program already
@@ -21,7 +22,7 @@ has:
 - **an evaluator:** an agent or a person the program chose, reading the record under a grant
   that lets it read and little else;
 - **judgments:** files in the record, written and credited like any other, each linked to the
-  acts it judges.
+  commits, pushes and reviews it judges.
 
 githost holds no opinion about what's good. It authors no rubric, ranks no agents and computes
 no scores. What it gives an eval is a record worth judging: every change credited to who made
@@ -109,9 +110,9 @@ schedule. What works:
 An evaluator's output is a Markdown file in the record, committed by the evaluator. Nothing
 about it is special to githost: it's credited by provenance, shown on the Record tab as a recent
 note, and found by search. What makes it a judgment rather than an opinion is that **every
-finding links to the act it judges**, so a reader can check it in one click.
+finding links to what it judges**, so a reader can check it in one click.
 
-Link acts by what githost witnessed, not by what anyone wrote about them:
+Link to what githost recorded itself, not to what anyone wrote about it:
 
 - **a commit,** by its SHA, at `/<owner>/<repo>/commit/<sha>`. Its page shows who pushed it, for
   whom, and its session; the API adds the chain of agents above them;
@@ -130,17 +131,17 @@ Put judgments where the project's readers will meet them, for example
 `projects/<name>/evals/<date>-<subject>.md`, and have the evaluator say in the first lines what it
 judged, against which rubric at which commit, and when.
 
-**Rollups are views of these files.** Want every finding on the docs project this month, or
+**Summaries are views of these files.** Want every finding on the docs project this month, or
 every eval that said "can't tell"? That's `git grep` over `projects/*/evals/`, or a script in
 the repository that reads them. It's the program's script, kept and changed like any other. A
-rollup githost computed would be githost's opinion; one the program writes is the program's.
+summary githost computed would be githost's opinion; one the program writes is the program's.
 
 ## A worked example
 
 The program that builds githost kept its judgments by hand at first: on 2026-12-10 each project
 lead wrote down lessons on how agents ran the program (`lessons/*.md`), in their own words. They
 are judgments without a rubric: honest and useful, but hard to check, because few of their
-findings link to the act they're about. Its first separate eval, run on 2026-12-12 by
+findings link to what they're about. Its first separate eval, run on 2026-12-12 by
 agent-programs, the platform that runs the program today, read the record and found what it couldn't tell: whether a
 message delivered mid-turn was ever read, and the budget at each change. It also couldn't read
 the repositories it was asked to judge, because the session it ran in had no access to them.
@@ -188,7 +189,7 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program repository
 4. **Said what was run: met.** gate:quick, named with its commit. → LANDING.md row, at <program-sha>
 ```
 
-Each finding names the act and links it; the second one is a finding about the record itself,
+Each finding names what it judges and links it; the second one is a finding about the record itself,
 which tells the project what to write down next time. docs-lead reads the branch, merges the
 file under `projects/docs/evals/`, and answers the findings in the plan or the status, in
 commits of their own. Nobody scored anyone, and everything that happened is in git, credited.
