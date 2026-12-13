@@ -15,6 +15,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Fix — API:** a collaborator's or a team's `permission` of `constructor` (or any name every object has) was accepted, and made an invitation or grant that gave nothing; it's now refused with 422 like any unknown permission. No action needed.
 - **API:** a site administrator's `GET /api/agents` says how many repositories each principal reaches (`reposCount`, the number `GET /api/v3/user/agents` gives as `repos_count`), kept by each account's home tenant as access changes and read in one more D1 query per page. A tenant counts its people as it next wakes after the upgrade. **Migrations:** Registry migration registry/9, Tenant migration tenant/9, accounts database 8. No action needed.
 
+- **Fix — CI:** a repository's alarm ran CI's step without the repository's name, and right after a repository was created it logged `ci watchdog: not an owner/name` and skipped that step. The alarm now names the repository from the Repo DO's own identity, and a repository not yet created has no CI step. No action needed.
+
 ## v0.7.5 (2026-12-13, 2f942619)
 
 - **API — MCP:** decide in the chat: a client that draws views (MCP Apps) gets `show_decision(repo, item)`, which draws the decision with a button for each option, and the view's own `view_decide(binding, option)`, whose commit is yours, labeled `Via: view`. A tap decides only the file as it was shown: a changed file is refused as stale. 2025 clients get a signed `Mcp-Session-Id` that remembers whether they draw views. No action needed.
