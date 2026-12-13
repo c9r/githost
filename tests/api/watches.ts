@@ -1,7 +1,8 @@
 // Watches (apps/gateway/src/watches/store.ts, docs/api/record.md "Watches"), end to end through
 // real git pushes and server-side commits on a real serve: an agent watches AGENTS.md, another
-// agent's push rings it once (reason `watch`, one thread per watch), later pushes only widen that
-// thread, its own push never rings it, reading the thread re-arms it, a watch on a branch hears
+// agent's push rings it (reason `watch`, one thread per watch), later pushes widen that same
+// thread from where it was last read (each settle rings it once, superseding: events/slots.ts; this
+// serve settles at once, GITHOST_NOTIFY_SETTLE=0), its own push never rings it, reading the thread re-arms it, a watch on a branch hears
 // only that branch, and a reader can watch too. Read markers (PUT /user/marks) only move forward.
 // The routes' subrequests are held by tests/api/audit.ts and budget.ts; the ring's (the notify
 // queues' invocations, from serve's audit log) here: a push adds none of its own.
@@ -191,7 +192,7 @@ export async function run(t: Helpers) {
   );
 
   await check(
-    "watches: while unread, later pushes only widen the thread (no new ring); the watcher's own push never rings",
+    "watches: while unread, later pushes widen the one thread from where it was read; the watcher's own push never rings",
     async () => {
       const start = (await threads(wa)).find((x) => x.watch?.id === "rules")!
         .watch!.before;
@@ -212,7 +213,8 @@ export async function run(t: Helpers) {
         ),
       )!;
       eq(th.unread, true, "still unread");
-      eq(th.updated_at, first, "its time kept: it didn't ring again");
+      // Rang again, superseding: the same thread, its time moved, its range still from the read.
+      expect(th.updated_at > first, "the widened thread is newer");
       eq(th.watch?.before, start, "the range starts where it first rang");
       const all = (await threads(wa)).filter((x) => x.watch?.id === "rules");
       eq(all.length, 1, "one thread per watch");

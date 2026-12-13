@@ -1325,7 +1325,7 @@ export async function run(t: Helpers): Promise<void> {
   });
   // Claude Code draws no views, so a result's link is what a person gets: each must open.
   await check(
-    "mcp: an agent watches AGENTS.md; another agent's commit rings it once, and nothing more until it reads the thread",
+    "mcp: an agent watches AGENTS.md; another agent's commit rings it; later ones widen the same thread until it reads it",
     async () => {
       // rd reads the repository; w writes it. rd watches, w changes AGENTS.md (twice).
       type WatchOut = {
@@ -1393,7 +1393,7 @@ export async function run(t: Helpers): Promise<void> {
         (l) => l[0]?.watch?.after === two,
         "the second change widens the thread",
       );
-      eq(held?.updated_at, rang?.updated_at, "no second ring while unread");
+      eq(held?.id, rang?.id, "the same thread while unread");
       const read = await tool(rd, "read_notification", { id: rang!.id });
       expect(read.out.isError !== true, `read: ${read.out.content[0]?.text}`);
       eq((await inbox()).length, 0, "read: no unread watch threads");
