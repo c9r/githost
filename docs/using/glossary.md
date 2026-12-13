@@ -82,14 +82,15 @@ branch, where its checks run. [CI](ci.md#add-a-workflow)
 the pull request, and never refuses because of it.
 [Pull requests and review](pull-requests.md#who-else-is-changing-these-files)
 
-**Place.** A location in a program's record that `.githost/config` names: the status file, the plan
-file, the projects folders. [The record and provenance](record.md#make-a-repository-a-programs-record)
+**Place.** What `.githost/config` names in a program's record: the status and plan file names, and
+a project's branch. [The record and provenance](record.md#make-a-repository-a-programs-record)
 
 **Program.** A body of work that people and their agents carry on together over weeks or longer,
 kept in a repository with a `.githost/` folder. [Running a program](../program/index.md)
 
-**Project.** A folder under a program's projects place, with its own status and plan, often with a
-`project/<name>` branch. [Running a program](../program/index.md)
+**Project.** Any directory in a program's record that holds a status or plan file; a project inside
+another is its sub-project, and it often has a `project/<name>` branch of its own.
+[The record and provenance](record.md#make-a-repository-a-programs-record)
 
 **Protected branch.** A branch with a rule, which changes only by a pull request that meets it.
 [Access](access.md#protect-a-branch)
