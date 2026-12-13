@@ -31,7 +31,7 @@ export function stripeConfig(env: Env): StripeConfig | undefined {
   if (secretKey === "" || webhookSecret === "") return undefined;
   const plans = plansOf(env);
   if (
-    plans === null ||
+    plans === undefined ||
     !Object.values(plans.plans).some(
       (p) => p.stripePrice !== undefined && p.stripePrice !== "",
     )
