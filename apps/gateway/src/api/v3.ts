@@ -557,7 +557,7 @@ export async function conditional(
   extra: Record<string, string> = {},
 ): Promise<{ notModified: Response | null; headers: Record<string, string> }> {
   const tag = await conditionalTag(
-    c.subject?.login ?? "",
+    c.subject.login,
     `${c.url.pathname}${c.url.search}`,
     version,
   );

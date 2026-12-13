@@ -39,6 +39,7 @@ import {
 import { param } from "./param";
 import { accountsForWrite, lookupAccounts } from "../registry-client";
 import { tenantStub } from "../env";
+import { ownValue } from "../own";
 
 /** The caller as the events name them. */
 const by = (c: V3Ctx): EventActor =>
@@ -456,7 +457,7 @@ async function teamRepoGrant(c: V3Ctx): Promise<Response> {
     const b = await ghBody(c.req);
     const p = b.permission ?? "push";
     role =
-      (typeof p === "string" ? FROM_GITHUB[p] : undefined) ??
+      (typeof p === "string" ? ownValue(FROM_GITHUB, p) : undefined) ??
       ghFail(422, "permission must be pull, triage, push, maintain or admin");
   }
   const r = await setTeamGrant(c.env, rn, slug, role, {

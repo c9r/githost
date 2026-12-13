@@ -20,6 +20,7 @@ import { createAccount } from "../accounts/create";
 import { ACCEPTANCE_ORG, invalidLogin, validLogin } from "../accounts/names";
 import { accountStub, type Env } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
+import { ownValue } from "../own";
 import { csrf, HttpError } from "./http";
 import { ghRefusal } from "../plans/plans-refusal";
 import { limitsOf, validCaps } from "../accounts/ratelimit";
@@ -264,7 +265,11 @@ async function listAgents(c: V3Ctx): Promise<Response> {
         c.origin,
         owner,
         a,
-        stats[a.login] ?? { repos: 0, pushedAt: null, activeAt: null },
+        ownValue(stats, a.login) ?? {
+          repos: 0,
+          pushedAt: null,
+          activeAt: null,
+        },
       ),
     ),
     more,
