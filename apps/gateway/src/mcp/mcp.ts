@@ -287,8 +287,8 @@ export async function mcp(
         origin: url.origin,
         links: publicOrigin(env, url),
       };
-      // One route, or two for a tool with `next` (a read, then the write it decides): a fixed
-      // count either way, charged once.
+      // One route, then the tool's `then` steps (reads before the write they decide): a fixed
+      // count for each tool, charged once.
       const call = async (plan: Plan) => {
         const inner = new Request(`${ctx.origin}${plan.path}`, {
           method: plan.method,
@@ -322,11 +322,11 @@ export async function mcp(
           return ok(toolResult(true, { error: plan }, plan));
         let r = await call(plan);
         if (!r) return unauthorized(id, "bad credentials");
-        if (tool.next) {
-          const next = tool.next(r.status, r.data, args, ctx);
+        for (const step of tool.then ?? []) {
+          const next = step(r.status, r.data, args, ctx);
           if (!("method" in next)) return ok(next);
           r = await call(next);
-          if (!r) return unauthorized(id, "bad credentials");
+          if (r === null) return unauthorized(id, "bad credentials");
         }
         return ok(tool.shape(r.status, r.data, args, ctx, r.headers));
       });
