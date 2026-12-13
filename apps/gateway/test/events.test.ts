@@ -488,7 +488,7 @@ describe("queues", () => {
     await router(fakeBatch("githost-events", more), re);
     expect(more.map((m) => m.retried)).toEqual([
       ...Array<null>(4).fill(null),
-      ...Array(3).fill({ delaySeconds: 1 }),
+      ...Array<QueueRetryOptions>(3).fill({ delaySeconds: 1 }),
     ]);
     expect(sends.INDEX_QUEUE).toEqual([2, 2]);
   });
