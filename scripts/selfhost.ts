@@ -52,9 +52,11 @@ import {
   saveConfig,
   validHost,
   validPrefix,
+  validPushSubject,
   type Config,
   type SigninConfig,
 } from "./selfhost/config.ts";
+import { vapidKeysSync } from "./vapid-keys.ts";
 import { startRegistry } from "./selfhost/dry-registry.ts";
 import {
   copyImage,
@@ -123,6 +125,8 @@ const GENERATED: Record<string, () => string> = {
   AUTH_SECRET: () => randomBytes(32).toString("base64"),
   JOB_TOKEN_KEYS: () =>
     JSON.stringify([{ kid: "k1", key: randomBytes(32).toString("base64") }]),
+  // Web Push's key pair (docs/selfhost/push.md): made once, kept forever; a new one unsubscribes every device.
+  VAPID_KEYS: () => JSON.stringify(vapidKeysSync()),
 };
 
 /** What --rotate can replace: the generated secrets, the claim and the acceptance token. */
@@ -264,7 +268,16 @@ if (flags.rotate.includes("ACCEPTANCE_TOKEN") && !cfg.acceptance)
   fail(
     "--rotate ACCEPTANCE_TOKEN: the acceptance interface is off (--acceptance turns it on).",
   );
+const pushSubject = cfg.push?.subject ?? "";
+if (pushSubject !== "" && !validPushSubject(pushSubject))
+  fail(
+    `push.subject "${pushSubject}" must be a mailto: address or an https: URL (push services refuse anything else).`,
+  );
 const rotate = new Set(flags.rotate);
+if (rotate.has("VAPID_KEYS"))
+  say(
+    "  --rotate VAPID_KEYS: every device subscribed to push stops getting notifications until its owner turns them on again (Settings › Notifications).",
+  );
 const origin = `https://${cfg.host}`;
 const rn = renamer(cfg.prefix);
 say(
