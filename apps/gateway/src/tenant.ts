@@ -1430,18 +1430,18 @@ export class Tenant extends DurableObject<Env> {
     ];
     const args: unknown[] = [];
     const join =
-      s.q.match !== null
+      s.q.match !== undefined
         ? "JOIN search_fts x ON x.rowid = c.rid AND search_fts MATCH ?"
         : "";
-    if (s.q.match !== null) args.push(s.q.match);
+    if (s.q.match !== undefined) args.push(s.q.match);
     const w: string[] = [];
     // A site administrator's own private repositories, beside the directory's public ones.
     if (privateOnly) w.push("c.visibility IS NOT 'public'");
-    if (s.readable !== null) {
+    if (s.readable !== "all") {
       w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))");
       args.push(JSON.stringify(s.readable));
     }
-    if (s.q.owners !== null) {
+    if (s.q.owners !== undefined) {
       w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))");
       args.push(JSON.stringify(s.q.owners));
     }
@@ -1452,11 +1452,11 @@ export class Tenant extends DurableObject<Env> {
     for (const [col, r] of Object.entries(s.q.ranges)) {
       const c = RANGE[col];
       if (c === undefined) continue;
-      if (r.lo !== null) {
+      if (r.lo !== undefined) {
         w.push(`${c} >= ?`);
         args.push(r.lo);
       }
-      if (r.hi !== null) {
+      if (r.hi !== undefined) {
         w.push(`${c} < ?`);
         args.push(r.hi);
       }
@@ -1466,7 +1466,7 @@ export class Tenant extends DurableObject<Env> {
     const order =
       s.sort === "updated"
         ? `coalesce(c.updated_at, c.created_at) ${dir}`
-        : s.q.match !== null
+        : s.q.match !== undefined
           ? `x.rank ${s.order === "asc" ? "DESC" : "ASC"}`
           : `coalesce(c.updated_at, c.created_at) ${dir}`;
     const total = this.sql
@@ -1474,7 +1474,7 @@ export class Tenant extends DurableObject<Env> {
       .one().n;
     const rows = this.sql
       .exec<SearchRepoRow & { score: number }>(
-        `SELECT c.rid AS id, c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, CASE WHEN c.head LIKE 'refs/heads/%' THEN substr(c.head, 12) ELSE c.head END AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match !== null ? "-x.rank" : "1.0"} AS score
+        `SELECT c.rid AS id, c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, CASE WHEN c.head LIKE 'refs/heads/%' THEN substr(c.head, 12) ELSE c.head END AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match !== undefined ? "-x.rank" : "1.0"} AS score
          ${from} ORDER BY ${order}, c.rid LIMIT ? OFFSET ?`,
         ...candArgs,
         ...args,

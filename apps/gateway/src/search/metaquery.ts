@@ -3,35 +3,35 @@
 import { qualifierHandle } from "./names";
 import { terms } from "./query";
 
-/** A time range in ms since the epoch: lo inclusive, hi exclusive; null for open ends. */
+/** A time range in ms since the epoch: lo inclusive, hi exclusive; undefined for open ends. */
 export interface Range {
-  lo: number | null;
-  hi: number | null;
+  lo: number | undefined;
+  hi: number | undefined;
 }
 
 export interface MetaQuery {
-  /** FTS5 MATCH expression, or null when the query is qualifiers only. */
-  match: string | null;
-  /** The free-text words, unquoted, and the columns `in:` picked (null: all). */
+  /** FTS5 MATCH expression, or undefined when the query is qualifiers only. */
+  match: string | undefined;
+  /** The free-text words, unquoted, and the columns `in:` picked (undefined: all; never empty). */
   words: string[];
-  cols: string[] | null;
-  /** From repo:, or null. Names without owner; an impossible name for another owner. */
-  repos: string[] | null;
-  /** From org:/user:, lowercased, or null. */
-  owners: string[] | null;
+  cols: string[] | undefined;
+  /** From repo:, or undefined. Names without owner; an impossible name for another owner. */
+  repos: string[] | undefined;
+  /** From org:/user:, lowercased, or undefined. */
+  owners: string[] | undefined;
   /** Equality/prefix filters on columns, and date ranges, by column name. */
   eq: Record<string, string[]>;
   ranges: Record<string, Range>;
   /** merge:true|false (commits). */
-  merge: boolean | null;
-  /** Issues: author:/assignee:/mentions:/commenter: (one role) and involves: (roles null). */
-  people: { roles: string[] | null; login: string }[];
+  merge: boolean | undefined;
+  /** Issues: author:/assignee:/mentions:/commenter: (one role) and involves: (roles undefined: any). */
+  people: { roles: string[] | undefined; login: string }[];
   /** Issues: label: (each must be present), is:/state:/type: values, no: values. */
   labels: string[];
   is: string[];
   no: string[];
-  /** draft:true|false (pull requests), or null. */
-  draft: boolean | null;
+  /** draft:true|false (pull requests), or undefined. */
+  draft: boolean | undefined;
   /** Number ranges (comments:), by column. */
   nums: Record<string, Range>;
   /** Qualifiers or values we couldn't read, for a 422. */
@@ -41,8 +41,8 @@ export interface MetaQuery {
 const DAY = 86_400_000;
 
 /** `2024-01-01`, `2024-01-01T10:00:00Z` → [lo, hi) covering it (a whole day for a bare date). */
-function instant(s: string, end: boolean): number | null {
-  if (s === "*") return null;
+function instant(s: string, end: boolean): number | undefined {
+  if (s === "*") return undefined;
   const t = Date.parse(s);
   if (Number.isNaN(t)) throw new Error(s);
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return end ? t + DAY : t;
@@ -51,51 +51,53 @@ function instant(s: string, end: boolean): number | null {
 
 /** GitHub's date syntax: `>d`, `>=d`, `<d`, `<=d`, `a..b`, `d`. */
 export function dateRange(v: string): Range {
-  let m: RegExpExecArray | null;
-  if ((m = /^(>=|<=|>|<)(.+)$/.exec(v))) {
-    const [, op, d] = m;
+  const cmp = /^(>=|<=|>|<)(.+)$/.exec(v);
+  if (cmp !== null) {
+    const [, op, d] = cmp;
     if (d === undefined) throw new Error(v);
-    if (op === ">") return { lo: instant(d, true), hi: null };
-    if (op === ">=") return { lo: instant(d, false), hi: null };
-    if (op === "<") return { lo: null, hi: instant(d, false) };
-    return { lo: null, hi: instant(d, true) };
+    if (op === ">") return { lo: instant(d, true), hi: undefined };
+    if (op === ">=") return { lo: instant(d, false), hi: undefined };
+    if (op === "<") return { lo: undefined, hi: instant(d, false) };
+    return { lo: undefined, hi: instant(d, true) };
   }
-  if ((m = /^(.+)\.\.(.+)$/.exec(v))) {
-    const [, a, b] = m;
+  const span = /^(.+)\.\.(.+)$/.exec(v);
+  if (span !== null) {
+    const [, a, b] = span;
     if (a === undefined || b === undefined) throw new Error(v);
     return { lo: instant(a, false), hi: instant(b, true) };
   }
   return { lo: instant(v, false), hi: instant(v, true) };
 }
 
-/** `>n`, `>=n`, `<n`, `<=n`, `a..b`, `n` → [lo, hi), or null if unreadable. */
-export function numRange(v: string): Range | null {
+/** `>n`, `>=n`, `<n`, `<=n`, `a..b`, `n` → [lo, hi), or undefined if unreadable. */
+export function numRange(v: string): Range | undefined {
   const n = (s: string) =>
-    s === "*" ? null : /^\d+$/.test(s) ? Number(s) : NaN;
-  let m: RegExpExecArray | null;
+    s === "*" ? undefined : /^\d+$/.test(s) ? Number(s) : NaN;
+  const cmp = /^(>=|<=|>|<)(\d+)$/.exec(v);
+  const span = /^(.+)\.\.(.+)$/.exec(v);
   let r: Range;
-  if ((m = /^(>=|<=|>|<)(\d+)$/.exec(v))) {
-    const [, op, digits] = m;
-    if (digits === undefined) return null;
+  if (cmp !== null) {
+    const [, op, digits] = cmp;
+    if (digits === undefined) return undefined;
     const x = Number(digits);
     r =
       op === ">"
-        ? { lo: x + 1, hi: null }
+        ? { lo: x + 1, hi: undefined }
         : op === ">="
-          ? { lo: x, hi: null }
+          ? { lo: x, hi: undefined }
           : op === "<"
-            ? { lo: null, hi: x }
-            : { lo: null, hi: x + 1 };
-  } else if ((m = /^(.+)\.\.(.+)$/.exec(v))) {
-    const [, a, b] = m;
-    if (a === undefined || b === undefined) return null;
+            ? { lo: undefined, hi: x }
+            : { lo: undefined, hi: x + 1 };
+  } else if (span !== null) {
+    const [, a, b] = span;
+    if (a === undefined || b === undefined) return undefined;
     const hi = n(b);
-    r = { lo: n(a), hi: hi === null ? null : hi + 1 };
+    r = { lo: n(a), hi: hi === undefined ? undefined : hi + 1 };
   } else {
     const x = n(v);
-    r = { lo: x, hi: x === null ? null : x + 1 };
+    r = { lo: x, hi: x === undefined ? undefined : x + 1 };
   }
-  return Number.isNaN(r.lo) || Number.isNaN(r.hi) ? null : r;
+  return Number.isNaN(r.lo) || Number.isNaN(r.hi) ? undefined : r;
 }
 
 const quote = (t: string) => `"${t.replace(/"/g, '""')}"`;
@@ -111,24 +113,24 @@ export function parseMeta(
   inColumns: string[],
 ): MetaQuery {
   const out: MetaQuery = {
-    match: null,
+    match: undefined,
     words: [],
-    cols: null,
-    repos: null,
-    owners: null,
+    cols: undefined,
+    repos: undefined,
+    owners: undefined,
     eq: {},
     ranges: {},
-    merge: null,
+    merge: undefined,
     people: [],
     labels: [],
     is: [],
     no: [],
-    draft: null,
+    draft: undefined,
     nums: {},
     invalid: [],
   };
   const words: string[] = [];
-  let cols: string[] | null = null;
+  let cols: string[] | undefined;
   for (const raw of terms(q)) {
     const m = /^([a-z-]+):(.+)$/i.exec(raw);
     const key = m?.[1]?.toLowerCase();
@@ -136,10 +138,11 @@ export function parseMeta(
     const spec = key === undefined ? undefined : fields[key];
     if (
       key === undefined ||
-      (!spec && !["repo", "org", "user", "in", "merge"].includes(key))
+      (spec === undefined &&
+        !["repo", "org", "user", "in", "merge"].includes(key))
     ) {
       const w = raw.replace(/^"(.*)"$/, "$1");
-      if (w && w !== "AND") words.push(w);
+      if (w !== "" && w !== "AND") words.push(w);
       continue;
     }
     if (key === "repo") {
@@ -151,9 +154,12 @@ export function parseMeta(
         .toLowerCase()
         .split(",")
         .filter((c) => inColumns.includes(c));
-      if (!pick.length) out.invalid.push(raw);
+      if (pick.length === 0) out.invalid.push(raw);
       else cols = [...(cols ?? []), ...pick];
-    } else if (key === "merge" || (key === "draft" && fields.draft)) {
+    } else if (
+      key === "merge" ||
+      (key === "draft" && fields.draft !== undefined)
+    ) {
       if (val !== "true" && val !== "false") out.invalid.push(raw);
       else out[key] = val === "true";
     } else {
@@ -166,17 +172,17 @@ export function parseMeta(
         throw new Error(`search field ${key} has no column: ${spec}`);
       if (kind === "people")
         out.people.push({
-          roles: col === "*" ? null : [col],
+          roles: col === "*" ? undefined : [col],
           login: val.toLowerCase(),
         });
       else if (kind === "label") out.labels.push(val.toLowerCase());
       else if (kind === "is") {
         const v = val.toLowerCase();
-        if (!IS_VALUES[col]?.includes(v)) out.invalid.push(raw);
+        if (!(IS_VALUES[col] ?? []).includes(v)) out.invalid.push(raw);
         else out[col === "no" ? "no" : "is"].push(v);
       } else if (kind === "num") {
         const r = numRange(val);
-        if (r) out.nums[col] = r;
+        if (r !== undefined) out.nums[col] = r;
         else out.invalid.push(raw);
       } else if (kind === "range") {
         try {
@@ -188,9 +194,9 @@ export function parseMeta(
     }
   }
   out.words = words;
-  out.cols = cols ? [...new Set(cols)] : null;
-  if (words.length) {
-    const scope = cols ? `{${[...new Set(cols)].join(" ")}} : ` : "";
+  out.cols = cols !== undefined ? [...new Set(cols)] : undefined;
+  if (words.length > 0) {
+    const scope = out.cols !== undefined ? `{${out.cols.join(" ")}} : ` : "";
     out.match = words.map((w) => `${scope}${quote(w)}*`).join(" AND ");
   }
   return out;

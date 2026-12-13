@@ -104,7 +104,7 @@ describe("repository export and restore (DO side)", () => {
               sql,
               parseMeta(w, ISSUE_FIELDS, []),
               { issues: true, pulls: true },
-              { offset: 0, limit: 5, sort: null, order: "desc" },
+              { offset: 0, limit: 5, sort: undefined, order: "desc" },
             ).total,
         ),
         integrity:

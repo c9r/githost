@@ -54,10 +54,10 @@ export function involveMessages(
     repo,
     at: new Date(now).toISOString(),
     subject: {
-      type: it.pull ? "PullRequest" : "Issue",
+      type: it.pull !== 0 ? "PullRequest" : "Issue",
       number: it.number,
       title: it.title,
-      url: `/api/v3/repos/${handle}/${it.pull ? "pulls" : "issues"}/${it.number}`,
+      url: `/api/v3/repos/${handle}/${it.pull !== 0 ? "pulls" : "issues"}/${it.number}`,
     },
     involved: it,
   }));
@@ -102,7 +102,7 @@ function digestOf(it: Involved): string {
 
 /** Of `items`, those to send: never sent, changed in a field the index uses, or an hour newer. */
 export function involveChanged(sql: SqlStorage, items: Involved[]): Involved[] {
-  if (!items.length) return [];
+  if (items.length === 0) return [];
   const sent = new Map(
     sql
       .exec<{ issue: number; digest: string; updated_at: number }>(
@@ -115,7 +115,7 @@ export function involveChanged(sql: SqlStorage, items: Involved[]): Involved[] {
   return items.filter((it) => {
     const s = sent.get(it.number);
     return (
-      !s ||
+      s === undefined ||
       s.digest !== digestOf(it) ||
       it.updated_at - s.updated_at >= INVOLVE_STEP_MS
     );
@@ -158,7 +158,7 @@ export function peopleOf(item: Involved): string[] {
     ...item.commenters,
     ...item.mentions,
   ])
-    if (l && !seen.has(l.toLowerCase())) seen.set(l.toLowerCase(), l);
+    if (l !== "" && !seen.has(l.toLowerCase())) seen.set(l.toLowerCase(), l);
   return [...seen.values()];
 }
 
@@ -224,10 +224,15 @@ export function keepInvolved(
   // A repository made again under the name is another one: its rows replace the old one's as they come.
   // involved.repo_id is NOT NULL (inbox migration 3): a repository without a stored id is 0 there.
   const repoId = repo.id ?? 0;
-  if (old && old.repo_id === repoId && old.updated_at > item.updated_at)
+  if (
+    old !== undefined &&
+    old.repo_id === repoId &&
+    old.updated_at > item.updated_at
+  )
     return false;
   const j = JSON.stringify;
-  if (old) sql.exec("DELETE FROM involved_fts WHERE rowid = ?", old.id);
+  if (old !== undefined)
+    sql.exec("DELETE FROM involved_fts WHERE rowid = ?", old.id);
   const id = sql
     .exec<{ id: number }>(
       `INSERT INTO involved (repo_name, repo_id, repo, number, pull, title, author, author_kind, author_id, author_owner, author_owner_type, state, state_reason, merged, draft, labels, assignees,
@@ -252,7 +257,7 @@ export function keepInvolved(
       item.author_kind ?? null,
       item.author_id ?? null,
       item.author_owner ?? null,
-      item.author_owner ? (item.author_owner_type ?? null) : null,
+      item.author_owner !== null ? (item.author_owner_type ?? null) : null,
       item.state,
       item.state_reason,
       item.merged,
@@ -285,24 +290,24 @@ const LISTS: Record<string, string> = {
 };
 
 function personSql(
-  role: string | null,
+  role: string | undefined,
   login: string,
   args: unknown[],
 ): string {
   const parts: string[] = [];
-  if (role === null || role === "author") {
+  if (role === undefined || role === "author") {
     parts.push("v.author = ?");
     args.push(login);
   }
   for (const [r, col] of Object.entries(LISTS))
-    if (role === null || role === r) {
+    if (role === undefined || role === r) {
       parts.push(
         `EXISTS (SELECT 1 FROM json_each(v.${col}) WHERE lower(value) = lower(?))`,
       );
       args.push(login);
     }
   const [only, ...others] = parts;
-  return only !== undefined && !others.length
+  return only !== undefined && others.length === 0
     ? only
     : `(${parts.join(" OR ")})`;
 }
@@ -324,8 +329,8 @@ export function searchInvolved(
   if (!kinds.issues) w.push("v.pull = 1");
   if (!kinds.pulls) w.push("v.pull = 0");
   let join = "";
-  if (q.words.length) {
-    if (q.cols && !q.cols.includes("title")) w.push("0");
+  if (q.words.length > 0) {
+    if (q.cols !== undefined && !q.cols.includes("title")) w.push("0");
     else {
       join = "JOIN involved_fts f ON f.rowid = v.id AND involved_fts MATCH ?";
       args.unshift(
@@ -334,7 +339,7 @@ export function searchInvolved(
     }
   }
   for (const person of q.people)
-    w.push(personSql(person.roles?.[0] ?? null, person.login, args));
+    w.push(personSql(person.roles?.[0], person.login, args));
   for (const l of q.labels) {
     w.push(
       "EXISTS (SELECT 1 FROM json_each(v.labels) WHERE lower(value->>'name') = lower(?))",
@@ -357,7 +362,7 @@ export function searchInvolved(
         ? "json_array_length(v.labels) = 0"
         : "json_array_length(v.assignees) = 0",
     );
-  if (q.draft !== null && q.draft !== undefined)
+  if (q.draft !== undefined)
     w.push(q.draft ? "v.draft = 1" : "(v.pull = 1 AND v.draft = 0)");
   const COLS: Record<string, string> = {
     created_at: "v.created_at",
@@ -371,11 +376,11 @@ export function searchInvolved(
     ...Object.entries(q.nums),
   ]) {
     const c = COLS[col] ?? "NULL";
-    if (r.lo !== null) {
+    if (r.lo !== undefined) {
       w.push(`${c} >= ?`);
       args.push(r.lo);
     }
-    if (r.hi !== null) {
+    if (r.hi !== undefined) {
       w.push(`${c} < ?`);
       args.push(r.hi);
     }
@@ -390,10 +395,11 @@ export function searchInvolved(
     updated: "v.updated_at",
     comments: "v.comments",
   };
+  const sorted = p.sort !== undefined ? SORT[p.sort] : undefined;
   const order =
-    p.sort && SORT[p.sort]
-      ? `${SORT[p.sort]} ${dir}`
-      : join
+    sorted !== undefined
+      ? `${sorted} ${dir}`
+      : join !== ""
         ? `f.rank ${p.order === "asc" ? "DESC" : "ASC"}, v.updated_at DESC`
         : `v.updated_at ${dir}`;
   const rows = sql
@@ -410,11 +416,11 @@ export function searchInvolved(
       ...r,
       repo: r.repo_name,
       repo_ref: JSON.parse(r.repo) as RepoRef,
-      labels: JSON.parse(r.labels),
-      assignees: JSON.parse(r.assignees),
-      reviewers: JSON.parse(r.reviewers),
-      commenters: JSON.parse(r.commenters),
-      mentions: JSON.parse(r.mentions),
+      labels: JSON.parse(r.labels) as Involved["labels"],
+      assignees: JSON.parse(r.assignees) as string[],
+      reviewers: JSON.parse(r.reviewers) as string[],
+      commenters: JSON.parse(r.commenters) as string[],
+      mentions: JSON.parse(r.mentions) as string[],
     })),
   };
 }
@@ -453,6 +459,6 @@ export function openWork(
       id: r.id,
       repo: JSON.parse(r.repo) as RepoRef,
       number: r.number,
-      pull: !!r.pull,
+      pull: r.pull !== 0,
     }));
 }

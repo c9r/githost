@@ -30,12 +30,10 @@ export interface EngineCommit {
 }
 
 export interface Search {
-  /** Readable repositories (null: all, for administrators), already intersected with repo:. */
-  readable: string[] | null;
-  /** Issue search only: the repositories whose pull requests may be read (`readable` is for issues). */
-  readablePulls?: string[] | null;
+  /** The repositories to search, already intersected with repo:; "all" for every one the searcher reads. */
+  readable: string[] | "all";
   q: MetaQuery;
-  sort: string | null;
+  sort: string | undefined;
   order: "asc" | "desc";
   offset: number;
   limit: number;

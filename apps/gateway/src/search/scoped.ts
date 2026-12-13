@@ -4,6 +4,7 @@
 // search costs the caller's verify, ≤5 Repo DO calls and at most one engine call: 7 subrequests.
 import { askerOf, type Authenticated } from "../auth/authorize";
 import { repoStub } from "../env";
+import type { MetaQuery } from "./metaquery";
 import type { RepoSearchReq, RepoSearchRes } from "./repo";
 import { invalid } from "./api";
 import { repoFullName } from "./seam";
@@ -45,7 +46,7 @@ export async function askRepos(
   env: SearchEnv,
   req: Request,
   handles: string[],
-  ask: (auth: Authenticated) => RepoSearchReq | null,
+  ask: (auth: Authenticated) => RepoSearchReq | undefined,
 ): Promise<{ auth: Authenticated; results: Answered[] } | Response> {
   const names = [...new Set(handles)];
   if (names.length > MAX_REPO_QUALIFIERS)
@@ -61,7 +62,8 @@ export async function askRepos(
         ]);
   if (names.some((n) => n.startsWith("\0"))) return cannot();
   const body = ask(auth);
-  if (!body) return json({ message: "Requires authentication" }, 401);
+  if (body === undefined)
+    return json({ message: "Requires authentication" }, 401);
   const results = await Promise.all(
     names.map(
       (n) =>
@@ -76,12 +78,13 @@ export async function askRepos(
   return { auth, results: results as Answered[] };
 }
 
-/** Replace `@me` in person qualifiers with the caller's login. Null when the caller is anonymous and asked for @me. */
-export function withMe<
-  T extends { people: { roles: string[] | null; login: string }[] },
->(q: T, auth: Authenticated): T | null {
+/** Replace `@me` in person qualifiers with the caller's login. Undefined when the caller is anonymous and asked for @me. */
+export function withMe<T extends Pick<MetaQuery, "people">>(
+  q: T,
+  auth: Authenticated,
+): T | undefined {
   if (!q.people.some((p) => p.login === "@me")) return q;
-  if (auth.subject.type === "Anonymous") return null;
+  if (auth.subject.type === "Anonymous") return undefined;
   return {
     ...q,
     people: q.people.map((p) =>

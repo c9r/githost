@@ -8,6 +8,7 @@ import type { Authenticated } from "../auth/authorize";
 import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import { invalid, intParam, links } from "./api";
+import { queryParam } from "../api/param";
 import { authorUser, user } from "../issues/http";
 import type { EngineCommit } from "./meta";
 import { searchRepos } from "./repos";
@@ -46,7 +47,7 @@ export const REINDEX_PAGE = 50;
 const MAX_RESULTS = 1000;
 
 const iso = (ms: number | null) =>
-  ms === null || ms === undefined ? null : new Date(ms).toISOString();
+  ms === null ? null : new Date(ms).toISOString();
 
 export async function metaApi(
   req: Request,
@@ -56,7 +57,7 @@ export async function metaApi(
 ): Promise<Response> {
   if (kind === "reindex") {
     const p = await caller(req, env);
-    if (!p) return json({ message: "Requires authentication" }, 401);
+    if (p === null) return json({ message: "Requires authentication" }, 401);
     if (req.method !== "POST")
       return json({ message: "Method Not Allowed" }, 405);
     if (!p.admin) return json({ message: "Must be an administrator" }, 403);
@@ -67,7 +68,7 @@ export async function metaApi(
       "metadata:read",
       url.searchParams.get("after") ?? "",
     );
-    if (names.length && env.SEARCH_INDEX)
+    if (names.length > 0 && env.SEARCH_INDEX !== undefined)
       await env.SEARCH_INDEX.sendBatch(
         names.map((repo) => ({ body: { repo } })),
       );
@@ -89,14 +90,14 @@ export async function metaApi(
   if (page === null || perPage === null)
     return invalid("page and per_page must be positive integers");
   const per = Math.min(perPage, 100);
-  if (!q.trim())
+  if (q.trim() === "")
     return invalid("Validation Failed", [
       { resource: "Search", field: "q", code: "missing" },
     ]);
   if ((page - 1) * per >= MAX_RESULTS)
     return invalid("Only the first 1000 search results are available");
   const order = sp.get("order") === "asc" ? "asc" : "desc";
-  const sort = sp.get("sort");
+  const sort = queryParam(sp, "sort");
   const fields =
     kind === "repositories"
       ? REPO_FIELDS
@@ -110,9 +111,9 @@ export async function metaApi(
         ? ["title", "body", "comments"]
         : [];
   const parsed = parseMeta(q, fields, inCols);
-  if (kind !== "commits" && parsed.merge !== null)
+  if (kind !== "commits" && parsed.merge !== undefined)
     parsed.invalid.push("merge:");
-  if (parsed.invalid.length)
+  if (parsed.invalid.length > 0)
     return invalid(
       "Validation Failed",
       parsed.invalid.map((t) => ({
@@ -136,8 +137,8 @@ export async function metaApi(
 
   // Commits and issues: per repository, for the repositories repo: names (src/search/scoped.ts);
   // issues without repo: but about the caller or its agents, from the caller's Inbox DO.
-  if (!parsed.repos)
-    return kind === "issues" && parsed.people.length
+  if (parsed.repos === undefined)
+    return kind === "issues" && parsed.people.length > 0
       ? involvement(req, env, url, parsed, { sort, order, offset, per, page })
       : missingScope(kind);
   const one = new Set(parsed.repos).size === 1;
@@ -145,14 +146,14 @@ export async function metaApi(
   const p: Page = one
     ? { offset, limit: per, sort, order }
     : { offset: 0, limit: offset + per, sort, order };
-  const mq: MetaQuery = { ...parsed, repos: null };
+  const mq: MetaQuery = { ...parsed, repos: undefined };
   const asked = await askRepos(
     env,
     req,
     parsed.repos,
-    (auth): RepoSearchReq | null => {
+    (auth): RepoSearchReq | undefined => {
       const mine = withMe(mq, auth);
-      if (!mine) return null;
+      if (mine === undefined) return undefined;
       return kind === "issues"
         ? {
             kind: "issues",
@@ -178,7 +179,7 @@ export async function metaApi(
           ? "updated_at"
           : sort === "comments"
             ? "comments"
-            : null;
+            : undefined;
     const lists = rs.map((r) =>
       (r.issues ?? []).map((x) => ({ ...x, repo: handleOf(r.repo) })),
     );
@@ -188,9 +189,11 @@ export async function metaApi(
       : mergePage(
           lists,
           (a, b) =>
-            col
+            col !== undefined
               ? dir * (a[col] - b[col])
-              : b.score - a.score || b.updated_at - a.updated_at,
+              : b.score - a.score !== 0
+                ? b.score - a.score
+                : b.updated_at - a.updated_at,
           offset,
           per,
         );
@@ -201,7 +204,7 @@ export async function metaApi(
         ? "author_date"
         : sort === "committer-date"
           ? "committer_date"
-          : null;
+          : undefined;
     const lists = rs.map((r) =>
       (r.commits ?? []).map((x) => ({
         ...x,
@@ -215,9 +218,11 @@ export async function metaApi(
       : mergePage(
           lists,
           (a, b) =>
-            col
+            col !== undefined
               ? dir * (a[col] - b[col])
-              : b.score - a.score || b.committer_date - a.committer_date,
+              : b.score - a.score !== 0
+                ? b.score - a.score
+                : b.committer_date - a.committer_date,
           offset,
           per,
         );
@@ -225,7 +230,7 @@ export async function metaApi(
     if (shown instanceof Response) return shown;
     items = rows.flatMap((x) => {
       const c = shown.get(`${x.key}:${x.oid}`);
-      if (!c) return [];
+      if (c === undefined) return [];
       const api = apiUrl(origin, x.repo);
       const html = `${htmlUrl(origin, x.repo)}/commit`;
       return [
@@ -286,7 +291,7 @@ function page_(
     per,
     Math.min(total, MAX_RESULTS),
   );
-  if (link) res.headers.set("link", link);
+  if (link !== null) res.headers.set("link", link);
   return req.method === "HEAD" ? new Response(null, res) : res;
 }
 
@@ -300,7 +305,7 @@ async function commitDetails(
 ): Promise<Map<string, EngineCommit> | Response> {
   const out = new Map<string, EngineCommit>();
   const [first] = rows;
-  if (!first) return out;
+  if (first === undefined) return out;
   const byKey = new Map<
     string,
     { repo: string; packs: string[]; oids: string[] }
@@ -324,13 +329,13 @@ async function commitDetails(
   );
   if (!res.ok)
     return json({ message: `search engine unavailable (${res.status})` }, 503);
-  const v = (await res.json()) as {
+  const v = await res.json<{
     repos: Record<string, (EngineCommit | null)[]>;
-  };
+  }>();
   for (const g of byKey.values())
-    (v.repos[g.repo] ?? []).forEach(
-      (c, i) => c && out.set(`${g.repo}:${g.oids[i]}`, c),
-    );
+    (v.repos[g.repo] ?? []).forEach((c, i) => {
+      if (c !== null) out.set(`${g.repo}:${g.oids[i]}`, c);
+    });
   return out;
 }
 
@@ -348,17 +353,18 @@ async function repositories(
   url: URL,
   parsed: MetaQuery,
   o: {
-    sort: string | null;
+    sort: string | undefined;
     order: "asc" | "desc";
     offset: number;
     per: number;
     page: number;
   },
 ): Promise<Response> {
-  let names: string[] | null = null;
+  // The repositories repo: names, each authorized; "all" without repo:.
+  let readable: string[] | "all" = "all";
   let who: Authenticated | undefined;
-  if (parsed.repos) {
-    names = [...new Set(parsed.repos)];
+  if (parsed.repos !== undefined) {
+    const names = [...new Set(parsed.repos)];
     if (names.length > MAX_REPO_QUALIFIERS)
       return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
     const a = await canReposEach(env, req, names, ["metadata:read"]);
@@ -368,15 +374,20 @@ async function repositories(
         { message: CANNOT, resource: "Search", field: "q", code: "invalid" },
       ]);
     who = a.who;
+    readable = names;
   }
-  const base = { q: { ...parsed, repos: null }, sort: o.sort, order: o.order };
+  const base = {
+    q: { ...parsed, repos: undefined },
+    sort: o.sort,
+    order: o.order,
+  };
   const home = await searchHome(
     env,
     req,
     {
       ...base,
-      readable: names,
-      ...(names
+      readable,
+      ...(readable !== "all"
         ? { offset: 0, limit: MAX_REPO_QUALIFIERS }
         : { offset: o.offset, limit: o.per }),
     },
@@ -389,23 +400,21 @@ async function repositories(
   // from two sources keep it (best match across them is approximate: their scores come from
   // different indexes).
   const asc = o.order === "asc" ? 1 : -1;
-  const recency = o.sort === "updated" || !parsed.match;
+  const recency = o.sort === "updated" || parsed.match === undefined;
   const key = (x: Rows[number]) =>
     asc * (recency ? (x.pushed_at ?? x.created_at) : x.score);
   const merged = (a: Rows, b: Rows) =>
-    [...a, ...b].sort((x, y) => key(x) - key(y) || (x.id ?? 0) - (y.id ?? 0));
+    [...a, ...b].sort((x, y) =>
+      key(x) !== key(y) ? key(x) - key(y) : (x.id ?? 0) - (y.id ?? 0),
+    );
   let r: { total: number; rows: Rows };
-  if (!("admin" in home) && !names) r = home;
-  else if ("admin" in home && names) {
-    // A site administrator's named repositories, each from its own tenant.
-    const all = merged(home.rows, []);
-    r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
-  } else if ("admin" in home) {
+  if (readable === "all" && !("admin" in home)) r = home;
+  else if (readable === "all") {
     // A site administrator: the directory's public repositories and their home's private ones
     // (disjoint), each the first offset + per, merged.
     const dir = await searchRepos(env, {
       ...base,
-      readable: null,
+      readable: "all",
       offset: 0,
       limit: o.offset + o.per,
     });
@@ -413,18 +422,23 @@ async function repositories(
       total: home.total + dir.total,
       rows: merged(home.rows, dir.rows).slice(o.offset, o.offset + o.per),
     };
+  } else if ("admin" in home) {
+    // A site administrator's named repositories, each from its own tenant.
+    const all = merged(home.rows, []);
+    r = { total: all.length, rows: all.slice(o.offset, o.offset + o.per) };
   } else {
-    const missing = names!.filter(
+    const missing = readable.filter(
       (n) => !home.rows.some((x) => x.repo.toLowerCase() === n.toLowerCase()),
     );
-    const dir = missing.length
-      ? await searchRepos(env, {
-          ...base,
-          readable: missing,
-          offset: 0,
-          limit: MAX_REPO_QUALIFIERS,
-        })
-      : { total: 0, rows: [] };
+    const dir =
+      missing.length > 0
+        ? await searchRepos(env, {
+            ...base,
+            readable: missing,
+            offset: 0,
+            limit: MAX_REPO_QUALIFIERS,
+          })
+        : { total: 0, rows: [] };
     const seen = new Set(home.rows.map((x) => x.repo.toLowerCase()));
     const all = merged(
       home.rows,
@@ -458,14 +472,14 @@ async function involvement(
   url: URL,
   parsed: MetaQuery,
   o: {
-    sort: string | null;
+    sort: string | undefined;
     order: "asc" | "desc";
     offset: number;
     per: number;
     page: number;
   },
 ): Promise<Response> {
-  if (parsed.owners) return missingScope("issues");
+  if (parsed.owners !== undefined) return missingScope("issues");
   const page = await readableEach(env, req, ["issues:read", "pulls:read"], {
     limit: MAX_READABLE,
   });
@@ -483,7 +497,7 @@ async function involvement(
   const others = [
     ...new Set(q.people.map((p) => p.login).filter((l) => l !== me)),
   ];
-  if (others.length) {
+  if (others.length > 0) {
     const mine = new Set(
       (await lookupAccounts(env, others))
         .filter((a) => a.type === "Bot" && a.owner?.toLowerCase() === me)
@@ -536,7 +550,7 @@ async function involvement(
   const dir = o.order === "asc" ? 1 : -1;
   const [only] = parts;
   const rows =
-    same && only
+    same && only !== undefined
       ? only.rows
       : mergePage(
           parts.map((r) => r.rows),
@@ -577,7 +591,7 @@ function issueItem(
     labels_url: `${url}/labels{/name}`,
     comments_url: `${url}/comments`,
     events_url: `${url}/events`,
-    html_url: `${html}/${x.pull ? "pull" : "issues"}/${x.number}`,
+    html_url: `${html}/${x.pull !== 0 ? "pull" : "issues"}/${x.number}`,
     id: x.number,
     number: x.number,
     title: x.title,
@@ -601,8 +615,9 @@ function issueItem(
     created_at: iso(x.created_at),
     updated_at: iso(x.updated_at),
     closed_at: iso(x.closed_at),
-    body: x.body || null,
-    ...(x.pull
+    // GitHub's empty body is null.
+    body: x.body !== "" ? x.body : null,
+    ...(x.pull !== 0
       ? {
           draft: x.draft === 1,
           pull_request: {

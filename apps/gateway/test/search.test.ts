@@ -31,16 +31,16 @@ describe("code search query", () => {
       text: "needle path:src",
       repos: ["alpha", "beta"],
       owners: ["acceptance"],
-      fork: null,
+      fork: undefined,
     });
-    expect(parseQuery("needle").repos).toBeNull();
+    expect(parseQuery("needle").repos).toBeUndefined();
   });
   it("takes fork:true and fork:only out too (fork:false is the default)", () => {
     expect(parseQuery("needle fork:only repo:a").fork).toBe("only");
     expect(parseQuery("needle fork:TRUE").fork).toBe("true");
     expect(parseQuery("needle fork:false")).toMatchObject({
       text: "needle",
-      fork: null,
+      fork: undefined,
     });
   });
   it("keeps a repo: under another owner as its handle, and marks malformed names impossible", () => {
@@ -150,10 +150,13 @@ describe("repository and commit queries", () => {
   });
   it("reads GitHub's date ranges", () => {
     const d = Date.parse("2024-01-01");
-    expect(dateRange(">2024-01-01")).toEqual({ lo: d + 86_400_000, hi: null });
-    expect(dateRange(">=2024-01-01")).toEqual({ lo: d, hi: null });
-    expect(dateRange("<2024-01-01")).toEqual({ lo: null, hi: d });
-    expect(dateRange("2024-01-01..*")).toEqual({ lo: d, hi: null });
+    expect(dateRange(">2024-01-01")).toEqual({
+      lo: d + 86_400_000,
+      hi: undefined,
+    });
+    expect(dateRange(">=2024-01-01")).toEqual({ lo: d, hi: undefined });
+    expect(dateRange("<2024-01-01")).toEqual({ lo: undefined, hi: d });
+    expect(dateRange("2024-01-01..*")).toEqual({ lo: d, hi: undefined });
     expect(dateRange("2024-01-01")).toEqual({ lo: d, hi: d + 86_400_000 });
   });
   it("collects commit qualifiers and refuses what it can't read", () => {
@@ -166,7 +169,7 @@ describe("repository and commit queries", () => {
     expect(q.merge).toBe(false);
     expect(q.repos).toEqual(["r"]);
     expect(q.ranges.committer_date).toEqual({
-      lo: null,
+      lo: undefined,
       hi: Date.parse("2030-01-01"),
     });
     expect(
@@ -183,10 +186,10 @@ describe("repository and commit queries", () => {
     expect(q.no).toEqual(["assignee"]);
     expect(q.people).toEqual([
       { roles: ["author"], login: "ann" },
-      { roles: null, login: "bob" },
+      { roles: undefined, login: "bob" },
     ]);
     expect(q.labels).toEqual(["bug", "good first"]);
-    expect(q.nums.comments).toEqual({ lo: 3, hi: null });
+    expect(q.nums.comments).toEqual({ lo: 3, hi: undefined });
     expect(q.match).toBe(`{title comments} : "crash"*`);
     expect(
       parseMeta("is:maybe no:milestone comments:lots", ISSUE_FIELDS, [])
@@ -195,9 +198,9 @@ describe("repository and commit queries", () => {
   });
   it("reads number ranges and mentions", () => {
     expect(numRange("3")).toEqual({ lo: 3, hi: 4 });
-    expect(numRange("<=3")).toEqual({ lo: null, hi: 4 });
-    expect(numRange("1..*")).toEqual({ lo: 1, hi: null });
-    expect(numRange("x")).toBeNull();
+    expect(numRange("<=3")).toEqual({ lo: undefined, hi: 4 });
+    expect(numRange("1..*")).toEqual({ lo: 1, hi: undefined });
+    expect(numRange("x")).toBeUndefined();
     expect(mentionsIn("hi @Ann-x1, cc @bob. not a@b.c or `@`")).toEqual([
       "ann-x1",
       "bob",
