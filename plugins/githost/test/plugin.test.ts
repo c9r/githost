@@ -133,6 +133,34 @@ void describe("the message", () => {
     );
   });
 
+  void test("an issue file is named by its path; a goal closed asks you to confirm it", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "f",
+        lines: [
+          {
+            thread: "9",
+            reason: "goal_closed",
+            subject: {
+              type: "issue",
+              repo: "acme/web",
+              path: "issues/tabs.md",
+              title: "Tabs",
+              url: "https://git.example.com/acme/web/blob?path=issues%2Ftabs.md",
+            },
+            change: "closed by ana",
+          },
+        ],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.equal(
+      render(d).split("\n")[1],
+      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed: confirm it; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
+    );
+  });
+
   void test("a change that already says why it's yours says it once", () => {
     const d = parseDelivery({
       delivery: {

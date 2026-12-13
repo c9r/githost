@@ -88,7 +88,8 @@ export type Change =
       /** The watch's own globs, when its copy is here. */
       globs?: string[] | undefined;
     }
-  | { kind: "board"; from: string; to: string }
+  /** The card is (or no longer is) the top of your column: you're next. */
+  | { kind: "next"; on: boolean }
   | { kind: "event"; reason: string };
 
 export interface NetChange {
@@ -121,6 +122,8 @@ const PRIORITY = [
   "decision",
   "review_requested",
   "assign",
+  "goal_closed",
+  "next",
   "mention",
   "team_mention",
   "comment",
@@ -141,7 +144,11 @@ export function slotKey(
 ): string {
   return watch !== undefined
     ? `${repo.full_name}|Watch|${watch.id}`
-    : threadKey(repo.full_name, subject.type, subject.number ?? subject.url);
+    : threadKey(
+        repo.full_name,
+        subject.type,
+        subject.number ?? subject.path ?? subject.url,
+      );
 }
 
 type Row = {
@@ -652,7 +659,7 @@ function changeOf(
         total: watch?.total ?? 0,
       };
     case "top":
-      return { kind: "board", from, to };
+      return { kind: "next", on: to === "1" };
     default:
       return { kind: "event", reason };
   }
@@ -678,8 +685,8 @@ function say(c: Change): string {
       return `head ${short(c.from)}..${short(c.to)}`;
     case "range":
       return `${c.total === 1 ? "1 path" : `${c.total} paths`} changed ${short(c.from)}..${short(c.to)}`;
-    case "board":
-      return "moved";
+    case "next":
+      return c.on ? "you're next" : "no longer next";
     case "event":
       return c.reason.replace(/_/g, " ");
   }
@@ -723,6 +730,8 @@ export interface Line {
     type: string;
     repo: string;
     number?: number | undefined;
+    /** An issue file's path (subject type File). */
+    path?: string | undefined;
     title: string;
     url: string;
   };
@@ -746,6 +755,8 @@ const READY = `FROM slots s JOIN threads th ON th.key = s.key
 
 const LINE_TYPES: Record<string, string> = {
   Issue: "issue",
+  // An issue file is an issue to its reader: the line names its path instead of a number.
+  File: "issue",
   PullRequest: "pull_request",
   Commit: "watch",
 };
@@ -791,6 +802,7 @@ export function readyLines(
         type: LINE_TYPES[subject.type] ?? subject.type.toLowerCase(),
         repo: repo.full_name,
         ...(subject.number !== undefined ? { number: subject.number } : {}),
+        ...(subject.path !== undefined ? { path: subject.path } : {}),
         title: subject.title,
         // The page to open (the route makes it absolute).
         url:

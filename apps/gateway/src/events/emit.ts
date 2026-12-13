@@ -34,10 +34,14 @@ export type NotifySpec = {
       | "Release"
       | "CheckSuite"
       | "Discussion"
+      // An issue file (the record pass, repo/record.ts): its thread is keyed by `path`.
+      | "File"
       | "AccountNotice"
       | "RepositoryInvitation"
       | "OrganizationInvitation";
     number?: number | undefined;
+    /** A File subject's path in the repository (issues/<slug>.md). */
+    path?: string | undefined;
     title: string;
     url: string;
   };
@@ -57,7 +61,11 @@ export type NotifySpec = {
       | "account"
       | "invitation"
       | "subscribed"
-      | "watch";
+      | "watch"
+      // The record pass's (events/slots.ts): your card is now the top of your column, facet `top`
+      // 0/1; and a goal you set was closed, for you to confirm, facet `state` open/closed.
+      | "next"
+      | "goal_closed";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
     self?: boolean | undefined;
     /** This participant's own subject, and so its own thread (collab.overlap: each side is told

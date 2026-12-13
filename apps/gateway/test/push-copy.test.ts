@@ -36,6 +36,20 @@ function s(
 }
 
 describe("push copy", () => {
+  it("the record pass's: you're next said once; a goal closed asks to confirm", () => {
+    expect(
+      bodyOf(
+        s({ reason: "next", items: [{ kind: "next", on: true }], by: ["ana"] }),
+      ),
+    ).toBe(bodyOf(s({ reason: "next", by: ["ana"] })));
+    expect(bodyOf(s({ reason: "next" }))).toMatch(/^You're next/);
+    expect(
+      bodyOf(
+        s({ reason: "goal_closed", items: [{ kind: "state", to: "closed" }] }),
+      ),
+    ).toMatch(/^Goal closed: confirm it/);
+  });
+
   it("title: the subject as people know it, only the title cut", () => {
     expect(titleOf(s({}))).toBe("atlas #12 Cache lookups for an hour");
     const long = titleOf(

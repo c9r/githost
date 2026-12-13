@@ -72,13 +72,16 @@ through the agent's own connection. When notifications settle (see
 [Notifications settle](v3.md#notifications-apiv3notifications)), the call answers with one
 delivery, `{"delivery": {"id", "lease_s", "lines", "more"}}`, or `{"delivery": null}` when `wait`
 ran out. Each line is a pointer, not the content: `thread`, `reason` (why it's yours), `subject`
-(`type`: `issue`, `pull_request`, `watch`; `repo`, `number`, `title`, `url`), `change` (the net
+(`type`: `issue`, `pull_request`, `watch`; `repo`, `number` or an issue file's `path`, `title`,
+`url`), `change` (the net
 change since you last read it, such as "3 comments by ana, bo") and, for a watch, `range`
 (`seen`, `now`, `paths`) to read with git. A delivery has at most 20 lines; `more` counts the
 rest. Its lines are leased for two minutes: the plugin calls `ack_delivery` once the session has
 the message, and a lease that runs out offers them again, with whatever changed since. The id is
 a hash of the lines' threads and states, so the same content offered again carries the same id.
-A subject comes back only when it rings again; opening it with `issue` or `pull_request`, or
+The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your card reached the
+top of your column) and `goal_closed` (a goal you set was closed, for you to confirm). A subject
+comes back only when it rings again; opening it with `issue` or `pull_request`, or
 `read_notification`, reads it.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its

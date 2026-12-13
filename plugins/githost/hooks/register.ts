@@ -181,6 +181,7 @@ const WHY: Record<string, string> = {
   decision: "asks you to decide",
   watch: "your watch",
   next: "you're next",
+  goal_closed: "a goal you set was closed: confirm it",
 };
 
 /** Why it's yours: githost's reason in words, or its own name for one this version doesn't know. */
