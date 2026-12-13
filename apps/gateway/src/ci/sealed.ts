@@ -26,15 +26,18 @@ export function newKeyPair(): { publicKey: Uint8Array; secretKey: Uint8Array } {
   );
 }
 
-/** crypto_box_seal_open: the plaintext, or null if it wasn't sealed to `pk`. */
+/** crypto_box_seal_open: the plaintext, or undefined if it wasn't sealed to `pk`. */
 export function sealOpen(
   c: Uint8Array,
   pk: Uint8Array,
   sk: Uint8Array,
-): Uint8Array | null {
-  if (c.length < OVERHEAD) return null;
+): Uint8Array | undefined {
+  if (c.length < OVERHEAD) return undefined;
   const epk = c.subarray(0, KEY_BYTES);
-  return nacl.box.open(c.subarray(KEY_BYTES), nonceFor(epk, pk), epk, sk);
+  return (
+    nacl.box.open(c.subarray(KEY_BYTES), nonceFor(epk, pk), epk, sk) ??
+    undefined
+  );
 }
 
 /** crypto_box_seal (what `gh secret set` does); used by tests. */
@@ -48,10 +51,10 @@ export function seal(m: Uint8Array, pk: Uint8Array): Uint8Array {
 }
 
 export const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
-export const unb64 = (s: string): Uint8Array | null => {
+export const unb64 = (s: string): Uint8Array | undefined => {
   try {
     return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   } catch {
-    return null;
+    return undefined;
   }
 };
