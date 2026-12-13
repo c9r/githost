@@ -151,7 +151,13 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return crypto.subtle.timingSafeEqual(ea, eb);
 }
 
+/** PUBLIC_ORIGIN without its trailing slashes; unset and empty are both undefined. */
+export function configuredOrigin(env: Env): string | undefined {
+  const o = env.PUBLIC_ORIGIN?.replace(/\/+$/, "");
+  return o === "" ? undefined : o;
+}
+
 /** The origin repo URLs are built from: PUBLIC_ORIGIN, or the request's own origin. */
 export function publicOrigin(env: Env, url: URL): string {
-  return env.PUBLIC_ORIGIN?.replace(/\/+$/, "") || url.origin;
+  return configuredOrigin(env) ?? url.origin;
 }

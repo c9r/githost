@@ -12,7 +12,7 @@
 // Authors are commit authors, never the pusher (on a mirror the pusher is the sync identity).
 // An author's login is a claim read from the email, as on GitHub: display only, never access.
 import { codeJson } from "../code/engine";
-import type { Env } from "../env";
+import { configuredOrigin, type Env } from "../env";
 import { emailLogin } from "../pulls/people";
 import type { AccountRef } from "../registry";
 import { lookupAccounts } from "../registry-client";
@@ -178,11 +178,15 @@ export type StatusDoc = {
   last: Commit | null;
 };
 
+/** Who reads a page: their login (undefined: anonymous) and whether they administer the repository. */
+export type Viewer = { login: string | undefined; owner: boolean };
+
 /** Sub-projects on a page, and commits in a project's activity, at most. */
 export const PAGE_PROJECTS = 100;
 export const PAGE_ACTIVITY = 30;
 
 // ---- the engine's answer (record.rs) ----
+// The engine's JSON spells absence null (serde), as githost's own API does; these types say so.
 
 type RawAuthor = { name: string; email: string };
 type RawCommit = {
@@ -190,14 +194,12 @@ type RawCommit = {
   subject: string;
   at: number;
   author: RawAuthor;
-  merge?: boolean;
+  merge?: boolean | undefined;
 };
-type Parsed = {
-  keys?: Record<string, unknown>;
-  builtins?: Record<string, unknown>;
-  warnings?: string[];
-  error?: string;
-};
+/** config.rs `parse`: the keys, or the line that didn't parse. */
+type Parsed =
+  | { keys: Record<string, unknown>; warnings: string[] }
+  | { error: string };
 type RawBranch = Omit<NonNullable<Project["branch"]>, "last"> & {
   last: RawCommit;
 };
@@ -213,14 +215,15 @@ type RawProject = Omit<
   activity: (RawCommit & { branch: string })[];
   status: RawDoc | null;
 };
-type Raw = {
-  /** False: no .githost/ at the tip (nothing else is set). */
-  githost?: boolean;
-  config?: { tree: string; parsed: Parsed };
-  built_from: string | null;
+/** No .githost/ at the tip (or no branches to look at): nothing else is set. */
+type RawNone = { githost: false };
+type RawRecord = {
+  githost: true;
+  config: { tree: string; parsed: Parsed };
+  built_from: string;
   ref: string | null;
   status: RawDoc | null;
-  plan?: Plan | null;
+  plan: Plan | null;
   projects: RawProject[];
   projects_truncated: boolean;
   notes: {
@@ -242,64 +245,97 @@ type Raw = {
   branches_total: number;
   activity: (RawCommit & { branch: string })[];
   for_you: (Omit<ForYou, "last"> & { last: RawCommit | null })[];
-  /** The issue index's part (record/issues.rs); null without an `issues:` key. */
-  issues?: RawIssues | null;
+  /** The issue index's part (record/issues.rs); null without an `issues:` or `decisions:` key. */
+  issues: RawIssues | null;
 };
-type RawIssueFile = {
-  path: string;
-  project: string;
-  kind?: "issue" | "decision";
-  title?: string;
-  front?: Record<string, string | string[]>;
-  deleted?: true;
-  changed_keys?: string[];
-  oid?: string;
-  body?: string;
-  body_truncated?: boolean;
-  decided_by?: RawCommit | null;
-  known?: boolean;
-};
+/** `summary: false`: a rebuild's later page, the index alone. */
+type RawIndexOnly = RawNone | { githost: true; issues: RawIssues | null };
+type Front = Record<string, string | string[]>;
+/** An index file (issues.rs `file`): gone, an issue, or a decision with the commit that decided it. */
+type RawIssueFile =
+  | {
+      path: string;
+      project: string;
+      kind: "issue" | "decision";
+      /** Read with `in`: the only key a gone file has that a present one doesn't. */
+      deleted: true;
+    }
+  | {
+      path: string;
+      project: string;
+      kind: "issue";
+      title: string;
+      front: Front;
+      /** A diff's files only. */
+      changed_keys?: string[] | undefined;
+    }
+  | {
+      path: string;
+      project: string;
+      kind: "decision";
+      title: string;
+      front: Front;
+      changed_keys?: string[] | undefined;
+      oid: string;
+      body: string;
+      body_truncated: boolean;
+      decided_by: RawCommit | null;
+      known: boolean;
+    };
+/** A diff from the index's tip, or a page of a rebuild (`next`: the cursor, null on the last). */
 type RawIssues = {
-  mode: "diff" | "page";
   sig: string;
   built_from: string;
   at: number;
   files: RawIssueFile[];
-  next?: string | null;
-  truncated?: boolean;
-};
+} & (
+  | { mode: "diff" }
+  | { mode: "page"; next: string | null; truncated: boolean }
+);
 
 /** Every author email in an answer. */
-function emailsOf(raw: Raw): string[] {
+function emailsOf(raw: RawRecord): string[] {
   const out: string[] = [];
-  const c = (x: RawCommit | null | undefined) => x && out.push(x.author.email);
-  c(raw.status?.last);
+  const c = (x: RawCommit | null): void => {
+    if (x !== null) out.push(x.author.email);
+  };
+  if (raw.status !== null) c(raw.status.last);
   for (const p of raw.projects) {
     c(p.last);
-    c(p.branch?.last);
+    if (p.branch !== null) c(p.branch.last);
     for (const a of p.authors) out.push(a.email);
     for (const a of p.activity) c(a);
-    c(p.status?.last);
+    if (p.status !== null) c(p.status.last);
   }
   for (const n of raw.notes) c(n.last);
   for (const b of raw.branches) c(b.last);
   for (const a of raw.activity) c(a);
   for (const f of raw.for_you) c(f.last);
-  for (const f of raw.issues?.files ?? []) c(f.decided_by);
+  out.push(...deciderEmails(raw.issues));
   return out;
+}
+
+/** The deciders' emails in the index's part of an answer. */
+function deciderEmails(i: RawIssues | null): string[] {
+  if (i === null) return [];
+  return i.files.flatMap((f) =>
+    !("deleted" in f) && f.kind === "decision" && f.decided_by !== null
+      ? [f.decided_by.author.email]
+      : [],
+  );
 }
 
 /** The login an email claims: `<name>@agents.invalid` (an agent's commits), else a noreply or githost address (pulls/people.ts). */
 export function claimedLogin(
   email: string,
-  origin: string | null,
-): string | null {
+  origin: string | undefined,
+): string | undefined {
   const e = email.trim().toLowerCase();
   const agent = /^([a-z0-9](?:[a-z0-9-]{0,38}))@agents\.invalid$/.exec(e)?.[1];
   if (agent !== undefined) return agent;
   // Without the instance's public origin, a noreply address can't be told from another host's.
-  if (!origin) return /^([^@+\s]+)@githost$/.exec(e)?.[1] ?? null;
-  return emailLogin(e, origin)?.login ?? null;
+  if (origin === undefined) return /^([^@+\s]+)@githost$/.exec(e)?.[1];
+  return emailLogin(e, origin)?.login ?? undefined;
 }
 
 /** Authors → accounts in one D1 query (none when no email claims a login). */
@@ -307,23 +343,23 @@ async function people(
   env: Env,
   emails: string[],
 ): Promise<(a: RawAuthor) => Who> {
-  const origin = env.PUBLIC_ORIGIN?.replace(/\/+$/, "") || null;
+  const origin = configuredOrigin(env);
   const claims = new Map<string, string>();
   for (const e of emails) {
     const k = e.trim().toLowerCase();
     if (claims.has(k)) continue;
     const l = claimedLogin(k, origin);
-    if (l) claims.set(k, l);
+    if (l !== undefined) claims.set(k, l);
   }
   const logins = [...new Set(claims.values())].slice(0, 1000);
   const accounts = new Map<string, AccountRef>();
-  if (logins.length)
+  if (logins.length > 0)
     for (const a of await lookupAccounts(env, logins))
       accounts.set(a.login.toLowerCase(), a);
   return (a) => {
     const l = claims.get(a.email.trim().toLowerCase());
-    const acct = l ? accounts.get(l) : undefined;
-    if (!acct || acct.type === "Organization")
+    const acct = l === undefined ? undefined : accounts.get(l);
+    if (acct === undefined || acct.type === "Organization")
       return {
         login: null,
         name: a.name,
@@ -343,21 +379,21 @@ async function people(
 
 /** A project's branch pattern, as record.rs reads it: `project/{name}` by default. */
 function branchOf(p: Parsed): string | null {
-  if (p.error) return null;
-  if (p.keys?.["branch"] === undefined) return "project/{name}";
+  if ("error" in p) return null;
+  if (p.keys["branch"] === undefined) return "project/{name}";
   const b = listOf(p, "branch")[0];
-  return b?.includes("{name}") ? b : null;
+  return b?.includes("{name}") === true ? b : null;
 }
 
 /** A key's value as a list (config.rs `list`; "top.nested" for a nested key). */
 function listOf(p: Parsed, key: string): string[] {
-  if (p.error) return [];
+  if ("error" in p) return [];
   // split always yields a first element; the default is never taken.
   const [top = "", nested] = key.split(".");
-  let v: unknown = p.keys?.[top];
+  let v: unknown = p.keys[top];
   if (nested !== undefined)
     v =
-      v && typeof v === "object" && !Array.isArray(v)
+      typeof v === "object" && v !== null && !Array.isArray(v)
         ? (v as Record<string, unknown>)[nested]
         : undefined;
   return typeof v === "string"
@@ -365,6 +401,13 @@ function listOf(p: Parsed, key: string): string[] {
     : Array.isArray(v)
       ? v.filter((x): x is string => typeof x === "string")
       : [];
+}
+
+/** The config as a compute stored it; a row from before configs were kept reads as empty. */
+function storedConfig(json: string | null): Parsed {
+  return json === null
+    ? { keys: {}, warnings: [] }
+    : (JSON.parse(json) as Parsed);
 }
 
 /** The summary as stored: the root page's parts. Projects and their activity are rows of their own. */
@@ -385,16 +428,16 @@ type Shaped = {
   })[];
 };
 
-function shape(raw: Raw, who: (a: RawAuthor) => Who): Shaped {
-  const parsed = raw.config?.parsed ?? {};
+function shape(raw: RawRecord, who: (a: RawAuthor) => Who): Shaped {
+  const parsed = raw.config.parsed;
   const commit = (c: RawCommit): Commit => ({
     sha: c.sha,
     subject: c.subject,
     date: new Date(c.at).toISOString(),
     author: who(c.author),
-    ...(c.merge ? { merge: true as const } : {}),
+    ...(c.merge === true ? { merge: true as const } : {}),
   });
-  const maybe = (c: RawCommit | null) => (c ? commit(c) : null);
+  const maybe = (c: RawCommit | null) => (c === null ? null : commit(c));
   const project = (p: string | null) => (p === "" ? null : p);
   return {
     body: {
@@ -406,13 +449,16 @@ function shape(raw: Raw, who: (a: RawAuthor) => Who): Shaped {
         // project/{name} unless the config names one; one without {name} turns it off.
         branch: branchOf(parsed),
       },
-      config_error: parsed.error ?? null,
-      config_warnings: parsed.warnings ?? [],
+      config_error: "error" in parsed ? parsed.error : null,
+      config_warnings: "error" in parsed ? [] : parsed.warnings,
       ref: raw.ref,
       built_from: raw.built_from,
-      status: raw.status && { ...raw.status, last: maybe(raw.status.last) },
-      plan: raw.plan ?? null,
-      projects_truncated: !!raw.projects_truncated,
+      status:
+        raw.status === null
+          ? null
+          : { ...raw.status, last: maybe(raw.status.last) },
+      plan: raw.plan,
+      projects_truncated: raw.projects_truncated,
       notes: raw.notes.map((n) => ({
         ...n,
         project: project(n.project),
@@ -433,14 +479,16 @@ function shape(raw: Raw, who: (a: RawAuthor) => Who): Shaped {
       name: p.name,
       // Stored parents: null for the root only, "" for a top project (whether or not the root is one).
       parent: p.path === "" ? null : (p.parent ?? ""),
-      status_path: p.status_path ?? null,
+      status_path: p.status_path,
       status_line: p.status_line,
       plan: p.plan,
       last: maybe(p.last),
       authors: p.authors.map(who),
-      branch: p.branch && { ...p.branch, last: commit(p.branch.last) },
+      branch:
+        p.branch === null ? null : { ...p.branch, last: commit(p.branch.last) },
       activity: p.activity.map((a) => ({ ...commit(a), branch: a.branch })),
-      doc: p.status && { ...p.status, last: maybe(p.status.last) },
+      doc:
+        p.status === null ? null : { ...p.status, last: maybe(p.status.last) },
     })),
   };
 }
@@ -469,15 +517,11 @@ export function bumpRecordGen(sql: SqlStorage): void {
  * every DO write, so an untouched repository arms nothing.
  */
 export function recordFirst(sql: SqlStorage): boolean {
+  if (recordGen(sql) > 0 || hasSummary(sql)) return false;
   if (
-    recordGen(sql) > 0 ||
-    sql.exec("SELECT 1 FROM record_summary WHERE id = 1").toArray().length
-  )
-    return false;
-  if (
-    !sql
+    sql
       .exec("SELECT 1 FROM refs WHERE name LIKE 'refs/heads/%' LIMIT 1")
-      .toArray().length
+      .toArray().length === 0
   )
     return false;
   bumpRecordGen(sql);
@@ -493,7 +537,14 @@ export function recordStale(sql: SqlStorage): boolean {
     .exec<{ gen: number }>("SELECT gen FROM record_summary WHERE id = 1")
     .toArray()[0];
   const gen = recordGen(sql);
-  return row ? row.gen !== gen : gen > 0;
+  return row === undefined ? gen > 0 : row.gen !== gen;
+}
+
+/** Whether a summary has been stored (with or without a record). */
+function hasSummary(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM record_summary WHERE id = 1").toArray().length > 0
+  );
 }
 
 /**
@@ -516,13 +567,14 @@ export async function computeRecord(
     .filter((r) => r.name.startsWith("refs/heads/"))
     .map((r) => [r.name, r.oid]);
   const ask = issuesAsk(sql, tips, st.head);
-  const raw = tips.length
-    ? await codeJson<Raw>(env, st.key, "record", st.packs, {
-        head: st.head,
-        tips,
-        issues: ask,
-      })
-    : ({ githost: false } as Raw);
+  const raw: RawNone | RawRecord =
+    tips.length > 0
+      ? await codeJson<RawNone | RawRecord>(env, st.key, "record", st.packs, {
+          head: st.head,
+          tips,
+          issues: ask,
+        })
+      : { githost: false };
   if (!raw.githost) {
     // No .githost/ (or no branches): no record. Kept as a row, so the next compute is after the next ref update.
     transaction(() => {
@@ -544,8 +596,8 @@ export async function computeRecord(
   transaction(() => {
     sql.exec(
       "INSERT OR REPLACE INTO record_summary (id, githost, config_tree, config, body, tips, gen, computed_at) VALUES (1, 1, ?, ?, ?, ?, ?, ?)",
-      raw.config?.tree ?? null,
-      JSON.stringify(raw.config?.parsed ?? {}),
+      raw.config.tree,
+      JSON.stringify(raw.config.parsed),
       JSON.stringify(body),
       JSON.stringify(tips),
       gen,
@@ -558,9 +610,9 @@ export async function computeRecord(
         "INSERT INTO record_projects (path, parent, last_at, body, doc) VALUES (?, ?, ?, ?, ?)",
         p.path,
         p.parent,
-        p.last ? Date.parse(p.last.date) : null,
+        p.last === null ? null : Date.parse(p.last.date),
         JSON.stringify(p),
-        doc ? JSON.stringify(doc) : null,
+        doc === null ? null : JSON.stringify(doc),
       );
       for (const c of activity)
         sql.exec(
@@ -571,7 +623,7 @@ export async function computeRecord(
           JSON.stringify(c),
         );
     }
-    applyIssues(sql, ask, raw.issues ?? null, who);
+    applyIssues(sql, ask, raw.issues, who);
   });
   return recordGen(sql) !== gen;
 }
@@ -581,14 +633,13 @@ export async function computeRecord(
 /** A rebuild page after the summary: the alarm comes back this soon for the next. */
 export const ISSUES_PAGE_DELAY_MS = 50;
 
-function metaGet(sql: SqlStorage, k: string): string | null {
-  return (
-    sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]
-      ?.v ?? null
-  );
+function metaGet(sql: SqlStorage, k: string): string | undefined {
+  return sql
+    .exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k)
+    .toArray()[0]?.v;
 }
-function metaSet(sql: SqlStorage, k: string, v: string | null): void {
-  if (v === null) sql.exec("DELETE FROM meta WHERE k = ?", k);
+function metaSet(sql: SqlStorage, k: string, v: string | undefined): void {
+  if (v === undefined) sql.exec("DELETE FROM meta WHERE k = ?", k);
   else
     sql.exec(
       "INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
@@ -605,10 +656,14 @@ function clearIssues(sql: SqlStorage): void {
     "issues_cursor",
     "issues_build",
   ])
-    metaSet(sql, k, null);
+    metaSet(sql, k, undefined);
 }
 
-type IssuesAsk = { from?: string; sig?: string; cursor?: string };
+/** Sent to the engine as JSON: a rebuild from scratch, its next page, or a diff from the index's tip. */
+type IssuesAsk =
+  | Record<string, never>
+  | { cursor: string }
+  | { from: string; sig: string };
 
 /**
  * What to ask the engine for: the next page while a rebuild of this tip runs (a moved tip starts
@@ -621,16 +676,17 @@ function issuesAsk(
 ): IssuesAsk {
   // No summary yet (a first compute, or after a restore, whose meta came back without the derived
   // tables): whatever meta says, the index is rebuilt.
-  if (!sql.exec("SELECT 1 FROM record_summary WHERE id = 1").toArray().length)
-    return {};
+  if (!hasSummary(sql)) return {};
   const cursor = metaGet(sql, "issues_cursor");
-  const build = metaGet(sql, "issues_build");
-  const tip = tips.find((t) => t[0] === head)?.[1] ?? null;
-  if (cursor && build && build === tip) return { cursor };
-  if (cursor) return {};
+  if (cursor !== undefined) {
+    const tip = tips.find((t) => t[0] === head)?.[1];
+    return tip !== undefined && metaGet(sql, "issues_build") === tip
+      ? { cursor }
+      : {};
+  }
   const from = metaGet(sql, "issues_from");
   const sig = metaGet(sql, "issues_sig");
-  return from && sig ? { from, sig } : {};
+  return from !== undefined && sig !== undefined ? { from, sig } : {};
 }
 
 /** Folds the engine's answer into the index (inside the compute's transaction). */
@@ -640,34 +696,36 @@ function applyIssues(
   i: RawIssues | null,
   who: (a: RawAuthor) => Who,
 ): void {
-  if (!i) {
+  if (i === null) {
     clearIssues(sql);
     return;
   }
-  const put = (table: string, f: RawIssueFile) =>
+  const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) => {
+    const d = f.kind === "decision" ? f : undefined;
+    const by = d?.decided_by ?? undefined;
     sql.exec(
       `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       f.path,
       f.project,
-      f.title ?? f.path,
-      JSON.stringify(f.front ?? {}),
+      f.title,
+      JSON.stringify(f.front),
       i.at,
       i.built_from,
-      f.changed_keys ? JSON.stringify(f.changed_keys) : null,
-      f.kind ?? "issue",
-      f.oid ?? null,
-      f.kind === "decision"
-        ? (f.body ?? "") + (f.body_truncated ? "\u0000" : "")
-        : null,
-      f.decided_by?.sha ?? null,
-      f.decided_by?.at ?? null,
-      f.decided_by ? JSON.stringify(who(f.decided_by.author)) : null,
-      f.known === false ? 0 : 1,
+      f.changed_keys === undefined ? null : JSON.stringify(f.changed_keys),
+      f.kind,
+      d?.oid ?? null,
+      // A body cut at its cap ends with U+0000, which the read strips (`body_truncated`).
+      d === undefined ? null : d.body + (d.body_truncated ? "\u0000" : ""),
+      by?.sha ?? null,
+      by?.at ?? null,
+      by === undefined ? null : JSON.stringify(who(by.author)),
+      d?.known === false ? 0 : 1,
     );
+  };
   if (i.mode === "diff") {
     for (const f of i.files) {
-      if (f.deleted)
+      if ("deleted" in f)
         sql.exec("DELETE FROM record_issues WHERE path = ?", f.path);
       else put("record_issues", f);
     }
@@ -675,10 +733,10 @@ function applyIssues(
     metaSet(sql, "issues_sig", i.sig);
     return;
   }
-  // A rebuild's page: the first starts the staging table over.
-  if (!ask.cursor) sql.exec("DELETE FROM record_issues_next");
-  for (const f of i.files) put("record_issues_next", f);
-  if (i.next) {
+  // A rebuild's page: the first starts the staging table over. A page holds no gone files.
+  if (!("cursor" in ask)) sql.exec("DELETE FROM record_issues_next");
+  for (const f of i.files) if (!("deleted" in f)) put("record_issues_next", f);
+  if (i.next !== null) {
     metaSet(sql, "issues_cursor", i.next);
     metaSet(sql, "issues_build", i.built_from);
     return;
@@ -686,15 +744,15 @@ function applyIssues(
   sql.exec("DELETE FROM record_issues");
   sql.exec("INSERT INTO record_issues SELECT * FROM record_issues_next");
   sql.exec("DELETE FROM record_issues_next");
-  metaSet(sql, "issues_cursor", null);
-  metaSet(sql, "issues_build", null);
+  metaSet(sql, "issues_cursor", undefined);
+  metaSet(sql, "issues_build", undefined);
   metaSet(sql, "issues_from", i.built_from);
   metaSet(sql, "issues_sig", i.sig);
 }
 
 /** True while a rebuild of the index has pages to go (the alarm comes back for them). */
 export function issuesBuilding(sql: SqlStorage): boolean {
-  return metaGet(sql, "issues_cursor") !== null;
+  return metaGet(sql, "issues_cursor") !== undefined;
 }
 
 /**
@@ -716,32 +774,29 @@ export async function issuesPage(
     .filter((r) => r.name.startsWith("refs/heads/"))
     .map((r) => [r.name, r.oid]);
   const ask = issuesAsk(sql, tips, st.head);
-  if (!ask.cursor) return false;
-  const raw = await codeJson<{ githost?: boolean; issues?: RawIssues | null }>(
-    env,
-    st.key,
-    "record",
-    st.packs,
-    { head: st.head, tips, issues: ask, summary: false },
-  );
+  if (!("cursor" in ask)) return false;
+  const raw = await codeJson<RawIndexOnly>(env, st.key, "record", st.packs, {
+    head: st.head,
+    tips,
+    issues: ask,
+    summary: false,
+  });
+  const issues = raw.githost ? raw.issues : null;
   // Deciders' logins: one D1 query, only when the page has a decided file.
-  const emails = (raw.issues?.files ?? []).flatMap((f) =>
-    f.decided_by ? [f.decided_by.author.email] : [],
-  );
-  const who = await people(env, emails);
-  transaction(() =>
-    applyIssues(sql, ask, raw.githost ? (raw.issues ?? null) : null, who),
-  );
+  const who = await people(env, deciderEmails(issues));
+  transaction(() => applyIssues(sql, ask, issues, who));
   return issuesBuilding(sql);
 }
 
 /** Whether the repository has a record (its last compute found .githost/): GET /api/repos/:repo's `record`. */
 export function hasRecord(sql: SqlStorage): boolean {
-  return !!sql
-    .exec<{ githost: number }>(
-      "SELECT githost FROM record_summary WHERE id = 1",
-    )
-    .toArray()[0]?.githost;
+  return (
+    sql
+      .exec<{ githost: number }>(
+        "SELECT githost FROM record_summary WHERE id = 1",
+      )
+      .toArray()[0]?.githost === 1
+  );
 }
 
 /** Everything strictly below project `p`, as a range on a path column (the root: every other path). */
@@ -751,7 +806,11 @@ function below(p: string, col: string): { where: string; args: string[] } {
     : { where: `${col} > ? AND ${col} < ?`, args: [`${p}/`, `${p}0`] };
 }
 function within(page: string, path: string | null): boolean {
-  return page === "" || path === page || (path ?? "").startsWith(`${page}/`);
+  return (
+    page === "" ||
+    path === page ||
+    (path !== null && path.startsWith(`${page}/`))
+  );
 }
 
 /**
@@ -761,7 +820,7 @@ function within(page: string, path: string | null): boolean {
  */
 export function readRecord(
   sql: SqlStorage,
-  viewer: { login: string | null; owner: boolean },
+  viewer: Viewer,
   page = "",
 ): RecordSummary | null | "no-project" {
   const row = sql
@@ -774,10 +833,10 @@ export function readRecord(
       "SELECT githost, body, computed_at, config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (row && !row.githost) return null;
+  if (row !== undefined && row.githost === 0) return null;
   // No ref update ever: an empty repository, no .githost/ to read.
-  if (!row && recordGen(sql) === 0) return null;
-  if (!row) {
+  if (row === undefined && recordGen(sql) === 0) return null;
+  if (row === undefined) {
     if (page !== "") return "no-project";
     return {
       places: { status: [], plan: [], include: [], exclude: [], branch: null },
@@ -818,13 +877,14 @@ export function readRecord(
       page,
     )
     .toArray()[0];
-  if (!self && page !== "") return "no-project";
-  const project: Project | null = self
-    ? {
-        ...(JSON.parse(self.body) as Omit<Project, "below">),
-        below: count(page),
-      }
-    : null;
+  if (self === undefined && page !== "") return "no-project";
+  const project: Project | null =
+    self === undefined
+      ? null
+      : {
+          ...(JSON.parse(self.body) as Omit<Project, "below">),
+          below: count(page),
+        };
   // Sub-projects, active first; each one's count below is a range on the key.
   const children = sql
     .exec<{ body: string; below: number }>(
@@ -845,12 +905,12 @@ export function readRecord(
     )
     .one().n;
   const forYou = viewer.owner
-    ? (body.for_you ?? []).filter((f) => page === "" || within(page, f.project))
+    ? body.for_you.filter((f) => within(page, f.project))
     : [];
-  const decided = listOf(JSON.parse(row.config ?? "{}") as Parsed, "decisions")
-    .length
-    ? readDecisions(sql, viewer, page)
-    : null;
+  const decided =
+    listOf(storedConfig(row.config), "decisions").length > 0
+      ? readDecisions(sql, viewer, page)
+      : null;
   const common = {
     ...body,
     computed_at: row.computed_at,
@@ -875,7 +935,10 @@ export function readRecord(
     .map((r) => JSON.parse(r.body) as Commit & { branch: string });
   return {
     ...common,
-    status: self?.doc ? (JSON.parse(self.doc) as StatusDoc) : null,
+    status:
+      self === undefined || self.doc === null
+        ? null
+        : (JSON.parse(self.doc) as StatusDoc),
     plan: project?.plan ?? null,
     notes: body.notes.filter((n) => within(page, n.project)),
     branches: [],
@@ -939,28 +1002,28 @@ export function readBoard(
       "SELECT githost, config FROM record_summary WHERE id = 1",
     )
     .toArray()[0];
-  if (!row?.githost) return null;
+  if (row === undefined || row.githost === 0) return null;
   if (
     page !== "" &&
-    !sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
-      .length
+    sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
+      .length === 0
   )
     return "no-project";
-  const parsed = JSON.parse(row.config ?? "{}") as Parsed;
-  const b = parsed.error
-    ? undefined
-    : (parsed.keys?.board as Record<string, unknown> | undefined);
-  const column = typeof b?.column === "string" ? b.column : null;
-  const order = typeof b?.order === "string" ? b.order : null;
+  const parsed = storedConfig(row.config);
+  const board = "error" in parsed ? undefined : parsed.keys["board"];
+  const b =
+    typeof board === "object" && board !== null && !Array.isArray(board)
+      ? (board as Record<string, unknown>)
+      : {};
+  const column = typeof b["column"] === "string" ? b["column"] : "";
+  const order = typeof b["order"] === "string" ? b["order"] : "";
   if (
-    !column ||
-    !order ||
     !KEY.test(column) ||
     !KEY.test(order) ||
-    !listOf(parsed, "issues").length
+    listOf(parsed, "issues").length === 0
   )
     return "no-board";
-  const listed = strings(b?.columns);
+  const listed = strings(b["columns"]);
   const range = below(page, "project");
   const rows = sql
     .exec<{
@@ -997,7 +1060,8 @@ export function readBoard(
   >();
   const col = (v: string | null) => {
     let c = byValue.get(v);
-    if (!c) byValue.set(v, (c = { value: v, count: 0, cards: [] }));
+    if (c === undefined)
+      byValue.set(v, (c = { value: v, count: 0, cards: [] }));
     return c;
   };
   for (const r of rows) {
@@ -1013,25 +1077,29 @@ export function readBoard(
       title: r.title,
       column: value,
       rank,
-      assignees: strings(front.assignees),
-      labels: strings(front.labels),
+      assignees: strings(front["assignees"]),
+      labels: strings(front["labels"]),
       updated: new Date(r.at).toISOString(),
     });
   }
   const columns: Board["columns"] = [];
-  if (byValue.has(null)) columns.push(byValue.get(null)!);
+  const none = byValue.get(null);
+  if (none !== undefined) columns.push(none);
   for (const v of listed)
     columns.push(byValue.get(v) ?? { value: v, count: 0, cards: [] });
-  const others = [...byValue.keys()]
-    .filter((v): v is string => v !== null && !listed.includes(v))
-    .sort();
-  for (const v of others) columns.push(byValue.get(v)!);
+  const others = [...byValue.entries()]
+    .filter(
+      (e): e is [string, Board["columns"][number]] =>
+        e[0] !== null && !listed.includes(e[0]),
+    )
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  for (const [, c] of others) columns.push(c);
   return {
     project: page,
     column,
     order,
     pending: issuesBuilding(sql),
-    built_from: metaGet(sql, "issues_from"),
+    built_from: metaGet(sql, "issues_from") ?? null,
     columns,
   };
 }
@@ -1066,59 +1134,67 @@ const DECISION_COLUMNS = `d.path, d.project, d.title, d.front, d.at, d.blob_oid,
 
 function asDecision(r: DecisionRow): Decision {
   const front = JSON.parse(r.front) as Record<string, unknown>;
-  const first = (v: unknown) =>
+  // A list where a value belongs reads as its first item.
+  const first = (v: unknown): string | undefined =>
     typeof v === "string"
       ? v
       : Array.isArray(v) && typeof v[0] === "string"
         ? v[0]
-        : null;
-  const decided = first(front.decided)?.trim() || null;
-  const author = r.decided_author
-    ? (JSON.parse(r.decided_author) as Who)
-    : null;
+        : undefined;
+  // An empty `decided:` is open, as the index's query reads it.
+  const value = first(front["decided"])?.trim();
+  const decided = value === undefined || value === "" ? null : value;
+  const author =
+    r.decided_author === null
+      ? undefined
+      : (JSON.parse(r.decided_author) as Who);
   return {
     path: r.path,
     project: r.project,
     title: r.title,
-    options: strings(front.options),
-    recommend: first(front.recommend),
-    for: strings(front.for),
+    options: strings(front["options"]),
+    recommend: first(front["recommend"]) ?? null,
+    for: strings(front["for"]),
     decided,
-    reported: first(front.reported) === "true",
+    reported: first(front["reported"]) === "true",
     updated: new Date(r.at).toISOString(),
     decided_by:
-      decided && r.decided_sha && author && r.decided_at !== null
+      decided !== null &&
+      r.decided_sha !== null &&
+      author !== undefined &&
+      r.decided_at !== null
         ? {
             sha: r.decided_sha,
             at: new Date(r.decided_at).toISOString(),
             author,
-            pusher: r.p_agent
-              ? {
-                  login: r.p_agent,
-                  kind: r.p_kind ?? "unknown",
-                  at: new Date(r.p_at ?? 0).toISOString(),
-                }
-              : null,
+            pusher:
+              r.p_agent === null
+                ? null
+                : {
+                    login: r.p_agent,
+                    kind: r.p_kind ?? "unknown",
+                    at: new Date(r.p_at ?? 0).toISOString(),
+                  },
           }
         : null,
-    known: !decided || r.known === 1,
+    known: decided === null || r.known === 1,
   };
 }
 
 /** Whether `viewer` is asked for a decision: its `for` names them, or names nobody and they administer the repository. */
-function askedOf(
-  d: Decision,
-  viewer: { login: string | null; owner: boolean },
-): boolean {
-  if (!d.for.length) return viewer.owner;
+function askedOf(d: Decision, viewer: Viewer): boolean {
+  if (d.for.length === 0) return viewer.owner;
   const me = viewer.login?.toLowerCase();
-  return !!me && d.for.some((f) => f.replace(/^@/, "").toLowerCase() === me);
+  return (
+    me !== undefined &&
+    d.for.some((f) => f.replace(/^@/, "").toLowerCase() === me)
+  );
 }
 
 /** A page's decisions: its project's and those below it. Open ones are the files without `decided:`. */
 function readDecisions(
   sql: SqlStorage,
-  viewer: { login: string | null; owner: boolean },
+  viewer: Viewer,
   page: string,
 ): Decisions {
   const range = below(page, "d.project");
@@ -1160,7 +1236,7 @@ function readDecisions(
  */
 export function readDecision(
   sql: SqlStorage,
-  viewer: { login: string | null; owner: boolean; write: boolean },
+  viewer: Viewer & { write: boolean },
   path: string,
 ): DecisionPage | null {
   const r = sql
@@ -1169,7 +1245,7 @@ export function readDecision(
       path,
     )
     .toArray()[0];
-  if (!r) return null;
+  if (r === undefined) return null;
   const d = asDecision(r);
   const body = r.body ?? "";
   const truncated = body.endsWith("\u0000");
@@ -1178,7 +1254,7 @@ export function readDecision(
     oid: r.blob_oid ?? "",
     body: truncated ? body.slice(0, -1) : body,
     body_truncated: truncated,
-    built_from: metaGet(sql, "issues_from"),
+    built_from: metaGet(sql, "issues_from") ?? null,
     viewer: (() => {
       const asked = askedOf(d, viewer);
       return {

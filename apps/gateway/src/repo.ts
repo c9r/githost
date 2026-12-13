@@ -1688,7 +1688,7 @@ export class Repo extends DurableObject<Env> {
 
   /** GET /api/repos/:repo/decisions/<path> (repo/record.ts readDecision): one decision from the index. DO SQL only. */
   async recordDecision(
-    viewer: { login: string | null; owner: boolean; write: boolean },
+    viewer: record.Viewer & { write: boolean },
     path: string,
   ): Promise<record.DecisionPage | null> {
     record.recordFirst(this.sql);
@@ -1707,7 +1707,7 @@ export class Repo extends DurableObject<Env> {
    * its compute is due.
    */
   async recordSummary(
-    viewer: { login: string | null; owner: boolean },
+    viewer: record.Viewer,
     project = "",
   ): Promise<record.RecordSummary | null | "no-project"> {
     record.recordFirst(this.sql);
