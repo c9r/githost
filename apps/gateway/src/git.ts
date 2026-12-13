@@ -585,7 +585,7 @@ export async function receivePack(
   const site = repoHtmlUrl(origin_, repo);
   const defaultBranch = start.head
     ? start.head.ref.replace(/^refs\/heads\//, "")
-    : null;
+    : undefined;
   const overlapNotes: string[] = [];
   const pushedAt = Date.now();
   for (const o of applied.overlaps)
