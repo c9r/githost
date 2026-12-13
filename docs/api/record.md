@@ -368,7 +368,9 @@ type Card = { path: string; project: string; title: string;
               branch: string | null /* read from its project's branch; null: the default branch */;
               comments: number;            // its comments (Conversations, below)
               last_comment: Asker | null;  // the newest comment's author and time; null without one, or unknown
-              activity: string };          // the later of `updated` and the newest comment's time
+              activity: string;            // the later of `updated` and the newest comment's time
+              parent: { path: string; title: string | null } | null;   // its parent: (Parents and children); title null when no issue is there
+              children: { total: number; closed: number } | null };    // direct children; closed: the page schema's closed state. Null without any
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
   project: string;
@@ -546,7 +548,10 @@ type Family = {
 A rename is git's exact case: in one push, an issue file gone and one added with the same title,
 front matter and body (a body past 16 KiB never pairs). The children's links then dangle: each
 child reads `found: false` with `moved_to`, and the renamed issue offers them as `stale`, the
-"update N links" a page commits. A cycle (a names b, b names a) counts each issue once.
+"update N links" a page commits. Renamed back (a → b → a), nothing is left to update. A cycle
+(a names b, b names a) counts each issue once. A schema file that renames the parent key is read
+from the index as it stood before the push, so the push that adds or changes it shows the new key
+from the next push on (and from the next push after an index rebuild).
 
 **Writing a conversation.** Writes on a file subject are commits as the caller (author,
 committer and pusher), on the issue's branch, through the same commit path as `POST …/files`:

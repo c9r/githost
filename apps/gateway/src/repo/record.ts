@@ -995,7 +995,8 @@ function putIssueFile(
     f.changed_keys === undefined ? null : JSON.stringify(f.changed_keys),
     f.kind,
     d?.oid ?? null,
-    // A body cut at its cap ends with U+0000, which the read strips (`body_truncated`).
+    // A body cut at its cap ends with U+0000, which the read strips (`body_truncated`). Rename
+    // pairing in applyIssues keys a new file on this same form: change both together.
     f.body + (f.body_truncated ? "\u0000" : ""),
     by?.sha ?? null,
     by?.at ?? null,
@@ -1094,6 +1095,7 @@ export function applyIssues(
       }
     }
     for (const f of added) {
+      // The stored body's form (putIssueFile): a truncated one ends with U+0000.
       const from = gone.get(
         renameKey(
           f.title,
@@ -1102,12 +1104,15 @@ export function applyIssues(
         ),
       );
       if (from === undefined) continue;
-      // Earlier renames to the old path now lead here too.
+      // Earlier renames to the old path now lead here too; one from this path itself (a → b → a)
+      // is no rename at all, and goes.
       sql.exec(
-        "UPDATE record_renames SET to_path = ? WHERE to_path = ?",
+        "UPDATE record_renames SET to_path = ? WHERE to_path = ? AND from_path <> ?",
         f.path,
         from,
+        f.path,
       );
+      sql.exec("DELETE FROM record_renames WHERE from_path = ?", f.path);
       sql.exec(
         "INSERT OR REPLACE INTO record_renames (from_path, to_path, at) VALUES (?, ?, ?)",
         from,
@@ -1710,7 +1715,10 @@ export type Card = {
   /** The newest comment's author and time (by the commit that added it); null without comments, or when that commit wasn't found. */
   last_comment: Asker | null;
   /** The later of `updated` and the newest comment's time (ISO 8601). */
-  activity: string;
+  activity: string /** The issue its `parent:` names (resolved, as the conversation reads it); title null when the index holds no issue there. Null without one. */;
+  parent: { path: string; title: string | null } | null;
+  /** Its direct children: how many, and how many in the page schema's closed state (its state's last value). Null without children. */
+  children: { total: number; closed: number } | null;
 };
 /** A folder's README (`README.md`, any case): its description, never a card or a decision. */
 export type Description = {
@@ -1788,7 +1796,7 @@ export function readBoard(
   const range = below(page, "project");
   // The issues with their state (`raw`), column (the state when listed) and numeric rank.
   const cards = `WITH b AS (
-       SELECT path, project, title, front, at, branch,
+       SELECT path, project, title, front, at, branch, parent,
          CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS raw,
          CAST(COALESCE(json_extract(front, ? || '[0]'), json_extract(front, ?)) AS TEXT) AS rnk
        FROM record_issues WHERE kind = 'issue' AND (project = ? OR (${range.where}))
@@ -1818,12 +1826,13 @@ export function readBoard(
       rnk: string | null;
       total: number;
       branch: string | null;
+      parent: string | null;
     }>(
       `${cards}, n AS (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY num IS NULL, num, path) AS rn,
            COUNT(*) OVER (PARTITION BY col) AS total FROM c
        )
-       SELECT path, project, title, front, at, raw, col, rnk, total, branch FROM n WHERE rn <= ? ORDER BY rn`,
+       SELECT path, project, title, front, at, raw, col, rnk, total, branch, parent FROM n WHERE rn <= ? ORDER BY rn`,
       ...args,
       BOARD_CARDS,
     )
@@ -1850,6 +1859,7 @@ export function readBoard(
     sql,
     rows.map((r) => r.path),
   );
+  const family = familyOf(sql, rows, column, schema.state.closed);
   for (const r of rows) {
     // A list where a value belongs reads as its first item (the query's raw and rnk), as a card sits in one column.
     const front = JSON.parse(r.front) as Record<string, unknown>;
@@ -1867,6 +1877,7 @@ export function readBoard(
       updated: new Date(r.at).toISOString(),
       branch: r.branch,
       ...cardTalk(talk.get(r.path), r.at),
+      ...family(r),
     });
   }
   const columns: Board["columns"] = [];
@@ -1919,6 +1930,58 @@ export function readIssueSchema(
 }
 
 /** Each listed issue's comments: how many, and the newest (the last in conversation order). One indexed read. */
+/**
+ * Cards' parents and direct children (Card's `parent` and `children`), for a page of cards in the
+ * same DO read: two queries whatever the page holds, each bounded by its cards. A child is closed
+ * when its `column` key's first value is `closed`, the page schema's last state value.
+ */
+function familyOf(
+  sql: SqlStorage,
+  cards: { path: string; parent: string | null }[],
+  column: string,
+  closed: string | null,
+): (c: {
+  path: string;
+  parent: string | null;
+}) => Pick<Card, "parent" | "children"> {
+  const parents = Array.from(
+    new Set(cards.flatMap((c) => (c.parent === null ? [] : [c.parent]))),
+  );
+  const titles = new Map<string, string>();
+  if (parents.length > 0)
+    for (const r of sql
+      .exec<{ path: string; title: string }>(
+        `SELECT path, title FROM record_issues
+         WHERE kind = 'issue' AND path IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(parents),
+      )
+      .toArray())
+      titles.set(r.path, r.title);
+  const children = new Map<string, { total: number; closed: number }>();
+  if (cards.length > 0 && KEY.test(column))
+    for (const r of sql
+      .exec<{ parent: string; total: number; closed: number }>(
+        `SELECT parent, COUNT(*) AS total,
+           SUM(CASE WHEN ? IS NOT NULL AND CAST(COALESCE(json_extract(front, '$."${column}"[0]'),
+             json_extract(front, '$."${column}"')) AS TEXT) = ? THEN 1 ELSE 0 END) AS closed
+         FROM record_issues
+         WHERE kind = 'issue' AND parent IN (SELECT value FROM json_each(?))
+         GROUP BY parent`,
+        closed,
+        closed,
+        JSON.stringify(cards.map((c) => c.path)),
+      )
+      .toArray())
+      children.set(r.parent, { total: r.total, closed: r.closed });
+  return (c) => ({
+    parent:
+      c.parent === null
+        ? null
+        : { path: c.parent, title: titles.get(c.parent) ?? null },
+    children: children.get(c.path) ?? null,
+  });
+}
+
 function commentsOf(
   sql: SqlStorage,
   paths: string[],
@@ -2186,8 +2249,9 @@ function readAssigned(
       front: string;
       at: number;
       branch: string | null;
+      parent: string | null;
     }>(
-      `SELECT path, project, title, front, at, branch FROM record_issues
+      `SELECT path, project, title, front, at, branch, parent FROM record_issues
        WHERE kind = 'issue' AND (project = ? OR (${range.where}))
          AND COALESCE(${first("front", column)}, '') != ?
          AND EXISTS (SELECT 1 FROM json_each(front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?)
@@ -2203,6 +2267,7 @@ function readAssigned(
     sql,
     rows.map((r) => r.path),
   );
+  const family = familyOf(sql, rows, column, schema?.state.closed ?? null);
   return rows.map((r) => {
     const front = JSON.parse(r.front) as Record<string, unknown>;
     const one = (k: string | undefined) =>
@@ -2222,6 +2287,7 @@ function readAssigned(
       updated: new Date(r.at).toISOString(),
       branch: r.branch,
       ...cardTalk(talk.get(r.path), r.at),
+      ...family(r),
     };
   });
 }
