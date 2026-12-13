@@ -59,7 +59,7 @@ function schemaOf(db: DatabaseSync): string[] {
         `table ${o.name}(${cols
           .map(
             (c) =>
-              `${c.name} ${c.type}${c.nn ? " not null" : ""}${c.d !== null ? ` default ${c.d}` : ""}${c.pk ? ` pk${c.pk}` : ""}`,
+              `${c.name} ${c.type}${c.nn !== 0 ? " not null" : ""}${c.d !== null ? ` default ${c.d}` : ""}${c.pk !== 0 ? ` pk${c.pk}` : ""}`,
           )
           .sort()
           .join(", ")})`,
@@ -103,7 +103,7 @@ export function schemaDrift(wrangler: string): string[] {
       const db = new DatabaseSync(join(doDir, cls, f), { readOnly: true });
       try {
         const applied = appliedOf(db);
-        if (!applied) continue; // never woken by code with migrations: it upgrades when it is
+        if (applied === "") continue; // never woken by code with migrations: it upgrades when it is
         if (!groups.has(applied)) groups.set(applied, []);
         groups.get(applied)!.push({ file: f, schema: schemaOf(db) });
       } finally {
@@ -120,7 +120,7 @@ export function schemaDrift(wrangler: string): string[] {
           [...x].filter((l) => !y.has(l));
         const missing = only(a, b),
           extra = only(b, a);
-        if (missing.length || extra.length)
+        if (missing.length > 0 || extra.length > 0)
           diffs.push(
             `${cls}: ${o.file} differs from ${first.file}: ${[...missing.map((l) => `only in the first: ${l}`), ...extra.map((l) => `only in the second: ${l}`)].join("; ")}`,
           );
@@ -131,11 +131,11 @@ export function schemaDrift(wrangler: string): string[] {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const wrangler = process.argv[2];
-  if (!wrangler) {
+  const wrangler = process.argv[2] ?? "";
+  if (wrangler === "") {
     console.error("usage: node tests/upgrade/schema.ts <wrangler state dir>");
     process.exit(2);
   }
   const d = schemaDrift(wrangler);
-  console.log(d.length ? d.join("\n") : "no drift");
+  console.log(d.length > 0 ? d.join("\n") : "no drift");
 }

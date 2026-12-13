@@ -21,10 +21,17 @@ import type { Page } from "playwright-core";
 import { servePort } from "../port.ts";
 import { startMockIdp } from "./mock-idp.ts";
 
+/** The environment variable `k`, or `fallback` where it's unset or empty. */
+const envOr = (k: string, fallback: string): string => {
+  const v = process.env[k] ?? "";
+  return v !== "" ? v : fallback;
+};
 const PORT = process.argv.includes("--serve")
   ? await servePort()
-  : Number(process.env.PORT || 8795);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || "signin-test-token";
+  : Number(envOr("PORT", "8795"));
+const TOKEN = envOr("ACCEPTANCE_TOKEN", "signin-test-token");
+/** The browser's CDP endpoint, or "" for none. */
+const PROGRAM_BROWSER = process.env.PROGRAM_BROWSER ?? "";
 const BASE = `http://127.0.0.1:${PORT}`;
 const CLAIM = (await import("node:crypto"))
   .randomBytes(32)
@@ -54,7 +61,7 @@ async function check(name: string, fn: () => unknown) {
     console.log(`FAIL ${name}: ${(e as Error).stack ?? (e as Error).message}`);
   }
 }
-const expect: (c: unknown, msg: string) => asserts c = (c, msg) => {
+const expect: (c: boolean, msg: string) => asserts c = (c, msg) => {
   if (!c) throw new Error(msg);
 };
 
@@ -176,10 +183,10 @@ class Jar {
 interface ReqOpts {
   /** The session's cookies; none (absent or undefined) sends none. */
   jar?: Jar | undefined;
-  form?: Record<string, string>;
+  form?: Record<string, string> | undefined;
   json?: unknown;
-  auth?: string;
-  origin?: string;
+  auth?: string | undefined;
+  origin?: string | undefined;
 }
 async function req(
   method: string,
@@ -187,18 +194,18 @@ async function req(
   { jar, form, json, auth, origin = BASE }: ReqOpts = {},
 ) {
   const headers: Record<string, string> = {};
-  if (jar?.m.size) headers.cookie = jar.header();
-  if (auth) headers.authorization = auth;
+  if (jar !== undefined && jar.m.size > 0) headers.cookie = jar.header();
+  if (auth !== undefined) headers.authorization = auth;
   let body: string | null = null;
-  if (form) {
+  if (form !== undefined) {
     headers["content-type"] = "application/x-www-form-urlencoded";
     body = new URLSearchParams(form).toString();
   }
-  if (json) {
+  if (json !== undefined) {
     headers["content-type"] = "application/json";
     body = JSON.stringify(json);
   }
-  if (method !== "GET" && origin) headers.origin = origin;
+  if (method !== "GET" && origin !== "") headers.origin = origin;
   const res = await fetch(url.startsWith("http") ? url : BASE + url, {
     method,
     headers,
@@ -217,7 +224,7 @@ const refused = (to: string, reason: string, provider: string, as?: string) => {
       u.searchParams.get("provider") === provider,
     `expected refused ${reason}/${provider}: ${to}`,
   );
-  if (as)
+  if (as !== undefined)
     expect(
       u.searchParams.get("as") === as,
       `refused as ${u.searchParams.get("as")}, expected ${as}`,
@@ -244,16 +251,16 @@ const api = async (
 ): Promise<{ status: number; body: ApiBody }> => {
   const res = await req(method, path, { json: body, auth });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  return { status: res.status, body: text !== "" ? JSON.parse(text) : null };
 };
 
 /** Start a flow, consent as `user` at the mock IdP; returns the callback URL and the jar. */
 interface FlowOpts {
   /** A fresh jar when absent or undefined. */
   jar?: Jar | undefined;
-  intent?: string;
-  code?: string;
-  next?: string;
+  intent?: string | undefined;
+  code?: string | undefined;
+  next?: string | undefined;
 }
 async function toCallback(
   provider: string,
@@ -263,9 +270,9 @@ async function toCallback(
   const r = await req("POST", `/signin/${provider}`, {
     jar,
     form: {
-      ...(intent ? { intent } : {}),
-      ...(code ? { code } : {}),
-      ...(next ? { next } : {}),
+      ...(intent !== undefined ? { intent } : {}),
+      ...(code !== undefined ? { code } : {}),
+      ...(next !== undefined ? { next } : {}),
     },
   });
   expect(r.status === 303, `start: ${r.status}`);
@@ -311,14 +318,14 @@ const child: ChildProcess | null = process.argv.includes("--serve")
 // Every exit path (a signal from bounded.sh included) stops the serve's whole process group, so
 // no wrangler or workerd outlives this run.
 process.on("exit", () => {
-  if (child)
+  if (child !== null)
     try {
       process.kill(-child.pid!, "SIGTERM");
     } catch {}
 });
 const stop = () => {
   void idp.close();
-  if (child)
+  if (child !== null)
     try {
       process.kill(-child.pid!, "SIGTERM");
     } catch {}
@@ -387,7 +394,7 @@ try {
         .getSetCookie()
         .find((c) => c.startsWith("githost_claim="));
       expect(
-        set && /HttpOnly/i.test(set) && /Max-Age=\d+/.test(set),
+        set !== undefined && /HttpOnly/i.test(set) && /Max-Age=\d+/.test(set),
         `claim cookie: ${set}`,
       );
       const page = await req("GET", "/signin/claim", { jar });
@@ -407,7 +414,7 @@ try {
     },
   );
 
-  if (process.env.PROGRAM_BROWSER) await browserFlows();
+  if (PROGRAM_BROWSER !== "") await browserFlows(PROGRAM_BROWSER);
   else {
     console.log(
       "SKIP real-browser flows: $PROGRAM_BROWSER is not set; claiming over HTTP instead",
@@ -524,7 +531,7 @@ try {
     async () => {
       const f = await signIn("github", "eve");
       refused(f.to, "domain", "github", "eve@elsewhere.test");
-      expect(!(await me(f.jar)), "signed in anyway");
+      expect((await me(f.jar)) === null, "signed in anyway");
       expect(!f.jar.m.has("githost_join"), "a join cookie was set");
     },
   );
@@ -676,7 +683,7 @@ try {
       replay.m.set("githost_signin", cookie!);
       r = await req("GET", f.callback, { jar: replay });
       expect(loc(r) === "/signin?error=code", `replay: ${loc(r)}`);
-      expect(!(await me(replay)), "replay signed in");
+      expect((await me(replay)) === null, "replay signed in");
     },
   );
 
@@ -691,7 +698,7 @@ try {
       for (const [user, code] of cases) {
         const f = await signIn("oidc", user);
         expect(f.to === `/signin?error=${code}`, `${user}: ${f.to}`);
-        expect(!(await me(f.jar)), `${user} signed in`);
+        expect((await me(f.jar)) === null, `${user} signed in`);
       }
     },
   );
@@ -800,7 +807,7 @@ try {
     async () => {
       const f = await signIn("github", "bob");
       const v = f.jar.m.get("githost_session");
-      expect(v, "no session cookie");
+      expect(v !== undefined, "no session cookie");
       const res = await fetch(`${BASE}/api/me`, {
         headers: { cookie: `__Host-githost_session=${v}` },
       });
@@ -863,8 +870,8 @@ try {
 } finally {
   stop();
 }
-console.log(failures ? `${failures} FAILED` : "all passed");
-process.exit(failures ? 1 : 0);
+console.log(failures > 0 ? `${failures} FAILED` : "all passed");
+process.exit(failures > 0 ? 1 : 0);
 
 // ---- The real browser: claim, choose a username, set the policy; then a person joins and links.
 var adaJar: Jar | undefined;
@@ -879,7 +886,8 @@ declare const window: {
   };
 };
 declare const document: unknown;
-async function browserFlows() {
+/** The flows in the browser at CDP endpoint `cdp`. */
+async function browserFlows(cdp: string) {
   const { chromium } = createRequire(join(root, "package.json"))(
     "playwright-core",
   ) as typeof import("playwright-core");
@@ -887,7 +895,7 @@ async function browserFlows() {
     require.resolve("axe-core/axe.min.js"),
     "utf8",
   );
-  const browser = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER!);
+  const browser = await chromium.connectOverCDP(cdp);
   // On a failed wait, say where the page is and what it shows.
   const where = async (page: Page) =>
     `at ${page.url()}: ${(
@@ -907,9 +915,9 @@ async function browserFlows() {
       });
   // SIGNIN_SHOTS=<dir>: frames of each page for design review, light and dark at 1440 and 390
   // wide, taken as screencast frames (they don't hold the display awake as screenshots do).
-  const shots = process.env.SIGNIN_SHOTS;
+  const shots = process.env.SIGNIN_SHOTS ?? "";
   const frame = async (page: Page, name: string) => {
-    if (!shots) return;
+    if (shots === "") return;
     const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(shots, { recursive: true });
     const size = page.viewportSize();
@@ -920,8 +928,9 @@ async function browserFlows() {
         await page.waitForTimeout(150);
         // One screencast frame per shot (a fresh session per size, so the first frame is this size).
         const shot = await page.context().newCDPSession(page);
-        const data = await new Promise<string | null>((resolve) => {
-          const t = setTimeout(() => resolve(null), 5000);
+        // The frame's PNG in base64, or "" for none.
+        const data = await new Promise<string>((resolve) => {
+          const t = setTimeout(() => resolve(""), 5000);
           shot.once("Page.screencastFrame", (f) => {
             clearTimeout(t);
             shot
@@ -938,7 +947,7 @@ async function browserFlows() {
         await shot.send("Page.stopScreencast").catch(() => {});
         await shot.detach().catch(() => {});
         // Frames are for review, never a reason to fail the flow.
-        if (!data) {
+        if (data === "") {
           console.log(`WARN no frame for ${name} at ${width} ${scheme}`);
           continue;
         }
@@ -947,7 +956,7 @@ async function browserFlows() {
           Buffer.from(data, "base64"),
         );
       }
-    if (size) await page.setViewportSize(size);
+    if (size !== null) await page.setViewportSize(size);
     await page.emulateMedia({ colorScheme: null });
   };
   const axe = async (page: Page, what: string) => {
@@ -968,7 +977,7 @@ async function browserFlows() {
       });
       return r.violations.map((x) => `${x.id}: ${x.help}`);
     });
-    expect(!v.length, `${what} isn't axe-clean: ${v.join("; ")}`);
+    expect(v.length === 0, `${what} isn't axe-clean: ${v.join("; ")}`);
     await frame(page, what.replace(/\W+/g, "-"));
   };
   try {

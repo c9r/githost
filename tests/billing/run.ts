@@ -65,16 +65,16 @@ interface Call {
   path: string;
   form: Record<string, string>;
   headers: IncomingHttpHeaders;
-  mockStatus?: number;
+  mockStatus?: number | undefined;
 }
 interface Sub {
   customer: string | null;
   status: string;
   price: string;
-  metadata?: Record<string, string>;
-  cancelAtPeriodEnd?: boolean;
-  created?: number;
-  periodEnd?: number;
+  metadata?: Record<string, string> | undefined;
+  cancelAtPeriodEnd?: boolean | undefined;
+  created?: number | undefined;
+  periodEnd?: number | undefined;
 }
 interface User {
   login: string;
@@ -119,7 +119,7 @@ async function check(name: string, fn: () => Promise<void>) {
     console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
-function expect(c: unknown, msg: string): asserts c {
+function expect(c: boolean, msg: string): asserts c {
   if (!c) throw new Error(msg);
 }
 const eq = (a: unknown, b: unknown, what: string) =>
@@ -254,7 +254,7 @@ const proxy = createServer(async (req, res) => {
         });
       }
       const s = subs.get(sub);
-      if (!s)
+      if (s === undefined)
         return send(404, {
           error: {
             message: `No such subscription: '${sub}'`,
@@ -268,25 +268,28 @@ const proxy = createServer(async (req, res) => {
       v.customer = s.customer;
       v.status = s.status;
       v.metadata = s.metadata ?? {};
-      v.cancel_at_period_end = !!s.cancelAtPeriodEnd;
+      v.cancel_at_period_end = s.cancelAtPeriodEnd === true;
       v.created = s.created ?? 1_700_000_000;
       const item = v.items.data[0];
-      if (!item) throw new Error("stripe-mock's subscription has no item");
+      if (item === undefined)
+        throw new Error("stripe-mock's subscription has no item");
       item.price.id = s.price;
       item.current_period_end = s.periodEnd ?? 1_900_000_000;
       return send(200, v);
     }
     if (req.method === "DELETE" && sub !== undefined) {
       const s = subs.get(sub);
-      if (s) s.status = "canceled";
+      if (s !== undefined) s.status = "canceled";
       return send(200, { ...m.json, id: sub, status: "canceled" });
     }
     if (req.method === "POST" && url.pathname === "/v1/customers") {
       // stripe-mock gives every customer the same id; Stripe gives each its own (and the same
       // one again for a repeated Idempotency-Key).
-      const key = req.headers["idempotency-key"] as string | undefined;
-      const id = (key && customersByKey.get(key)) || `cus_t${++seq}`;
-      if (key) customersByKey.set(key, id);
+      // An empty Idempotency-Key is none.
+      const key = (req.headers["idempotency-key"] as string | undefined) ?? "";
+      const id =
+        (key !== "" ? customersByKey.get(key) : undefined) ?? `cus_t${++seq}`;
+      if (key !== "") customersByKey.set(key, id);
       return send(200, {
         ...m.json,
         id,
@@ -366,7 +369,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 }
 
 interface HttpOpts {
-  auth?: string | null;
+  auth?: string | undefined;
   body?: unknown;
   headers?: Record<string, string>;
   raw?: string;
@@ -374,10 +377,10 @@ interface HttpOpts {
 async function http(
   method: string,
   path: string,
-  { auth = null, body, headers = {}, raw }: HttpOpts = {},
+  { auth, body, headers = {}, raw }: HttpOpts = {},
 ) {
   const h: Record<string, string> = { ...headers };
-  if (auth) h.authorization = auth;
+  if (auth !== undefined) h.authorization = auth;
   if (body !== undefined) h["content-type"] = "application/json";
   const res = await fetch(`${BASE}${path}`, {
     method,
@@ -572,7 +575,10 @@ await check(
       `url ${r.json.url}`,
     );
     const c = lastCall("POST", "/v1/customers");
-    expect(c && c.mockStatus === 200, "stripe-mock accepted the customer");
+    expect(
+      c !== undefined && c.mockStatus === 200,
+      "stripe-mock accepted the customer",
+    );
     eq(
       c.form["metadata[githost_account]"],
       alice.login,
@@ -591,7 +597,10 @@ await check(
     eq(c.headers["stripe-version"], "2026-11-18.endive", "Stripe-Version");
     eq(c.headers.authorization, `Bearer ${SECRET_KEY}`, "authorization");
     const s = lastCall("POST", "/v1/checkout/sessions");
-    expect(s && s.mockStatus === 200, "stripe-mock accepted the session");
+    expect(
+      s !== undefined && s.mockStatus === 200,
+      "stripe-mock accepted the session",
+    );
     const customer = s.form.customer;
     aliceCustomer = customer ?? null;
     expect(
@@ -1355,9 +1364,11 @@ async function page(
     headers: {
       cookie,
       origin: BASE,
-      ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+      ...(form !== undefined
+        ? { "content-type": "application/x-www-form-urlencoded" }
+        : {}),
     },
-    body: form ? new URLSearchParams(form).toString() : null,
+    body: form !== undefined ? new URLSearchParams(form).toString() : null,
   });
   const html = await res.text();
   // The page's words, without markup (Astro separates interpolations with comments).
@@ -1441,7 +1452,9 @@ await check(
 );
 
 console.log(
-  failures ? `\n${failures} check(s) failed` : "\nall billing checks passed",
+  failures > 0
+    ? `\n${failures} check(s) failed`
+    : "\nall billing checks passed",
 );
 // BILLING_HOLD=1: keep the host up afterwards (accounts in several billing states) to look at the
 // pages, until stopped; it prints where and as whom.
@@ -1451,4 +1464,4 @@ if (process.env.BILLING_HOLD === "1") {
   );
   await new Promise(() => {});
 }
-process.exit(failures ? 1 : 0);
+process.exit(failures > 0 ? 1 : 0);

@@ -70,7 +70,7 @@ export interface GhCtx {
     name: string,
     fn: () => unknown,
   ) => Promise<void>;
-  expect: (c: unknown, msg: string) => asserts c;
+  expect: (c: boolean, msg: string) => asserts c;
   eq: (a: unknown, b: unknown, what: string) => void;
   root: string;
 }

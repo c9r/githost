@@ -70,11 +70,10 @@ const sha256 = (file: string): string =>
   createHash("sha256").update(readFileSync(file)).digest("hex");
 
 export function cacheDir(): string {
-  if (process.env.GITHOST_STRIPE_CACHE) return process.env.GITHOST_STRIPE_CACHE;
-  return join(
-    process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),
-    "githost-stripe",
-  );
+  const given = process.env.GITHOST_STRIPE_CACHE ?? "";
+  if (given !== "") return given;
+  const xdg = process.env.XDG_CACHE_HOME ?? "";
+  return join(xdg !== "" ? xdg : join(homedir(), ".cache"), "githost-stripe");
 }
 
 /** The path of the verified pinned tool, downloading it first if the cache lacks it. */
@@ -82,7 +81,8 @@ export function toolPath(name: string): string {
   const t = TOOLS[name];
   const plat = `${process.platform}_${process.arch}`;
   const want = t?.sha256[plat];
-  if (!want) throw new Error(`no pinned ${name} for ${plat}`);
+  if (t === undefined || want === undefined)
+    throw new Error(`no pinned ${name} for ${plat}`);
   const asset = t.asset(t.version, process.platform, process.arch);
   const dir = join(cacheDir(), name, t.version);
   const archive = join(dir, asset);
@@ -132,7 +132,7 @@ export function toolPath(name: string): string {
   return bin;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     console.log(toolPath(process.argv[2] ?? "stripe-mock"));
   } catch (e) {
