@@ -37,7 +37,9 @@ githost works on any of them. A push over the limit is refused at Cloudflare's e
 **What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs, and they stop after 10 idle minutes. Clones stream from R2 without starting a container. [What a deployment is](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 
 **On your machine:**
-- git, and Node.js 24 (24.15 or later) or 26, the current LTS lines (it runs githost's TypeScript scripts directly) with pnpm 12.29.0, the version the repository pins (`packageManager` in package.json): `corepack enable` gives you it, and another pnpm switches to it
+- git
+- Node.js 24 (24.15 or later) or 26, the current LTS lines. It runs GitHost's TypeScript scripts directly.
+- pnpm 12.29.0, the version the repository pins (`packageManager` in package.json). `corepack enable` gives you it, and another pnpm switches to it.
 - Rust, through [rustup](https://rustup.rs), with the WebAssembly target: `rustup target add wasm32-unknown-unknown`. The gateway's git protocol code is Rust compiled to WebAssembly, and it's built on your machine.
 
 You don't need Docker. The engine and CI runner images are built by this repository's GitHub Actions ([images](#container-images)).
@@ -50,7 +52,13 @@ cd githost
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
 ```
 
-Deploy `main` until the first release is tagged. After that, check out a release tag (see [Upgrading](upgrading.md#upgrades)).
+Then check out the newest release, which `git tag --sort=-v:refname | head -1` names:
+
+```sh
+git checkout v0.5.3
+```
+
+Releases are made only on commits that passed GitHost's acceptance battery; `main` between them isn't. Moving to a later release is in [Upgrading](upgrading.md#upgrades).
 
 Installing normally also builds the native engine and runner for local development, which takes a few minutes and isn't needed to deploy. `GITHOST_SKIP_PREBUILD=1` skips that build. `pnpm selfhost` builds only what it deploys.
 
@@ -150,8 +158,6 @@ pnpm selfhost --rotate INTERNAL_SECRET
 | `ACCEPTANCE_TOKEN` | The acceptance interface's token, when it's on. The new one is printed once. |
 
 A sign-in provider's client secret comes from the provider. Generate a new one there, then set it with `pnpm exec wrangler secret put AUTH_GITHUB_CLIENT_SECRET -c wrangler.selfhost.jsonc` in `apps/gateway` (or the Google or OIDC equivalent).
-
-> **Rotate `INTERNAL_SECRET` when you upgrade past githost dd4e1976.** Earlier CI runners held it in their environment, and a workflow could read it wherever jobs ran without a sandbox. So anyone who could push a workflow to your instance may have it, and with it, every repository, CI secret and stored object was reachable. `pnpm selfhost --rotate INTERNAL_SECRET` sets a new one. The runner now derives its own credential from it, so nothing else changes. While you're at it, rotate the CI secrets of any repository whose workflows untrusted people could change. CHANGELOG.md flags this.
 
 ## Container images
 
