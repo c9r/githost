@@ -774,6 +774,23 @@ export async function run(t: Helpers): Promise<void> {
           `from names ${what}`,
         );
       }
+      // A branch that doesn't exist, without from: 404, naming from as the way to start it.
+      const { out: missing } = await tool(w, "commit_files", {
+        repo,
+        branch: "not-yet",
+        expect: main,
+        message: "x",
+        edits: [{ path: "x.md", content: "x\n" }],
+      });
+      eq(
+        [missing.isError, missing.structuredContent.status],
+        [true, 404],
+        "no such branch",
+      );
+      expect(
+        /start it with from/.test(missing.structuredContent.error),
+        `names from: ${missing.structuredContent.error}`,
+      );
       const forkName = `mcp-fork-${base}`;
       const forked = await call("POST", `${V}/forks`, {
         auth: bearer(rd),
