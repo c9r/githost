@@ -107,6 +107,21 @@ import { tenantStub } from "./env";
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
 
+/** `?limit=`, at most `max`; missing or 0 asks for `def`. */
+const limitParam = (url: URL, def: number, max: number): number => {
+  const n = intParam(url.searchParams.get("limit"), def, max);
+  return n > 0 ? n : def;
+};
+
+/**
+ * The account whose agent list holds an agent of `owner`: the owner, unless it's the acceptance
+ * org (which keeps none). An owner given as "" has none, as it always had.
+ */
+const listingOwner = (owner: string | null): string | undefined =>
+  owner === null || owner === "" || owner.toLowerCase() === ACCEPTANCE_ORG
+    ? undefined
+    : owner;
+
 /** Git path: `/<name>.git` for acceptance repositories, `/<owner>/<name>.git` otherwise. */
 const gitPath = (r: RepoRef) =>
   r.handle === r.name ? `/${r.name}.git` : `/${r.owner}/${r.name}.git`;
@@ -150,7 +165,7 @@ async function engineJson<T>(
   payload: Record<string, unknown>,
 ): Promise<T> {
   const res = await engine(env, repo, action, packs, payload);
-  const v = (await res.json()) as T & { error?: string };
+  const v = await res.json<T & { error?: string }>();
   if (res.status === 404) fail(404, v.error ?? "not found");
   if (!res.ok) fail(502, `engine: ${v.error ?? res.status}`);
   return v;
@@ -179,7 +194,7 @@ async function repoCtx(
   fresh = false,
 ): Promise<Ctx> {
   const rn = parseRepo(name);
-  if (!rn) fail(404, "repository not found");
+  if (rn === null) fail(404, "repository not found");
   // Handlers check their own actions later: a write asks the owner fresh (Want.write), and so does
   // the repository's own GET, which reports the caller's role (Want.fresh).
   const auth = await authorize(env, req, rn!, {
@@ -232,7 +247,7 @@ const need = (c: Ctx, action: Action, ref?: string): void => {
     fail(
       d.status === 401 ? 401 : d.status,
       d.reason,
-      d.hint ? { hint: d.hint } : {},
+      d.hint !== undefined ? { hint: d.hint } : {},
     );
 };
 
@@ -253,7 +268,9 @@ async function commitSubject(c: Ctx, oid: string): Promise<string | null> {
       (c.state ?? (await c.stub.stateFor([]))).packs,
       { oids: [oid] },
     );
-    return commit?.message.split("\n")[0]?.slice(0, 200) || null;
+    // No commit and an empty first line both mean no subject.
+    const subject = commit?.message.split("\n")[0]?.slice(0, 200) ?? "";
+    return subject !== "" ? subject : null;
   } catch {
     return null;
   }
@@ -270,7 +287,7 @@ export async function commitSubjects(
   oids: string[],
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  if (!oids.length) return out;
+  if (oids.length === 0) return out;
   try {
     const commits = await engineJson<(Commit | null)[]>(
       env,
@@ -281,8 +298,9 @@ export async function commitSubjects(
     );
     for (const [i, c] of commits.entries()) {
       const oid = oids[i];
-      const s = c?.message.split("\n")[0]?.slice(0, 200);
-      if (oid !== undefined && s) out.set(oid, s);
+      // No commit and an empty first line both mean no subject.
+      const s = c?.message.split("\n")[0]?.slice(0, 200) ?? "";
+      if (oid !== undefined && s !== "") out.set(oid, s);
     }
   } catch {
     // default titles
@@ -299,7 +317,7 @@ export function shownLogRow<T extends { ref: string; reason: string }>(
   r: T,
 ): T & { pull_request?: number } {
   const m = /^refs\/reviews\/(\d+)$/.exec(r.ref);
-  return m
+  return m !== null
     ? {
         ...r,
         ref: `refs/pull/${m[1]}/head`,
@@ -367,7 +385,8 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
     stub: c.stub,
     actor: actor(c),
     admin: c.p.admin,
-    actorId: c.auth.subject.id || null,
+    // An id of 0 (anonymous) means none (the deferred id-0 item: kept as it was).
+    actorId: c.auth.subject.id !== 0 ? c.auth.subject.id : null,
     can: (action: Action, ref?: string) => c.auth.can(action, ref).ok,
     decide: (action: Action, ref?: string) => c.auth.can(action, ref),
     teams: teamsOf(c.auth.subject, c.ref.owner),
@@ -383,7 +402,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
           kind: kindOf(g.type),
         }));
         if (
-          c.p.name &&
+          c.p.name !== "" &&
           !out.some((x) => x.login.toLowerCase() === c.p.name.toLowerCase())
         )
           out.push({ login: c.p.name, kind: c.p.kind });
@@ -409,19 +428,21 @@ async function repoRoutes(
   name: string,
   rest: string[],
 ): Promise<Response> {
+  // Empty and missing path segments mean the same here (`/api/repos/x/` is the repository): absent.
+  const seg = (i: number) => (rest[i] === "" ? undefined : rest[i]);
+  const [a, b, d] = [seg(0), seg(1), seg(2)];
   const c = await repoCtx(
     env,
     req,
     url,
     name,
-    !rest[0] && req.method === "GET",
+    a === undefined && req.method === "GET",
   );
   const p = c.p;
   const q = url.searchParams;
   const m = req.method;
-  const [a, b, d] = rest;
 
-  if (!a && m === "GET") {
+  if (a === undefined && m === "GET") {
     // Reading the repository (every repository page does): start its engine (prewarm.ts).
     prewarm(env, c.key, c.auth.subject);
     // Plans: the owner's warnings, for the repository's administrators (the header's banner),
@@ -471,7 +492,7 @@ async function repoRoutes(
             refs: g.refs,
           })),
       teams: inside && orgView ? info.teams : null,
-      ...(warnings.length
+      ...(warnings.length > 0
         ? {
             plan_warnings: warnings,
             plan_page: planPage(
@@ -482,7 +503,7 @@ async function repoRoutes(
         : {}),
     });
   }
-  if (!a && m === "DELETE") {
+  if (a === undefined && m === "DELETE") {
     // Administrators (and tokens with administration:write), as on GitHub.
     need(c, "members:admin");
     if (c.ref.owner.toLowerCase() === ACCEPTANCE_ORG)
@@ -502,7 +523,7 @@ async function repoRoutes(
     if (r === "missing") fail(404, "no such repository");
     return new Response(null, { status: 204 });
   }
-  if (!a && m === "PATCH") {
+  if (a === undefined && m === "PATCH") {
     need(c, "members:admin");
     const v = await body(req);
     if (v.visibility !== "private" && v.visibility !== "public")
@@ -519,7 +540,7 @@ async function repoRoutes(
       visibility: v.visibility,
     });
   }
-  if (a === "grants" && b && (m === "PUT" || m === "DELETE")) {
+  if (a === "grants" && b !== undefined && (m === "PUT" || m === "DELETE")) {
     need(c, "members:admin");
     if (m === "DELETE") {
       if ((await c.stub.removeCollaborator(b, actor(c))) !== null)
@@ -531,7 +552,7 @@ async function repoRoutes(
     const refs =
       v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
     const [acct] = await accountsForWrite(env, [b]);
-    if (!acct || acct.type === "Organization")
+    if (acct === undefined || acct.type === "Organization")
       fail(404, "no such user or agent");
     // Threat review H6, as on /api/v3: an invitation they accept, unless they may be added at once.
     const ic = {
@@ -574,7 +595,12 @@ async function repoRoutes(
       refs,
     });
   }
-  if (a === "teams" && b && !d && (m === "PUT" || m === "DELETE")) {
+  if (
+    a === "teams" &&
+    b !== undefined &&
+    d === undefined &&
+    (m === "PUT" || m === "DELETE")
+  ) {
     need(c, "members:admin");
     if (c.auth.policy!.ownerType !== "Organization")
       fail(422, "only organization repositories have team grants");
@@ -582,11 +608,11 @@ async function repoRoutes(
     const role = m === "DELETE" ? null : parseRole((await body(req)).role);
     if ((await setTeamGrant(env, c.ref, b, role, actor(c))) === "no team")
       fail(404, "no such team");
-    return role
+    return role !== null
       ? json({ slug: b, permission: role })
       : new Response(null, { status: 204 });
   }
-  if (a === "protected" && !b && m === "PUT") {
+  if (a === "protected" && b === undefined && m === "PUT") {
     need(c, "settings:write");
     const pats = patterns((await body(req)).patterns, "patterns");
     await c.stub.setProtected(pats, actor(c));
@@ -609,7 +635,7 @@ async function repoRoutes(
       rest.slice(1),
     );
   }
-  if (a === "refs" && !b && m === "GET") {
+  if (a === "refs" && b === undefined && m === "GET") {
     need(c, "contents:read");
     const s = await state(c);
     // refs/pull/<n>/head is advertised to git but derived from the pull requests: not listed here;
@@ -619,7 +645,8 @@ async function repoRoutes(
     const pullAt = new Map<string, number>();
     for (const r of s.refs) {
       const n = /^refs\/pull\/(\d+)\/head$/.exec(r.name)?.[1];
-      if (n) pullAt.set(r.oid, Math.max(Number(n), pullAt.get(r.oid) ?? 0));
+      if (n !== undefined)
+        pullAt.set(r.oid, Math.max(Number(n), pullAt.get(r.oid) ?? 0));
     }
     return json(
       s.refs
@@ -638,14 +665,15 @@ async function repoRoutes(
         })),
     );
   }
-  if (a === "log" && !b && m === "GET") {
+  if (a === "log" && b === undefined && m === "GET") {
     need(c, "contents:read");
-    const before = q.get("before");
+    // Empty and missing mean the same: from the newest.
+    const before = q.get("before") ?? "";
     return json(
       (
         await c.stub.history(
           intParam(q.get("limit"), 50, 1000),
-          before ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null,
+          before !== "" ? intParam(before, 0, Number.MAX_SAFE_INTEGER) : null,
         )
       ).map(shownLogRow),
     );
@@ -656,7 +684,7 @@ async function repoRoutes(
     need(c, "contents:read");
     const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
     const r = await c.stub.recordBoard(project);
-    if (!r)
+    if (r === null)
       fail(
         404,
         "this repository has no record: add .githost/config to its default branch",
@@ -687,14 +715,14 @@ async function repoRoutes(
       },
       path,
     );
-    if (!r)
+    if (r === null)
       fail(
         404,
         `no decision at ${path}: a decision is a Markdown file in a folder \`decisions:\` names in .githost/config`,
       );
     return json(r);
   }
-  if (a === "record" && !b && m === "GET") {
+  if (a === "record" && b === undefined && m === "GET") {
     // The record (repo/record.ts, docs/api/record.md "Record"): one Repo DO read, computed after ref
     // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For you"
     // lines, for the repository's administrators only.
@@ -707,7 +735,7 @@ async function repoRoutes(
       },
       project,
     );
-    if (!r)
+    if (r === null)
       fail(
         404,
         "this repository has no record: add .githost/config to its default branch",
@@ -730,14 +758,15 @@ async function repoRoutes(
       repo: c.repo,
       key: c.key,
       stub: c.stub,
-      state: (names) => (names ? c.stub.stateFor(names) : state(c)),
+      state: (names) =>
+        names !== undefined ? c.stub.stateFor(names) : state(c),
       isProtected: (ref) => matchesAny(ref, c.auth.policy?.protected ?? []),
     },
     url,
     rest,
   );
-  if (code) return code;
-  if (a === "events" && !b && m === "GET")
+  if (code !== null) return code;
+  if (a === "events" && b === undefined && m === "GET")
     return events(
       env,
       url,
@@ -752,7 +781,7 @@ async function repoRoutes(
       `/${rest.join("/")}`,
       collabCtx(req, c, url),
     );
-    if (res) return res;
+    if (res !== null) return res;
   }
   if (
     a === "issues" ||
@@ -768,7 +797,7 @@ async function repoRoutes(
       `/${rest.join("/")}`,
       collabCtx(req, c, url),
     );
-    if (res) return res;
+    if (res !== null) return res;
   }
 
   return fail(404, "not found");
@@ -845,7 +874,7 @@ function namePage<T extends { name: string }>(
 ): Response {
   const res = json(rows);
   const last = rows.at(-1);
-  if (rows.length === limit && last) {
+  if (rows.length === limit && last !== undefined) {
     const next = new URL(url);
     next.searchParams.set("after", last.name);
     res.headers.set("link", `<${next.pathname}${next.search}>; rel="next"`);
@@ -862,12 +891,16 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const name = str(v.name, "name", 100);
       const token = str(v.token, "token", 1000);
       const t = parseToken(token);
-      if (!t || t.kind !== "p" || t.login.toLowerCase() !== name.toLowerCase())
+      if (
+        t === null ||
+        t.kind !== "p" ||
+        t.login.toLowerCase() !== name.toLowerCase()
+      )
         fail(401, "bad name or token");
       const out = await accountStub(env, t!.login).signIn(
         await sha256Hex(token),
       );
-      if (!out)
+      if (out === null)
         fail(401, "bad name or token (sign in with a full-access token)");
       const secure = url.protocol === "https:" ? "; Secure" : "";
       return new Response(
@@ -880,14 +913,14 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
           status: 201,
           headers: {
             "content-type": "application/json",
-            "set-cookie": `${sessionCookieName(!!secure)}=${out!.session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}${secure}`,
+            "set-cookie": `${sessionCookieName(secure !== "")}=${out!.session}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}${secure}`,
           },
         },
       );
     }
     if (m === "DELETE") {
       const a = await authenticate(env, req);
-      if (a.session && a.account)
+      if (a.session !== null && a.account !== null)
         await accountStub(env, a.account.login).endSession(
           await sha256Hex(a.session),
         );
@@ -915,21 +948,22 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return repoRoutes(req, env, url, parts[1], parts.slice(2));
 
   const auth = await authenticate(env, req);
-  if (!auth.principal) return json({ error: "authentication required" }, 401);
+  if (auth.principal === null)
+    return json({ error: "authentication required" }, 401);
   csrf(req, url, auth);
   const p = auth.principal;
   // Lists and feeds: a fine-grained token's repository list narrows them (in the Tenant's query).
   const reader = readerOf(p, auth.subject);
   // Account- and org-level writes (repository ones went through can() above): a fine-grained
   // token is refused, but for the one opt-in, creating a repository (POST /api/repos).
-  if (auth.subject.token && m !== "GET" && m !== "HEAD") {
+  if (auth.subject.token !== null && m !== "GET" && m !== "HEAD") {
     const refused = fineGrainedWrite(
       auth.subject.token,
       parts[0] === "repos" && parts.length === 1 && m === "POST"
         ? "create-repository"
         : undefined,
     );
-    if (refused) fail(403, refused);
+    if (refused !== null) fail(403, refused);
   }
 
   if (
@@ -937,7 +971,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     (parts[0] === "admin" && (parts[1] === "signin" || parts[1] === "instance"))
   ) {
     const r = await signInRoutes(req, env, parts, auth);
-    if (r) return r;
+    if (r !== null) return r;
   }
   if (
     parts[0] === "me" &&
@@ -945,7 +979,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     parts.length === 2 &&
     m === "GET"
   ) {
-    if (!auth.account) fail(401, "authentication required");
+    if (auth.account === null) fail(401, "authentication required");
     return json(await accountStub(env, auth.account!.login).memberships());
   }
   // `plans: true` only on a host with plans (the UI shows its Plan settings then), and
@@ -957,7 +991,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       type: auth.account?.type ?? "User",
       id: auth.account?.id ?? 0,
       ...(plansOn(env) ? { plans: true } : {}),
-      ...(BillingStripe.stripeConfig(env) ? { billing: true } : {}),
+      ...(BillingStripe.stripeConfig(env) !== null ? { billing: true } : {}),
     });
 
   // The post-deploy call for the D1 read copies (src/mirror-sync.ts): site administrators, never a
@@ -970,7 +1004,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     m === "POST"
   ) {
     if (!p.admin) fail(403, "administrators only");
-    if (auth.subject.token)
+    if (auth.subject.token !== null)
       fail(
         403,
         "fine-grained tokens can't sync the read copies; use a session or a full-access token",
@@ -998,11 +1032,12 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       kind === "agent"
         ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG)
         : null;
+    const listing = listingOwner(owner);
     const ownerAccount =
-      owner && owner.toLowerCase() !== ACCEPTANCE_ORG
-        ? (await accountsForWrite(env, [owner])).find((x) => x.type !== "Bot")
+      listing !== undefined
+        ? (await accountsForWrite(env, [listing])).find((x) => x.type !== "Bot")
         : undefined;
-    if (owner && owner.toLowerCase() !== ACCEPTANCE_ORG && !ownerAccount)
+    if (listing !== undefined && ownerAccount === undefined)
       fail(422, "owner must be a user or organization");
     // V2: a person's agent does at most what its person can, however it was made (an
     // administrator's, a restore's): its person is its creator and chain. An org's stays a root.
@@ -1021,11 +1056,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
     // An agent of a person or org goes in its owner's list too, as one its owner made would
     // (api/agents.ts createAgent): its place reserved first, so a full list leaves no stray agent.
-    const list =
-      owner && owner.toLowerCase() !== ACCEPTANCE_ORG
-        ? accountStub(env, owner)
-        : null;
-    if (list) {
+    const list = listing !== undefined ? accountStub(env, listing) : null;
+    if (list !== null) {
       const r = await list.addAgent(name);
       if (r === "full") fail(422, "the owner has as many agents as it may");
       if (r === "exists") fail(409, "name taken");
@@ -1037,13 +1069,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       siteAdmin: kind === "human" && v.admin === true,
       name: fullName,
       bio: optStr(v.bio, "bio", 160) ?? "",
-      ...(restore
+      ...(restore !== null
         ? {
             creator: restore.creator,
             chain: restore.chain,
             grant: restore.grant,
           }
-        : person
+        : person !== null
           ? { creator: person, chain: [{ ...person, type: "User" as const }] }
           : {}),
     });
@@ -1051,9 +1083,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       await list?.dropAgent(name);
       fail(409, "name taken");
     }
-    const creator = restore
-      ? (restore.creator?.login ?? null)
-      : (person?.login ?? null);
+    const creator =
+      restore !== null
+        ? (restore.creator?.login ?? null)
+        : (person?.login ?? null);
     await list?.agentMade(name, id!, fullName, creator);
     // `"token": false`: no credential at all (a restore; people sign in through their provider).
     const t =
@@ -1072,7 +1105,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         type: kind === "human" ? "User" : "Bot",
         owner,
         token: t?.token ?? null,
-        ...(restore ? { restore: restore.report } : {}),
+        ...(restore !== null ? { restore: restore.report } : {}),
       },
       201,
     );
@@ -1091,31 +1124,34 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     m === "PUT"
   ) {
     if (!p.admin) fail(403, "administrators only");
-    if (auth.subject.token)
+    if (auth.subject.token !== null)
       fail(
         403,
         "fine-grained tokens can't set grants; use a session or a full-access token",
       );
     const stub = accountStub(env, parts[2]);
     const a = await stub.profile();
-    if (!a || a.type !== "Bot") fail(404, "no such agent");
+    if (a === null || a.type !== "Bot") fail(404, "no such agent");
     const SET = "this agent's grant is set; its creator makes a new agent";
     const was = a!.grant;
     if (
-      !was ||
+      was === null ||
       was.repositories === "all" ||
-      was.repositories.length ||
-      Object.keys(was.permissions).length
+      was.repositories.length > 0 ||
+      Object.keys(was.permissions).length > 0
     )
       fail(409, SET);
     const v = (await body(req)).grant;
     if (v === null || v === undefined)
       fail(422, "grant: required (an agent's grant can't be removed)");
     const got = await resolveGrant(env, v);
-    const g = typeof got === "string" ? fail(422, got) : got!;
-    if (!g) fail(422, "grant: required (an agent's grant can't be removed)");
+    const g =
+      typeof got === "string"
+        ? fail(422, got)
+        : (got ??
+          fail(422, "grant: required (an agent's grant can't be removed)"));
     const parent =
-      a!.creator && a!.chain?.[0]?.type === "Bot"
+      a!.creator !== null && a!.chain?.[0]?.type === "Bot"
         ? ((await accountStub(env, a!.creator.login).profile())?.grant ?? null)
         : null;
     const excess = exceeds(
@@ -1123,7 +1159,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       parent,
       (id) => g.names.get(id) ?? `repository ${id}`,
     );
-    if (excess) fail(422, `the grant exceeds its creator's: ${excess}`);
+    if (excess !== null)
+      fail(422, `the grant exceeds its creator's: ${excess}`);
     const r = await stub.setGrant(g.grant);
     if (r === "not agent") fail(404, "no such agent");
     if (r === "set already") fail(409, SET);
@@ -1141,7 +1178,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       if (!p.admin && p.name.toLowerCase() !== name.toLowerCase())
         fail(403, "administrators, or the principal itself");
       // Rotation mints a full-access token: a fine-grained one may not widen itself (as api/tokens.ts).
-      if (auth.subject.token)
+      if (auth.subject.token !== null)
         fail(
           403,
           "fine-grained tokens can't rotate; use a session or a full-access token",
@@ -1151,14 +1188,15 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       // act) restores the account so the new token works: the one documented way an
       // administrator un-revokes a principal.
       const by = actorOf(auth.actor.name, auth.actor.kind, auth.subject.id);
-      if (!(await stub.revokeAll(by))) fail(404, "not found");
+      if ((await stub.revokeAll(by)) === false) fail(404, "not found");
       const a = await stub.restore(by);
       const t = await stub.createToken({ name: "rotated", full: true });
-      if (!t) fail(404, "not found");
+      if (t === null) fail(404, "not found");
+      const listing = a === null ? undefined : listingOwner(a.owner);
       await Promise.all([
         registryWrite(env, (r) => r.setRevoked(name, false)),
-        a?.owner && a.owner.toLowerCase() !== ACCEPTANCE_ORG
-          ? accountStub(env, a.owner).markAgent(name, false)
+        listing !== undefined
+          ? accountStub(env, listing).markAgent(name, false)
           : null,
       ]);
       return json({ name, token: t!.token }, 201);
@@ -1172,13 +1210,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         CASCADE_BUDGET,
         true,
       );
-      if (!r) fail(404, "not found");
+      if (r === false) fail(404, "not found");
       // The owner's list says so too, as when the owner revokes it (api/agents.ts revokeAgent).
-      const owner = r ? r.owner : null;
+      const listing = r !== false ? listingOwner(r.owner) : undefined;
       await Promise.all([
         registryWrite(env, (r) => r.setRevoked(name, true)),
-        owner && owner.toLowerCase() !== ACCEPTANCE_ORG
-          ? accountStub(env, owner).markAgent(name, true)
+        listing !== undefined
+          ? accountStub(env, listing).markAgent(name, true)
           : null,
       ]);
       return new Response(null, { status: 204 });
@@ -1198,7 +1236,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     m === "GET"
   ) {
     if (!p.admin) fail(403, "administrators only");
-    const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+    const limit = limitParam(url, PAGE, PAGE);
     return namePage(
       url,
       await registry(env).exportAccounts(
@@ -1216,7 +1254,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     m === "GET"
   ) {
     if (!p.admin) fail(403, "administrators only");
-    const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+    const limit = limitParam(url, PAGE, PAGE);
     return namePage(
       url,
       await directoryRepoPage(
@@ -1231,7 +1269,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   if (parts[0] === "admin" && parts[1] === "accounts" && m === "GET") {
     if (!p.admin) fail(403, "administrators only");
     if (parts.length === 2) {
-      const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      const limit = limitParam(url, PAGE, PAGE);
       return namePage(
         url,
         await accountPage(env, url.searchParams.get("after") ?? "", limit),
@@ -1243,7 +1281,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         await ensureAcceptanceOrg(env);
       const stub = accountStub(env, parts[2]);
       const a = await stub.profile();
-      if (!a) fail(404, "not found");
+      if (a === null) fail(404, "not found");
       return json({
         login: a!.login,
         id: a!.id,
@@ -1360,8 +1398,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         a.login.toLowerCase() === memberLogin.toLowerCase() &&
         a.type !== "Organization",
     );
-    if (!org) fail(404, "no such organization");
-    if (!acct) fail(404, "no such user or agent");
+    if (org === undefined) fail(404, "no such organization");
+    if (acct === undefined) fail(404, "no such user or agent");
     await setMembership(
       env,
       org!.login,
@@ -1388,7 +1426,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const refs =
       v.refs === undefined || v.refs === null ? null : patterns(v.refs, "refs");
     const [acct] = await accountsForWrite(env, [parts[4]]);
-    if (!acct || acct.type === "Organization")
+    if (acct === undefined || acct.type === "Organization")
       fail(404, "no such user or agent");
     await c.stub.setCollaborator(
       { login: acct!.login, type: acct!.type, role, refs, id: acct!.id },
@@ -1433,7 +1471,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         ? v.object
         : fail(400, "object must be repo, account or registry");
     const to =
-      typeof v.bookmark === "string" && v.bookmark
+      typeof v.bookmark === "string" && v.bookmark !== ""
         ? { bookmark: v.bookmark }
         : typeof v.at === "string" && !Number.isNaN(Date.parse(v.at))
           ? { at: Date.parse(v.at) }
@@ -1480,8 +1518,10 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       name,
       bookmark: done.bookmark,
       undo: done.undo,
-      ...(after ? { packs: after.packs, missing_packs: after.missing } : {}),
-      ...(mirror ? { mirror_queued: mirror.queued } : {}),
+      ...(after !== null
+        ? { packs: after.packs, missing_packs: after.missing }
+        : {}),
+      ...(mirror !== null ? { mirror_queued: mirror.queued } : {}),
     });
   }
 
@@ -1490,7 +1530,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts[0] === "repos" && parts.length === 1) {
     if (m === "GET") {
-      const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      const limit = limitParam(url, PAGE, PAGE);
       const after = url.searchParams.get("after") ?? "";
       const t = await TenantReads.homeTenant(env, reader);
       return namePage(
@@ -1529,8 +1569,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         const g: NewGrant =
           typeof w === "string"
             ? { login: w, role: "write", refs: null }
-            : w &&
-                typeof w === "object" &&
+            : typeof w === "object" &&
+                w !== null &&
                 typeof (w as { name?: unknown }).name === "string"
               ? {
                   login: (w as { name: string }).name,
@@ -1607,25 +1647,28 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // internal `reviews` key and refs/reviews `source`, renamed here).
   if (parts[0] === "pulls" && parts.length === 1 && m === "GET") {
     const q = url.searchParams;
-    const st = q.get("state");
+    // Empty and missing mean the same: every state.
+    const st = q.get("state") ?? "";
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting")
       fail(400, "order must be recent or waiting");
     const repo = q.get("repo");
     // One repository's: its tenant's (public ones for anyone); otherwise the reader's home.
-    const t = repo
-      ? await TenantReads.tenantOfRepo(env, repo)
-      : await TenantReads.homeTenant(env, reader);
+    // `?repo=` (empty) asks the reader's home, then matches no repository there: kept as it was.
+    const t =
+      repo !== null && repo !== ""
+        ? await TenantReads.tenantOfRepo(env, repo)
+        : await TenantReads.homeTenant(env, reader);
     const page = (
       t === null
         ? { reviews: [], cursor: null }
         : await tenantStub(env, t).reviewPage(reader, {
             kind: q.get("kind"),
-            states: st && st !== "all" ? st.split(",") : null,
+            states: st !== "" && st !== "all" ? st.split(",") : null,
             repo,
             order: order as "recent" | "waiting",
             after: q.get("after"),
-            limit: intParam(q.get("limit"), 50, 100) || 50,
+            limit: limitParam(url, 50, 100),
           })
     ) as { reviews: Record<string, unknown>[]; cursor: string | null };
     const pulls = page.reviews.map((r) =>
@@ -1638,7 +1681,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts[0] === "agents" && m === "GET") {
     if (parts.length === 1) {
-      const limit = intParam(url.searchParams.get("limit"), PAGE, PAGE) || PAGE;
+      const limit = limitParam(url, PAGE, PAGE);
       const pg = await TenantReads.principalsPage(
         env,
         reader,
@@ -1647,7 +1690,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         null,
         url.searchParams.get("org"),
       );
-      if (!pg) return fail(404, "not found");
+      if (pg === null) return fail(404, "not found");
       const res = json(pg.items);
       if (pg.next !== null) {
         const next = new URL(url);
@@ -1662,7 +1705,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       return events(env, url, reader, null, parts[1]);
     const one = (await TenantReads.principalsPage(env, reader, "", 1, parts[1]))
       ?.items[0];
-    if (!one) fail(404, "not found");
+    if (one === undefined) fail(404, "not found");
     if (parts.length === 2) return json(one);
   }
   return fail(404, "not found");
