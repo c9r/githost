@@ -40,6 +40,15 @@ export interface PushDevice {
   last_used_at: string | null;
 }
 
+/** Something muted (GET /api/v3/user/mutes): a subject (its thread key) or a repository. */
+export interface Mute {
+  kind: "thread" | "repo";
+  target: string;
+  repository: string;
+  label: string;
+  created_at: string;
+}
+
 /** Whether this instance pushes, and the key a browser subscribes with. */
 export interface PushInfo {
   enabled: boolean;
@@ -1364,6 +1373,14 @@ export function api(
         ),
       done: (id: string) =>
         call<void>("DELETE", `/v3/notifications/threads/${seg(id)}`),
+      /** Mute the thread's subject (GitHub's thread subscription, `ignored`): it pushes and rings no more. */
+      mute: (id: string) =>
+        call<unknown>(
+          "PUT",
+          `/v3/notifications/threads/${seg(id)}/subscription`,
+          undefined,
+          { ignored: true },
+        ),
       /** Mark everything read up to now (in one repository, given its full name). */
       readAll: (repo?: string | null) =>
         call<unknown>(
@@ -1405,6 +1422,9 @@ export function api(
       call<Watch[]>("GET", "/v3/user/watches", { per_page: 100, page }),
 
     pushInfo: () => call<PushInfo>("GET", "/v3/user/push"),
+    mutes: () => call<Mute[]>("GET", "/v3/user/mutes"),
+    unmute: (kind: Mute["kind"], target: string) =>
+      call<void>("DELETE", "/v3/user/mutes", { kind, target }),
     pushDevices: () => call<PushDevice[]>("GET", "/v3/user/push/devices"),
     /** Subscribe this browser (or update it: the same endpoint is the same device). */
     addPushDevice: (b: {
