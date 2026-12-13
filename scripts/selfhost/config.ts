@@ -21,6 +21,8 @@ export interface Config {
   host?: string;
   accountId?: string;
   signin?: SigninConfig;
+  /** Web Push (docs/selfhost/push.md): the contact push services may reach the operator at. */
+  push?: { subject?: string };
   rateLimitNamespace?: string | number;
   [other: string]: unknown;
 }
@@ -57,6 +59,16 @@ export function validHost(h: unknown): boolean {
       h,
     )
   );
+}
+
+/** VAPID's contact (RFC 8292 §2.1): a `mailto:` address or an `https:` URL; push services refuse anything else. */
+export function validPushSubject(s: string): boolean {
+  if (/^mailto:[^@\s]+@[^@\s]+$/.test(s)) return true;
+  try {
+    return new URL(s).protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 /** A name prefix for Workers, D1, R2 and queues: what wrangler and R2 both accept. */

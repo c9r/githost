@@ -121,7 +121,7 @@ function signinVars(signin: SigninConfig = {}): Record<string, string> {
 
 /**
  * The gateway's config for this instance.
- * - cfg: the instance config (host, prefix, signin, rateLimitNamespace)
+ * - cfg: the instance config (host, prefix, signin, push, rateLimitNamespace)
  * - d1Ids: database name (renamed) -> id
  * - images: `${className}/${key}` -> image reference; absent keeps the template's Dockerfile build
  * - withWeb: false for the first deploy, before the web Worker exists to bind to
@@ -153,6 +153,10 @@ export function renderGateway(
     ...t.vars,
     PUBLIC_ORIGIN: `https://${cfg.host}`,
     ...signinVars(cfg.signin),
+    // Web Push's contact; absent, the gateway uses the instance's origin (docs/selfhost/push.md).
+    ...(cfg.push?.subject !== undefined && cfg.push.subject !== ""
+      ? { VAPID_SUBJECT: cfg.push.subject }
+      : {}),
   };
   for (const d of t.d1_databases ?? []) {
     d.database_name = rn(d.database_name);

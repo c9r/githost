@@ -12,7 +12,14 @@ services. Without one, push is off: Settings › Notifications says so, and noth
 
 ## Turning it on
 
-Make a key pair once and keep it:
+`pnpm selfhost` makes the key pair on its first run and keeps it after that. To set the contact
+address, put it in `githost.config.jsonc` and rerun:
+
+```jsonc
+{ "push": { "subject": "mailto:ops@example.com" } }
+```
+
+Without `pnpm selfhost`, make a key pair once and keep it:
 
 ```sh
 node scripts/vapid-keys.ts
@@ -23,7 +30,7 @@ Set it as the gateway's secret `VAPID_KEYS`. Set `VAPID_SUBJECT` to a `mailto:` 
 address where the push services can reach whoever runs the instance (by default, the instance's
 own origin).
 
-**Don't change the key.** Every device subscribed with the old public key stops receiving pushes
+**Don't change the key** unless its private half leaked (`pnpm selfhost --rotate VAPID_KEYS`). Every device subscribed with the old public key stops receiving pushes
 and has to subscribe again from Settings › Notifications.
 
 `pnpm acceptance:serve` makes a key in its state directory on first start, or takes
