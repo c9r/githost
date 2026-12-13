@@ -121,6 +121,12 @@ export function shots(s: Seed): Shot[] {
         "The board: orbit's issue files by state, rolled up from its projects",
       path: "/acceptance/orbit/board",
     },
+    {
+      id: "board-lanes",
+      title:
+        "The board by assignee: each person's open cards in orbit, as their queue",
+      path: "/acceptance/orbit/board?by=assignees",
+    },
     { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
     { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
     { id: "releases", title: "Releases", path: "/acceptance/atlas/releases" },

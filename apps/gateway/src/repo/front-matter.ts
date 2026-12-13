@@ -118,14 +118,17 @@ export function withFor(text: string, logins: string[]): string | undefined {
   return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
 }
 
+/** A value as a front-matter line writes it: plain, or a list in brackets. */
+const valueOf = (v: string | string[] | undefined): string =>
+  Array.isArray(v) ? `[${v.map(yamlValue).join(", ")}]` : yamlValue(v ?? "");
 /**
- * The file with each of `values` set as a plain top-level key: in place where the key is already
+ * The file with each of `values` set as a top-level key (a list in brackets): in place where the key is already
  * there (any list under it dropped), else added at the end, so a diff shows only what changed. A
  * board's Move writes its order key and column key this way. Undefined without front matter.
  */
 export function withKeys(
   text: string,
-  values: { [key: string]: string },
+  values: { [key: string]: string | string[] },
 ): string | undefined {
   const front = frontOf(text);
   if (front === null) return undefined;
@@ -139,13 +142,13 @@ export function withKeys(
       dropping = k !== undefined && keys.includes(k);
       if (k !== undefined && dropping && !set.has(k)) {
         set.add(k);
-        lines.push(`${k}: ${yamlValue(values[k] ?? "")}`);
+        lines.push(`${k}: ${valueOf(values[k])}`);
       }
     }
     if (!dropping) lines.push(l);
   }
   for (const k of keys)
-    if (!set.has(k)) lines.push(`${k}: ${yamlValue(values[k] ?? "")}`);
+    if (!set.has(k)) lines.push(`${k}: ${valueOf(values[k])}`);
   return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
 }
 

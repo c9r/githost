@@ -27,6 +27,10 @@ interface Props {
   me?: string | undefined;
   /** The column's top card: what its assignees work on next. */
   next?: boolean;
+  /** The word that marks it: "Next" atop a column, "Now" atop an assignee's lane. */
+  nextWord?: string;
+  /** Its state, said in its meta line where the place it's drawn doesn't (an assignee's lane). */
+  stateWord?: string | undefined;
   /**
    * Steering, for someone who may reorder: the Move menu, offering what the board page will do
    * from where the card stands. Without it the card is read-only.
@@ -39,9 +43,11 @@ interface Props {
     action: string;
     /** Just moved: its menu button takes focus, so the keyboard carries on from it. */
     focus: boolean;
+    /** In an assignee's lane: whose lane it's in (null: nobody's) and whom it can go to instead. Rank moves are the board by state's. */
+    lane?: { from: string | null; to: string[] } | undefined;
   };
 }
-const { repo, card, base, page, me, next = false, steer } = Astro.props;
+const { repo, card, base, page, me, next = false, nextWord = "Next", stateWord, steer } = Astro.props;
 const branch = card.branch !== null ? shortRef(card.branch) : null;
 const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").toLowerCase() === me.toLowerCase());
 // The project as the page names it: relative to the board's, and nothing when it's the board's own.
@@ -49,10 +55,11 @@ const from = card.project !== page ? (page !== "" && card.project.startsWith(`${
 const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
 ---
 <li class:list={["board-card", { mine, steer: steer !== undefined, next }]}>
-  {next && <p class="board-next"><span class="board-next-t">Next</span></p>}
+  {next && <p class="board-next"><span class="board-next-t">{nextWord}</span></p>}
   <a class="board-card-t" href={blobPath(repo, branch ?? base, card.path)}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   <p class="board-card-m small muted">
+    {stateWord !== undefined && <span class="board-state">{stateWord} ·</span>}
     {card.assignees.length > 0 ? card.assignees.map((a) => <Who name={a.replace(/^@/, "")} size={16} link={false} />) : <span>No one assigned</span>}
     {from !== "" && <span>· {from}</span>}
     {branch !== null && <span>· on <code>{branch}</code></span>}
@@ -64,12 +71,23 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
       <summary class="btn btn-sm btn-invisible board-move-b" aria-label={`Move “${card.title}”`} {...(steer.focus ? { "data-focus-on-load": "" } : {})}><Icon name="kebab-horizontal" /></summary>
       <form method="post" action={steer.action} class="board-move-menu">
         <input type="hidden" name="path" value={card.path} />
-        <button type="submit" name="to" value="top" disabled={!steer.can.top}>Move to top</button>
-        <button type="submit" name="to" value="up" disabled={!steer.can.up}>Move up</button>
-        <button type="submit" name="to" value="down" disabled={!steer.can.down}>Move down</button>
-        <button type="submit" name="to" value="bottom" disabled={!steer.can.bottom}>Move to bottom</button>
-        {steer.others.length > 0 && <p class="board-move-h small muted">Move to</p>}
+        {steer.lane === undefined && (
+          <>
+            <button type="submit" name="to" value="top" disabled={!steer.can.top}>Move to top</button>
+            <button type="submit" name="to" value="up" disabled={!steer.can.up}>Move up</button>
+            <button type="submit" name="to" value="down" disabled={!steer.can.down}>Move down</button>
+            <button type="submit" name="to" value="bottom" disabled={!steer.can.bottom}>Move to bottom</button>
+          </>
+        )}
+        {steer.others.length > 0 && <p class:list={["board-move-h small muted", { first: steer.lane !== undefined }]}>Move to</p>}
         {steer.others.map((v) => <button type="submit" name="column" value={v}>{titleOf(v)}</button>)}
+        {steer.lane !== undefined && steer.lane.to.length > 0 && (
+          <>
+            <input type="hidden" name="from" value={steer.lane.from ?? ""} />
+            <p class="board-move-h small muted">Reassign</p>
+            {steer.lane.to.map((who) => <button type="submit" name="assignee" value={who}>Move to {who}</button>)}
+          </>
+        )}
         <p class="board-move-note small muted">Saved as a commit by you.</p>
       </form>
     </details>
@@ -107,6 +125,8 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   .board-move-menu button:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
   .board-move-menu button:disabled { color: var(--fg-subtle); cursor: default; background: none; }
   .board-move-h { margin: var(--space-1) var(--space-3) 0; padding-top: var(--space-2); border-top: 1px solid var(--border-muted); }
+  .board-move-h.first { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
+  .board-state { color: var(--fg-default); }
   .board-move-note { margin: var(--space-1) var(--space-3) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 13rem; }
   /* Next: the column's top card, said in words above its title. */
   .board-next { margin: 0; }
