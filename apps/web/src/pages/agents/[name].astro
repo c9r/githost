@@ -125,12 +125,12 @@ const creds = `${profileTabPath(name)}#credentials`;
         <section id="credentials" aria-labelledby="cred-h" class="pf-sec">
           <div class="pf-head"><h2 id="cred-h">Credentials</h2></div>
           {confirm === "rotate" ? (
-            <Confirm id="rotate" title={`Rotate ${name}'s token?`} action={here} value="rotate" confirm="Yes, rotate the token" cancel={creds} neutral>
-              The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end. The new token is shown once; hand it to the agent.
+            <Confirm id="rotate" title={p.revoked ? `Issue ${name} a new token?` : `Rotate ${name}'s token?`} action={here} value="rotate" confirm={p.revoked ? "Yes, issue a new token" : "Yes, rotate the token"} cancel={creds} neutral>
+              {p.revoked ? `${name} can push and call the API again with it.` : <>The current token stops working at once and {isSelf ? "your" : `${name}'s`} sessions end.</>} The new token is shown once; hand it to the agent.
             </Confirm>
           ) : confirm === "revoke" && isAdmin && !isSelf ? (
             <Confirm id="revoke" title={`Revoke ${name}'s token?`} action={here} value="revoke" confirm="Yes, revoke access" cancel={creds}>
-              Every git and API request with it is refused from now on and its sessions end. Its name, grants and attributed history stay. Rotating later restores access.
+              Every git and API request with it is refused from now on and its sessions end. Its name, grants and attributed history stay. Issuing a new token restores access.
             </Confirm>
           ) : (
             <ul class="pf-creds">

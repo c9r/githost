@@ -13,7 +13,7 @@ import type { CheckRun, CommitStatus } from "../../lib/api";
 import type { Blocker, Can, Pull, PullOverlap, PullReview, RequiredCheck } from "../../lib/collab";
 import { blockerChecks, checksFailing, headBranch, kindOf, ms, queueAbilities } from "../../lib/collab";
 import { ordinal } from "../../lib/collab-forms";
-import { commitPath, jobPath, queuePath, treePath } from "../../lib/format";
+import { commitPath, jobPath, queuePath, short, treePath } from "../../lib/format";
 import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
@@ -48,7 +48,7 @@ const others = blockers.filter((b) => !["required_pull_request_reviews", "draft"
 const safe = (u: string | null | undefined) => (u && (u.startsWith("/") || /^https?:\/\//.test(u)) ? u : null);
 const runs = new Map([...checks].sort((a, b) => a.id - b.id).map((c) => [c.name, c.workflow_run_id ? jobPath(repo, c.id) : safe(c.details_url)]));
 const hrefOf = (name: string) => runs.get(name) ?? safe(statuses.find((x) => x.context === name)?.target_url) ?? (checks.length || statuses.length ? "#checks" : null);
-const sha7 = pull.head.sha.slice(0, 7);
+const headShort = short(pull.head.sha);
 // The viewer's can_merge reason is the first blocker's hint; don't say it again under the list.
 const norm = (t: string) => t.trim().replace(/\.$/, "").toLowerCase();
 const repeats = blockers.some((b) => norm(b.hint) === norm(can.why));
@@ -128,12 +128,12 @@ const groupBad = [...groupRuns.values()].some((x) => x.bad);
 const ready = !!qa && !conflict && !pull.draft && blockers.length === 0;
 const q = entry
   ? entry.state === "MERGEABLE"
-    ? { tone: "ok", headline: "Ready to merge", sub: `Merge group checks passed; it merges into ${base} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
+    ? { tone: "ok", headline: "Ready to merge", sub: `Checks passed on its queued merge; it merges into ${base} ${entry.position === 1 ? "next" : "after the pull requests ahead"}.` }
     : entry.state === "LOCKED"
-      ? { tone: "ok", headline: "Merging", sub: `${base} is being updated to its merge group.` }
+      ? { tone: "ok", headline: "Merging", sub: `${base} is being updated to include it.` }
       : entry.state === "AWAITING_CHECKS"
-        ? { tone: groupBad ? "bad" : "wait", headline: groupBad ? "Checks failing on its merge group" : "Checks running on its merge group", sub: `${ordinal(entry.position)} in line for ${base}.${groupBad ? " It leaves the queue; those behind it are rebuilt without it." : ""}` }
-        : { tone: "wait", headline: `Queued: ${ordinal(entry.position)} in line for ${base}`, sub: "Its merge group is built when its turn comes." }
+        ? { tone: groupBad ? "bad" : "wait", headline: groupBad ? "Checks failing on its queued merge" : "Checks running on its queued merge", sub: `${ordinal(entry.position)} in line for ${base}.${groupBad ? " It leaves the queue; those behind it are rebuilt without it." : ""}` }
+        : { tone: "wait", headline: `Queued: ${ordinal(entry.position)} in line for ${base}`, sub: "It's merged with the pull requests ahead of it when its turn comes." }
   : waiting
     ? { tone: "wait", headline: "Merge when ready", sub: `Joins the ${base} merge queue once it's ready.` }
     : qa && ready
@@ -163,21 +163,21 @@ const hd = q ?? { tone, headline, sub };
     <ul class="mb-checks">
       {entry && (
         <>
-        <li class="mb-subh"><span class="mb-subh-t">Merge group</span>{group && <span class="ink-links"><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /></span>}</li>
+        <li class="mb-subh"><span class="mb-subh-t">Queued merge</span>{group && <span class="ink-links"><Oid oid={group.head_sha} href={commitPath(repo, group.head_sha)} /></span>}</li>
         <li class:list={[group ? (groupBad ? "bad" : entry.state === "AWAITING_CHECKS" || entry.state === "QUEUED" ? "wait" : "ok") : "wait"]} data-queue={entry.state}>
           <span class="disc" aria-hidden="true"><Icon name={group ? (groupBad ? "x" : entry.state === "AWAITING_CHECKS" ? "clock" : "check") : "clock"} /></span>
           <div class="mb-row">
             <span class="mb-row-t">{group ? (groupBad ? "Required checks failing" : groupRuns.size > 0 && [...groupRuns.values()].every((x) => x.ok) ? "Required checks passed" : "Required checks running") : "Not built yet"}</span>
             <span class="mb-row-d ink-links">
               {group ? (
-                <>Built on <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : x.reportedBy ? `reported by ${x.reportedBy}, waiting for githost's run` : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
+                <>Onto {base} at <Oid oid={group.base_sha} href={commitPath(repo, group.base_sha)} />{groupRuns.size > 0 ? <>: {[...groupRuns].map(([nm, x], i) => <>{i > 0 && ", "}{x.href ? <a href={x.href} class="mono">{nm}</a> : <span class="mono">{nm}</span>} {x.ok ? "passed" : x.bad ? "failed" : x.reportedBy ? `reported by ${x.reportedBy}, waiting for githost's run` : "running"}</>)}.</> : <>. Waiting for its checks.</>}</>
               ) : <>Built with the pull requests ahead of it when its turn comes.</>}
             </span>
           </div>
         </li>
         </>
       )}
-      {entry && <li class="mb-subh"><span class="mb-subh-t">This head</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
+      {entry && <li class="mb-subh"><span class="mb-subh-t">This pull request</span><span class="ink-links"><Oid oid={pull.head.sha} href={commitPath(repo, pull.head.sha)} /></span></li>}
       {(approved.length > 0 || changes.length > 0 || reviewBlock.length > 0) && <li class={reviewCls}>
         <span class="disc" aria-hidden="true"><Icon name={changes.length ? "x" : approved.length > 0 && reviewsOk ? "check" : "clock"} /></span>
         <div class="mb-row">
@@ -198,7 +198,7 @@ const hd = q ?? { tone, headline, sub };
             <div class="mb-row">
               <span class="mb-row-t">{r.lead || (b.rule === "strict" ? `Behind ${pull.base.ref}` : `${b.reason[0].toUpperCase()}${b.reason.slice(1)}`)}</span>
               <span class="mb-row-d">
-                {r.lead && r.names.length > 0 && <>At <span class="mono">{sha7}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
+                {r.lead && r.names.length > 0 && <>At <span class="mono">{headShort}</span>: {r.names.map((n, i) => { const h = hrefOf(n); return <>{i > 0 && ", "}{h ? <a href={h} class="mono">{n}</a> : <span class="mono">{n}</span>}</>; })}. </>}
                 {r.tail}
               </span>
             </div>

@@ -124,10 +124,12 @@
           it.fig.tabIndex = 0;
           it.fig.setAttribute("role", "region");
           it.fig.setAttribute("aria-label", "Diagram, scrollable");
+          it.fig.classList.add("scrolls");
         } else {
           it.fig.removeAttribute("tabindex");
           it.fig.removeAttribute("role");
           it.fig.removeAttribute("aria-label");
+          it.fig.classList.remove("scrolls");
         }
       }
     };
@@ -146,5 +148,13 @@
   @media (max-width: 39.99rem) {
     .mermaid-figure { text-align: left; }
     .mermaid-figure svg { max-width: none !important; width: var(--natural, 100%); }
+  }
+  /* A figure that scrolls shows it: a shade at the edge with more to see, gone once scrolled to the
+     end (the cover moves with the content, the shade stays with the box). */
+  .mermaid-figure.scrolls {
+    background:
+      linear-gradient(to left, var(--bg-inset) 40%, transparent) right center / 3rem 100% no-repeat local,
+      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--fg-default) 22%, transparent), transparent) right center / 1rem 100% no-repeat scroll,
+      var(--bg-inset);
   }
 </style>

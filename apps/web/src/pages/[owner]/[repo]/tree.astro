@@ -1,6 +1,7 @@
 ---
 import CloneMenu from "../../../components/CloneMenu.astro";
 import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import Oid from "../../../components/Oid.astro";
 import Layout from "../../../layouts/Layout.astro";
@@ -29,6 +30,8 @@ if (ref) {
 const parts = path ? path.split("/") : [];
 const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
 const parent = parts.slice(0, -1).join("/");
+// The icon says folder or file; what else an entry is, in words beside its name.
+const kindOf = (e: { type: string; mode: string }) => (e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : e.mode === "100755" ? "executable" : undefined);
 const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 const n = (x: number) => x.toLocaleString("en");
 ---
@@ -54,15 +57,17 @@ const n = (x: number) => x.toLocaleString("en");
       <div class="table-wrap">
         <table class="data">
           <caption class="sr-only">Contents of {path || "the repository root"}</caption>
-          <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col" class="num">Size</th></tr></thead>
+          <thead><tr><th scope="col">Name</th><th scope="col" class="num">Size</th></tr></thead>
           <tbody>
-            {path && <tr><td colspan="3"><a href={treePath(name, ref, parent)}>.. <span class="sr-only">(parent directory)</span></a></td></tr>}
+            {path && <tr><td colspan="2"><a class="up" href={treePath(name, ref, parent)}><Icon name="arrow-left" size={16} />Up to {parent === "" ? name : parent.split("/").pop()}</a></td></tr>}
             {entries.map((e) => (
               <tr>
-                <th scope="row" class="mono">
-                  {e.type === "tree" ? <a href={treePath(name, ref, e.path)}>{e.name}/</a> : e.type === "blob" ? <a href={blobPath(name, ref, e.path)}>{e.name}</a> : <span>{e.name}</span>}
+                <th scope="row" class="mono entry">
+                  <Icon name={e.type === "tree" ? "file-directory-fill" : "file"} size={16} class={e.type === "tree" ? "dir" : undefined} />
+                  {e.type === "tree" ? <a href={treePath(name, ref, e.path)}>{e.name}</a> : e.type === "blob" ? <a href={blobPath(name, ref, e.path)}>{e.name}</a> : <span>{e.name}</span>}
+                  {kindOf(e) !== undefined && <span class="kind">{kindOf(e)}</span>}
+                  {e.type === "tree" && <span class="sr-only"> (folder)</span>}
                 </th>
-                <td class="muted">{e.type === "tree" ? "directory" : e.type === "commit" ? "submodule" : e.mode === "120000" ? "symlink" : e.mode === "100755" ? "executable" : "file"}</td>
                 <td class="num muted">{bytes(e.size)}</td>
               </tr>
             ))}
@@ -77,4 +82,9 @@ const n = (x: number) => x.toLocaleString("en");
   .pathnav { font-size: 0.95rem; }
   .treebar { justify-content: space-between; flex-wrap: wrap; }
   .more { margin-top: 0.75rem; }
+  .entry { display: flex; align-items: baseline; gap: var(--space-2); }
+  .entry :global(svg) { flex: none; align-self: center; color: var(--fg-muted); }
+  .entry :global(svg.dir) { color: var(--fg-accent); }
+  .kind { font-family: var(--font-sans); font-size: var(--text-meta); font-weight: normal; color: var(--fg-subtle); }
+  .up { display: inline-flex; align-items: center; gap: var(--space-2); }
 </style>

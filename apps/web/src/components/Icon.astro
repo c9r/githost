@@ -13,7 +13,7 @@ interface Props {
   size?: number;
   /** Accessible name; omit for decorative icons. */
   label?: string;
-  class?: string;
+  class?: string | undefined;
 }
 const { name, size = 16, label, class: cls } = Astro.props;
 ---

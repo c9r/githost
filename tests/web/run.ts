@@ -759,7 +759,7 @@ try {
         "Last commit",
         "Against main",
         "Pull request",
-        "direct push",
+        "not protected",
       ],
     ],
     ["/acceptance/atlas/log", ["builder"]],
@@ -866,8 +866,8 @@ try {
       `/acceptance/mq/pull/${must(mqPulls[0], "the first mq pull").number}`,
       [
         "in line for main",
-        "Merge group",
-        "This head",
+        "Queued merge",
+        "This pull request",
         "In the merge queue",
         "Remove from queue",
         "View the main queue",
@@ -998,8 +998,9 @@ try {
         "/notifications?view=participating&repo=acceptance%2Fatlas",
       );
       expect(
-        empty.status === 200 &&
-          empty.html.includes("No threads you take part in"),
+        (empty.status === 200 &&
+          empty.html.includes("No conversations you&#39;re in")) ||
+          empty.html.includes("No conversations you're in"),
         `blankslate: ${empty.status}`,
       );
       await api("POST", `/api/repos/atlas/issues/${r1.number}/comments`, {
@@ -1540,11 +1541,12 @@ try {
               r.html.includes('/search?q=toolkit&amp;type=code"'),
             `${path}: code is per repository, with links to repositories' search`,
           );
-        // The regex parser's message keeps its lines, so its caret points at the query.
+        // The regex parser's report comes down to its last line, said in words.
         if (path.includes("%5B"))
           expect(
-            /<pre class="query-error[^>]*>[^<]*\n[^<]*\^/.test(r.html),
-            `${path}: query error in a <pre>`,
+            r.html.includes("That regular expression doesn&#39;t parse: ") ||
+              r.html.includes("That regular expression doesn't parse: "),
+            `${path}: the query error in words`,
           );
         const v = await audit(path, r.html);
         expect(v.length === 0, v.join("\n    "));
@@ -2025,7 +2027,10 @@ try {
         "no Danger zone box for an admin",
       );
       expect(
-        zone.includes("be deleted: the acceptance battery owns them") &&
+        (zone.includes(
+          "be deleted: the host&#39;s acceptance tests use them",
+        ) ||
+          zone.includes("be deleted: the host's acceptance tests use them")) &&
           !zone.includes("confirm=delete"),
         "an acceptance repository offers delete",
       );
@@ -3092,7 +3097,7 @@ try {
       // Nothing to propose, and not between branches: one line, no form.
       c = await b.get("/acceptance/propose/compare?base=main&head=main");
       expect(
-        c.html.includes("main and main are identical.") &&
+        c.html.includes("Choose a branch to compare with main.") &&
           !c.html.includes('id="propose-h"'),
         "identical branches offer a form",
       );
@@ -4613,8 +4618,9 @@ try {
       expect(
         row.includes("Write") &&
           row.includes("limited to") &&
+          row.includes(">branches under bot/<") &&
           row.includes("refs/heads/bot/*"),
-        `ada-bot isn't listed as Write, limited to refs/heads/bot/*: ${row
+        `ada-bot isn't listed as Write, limited to branches under bot/: ${row
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")
           .slice(0, 300)}`,

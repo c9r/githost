@@ -1,7 +1,7 @@
 ---
 /**
- * A project's Record page: where it stands, For you, its sub-projects, latest changes, notes,
- * and who's doing what. A project is any directory holding a status or plan file; the root's page
+ * A project's Record page: where it stands, For you, its sub-projects, latest changes (who did what),
+ * notes. A project is any directory holding a status or plan file; the root's page
  * is the repository's Record home, and every project directory renders the same page scoped to
  * its path (`record.project`). Who is always the commit's author, never whoever pushed it.
  * Copy: program project/brand messaging/home-copy.md.
@@ -13,13 +13,12 @@ import Box from "../Box.astro";
 import Icon from "../Icon.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
-import IdentityMark from "../IdentityMark.astro";
 import Unset from "./Unset.astro";
 import ForYou from "./ForYou.astro";
 import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
 import type { Readme } from "../../lib/api";
-import { blobPath, branchesPath, commitPath, treePath } from "../../lib/format";
+import { blobPath, branchesPath, treePath } from "../../lib/format";
 import { docName, plain, recordPath, shortRef, whoName, type Record } from "../../lib/record";
 
 interface Props {
@@ -44,15 +43,11 @@ const at = (c: { date: string }) => Date.parse(c.date);
 const long = (record.status?.markdown?.length ?? 0) > 1400;
 // Where a change was: its project, and the default branch is the root project, named for the repository.
 const rootName = name.split("/").pop() ?? name;
-const projectOfBranch = (b: string) => (shortRef(b) === ref ? rootName : shortRef(b).startsWith("project/") ? shortRef(b).slice("project/".length) : null);
-// Recent work: each author's newest commit, and where it was.
-const seen = new Set<string>();
-const doing = record.activity.filter((a) => {
-  const k = whoName(a.author);
-  if (seen.has(k)) return false;
-  seen.add(k);
-  return true;
-}).slice(0, 8);
+// For you leaves out the lines of the status shown whole on this page: they're read there, in its
+// own words. A status cut to a reading height keeps them (some may be out of sight).
+const statusWhole = record.status !== null && record.status.markdown != null && !long;
+const forYou = record.for_you.filter((r) => !(statusWhole && r.path === record.status?.path && r.branch === record.status.branch));
+const side = forYou.length > 0 || asks.length > 0;
 const notes = record.notes.slice(0, 6);
 const projects = record.projects;
 const moreProjects = Math.max(0, projects.length - 8);
@@ -85,7 +80,6 @@ const crumbs = path
       { label: project?.name || path },
     ]
   : [];
-const moreBranches = record.branches_total - record.branches.length;
 ---
   {record.pending ? (
     <Blankslate icon="book" title="Reading the record" level={2}>Reload in a moment.</Blankslate>
@@ -98,9 +92,9 @@ const moreBranches = record.branches_total - record.branches.length;
       <a class="small" href={treePath(name, ref, path)}>Files in {path}</a>
     </div>
   )}
-  <div class="cols">
+  <div class:list={["cols", { solo: !side }]}>
     <div class="stack-lg main">
-      {(record.for_you.length > 0 || asks.length > 0) && <ForYou repo={name} rows={record.for_you} decisions={asks} me={Astro.locals.me?.name} id="foryou-phone-h" class="phone-only" />}
+      {side && <ForYou repo={name} rows={forYou} decisions={asks} me={Astro.locals.me?.name} id="foryou-phone-h" class="phone-only" />}
       {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
@@ -178,26 +172,11 @@ const moreBranches = record.branches_total - record.branches.length;
       </section>}
     </div>
 
-    <aside class="stack-lg" aria-label="For you, and recent work">
-      {(record.for_you.length > 0 || asks.length > 0) && <ForYou repo={name} rows={record.for_you} decisions={asks} me={Astro.locals.me?.name} id="foryou-h" class="wide-only" />}
-      <section class="panel panel-pad stack" aria-labelledby="doing-h">
-        <h2 id="doing-h">Recent work</h2>
-        {doing.length === 0 ? <p class="muted small">No recent pushes.</p> : (
-          <ul class="rec-list">
-            {doing.map((a) => (
-              <li class="feed-row">
-                <IdentityMark name={whoName(a.author)} kind={a.author.kind === "unknown" ? undefined : a.author.kind} size={20} />
-                <div class="feed-body">
-                  <div><Who name={whoName(a.author)} kind={a.author.kind === "unknown" ? null : a.author.kind} forWhom={a.author.owner} link={false} mark={false} />{a.subject && <> <a class="subject" href={commitPath(name, a.sha)}>{a.subject}</a></>}</div>
-                  <div class="small muted"><Time at={at(a)} /> · in {projectOfBranch(a.branch) ?? shortRef(a.branch)}</div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {moreBranches > 0 && <p class="small muted"><a href={branchesPath(name)}>and {moreBranches} more {moreBranches === 1 ? "branch" : "branches"}</a></p>}
-      </section>
-    </aside>
+    {side && (
+      <aside class="stack-lg" aria-label="For you">
+        <ForYou repo={name} rows={forYou} decisions={asks} me={Astro.locals.me?.name} id="foryou-h" class="wide-only" />
+      </aside>
+    )}
   </div>
   </>
   )}
@@ -222,15 +201,12 @@ const moreBranches = record.branches_total - record.branches.length;
   .p-status { margin: var(--space-1) 0 0; }
   .p-plan { margin: var(--space-1) 0 0; }
   .p-last { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
-  .subject { color: inherit; }
   /* The file icon is the row's gutter, centered on the title's first line. An SVG's baseline in a
      grid differs between engines (WebKit puts it 9px off), so the icon hangs from the line's top. */
   .note { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
   /* Outranks the one-line row's centered lead (components.css): a note runs to two lines or more. */
   li.note.box-row > :global(.octicon:first-child) { align-self: start; margin-block-start: calc((1lh - 16px) / 2); }
   /* Feed rows: the mark is a gutter; who and what on the first line, time and place hanging under the who. */
-  .feed-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
-  .feed-body { min-width: 0; }
   .note-main { min-width: 0; }
   .note-title { font-weight: 600; }
   .path { overflow-wrap: anywhere; }
@@ -245,9 +221,10 @@ const moreBranches = record.branches_total - record.branches.length;
   .nothing { margin: 0; }
   /* One column (phones, narrow windows): For you leads when it has rows (it's what needs the reader); the sidebar's copy is for wider screens. */
   .cols :global(.phone-only) { display: none; }
+  /* Nothing for the side: the page is one column. */
+  .cols.solo { grid-template-columns: minmax(0, 1fr); }
   @media (max-width: 63.24rem) {
     .cols :global(.phone-only) { display: block; }
     .cols :global(.wide-only) { display: none; }
   }
-  aside .panel > h2 { margin-bottom: 0; }
 </style>

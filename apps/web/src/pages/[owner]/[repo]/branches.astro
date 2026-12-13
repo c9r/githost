@@ -72,7 +72,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                   </span>
                 ) : <span class="muted">no PR</span>}
               </td>
-              <td data-label="Protection">{b.protected ? <Label size="sm">protected</Label> : <Label size="sm">direct push</Label>}</td>
+              <td data-label="Protection">{b.protected ? <Label size="sm">protected</Label> : <span class="muted">not protected</span>}</td>
               <td class="nowrap small">
                 <a href={treePath(name, b.name)}>files<span class="sr-only"> on {refName(b.name)}</span></a> ·{" "}
                 <a href={commitsPath(name, { ref: b.name })}>history<span class="sr-only"> of {refName(b.name)}</span></a>
