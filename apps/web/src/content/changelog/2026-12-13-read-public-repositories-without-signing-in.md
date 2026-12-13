@@ -1,7 +1,7 @@
 ---
 title: "Read public repositories without signing in"
 date: "2026-12-13"
-order: 6
+order: 7
 docs:
   label: "Repositories"
   href: "/docs/using/repositories"

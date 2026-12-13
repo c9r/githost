@@ -46,7 +46,7 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
                   <p class="cl-docs"><a href={e.data.docs.href}>{e.data.docs.label}</a></p>
                 )}
                 {shot !== undefined && (
-                  <div class:list={["cl-shot", { "cl-shot-phone": shot.phone }]}>
+                  <div class:list={["cl-shot", { "cl-shot-narrow": shot.narrow }]}>
                     {(["light", "dark"] as const).map((theme) => (
                       <a class={`cl-shot-${theme}`} href={src(shot.name, theme)} aria-label={`${shot.alt} (full size)`}>
                         <img src={src(shot.name, theme)} alt={shot.alt} width={shot.width} height={shot.height} loading={e.id === first ? "eager" : "lazy"} decoding="async" />
@@ -202,7 +202,7 @@ const src = (name: string, theme: "light" | "dark") => `/changelog/${name}.${the
     width: 100%;
     height: auto;
   }
-  .cl-shot-phone a {
+  .cl-shot-narrow a {
     max-width: 24.375rem;
   }
   /* The picture in the reader's theme; the other isn't drawn (nor fetched, being lazy). */

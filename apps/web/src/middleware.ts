@@ -92,11 +92,14 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // subrequests (most are prerendered; /docs/search renders here).
   // (Prerendering asks for /docs as /docs.html.)
   const docs = /^\/docs(?:$|\/|\.html$)/.test(path);
+  // The changelog, likewise: prerendered for everyone, with its pictures beside it as static assets.
+  const changelog = /^\/changelog(?:$|\/|\.html$)/.test(path);
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
   const isPublic =
     docs ||
+    changelog ||
     PUBLIC.has(path) ||
     path.startsWith("/_astro/") ||
     path.startsWith("/brand/") ||

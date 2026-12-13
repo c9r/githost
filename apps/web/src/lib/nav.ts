@@ -302,6 +302,7 @@ export const TOP_LEVEL = [
   "500",
   "activity",
   "agents",
+  "changelog",
   "docs",
   "notifications",
   "oauth",

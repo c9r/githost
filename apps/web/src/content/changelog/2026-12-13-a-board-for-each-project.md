@@ -1,7 +1,7 @@
 ---
 title: "A board for each project"
 date: "2026-12-13"
-order: 1
+order: 2
 docs:
   label: "Issues and the board"
   href: "/docs/program/issues"
