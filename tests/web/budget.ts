@@ -99,6 +99,11 @@ export const CEILINGS: Record<string, number> = {
   "settings/index.astro": 2,
   // Every watch you keep (one Inbox DO read; the first 100), plus the shell's fixed calls; Unwatch adds its one write.
   "settings/watching.astro": 4,
+  // The shell's 2, then four reads in parallel (the instance's push key, devices, watches, mutes);
+  // a form's one write (two for a mute: mute, then read) redirects before them.
+  "settings/notifications.astro": 6,
+  // The service worker's renewal: the session's calls, then one Inbox write.
+  "settings/notifications/renew.ts": 3,
   "settings/plan.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
   "settings/profile.astro": 3,
   "settings/tokens.astro": 4,
