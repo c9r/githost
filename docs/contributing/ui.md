@@ -29,13 +29,13 @@ footer
 <Layout title="Agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name }]}>…</Layout>
 ```
 
-| prop | meaning |
-|---|---|
-| `title` | document title; " · githost" is appended |
+| prop      | meaning                                                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`   | document title; " · githost" is appended                                                                                                |
 | `section` | the global section to highlight: `home`, `repos`, `agents`, `activity` (`pulls` and `reviews`, the cross-repository lists, mark `home`) |
-| `crumbs` | breadcrumbs above the page header (pages outside a repository) |
-| `repo` | renders the repository header: `{ name, tab, code?, detail?, openPulls?, primary? }` (see "Repository pages") |
-| `narrow` | a narrow centered column (sign-in, errors) |
+| `crumbs`  | breadcrumbs above the page header (pages outside a repository)                                                                          |
+| `repo`    | renders the repository header: `{ name, tab, code?, detail?, openPulls?, primary? }` (see "Repository pages")                           |
+| `narrow`  | a narrow centered column (sign-in, errors)                                                                                              |
 
 Then, in the page:
 
@@ -67,13 +67,13 @@ The notifications dot reads `Astro.locals.unread`, which middleware sets from
 
 Pass `repo` to Layout:
 
-| field | meaning |
-|---|---|
-| `name` | the repository's full name (`name` today, `owner/name` with namespaces) |
-| `tab` | `code`, `issues`, `pulls`, `actions` or `settings` |
-| `code` | on the Code tab, the view: `overview`, `files`, `branches`, `commits`, `log` (renders the Code sub-navigation from `CODE_VIEWS` in nav.ts; a view with `enabled: false` isn't shown until its page exists) |
-| `detail`, `openPulls` | pass them if the page already loaded them: the header then makes no API call (otherwise it makes two) |
-| `primary` | the repository name is the page's h1 (the Code front page only) |
+| field                 | meaning                                                                                                                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                | the repository's full name (`name` today, `owner/name` with namespaces)                                                                                                                                    |
+| `tab`                 | `code`, `issues`, `pulls`, `actions` or `settings`                                                                                                                                                         |
+| `code`                | on the Code tab, the view: `overview`, `files`, `branches`, `commits`, `log` (renders the Code sub-navigation from `CODE_VIEWS` in nav.ts; a view with `enabled: false` isn't shown until its page exists) |
+| `detail`, `openPulls` | pass them if the page already loaded them: the header then makes no API call (otherwise it makes two)                                                                                                      |
+| `primary`             | the repository name is the page's h1 (the Code front page only)                                                                                                                                            |
 
 **Adding a repository tab** (collab: Issues; ci: Actions). Tabs are `REPO_TABS` in
 `apps/web/src/lib/nav.ts`:
@@ -216,29 +216,29 @@ redirect: `…/actions/runs/<run>/job/<id>` → the job page, `…/actions/workf
 filtered to it, `…/runs/<id>` (a check run that isn't a job) → its commit. tests/web follows a
 sample (repo, pull, issue, commit, run, job, workflow).
 
-| helper | today | GitHub's |
-|---|---|---|
-| `dashboardPath()` | `/` | `/` |
-| `repoPath(repo)` | `/<owner>/<repo>` | same |
-| `treePath(repo, ref, path)` | `/<owner>/<repo>/tree?ref=&path=` | `/<owner>/<repo>/tree/<ref>/<path>` |
-| `blobPath(repo, ref, path)` | `/<owner>/<repo>/blob?ref=&path=` | `/<owner>/<repo>/blob/<ref>/<path>` |
-| `commitsPath(repo, {ref, after})` | `/<owner>/<repo>/commits?ref=` | `/<owner>/<repo>/commits/<ref>` |
-| `commitPath(repo, sha)` | `/<owner>/<repo>/commit/<sha>` | same |
-| `repoLogPath(repo)` | `/<owner>/<repo>/log` | `/<owner>/<repo>/activity` |
-| `repoPullsPath(repo, state?)` | `/<owner>/<repo>/pulls` | same |
-| `pullPath(repo, n)` (= `reviewPath`) | `/<owner>/<repo>/pull/<n>` | same |
-| `repoIssuesPath`, `issuePath` | `/<owner>/<repo>/issues[/<n>]` | same |
-| `repoActionsPath`, `runPath`, `jobPath` | `/<owner>/<repo>/actions`, `…/actions/runs/<id>`, `…/actions/jobs/<id>` | job: `…/actions/runs/<run>/job/<id>` (redirects here) |
-| `peoplePath(repo, after?)` | `/<owner>/<repo>/people[?after=]` | GitHub has none (its collaborators list is in settings, for admins) |
-| `repoSettingsPath(repo, section?)` | `/<owner>/<repo>/settings[/access\|/branches]` | same |
-| `profilePath(login)` (= `agentPath`) | `/agents/<login>` | `/<login>` (users, bots, orgs) |
-| `orgPath`, `teamPath`, `orgPeoplePath`, `yourOrgsPath` | `/<org>` (people and agents redirect to their profile), `/orgs/<org>/teams`, `/orgs/<org>/people`, `/orgs` | same (GitHub: `/settings/organizations` for the last) |
-| `orgSettingsPath(org, q?)` | `/orgs/<org>/settings[?team=]` | `/organizations/<org>/settings` |
-| `settingsPath(section?)` | — | `/settings[/profile\|tokens\|agents]` |
-| `newRepoPath(owner?)` | `/new[?owner=]` | same |
-| `notificationsPath()` | `/notifications` | same |
-| `searchPath(q?, type?)` | `/search?q=` | same |
-| `reposPath()`, `pullsPath()`, `agentsPath()`, `activityPath()` | `/repos`, `/pulls`, `/agents`, `/activity` | dashboard lists |
+| helper                                                         | today                                                                                                      | GitHub's                                                            |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `dashboardPath()`                                              | `/`                                                                                                        | `/`                                                                 |
+| `repoPath(repo)`                                               | `/<owner>/<repo>`                                                                                          | same                                                                |
+| `treePath(repo, ref, path)`                                    | `/<owner>/<repo>/tree?ref=&path=`                                                                          | `/<owner>/<repo>/tree/<ref>/<path>`                                 |
+| `blobPath(repo, ref, path)`                                    | `/<owner>/<repo>/blob?ref=&path=`                                                                          | `/<owner>/<repo>/blob/<ref>/<path>`                                 |
+| `commitsPath(repo, {ref, after})`                              | `/<owner>/<repo>/commits?ref=`                                                                             | `/<owner>/<repo>/commits/<ref>`                                     |
+| `commitPath(repo, sha)`                                        | `/<owner>/<repo>/commit/<sha>`                                                                             | same                                                                |
+| `repoLogPath(repo)`                                            | `/<owner>/<repo>/log`                                                                                      | `/<owner>/<repo>/activity`                                          |
+| `repoPullsPath(repo, state?)`                                  | `/<owner>/<repo>/pulls`                                                                                    | same                                                                |
+| `pullPath(repo, n)` (= `reviewPath`)                           | `/<owner>/<repo>/pull/<n>`                                                                                 | same                                                                |
+| `repoIssuesPath`, `issuePath`                                  | `/<owner>/<repo>/issues[/<n>]`                                                                             | same                                                                |
+| `repoActionsPath`, `runPath`, `jobPath`                        | `/<owner>/<repo>/actions`, `…/actions/runs/<id>`, `…/actions/jobs/<id>`                                    | job: `…/actions/runs/<run>/job/<id>` (redirects here)               |
+| `peoplePath(repo, after?)`                                     | `/<owner>/<repo>/people[?after=]`                                                                          | GitHub has none (its collaborators list is in settings, for admins) |
+| `repoSettingsPath(repo, section?)`                             | `/<owner>/<repo>/settings[/access\|/branches]`                                                             | same                                                                |
+| `profilePath(login)` (= `agentPath`)                           | `/agents/<login>`                                                                                          | `/<login>` (users, bots, orgs)                                      |
+| `orgPath`, `teamPath`, `orgPeoplePath`, `yourOrgsPath`         | `/<org>` (people and agents redirect to their profile), `/orgs/<org>/teams`, `/orgs/<org>/people`, `/orgs` | same (GitHub: `/settings/organizations` for the last)               |
+| `orgSettingsPath(org, q?)`                                     | `/orgs/<org>/settings[?team=]`                                                                             | `/organizations/<org>/settings`                                     |
+| `settingsPath(section?)`                                       | —                                                                                                          | `/settings[/profile\|tokens\|agents]`                               |
+| `newRepoPath(owner?)`                                          | `/new[?owner=]`                                                                                            | same                                                                |
+| `notificationsPath()`                                          | `/notifications`                                                                                           | same                                                                |
+| `searchPath(q?, type?)`                                        | `/search?q=`                                                                                               | same                                                                |
+| `reposPath()`, `pullsPath()`, `agentsPath()`, `activityPath()` | `/repos`, `/pulls`, `/agents`, `/activity`                                                                 | dashboard lists                                                     |
 
 ## Tokens (`styles/tokens.css`)
 
@@ -257,15 +257,15 @@ the planes stepping lighter toward the viewer (`#080a10` chrome, `#0c0f16` band,
 ground, then the things on it; a page that puts content straight on the ground (no sheet) reads as
 unfinished, and is a thing to compose in the rollout.
 
-| token | is |
-|---|---|
-| `--bg-page` | the ground under everything (`html`) |
-| `--bg-canvas` | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons |
-| `--bg-subtle` | a sheet's head or a quieter region in it (box headers, the decision's head) |
-| `--bg-inset` | below the sheet: code, diffs' gutters |
-| `--bg-overlay` | menus and popovers (with `--shadow-overlay`) |
-| `--bg-chrome`, `--bg-header` | the app header; the repository band |
-| `--bg-hover`, `--bg-active`, `--bg-selected`, `--bg-neutral` | hover; pressed; selected; a neutral filled chip |
+| token                                                        | is                                                                          |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `--bg-page`                                                  | the ground under everything (`html`)                                        |
+| `--bg-canvas`                                                | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons    |
+| `--bg-subtle`                                                | a sheet's head or a quieter region in it (box headers, the decision's head) |
+| `--bg-inset`                                                 | below the sheet: code, diffs' gutters                                       |
+| `--bg-overlay`                                               | menus and popovers (with `--shadow-overlay`)                                |
+| `--bg-chrome`, `--bg-header`                                 | the app header; the repository band                                         |
+| `--bg-hover`, `--bg-active`, `--bg-selected`, `--bg-neutral` | hover; pressed; selected; a neutral filled chip                             |
 
 **Ink.** Text is warm ink, never pure black or white: `--fg-default`; `--fg-muted` for meta (never for
 what someone wrote); `--fg-subtle` for placeholders and the quietest controls. Each is ≥ 4.5:1 on
@@ -274,16 +274,16 @@ on the primary.
 
 **Color has jobs, one each.** The less color carries, the more it says when it appears.
 
-| role | means | tokens |
-|---|---|---|
-| accent (clay) | links in what people wrote, the current tab, focus | `--fg-accent`, `--bg-accent-subtle`, `--bg-accent-emphasis`, `--border-current`, `--focus-color` |
-| primary | the one action a view is for | `--bg-primary` (warm ink in light, clay in dark), `-hover`, `-active`, `--fg-on-primary` |
-| open | an open pull request or issue (green, as on GitHub) | `--fg-open`, `--bg-open-emphasis` |
-| success | approved, passing, clean; the Merge button | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis` |
-| danger | rejected, conflict, failing, destructive | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis`, `--border-danger` (in dark, the danger color at border strength; the button inside keeps the full red) |
-| done | merged, completed: purple, as merged is on GitHub, but a warm plum that sits with the sand | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis` |
-| attention | waiting, pending, unknown | `--fg-attention`, `--bg-attention-subtle`, `--bg-attention-emphasis` (a solid tile, white at 4.5:1) |
-| neutral | draft, not planned, cancelled, skipped, dismissed | `--bg-neutral`, `--fg-muted` |
+| role          | means                                                                                      | tokens                                                                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| accent (clay) | links in what people wrote, the current tab, focus                                         | `--fg-accent`, `--bg-accent-subtle`, `--bg-accent-emphasis`, `--border-current`, `--focus-color`                                                                    |
+| primary       | the one action a view is for                                                               | `--bg-primary` (warm ink in light, clay in dark), `-hover`, `-active`, `--fg-on-primary`                                                                            |
+| open          | an open pull request or issue (green, as on GitHub)                                        | `--fg-open`, `--bg-open-emphasis`                                                                                                                                   |
+| success       | approved, passing, clean; the Merge button                                                 | `--fg-success`, `--bg-success-subtle`, `--bg-success-emphasis`                                                                                                      |
+| danger        | rejected, conflict, failing, destructive                                                   | `--fg-danger`, `--bg-danger-subtle`, `--bg-danger-emphasis`, `--border-danger` (in dark, the danger color at border strength; the button inside keeps the full red) |
+| done          | merged, completed: purple, as merged is on GitHub, but a warm plum that sits with the sand | `--fg-done`, `--bg-done-subtle`, `--bg-done-emphasis`                                                                                                               |
+| attention     | waiting, pending, unknown                                                                  | `--fg-attention`, `--bg-attention-subtle`, `--bg-attention-emphasis` (a solid tile, white at 4.5:1)                                                                 |
+| neutral       | draft, not planned, cancelled, skipped, dismissed                                          | `--bg-neutral`, `--fg-muted`                                                                                                                                        |
 
 Clay is the accent and stays rare, so that it means something. Links inside prose (what people
 and agents wrote: comment bodies, READMEs, "Fixes #6") are clay and underlined; that is where a
@@ -340,7 +340,7 @@ parts of a whole stay square: full-bleed bars, rules, tab underlines, the rail, 
 a container, the inner segments of a joined control. A container clips what lies flush inside it
 (`overflow: clip` on boxes and lists), so first and last rows need no corner rules. A nested corner is
 its container's less the inset, never more (`calc(var(--radius-container) - 1px)` for a box's head).
-Full round (`--radius-full`) only for a person, a state pill and a disc. Identity marks (agents'
+Emphasize one side of a rounded box with an inset pill, not a thicker border: a thicker side changes width through the curve and pinches at the corners. Full round (`--radius-full`) only for a person, a state pill and a disc. Identity marks (agents'
 slabs, orgs' tiles) keep their drawn shapes. 8 and 12 are fixed, never scaled by size ("Warmth": 3 and 6 still read sharp). Focus rings
 follow the element's radius (outline does). No `corner-shape: squircle` yet: it ships only in Chromium, and at 8 and 12px the
 difference is slight; revisit with brand if radii grow further.
@@ -435,82 +435,82 @@ Stylesheets, in cascade order: `tokens.css`, `base.css` (reset, type, links, foc
 
 Each has typed `Props` and a doc comment with an example; `/-/ui` renders them all.
 
-| component | use it for | key props |
-|---|---|---|
-| `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
-| `IdentityMark` | the mark: a person's or agent's critter on its tile, **slab agent, round person**; an org's letter on a softer square (see Tokens, "Identity is not status"). Decorative beside a visible name (aria-hidden); its unseen letter is its baseline | `name`, `kind`, `size` 16–96 |
-| `Who` | an identity inline: mark + linked name. Only agents are labeled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
-| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-colored square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
-| `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
-| `StateLabel` | a state: icon + word + color; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
-| `Badge` | compatibility: routes states to StateLabel, the rest to Label | `value`, `label`, `plain` |
-| `Counter` | a count on a tab, heading or filter | `n`, `srLabel`, `max`, `variant` |
-| `UnderlineNav` | tabs between pages (repository, profile) | `label`, `items[{label, href, icon, count, countLabel, current}]` |
-| `SubNav` | segmented links between views of one thing; state filters | `label`, `items[]` |
-| `StateFilter` | the review state SubNav | `base`, `current` |
-| `Breadcrumbs` | where the page sits (Layout's `crumbs`) | `items[{label, href}]` |
-| `PageHeader` | the page's h1, status, actions, context | `title`, `description`, `mono`; slots `status`, `actions`, `description` |
-| `Flash` | outcome of a form post, warnings, info | `variant` default/success/danger/attention, `title`, `focus`, `live`; slot `actions` |
-| `Blankslate` | an empty state: what would be here and how it gets here | `title`, `icon`, `level`, `bare`; slot `action` |
-| `Box` | a sheet: bordered container on `--bg-canvas`, optional header on `--bg-subtle`; `.box-rows` / `.box-row` lists | `title`, `level`, `flush`, `danger` (Danger zone border), `id`; slots `actions`, `footer` |
-| `DataTable` | tables of records; cards on phones | `caption`, `captionHidden`, `cards`; cell classes `wide`, `clip`, `num`, `data-label` |
-| `Pagination` | cursor paging links | `label`, `newest`, `newer`, `older` |
-| `Menu` | dropdown on native `<details>` | `label`, `icon`, `caret`, `align`, `summaryClass`, `open`; slot `summary` |
-| `BranchPicker` | the current branch or tag on one button, opening a list of branches and tags as links (a Menu: works without JS, the whole list scrolls; with JS a filter field narrows it, Enter takes the first match). The Overview and commits use it; no Switch button. Styles: `styles/components/branch-picker.css` | `current`, `branches`, `tags`, `defaultBranch`, `href(ref)`, `all`, `label`, `align`, `open` |
-| `CloneMenu` | Clone ▾: the HTTPS URL with copy, the credentials hint, and the ref's tar.gz · zip. Only on the code page (Overview and tree view), at the right end of the file toolbar; not in the repository header, and About doesn't repeat the URL | `url`, `tarGz`, `zip`, `open` |
-| `Confirm` | the dialog-less confirmation at `?confirm=` | `title`, `action`, `name`, `value`, `confirm`, `cancel`, `neutral`, `focus`; slot `fields` (inside the form: "type owner/name to confirm") |
-| `Time` | relative time with absolute in title and `datetime` | `at`, `title` |
-| `Oid` | short object id, full in title | `oid`, `href` |
-| `Ref` | a ref, middle-shortened (`agents/…/billing-regions`), full in title | `name`, `href`, `max` |
-| `CloneUrl` | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. CloneMenu uses it | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size` |
-| `AppHeader`, `RepoHeader` | the shell (rendered by Layout): the chrome band and the repository band | |
-| `Specimen` | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark` | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once) |
-| `.disc` (class) | a state icon on a toned circle (merge requirements, checks, a row's lead) | `tone-success/danger/attention/done/accent` (neutral without), `lg` (2rem, a 16px icon: a row's lead) |
-| `LogTable`, `CommitTable`, `ReviewTable`, `Diff` | domain lists built on the above | see each file |
-| `ActivityFeed` (`islands/`) | every feed (Activity, a profile, Repositories' Lately): one sheet, a row per act, read like the Overview's agents: the mark in a gutter, the name and "for ‹owner›", the act as a sentence ("opened ‹title› #15", "merged pull request #14 into main"), what someone wrote at reading color behind a rule, then the commit and session. Bookkeeping folds into its act (`lib/feedrows.ts`: a pull request's own ref, a branch moved by a merge). `live` polls and shows Pause in the sheet's head; without it, it renders once on the server | `initial`, `cursor`, `live`, `agent`, `repo`, `label`, `empty` |
+| component                                        | use it for                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | key props                                                                                                                                  |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Icon`                                           | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `name`, `size`, `label` (omit = decorative)                                                                                                |
+| `IdentityMark`                                   | the mark: a person's or agent's critter on its tile, **slab agent, round person**; an org's letter on a softer square (see Tokens, "Identity is not status"). Decorative beside a visible name (aria-hidden); its unseen letter is its baseline                                                                                                                                                                                                                                                                                              | `name`, `kind`, `size` 16–96                                                                                                               |
+| `Who`                                            | an identity inline: mark + linked name. Only agents are labeled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue                                                                                                                                                                                                                                                                                                | `name`, `kind`, `link`, `showKind`, `size`                                                                                                 |
+| `Button`                                         | actions; with `href`, a link that looks like one. Default is a sheet-colored square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green                                                                                                                                                                                                                                                                                                                   | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value`      |
+| `Label`                                          | a neutral fact (Private, a role, push/review/merge)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `variant`, `size`                                                                                                                          |
+| `StateLabel`                                     | a state: icon + word + color; `kind` picks the icons (table below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables)                                                       |
+| `Badge`                                          | compatibility: routes states to StateLabel, the rest to Label                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `value`, `label`, `plain`                                                                                                                  |
+| `Counter`                                        | a count on a tab, heading or filter                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `n`, `srLabel`, `max`, `variant`                                                                                                           |
+| `UnderlineNav`                                   | tabs between pages (repository, profile)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `label`, `items[{label, href, icon, count, countLabel, current}]`                                                                          |
+| `SubNav`                                         | segmented links between views of one thing; state filters                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `label`, `items[]`                                                                                                                         |
+| `StateFilter`                                    | the review state SubNav                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `base`, `current`                                                                                                                          |
+| `Breadcrumbs`                                    | where the page sits (Layout's `crumbs`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `items[{label, href}]`                                                                                                                     |
+| `PageHeader`                                     | the page's h1, status, actions, context                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `title`, `description`, `mono`; slots `status`, `actions`, `description`                                                                   |
+| `Flash`                                          | outcome of a form post, warnings, info                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `variant` default/success/danger/attention, `title`, `focus`, `live`; slot `actions`                                                       |
+| `Blankslate`                                     | an empty state: what would be here and how it gets here                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `title`, `icon`, `level`, `bare`; slot `action`                                                                                            |
+| `Box`                                            | a sheet: bordered container on `--bg-canvas`, optional header on `--bg-subtle`; `.box-rows` / `.box-row` lists                                                                                                                                                                                                                                                                                                                                                                                                                               | `title`, `level`, `flush`, `danger` (Danger zone border), `id`; slots `actions`, `footer`                                                  |
+| `DataTable`                                      | tables of records; cards on phones                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `caption`, `captionHidden`, `cards`; cell classes `wide`, `clip`, `num`, `data-label`                                                      |
+| `Pagination`                                     | cursor paging links                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `label`, `newest`, `newer`, `older`                                                                                                        |
+| `Menu`                                           | dropdown on native `<details>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `label`, `icon`, `caret`, `align`, `summaryClass`, `open`; slot `summary`                                                                  |
+| `BranchPicker`                                   | the current branch or tag on one button, opening a list of branches and tags as links (a Menu: works without JS, the whole list scrolls; with JS a filter field narrows it, Enter takes the first match). The Overview and commits use it; no Switch button. Styles: `styles/components/branch-picker.css`                                                                                                                                                                                                                                   | `current`, `branches`, `tags`, `defaultBranch`, `href(ref)`, `all`, `label`, `align`, `open`                                               |
+| `CloneMenu`                                      | Clone ▾: the HTTPS URL with copy, the credentials hint, and the ref's tar.gz · zip. Only on the code page (Overview and tree view), at the right end of the file toolbar; not in the repository header, and About doesn't repeat the URL                                                                                                                                                                                                                                                                                                     | `url`, `tarGz`, `zip`, `open`                                                                                                              |
+| `Confirm`                                        | the dialog-less confirmation at `?confirm=`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `title`, `action`, `name`, `value`, `confirm`, `cancel`, `neutral`, `focus`; slot `fields` (inside the form: "type owner/name to confirm") |
+| `Time`                                           | relative time with absolute in title and `datetime`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `at`, `title`                                                                                                                              |
+| `Oid`                                            | short object id, full in title                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `oid`, `href`                                                                                                                              |
+| `Ref`                                            | a ref, middle-shortened (`agents/…/billing-regions`), full in title                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `name`, `href`, `max`                                                                                                                      |
+| `CloneUrl`                                       | a URL to copy: read-only input on one line (scrolls, never wraps), copy button, "Copied" announced; selects all on focus. CloneMenu uses it                                                                                                                                                                                                                                                                                                                                                                                                  | `id`, `url`, `label`, `labelHidden`, `copyLabel`, `size`                                                                                   |
+| `AppHeader`, `RepoHeader`                        | the shell (rendered by Layout): the chrome band and the repository band                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |                                                                                                                                            |
+| `Specimen`                                       | /-/ui's frame: a component's name and purpose, then it twice, light and dark side by side, by each pane's `color-scheme` (every color is a `light-dark()` token). The dark copy is `inert` and hidden from assistive tech; its ids end in `-dark`                                                                                                                                                                                                                                                                                            | `title`, `note`, `wide`, `scope` (for a component with fixed ids shown more than once)                                                     |
+| `.disc` (class)                                  | a state icon on a toned circle (merge requirements, checks, a row's lead)                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `tone-success/danger/attention/done/accent` (neutral without), `lg` (2rem, a 16px icon: a row's lead)                                      |
+| `LogTable`, `CommitTable`, `ReviewTable`, `Diff` | domain lists built on the above                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | see each file                                                                                                                              |
+| `ActivityFeed` (`islands/`)                      | every feed (Activity, a profile, Repositories' Lately): one sheet, a row per act, read like the Overview's agents: the mark in a gutter, the name and "for ‹owner›", the act as a sentence ("opened ‹title› #15", "merged pull request #14 into main"), what someone wrote at reading color behind a rule, then the commit and session. Bookkeeping folds into its act (`lib/feedrows.ts`: a pull request's own ref, a branch moved by a merge). `live` polls and shows Pause in the sheet's head; without it, it renders once on the server | `initial`, `cursor`, `live`, `agent`, `repo`, `label`, `empty`                                                                             |
 
 **The library's classes (`styles/components/`, one file each).** Shapes a page composes from,
 with variants instead of overrides: a page that needs to reach into one is a sign it's missing
 a variant. They load after `content.css`, and their link rules carry the same specificity as
 base.css's, so they win wherever they're used. `/-/ui` shows each one under "Lists".
 
-| class | use it for | variants |
-|---|---|---|
-| `.sheet` | the surface: hairline, canvas, the card's lift, square. Holds `.sheet-rows`, or `.sheet-group`s (each a small muted `.sheet-group-h` over its rows) | `padded` (a card: one item, not rows), `tone-success` (the edge mixed toward a role) |
-| `.sheet-stack` | a list of separate sheets (cards), 12px apart | |
-| `.item-row` | one item in a sheet: a 2rem lead (a mark or `.disc.lg`), `.item-main` (`.item-title`, then `.meta-line`s and a why), and one `.item-act` or a time; a hairline between rows. On a phone the act drops under the title | `roomy` (16px: rows whose item is the subject: agents, repositories) |
-| `.meta-line` | the line under a title: 13px, muted, 24px tall so its links are 24px targets. Its links are **ink links** | |
-| `.ink-links` | ink links in any line of words: ink, regular weight, a hairline underline in `--border-default` (ink on muted is under 3:1, so the underline is the cue that isn't color), clay on hover and focus. A `Who` keeps its own name style; prose keeps its own links | |
-| `.sec-head` | a section's head above its sheet: the h2 (20px), a `.count-quiet` after it, and at its right one `.see-all` link or `.sec-acts`; `.sec-sub` under it | |
-| `.count-quiet` | a count after a head: a quiet number. `Counter` (the pill) is for tabs and filters | |
-| `.see-all` | a section's one "see all" link: muted, no underline, clay and underlined on hover | |
-| `.blankslate.inline` | one dashed line where a section's sheet would be, for a section that's empty for now | |
+| class                | use it for                                                                                                                                                                                                                                                      | variants                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `.sheet`             | the surface: hairline, canvas, the card's lift, square. Holds `.sheet-rows`, or `.sheet-group`s (each a small muted `.sheet-group-h` over its rows)                                                                                                             | `padded` (a card: one item, not rows), `tone-success` (the edge mixed toward a role) |
+| `.sheet-stack`       | a list of separate sheets (cards), 12px apart                                                                                                                                                                                                                   |                                                                                      |
+| `.item-row`          | one item in a sheet: a 2rem lead (a mark or `.disc.lg`), `.item-main` (`.item-title`, then `.meta-line`s and a why), and one `.item-act` or a time; a hairline between rows. On a phone the act drops under the title                                           | `roomy` (16px: rows whose item is the subject: agents, repositories)                 |
+| `.meta-line`         | the line under a title: 13px, muted, 24px tall so its links are 24px targets. Its links are **ink links**                                                                                                                                                       |                                                                                      |
+| `.ink-links`         | ink links in any line of words: ink, regular weight, a hairline underline in `--border-default` (ink on muted is under 3:1, so the underline is the cue that isn't color), clay on hover and focus. A `Who` keeps its own name style; prose keeps its own links |                                                                                      |
+| `.sec-head`          | a section's head above its sheet: the h2 (20px), a `.count-quiet` after it, and at its right one `.see-all` link or `.sec-acts`; `.sec-sub` under it                                                                                                            |                                                                                      |
+| `.count-quiet`       | a count after a head: a quiet number. `Counter` (the pill) is for tabs and filters                                                                                                                                                                              |                                                                                      |
+| `.see-all`           | a section's one "see all" link: muted, no underline, clay and underlined on hover                                                                                                                                                                               |                                                                                      |
+| `.blankslate.inline` | one dashed line where a section's sheet would be, for a section that's empty for now                                                                                                                                                                            |                                                                                      |
 
 **The conversation (`components/collab/`)**, composed on the pull request page and shared with
 issues. Its reading order is the design: the title and its state, with a "Next ·" line saying what
 happens next; then the conversation on a rail, each author's mark in the gutter; then the merge
 panel; then the viewer's own review. Each piece and why it is the way it is:
 
-| component | what it is, and why |
-|---|---|
-| `PullHeader` | the 30px title (`--text-title`, sans, tight tracking), the state pill, and "Next · …". Size and position lead, not weight |
-| `Comment`, `EventRow`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. Reply has its icon and a gap, and darkens on hover |
-| `Reactions` | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown |
-| `MergeBox` | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail |
-| `ReviewForm` | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Ask ‹who› (they decide in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
-| `Composer` | the comment box at the end. `quiet` makes Comment secondary when another act leads the view |
-| `Sidebar` | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (agents and people side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right |
+| component                             | what it is, and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PullHeader`                          | the 30px title (`--text-title`, sans, tight tracking), the state pill, and "Next · …". Size and position lead, not weight                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `Comment`, `EventRow`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. Reply has its icon and a gap, and darkens on hover                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `Reactions`                           | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `MergeBox`                            | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail                                                                                                                                                                                                                                                                                              |
+| `ReviewForm`                          | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Ask ‹who› (they decide in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
+| `Composer`                            | the comment box at the end. `quiet` makes Comment secondary when another act leads the view                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `Sidebar`                             | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (agents and people side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 **StateLabel by kind.** The word defaults to the state (underscores become spaces); pass `label`
 to change it. A state a kind doesn't list falls back to the merge states (clean, fast-forward,
 conflict, unknown).
 
-| kind | state → icon, color |
-|---|---|
-| `pull` (default) | open → git-pull-request, accent · draft → git-pull-request-draft, neutral · closed → git-pull-request-closed, danger · merged → git-merge, done |
-| `issue` | open → issue-opened, accent · reopened → issue-reopened, accent · closed / completed → issue-closed, done ("closed") · not_planned → skip, neutral ("not planned") |
-| `review` | approved → check-circle, success · changes_requested → file-diff, danger · rejected → x-circle, danger · commented → comment, neutral · dismissed → x, neutral · pending → dot-fill, attention |
-| `run` | queued, pending → clock, attention · in_progress → dot-fill, attention · success → check-circle, success · failure → x-circle, danger · cancelled → stop, neutral · skipped → skip, neutral |
+| kind             | state → icon, color                                                                                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pull` (default) | open → git-pull-request, accent · draft → git-pull-request-draft, neutral · closed → git-pull-request-closed, danger · merged → git-merge, done                                                |
+| `issue`          | open → issue-opened, accent · reopened → issue-reopened, accent · closed / completed → issue-closed, done ("closed") · not_planned → skip, neutral ("not planned")                             |
+| `review`         | approved → check-circle, success · changes_requested → file-diff, danger · rejected → x-circle, danger · commented → comment, neutral · dismissed → x, neutral · pending → dot-fill, attention |
+| `run`            | queued, pending → clock, attention · in_progress → dot-fill, attention · success → check-circle, success · failure → x-circle, danger · cancelled → stop, neutral · skipped → skip, neutral    |
 
 Examples:
 
@@ -591,42 +591,42 @@ Agents and people work together; work is credited to whoever did it. Say "starte
 with", not "owned by"; "credited", not "accountable"; a grant gives room, it doesn't fence. The API
 keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not who owns whom.
 
-| Before | After |
-| --- | --- |
-| Waiting on builder-7, the author | builder-7 is on the review comments |
-| Waiting on builder-7, the author: required checks are failing | Required checks are failing |
-| Awaiting a verdict / Waiting on review | Ready for review |
-| Ready for you to merge / Ready: ada can merge | Ready to merge / Ready to merge: ada |
-| Blocked on conflicts | Has conflicts |
-| Reject… | Send feedback… |
-| Read | View pull request / View comments / Mark as read |
-| longest waiting first | least recently updated first |
-| a reviewer asked since the last push | new review comments since the last push |
-| The author needs to rebase onto main and push | Has conflicts with main in x |
-| builder-7 fixes and pushes | (dropped: the failing check says it) |
-| It's a draft: it can't be merged until it's marked ready | This is a draft pull request |
-| This run waits for approval | This run is from a fork and hasn't started |
-| Waiting for a runner | No runner has picked this up yet |
-| action required (run state) | not yet approved |
-| You're all caught up | No unread notifications |
-| rejected (review event) | requested changes on |
-| What the agents did (Overview) | Agent activity |
-| Your view is wanted (Overview) | Open questions |
+| Before                                                                 | After                                                                 |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Waiting on builder-7, the author                                       | builder-7 is on the review comments                                   |
+| Waiting on builder-7, the author: required checks are failing          | Required checks are failing                                           |
+| Awaiting a verdict / Waiting on review                                 | Ready for review                                                      |
+| Ready for you to merge / Ready: ada can merge                          | Ready to merge / Ready to merge: ada                                  |
+| Blocked on conflicts                                                   | Has conflicts                                                         |
+| Reject…                                                                | Send feedback…                                                        |
+| Read                                                                   | View pull request / View comments / Mark as read                      |
+| longest waiting first                                                  | least recently updated first                                          |
+| a reviewer asked since the last push                                   | new review comments since the last push                               |
+| The author needs to rebase onto main and push                          | Has conflicts with main in x                                          |
+| builder-7 fixes and pushes                                             | (dropped: the failing check says it)                                  |
+| It's a draft: it can't be merged until it's marked ready               | This is a draft pull request                                          |
+| This run waits for approval                                            | This run is from a fork and hasn't started                            |
+| Waiting for a runner                                                   | No runner has picked this up yet                                      |
+| action required (run state)                                            | not yet approved                                                      |
+| You're all caught up                                                   | No unread notifications                                               |
+| rejected (review event)                                                | requested changes on                                                  |
+| What the agents did (Overview)                                         | Agent activity                                                        |
+| Your view is wanted (Overview)                                         | Open questions                                                        |
 | Yours to merge / You approved these and nothing else stands in the way | Ready to merge / Approved by you, with no conflicts or failing checks |
-| Give feedback (review) | Request changes |
-| One thing stands / 3 things stand between this and main | 1 requirement not met / 3 requirements not met |
-| Everything main asks for is in place | All requirements are met |
-| Ready to land / Landing / Lands by (merge queue) | Ready to merge / Merging / Merges by |
-| Also changing these files | Other branches changing these files |
-| It's yours. builder-7 is on it in #12 | Assigned to you. Linked pull request: #12 by builder-7 |
-| No one is on this yet | No one assigned |
-| In this conversation | Participants |
-| Since you last looked | Agent activity (Overview); New since your last visit (Record) |
-| Full activity / Mark all as seen | All activity / Mark all as read |
-| Being revised | Needs changes |
-| Nothing at this address / Too many pages in a short time | Page not found / Too many requests |
-| Not yet. (form errors) | Couldn't save. |
-| This instance is yours. | Instance claimed. |
+| Give feedback (review)                                                 | Request changes                                                       |
+| One thing stands / 3 things stand between this and main                | 1 requirement not met / 3 requirements not met                        |
+| Everything main asks for is in place                                   | All requirements are met                                              |
+| Ready to land / Landing / Lands by (merge queue)                       | Ready to merge / Merging / Merges by                                  |
+| Also changing these files                                              | Other branches changing these files                                   |
+| It's yours. builder-7 is on it in #12                                  | Assigned to you. Linked pull request: #12 by builder-7                |
+| No one is on this yet                                                  | No one assigned                                                       |
+| In this conversation                                                   | Participants                                                          |
+| Since you last looked                                                  | Agent activity (Overview); New since your last visit (Record)         |
+| Full activity / Mark all as seen                                       | All activity / Mark all as read                                       |
+| Being revised                                                          | Needs changes                                                         |
+| Nothing at this address / Too many pages in a short time               | Page not found / Too many requests                                    |
+| Not yet. (form errors)                                                 | Couldn't save.                                                        |
+| This instance is yours.                                                | Instance claimed.                                                     |
 
 Agents keep "Agents you started", never "Your agents": no possession framing for agents (the owner).
 
@@ -710,65 +710,65 @@ on every response, redirects included. The `Budget` it uses enforces the gateway
 
 Each page's ceiling (the shell's 2 included), measured at the worst case:
 
-| page (`apps/web/src/pages/`) | ceiling |
-|---|---|
-| `-/ui.astro` | 2 |
-| `404.astro` | 2 |
-| `500.astro` | 2 |
-| `[org].astro` | 5 |
-| `[owner]/[repo]/actions/index.astro` | 6 |
-| `[owner]/[repo]/actions/jobs/[id].astro` | 7 |
-| `[owner]/[repo]/actions/runs/[id].astro` | 7 |
-| `[owner]/[repo]/actions/runs/[id]/job/[job].ts` | 2 |
-| `[owner]/[repo]/actions/workflows/[file].ts` | 2 |
-| `[owner]/[repo]/branches.astro` | 6 |
-| `[owner]/[repo]/blame.astro` | 7 |
-| `[owner]/[repo]/blob.astro` | 7 |
-| `[owner]/[repo]/commit/[oid].astro` | 7 |
-| `[owner]/[repo]/commits.astro` | 8 |
-| `[owner]/[repo]/compare.astro` | 7 |
-| `[owner]/[repo]/index.astro` | 10 |
-| `[owner]/[repo]/issues/[n].astro` | 6 |
-| `[owner]/[repo]/issues/index.astro` | 10 |
-| `[owner]/[repo]/issues/new.astro` | 7 |
-| `[owner]/[repo]/log.astro` | 5 |
-| `[owner]/[repo]/people.astro` | 5 |
-| `[owner]/[repo]/pull/[n]/commits.astro` | 6 |
-| `[owner]/[repo]/pull/[n]/files.astro` | 6 |
-| `[owner]/[repo]/pull/[n]/index.astro` | 10 |
-| `[owner]/[repo]/pulls/index.astro` | 6 |
-| `[owner]/[repo]/reviews/[id].astro` | 2 |
-| `[owner]/[repo]/reviews/index.astro` | 2 |
-| `[owner]/[repo]/runs/[id].ts` | 3 |
-| `[owner]/[repo]/search.astro` | 5 |
-| `[owner]/[repo]/invitations.astro` | 3 |
-| `orgs/[org]/invitation.astro` | 3 |
-| `[owner]/[repo]/settings/access.astro` | 9 |
-| `[owner]/[repo]/settings/branches.astro` | 4 |
-| `[owner]/[repo]/settings/index.astro` | 6 |
-| `[owner]/[repo]/tree.astro` | 6 |
-| `activity.astro` | 3 |
-| `agents/[name].astro` | 5 |
-| `agents/index.astro` | 4 |
-| `index.astro` | 6 |
-| `new.astro` | 4 |
-| `notifications/index.astro` | 4 |
-| `orgs/[org]/people.astro` | 5 |
-| `orgs/[org]/settings.astro` | 9 |
-| `orgs/[org]/teams/index.astro` | 4 |
-| `orgs/index.astro` | 3 |
-| `pulls.astro` | 3 |
-| `r/[...path].ts` | 2 |
-| `repos.astro` | 4 |
-| `reviews.astro` | 2 |
-| `search/index.astro` | 4 |
-| `seen.ts` | 2 |
-| `settings/agents.astro` | 3 |
-| `settings/index.astro` | 2 |
-| `settings/profile.astro` | 3 |
-| `settings/tokens.astro` | 4 |
-| `signin.astro` | 1 |
-| `signout.astro` | 3 |
+| page (`apps/web/src/pages/`)                    | ceiling |
+| ----------------------------------------------- | ------- |
+| `-/ui.astro`                                    | 2       |
+| `404.astro`                                     | 2       |
+| `500.astro`                                     | 2       |
+| `[org].astro`                                   | 5       |
+| `[owner]/[repo]/actions/index.astro`            | 6       |
+| `[owner]/[repo]/actions/jobs/[id].astro`        | 7       |
+| `[owner]/[repo]/actions/runs/[id].astro`        | 7       |
+| `[owner]/[repo]/actions/runs/[id]/job/[job].ts` | 2       |
+| `[owner]/[repo]/actions/workflows/[file].ts`    | 2       |
+| `[owner]/[repo]/branches.astro`                 | 6       |
+| `[owner]/[repo]/blame.astro`                    | 7       |
+| `[owner]/[repo]/blob.astro`                     | 7       |
+| `[owner]/[repo]/commit/[oid].astro`             | 7       |
+| `[owner]/[repo]/commits.astro`                  | 8       |
+| `[owner]/[repo]/compare.astro`                  | 7       |
+| `[owner]/[repo]/index.astro`                    | 10      |
+| `[owner]/[repo]/issues/[n].astro`               | 6       |
+| `[owner]/[repo]/issues/index.astro`             | 10      |
+| `[owner]/[repo]/issues/new.astro`               | 7       |
+| `[owner]/[repo]/log.astro`                      | 5       |
+| `[owner]/[repo]/people.astro`                   | 5       |
+| `[owner]/[repo]/pull/[n]/commits.astro`         | 6       |
+| `[owner]/[repo]/pull/[n]/files.astro`           | 6       |
+| `[owner]/[repo]/pull/[n]/index.astro`           | 10      |
+| `[owner]/[repo]/pulls/index.astro`              | 6       |
+| `[owner]/[repo]/reviews/[id].astro`             | 2       |
+| `[owner]/[repo]/reviews/index.astro`            | 2       |
+| `[owner]/[repo]/runs/[id].ts`                   | 3       |
+| `[owner]/[repo]/search.astro`                   | 5       |
+| `[owner]/[repo]/invitations.astro`              | 3       |
+| `orgs/[org]/invitation.astro`                   | 3       |
+| `[owner]/[repo]/settings/access.astro`          | 9       |
+| `[owner]/[repo]/settings/branches.astro`        | 4       |
+| `[owner]/[repo]/settings/index.astro`           | 6       |
+| `[owner]/[repo]/tree.astro`                     | 6       |
+| `activity.astro`                                | 3       |
+| `agents/[name].astro`                           | 5       |
+| `agents/index.astro`                            | 4       |
+| `index.astro`                                   | 6       |
+| `new.astro`                                     | 4       |
+| `notifications/index.astro`                     | 4       |
+| `orgs/[org]/people.astro`                       | 5       |
+| `orgs/[org]/settings.astro`                     | 9       |
+| `orgs/[org]/teams/index.astro`                  | 4       |
+| `orgs/index.astro`                              | 3       |
+| `pulls.astro`                                   | 3       |
+| `r/[...path].ts`                                | 2       |
+| `repos.astro`                                   | 4       |
+| `reviews.astro`                                 | 2       |
+| `search/index.astro`                            | 4       |
+| `seen.ts`                                       | 2       |
+| `settings/agents.astro`                         | 3       |
+| `settings/index.astro`                          | 2       |
+| `settings/profile.astro`                        | 3       |
+| `settings/tokens.astro`                         | 4       |
+| `signin.astro`                                  | 1       |
+| `signout.astro`                                 | 3       |
 
 The issue and pull request pages read their collab data in bundles: fixed gateway routes that
 run existing GETs in one invocation (`…/pulls/:n/page`: the pull, its reviews and review comments
@@ -813,13 +813,13 @@ What is checked, and where:
 - **Things on their line** (`tests/ui/rule.ts` `baselineRule`, measured from Range rects and the
   fonts' metrics): text in a sentence shares the line's baseline, and a box beside text sits on
   that text.
-  1. *Text on the baseline, within 0.5px.* Names, refs, oids, links and labels in a sentence: any
+  1. _Text on the baseline, within 0.5px._ Names, refs, oids, links and labels in a sentence: any
      atomic inline (`inline-block | inline-flex | inline-grid | inline-table`) with text of its
      own (`.who`, `.ref`, `.oid`, `.label`, `.state`) has its text's baseline compared with the
      nearest text of the line around it. Two causes seen so far: an inline-flex box takes its
      baseline from its first item, so align its items by `baseline`; an `overflow: hidden`
      inline-block takes it from its bottom edge, so clip with `overflow: clip`.
-  2. *A box on its text, within 2px of the cap height's middle.* An avatar or mark beside a name
+  2. _A box on its text, within 2px of the cap height's middle._ An avatar or mark beside a name
      (`.who > .mark`), a count (`.counter`, `.count`) and an icon in a line of text (an `svg` up to
      24px tall with text beside it). The 2px is a defect's tolerance, not a target: a box centered
      on the cap height or on the x-height passes, an icon that has visibly dropped off its line
@@ -855,15 +855,16 @@ fallback.
 
 **Trustworthy under load.** A gate that needs reruns to go green trains everyone to ignore red, so
 the flakes a loaded machine makes are handled inside one run, never by rerunning:
-- *A frame from before the last tiles rasterize* (a code block blank at a strip's edge): every
+
+- _A frame from before the last tiles rasterize_ (a code block blank at a strip's edge): every
   strip is a frame that the next frame, taken after the page settles again, matches pixel for
   pixel. A frame that differs from the one before it is retaken, up to 5 frames, then the capture
   fails (`AGREE_FRAMES` in `tests/ui/shoot.ts`).
-- *A whole load drawn differently* (every glyph's anti-aliasing, once): its frames agree with each
+- _A whole load drawn differently_ (every glyph's anti-aliasing, once): its frames agree with each
   other, so a view that differs from its baseline is shot again on a fresh load and fails only if
   that differs too. A real change differs on every load; the run lists any view that matched only
   the second time.
-- *A screencast that sends nothing* is restarted once.
+- _A screencast that sends nothing_ is restarted once.
 
 `ui` runs in gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
 "skipped". `node tests/ui/run.ts --dry-run` prints the plan with no browser. In gate:quick, `web`'s
