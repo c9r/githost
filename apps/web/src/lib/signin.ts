@@ -4,7 +4,7 @@
 export const SIGNIN_ERRORS: Record<string, string> = {
   state:
     "That sign-in had expired or didn't start in this browser. Start again.",
-  denied: "Sign-in was cancelled at the provider.",
+  denied: "Sign-in was canceled at the provider.",
   provider:
     "The provider couldn't be reached, or answered in a way githost didn't expect. Try again; if it keeps happening, tell this instance's administrator.",
   code: "The provider didn't accept that sign-in, perhaps because it had already been used. Start again.",

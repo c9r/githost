@@ -1436,7 +1436,7 @@ a.set-name:hover {
   }
 }
 
-/* ---- The sign-in flow (AuthSheet, ProviderButton): a narrow centred column, the heading and a
+/* ---- The sign-in flow (AuthSheet, ProviderButton): a narrow centered column, the heading and a
    line, one sheet, a quiet foot. Providers are full-width buttons with their mark in ink; an "or"
    rule separates them from the name-and-token form. */
 .auth {

@@ -46,7 +46,7 @@ const link = (side: "LEFT" | "RIGHT", line: number) => `${here}${sep}line=${inde
 const status = { added: "added", removed: "deleted", modified: "modified", renamed: "renamed", copied: "copied", changed: "changed", unchanged: "unchanged" }[f.status];
 const cols = 4;
 const cut = f.filename.lastIndexOf("/");
-// Five blocks, GitHub's diffstat: green for added, red for removed, grey for the rest.
+// Five blocks, GitHub's diffstat: green for added, red for removed, gray for the rest.
 const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Array(5).fill("n"); const a = Math.round((f.additions / t) * 5); return [...Array(a).fill("a"), ...Array(5 - a).fill("d")]; })();
 ---
 <section class="file" id={`f${index}`} aria-labelledby={`f${index}-h`}>

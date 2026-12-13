@@ -6,7 +6,7 @@
 //   CI #1 on main: success; lint, build, then test (needs build), then package (needs lint, test)
 //   CI #2 on agents/builder-7/reverse: test fails, package skipped; re-run failed, attempt 2 fails again
 //   CI on perf/labels: its gate job succeeds (the pull request into stable it makes ready)
-//   Docs #1 on main: cancelled
+//   Docs #1 on main: canceled
 //   CI #3 on main: running now, test's log still live (the job page tails it)
 //   plus a check run an agent posted itself (license-scan) and two commit statuses on main.
 //
@@ -343,7 +343,7 @@ export async function seedCi({
     ],
     secs: 3,
   };
-  // Vitest's output under FORCE_COLOR, as real logs carry it (the job page maps SGR to theme colours).
+  // Vitest's output under FORCE_COLOR, as real logs carry it (the job page maps SGR to theme colors).
   const C = (code: string | number, t: string) => `\x1b[${code}m${t}\x1b[0m`;
   const testsOk = [
     "",
@@ -638,7 +638,7 @@ export async function seedCi({
     return r;
   });
 
-  // Docs #1 on main: cancelled while building the site.
+  // Docs #1 on main: canceled while building the site.
   const docs = await step("Docs #1 (cancelled)", async () => {
     const r = await run(
       "docs.yml",
@@ -675,7 +675,7 @@ export async function seedCi({
       ],
       70,
     );
-    // Cancelled by the seed's clock (settled(), above), not however long the calls above took; set
+    // Canceled by the seed's clock (settled(), above), not however long the calls above took; set
     // again before each write, since each moves the run's updated_at: "Took" reads 21 s every seed.
     const stop = (T0 - settled(site.end)) / 60_000;
     await clock(stop);
@@ -687,7 +687,7 @@ export async function seedCi({
       "PUT",
       L(jobId(r, "site")),
       undefined,
-      `${site.text}${iso(site.end)} ##[error]The run was cancelled.\n`,
+      `${site.text}${iso(site.end)} ##[error]The run was canceled.\n`,
     );
     await clock(stop);
     await internal("POST", J(jobId(r, "site")), {
