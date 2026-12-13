@@ -30,6 +30,20 @@ interface Project {
 /** GET /api/repos/:repo/record/board (docs/API.md "The board"). */
 interface Card { path: string; project: string; title: string; rank: string | null; assignees: string[]; labels: string[] }
 interface Board { column: string; order: string; pending: boolean; built_from: string | null; columns: { value: string | null; count: number; cards: Card[] }[] }
+/** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
+interface Decision {
+  path: string;
+  title: string;
+  options: string[];
+  recommend: string | null;
+  for: string[];
+  decided: string | null;
+  reported: boolean;
+  known: boolean;
+  decided_by: { sha: string; author: Author; pusher: { login: string } | null } | null;
+}
+interface Decisions { open: Decision[]; open_total: number; for_you: Decision[]; decided: Decision[] }
+interface DecisionPage extends Decision { oid: string; body: string; viewer: { can_decide: boolean; reason: string | null } }
 interface ForYou { path: string; branch: string; project: string | null; line: number; text: string; last: Last }
 /** GET /api/repos/:repo/record (docs/API.md "Record"). */
 interface Record_ {
@@ -52,6 +66,7 @@ interface Record_ {
   branches_truncated: boolean;
   activity: { sha: string; branch: string; author: Author; date: string }[];
   for_you: ForYou[];
+  decisions: Decisions | null;
 }
 
 export async function run(t: Helpers) {
@@ -253,7 +268,7 @@ export async function run(t: Helpers) {
   });
 
   await check("record: decisions: open ones, whom they ask, and who decided (the commit, and its witnessed pusher)", async () => {
-    const one = (p, auth) => call("GET", `/api/repos/${R}/decisions/${p}`, auth ? { auth } : undefined);
+    const one = (p: string, auth?: string) => call<DecisionPage>("GET", `/api/repos/${R}/decisions/${p}`, auth ? { auth } : undefined);
     eq((await rec()).decisions, null, "no `decisions:`, no decisions");
     await git(work, "checkout", "-q", "main");
     put(".githost/config", "status: STATUS.md\nbranch: project/{name}\nissues: issues/\ndecisions: decisions/\nboard:\n  column: state\n  order: rank\n");
@@ -263,37 +278,40 @@ export async function run(t: Helpers) {
     const d1 = await commit("decisions", stranger);
     await git(work, "push", "-q", remote(R, sync), "main");
     const r1 = await poll(rec, (x) => x.decisions?.open_total === 3 && x.built_from === d1, "three open decisions");
-    eq(r1.decisions.decided, [], "none decided");
-    eq(r1.decisions.for_you.map((d) => d.path), ["projects/beta/decisions/owner.md"], "an administrator is asked what names nobody");
-    eq((await rec(bearer(ana))).decisions.for_you.map((d) => d.title), ["Ship on Friday?"], "a reader is asked what names them");
-    eq((await ok("GET", `${path}?project=projects/beta`)).decisions.open.map((d) => d.path).sort(), ["projects/beta/decisions/name.md", "projects/beta/decisions/owner.md"], "a project's page: its own");
+    eq(r1.decisions!.decided, [], "none decided");
+    eq(r1.decisions!.for_you.map((d) => d.path), ["projects/beta/decisions/owner.md"], "an administrator is asked what names nobody");
+    eq((await rec(bearer(ana))).decisions!.for_you.map((d) => d.title), ["Ship on Friday?"], "a reader is asked what names them");
+    eq((await ok<Record_>("GET", `${path}?project=projects/beta`)).decisions!.open.map((d) => d.path).sort(), ["projects/beta/decisions/name.md", "projects/beta/decisions/owner.md"], "a project's page: its own");
     expect(!r1.notes.some((n) => n.path.includes("decisions/")), "decisions aren't notes");
-    eq((await ok("GET", `${path}/board`)).columns.flatMap((c) => c.cards).some((k) => k.path.includes("decisions/")), false, "nor cards");
-    const page = (await one("projects/beta/decisions/name.md", bearer(sync))).json;
+    eq((await ok<Board>("GET", `${path}/board`)).columns.flatMap((c) => c.cards).some((k) => k.path.includes("decisions/")), false, "nor cards");
+    const page = (await one("projects/beta/decisions/name.md", bearer(sync))).json!;
     eq([page.title, page.options, page.recommend, page.for, page.decided, page.viewer], ["Name the part", ["gauge", "meter"], null, [sync.name], null, { can_decide: true, reason: null }], "its page, for whom it asks");
     eq([page.oid.length, page.body], [40, "# Name the part\n"], "its blob and body");
-    eq((await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer, { can_decide: false, reason: "not_asked" }, "a reader can't decide it");
-    eq((await one("decisions/ship.md", bearer(ana))).json.viewer, { can_decide: false, reason: "no_write" }, "nor one asking them: they can't write");
+    eq((await one("projects/beta/decisions/name.md", bearer(ana))).json!.viewer, { can_decide: false, reason: "not_asked" }, "a reader can't decide it");
+    eq((await one("decisions/ship.md", bearer(ana))).json!.viewer, { can_decide: false, reason: "no_write" }, "nor one asking them: they can't write");
     eq((await one("decisions/nope.md")).status, 404, "no such decision");
     eq((await one("decisions/ship.md", bearer(out))).status, 404, "an outsider sees none");
-    // The answer: a commit by the one asked, setting `decided`, which they push. (The page's tap
-    // makes the same commit through POST /files, which records its caller as the pusher the same way.)
-    put("projects/beta/decisions/name.md", `---\noptions: [gauge, meter]\nfor: [${sync.name}]\ndecided: gauge\n---\n# Name the part\n\n## Decision\nShort.\n`);
-    const tap = await commit("Decide: gauge", `Sync <${sync.name}@agents.invalid>`);
-    await git(work, "push", "-q", remote(R, sync), "main");
-    const done = (await poll(() => one("projects/beta/decisions/name.md", bearer(sync)), (x) => x.json?.decided === "gauge", "decided")).json;
+    // The tap: a /files commit by the one asked, setting `decided`, on the page's blob.
+    const r = await call<{ commit: { sha: string } }>("POST", `/api/v3/repos/acceptance/${R}/files`, {
+      auth: bearer(sync),
+      body: { expect: d1, message: "Decide: gauge", edits: [{ path: "projects/beta/decisions/name.md", content: `---\noptions: [gauge, meter]\nfor: [${sync.name}]\ndecided: gauge\n---\n# Name the part\n\n## Decision\nShort.\n` }] },
+    });
+    eq(r.status, 201, `the tap (${r.text})`);
+    const tap = r.json!.commit.sha;
+    const done = (await poll(() => one("projects/beta/decisions/name.md", bearer(sync)), (x) => x.json?.decided === "gauge", "decided")).json!;
     eq([done.decided_by?.sha, done.decided_by?.author.login, done.decided_by?.pusher?.login, done.known, done.reported], [tap, sync.name, sync.name, true, false], "who decided: the commit, its author and its witnessed pusher");
     // A reported answer, pushed with other work: the setter is the commit that set it.
+    await git(work, "pull", "-q", remote(R, sync), "main");
     put("decisions/ship.md", `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\ndecided: friday\nreported: true\n---\n# Ship on Friday?\n`);
     const set = await commit("Record the owner's answer: friday", bot);
     put("STATUS.md", "# The program\n\nShipping Friday.\n");
     const after = await commit("status", stranger);
     await git(work, "push", "-q", remote(R, sync), "main");
     const r2 = await poll(rec, (x) => x.built_from === after && x.decisions?.decided.length === 2, "two decided");
-    eq(r2.decisions.decided.map((d) => [d.path, d.decided, d.reported, d.decided_by?.sha, d.decided_by?.pusher?.login]), [
+    eq(r2.decisions!.decided.map((d) => [d.path, d.decided, d.reported, d.decided_by?.sha, d.decided_by?.pusher?.login]), [
       ["decisions/ship.md", "friday", true, set, sync.name],
       ["projects/beta/decisions/name.md", "gauge", false, tap, sync.name],
     ], "most recently decided first");
-    eq([r2.decisions.open_total, r2.decisions.for_you.length], [1, 1], "one still open");
+    eq([r2.decisions!.open_total, r2.decisions!.for_you.length], [1, 1], "one still open");
   });
 }
