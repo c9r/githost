@@ -1377,7 +1377,7 @@ const watch: Tool = {
   name: "watch",
   title: "Watch paths",
   description:
-    'Hear when someone else changes these paths, without polling. When another principal\'s push or commit changes a matching path on the ref, you get one notification (reason "watch", one thread per watch), and nothing more from this watch until you read that thread (read_notification); later changes widen the thread instead. Your own commits never ring. Globs are rooted at the repository\'s top: `*` stays within a directory, `**` spans any ("**/AGENTS.md" is every AGENTS.md), and a trailing "/" means everything under it.',
+    'Hear when someone else changes these paths, without polling. When another principal\'s push or commit changes a matching path on the ref, you get one notification (reason "watch", one thread per watch) once the pushes settle (about a minute); its range runs from the last change you read (read_notification) to the latest, so later changes widen the same thread. Your own commits never ring. Globs are rooted at the repository\'s top: `*` stays within a directory, `**` spans any ("**/AGENTS.md" is every AGENTS.md), and a trailing "/" means everything under it.',
   inputSchema: object(
     {
       repo: S.repo,

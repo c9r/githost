@@ -586,11 +586,12 @@ trailing `/` means everything under it (`projects/web/` is `projects/web/**`).
 push, a server-side commit through `POST …/files` or the contents API, or a pull request merged
 into it), the watcher gets a notification: reason `watch`, subject type `Commit`, its title naming
 the paths ("AGENTS.md and 2 more changed on main") and its `subject.url` comparing the range.
-Each watch is one thread. The first match makes it unread. Later matches while it is unread only
-widen it (the range runs from the first unread change to the latest, and the paths are added),
-keeping its `updated_at`, so the watch rings once however many pushes follow. Reading the thread
-(`PATCH /notifications/threads/{id}`, or `PUT /notifications`) re-arms it, and the next change
-rings it again. Your own commits never ring your watches: a push's pusher is skipped.
+Each watch is one thread. A match waits a minute for more pushes to settle (at most 5 minutes from
+the first), and they ring once, together ([Notifications settle](v3.md#notifications-apiv3notifications)).
+The thread's range runs from the last change you read to the latest, with the paths added, so
+a later ring while it is still unread widens it rather than adding another. Reading the thread
+(`PATCH /notifications/threads/{id}`, or `PUT /notifications`) moves its start up to now. A push
+undone before it settles (a branch forced back to where you last read it) rings nothing. Your own commits never ring your watches: a push's pusher is skipped.
 Reordering is quiet: an issue file whose change touched only the board's order key
 (`board.order` in `.githost/config`, such as `rank`) rings no watch, so dragging cards up and down
 a board is heard by nobody, while moving one to another column rings as any edit does. For a push
