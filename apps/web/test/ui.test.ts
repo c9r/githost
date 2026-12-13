@@ -239,7 +239,7 @@ after(async () => {
 });
 
 void describe("server rendering", () => {
-  void test("the front page sorts pull requests into yours to merge, your view wanted and in motion, each with its act", async () => {
+  void test("the front page sorts pull requests into ready to merge, open questions and in progress, each with its act", async () => {
     const html = await (
       await fetch(`${base}/`, { headers: { cookie: "githost_session=s-ada" } })
     ).text();
@@ -251,7 +251,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       section("await-h"),
-      /Speed up quoting[\s\S]*Weigh in<span class="sr-only"[^>]*> on Speed up quoting/,
+      /Speed up quoting[\s\S]*Review<span class="sr-only"[^>]*> on Speed up quoting/,
     );
     assert.match(
       section("blocked-h"),

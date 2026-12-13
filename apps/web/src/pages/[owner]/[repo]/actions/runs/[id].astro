@@ -169,7 +169,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       )}
     </section>
     <section aria-labelledby="agents-h" class="for-agents panel">
-      <h2 id="agents-h">For agents</h2>
+      <h2 id="agents-h">Run ID and API</h2>
       <div class="stack-sm agent-ids" data-copy-scope>
         <span class="input-group"><label for="run-id" class="small muted id-label">Run ID</label><input id="run-id" class="input mono" type="text" readonly value={String(run.id)} size={String(run.id).length + 2} /><button type="button" class="btn btn-sm" data-copy="run-id" hidden><Icon name="copy" /><span class="sr-only">Copy the run ID</span></button></span>
         <span class="input-group"><label for="run-api" class="small muted id-label">API</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>

@@ -104,8 +104,8 @@ const creds = `${profileTabPath(name)}#credentials`;
       </section>
       {account && account.narrowed.length > 0 && (
         <section aria-labelledby="narrow-h" class="pf-sec">
-          <div class="pf-head"><h2 id="narrow-h">Limited by who made it</h2></div>
-          <p class="pf-stats-note">{name} does at most what the people and agents above it can. Where that is less than it was given:</p>
+          <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>
+          <p class="pf-stats-note">An agent can do no more than whoever created it, so {name}'s access is reduced here:</p>
           <Box flush>
             <ul class="box-rows">
               {account.narrowed.map((n) => (

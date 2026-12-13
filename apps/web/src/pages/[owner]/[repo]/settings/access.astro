@@ -96,7 +96,7 @@ const note = flash(Astro.url);
 const writes = (p: Permission) => order[p] <= order.push;
 ---
 <SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
-  <PageHeader title="Access" description="Who can reach this repository, and what each may do. Writers can be kept to their own refs: that's how an agent stays on its branches.">
+  <PageHeader title="Access" description="Who can access this repository and what each can do. Writers can be limited to their own refs, which keeps an agent on its branches.">
     {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add people or agents</Button>}
   </PageHeader>
   <div class="stack-lg">

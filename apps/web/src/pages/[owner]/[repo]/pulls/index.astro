@@ -64,12 +64,12 @@ const waits = (p: Pull) => {
     // Why: a failing required check names itself (linked to its run); else it's the author's move.
     const f = p.checks?.failing.find((c) => c.required);
     const url = f?.url && (f.url.startsWith("/") || /^https?:\/\//.test(f.url)) ? f.url : null;
-    return { text: f ? "" : `${p.user.login} is on the review comments`, tone: (f ? "bad" : "author") as "bad" | "author", icon: (f ? "x-circle" : "pencil") as "x-circle" | "pencil", check: f ? { name: f.name, url } : null };
+    return { text: f ? "" : `${p.user.login} is addressing review comments`, tone: (f ? "bad" : "author") as "bad" | "author", icon: (f ? "x-circle" : "pencil") as "x-circle" | "pencil", check: f ? { name: f.name, url } : null };
   }
   const me = Astro.locals.me?.name;
   // As the pull request page's Next band says it: named, or open to anyone who may review and didn't write it.
-  if (w.kind === "reviewers" && me && (w.logins.includes(me) || (w.logins.length === 0 && canReview && p.user.login !== me))) return { text: "Your view is wanted", mine: true, tone: "reviewers" as const, icon: "eye" as const, check: null };
-  if (w.kind === "merger" && me && w.logins.includes(me)) return { text: "Yours to merge", mine: true, tone: "merger" as const, icon: "git-merge" as const, check: null };
+  if (w.kind === "reviewers" && me && (w.logins.includes(me) || (w.logins.length === 0 && canReview && p.user.login !== me))) return { text: "Review requested from you", mine: true, tone: "reviewers" as const, icon: "eye" as const, check: null };
+  if (w.kind === "merger" && me && w.logins.includes(me)) return { text: "Ready for you to merge", mine: true, tone: "merger" as const, icon: "git-merge" as const, check: null };
   if (w.kind === "reviewers") return { text: w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review", tone: "reviewers" as const, icon: "eye" as const, check: null };
   return { text: w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge", tone: "merger" as const, icon: "git-merge" as const, check: null };
 };

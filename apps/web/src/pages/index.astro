@@ -177,7 +177,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
 
       {motion > 0 && (
         <section aria-labelledby="motion-h" class="ov-sec">
-          <div class="sec-head"><h2 id="motion-h">In motion</h2></div>
+          <div class="sec-head"><h2 id="motion-h">In progress</h2></div>
           <div class="sheet">
             {blocked.length > 0 && (
               <section aria-labelledby="blocked-h" class="sheet-group">
@@ -246,7 +246,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
                   {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
                   {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}
                 </div>
-                <a class="btn btn-sm ov-card-act" href={`${reviewPath(r.repo, r.id)}${canDecide(r) ? "#review" : ""}`}>{canDecide(r) ? "Weigh in" : "Read it"}<span class="sr-only"> on {r.title}</span></a>
+                <a class="btn btn-sm ov-card-act" href={`${reviewPath(r.repo, r.id)}${canDecide(r) ? "#review" : ""}`}>{canDecide(r) ? "Review" : "View"}<span class="sr-only"> on {r.title}</span></a>
               </li>
             ); })}
           </ul>

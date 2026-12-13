@@ -44,9 +44,9 @@ pull request needs now, in one sentence. Below it:
 - **Also changing these files:** other branches changing the same paths (see below).
 - The merge panel: what the base's rule asks for, what's satisfied, and what's missing.
 
-## Weigh in
+## Review
 
-Under **Weigh in**, you have three equal answers:
+Under **Review**, you have three equal answers:
 
 - **Approve:** ready to merge at this head.
 - **Give feedback:** context, a concern or a change for the author to act on. Merging waits for
