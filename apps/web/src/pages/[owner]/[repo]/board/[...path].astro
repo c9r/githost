@@ -35,7 +35,7 @@ if (data instanceof Response) return data;
 const [repo, board] = data as [Awaited<ReturnType<typeof api.repo>>, Board | null];
 if (board === null && (await loadRecord(api, name, project)) === null) return Astro.rewrite("/404");
 
-const base = repo.defaultBranch ?? "main";
+const base = shortRef(repo.defaultBranch ?? "main");
 const rootName = name.split("/").pop() ?? name;
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : rootName;
 const me = Astro.locals.me?.name;
