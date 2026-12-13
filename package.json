@@ -22,6 +22,7 @@
     "test:serve": "node tests/serve/run.ts",
     "demo:seed": "node scripts/seed-demo.ts",
     "ui:shots": "node scripts/ui-shots.ts --shoot",
+    "docs:shots": "node scripts/docs-shots.ts",
     "test:ui": "node tests/ui/run.ts --serve --all-pages",
     "ui:rule": "node tests/ui/run.ts --serve --rule all",
     "ui:baselines": "node tests/ui/run.ts --serve --update",

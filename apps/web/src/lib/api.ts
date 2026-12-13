@@ -2,7 +2,6 @@
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
-import { env } from "cloudflare:workers";
 import type { Budget } from "../../../gateway/src/budget";
 import { collabApi, type ListPage, type Pull } from "./collab";
 
@@ -661,6 +660,11 @@ export interface CheckAnnotation {
   };
 }
 
+/** The Worker's bindings, loaded when a call is made: pages prerendered in Node at build time
+ * (/docs) import this module through the middleware but never call the API. */
+const workers = async (): Promise<Cloudflare.Env> =>
+  (await import("cloudflare:workers")).env;
+
 export interface CheckRun {
   id: number;
   name: string;
@@ -836,7 +840,7 @@ export function api(
     });
     let res: Response;
     try {
-      res = await env.API.fetch(req);
+      res = await (await workers()).API.fetch(req);
     } catch (e) {
       throw new ApiError(
         502,
@@ -916,9 +920,9 @@ export function api(
     if (session) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {
-      res = await env.API.fetch(
-        new Request(`http://gateway/api${path}`, { headers }),
-      );
+      res = await (
+        await workers()
+      ).API.fetch(new Request(`http://gateway/api${path}`, { headers }));
     } catch (e) {
       throw new ApiError(
         502,

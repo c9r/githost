@@ -78,6 +78,7 @@ describe("routing for /<owner>/<repo>", () => {
       "user",
       "settings",
       "favicon.svg",
+      "docs",
       "github-actions",
       "GitHub-Actions",
     ]) {

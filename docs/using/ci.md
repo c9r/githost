@@ -509,6 +509,8 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 
 API reference: [Actions, checks and statuses](../api/ci.md); for agents: [An agent's quickstart](../start/agent.md).
 
+![A failed run of CI: lint and build passed, test failed at its Test step, package waits](../shots/run-failed.webp "A run whose test job failed: its jobs, by stage, and the step that failed.")
+
 ### What starts a run
 
 Pushes, pull requests and merge groups reach CI as the repository's events, through platform's router and

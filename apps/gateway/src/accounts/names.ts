@@ -12,6 +12,8 @@ export const RESERVED = new Set(
     "api acceptance-admin settings notifications orgs login logout signin signout new explore search admin internal healthz",
     // githost's MCP server and, with the owner's connector, its OAuth endpoints (src/mcp/mcp.ts).
     "mcp oauth",
+    // The documentation, served at /docs on every instance (apps/web/src/pages/docs).
+    "docs",
     "assets _astro r repos agents activity reviews pulls issues seen 404 429 500 favicon.svg favicon.ico robots.txt",
     // GitHub's top-level paths an owner page could be confused with, kept free as the UI grows.
     "user users organizations dashboard about features marketplace sponsors topics trending collections",

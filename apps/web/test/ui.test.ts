@@ -8,7 +8,7 @@
 // locations); without either they skip. UI_TEST_AXE_OFF=rule,rule turns named axe rules off.
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -126,6 +126,13 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Nothing at this address"],
+  ["/docs", "Start here"],
+  ["/docs/api/auth", "Authentication"],
+  ["/docs/using/ci", "CI"],
+  ["/docs/selfhost/signin", "Signing in"],
+  ["/docs/search?q=merge+queue", "Search the docs"],
+  ["/docs/search?q=zzqqxx", "Search the docs"],
+  ["/docs/API.md", "No docs page at this address"],
 ];
 
 const chromePath = findChrome();
@@ -408,6 +415,95 @@ void describe("server rendering", () => {
     const html = await page.text();
     assert.match(html, /role="status"/);
     assert.match(html, /Merged into main as cccccccc\./);
+  });
+});
+
+void describe("docs", () => {
+  // Prerendered pages are static assets (no Worker at all); /docs/search runs in the Worker and
+  // must call nothing: the middleware counts every API call into x-githost-web-subrequests.
+  void test("docs are readable signed out and make no subrequests", async () => {
+    for (const path of [
+      "/docs",
+      "/docs/api/auth",
+      "/docs/using/ci",
+      "/docs/contributing/architecture",
+      "/docs/search?q=push+refused",
+      "/docs/search.json?q=token",
+    ]) {
+      const res = await fetch(base + path, { redirect: "manual" });
+      assert.equal(res.status, 200, path);
+      const used = res.headers.get("x-githost-web-subrequests");
+      assert.ok(used === null || used === "0", `${path}: ${used} subrequests`);
+    }
+    const hits = (await (
+      await fetch(`${base}/docs/search.json?q=merge+queue`)
+    ).json()) as { hits: { href: string }[] };
+    assert.ok(hits.hits.some((h) => h.href === "/docs/api/pulls#merge-queue"));
+    const page = await (await fetch(`${base}/docs/search?q=self-host`)).text();
+    assert.match(page, /<mark>self-?host/i);
+    // An address with no page: a docs 404 offering search for its words, still calling nothing.
+    const miss = await fetch(`${base}/docs/using/rotate-a-token`, {
+      redirect: "manual",
+    });
+    assert.equal(miss.status, 404);
+    assert.equal(miss.headers.get("x-githost-web-subrequests"), "0");
+    assert.match(
+      await miss.text(),
+      /No docs page at this address[\s\S]*value="using rotate a token"/,
+    );
+  });
+
+  void test("every docs page has its h1, and every /docs link and #anchor in it resolves", () => {
+    // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html).
+    const root = join(app, "dist/client");
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true }))
+        if (e.isDirectory()) walk(join(dir, e.name));
+        else if (e.name.endsWith(".html")) files.push(join(dir, e.name));
+    };
+    walk(join(root, "docs"));
+    files.push(join(root, "docs.html"));
+    const route = (file: string): string =>
+      file.slice(root.length).replace(/\.html$/, "");
+    const ids = new Map<string, Set<string>>();
+    const html = new Map<string, string>();
+    for (const f of files) {
+      const h = readFileSync(f, "utf8");
+      html.set(route(f), h);
+      ids.set(
+        route(f),
+        new Set([...h.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]!)),
+      );
+    }
+    assert.ok(files.length > 30, `${files.length} pages`);
+    const failures: string[] = [];
+    for (const [from, h] of html) {
+      if (!/<h1[\s>]/.test(h)) failures.push(`${from}: no h1`);
+      for (const [, href] of h.matchAll(/<a\s[^>]*href="([^"]+)"/g)) {
+        const [path, hash] = href!.replace(/&amp;/g, "&").split("#") as [
+          string,
+          string | undefined,
+        ];
+        const target = path === "" ? from : path;
+        if (
+          !target.startsWith("/docs") ||
+          target.startsWith("/docs/search") ||
+          target.startsWith("/docs/shots/")
+        )
+          continue;
+        const found = ids.get(target.replace(/\/$/, ""));
+        if (found === undefined)
+          failures.push(`${from}: ${href} (no such page)`);
+        else if (
+          hash !== undefined &&
+          hash !== "" &&
+          !found.has(decodeURIComponent(hash))
+        )
+          failures.push(`${from}: ${href} (no such anchor)`);
+      }
+    }
+    assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
   });
 });
 

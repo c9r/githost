@@ -796,7 +796,7 @@ async function events(
         message:
           "This cursor is older than the feed's 90-day window, or belongs to another feed: some events after it may be missing. Resync from current state, then follow the feed from `cursor`.",
         cursor: String(e.through),
-        documentation_url: "docs/selfhost/retention.md",
+        documentation_url: `${publicOrigin(env, url)}/docs/selfhost/retention`,
       },
       410,
     );

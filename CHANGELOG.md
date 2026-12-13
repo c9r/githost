@@ -11,6 +11,9 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Action — accounts:** `docs` is now a reserved login, because every instance serves its documentation at `/docs`. If an account on your instance holds it, it answers 404 in the browser, the API and git after the upgrade and can't sign in; its data stays stored. `pnpm selfhost` names such an account and refuses until you've moved what it needs and rerun with `--accept-reserved` (see docs/selfhost/upgrading.md, "Logins a release reserves").
+- **UI:** the documentation is served at `/docs`, readable signed out: each page from `docs/` with a sidebar by section, an on-page contents column, previous and next, and screenshots in the reader's light or dark theme. Search is at `/docs/search` and works without JavaScript. A docs page makes no API call. Error messages and empty states link to their page. `documentation_url` in API errors points at this instance's `/docs`. No action needed.
+
 ## v0.6.3 (2026-12-13, b534926a)
 
 - **UI:** night is a moonlit blue-gray, a warm blue leaning toward violet, in place of the warm charcoal; the dark theme color, the night app icon and the dark lockups follow it. Headings and labels say plainly what's there: Agent activity, In progress, Open questions, Ready to merge, Review, Status, Recent activity, and the rest of the product with them. Headings above a panel start where the panel's text starts. On a record, the changes since this browser last looked come first, and a plan with a generic heading is named by its path. No action needed.

@@ -577,6 +577,36 @@ try {
     expect(info.plans === null, `instance: ${JSON.stringify(info)}`);
   });
 
+  await check(
+    "signed out, the docs are readable, and call nothing",
+    async () => {
+      // Prerendered pages are static assets; search and a miss run in the Worker with no API call.
+      for (const path of ["/docs", "/docs/api/auth", "/docs/using/ci"]) {
+        const r = await b.get(path);
+        expect(
+          r.status === 200 && /<h1[ >]/.test(r.html),
+          `${path}: ${r.status}`,
+        );
+      }
+      const s = await b.get("/docs/search?q=merge+queue");
+      expect(
+        s.status === 200 &&
+          /href="\/docs\/api\/pulls#merge-queue"/.test(s.html),
+        `search: ${s.status}`,
+      );
+      const j = await b.get("/docs/search.json?q=token");
+      expect(
+        j.status === 200 && JSON.parse(j.html).hits.length > 0,
+        `search.json: ${j.status}`,
+      );
+      const miss = await b.get("/docs/no-such-page");
+      expect(
+        miss.status === 404 && /No docs page at this address/.test(miss.html),
+        `miss: ${miss.status}`,
+      );
+    },
+  );
+
   await check("sign-in refuses a wrong token", async () => {
     const r = await b.post("/signin", { name: "ada", token: "wrong" });
     expect(
