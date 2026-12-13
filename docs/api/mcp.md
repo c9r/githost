@@ -30,9 +30,9 @@ would want one.
 
 | Tool | Route |
 |---|---|
-| `repos` (`limit`, `after`) | `GET /api/repos` |
-| `record` (`repo`) | `GET /api/repos/:repo/record` |
-| `project` (`repo`, `path`) | `GET /api/repos/:repo/record?project=<path>` |
+| `repos` (`limit`, `after`) | `GET /api/repos`, each with `full_name`, the `owner/name` other tools take |
+| `record` (`repo`, `brief`) | `GET /api/repos/:repo/record` (`brief`: below) |
+| `project` (`repo`, `path`, `brief`) | `GET /api/repos/:repo/record?project=<path>` |
 | `board` (`repo`, `path`) | `GET /api/repos/:repo/record/board[?project=<path>]` |
 | `decision` (`repo`, `path`) | `GET /api/repos/:repo/decisions/<path>` |
 | `read_file` (`repo`, `path`, `ref`) | `GET /api/repos/:repo/blob`: `{"path", "sha", "size", "binary", "content", "truncated", "page"}` |
@@ -42,10 +42,15 @@ would want one.
 | `pull_request` (`repo`, `number`) | `GET /api/repos/:repo/pulls/:number` |
 | `pull_files` (`repo`, `number`, `page`, `per_page`) | `GET /api/repos/:repo/pulls/:number/files` |
 | `overlaps` (`repo`, `ref`, `path`) | `GET /api/v3/repos/{owner}/{repo}/overlaps` |
-| `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added |
-| `commit_files` (`repo`, `branch`, `expect`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
+| `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
+| `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`) | `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` and `reported: true` set |
+
+**`brief`** on `record` and `project` keeps the page's top: `places`, the project and its
+sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
+and plan files' paths, `for_you` and `decisions`; no status document, notes, branches or
+activity. It's cut from the route's answer, so it costs the same.
 
 **Decision files through MCP.** `ask_decision` writes, as the agent, a file the record reads as a
 decision ("Decisions" in [the record](record.md)): `options` (2 to 20, one line each), `recommend` and `for` in its

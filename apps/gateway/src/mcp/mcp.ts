@@ -295,7 +295,7 @@ export async function mcp(
           method: plan.method,
           headers: {
             authorization: auth,
-            accept: "application/json",
+            accept: plan.accept ?? "application/json",
             "user-agent": req.headers.get("user-agent") ?? "githost-mcp",
             ...(plan.body === undefined
               ? {}

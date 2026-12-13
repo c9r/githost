@@ -726,6 +726,136 @@ export async function run(t: Helpers): Promise<void> {
         (o: Searched) => o.total_count,
         (j: Searched) => j.total_count,
       );
+      // Each match's line and text, as GitHub's text_matches, at the route's cost (same() above).
+      const found = (await tool(rd, "search", { repo, query: "mcp" })).out
+        .structuredContent;
+      const note = found.items.find((i: any) => i.path === "notes/a.md");
+      expect(note, `notes/a.md found: ${JSON.stringify(found.items)}`);
+      eq(
+        [note.text_matches[0]?.line, note.text_matches[0]?.fragment],
+        [3, "hello mcp"],
+        "the match's line and text",
+      );
+    },
+  );
+
+  await check(
+    "mcp: repos names full_name; commit_files starts a branch with from; record has a brief form",
+    async () => {
+      const listed = (await tool(rd, "repos", {})).out.structuredContent;
+      expect(
+        listed.repositories.some((x: any) => x.full_name === repo),
+        `full_name ${repo}: ${JSON.stringify(listed.repositories.map((x: any) => x.full_name))}`,
+      );
+      // A branch from main, made by its first commit; an edit based on what main has.
+      const status = (await tool(w, "read_file", { repo, path: "STATUS.md" }))
+        .out.structuredContent.sha;
+      const { out: b1 } = await tool(w, "commit_files", {
+        repo,
+        branch: "start-here",
+        from: "main",
+        message: "a branch from main",
+        edits: [
+          {
+            path: "STATUS.md",
+            content: "# Status\n\nOn a branch.\n",
+            base: status,
+          },
+          { path: "branch.md", content: "new\n", base: null },
+        ],
+      });
+      expect(!b1.isError, `from: ${b1.content[0]?.text}`);
+      const sha: string = b1.structuredContent.commit.sha;
+      eq(b1.structuredContent.old, "0".repeat(40), "a new branch");
+      const log = await ok<any>("GET", `${R}/log?limit=1`);
+      eq(
+        [log[0].agent, log[0].ref, log[0].old, log[0].new],
+        [w.name, "refs/heads/start-here", "0".repeat(40), sha],
+        "the log: the branch created, by the agent",
+      );
+      const main = (await tool(rd, "log", { repo, limit: 1 })).out
+        .structuredContent.commits[0].oid;
+      const parent = (
+        await tool(rd, "log", { repo, ref: "start-here", limit: 2 })
+      ).out.structuredContent.commits[1].oid;
+      eq(parent, main, "its parent is main's tip");
+      const { out: b2 } = await tool(w, "commit_files", {
+        repo,
+        branch: "start-here",
+        from: "main",
+        message: "again",
+        edits: [{ path: "x.md", content: "x\n", base: null }],
+      });
+      eq(
+        [b2.isError, b2.structuredContent.status],
+        [true, 422],
+        "the branch exists",
+      );
+      const { out: b3 } = await tool(w, "commit_files", {
+        repo,
+        branch: "nowhere",
+        from: "no-such-branch",
+        message: "x",
+        edits: [{ path: "x.md", content: "x\n", base: null }],
+      });
+      eq(
+        [b3.isError, b3.structuredContent.status],
+        [true, 404],
+        "from names no branch",
+      );
+      const { out: b4 } = await tool(w, "commit_files", {
+        repo,
+        branch: "from-a-commit",
+        from: main,
+        message: "from a commit",
+        edits: [{ path: "y.md", content: "y\n", base: null }],
+      });
+      expect(!b4.isError, `from a commit: ${b4.content[0]?.text}`);
+      const { out: b5 } = await tool(w, "commit_files", {
+        repo,
+        branch: "from-nothing",
+        from: "1".repeat(40),
+        message: "x",
+        edits: [{ path: "x.md", content: "x\n", base: null }],
+      });
+      eq(
+        [b5.isError, b5.structuredContent.status],
+        [true, 422],
+        "from names no commit",
+      );
+      const { out: b6 } = await tool(rd, "commit_files", {
+        repo,
+        branch: "reader-branch",
+        from: "main",
+        message: "x",
+        edits: [{ path: "x.md", content: "x\n", base: null }],
+      });
+      eq(
+        [b6.isError, b6.structuredContent.status],
+        [true, 403],
+        "a reader can't",
+      );
+
+      // brief: the top of the record, from the same route at the same cost.
+      const full = await tool(rd, "record", { repo });
+      const brief = await tool(rd, "record", { repo, brief: true });
+      const bd = brief.out.structuredContent;
+      eq(
+        [
+          bd.brief,
+          "notes" in bd,
+          "activity" in bd,
+          "branches" in bd,
+          Array.isArray(bd.projects),
+        ],
+        [true, false, false, false, true],
+        "brief: no notes, activity or branches",
+      );
+      eq(brief.cost, full.cost, "brief costs what the record costs");
+      expect(
+        brief.out.content[0].text!.length < full.out.content[0].text!.length,
+        "brief is shorter",
+      );
     },
   );
 
