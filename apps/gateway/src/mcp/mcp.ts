@@ -1,0 +1,210 @@
+// githost's MCP server: `POST /mcp` (program repository, projects/platform/notebooks/mcp.md).
+//
+// Stateless Streamable HTTP. MCP 2026-07-28 (no sessions, no handshake: every request carries its
+// version and the client's capabilities) and, for older clients, the 2025 handshake
+// (`initialize`), still without sessions: githost never mints or reads `Mcp-Session-Id`.
+//
+// Each tool is one existing route called in-process through the gateway's own `route()`: a
+// function call, not a fetch, so a tool call's subrequests are exactly its route's, and its
+// permissions, errors and limits are the route's too. The MCP layer adds none on `tools/call`,
+// none on `initialize` and `server/discover`, and one (verifying the token) on `tools/list`.
+// tests/api/budget.mjs holds each as `MCP tools/call <name>` and `MCP <method>`.
+
+import { authenticate } from "../auth/authorize";
+import { type Env, publicOrigin } from "../env";
+import { AGENT_TOOLS, type Tool, type ToolCtx, toolResult } from "./tools";
+
+/** The 2026 revision, and the 2025 ones githost answers with the handshake. */
+export const MODERN = "2026-07-28";
+export const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const SUPPORTED = [MODERN, ...LEGACY];
+const PV_META = "io.modelcontextprotocol/protocolVersion";
+const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
+const SERVER_INFO = { name: "githost", title: "GitHost", version: "1" };
+/** A request body: a /files commit is ≤ 1 MiB of content, base64 or JSON-escaped. */
+const MAX_BODY = 4 * 1024 * 1024;
+
+export const INSTRUCTIONS = [
+  "GitHost hosts git repositories for people and the agents working for them.",
+  "A program's repository is its memory: status, plans and notes are ordinary files.",
+  "Start with `record` for where a repository stands, then read files, history and changes.",
+  "Write with `commit_files`, which commits as you: give `expect` (the tip you read) and each edit's `base` (the blob you read), so nobody's work is overwritten.",
+  "Repositories are named `owner/name`; `repos` lists the ones you can reach.",
+].join(" ");
+
+type Id = string | number;
+type Msg = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: unknown };
+type Deps = {
+  /** The gateway's router, in-process. */
+  route(req: Request): Promise<Response>;
+  /** The gateway's rate meter (index.ts limited()): the inner route runs inside it, charged once. */
+  limited(write: boolean, text: boolean, fn: () => Promise<Response>): Promise<Response>;
+};
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+const rpcError = (status: number, id: Id | null, code: number, message: string, data?: unknown) =>
+  json(status, { jsonrpc: "2.0", id, error: { code, message, ...(data === undefined ? {} : { data }) } });
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** `=?base64?…?=` header values (2026-07-28: non-ASCII names) decoded; others as sent. */
+function headerValue(v: string | null): string | null {
+  const m = v === null ? null : /^=\?base64\?(.*)\?=$/.exec(v);
+  if (!m) return v;
+  try {
+    return new TextDecoder().decode(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
+
+const LOOPBACK = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/;
+
+/**
+ * Who may call: a request from a browser page must come from githost's own origin (the spec's
+ * Origin rule), and the Host must be githost's (a DNS-rebinding page on a local instance can't
+ * borrow it). Servers and CLIs send no Origin.
+ */
+function refusedOrigin(req: Request, env: Env, url: URL): string | null {
+  const origin = req.headers.get("origin");
+  if (origin !== null && origin !== publicOrigin(env, url)) return "this origin may not call githost's MCP server";
+  const pub = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;
+  if (pub ? url.host !== pub.host : !LOOPBACK.test(url.hostname) && url.hostname !== new URL(publicOrigin(env, url)).hostname) return "wrong host";
+  return null;
+}
+
+function unauthorized(id: Id | null, message: string): Response {
+  const r = rpcError(401, id, -32001, message);
+  r.headers.set("www-authenticate", 'Bearer realm="githost"');
+  return r;
+}
+
+/** The tools a credential sees. Agents' tools now; the owner's connector surface comes later. */
+function toolsFor(): Tool[] {
+  return AGENT_TOOLS;
+}
+
+export async function mcp(req: Request, env: Env, url: URL, deps: Deps): Promise<Response> {
+  if (req.method !== "POST")
+    return new Response(JSON.stringify({ error: "githost's MCP server takes POST only (stateless Streamable HTTP)" }), {
+      status: 405,
+      headers: { allow: "POST", "content-type": "application/json" },
+    });
+  const refused = refusedOrigin(req, env, url);
+  if (refused) return rpcError(403, null, -32600, refused);
+  // Credentials come only in Authorization: a session cookie never reaches a tool (no cross-site
+  // writes through a signed-in browser).
+  const auth = req.headers.get("authorization");
+  if (!auth) return unauthorized(null, "authentication required: send your githost token as Authorization: Bearer <token>");
+  if (!/^application\/json\b/i.test(req.headers.get("content-type") ?? ""))
+    return rpcError(415, null, -32600, "Content-Type must be application/json");
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > MAX_BODY) return rpcError(413, null, -32600, `request body over ${MAX_BODY} bytes`);
+  const text = await req.text();
+  if (text.length > MAX_BODY) return rpcError(413, null, -32600, `request body over ${MAX_BODY} bytes`);
+  let msg: Msg;
+  try {
+    msg = JSON.parse(text);
+  } catch {
+    return rpcError(400, null, -32700, "parse error");
+  }
+  if (Array.isArray(msg)) return rpcError(400, null, -32600, "one JSON-RPC message per request: batches aren't supported");
+  if (!isObj(msg) || msg.jsonrpc !== "2.0") return rpcError(400, null, -32600, "not a JSON-RPC 2.0 message");
+  const id = typeof msg.id === "string" || typeof msg.id === "number" ? msg.id : null;
+  if (typeof msg.method !== "string") return rpcError(400, id, -32600, "clients send requests and notifications, not responses");
+  const method = msg.method;
+  // A notification (initialized, cancelled): accepted, nothing to say.
+  if (!("id" in msg)) return new Response(null, { status: 202 });
+  if (id === null) return rpcError(400, null, -32600, "id must be a string or a number");
+  const params = isObj(msg.params) ? msg.params : {};
+  const meta = isObj(params._meta) ? params._meta : {};
+
+  // The protocol revision: the handshake for 2025 clients; the header and _meta for 2026.
+  const hv = req.headers.get("mcp-protocol-version");
+  const mv = typeof meta[PV_META] === "string" ? (meta[PV_META] as string) : null;
+  let version: string;
+  if (method === "initialize") version = "handshake";
+  else if (hv !== null) {
+    if (!SUPPORTED.includes(hv)) return rpcError(400, id, -32022, `unsupported protocol version ${hv}`, { supported: SUPPORTED, requested: hv });
+    version = hv;
+  } else if (mv !== null) return rpcError(400, id, -32020, "MCP-Protocol-Version header missing");
+  else version = "2025-03-26"; // a 2025 client that sends no header: the spec's assumption
+  const modern = version === MODERN;
+  if (modern) {
+    const mismatch =
+      mv !== hv
+        ? "MCP-Protocol-Version doesn't match _meta's protocolVersion"
+        : headerValue(req.headers.get("mcp-method")) !== method
+          ? "Mcp-Method doesn't match the body's method"
+          : (method === "tools/call" || method === "resources/read" || method === "prompts/get") &&
+              headerValue(req.headers.get("mcp-name")) !== String(params.name ?? params.uri ?? "")
+            ? "Mcp-Name doesn't match the body's name"
+            : null;
+    if (mismatch) return rpcError(400, id, -32020, mismatch);
+  }
+  const ok = (result: Record<string, unknown>) =>
+    json(200, { jsonrpc: "2.0", id, result: modern ? { resultType: "complete", ...result, _meta: { [SERVER_INFO_META]: SERVER_INFO } } : result });
+
+  switch (method) {
+    case "initialize": {
+      const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+      return ok({
+        protocolVersion: LEGACY.includes(asked) ? asked : LEGACY[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: SERVER_INFO,
+        instructions: INSTRUCTIONS,
+      });
+    }
+    case "server/discover":
+      return ok({ supportedVersions: SUPPORTED, capabilities: { tools: {} }, instructions: INSTRUCTIONS, ttlMs: 3_600_000, cacheScope: "public" });
+    case "ping":
+      return ok({});
+    case "tools/list":
+      return deps.limited(false, false, async () => {
+        // One call: a token that doesn't verify is a 401 before any tool shows.
+        const a = await authenticate(env, req);
+        if (!a.principal) return unauthorized(id, "bad credentials");
+        return ok({ tools: toolsFor().map(describe), ...(modern ? { ttlMs: 300_000, cacheScope: "private" } : {}) });
+      });
+    case "tools/call": {
+      const name = typeof params.name === "string" ? params.name : "";
+      const tool = toolsFor().find((t) => t.name === name);
+      if (!tool) return rpcError(200, id, -32602, `unknown tool: ${name || "(none)"}`);
+      const args = isObj(params.arguments) ? params.arguments : {};
+      const ctx: ToolCtx = { origin: url.origin, links: publicOrigin(env, url) };
+      return deps.limited(tool.write, false, async () => {
+        const plan = tool.plan(args, ctx);
+        if (typeof plan === "string") return ok(toolResult(true, { error: plan }, plan));
+        const inner = new Request(`${ctx.origin}${plan.path}`, {
+          method: plan.method,
+          headers: {
+            authorization: auth,
+            accept: "application/json",
+            "user-agent": req.headers.get("user-agent") ?? "githost-mcp",
+            ...(plan.body === undefined ? {} : { "content-type": "application/json" }),
+          },
+          body: plan.body === undefined ? undefined : JSON.stringify(plan.body),
+        });
+        const res = await deps.route(inner);
+        if (res.status === 401) {
+          await res.body?.cancel();
+          return unauthorized(id, "bad credentials");
+        }
+        const body = await res.text();
+        let data: unknown = null;
+        try {
+          data = body ? JSON.parse(body) : null;
+        } catch {
+          data = { message: body.slice(0, 2000) };
+        }
+        return ok(tool.shape(res.status, data, args, ctx, res.headers));
+      });
+    }
+    default:
+      return rpcError(modern ? 404 : 200, id, -32601, `method not found: ${method}`);
+  }
+}
+
+function describe(t: Tool) {
+  return { name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations };
+}
