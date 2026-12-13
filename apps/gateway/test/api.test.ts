@@ -17,7 +17,7 @@ const ADMIN = { authorization: "Bearer test-admin" };
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
-async function call(
+async function call<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
@@ -34,7 +34,7 @@ async function call(
   const text = await res.text();
   return {
     status: res.status,
-    json: text !== "" ? JSON.parse(text) : null,
+    json: (text !== "" ? JSON.parse(text) : null) as T,
     headers: res.headers,
   };
 }
@@ -52,12 +52,27 @@ async function until<T>(
   }
 }
 
+/** One event as `/api/events` and an agent's activity list it. */
+interface FeedEvent {
+  type: string;
+  action: string;
+  state: string;
+}
+interface Feed {
+  events: FeedEvent[];
+  cursor: string;
+}
+
 async function principal(name: string, kind = "agent", admin = false) {
-  const r = await call("POST", "/api/principals", { name, kind, admin });
+  const r = await call<{ token: string }>("POST", "/api/principals", {
+    name,
+    kind,
+    admin,
+  });
   expect(r.status).toBe(201);
   return {
     name,
-    token: r.json.token as string,
+    token: r.json.token,
     auth: { authorization: `Bearer ${r.json.token}` },
   };
 }
@@ -172,7 +187,14 @@ describe("API", () => {
       (await call("GET", "/api/repos/r1", undefined, olga.auth)).status,
     ).toBe(404);
     expect(
-      (await call("GET", "/api/repos/r1", undefined, rita.auth)).json.protected,
+      (
+        await call<{ protected: string[] }>(
+          "GET",
+          "/api/repos/r1",
+          undefined,
+          rita.auth,
+        )
+      ).json.protected,
     ).toEqual(["refs/heads/main"]);
     expect(
       (
@@ -211,8 +233,9 @@ describe("API", () => {
     );
     expect(again.created).toBe(false);
     expect(again.review.revision).toBe(2);
-    const refs = (await call("GET", "/api/repos/r1/refs", undefined, rita.auth))
-      .json;
+    const refs = (
+      await call<unknown[]>("GET", "/api/repos/r1/refs", undefined, rita.auth)
+    ).json;
     // refs/reviews/<n> is internal: the API lists no refs for a repository with only a pull request.
     expect(refs).toEqual([]);
 
@@ -254,7 +277,7 @@ describe("API", () => {
     ).toBe(201);
 
     // A human signs in; the cookie works for GET and same-origin JSON POST, not cross-site.
-    const s = await call(
+    const s = await call<{ session: string }>(
       "POST",
       "/api/session",
       { name: "hana", token: hana.token },
@@ -263,9 +286,10 @@ describe("API", () => {
     expect(s.status).toBe(201);
     expect(s.headers.get("set-cookie")).toMatch(/githost_session=.*HttpOnly/);
     const cookie = { cookie: `githost_session=${s.json.session}` };
-    expect((await call("GET", "/api/me", undefined, cookie)).json.kind).toBe(
-      "human",
-    );
+    expect(
+      (await call<{ kind: string }>("GET", "/api/me", undefined, cookie)).json
+        .kind,
+    ).toBe("human");
     expect(
       (
         await call(
@@ -276,7 +300,7 @@ describe("API", () => {
         )
       ).status,
     ).toBe(403);
-    const rej = await call(
+    const rej = await call<{ state: string }>(
       "POST",
       v,
       { event: "REQUEST_CHANGES", body: "no" },
@@ -285,12 +309,17 @@ describe("API", () => {
     expect(rej.status).toBe(200);
     expect(rej.json.state).toBe("CHANGES_REQUESTED");
     const pr = (
-      await call("GET", "/api/repos/r1/pulls?state=all", undefined, rita.auth)
-    ).json.find((p: { number: number }) => p.number === review.id);
-    expect(pr.review_state).toBe("rejected");
+      await call<{ number: number; review_state: string }[]>(
+        "GET",
+        "/api/repos/r1/pulls?state=all",
+        undefined,
+        rita.auth,
+      )
+    ).json.find((p) => p.number === review.id);
+    expect(pr?.review_state).toBe("rejected");
     // main is protected (the migrated rule: an approval of the head, by the merger): unapproved,
     // the merge is blocked before any engine call.
-    const m = await call(
+    const m = await call<{ merge_blockers: unknown[] }>(
       "PUT",
       `/api/repos/r1/pulls/${review.id}/merge`,
       {},
@@ -305,27 +334,21 @@ describe("API", () => {
     const t0 = Date.now();
     const all = (
       await until(
-        () => call("GET", "/api/events", undefined, rita.auth),
+        () => call<Feed>("GET", "/api/events", undefined, rita.auth),
         (r) => r.json.events.length >= 4,
       )
     ).json;
     console.log(`index lag: ${Date.now() - t0} ms`);
-    const types = all.events.map((e: { type: string }) => e.type);
+    const types = all.events.map((e) => e.type);
     expect(
-      types.filter(
-        (t: string) => t.startsWith("review.") || t === "ref.updated",
-      ),
+      types.filter((t) => t.startsWith("review.") || t === "ref.updated"),
     ).toEqual([]);
     expect(
-      all.events
-        .filter(
-          (e: { type: string; action: string }) => e.type === "pull_request",
-        )
-        .map((e: { action: string }) => e.action),
+      all.events.filter((e) => e.type === "pull_request").map((e) => e.action),
     ).toEqual(["opened", "synchronize"]);
     expect(
       (
-        await call(
+        await call<Feed>(
           "GET",
           "/api/events?types=review.opened,review.verdict",
           undefined,
@@ -334,15 +357,13 @@ describe("API", () => {
       ).json.events,
     ).toEqual([]);
     const last2 = (
-      await call("GET", "/api/events?last=2", undefined, rita.auth)
+      await call<Feed>("GET", "/api/events?last=2", undefined, rita.auth)
     ).json;
-    expect(last2.events.map((e: { type: string }) => e.type)).toEqual(
-      types.slice(-2),
-    );
+    expect(last2.events.map((e) => e.type)).toEqual(types.slice(-2));
     // last=N puts the cursor at the feed's head, so nothing matching is newer than either cursor.
     expect(
       (
-        await call(
+        await call<Feed>(
           "GET",
           `/api/events?after=${last2.cursor}`,
           undefined,
@@ -352,7 +373,7 @@ describe("API", () => {
     ).toEqual([]);
     expect(
       (
-        await call(
+        await call<Feed>(
           "GET",
           `/api/events?after=${all.cursor}`,
           undefined,
@@ -361,28 +382,25 @@ describe("API", () => {
       ).json.events,
     ).toEqual([]);
     expect(
-      (await call("GET", "/api/events", undefined, olga.auth)).json.events,
+      (await call<Feed>("GET", "/api/events", undefined, olga.auth)).json
+        .events,
     ).toEqual([]);
     const act = (
-      await call("GET", "/api/agents/hana/activity", undefined, rita.auth)
+      await call<Feed>("GET", "/api/agents/hana/activity", undefined, rita.auth)
     ).json;
     expect(
       act.events
-        .filter((e: { type: string }) =>
-          e.type.startsWith("pull_request_review"),
-        )
-        .map((e: { type: string; state: string }) => [e.type, e.state]),
+        .filter((e) => e.type.startsWith("pull_request_review"))
+        .map((e) => [e.type, e.state]),
     ).toEqual([["pull_request_review", "CHANGES_REQUESTED"]]);
-    expect(
-      act.events.some((e: { type: string }) => e.type.startsWith("review.")),
-    ).toBe(false);
+    expect(act.events.some((e) => e.type.startsWith("review."))).toBe(false);
 
     // Rotation and revocation.
     expect(
       (await call("POST", "/api/principals/rita/token", undefined, olga.auth))
         .status,
     ).toBe(403);
-    const rot = await call(
+    const rot = await call<{ token: string }>(
       "POST",
       "/api/principals/rita/token",
       undefined,
@@ -402,10 +420,10 @@ describe("API", () => {
       204,
     );
     expect((await call("GET", "/api/me", undefined, rita2)).status).toBe(401);
-    const listed = (await call("GET", "/api/agents")).json.find(
-      (a: { name: string }) => a.name === "rita",
-    );
-    expect(listed.revoked).toBe(true);
+    const listed = (
+      await call<{ name: string; revoked: boolean }[]>("GET", "/api/agents")
+    ).json.find((a) => a.name === "rita");
+    expect(listed?.revoked).toBe(true);
     expect((await call("DELETE", "/api/principals/nobody/token")).status).toBe(
       404,
     );

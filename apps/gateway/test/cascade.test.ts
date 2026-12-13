@@ -3,6 +3,7 @@
 // answers; a wide one stops a page per alarm on every DO at once, in about its depth in hops.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { anyNumber, anyString } from "./matchers";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -177,8 +178,8 @@ describe("a revoke reaches everything below", () => {
     if (shown.cascade !== null)
       expect(shown.cascade).toMatchObject({
         kind: "revoke",
-        started_at: expect.any(String),
-        remaining: expect.any(Number),
+        started_at: anyString,
+        remaining: anyNumber,
       });
 
     let live = tokens.length;

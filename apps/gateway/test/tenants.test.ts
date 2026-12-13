@@ -466,7 +466,7 @@ const get = async <T = Reply>(
   return {
     status: r.status,
     headers: r.headers,
-    json: (await r.json()) as T,
+    json: await r.json<T>(),
   };
 };
 const names = (rs: unknown) => (rs as { name: string }[]).map((r) => r.name);
@@ -596,7 +596,7 @@ describe("reads from tenants", () => {
     expect(put.status).toBe(201);
     const D = as(dee.token);
     // Invited, and accepting (threat review H6).
-    const inv = (await put.json()) as { id: number };
+    const inv = await put.json<{ id: number }>();
     await call(
       "PATCH",
       `/api/v3/user/repository_invitations/${inv.id}`,
@@ -721,7 +721,7 @@ describe("principals from tenants (GET /api/agents)", () => {
       expect(put.status).toBe(201);
       await call(
         "PATCH",
-        `/api/v3/user/repository_invitations/${((await put.json()) as { id: number }).id}`,
+        `/api/v3/user/repository_invitations/${(await put.json<{ id: number }>()).id}`,
         undefined,
         as(tok),
       );
@@ -905,7 +905,7 @@ describe("repository search from tenants (GET /search/repositories)", () => {
     expect(put.status).toBe(201);
     await call(
       "PATCH",
-      `/api/v3/user/repository_invitations/${((await put.json()) as { id: number }).id}`,
+      `/api/v3/user/repository_invitations/${(await put.json<{ id: number }>()).id}`,
       undefined,
       G,
     );

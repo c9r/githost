@@ -428,7 +428,7 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
     });
     expect(w(writer, r)).toMatchObject({
       ok: false,
-      reason: expect.stringMatching(/^protected: merge a pull request instead/),
+      reason: stringMatching(/^protected: merge a pull request instead/),
     });
     expect(w(writer, r, "refs/heads/main", { delete: true })).toMatchObject({
       ok: false,
@@ -521,7 +521,7 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
     };
     expect(
       w(user("walt", { token: narrow }), repo([rule({ bypass: ["walt"] })])),
-    ).toMatchObject({ ok: false, reason: expect.stringMatching(/ref scope/) });
+    ).toMatchObject({ ok: false, reason: stringMatching(/ref scope/) });
     const scoped = orgRepo({
       protected: ["refs/heads/main"],
       protection: [rule({ bypass: ["walt"] })],
@@ -532,7 +532,7 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
     });
     expect(w(writer, scoped)).toMatchObject({
       ok: false,
-      reason: expect.stringMatching(/ref scope/),
+      reason: stringMatching(/ref scope/),
     });
   });
 });
@@ -713,6 +713,7 @@ describe("canDecide", () => {
 });
 
 import { legacyVerdictCounts } from "../src/repo/decisions";
+import { stringMatching } from "./matchers";
 
 describe("legacy verdicts (no reviewer id kept)", () => {
   it("don't count from the author or the author's own Bot; others (a Bot author's owner included) still count", () => {

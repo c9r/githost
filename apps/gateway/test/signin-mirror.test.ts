@@ -59,8 +59,8 @@ describe("sign-in settings and identities from D1", () => {
     expect(put.headers.get("x-githost-bookmark")).toMatch(/^accounts=/);
     const r = await until(
       () =>
-        signInInfo(noRegistry()).then(
-          (x) => x.json() as Promise<{ name: string; join: string }>,
+        signInInfo(noRegistry()).then((x) =>
+          x.json<{ name: string; join: string }>(),
         ),
       (x) => x.name === "Mirror Hall",
       "the name in D1",

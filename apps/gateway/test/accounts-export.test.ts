@@ -23,7 +23,7 @@ const post = async (path: string, body: unknown) => {
   });
   return {
     status: r.status,
-    body: (await r.json()) as Record<string, unknown>,
+    body: await r.json<Record<string, unknown>>(),
   };
 };
 
@@ -93,7 +93,7 @@ it("lists every account and reads one, with no token, session or secret", async 
     headers: { authorization: `Bearer ${ada.body.token as string}` },
   });
   expect(
-    ((await listed.json()) as { login: string }[]).map((a) => a.login),
+    (await listed.json<{ login: string }[]>()).map((a) => a.login),
   ).toContain("ax-bot");
 
   expect(
@@ -138,7 +138,7 @@ it("point-in-time recovery: administrators only, a moment or a bookmark, and wor
     at: new Date(Date.now() - 60_000).toISOString(),
   });
   expect(r.status).toBe(422);
-  expect(((await r.json()) as { error: string }).error).toMatch(
+  expect((await r.json<{ error: string }>()).error).toMatch(
     /point-in-time recovery refused/,
   );
 });

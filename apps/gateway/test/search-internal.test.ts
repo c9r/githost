@@ -28,7 +28,7 @@ describe("internal search segment routes", () => {
       method: "POST",
       headers: H,
     });
-    const { uploadId } = (await start.json()) as { uploadId: string };
+    const { uploadId } = await start.json<{ uploadId: string }>();
     const part = await SELF.fetch(`${key}/uploads/${uploadId}/1`, {
       method: "PUT",
       headers: H,

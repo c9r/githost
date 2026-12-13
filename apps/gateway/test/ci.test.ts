@@ -5,7 +5,7 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { verifyJobToken } from "../src/auth/jobtoken";
@@ -29,6 +29,7 @@ import type { Role } from "../src/auth/actions";
 import type { Dispatch } from "../src/ci/store";
 import { ACCESS_SCHEMA, setCollaborator } from "../src/repo/access";
 import { conditionalTag } from "../src/api/etag";
+import { stringMatching } from "./matchers";
 
 const SHA = "a".repeat(40);
 let n = 0;
@@ -469,7 +470,7 @@ describe("sealed boxes and log archives", () => {
     const m = new TextEncoder().encode("hunter2");
     expect(
       new TextDecoder().decode(
-        sealOpen(seal(m, kp.publicKey), kp.publicKey, kp.secretKey)!,
+        sealOpen(seal(m, kp.publicKey), kp.publicKey, kp.secretKey),
       ),
     ).toBe("hunter2");
     const other = newKeyPair();
@@ -713,7 +714,7 @@ describe("pending dispatches (no runner yet)", () => {
       expect([c.name, c.conclusion]).toEqual(["githost/ci", "failure"]);
       expect(JSON.parse(c.output)).toMatchObject({
         title: "Not started: the runner refused it",
-        summary: expect.stringMatching(/answered 400/),
+        summary: stringMatching(/answered 400/),
       });
     });
   });
@@ -902,6 +903,12 @@ describe("fork pull requests and failure notifications", () => {
   });
 
   it("a failed run notifies whoever triggered it, even as the actor; a successful one notifies nobody", async () => {
+    /** A workflow_run event's action and the notification it carries. */
+    interface Notified {
+      action: string;
+      subject: { type: string; title: string; url: string };
+      participants: { login: string; reason: string; self: boolean }[];
+    }
     const notes = async (stub: ReturnType<typeof fresh>) =>
       runInDurableObject(stub, (_: Repo, state) =>
         state.storage.sql
@@ -910,7 +917,10 @@ describe("fork pull requests and failure notifications", () => {
           )
           .toArray()
           .filter((e) => e.notify !== null)
-          .map((e) => ({ action: e.action, ...JSON.parse(e.notify!) })),
+          .map((e): Notified => ({
+            action: e.action,
+            ...(JSON.parse(e.notify!) as Omit<Notified, "action">),
+          })),
       );
     const done = async (
       stub: ReturnType<typeof fresh>,
@@ -939,6 +949,7 @@ describe("fork pull requests and failure notifications", () => {
     const r2 = await register(bad);
     await done(bad, r2, "failure");
     const [n] = await notes(bad);
+    assert(n !== undefined, "no notification");
     expect(n.action).toBe("completed");
     expect(n.subject).toMatchObject({
       type: "CheckSuite",

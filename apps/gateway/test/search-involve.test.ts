@@ -17,7 +17,6 @@ import { inboxStub, notifyConsumer } from "../src/events/notify";
 import type { Repo } from "../src/repo";
 import {
   ALL,
-  BACKFILL_PAGE,
   INVOLVE_STEP_MS,
   type Involved,
   involveBackfill,
@@ -141,19 +140,19 @@ describe("the Repo DO's snapshots", () => {
         );
         const page = involveBackfill(sql)!;
         expect(page.items.map((i) => i.number)).toEqual([1, 2]);
-        expect(page.through).toBe(2 < BACKFILL_PAGE ? ALL : 2);
+        expect(page.through).toBe(ALL);
       },
     );
   });
 
   it("records an issue's mentions as they're written", async () => {
-    const a = (await (
+    const a = await (
       await SELF.fetch("http://h/acceptance/agents", {
         method: "POST",
         headers: ADMIN,
         body: JSON.stringify({ name: "si-w" }),
       })
-    ).json()) as { token: string };
+    ).json<{ token: string }>();
     expect(
       (
         await SELF.fetch("http://h/acceptance/repos", {
@@ -188,13 +187,13 @@ describe("the Repo DO's snapshots", () => {
   });
 
   it("go out only when the index would see a change: a comment alone sends none; updated_at alone, once an hour", async () => {
-    const a = (await (
+    const a = await (
       await SELF.fetch("http://h/acceptance/agents", {
         method: "POST",
         headers: ADMIN,
         body: JSON.stringify({ name: "si-qw" }),
       })
-    ).json()) as { token: string };
+    ).json<{ token: string }>();
     expect(
       (
         await SELF.fetch("http://h/acceptance/repos", {
@@ -428,13 +427,13 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
   it("answers @me and the caller's own agents from its rows, in readable repositories only", async () => {
     const mk = async (name: string) =>
       (
-        (await (
+        await (
           await SELF.fetch("http://h/acceptance/agents", {
             method: "POST",
             headers: ADMIN,
             body: JSON.stringify({ name }),
           })
-        ).json()) as { token: string }
+        ).json<{ token: string }>()
       ).token;
     const tok = await mk("si-u");
     await mk("si-other");
@@ -516,9 +515,9 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
       const r = await get(q);
       expect(r.status, `${q}: ${r.status}`).toBe(200);
       return (
-        (await r.json()) as {
+        await r.json<{
           items: { title: string; repository: { full_name: string } }[];
-        }
+        }>()
       ).items.map((i) => i.title);
     };
     // The readable list is the caller's Tenant's, fed by the index queue: it may lag the repository's creation.
@@ -537,9 +536,11 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
     expect(await titles("author:si-ubot is:open")).toEqual([]);
     // The agent's item names its owner, as issues do; a person's has no agent_owner.
     const users = (
-      (await (await get("author:si-ubot")).json()) as {
+      await (
+        await get("author:si-ubot")
+      ).json<{
         items: { user: Record<string, unknown> }[];
-      }
+      }>()
     ).items.map((i) => i.user);
     expect(users).toMatchObject([
       {
@@ -549,9 +550,11 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
       },
     ]);
     const [mineItem] = (
-      (await (await get("involves:@me author:@me")).json()) as {
+      await (
+        await get("involves:@me author:@me")
+      ).json<{
         items: { user: Record<string, unknown> }[];
-      }
+      }>()
     ).items;
     assert(mineItem !== undefined, "involves:@me author:@me found nothing");
     const mine = mineItem.user;
@@ -561,8 +564,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
       const r = await get(q);
       expect(r.status, q).toBe(422);
       expect(
-        ((await r.json()) as { errors: { message: string }[] }).errors[0]
-          ?.message,
+        (await r.json<{ errors: { message: string }[] }>()).errors[0]?.message,
       ).toContain("involves:@me");
     }
     expect((await get("involves:@me", null)).status).toBe(401);
