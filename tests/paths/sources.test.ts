@@ -52,6 +52,15 @@ void test("refuses a double cast through unknown, and every lint and compiler di
     "5: a compiler directive: fix the type error",
     "6: a compiler directive: fix the type error",
   ]);
+  // A cast wrapped across lines, as a formatter may leave it, is found at the line it starts on.
+  assert.deepEqual(
+    textRefusals(
+      ["const a = (", `  b ${CAST.replace(/ as$/, "")}`, "  as C", ");"].join(
+        "\n",
+      ),
+    ),
+    ["2: a double cast through unknown: narrow the value, or change the type"],
+  );
   // What is allowed: a single cast to unknown, a cast from it, and words that only look alike.
   assert.deepEqual(
     textRefusals(
