@@ -111,7 +111,8 @@ function stale(lock: string, staleMs: number): boolean {
     process.kill(owner.pid, 0);
     return false;
   } catch (e) {
-    // ESRCH: no such process. EPERM: it exists (another user's, or outside this sandbox).
+    // ESRCH: no such process. EPERM: it exists, or it is outside this sandbox (another agent's,
+    // whose exit can't be seen from here): then only the STALE_MS age rule frees the lock.
     return (e as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
