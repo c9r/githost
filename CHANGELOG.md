@@ -12,6 +12,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **Fix — API:** completing an import (`POST /api/repos/<r>/imports/<id>/complete`) with a `null` body answered 500, and an update whose `old` wasn't a 40-hex id went to the engine unchecked; both are now 400. An empty `git push -o title=` to `refs/for/*` titled the pull request ""; it is now no title, and the commit's subject names the pull request. No action needed.
+## v0.7.7 (2026-12-13, f58bfe9e)
+
 - **Fix — `pnpm acceptance:serve`:** the local server no longer reloads when files change during a run. A reload answered a request in flight with 503 ("Your worker restarted mid-request"); serve serves one build for its whole life. No action needed.
 
 ## v0.7.6 (2026-12-13, d8f7438e)
