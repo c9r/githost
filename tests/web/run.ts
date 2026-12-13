@@ -3603,7 +3603,7 @@ try {
       mkdirSync(join(rw, "projects", "maps"), { recursive: true });
       writeFileSync(
         join(rw, ".githost", "config"),
-        "status: STATUS.md\nplan: PLAN.md\n",
+        "status: STATUS.md\nplan: PLAN.md\nbranch: project/{name}\n",
       );
       writeFileSync(
         join(rw, "STATUS.md"),
