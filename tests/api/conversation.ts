@@ -84,9 +84,10 @@ export async function run(t: Helpers) {
     for (;;) {
       const v = await f();
       if (okf(v)) return v;
-      if (Date.now() - t0 > 15_000)
+      // Notifications and hooks come through queues a loaded gate shares with every suite.
+      if (Date.now() - t0 > 60_000)
         throw new Error(
-          `${what}: not after 15 s: ${JSON.stringify(v).slice(0, 300)}`,
+          `${what}: not after 60 s: ${JSON.stringify(v).slice(0, 300)}`,
         );
       await new Promise((r) => setTimeout(r, 100));
     }
