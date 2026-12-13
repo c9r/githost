@@ -28,6 +28,8 @@ import type { Page } from "../search/repo";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import { warnIfLarge } from "../storagewatch";
 import push0001 from "../../migrations/push/0001-devices.sql";
+import push0002 from "../../migrations/push/0002-mutes.sql";
+import { getMute, mute, mutes, unmute, type Mute } from "./mutes";
 import { drainPushes } from "./channels";
 import {
   CHANNELS,
@@ -206,6 +208,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 7, name: "watches", sql: inbox0007 },
   { aspect: "inbox", version: 8, name: "decisions", sql: inbox0008 },
   { aspect: "push", version: 1, name: "devices", sql: push0001 },
+  { aspect: "push", version: 2, name: "mutes", sql: push0002 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */
@@ -589,6 +592,82 @@ export class Inbox extends DurableObject<Env> {
 
   removeDevice(id: string): boolean {
     return removeDevice(this.sql, id);
+  }
+
+  /** What this principal muted, newest first (Settings › Notifications). */
+  mutes(): Mute[] {
+    return mutes(this.sql);
+  }
+
+  /** A thread's key and repository (its mute's target), if it's this principal's. */
+  private threadTarget(
+    id: number,
+  ): { key: string; repo: string; title: string } | undefined {
+    const r = this.sql
+      .exec<{ key: string; repo_name: string; subject: string }>(
+        "SELECT key, repo_name, subject FROM threads WHERE id = ? AND repo_name != ''",
+        id,
+      )
+      .toArray()[0];
+    if (r === undefined) return undefined;
+    const subject = JSON.parse(r.subject) as Thread["subject"];
+    return { key: r.key, repo: r.repo_name, title: subject.title };
+  }
+
+  /** A thread's mute (GitHub's thread subscription, `ignored`); undefined: no such thread. */
+  threadMute(id: number): { muted: Mute | undefined } | undefined {
+    const t = this.threadTarget(id);
+    return t !== undefined
+      ? { muted: getMute(this.sql, "thread", t.key) }
+      : undefined;
+  }
+
+  /** Mute or unmute a thread's subject; undefined: no such thread. */
+  setThreadMute(
+    id: number,
+    on: boolean,
+  ): { muted: Mute | undefined } | undefined {
+    const t = this.threadTarget(id);
+    if (t === undefined) return undefined;
+    if (!on) {
+      unmute(this.sql, "thread", t.key);
+      return { muted: undefined };
+    }
+    const m = this.ctx.storage.transactionSync(() =>
+      mute(this.sql, {
+        kind: "thread",
+        target: t.key,
+        repo: t.repo,
+        label: t.title,
+        created_at: Date.now(),
+      }),
+    );
+    return { muted: m };
+  }
+
+  repoMute(repo: string): Mute | undefined {
+    return getMute(this.sql, "repo", repo);
+  }
+
+  setRepoMute(repo: string, on: boolean): Mute | undefined {
+    if (!on) {
+      unmute(this.sql, "repo", repo);
+      return undefined;
+    }
+    return this.ctx.storage.transactionSync(() =>
+      mute(this.sql, {
+        kind: "repo",
+        target: repo,
+        repo,
+        label: repo,
+        created_at: Date.now(),
+      }),
+    );
+  }
+
+  /** Unmute by kind and target (Settings' Unmute, which lists mutes rather than threads). */
+  unmute(kind: Mute["kind"], target: string): boolean {
+    return unmute(this.sql, kind, target);
   }
 
   /** "Send a test": one push to one device, now, quiet hours or not (one subrequest). */

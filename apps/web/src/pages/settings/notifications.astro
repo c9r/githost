@@ -7,8 +7,8 @@ import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import ThisDevice from "../../islands/ThisDevice";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ApiError, type PushDevice } from "../../lib/api";
-import { settingsPath } from "../../lib/format";
+import { ApiError, type Mute, type PushDevice } from "../../lib/api";
+import { repoPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
 // Settings › Notifications: where a person's notifications reach them. This device (turn
@@ -56,6 +56,13 @@ if (Astro.request.method === "POST") {
             : `${name}'s push service didn't take the test. Try again in a minute.`;
       return Astro.redirect(withQ(r.result === "sent" || r.result === "gone" ? { done: msg } : { failed: msg }), 303);
     }
+    if (action === "unmute") {
+      const kind = str(form, "kind");
+      if (kind === "thread" || kind === "repo") {
+        await api.unmute(kind, str(form, "target"));
+        return Astro.redirect(withQ({ done: `Unmuted ${name}. You'll hear about it again when it's yours.` }), 303);
+      }
+    }
     if (action === "remove" && id !== "") {
       await api.removePushDevice(id);
       return Astro.redirect(withQ({ done: `Removed ${name}. It gets no more notifications.` }), 303);
@@ -71,8 +78,10 @@ let enabled: boolean;
 let key: string | null;
 let max: number;
 let watches: number;
+let muted: Mute[];
 try {
-  const [info, list, w] = await Promise.all([api.pushInfo(), api.pushDevices(), api.myWatches()]);
+  const [info, list, w, m] = await Promise.all([api.pushInfo(), api.pushDevices(), api.myWatches(), api.mutes()]);
+  muted = m;
   devices = list;
   enabled = info.enabled;
   key = info.application_server_key;
@@ -86,6 +95,15 @@ const note = flash(Astro.url);
 const editing = devices.find((d) => d.id === Astro.url.searchParams.get("edit"));
 const confirming =
   Astro.url.searchParams.get("confirm") === "remove" ? devices.find((d) => d.id === Astro.url.searchParams.get("id")) : undefined;
+// Subjects first: muting one is what the notifications page offers; a repository is GitHub parity.
+const mutedSubjects = muted.filter((m) => m.kind === "thread");
+const mutedRepos = muted.filter((m) => m.kind === "repo");
+/** A subject's thread key, `acme/atlas|Issue|12`, as people say it: "Issue #12". */
+const subjectWhere = (m: Mute) => {
+  const [, type, n] = m.target.split("|");
+  const what = type === "PullRequest" ? "Pull request" : type === "Issue" ? "Issue" : (type ?? "");
+  return n !== undefined && /^\d+$/.test(n) ? `${what} #${n}` : what;
+};
 const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test(d.name);
 ---
 <SettingsLayout title="Notifications" current="notifications">
@@ -184,6 +202,46 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
                     </Fragment>
                   </Confirm>
                 )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+
+    <section aria-labelledby="muted-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="muted-h">Muted</h2>
+        {muted.length > 0 && <p class="set-count">{muted.length}</p>}
+      </div>
+      <div class="set-sheet">
+        {muted.length === 0 ? (
+          <p class="set-empty"><Icon name="bell-slash" /> Nothing muted. Mute a notification from your <a href="/notifications">inbox</a> to stop hearing about that subject.</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="muted-h">
+            {[...mutedSubjects, ...mutedRepos].map((m) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <span class="set-icon" aria-hidden="true"><Icon name={m.kind === "repo" ? "repo" : "bell-slash"} /></span>
+                    <div class="set-row-main">
+                      <p class="set-row-h">{m.kind === "repo" ? <a href={repoPath(m.repository)}>{m.repository}</a> : m.label}</p>
+                      <p class="set-row-d">
+                        {m.kind === "repo" ? "The whole repository" : <>{subjectWhere(m)} in <a href={repoPath(m.repository)}>{m.repository}</a></>}
+                        {" · "}Muted <Time at={Date.parse(m.created_at)} />
+                      </p>
+                    </div>
+                  </div>
+                  <div class="set-row-side">
+                    <form method="post" action={here}>
+                      <input type="hidden" name="action" value="unmute" />
+                      <input type="hidden" name="kind" value={m.kind} />
+                      <input type="hidden" name="target" value={m.target} />
+                      <input type="hidden" name="name" value={m.kind === "repo" ? m.repository : `“${m.label}”`} />
+                      <Button type="submit" size="sm" aria-label={`Unmute ${m.kind === "repo" ? m.repository : m.label}`}>Unmute</Button>
+                    </form>
+                  </div>
+                </div>
               </li>
             ))}
           </ul>

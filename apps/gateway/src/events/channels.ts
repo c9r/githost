@@ -19,6 +19,7 @@ import {
 import { pushOf, summaryOf } from "../push/copy";
 import { getDevice, listDevices, touchDevice } from "../push/devices";
 import { quietUntil } from "../push/quiet";
+import { dropMutedPushes } from "./mutes";
 import type { NotifySpec, RepoRef } from "./emit";
 
 /**
@@ -134,6 +135,8 @@ export async function drainPushes(
   now: number,
   send: Send = channelSend,
 ): Promise<number | null> {
+  // Muted since it was queued: never sent.
+  dropMutedPushes(sql);
   // Read (or done) since it settled: the Inbox thread says so, and the push would only nag.
   sql.exec(
     "DELETE FROM push_queue WHERE thread > 0 AND thread IN (SELECT id FROM threads WHERE unread = 0 OR done = 1)",

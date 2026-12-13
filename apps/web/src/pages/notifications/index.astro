@@ -50,6 +50,10 @@ if (Astro.request.method === "POST") {
     } else if (action === "done" && id) {
       await api.notifications.done(id);
       done = `Done with “${title}”. It comes back if something new happens.`;
+    } else if (action === "mute" && id) {
+      await api.notifications.mute(id);
+      await api.notifications.read(id);
+      done = `Muted “${title}”. You won't hear about it again; Settings › Notifications lists what you've muted.`;
     } else if (action === "read-all") {
       const r = String(form.get("repo") ?? "") || null;
       await api.notifications.readAll(r);
@@ -285,6 +289,12 @@ const unreadAll = recent.filter((t) => t.unread).length;
                         <input type="hidden" name="id" value={t.id} />
                         <input type="hidden" name="title" value={t.subject.title} />
                         <Button type="submit" size="sm" variant="invisible" icon="check" aria-label={`Done with “${t.subject.title}”`}>Done</Button>
+                      </form>
+                      <form method="post" action={here()}>
+                        <input type="hidden" name="action" value="mute" />
+                        <input type="hidden" name="id" value={t.id} />
+                        <input type="hidden" name="title" value={t.subject.title} />
+                        <Button type="submit" size="sm" variant="invisible" icon="bell-slash" aria-label={`Mute “${t.subject.title}”`}>Mute</Button>
                       </form>
                     </div>
                   </li>
