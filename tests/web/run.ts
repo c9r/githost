@@ -658,8 +658,8 @@ try {
     { auth: asBuilder, body: {} },
   );
   const pages: PageChecks = [
-    // The Overview asks for a view ("Weigh in", to the pull request's review); it doesn't press a one-click verdict.
-    ["/", ["Overview", "Describe the parser", "Weigh in"]],
+    // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
+    ["/", ["Overview", "Describe the parser", "Review<span"]],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
@@ -3647,7 +3647,7 @@ try {
       const r = await b.get("/acceptance/rec/record");
       expect(r.status === 200, `got ${r.status}`);
       expect(
-        r.html.includes("Where it stands") &&
+        r.html.includes(">Status</h2>") &&
           r.html.includes("The maps project is live."),
         "the status, rendered",
       );

@@ -26,7 +26,7 @@ the commit to the session that produced it and survives rebases and squashes.
 
 **Approve, give feedback, ask.** The three equal answers when your view is wanted on a pull request
 or a decision: ready as it is, a change to act on, or someone else's judgment.
-[Pull requests and review](pull-requests.md#weigh-in)
+[Pull requests and review](pull-requests.md#review)
 
 **Auto-merge.** A request that githost merge a pull request as soon as nothing blocks it, made as
 the one who asked. [Pull requests and review](pull-requests.md#merge)
