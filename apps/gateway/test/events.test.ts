@@ -28,7 +28,7 @@ import type { Readers } from "../src/events/feed";
 import { fakeBatch, fakeMessage } from "./batch";
 import { stringMatching } from "./matchers";
 import { envWith, NO_DIRECTORY, sink, tenantAnswering } from "./env-with";
-import { chunks, ROUTER_BATCH, ROUTES, router } from "../src/events/queue";
+import { ROUTE_SENDS, ROUTER_BATCH, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
 import {
@@ -448,16 +448,49 @@ describe("queues", () => {
     expect(wants(del({}))).toBe(false);
   });
 
-  it("router sends a route's messages in sendBatch-sized chunks, in order, retrying none of a configured batch", () => {
-    const big = (n: number) => ({ type: "push", pad: "x".repeat(n) });
-    const ms = Array.from({ length: ROUTER_BATCH }, () => big(100_000));
-    const out = chunks(ms);
-    expect(out.map((c) => c.length)).toEqual([2, 2]);
-    expect(out.flat()).toEqual(ms);
-    expect(
-      chunks(Array.from({ length: 250 }, (_, i) => i)).map((c) => c.length),
-    ).toEqual([100, 100, 50]);
-    expect(chunks([])).toEqual([]);
+  it("router: a production batch of the largest messages goes whole, in ≤ ROUTE_SENDS sendBatches a route; past that, the rest is retried", async () => {
+    const big = (i: number) =>
+      fakeMessage<QueueBody>({
+        seq: i,
+        id: `big:${i}`,
+        repo: { id: undefined, full_name: "big", visibility: "private" },
+        type: "push",
+        action: null,
+        actor: { id: 0, login: "x", type: "Bot", kind: "agent" },
+        at: new Date().toISOString(),
+        payload: {
+          ref: "refs/heads/x",
+          before: A,
+          after: B,
+          pad: "x".repeat(119_000),
+        },
+      });
+    const sends: Record<string, number[]> = {};
+    const fakes = Object.fromEntries(
+      ROUTES.map((r) => [
+        r.binding,
+        {
+          sendBatch: async (xs: unknown[]) =>
+            void (sends[r.binding] ??= []).push(xs.length),
+        },
+      ]),
+    );
+    const re = { ...env, ...fakes };
+    const ms = Array.from({ length: ROUTER_BATCH }, (_, i) => big(i));
+    await router(fakeBatch("githost-events", ms), re);
+    expect(ms.filter((m) => m.retried !== null)).toEqual([]);
+    expect(sends.INDEX_QUEUE).toEqual([2, 2]);
+    for (const n of Object.values(sends))
+      expect(n.length).toBeLessThanOrEqual(ROUTE_SENDS);
+    // A local batch (larger than production's) of them: what fits goes, the rest comes back.
+    for (const k of Object.keys(sends)) delete sends[k];
+    const more = Array.from({ length: 7 }, (_, i) => big(10 + i));
+    await router(fakeBatch("githost-events", more), re);
+    expect(more.map((m) => m.retried)).toEqual([
+      ...Array<null>(4).fill(null),
+      ...Array(3).fill({ delaySeconds: 1 }),
+    ]);
+    expect(sends.INDEX_QUEUE).toEqual([2, 2]);
   });
 
   it("every queue handler stays within the subrequest budget: a configured batch through the router", async () => {
