@@ -1282,11 +1282,14 @@ dl.facts dd {
   color: var(--fg-muted);
 }
 .set-sheet {
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-surface);
+  border-radius: var(--radius-container);
+  overflow: clip;
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
   min-width: 0;
 }
+/* A verdict sheet keeps its stroke: the Danger zone's red edge says what's at stake. */
 .set-sheet.danger {
   border-color: var(--border-danger);
 }
