@@ -1,7 +1,8 @@
 // What a stranger reads (public-reads.md in the program repository). A request with no credential
 // can read a public repository, as on GitHub, but nothing about people beyond what git itself
 // records and GitHub shows anyone: who owns an agent, who an agent acted for, who delegated what,
-// and who has access to a repository stay behind sign-in. One rule on the way out, for every JSON
+// and who has access to a repository stay behind sign-in. (The gateway already hides a repository's
+// grants from anyone reading it only because it's public; this holds it for every route.) One rule on the way out, for every JSON
 // answer to a request that carries no credential, so a new route can't forget it. No I/O.
 import { isJsonObject, type Json, type JsonObject, parseJson } from "../json";
 import type { Env } from "../env";
@@ -11,15 +12,8 @@ import { credential } from "./credentials";
 const PEOPLE = new Set(["agent_owner", "on_behalf_of", "delegated_by"]);
 /** On a user (an object with a login): an agent's creator and its chain of owners. */
 const ABOUT_A_USER = new Set(["creator", "chain"]);
-/** On a repository: who has access, and the caller's own role in it (a stranger has none). */
-const ACCESS = new Set([
-  "grants",
-  "teams",
-  "role",
-  "role_name",
-  "permission",
-  "permissions",
-]);
+/** On a repository: who has access. Null, not removed: null is "hidden from you", [] is "no one". */
+const ACCESS = new Set(["grants", "teams"]);
 
 /** `v` with what's about people taken out, for a stranger. */
 export function forStranger(v: Json): Json {
@@ -34,7 +28,10 @@ export function forStranger(v: Json): Json {
     if (PEOPLE.has(k)) continue;
     if (k === "chain" && (delegation || user)) continue;
     if (user && ABOUT_A_USER.has(k)) continue;
-    if (repository && ACCESS.has(k)) continue;
+    if (repository && ACCESS.has(k)) {
+      out[k] = null;
+      continue;
+    }
     out[k] = forStranger(x);
   }
   return out;

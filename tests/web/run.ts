@@ -4998,9 +4998,9 @@ try {
       const R = "/ada/plaza";
       const reads: PageChecks = [
         [R, ["README.md", "Open to all."]],
-        [`${R}/tree/feature`, ["notes.txt"]],
-        [`${R}/blob/main/README.md`, ["Open to all."]],
-        [`${R}/commits/feature`, ["Add a note"]],
+        [`${R}/tree?ref=feature`, ["notes.txt"]],
+        [`${R}/blob?ref=main&path=README.md`, ["Open to all."]],
+        [`${R}/commits?ref=feature`, ["Add a note"]],
         [`${R}/commit/${oid}`, ["Add a note"]],
         [`${R}/branches`, ["feature"]],
         [`${R}/tags`, []],

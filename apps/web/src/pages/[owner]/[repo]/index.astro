@@ -62,7 +62,7 @@ const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 const url = cloneUrl(repo.url, Astro.url.origin);
 const entries = tree ? [...tree.entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1)) : [];
-const sortedGrants = [...repo.grants].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
+const sortedGrants = [...(repo.grants ?? [])].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
 // "Compare & pull request" for the viewer's own recent pushes (writers: GitHub offers it to whoever can open one here).
@@ -134,7 +134,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           </ul>
         )}
       </section>
-      <section class="panel panel-pad stack" aria-labelledby="access-h">
+      {repo.grants !== null && <section class="panel panel-pad stack" aria-labelledby="access-h">
         {/* The repository's own grants only; owners, org members and teams are on People (githost-product: say what this lists). */}
         <div class="section-head"><h2 id="access-h">Access</h2><a class="see-all" href={peoplePath(name)}>Everyone with access</a></div>
         {sortedGrants.length === 0 ? <p class="muted">No one is added directly.</p> : (<>
@@ -148,7 +148,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
             ))}
           </ul>
         </>)}
-      </section>
+      </section>}
       {reviews.length > 0 && (
         <section class="panel panel-pad stack" aria-labelledby="pending-h">
           <h2 id="pending-h">Open pull requests</h2>

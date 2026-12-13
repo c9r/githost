@@ -128,7 +128,9 @@ export interface RepoDetail {
   defaultBranch: string | null;
   createdAt: number;
   protected: string[];
-  grants: Grant[];
+  /** The repository's direct grants; null when they're hidden from the viewer (someone reading only
+   *  because it's public: githost-product, 2026-12-12). [] means no one is added directly. */
+  grants: Grant[] | null;
   /** Plans: the owner's warnings (past 80% of storage or CI minutes), for administrators only. */
   plan_warnings?: {
     code: "storage_warning" | "ci_minutes_warning";
