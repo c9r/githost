@@ -1,0 +1,262 @@
+// A stand-in for githost's side of the plugin's wire, until notify's long-poll
+// lands on main: an MCP server (streamable HTTP, JSON answers) with
+// take_delivery and ack_delivery, holding settled slots the way the Inbox will
+// (agreed with notify-core, 2026-12-13):
+//
+// - a slot is ready when it has settled with a token (`now`) it wasn't acked
+//   at, and no live lease holds it;
+// - take_delivery folds every ready slot, 20 lines at most (`more` counts the
+//   rest), into one delivery, leases them for LEASE, and answers at once, or
+//   holds the call until a slot settles or `wait` runs out;
+// - the delivery's id is a hash of its sorted (thread, now) pairs, so a
+//   re-offer of the same content carries the same id;
+// - ack_delivery marks delivered each slot still at the token it was taken at.
+//
+// The tests drive it in-process; `node plugins/githost/test/stub.ts --port N`
+// serves it for a real Claude Code session, with POST /stub/settle taking a
+// line ({thread, reason, subject, change, range?}, its `now` in `now`).
+
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+export interface StubLine {
+  thread: string;
+  reason: string;
+  subject: Record<string, unknown>;
+  change: string;
+  range?: { seen: string; now: string; paths: string[] };
+}
+
+interface Slot {
+  line: StubLine;
+  now: string;
+  delivered: string | undefined;
+  leaseUntil: number;
+}
+
+export interface Stub {
+  url: string;
+  /** A slot settles with a net change (as the Inbox's alarm would fire it). */
+  settle(line: StubLine, now: string): void;
+  /** Every ack_delivery, in order. */
+  readonly acks: string[];
+  /** Every delivery handed out, in order. */
+  readonly taken: { id: string; threads: string[] }[];
+  close(): Promise<void>;
+}
+
+const MAX_LINES = 20;
+
+export async function startStub(
+  opts: { port?: number; leaseMs?: number } = {},
+): Promise<Stub> {
+  const leaseMs = opts.leaseMs ?? 120_000;
+  const slots = new Map<string, Slot>();
+  const acks: string[] = [];
+  const taken: { id: string; threads: string[] }[] = [];
+  /** Each delivery's (thread, now) pairs, for its ack. */
+  const deliveries = new Map<string, [string, string][]>();
+  let waiters: (() => void)[] = [];
+
+  const ready = (t: number): Slot[] =>
+    [...slots.values()].filter(
+      (s) => s.now !== s.delivered && s.leaseUntil <= t,
+    );
+
+  function take(): { delivery: object | null } {
+    const t = Date.now();
+    const all = ready(t);
+    if (all.length === 0) return { delivery: null };
+    const lines = all.slice(0, MAX_LINES);
+    const pairs = lines
+      .map((s): [string, string] => [s.line.thread, s.now])
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    const id = createHash("sha256")
+      .update(JSON.stringify(pairs))
+      .digest("hex")
+      .slice(0, 16);
+    for (const s of lines) {
+      s.leaseUntil = t + leaseMs;
+    }
+    deliveries.set(id, pairs);
+    taken.push({ id, threads: lines.map((s) => s.line.thread) });
+    return {
+      delivery: {
+        id,
+        lines: lines.map((s) => s.line),
+        more: all.length - lines.length,
+      },
+    };
+  }
+
+  async function takeWaiting(
+    wait: number,
+  ): Promise<{ delivery: object | null }> {
+    const deadline = Date.now() + Math.min(Math.max(wait, 0), 50) * 1000;
+    for (;;) {
+      const r = take();
+      const left = deadline - Date.now();
+      if (r.delivery !== null || left <= 0) return r;
+      // Wake on a settle, or when the earliest lease runs out.
+      const leases = [...slots.values()]
+        .filter((s) => s.now !== s.delivered && s.leaseUntil > Date.now())
+        .map((s) => s.leaseUntil - Date.now());
+      const until = Math.min(left, ...leases);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, until);
+        waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+  }
+
+  function ack(id: string): unknown {
+    acks.push(id);
+    for (const [thread, now] of deliveries.get(id) ?? []) {
+      const s = slots.get(thread);
+      if (s !== undefined && s.now === now) {
+        s.delivered = now;
+        s.leaseUntil = 0;
+      }
+    }
+    return { acked: true };
+  }
+
+  const tools = [
+    {
+      name: "take_delivery",
+      description:
+        "For githost's plugin: what has settled for you, as one delivery, leased until acknowledged.",
+      inputSchema: {
+        type: "object",
+        properties: { wait: { type: "integer", minimum: 0, maximum: 50 } },
+      },
+    },
+    {
+      name: "ack_delivery",
+      description: "For githost's plugin: the session took this delivery in.",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+      },
+    },
+  ];
+
+  const text = (v: unknown) => ({
+    content: [{ type: "text", text: JSON.stringify(v) }],
+    isError: false,
+  });
+
+  async function rpc(m: {
+    id?: unknown;
+    method: string;
+    params?: {
+      name?: string;
+      arguments?: Record<string, unknown>;
+      protocolVersion?: string;
+    };
+  }): Promise<unknown> {
+    switch (m.method) {
+      case "initialize":
+        return {
+          protocolVersion: m.params?.protocolVersion ?? "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "githost-stub", version: "0.1.0" },
+        };
+      case "tools/list":
+        return { tools };
+      case "tools/call": {
+        const a = m.params?.arguments ?? {};
+        if (m.params?.name === "take_delivery")
+          return text(
+            await takeWaiting(typeof a.wait === "number" ? a.wait : 0),
+          );
+        if (m.params?.name === "ack_delivery" && typeof a.id === "string")
+          return text(ack(a.id));
+        return {
+          content: [{ type: "text", text: "unknown tool" }],
+          isError: true,
+        };
+      }
+      default:
+        return {};
+    }
+  }
+
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      void (async () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        if (req.method === "POST" && req.url === "/stub/settle") {
+          const { now, ...line } = JSON.parse(body) as StubLine & {
+            now: string;
+          };
+          settle(line, now);
+          res.writeHead(204).end();
+          return;
+        }
+        if (req.method !== "POST" || req.url !== "/mcp") {
+          res.writeHead(405).end();
+          return;
+        }
+        const m = JSON.parse(body) as Parameters<typeof rpc>[0];
+        if (m.id === undefined) {
+          res.writeHead(202).end();
+          return;
+        }
+        const result = await rpc(m);
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+      })();
+    });
+  });
+
+  function settle(line: StubLine, now: string): void {
+    const s = slots.get(line.thread);
+    if (s === undefined)
+      slots.set(line.thread, {
+        line,
+        now,
+        delivered: undefined,
+        leaseUntil: 0,
+      });
+    else {
+      s.line = line;
+      s.now = now;
+    }
+    const w = waiters;
+    waiters = [];
+    for (const wake of w) wake();
+  }
+
+  await new Promise<void>((resolve) =>
+    server.listen(opts.port ?? 0, "127.0.0.1", resolve),
+  );
+  const port = (server.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${port}/mcp`,
+    settle,
+    acks,
+    taken,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const wake of waiters) wake();
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+if (import.meta.main) {
+  const i = process.argv.indexOf("--port");
+  const port = i > 0 ? Number(process.argv[i + 1]) : 0;
+  const stub = await startStub({ port });
+  console.log(`githost stub ready at ${stub.url}`);
+}

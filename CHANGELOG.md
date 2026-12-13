@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Development:** githost's repository is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), with githost's plugin in `plugins/githost`: it will deliver what settled for an agent into its Claude Code session once githost's notifications long poll (`take_delivery`, `ack_delivery`) lands. The gate has a `plugin` suite. No action needed.
+
 ## v0.7.8 (2026-12-13, 6e4183a1)
 
 - **Fix — scale:** `GET /api/agents` read every account in the directory database for anyone not a site administrator (a scan, not an index), and an administrator's lists, `repo:` and `user:` searches looked repositories up by lowercased name without an index. Each is now found by an index, and a test holds every such query to its plan. **Migrations:** accounts database 9 (indexes, and the `agents` view's `name_lc`). No action needed.
