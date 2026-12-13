@@ -30,6 +30,8 @@ export const HIDDEN = [TAKE, ACK].map((t) => `mcp__${SERVER}__${t}`);
 export const WAIT_S = 25;
 /** The loop's tick: a new long-poll starts within this of the last one ending. */
 const TICK_MS = 1000;
+/** Tries for one acknowledgment before leaving it to the lease. */
+const MAX_ACK_TRIES = 5;
 /** The longest pause after failures (githost unreachable, not connected yet), in ticks. */
 const MAX_BACKOFF_TICKS = 60;
 
@@ -259,12 +261,12 @@ export interface Port {
 export class Courier {
   /** A delivery the session refused (a Stop stands): offered again when a turn ends. */
   held: Delivery | undefined;
-  /** Delivered ids whose ack hasn't reached githost yet. */
-  readonly unacked = new Set<string>();
+  /** Delivered ids whose ack hasn't reached githost yet, with the tries so far. */
+  readonly unacked = new Map<string, number>();
   private busy = false;
   private failures = 0;
   private skip = 0;
-  private warned = false;
+  private readonly warned = new Set<string>();
 
   private readonly port: Port;
 
@@ -285,14 +287,18 @@ export class Courier {
       const d = parseDelivery(await this.port.take(WAIT_S));
       this.failures = 0;
       if (d === undefined)
-        this.warn("take_delivery answered in a shape this plugin doesn't know");
+        this.warn(
+          "shape",
+          "take_delivery answered in a shape this plugin doesn't know",
+        );
       else if (d !== null) await this.deliver(d);
     } catch (err) {
       // githost isn't reachable, or the session hasn't connected it yet: back
       // off, doubling to a minute, and try again.
       this.failures++;
       this.skip = Math.min(MAX_BACKOFF_TICKS, 2 ** this.failures);
-      if (this.failures === 3) this.warn(`githost unreachable: ${String(err)}`);
+      if (this.failures === 3)
+        this.warn("unreachable", `githost unreachable: ${String(err)}`);
     } finally {
       this.busy = false;
     }
@@ -333,26 +339,33 @@ export class Courier {
   }
 
   private async acknowledge(id: string): Promise<void> {
-    this.unacked.add(id);
+    this.unacked.set(id, this.unacked.get(id) ?? 0);
     await this.settleAcks();
   }
 
   private async settleAcks(): Promise<void> {
-    for (const id of [...this.unacked]) {
+    for (const [id, tries] of [...this.unacked]) {
       try {
         await this.port.ack(id);
         this.unacked.delete(id);
-      } catch {
-        // Kept: the next tick sends it again. If the lease runs out first,
-        // githost re-offers the delivery, and the transcript check catches it.
+      } catch (err) {
+        // Kept for the next ticks. An ack githost keeps refusing (a token not
+        // allowed to) is dropped after a few tries and said once: the lease
+        // runs out, githost offers it again, and the transcript check stops
+        // it reaching the session twice.
+        if (tries + 1 >= MAX_ACK_TRIES) {
+          this.unacked.delete(id);
+          this.warn("ack", `githost refused an acknowledgment: ${String(err)}`);
+        } else this.unacked.set(id, tries + 1);
         return;
       }
     }
   }
 
-  private warn(text: string): void {
-    if (this.warned) return;
-    this.warned = true;
+  /** Says a problem once per kind, in the session's log, never to the model. */
+  private warn(kind: string, text: string): void {
+    if (this.warned.has(kind)) return;
+    this.warned.add(kind);
     this.port.log(`githost plugin: ${text}`);
   }
 }
