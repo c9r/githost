@@ -6,6 +6,9 @@ import Layout from "../../../layouts/Layout.astro";
 import { blobPath, blamePath, commitPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter } from "../../../lib/doc";
 import { load } from "../../../lib/page";
+import WatchButton from "../../../components/WatchButton.astro";
+import type { Watch } from "../../../lib/api";
+import { fileGlob, findWatch, watchable } from "../../../lib/watch";
 
 const name = repoParam(Astro.params);
 const ref = Astro.url.searchParams.get("ref") ?? "";
@@ -17,13 +20,19 @@ if (!path) return Astro.redirect(treePath(name, ref), 303);
 // code shows.
 const markdown = /\.(md|markdown|mdown|mkdn|mkd)$/i.test(path);
 const plain = Astro.url.searchParams.get("plain") === "1";
+// The viewer's watches here, beside the file: Watch on it shows whether they already do.
+const canWatch = Astro.locals.me !== null && watchable(ref);
 const data = await load(Astro, () => Promise.all([
+  canWatch ? Astro.locals.api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]),
   Astro.locals.api.blob(name, { ref: ref || undefined, path }),
   Astro.locals.api.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
   markdown && !plain ? Astro.locals.api.readme(name, { ref: ref || undefined, path }).catch(() => null) : Promise.resolve(null),
 ]));
 if (data instanceof Response) return data;
-const [blob, hist, rendered] = data;
+const [watches, blob, hist, rendered] = data;
+// The branch shown, by name when the link named one (the page doesn't load the repository to know
+// whether that's the default); findWatch tells a default-branch watch from either way.
+const on = ref !== "" ? ref.replace(/^refs\/heads\//, "") : undefined;
 const preview = rendered?.markup === "markdown" ? rendered : null;
 const latest = hist?.commits[0] ?? null;
 // Highlighting is an extra: if it fails, the file still shows plain. A Markdown file that asked
@@ -40,7 +49,9 @@ const raw = rawPath(name, ref, path);
 const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
-  <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} />
+  <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")}>
+    {canWatch && <WatchButton slot="actions" size="md" repo={name} glob={fileGlob(path)} ref={on} watching={findWatch(watches, fileGlob(path), on) !== undefined} what={path} />}
+  </FileHead>
   {preview ? (
     <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} commit={latest} commitHref={latest ? commitPath(name, latest.oid) : null} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
   ) : (

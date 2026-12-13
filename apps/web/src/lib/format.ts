@@ -177,6 +177,7 @@ export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
 export const settingsPath = (
   section?:
     | "profile"
+    | "watching"
     | "sign-in"
     | "tokens"
     | "connections"

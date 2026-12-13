@@ -4255,6 +4255,75 @@ try {
   );
 
   await check(
+    "Watch: a toggle on a folder, file and project page whose glob comes from the page; Settings › Watching lists it with Unwatch",
+    async () => {
+      const folder = "/acceptance/brd/tree?path=launch";
+      const pressed = (html: string) =>
+        /<button[^>]*aria-pressed="(true|false)"[^>]*>[\s\S]{0,400}?(Watching|Watch)</.exec(
+          html,
+        )?.[1] ?? "none";
+      const before = await b.get(folder);
+      expect(
+        pressed(before.html) === "false",
+        `the folder offers Watch: ${pressed(before.html)}`,
+      );
+      const on = await b.post("/acceptance/brd/watch", {
+        glob: "launch/",
+        action: "watch",
+        back: folder,
+      });
+      expect(
+        on.status === 303 && on.location === folder,
+        `watch: ${on.status} ${on.location}`,
+      );
+      const after = await b.get(folder);
+      expect(
+        pressed(after.html) === "true",
+        `the folder says Watching: ${pressed(after.html)}`,
+      );
+      const file = await b.get("/acceptance/brd/blob?path=launch%2FSTATUS.md");
+      expect(
+        pressed(file.html) === "false",
+        `a file in it is a watch of its own: ${pressed(file.html)}`,
+      );
+      const project = await b.get("/acceptance/brd/record/launch");
+      expect(
+        pressed(project.html) === "false",
+        `the project page offers Watch for its folder on its branch: ${pressed(project.html)}`,
+      );
+      const list = await b.get("/settings/watching");
+      expect(
+        list.status === 200 &&
+          list.html.includes("launch/") &&
+          list.html.includes("Unwatch"),
+        `Settings › Watching lists it: ${list.status}`,
+      );
+      const v = await audit("/settings/watching", list.html);
+      expect(v.length === 0, v.join("\n    "));
+      const off = await b.post("/acceptance/brd/watch", {
+        glob: "launch/",
+        action: "unwatch",
+        back: folder,
+      });
+      expect(off.status === 303, `unwatch: ${off.status}`);
+      const gone = await b.get(folder);
+      expect(
+        pressed(gone.html) === "false",
+        `unwatched: ${pressed(gone.html)}`,
+      );
+      const away = await b.post("/acceptance/brd/watch", {
+        glob: "launch/",
+        action: "watch",
+        back: "https://elsewhere.example/",
+      });
+      expect(
+        away.status === 303 && (away.location ?? "").startsWith("/"),
+        `back never leaves the site: ${away.location}`,
+      );
+    },
+  );
+
+  await check(
     "the Files tab highlights code: diff lines, an outdated thread's hunk and a suggestion's removed line carry syntax classes, as text",
     async () => {
       const { url: hurl } = await api<{ url: string }>(
