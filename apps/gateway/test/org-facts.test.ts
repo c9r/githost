@@ -317,9 +317,6 @@ describe("org facts, cached in the Repo DO", () => {
     );
   });
 
-  // Real work at scale (keeps subjects past the cap, one DO call each): about 3 s alone, so the gate's
-  // parallel load can pass the 5 s default; its own timeout instead
-  // (program projects/platform/issues/ci-test-times-out-under-load.md).
   it("keeps a bounded number of subjects", async () => {
     const { OWNER_FACTS_MAX } = await import("../src/repo");
     expect(OWNER_FACTS_MAX).toBe(1000);
@@ -337,5 +334,5 @@ describe("org facts, cached in the Repo DO", () => {
         );
       },
     );
-  }, 30_000);
+  });
 });
