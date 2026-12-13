@@ -17,6 +17,12 @@ import {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+/** A rank as a number (lower first); null when absent or not a number. */
+const rankOf = (v: string | null): number | null => {
+  const n = v === null || v.trim() === "" ? Number.NaN : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
 /** A commit author as the index stores it (record.ts Who), with the pusher githost saw. */
 function whoOf(author: string | null, pusher: string | null): Who | null {
   if (author === null) return null;
@@ -109,7 +115,7 @@ function fileConversation(
       title: c.title,
       state: column !== null && column === keys?.closed ? "closed" : "open",
       column,
-      rank: keys === null ? null : first(c.front[keys.order]),
+      rank: keys === null ? null : rankOf(first(c.front[keys.order])),
       assignees: list(c.front["assignees"]).map((a) => a.replace(/^@/, "")),
       labels: list(c.front["labels"]),
       author: opening.author,
@@ -350,7 +356,7 @@ function subjectOf(r: Row): Subject {
     title: r.title,
     state: r.closed === 1 ? "closed" : "open",
     column: r.col === null ? null : String(r.col),
-    rank: r.rnk === null ? null : String(r.rnk),
+    rank: rankOf(r.rnk === null ? null : String(r.rnk)),
     assignees: (JSON.parse(r.assignees) as unknown[])
       .filter((x): x is string => typeof x === "string")
       .map((a) => a.replace(/^@/, "")),

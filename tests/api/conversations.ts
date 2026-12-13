@@ -23,7 +23,7 @@ interface Subject {
   title: string;
   state: "open" | "closed";
   column: string | null;
-  rank: string | null;
+  rank: number | null;
   assignees: string[];
   labels: string[];
   author: Who | null;
@@ -116,7 +116,7 @@ export async function run(t: Helpers) {
   put("STATUS.md", "# Conversations\n");
   put(
     "issues/cache-miss.md",
-    "---\nstate: doing\nrank: a1\nassignees: [ana]\nlabels: [bug]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.\n",
+    "---\nstate: doing\nrank: 1\nassignees: [ana]\nlabels: [bug]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.\n",
   );
   put("issues/old-thing.md", "---\nstate: done\n---\n# An old thing\n");
   await commit("Issue: Cache misses on cold start", writer.name);
@@ -155,7 +155,7 @@ export async function run(t: Helpers) {
           "Cache misses on cold start",
           "open",
           "doing",
-          "a1",
+          1,
         ],
         "the subject",
       );
@@ -349,6 +349,13 @@ export async function run(t: Helpers) {
         writer,
       );
       eq(r.status, 201, `comment: ${r.text}`);
+      // Read-your-writes: the very next read has it (noted in the index by the commit's own call).
+      const now = (await read("file:issues/cache-miss.md")).json;
+      eq(
+        [now.count, now.subject.comments],
+        [53, 53],
+        "the writer's next read sees the comment",
+      );
       const day = new Date().toISOString().slice(0, 10);
       eq(
         r.json.entry,
@@ -464,6 +471,16 @@ export async function run(t: Helpers) {
         writer,
       );
       eq(c1.status, 200, `close: ${c1.text}`);
+      eq(
+        (await read("file:issues/cache-miss.md")).json.subject.state,
+        "closed",
+        "the next read sees it closed",
+      );
+      eq(
+        (await read("file:issues/slow-page-loads.md")).json.subject.title,
+        "Slow page loads",
+        "the issue opened just before reads at once",
+      );
       await git(
         work,
         "fetch",
@@ -473,7 +490,7 @@ export async function run(t: Helpers) {
       );
       eq(
         await show("issues/cache-miss.md"),
-        "---\nstate: done\nrank: a1\nassignees: [ana]\nlabels: [bug, fixed]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.",
+        "---\nstate: done\nrank: 1\nassignees: [ana]\nlabels: [bug, fixed]\ndue: 2026-12-20\n---\n# Cache misses on cold start\n\nThe first request is slow.",
         "closing sets the board's last column in place; other keys pass through",
       );
       eq(
@@ -499,10 +516,16 @@ export async function run(t: Helpers) {
         writer,
       );
       eq(c2.status, 200, `reopen: ${c2.text}`);
-      await until(
-        () => read("file:issues/cache-miss.md"),
-        (x) => x.json.subject.state === "open",
-        "reopened",
+      eq(
+        (
+          await until(
+            () => read("file:issues/cache-miss.md"),
+            (x) => x.json.subject.state === "open",
+            "reopened",
+          )
+        ).json.subject.column,
+        "todo",
+        "reopening sets the first state value, as a new issue gets",
       );
       const d = await patch(
         `issue:${db.number}`,

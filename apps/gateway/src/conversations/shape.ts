@@ -16,7 +16,8 @@ export function slugOf(title: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 60)
     .replace(/-+$/, "");
-  return s === "" ? "issue" : s;
+  // A README describes its folder, so an issue is never named one.
+  return s === "" || s === "readme" ? `${s === "" ? "" : "readme-"}issue` : s;
 }
 
 /** The `n`th name tried for a new file (`-2`, `-3` … when the plain one is taken). */

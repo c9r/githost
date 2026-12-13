@@ -124,7 +124,7 @@ const commitAs = (
   edits: FileEdit[],
   message: string,
 ): Promise<CommitResult> =>
-  c.stub.commitFiles(c.actor, {
+  c.stub.conversationCommit(c.actor, {
     ref: t.ref,
     expect: t.tip,
     edits,
@@ -346,13 +346,15 @@ export const conversationRoutes: Route[] = [
               422,
               `the schema of ${id.path} lists no ${t.column} values, so none closes it`,
             );
-        // Reopening clears the closing column (the issue goes back to "No state").
+        // Reopening sets the first state value, as a new issue gets (todo by default); without
+        // one in the schema, the state is left as it is.
         else if (
           state === "open" &&
           t.closed !== null &&
+          t.opened !== null &&
           frontFirst(text, t.column) === t.closed
         )
-          set[t.column] = undefined;
+          set[t.column] = t.opened;
         const next = withFront(text, set);
         if (next === text)
           return reply({ subject: `file:${id.path}`, commit: null });

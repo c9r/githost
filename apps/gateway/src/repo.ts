@@ -1984,6 +1984,41 @@ export class Repo extends DurableObject<Env> {
     };
   }
 
+  /**
+   * A conversation's commit (conversations/routes.ts): commitFiles, then the files it wrote noted
+   * in the issue index in this same call (record.ts noteCommitted), so the writer's next read sees
+   * them: read-your-writes at no extra subrequest. The record pass overwrites the rows later.
+   */
+  async conversationCommit(
+    a: Actor,
+    req: CommitRequest,
+  ): Promise<CommitResult> {
+    const r = await this.commitFiles(a, req);
+    if (!("ok" in r)) return r;
+    const dec = new TextDecoder();
+    record.noteCommitted(this.sql, {
+      sha: r.ok.commit,
+      at: Date.now(),
+      author: {
+        login: a.name,
+        name: a.name,
+        email: `${a.name}@githost`,
+        kind: a.kind === "agent" ? "agent" : "human",
+        owner: a.kind === "agent" ? (a.owner ?? null) : null,
+      },
+      branch:
+        req.ref === this.headRef()
+          ? null
+          : req.ref.replace(/^refs\/heads\//, ""),
+      files: req.edits.flatMap((e) =>
+        e.content === null
+          ? []
+          : [{ path: e.path, text: dec.decode(e.content) }],
+      ),
+    });
+    return r;
+  }
+
   /** GET /api/repos/:repo/decisions/<path> (repo/record.ts readDecision): one decision from the index. DO SQL only. */
   async recordDecision(
     viewer: record.Viewer & { write: boolean },

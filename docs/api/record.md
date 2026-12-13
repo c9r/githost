@@ -483,7 +483,8 @@ type Subject = {
   kind: "file" | "issue";
   title: string;
   state: "open" | "closed";      // a file is closed when its schema's state key holds the state's last value (`done` by default)
-  column: string | null; rank: string | null;     // the board's keys (`state` and none without a board)
+  column: string | null;         // the schema's state key's value
+  rank: number | null;           // the schema's rank key's value: a number, lower first; null when absent or not a number
   assignees: string[]; labels: string[];
   author: Who | null;            // a file's: the commit that added it; null when the index didn't find it
   created: string | null; updated: string;        // updated: the later of the last change and the newest comment
@@ -530,7 +531,8 @@ subrequests at most).
 - `PATCH …/conversations/<subject>` with `{state?, assignees?, labels?}` sets front matter in
   place against the blob it read (compare-and-swap; a file changed meanwhile is read again once,
   then 409). Closing sets the schema's state key to its last value (`done` by default;
-  422 when the schema lists none); reopening removes it. Every other line of the file stays as it was. 200 `{subject, commit}`
+  422 when the schema lists none); reopening sets its first (`todo` by default), as a new issue
+  gets, and leaves it alone when the schema lists none. Every other line of the file stays as it was. 200 `{subject, commit}`
   (`commit` null when nothing changed).
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`

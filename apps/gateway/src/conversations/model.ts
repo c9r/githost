@@ -42,8 +42,8 @@ export type Subject = {
   state: "open" | "closed";
   /** The board column (the column key's value, a list read as its first item); null without one. */
   column: string | null;
-  /** The board's order key's value; null without one. */
-  rank: string | null;
+  /** The order key's value (`rank`), a number, lower first; null without one or when it isn't a number. */
+  rank: number | null;
   assignees: string[];
   labels: string[];
   author: Who | null;
