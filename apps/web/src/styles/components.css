@@ -1047,10 +1047,11 @@ legend {
   /* Organizations: a tile in their own identity tone like an agent's, with a softer corner. */
   border-radius: min(calc(var(--size) / 5), 10px);
 }
-/* Critters (lib/critters): the creature and its tinted tile are drawn by brand's kit, round for a
-   person and a slab for an agent, in both moods; CSS shows the page's. The letter stays, unseen, as
-   the mark's baseline. The box's own radius follows the tile, for a halo drawn around it. */
-.mark.critter { position: relative; background: none; box-shadow: none; color: transparent; }
+/* Critters (lib/critters): the creature is drawn by brand's kit, clipped round for a person and to a
+   slab for an agent, in both moods; CSS shows the page's. Its ground is the mark's own box, barely
+   distinct from the page, in the same shape. The letter stays, unseen, as the mark's baseline. */
+.mark.critter { position: relative; background: var(--critter-ground-agent); box-shadow: none; color: transparent; }
+.mark.critter.round { background: var(--critter-ground-person); }
 .mark.critter.square { border-radius: calc(var(--size) * 0.24); } /* spacing: the kit's slab (rx 24 of 100) */
 .mark.critter svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mark.critter .critter-l { visibility: hidden; }

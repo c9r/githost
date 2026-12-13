@@ -3,15 +3,15 @@
 // subrequests and stays inline (about 2 KB a person or agent with both moods, and gzip folds repeats).
 //
 // Both moods are drawn and CSS shows the one for the page's scheme (components.css, ".mark.critter"):
-// the day creature by day, the night one by night, each drawn for its own light. The kit draws the
-// tile, a faint fill tinted by kind in the kind's shape (round for a person, a slab for an agent), so
-// the shape tells person from agent without color, in both moods.
+// the day creature by day, the night one by night, each drawn for its own light. The kit clips each to
+// its kind's shape (round for a person, a slab for an agent), and the mark's ground, barely distinct from
+// the page, fills that shape (tokens.css --critter-ground-*), so the shape is there without color.
 import { individual } from "./colony";
 
 /** A person's or an agent's creature at a size, day and night, as two SVG strings. Decorative (aria-hidden). */
 export function critter(name: string, person: boolean, size: number, id: string): { day: string; night: string } {
   const draw = (mode: "day" | "night") =>
-    individual(name, person ? "person" : "agent", mode, size, { ground: "none", tint: true, shape: person ? "round" : "slab", id: `${id}${mode[0]}` })
+    individual(name, person ? "person" : "agent", mode, size, { ground: "none", shape: person ? "round" : "slab", id: `${id}${mode[0]}` })
       .replace("<svg ", `<svg class="cr-${mode}" `);
   return { day: draw("day"), night: draw("night") };
 }
