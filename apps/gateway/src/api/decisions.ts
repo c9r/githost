@@ -29,10 +29,8 @@ export function deciderOf(c: V3Ctx): Decider {
     login: s.login,
     type: s.type,
     owner: s.owner,
-    // No chain (a person) and an empty one (a root agent) both send none.
-    ...(s.chain !== undefined && s.chain.length > 0
-      ? { chainIds: s.chain.map((l) => l.id) }
-      : {}),
+    // A person's chain is empty, as a root agent's is: both send none.
+    ...(s.chain.length > 0 ? { chainIds: s.chain.map((l) => l.id) } : {}),
     role: c.policy === null ? null : roleOf(s, c.policy),
     siteAdmin: s.siteAdmin,
   };
