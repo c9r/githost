@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API — MCP:** `decide` sets `decided` on a decision file for the person deciding and keeps every other line. A decision tool's `page` links to the decision file's page and a board's to its project's page, since neither has a page of its own yet. `brief` keeps the record's `issues`. No action needed.
 - **API:** the record's `issues.for_you` lists the viewer's open issues assigned to them (`assignees`, and the board's column, or `state`, not `done`), on the root's page and a project's. No action needed.
 - **API:** the record's `places` is renamed `config`, beside `config_error` and `config_warnings`: what githost read from `.githost/config`, now with the `issues` and `decisions` folders. **Action — API clients:** read `config` where you read `places`.
 - **Action — accounts:** `docs` is now a reserved login, because every instance serves its documentation at `/docs`. If an account on your instance holds it, it answers 404 in the browser, the API and git after the upgrade and can't sign in; its data stays stored. `pnpm selfhost` names such an account and refuses until you've moved what it needs and rerun with `--accept-reserved` (see docs/selfhost/upgrading.md, "Logins a release reserves").
