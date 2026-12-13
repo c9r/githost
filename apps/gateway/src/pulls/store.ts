@@ -40,6 +40,7 @@ import {
   type Db,
   type IssueData,
   type IssuePatch,
+  authorCols,
   commentById,
   commentRows,
   getIssue,
@@ -59,6 +60,10 @@ export interface PullDb extends Db {
   apply(a: Actor, u: Update, reason: Reason, now: number): void;
 }
 
+/** A list kept as JSON text: NULL when there is none or it is empty. */
+const listJson = (xs: readonly unknown[] | undefined): string | null =>
+  xs === undefined || xs.length === 0 ? null : JSON.stringify(xs);
+
 export const reviewRef = (id: number) => `refs/reviews/${id}`;
 export const pullRef = (id: number) => `refs/pull/${id}/head`;
 
@@ -70,7 +75,8 @@ export const REVIEW_FROM = "reviews r JOIN issues i ON i.number = r.id";
 /** `checks`: the head's checks as JSON (pulls/checks.ts HeadChecks), kept with waiting_on. */
 export type PullRow = ReviewRow & {
   headRef: string | null;
-  draft: number;
+  /** Written only as 0 or 1. */
+  draft: 0 | 1;
   mergeMethod: string | null;
   checks: string | null;
   /** A pull request from a fork: the fork (`owner/name`) and its storage key; headRef is its branch. */
@@ -91,11 +97,12 @@ export type PullData = {
   reviewComments: number;
   commits: number;
   checked: string | null;
-  codeOwnersRequired?: boolean;
-  provenance?: PullProvenance;
+  // Single-pull reads only (getPull), not lists.
+  codeOwnersRequired?: boolean | undefined;
+  provenance?: PullProvenance | undefined;
   /** Does its base merge through a queue, and its entry there (pulls/queue.ts). */
-  queueRequired?: boolean;
-  queue?: (Entry & { position: number; checks?: ListedEntry["checks"] }) | null;
+  queueRequired: boolean;
+  queue: (Entry & { position: number; checks?: ListedEntry["checks"] }) | null;
 };
 
 /** Rows as SQL returns them: `waitingOn` is JSON text. */
@@ -105,28 +112,29 @@ export function parseRow<T extends { waitingOn: WaitingOn | null }>(
 ): T {
   return {
     ...r,
-    waitingOn: r.waitingOn ? (JSON.parse(r.waitingOn) as WaitingOn) : null,
+    waitingOn:
+      r.waitingOn === null ? null : (JSON.parse(r.waitingOn) as WaitingOn),
   } as T;
 }
 
-export function review(sql: SqlStorage, id: number): ReviewRow | null {
+export function review(sql: SqlStorage, id: number): ReviewRow | undefined {
   const r = sql
     .exec<Raw<ReviewRow>>(
       `SELECT ${REVIEW_COLS} FROM ${REVIEW_FROM} WHERE r.id = ?`,
       id,
     )
     .toArray()[0];
-  return r ? parseRow(r) : null;
+  return r === undefined ? undefined : parseRow(r);
 }
 
-export function pullRow(sql: SqlStorage, id: number): PullRow | null {
+export function pullRow(sql: SqlStorage, id: number): PullRow | undefined {
   const r = sql
     .exec<Raw<PullRow>>(
       `SELECT ${PULL_COLS} FROM ${REVIEW_FROM} WHERE r.id = ?`,
       id,
     )
     .toArray()[0];
-  return r ? parseRow(r) : null;
+  return r === undefined ? undefined : parseRow(r);
 }
 
 // ---- who a pull request waits on ----
@@ -145,7 +153,7 @@ export function waitingOn(
   sql: SqlStorage,
   n: number,
   checks?: HeadChecks,
-): WaitingOn | null {
+): WaitingOn | undefined {
   const r = sql
     .exec<{
       state: string;
@@ -159,7 +167,7 @@ export function waitingOn(
       n,
     )
     .toArray()[0];
-  if (!r) return null;
+  if (r === undefined) return undefined;
   if (r.state === "merged" || r.state === "closed")
     return { kind: "nobody", logins: [] };
   // A required check failing at the head: the author owes a fix, whatever the reviews say.
@@ -169,9 +177,10 @@ export function waitingOn(
     )
   )
     return { kind: "author", logins: [r.author] };
-  const conflict = r.checked
-    ? (JSON.parse(r.checked) as { head: string; mergeable: string })
-    : null;
+  const conflict =
+    r.checked === null
+      ? undefined
+      : (JSON.parse(r.checked) as { head: string; mergeable: string });
   const conflicted =
     conflict?.head === r.head && conflict.mergeable === "conflict";
   if (r.state === "approved") {
@@ -191,6 +200,7 @@ export function waitingOn(
   // or commenting; anyone else by commenting or reviewing. Agents answer a change request in
   // words as often as in commits, so an author's reply hands it back even after CHANGES_REQUESTED.
   const A = r.author;
+  // Times are milliseconds since the epoch: 0 is "nobody has".
   const lastOther =
     sql
       .exec<{ at: number | null }>(
@@ -212,13 +222,13 @@ export function waitingOn(
       )
       .one().at ?? 0;
   const lastAuthor = authorAt(Number.MAX_SAFE_INTEGER);
-  if (lastOther && lastOther >= lastAuthor)
+  if (lastOther > 0 && lastOther >= lastAuthor)
     return { kind: "author", logins: [A] };
-  if (r.state === "rejected" && !lastOther)
+  if (r.state === "rejected" && lastOther === 0)
     return { kind: "author", logins: [A] };
   // The author answered (or nobody has spoken): the reviewers who spoke in the last round, and
   // anyone whose review is requested.
-  const since = lastOther ? authorAt(lastOther) : 0;
+  const since = lastOther > 0 ? authorAt(lastOther) : 0;
   const logins = new Set(
     sql
       .exec<{ login: string }>(
@@ -259,14 +269,14 @@ function refreshOne(sql: SqlStorage, id: number): boolean {
       id,
     )
     .toArray()[0];
-  if (!r) return false;
+  if (r === undefined) return false;
   const c =
     r.state === "merged" || r.state === "closed"
       ? null
       : headChecks(sql, r.head, r.target);
   const w = waitingOn(sql, id, c);
-  const cj = c ? JSON.stringify(c) : null;
-  const wj = w ? JSON.stringify(w) : null;
+  const cj = c === null ? null : JSON.stringify(c);
+  const wj = w === undefined ? null : JSON.stringify(w);
   return (
     sql.exec(
       "UPDATE reviews SET waiting_on = ?, checks = ? WHERE id = ? AND (waiting_on IS NOT ? OR checks IS NOT ?)",
@@ -341,7 +351,10 @@ export function requestReviewers(
   who: { login: string; kind: Kind }[],
   remove: boolean,
   now: number,
-  ctx: { extra?: Record<string, unknown>; self?: string } = {},
+  ctx: {
+    extra?: Record<string, unknown> | undefined;
+    self?: string | undefined;
+  } = {},
 ): void {
   const r = mustPull(db.sql, n);
   for (const w of who) {
@@ -439,7 +452,7 @@ export function swapReviewer(
       "DELETE FROM pull_reviewers WHERE pull = ? AND login = ?",
       n,
       from,
-    ).rowsWritten
+    ).rowsWritten > 0
   )
     record(
       db,
@@ -463,7 +476,7 @@ export function swapReviewer(
         n,
         to.login.toLowerCase(),
       )
-      .toArray().length
+      .toArray().length > 0
   )
     return;
   db.sql.exec(
@@ -503,70 +516,70 @@ export function pullData(
   issues: IssueData[],
 ): PullData[] {
   // The merge queue, per base (one rule lookup each) and per pull (one indexed read): lists carry it too.
-  const queues = new Map<string, ReturnType<typeof queueOf>>();
-  const queueAt = (base: string) =>
-    queues.has(base)
-      ? queues.get(base)!
-      : (queues.set(base, queueOf(sql, base)), queues.get(base)!);
-  const queueRequired = (base: string) => !!queueAt(base);
+  type Queue = ReturnType<typeof queueOf>;
+  const queues = new Map<string, Queue>();
+  const queueAt = (base: string): Queue => {
+    if (queues.has(base)) return queues.get(base) ?? null;
+    const q = queueOf(sql, base);
+    queues.set(base, q);
+    return q;
+  };
   // With its merge group's required checks (rows of this DO), so the pull request page shows them
   // without asking CI again.
-  const entry = (p: PullRow) => {
+  const entry = (p: PullRow, q: NonNullable<Queue>) => {
     const e = entryWithPosition(sql, p.id);
-    return e
-      ? {
-          ...e,
-          checks: groupChecks(
-            sql,
-            e,
-            queueAt(p.target).contexts,
-            queueAt(p.target).runner,
-          ),
-        }
-      : null;
+    return e === null
+      ? null
+      : { ...e, checks: groupChecks(sql, e, q.contexts, q.runner) };
   };
-  return rows.map((p) => ({
-    pull: p,
-    issue: issues.find((i) => i.number === p.id)!,
-    reviewComments: sql
-      .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL",
-        p.id,
-      )
-      .one().n,
-    commits: 0,
-    checked: sql
-      .exec<{ checked: string | null }>(
-        "SELECT checked FROM reviews WHERE id = ?",
-        p.id,
-      )
-      .one().checked,
-    queueRequired: queueRequired(p.target),
-    queue: queueRequired(p.target) ? entry(p) : null,
-  }));
+  return rows.map((p) => {
+    const q = queueAt(p.target);
+    return {
+      pull: p,
+      issue: issues.find((i) => i.number === p.id)!,
+      reviewComments: sql
+        .exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM comments WHERE review = ? AND path IS NOT NULL",
+          p.id,
+        )
+        .one().n,
+      commits: 0,
+      checked: sql
+        .exec<{ checked: string | null }>(
+          "SELECT checked FROM reviews WHERE id = ?",
+          p.id,
+        )
+        .one().checked,
+      queueRequired: q !== null,
+      queue: q === null ? null : entry(p, q),
+    };
+  });
 }
 
-export function getPull(sql: SqlStorage, n: number): PullData | null {
+export function getPull(sql: SqlStorage, n: number): PullData | undefined {
   const p = pullRow(sql, n);
-  const i = p && getIssue(sql, n);
-  if (!p || !i) return null;
+  if (p === undefined) return undefined;
+  const i = getIssue(sql, n);
+  if (i === undefined) return undefined;
   // Whether the base's rule needs code owners' approval (pulls/routes.ts live() asks the engine
   // for owners only then, or when they aren't known yet for this head and tip).
   // Ours: the pull's sessions and pushing agents (provenance/store.ts); single-pull reads only,
   // not lists, so a page of 100 pulls does no provenance reads.
   const [d] = pullData(sql, [p], [i]);
-  if (!d) throw new Error(`pullData gave nothing for pull ${n}`);
+  if (d === undefined) throw new Error(`pullData gave nothing for pull ${n}`);
   return {
     ...d,
-    codeOwnersRequired: !!ruleFor(sql, p.target)?.rule.reviews?.codeOwners,
+    codeOwnersRequired:
+      ruleFor(sql, p.target)?.rule.reviews?.codeOwners === true,
     provenance: pullProvenance(sql, p),
   };
 }
 
 export interface PullQuery {
   state: "open" | "closed" | "all";
-  head: string | null;
-  base: string | null;
+  // Unset filters are undefined: the route reads a missing or empty query parameter as unset.
+  head: string | undefined;
+  base: string | undefined;
   sort: "created" | "updated" | "popularity" | "long-running";
   direction: "asc" | "desc";
   page: number;
@@ -584,15 +597,15 @@ export function listPulls(
     where.push("i.state = ?");
     args.push(q.state);
   }
-  if (q.head) {
+  if (q.head !== undefined) {
     where.push("r.head_ref = ?");
     args.push(q.head);
   }
-  if (q.base) {
+  if (q.base !== undefined) {
     where.push("r.target = ?");
     args.push(q.base);
   }
-  const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const w = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const key =
     q.sort === "updated"
       ? "i.updated_at"
@@ -635,16 +648,16 @@ export interface Open {
   head: string;
   draft: boolean;
   /** From a fork: its `owner/name` and storage key (its objects already adopted into this repository). */
-  headRepo?: string | null;
-  headKey?: string | null;
+  headRepo?: string | undefined;
+  headKey?: string | undefined;
   /** The author's association with this repository (auth/can.ts association); CONTRIBUTOR is decided here. */
-  association?: Association;
+  association?: Association | undefined;
 }
 
 /** Open a pull request: the issue part, the pull part, revision 1, `refs/reviews/<n>`, events. */
 export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
   if (p.headRef !== null) {
-    if (p.headRef === p.target && !p.headRepo)
+    if (p.headRef === p.target && p.headRepo === undefined)
       refuse(422, "head and base must differ");
     const dup = db.sql
       .exec<{ id: number }>(
@@ -654,7 +667,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
         p.headRepo ?? null,
       )
       .toArray()[0];
-    if (dup)
+    if (dup !== undefined)
       refuse(
         422,
         `a pull request already exists for ${p.headRef.replace(/^refs\/heads\//, "")}: #${dup.id}`,
@@ -670,7 +683,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
         "SELECT 1 FROM reviews WHERE author = ? AND state = 'merged' LIMIT 1",
         a.name,
       )
-      .toArray().length
+      .toArray().length > 0
       ? "CONTRIBUTOR"
       : (p.association ?? "COLLABORATOR");
   const n = insertIssue(
@@ -708,12 +721,13 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
     now,
   );
   // The author's id and Bot owner: the author rule (auth/can.ts isAuthorish) for every review path.
+  const owner = a.owner ?? null;
   db.sql.exec(
     "UPDATE reviews SET author_id = ?, author_owner = ?, author_owner_type = ?, author_chain = ? WHERE id = ?",
     a.id ?? null,
-    a.owner ?? null,
-    a.owner ? (a.ownerType ?? null) : null,
-    a.chain?.length ? JSON.stringify(a.chain) : null,
+    owner,
+    owner === null ? null : (a.ownerType ?? null),
+    listJson(a.chain),
     n,
   );
   // V2: and its chain, which caps it in CI's fork-run approval (ci/store.ts writesHere).
@@ -729,7 +743,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
       head: p.head,
       base: p.target,
       head_ref: p.headRef,
-      ...(p.headRepo ? { head_repo: p.headRepo } : {}),
+      ...(p.headRepo === undefined ? {} : { head_repo: p.headRepo }),
     },
     now,
     {
@@ -824,7 +838,7 @@ export function newRevision(
         "a new commit was pushed by someone without write access",
         now,
       ) &&
-      am?.decision
+      am?.decision !== undefined
     )
       reopenMerge(
         db,
@@ -834,7 +848,7 @@ export function newRevision(
         "a commit was pushed by someone without write access, which turned auto-merge off",
       );
   } else {
-    if (am?.decision && am.approvedHead !== head) {
+    if (am?.decision !== undefined && am.approvedHead !== head) {
       disableAutoMerge(
         db,
         a,
@@ -847,19 +861,22 @@ export function newRevision(
   }
 }
 
-function autoMergeOfRaw(
-  sql: SqlStorage,
-  n: number,
-): { decision?: number; approvedHead?: string } | null {
-  const raw = sql
-    .exec<{ a: string | null }>(
-      "SELECT auto_merge AS a FROM reviews WHERE id = ?",
-      n,
-    )
-    .toArray()[0]?.a;
-  return raw
-    ? (JSON.parse(raw) as { decision?: number; approvedHead?: string })
-    : null;
+/** The stored auto-merge (pulls/automerge.ts AutoMerge as JSON): the keys read here. */
+type AutoMergeKeys = {
+  by: string;
+  decision?: number | undefined;
+  approvedHead?: string | undefined;
+};
+
+function autoMergeOfRaw(sql: SqlStorage, n: number): AutoMergeKeys | undefined {
+  const raw =
+    sql
+      .exec<{ a: string | null }>(
+        "SELECT auto_merge AS a FROM reviews WHERE id = ?",
+        n,
+      )
+      .toArray()[0]?.a ?? null;
+  return raw === null ? undefined : (JSON.parse(raw) as AutoMergeKeys);
 }
 
 /** Pull requests tracking `ref` (a branch push moved it): give each the new head. */
@@ -893,7 +910,10 @@ export function syncFork(
   now: number,
 ): boolean {
   const r = mustPull(db.sql, n);
-  if (r.headRepo?.toLowerCase() !== headRepo.toLowerCase() || r.headGone)
+  if (
+    r.headRepo?.toLowerCase() !== headRepo.toLowerCase() ||
+    r.headGone !== null
+  )
     refuse(409, `#${n} is not a pull request from ${headRepo}`);
   if (r.state === "merged" || mustIssue(db.sql, n).state !== "open")
     return false;
@@ -915,7 +935,13 @@ export function forkGone(
 ): boolean {
   const r = pullRow(db.sql, n);
   // By storage key: a fork made again under the deleted one's name has another.
-  if (!r || r.headGone || !r.headRepo || r.headKey !== headKey) return false;
+  if (
+    r === undefined ||
+    r.headGone !== null ||
+    r.headRepo === null ||
+    r.headKey !== headKey
+  )
+    return false;
   db.sql.exec("UPDATE reviews SET head_gone = ? WHERE id = ?", now, n);
   const issue = mustIssue(db.sql, n);
   record(
@@ -953,7 +979,7 @@ export function propose(
           )
           .toArray()[0]
       : undefined;
-  if (existing) {
+  if (existing !== undefined) {
     newRevision(db, a, existing.id, p.head, p.body, now);
     return { id: existing.id, created: false };
   }
@@ -1024,11 +1050,11 @@ export type VerdictRow = {
   commitId: string | null;
   at: number;
   /** Delegation: who delegated the decision this review answered (JSON logins). */
-  delegatedBy?: string | null;
+  delegatedBy: string | null;
   /** The reviewer's account id and, for a Bot, its owner's login (null on older rows). */
-  byId?: number | null;
-  byOwner?: string | null;
-  byOwnerType?: "User" | "Bot" | "Organization" | null;
+  byId: number | null;
+  byOwner: string | null;
+  byOwnerType: "User" | "Bot" | "Organization" | null;
 };
 export const VERDICT_COLS =
   "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, by_id AS byId, by_owner AS byOwner, by_owner_type AS byOwnerType";
@@ -1061,16 +1087,14 @@ export function verdictById(
   sql: SqlStorage,
   n: number,
   id: number,
-): VerdictRow | null {
-  return (
-    sql
-      .exec<VerdictRow>(
-        `SELECT ${VERDICT_COLS} FROM verdicts WHERE review = ? AND id = ?`,
-        n,
-        id,
-      )
-      .toArray()[0] ?? null
-  );
+): VerdictRow | undefined {
+  return sql
+    .exec<VerdictRow>(
+      `SELECT ${VERDICT_COLS} FROM verdicts WHERE review = ? AND id = ?`,
+      n,
+      id,
+    )
+    .toArray()[0];
 }
 
 export interface LineComment {
@@ -1100,8 +1124,8 @@ export function submitReview(
     body: string;
     commitId: string | null;
     comments: LineComment[];
-    teams?: string[];
-    via?: { delegatedBy: string[] };
+    teams?: string[] | undefined;
+    via?: { delegatedBy: string[] } | undefined;
   },
   now: number,
 ): number {
@@ -1118,7 +1142,7 @@ export function submitReview(
   }
   if (r.state === "merged") refuse(409, "pull request is merged");
   if (r.state === "closed") refuse(422, "pull request is closed");
-  if (p.commitId && p.commitId !== r.head)
+  if (p.commitId !== null && p.commitId !== r.head)
     refuse(
       422,
       "commit_id is not the pull request's head; review the current head",
@@ -1146,19 +1170,20 @@ export function submitReview(
     now,
     state,
     r.head,
-    p.teams?.length ? JSON.stringify(p.teams.slice(0, 100)) : null,
+    listJson(p.teams?.slice(0, 100)),
   );
   const id = db.sql
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
     .one().id;
+  const byOwner = a.owner ?? null;
   db.sql.exec(
     "UPDATE verdicts SET by_id = ?, by_owner = ?, by_owner_id = ?, by_owner_type = ?, delegated_by = ?, by_chain = ? WHERE id = ?",
     a.id ?? null,
-    a.owner ?? null,
-    a.owner ? (a.ownerId ?? null) : null,
-    a.owner ? (a.ownerType ?? null) : null,
-    p.via?.delegatedBy.length ? JSON.stringify(p.via.delegatedBy) : null,
-    a.chain?.length ? JSON.stringify(a.chain.map((l) => l.id)) : null,
+    byOwner,
+    byOwner === null ? null : (a.ownerId ?? null),
+    byOwner === null ? null : (a.ownerType ?? null),
+    listJson(p.via?.delegatedBy),
+    listJson(a.chain?.map((l) => l.id)),
     id,
   );
   db.sql.exec(
@@ -1167,7 +1192,7 @@ export function submitReview(
     a.name,
   );
   // A review submitted directly answers the reviewer's open review decision too.
-  if (verdict !== "comment" && !p.via)
+  if (verdict !== "comment" && p.via === undefined)
     settleBy(
       decisionDbOf(db),
       a,
@@ -1255,11 +1280,12 @@ export function dismissReview(
         r.revision,
       )
       .toArray()[0];
-    const next = last
-      ? last.verdict === "approve"
-        ? "approved"
-        : "rejected"
-      : "open";
+    const next =
+      last === undefined
+        ? "open"
+        : last.verdict === "approve"
+          ? "approved"
+          : "rejected";
     db.sql.exec(
       "UPDATE reviews SET state = ?, updated_at = ?, dirty = dirty + 1 WHERE id = ?",
       next,
@@ -1295,11 +1321,11 @@ export function lineComment(
   if (c.inReplyTo !== null) {
     // Replies take the thread's anchor; replying to a reply joins the thread's root.
     const parent = commentById(db.sql, c.inReplyTo);
-    if (!parent || parent.issue !== r.id || parent.path === null)
-      refuse(404, "comment to reply to not found");
-    const root = parent!.inReplyTo ?? parent!.id;
+    if (parent === undefined || parent.issue !== r.id || parent.path === null)
+      return refuse(404, "comment to reply to not found");
+    const root = parent.inReplyTo ?? parent.id;
     const top =
-      root === parent!.id ? parent! : (commentById(db.sql, root) ?? parent!);
+      root === parent.id ? parent : (commentById(db.sql, root) ?? parent);
     ({ path, line, startLine } = {
       path: top.path!,
       line: top.line,
@@ -1329,9 +1355,7 @@ export function lineComment(
     r.id,
     a.name,
     a.kind,
-    a.id ?? null,
-    a.kind === "agent" ? (a.owner ?? null) : null,
-    a.kind === "agent" && a.owner ? (a.ownerType ?? null) : null,
+    ...authorCols(a),
     c.body,
     path,
     line,
@@ -1380,7 +1404,7 @@ export function lineCommentsById(
   n: number,
   ids: number[],
 ): CommentData[] {
-  if (!ids.length) return [];
+  if (ids.length === 0) return [];
   return commentRows(
     sql,
     `review = ? AND path IS NOT NULL AND id IN (${ids.map(() => "?").join(", ")})`,
@@ -1407,16 +1431,16 @@ export function applySuggestions(
   const i = mustIssue(db.sql, n);
   if (r.state === "merged" || i.state === "closed")
     refuse(422, "pull request is closed");
-  if (i.locked) refuse(403, "pull request is locked");
+  if (i.locked === 1) refuse(403, "pull request is locked");
   const moved = () =>
     refuse(409, "Head branch was modified. Review and try again.");
   if (r.head !== s.old) moved();
-  if (r.headRepo)
+  if (r.headRepo !== null)
     refuse(
       422,
       "the head branch is in a fork; apply the suggestion there and push",
     );
-  if (r.headRef) {
+  if (r.headRef !== null) {
     if (db.cur(r.headRef) !== s.old) moved();
     db.apply(a, { ref: r.headRef, old: s.old, new: s.new }, "suggestion", now);
     if (mustPull(db.sql, n).head !== s.new)
@@ -1435,7 +1459,7 @@ export function addLineComment(
   now: number,
 ): number {
   const r = mustPull(db.sql, n);
-  if (mustIssue(db.sql, n).locked) refuse(403, "pull request is locked");
+  if (mustIssue(db.sql, n).locked === 1) refuse(403, "pull request is locked");
   return lineComment(db, a, r, c, null, now);
 }
 
@@ -1491,18 +1515,19 @@ export function mergePull(
     merged: string;
     method: MergeMethod;
     requireApproval: boolean;
-    who?: Who;
-    methods?: Methods | null;
-    intoDefault?: boolean;
+    who?: Who | undefined;
+    methods?: Methods | null | undefined;
+    // Every caller passes it; pulls/queue.ts types its merge step with it optional.
+    intoDefault?: boolean | undefined;
   },
   now: number,
 ): {
   error: "stale" | "not approved" | "changed" | "blocked" | null;
-  review: ReviewRow | null;
+  review: ReviewRow | undefined;
   blockers?: Blocker[];
 } {
   const r = review(db.sql, n);
-  if (!r || r.state === "merged" || r.state === "closed")
+  if (r === undefined || r.state === "merged" || r.state === "closed")
     return { error: "not approved", review: r };
   if (m.requireApproval && r.state !== "approved")
     return { error: "not approved", review: r };
@@ -1510,7 +1535,7 @@ export function mergePull(
     return { error: m.requireApproval ? "not approved" : "changed", review: r };
   if (db.cur(r.target) !== m.old) return { error: "stale", review: r };
   // The base's protection rule, evaluated again inside the transaction that moves it.
-  if (m.who) {
+  if (m.who !== undefined) {
     const g = gate(
       db.sql,
       n,
@@ -1518,12 +1543,15 @@ export function mergePull(
       m.old === ZERO_ID ? null : m.old,
       m.methods ?? null,
     );
-    if (g?.pattern && g.blockers.length)
+    if (g !== null && g.pattern !== null && g.blockers.length > 0)
       return { error: "blocked", review: r, blockers: g.blockers };
     // An auto-merge a merge decision turned on merges only while that approval holds for this
     // head on the current base (a retarget since it was queued re-decides; canDecide).
-    const am = m.who.auto ? autoMergeOfRaw(db.sql, n) : null;
-    if (am?.decision && !mergeDecisionHolds(db.sql, am.decision, r.head))
+    const am = m.who.auto === true ? autoMergeOfRaw(db.sql, n) : undefined;
+    if (
+      am?.decision !== undefined &&
+      !mergeDecisionHolds(db.sql, am.decision, r.head)
+    )
       return {
         error: "blocked",
         review: r,
@@ -1568,7 +1596,7 @@ export function mergePull(
   );
   // Merged: a watched path it changed reaches every agent with open work, when it lands on the
   // default branch; then it is no longer active work, and its overlap rows go (overlap/store.ts).
-  if (m.merged !== m.old && m.intoDefault)
+  if (m.merged !== m.old && m.intoDefault === true)
     watchMerge(db.sql, a, n, r.target, m.old, m.merged, now);
   forgetPull(db.sql, n);
   withdrawReview(db, a, n, null, now);
@@ -1594,7 +1622,8 @@ export function mergePull(
     },
   );
   // "Fixes #n" in its description closes those issues when it lands on the default branch.
-  if (m.intoDefault) closeFromPull(db, a, mustIssue(db.sql, n), m.merged, now);
+  if (m.intoDefault === true)
+    closeFromPull(db, a, mustIssue(db.sql, n), m.merged, now);
   return { error: null, review: review(db.sql, n) };
 }
 
@@ -1650,23 +1679,24 @@ export function handBack(
   const holds = (login: string) =>
     assignees.some((x) => lc(x.login) === lc(login));
   const was = assignees.find((x) => lc(x.login) === lc(from.login));
-  if (was) {
+  if (was !== undefined) {
     assignIssue(db, a, n, [was], "remove", now, ctx);
     out.assigned = true;
   }
-  const r = issue.pull ? pullRow(db.sql, n) : null;
-  const authored = !!r && lc(issue.author) === lc(from.login);
+  const r = issue.pull === 1 ? pullRow(db.sql, n) : undefined;
+  const authored = r !== undefined && lc(issue.author) === lc(from.login);
   // GitHub's cap of 10 assignees: a full list keeps its people (the notice still names the item).
   if (
-    (was || authored) &&
+    (was !== undefined || authored) &&
     !holds(to.login) &&
-    assignees.length - (was ? 1 : 0) < 10
+    assignees.length - (was === undefined ? 0 : 1) < 10
   ) {
     if (reach.read) assignIssue(db, a, n, [to], "add", now, ctx);
     else out.unreached = true;
   }
   out.authored = authored;
-  if (!r || r.state === "merged" || r.state === "closed") return out;
+  if (r === undefined || r.state === "merged" || r.state === "closed")
+    return out;
   const req = db.sql
     .exec<{ login: string; kind: Kind }>(
       "SELECT login, kind FROM pull_reviewers WHERE pull = ? AND lower(login) = ? AND kind != 'team'",
@@ -1674,7 +1704,7 @@ export function handBack(
       lc(from.login),
     )
     .toArray()[0];
-  if (req) {
+  if (req !== undefined) {
     requestReviewers(db, a, n, [req], true, now, ctx);
     // The author is never requested; nor is someone already requested.
     const already =
@@ -1691,16 +1721,11 @@ export function handBack(
     }
     out.reviewer = true;
   }
-  const am = db.sql
-    .exec<{ a: string | null }>(
-      "SELECT auto_merge AS a FROM reviews WHERE id = ?",
-      n,
-    )
-    .toArray()[0]?.a;
+  const am = autoMergeOfRaw(db.sql, n);
   if (
-    am &&
-    lc((JSON.parse(am) as { by: string }).by) === lc(from.login) &&
-    !entryOf(db.sql, n)
+    am !== undefined &&
+    lc(am.by) === lc(from.login) &&
+    entryOf(db.sql, n) === null
   )
     out.autoMerge = disableAutoMerge(db, a, n, "enabler retired", now, {
       handed_from: from.login,
