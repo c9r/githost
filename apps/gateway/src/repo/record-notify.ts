@@ -13,6 +13,7 @@
 //   subject's facets `body` (a digest) and `comments`;
 // - closed (or reopened): `goal_closed` to each assignee's confirmer, facet `state`: who assigned
 //   them (assigned_by), else who filed the issue, else the parent's first assignee, else no one;
+//   a reopen tells them as `state_change`, the same facet;
 //   never that assignee, and each confirmer once.
 // - A column whose top card changed: `next` to the new top's assignees (`top` 1, was 0) and the old
 //   top's (`top` 0, was 1), one event per card. A column is a project's own state value, ordered as
@@ -277,7 +278,7 @@ function addTo(
   state: FacetChange | undefined,
 ): void {
   const rank = (r: Participant["reason"]) =>
-    ["assign", "goal_closed", "next", "comment"].indexOf(r);
+    ["assign", "goal_closed", "state_change", "next", "comment"].indexOf(r);
   const key = login.toLowerCase();
   const had = out.get(key);
   const merged: FacetChange | undefined =
@@ -444,7 +445,14 @@ export function notifyAfter(
             ? filer
             : parentAssignees.find((p) => !self(p));
         if (confirmer !== null && confirmer !== undefined)
-          addTo(people, confirmer, "goal_closed", state);
+          // A reopen isn't a goal to confirm: it says so under its own reason (the same facet, so a
+          // close and a reopen inside one settle still net to nothing).
+          addTo(
+            people,
+            confirmer,
+            isClosed ? "goal_closed" : "state_change",
+            state,
+          );
       }
     }
     const f = files.find((x) => x.path === path);
