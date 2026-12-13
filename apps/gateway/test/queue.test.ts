@@ -131,6 +131,14 @@ const entries = (stub: Stub) =>
       )
       .toArray(),
   );
+/** A stored event: its action column and the payload fields these tests read (each type carries its own subset). */
+interface StoredEvent {
+  action: string | null;
+  op: string;
+  number: number;
+  reason: string;
+  merge_group: { head_sha: string };
+}
 const events = (stub: Stub, type: string) =>
   q(stub, (sql) =>
     sql
@@ -139,7 +147,10 @@ const events = (stub: Stub, type: string) =>
         type,
       )
       .toArray()
-      .map((e) => ({ action: e.action, ...JSON.parse(e.payload) })),
+      .map((e): StoredEvent => ({
+        action: e.action,
+        ...(JSON.parse(e.payload) as Omit<StoredEvent, "action">),
+      })),
   );
 const ref = (stub: Stub, name: string) =>
   q(

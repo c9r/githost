@@ -6,6 +6,7 @@ import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { isJsonObject, type JsonObject } from "../src/json";
 import { CiStore } from "../src/ci/store";
+import { anyString } from "./matchers";
 
 const SHA = "a".repeat(40);
 const V = "b".repeat(64);
@@ -367,7 +368,7 @@ describe("actions/cache's size cap", () => {
     const all = await ci(stub, "cacheList", { limit: 30, offset: 0 });
     expect(all.total_count).toBe(2);
     expect(cachesOf(all)[0]).toMatchObject({
-      ref: expect.any(String),
+      ref: anyString,
       key: "k-1",
       version: V,
       size_in_bytes: 10,

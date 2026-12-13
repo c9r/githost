@@ -67,7 +67,7 @@ describe("dispatches in flight per repository", () => {
             c.dispatchId,
           )
           .one().body;
-        expect(JSON.parse(stored).held).toBeUndefined();
+        expect((JSON.parse(stored) as { held?: unknown }).held).toBeUndefined();
         sql.exec(
           "UPDATE ci_dispatches SET next_at = 0 WHERE id = ?",
           c.dispatchId,

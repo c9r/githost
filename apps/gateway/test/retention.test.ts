@@ -640,7 +640,7 @@ describe("check runs past 90 days", () => {
       ).toEqual({ text: "long details", steps: null });
       expect(
         await (await env.PACKS.get(checkArchiveKey(k, huge)))!.json(),
-      ).toEqual({ text: "long details", steps: JSON.parse(big) });
+      ).toEqual({ text: "long details", steps: JSON.parse(big) as unknown });
       expect(
         sql
           .exec<{ s: string | null }>(

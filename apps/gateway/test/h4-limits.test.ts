@@ -22,7 +22,7 @@ async function agent(name: string): Promise<string> {
     headers: ADMIN,
     body: JSON.stringify({ name }),
   });
-  return ((await r.json()) as { token: string }).token;
+  return (await r.json<{ token: string }>()).token;
 }
 
 describe("H4: rate limits everywhere", () => {
@@ -49,13 +49,13 @@ describe("H4: rate limits everywhere", () => {
   });
 
   it("anonymous git is limited per IP, refused in plain text git prints", async () => {
-    const u = (await (
+    const u = await (
       await SELF.fetch("http://h/api/users", {
         method: "POST",
         headers: ADMIN,
         body: JSON.stringify({ login: "h4-pat" }),
       })
-    ).json()) as { token: string };
+    ).json<{ token: string }>();
     const made = await SELF.fetch("http://h/api/repos", {
       method: "POST",
       headers: {

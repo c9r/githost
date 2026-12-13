@@ -84,9 +84,9 @@ describe("Registry → DB_ACCOUNTS", () => {
       },
     });
     expect(g.status).toBe(200);
-    expect(
-      ((await g.json()) as { name: string }[]).map((a) => a.name),
-    ).toContain("mir-a");
+    expect((await g.json<{ name: string }[]>()).map((a) => a.name)).toContain(
+      "mir-a",
+    );
   });
 
   it("a write that checks an account an earlier request made asks the DO, not a replica that may lag", async () => {
@@ -298,9 +298,9 @@ describe("Registry → DB_ACCOUNTS", () => {
       pending: 0,
       accounts: { pending: 0, pruning: false },
     });
-    const a = (await (
+    const a = await (
       await post("/acceptance/agents", { name: "mir-not-admin" })
-    ).json()) as { token: string };
+    ).json<{ token: string }>();
     const no = await SELF.fetch("http://h/api/admin/mirror/sync", {
       method: "POST",
       headers: { authorization: `Bearer ${a.token}` },
@@ -312,9 +312,9 @@ describe("Registry → DB_ACCOUNTS", () => {
         .status,
     ).toBe(401);
     // A site administrator's fine-grained token is refused; their full-access token isn't.
-    const boss = (await (
+    const boss = await (
       await post("/api/users", { login: "mir-boss", admin: true })
-    ).json()) as { token: string };
+    ).json<{ token: string }>();
     const minted = await SELF.fetch("http://h/api/v3/user/tokens", {
       method: "POST",
       headers: {
@@ -327,7 +327,7 @@ describe("Registry → DB_ACCOUNTS", () => {
       }),
     });
     expect(minted.status).toBe(201);
-    const narrow = ((await minted.json()) as { token: string }).token;
+    const narrow = (await minted.json<{ token: string }>()).token;
     const fg = await SELF.fetch("http://h/api/admin/mirror/sync", {
       method: "POST",
       headers: { authorization: `Bearer ${narrow}` },

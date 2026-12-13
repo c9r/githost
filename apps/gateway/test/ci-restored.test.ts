@@ -105,7 +105,9 @@ it("runs in flight at the export end cancelled by the restore; their jobs say wh
       for (const j of [live1, live2]) {
         const r = jobOf(j);
         expect([r.status, r.conclusion]).toEqual(["completed", "cancelled"]);
-        expect(JSON.parse(r.output!).title).toBe("Cancelled by a restore");
+        expect((JSON.parse(r.output!) as { title: string }).title).toBe(
+          "Cancelled by a restore",
+        );
       }
       // The run no runner took gets a "(runner)" job saying why, as a refused dispatch does.
       const stand = sql
@@ -119,9 +121,9 @@ it("runs in flight at the export end cancelled by the restore; their jobs say wh
       ]);
       const [runner] = stand;
       assert(runner !== undefined, "no (runner) job");
-      expect(JSON.parse(runner.output).summary).toMatch(
-        /A restore doesn't start runs: re-run it/,
-      );
+      expect(
+        (JSON.parse(runner.output) as { summary: string }).summary,
+      ).toMatch(/A restore doesn't start runs: re-run it/);
 
       // The concurrency group the run held is free again.
       expect(

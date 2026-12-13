@@ -26,6 +26,7 @@ import type { JsonObject } from "../src/json";
 import type { SearchMessage } from "../src/search/seam";
 import type { Readers } from "../src/events/feed";
 import { fakeBatch, fakeMessage } from "./batch";
+import { stringMatching } from "./matchers";
 import { envWith, NO_DIRECTORY, sink, tenantAnswering } from "./env-with";
 import { fitting, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
@@ -43,7 +44,7 @@ const ADMIN = { authorization: "Bearer test-admin" };
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
-async function call(
+async function call<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
@@ -60,7 +61,7 @@ async function call(
   const text = await res.text();
   return {
     status: res.status,
-    json: text !== "" ? JSON.parse(text) : null,
+    json: (text !== "" ? JSON.parse(text) : null) as T,
     headers: res.headers,
   };
 }
@@ -86,8 +87,19 @@ async function until<T>(
   }
 }
 
+/** One notification thread, as the inbox lists it. */
+interface Thread {
+  id: string;
+  reason: string;
+  unread: boolean;
+  repository: { html_url: string };
+}
+
 async function principal(name: string) {
-  const r = await call("POST", "/api/principals", { name, kind: "agent" });
+  const r = await call<{ token: string }>("POST", "/api/principals", {
+    name,
+    kind: "agent",
+  });
   expect(r.status).toBe(201);
   return { name, auth: { authorization: `Bearer ${r.json.token}` } };
 }
@@ -473,13 +485,17 @@ describe("queues", () => {
           )),
       ).toBe(true);
       const f = await until(
-        () => call("GET", "/api/events?repo=trunc&types=issue_comment"),
+        () =>
+          call<{ events: { body: string }[] }>(
+            "GET",
+            "/api/events?repo=trunc&types=issue_comment",
+          ),
         (r) => r.json.events.length === 1,
         "the index has the event",
       );
       // Fetched back whole, then slimmed for the feed (FEED_TEXT): the whole body is the
       // repository's own events' (GET /repos/:o/:r/events, from the Repo DO).
-      expect(f.json.events[0].body).toBe(`${big.slice(0, 279)}…`);
+      expect(f.json.events[0]?.body).toBe(`${big.slice(0, 279)}…`);
       const v3 = await call(
         "GET",
         "/api/v3/repos/acceptance/trunc/events?per_page=100",
@@ -527,8 +543,12 @@ describe("org mentions, end to end", () => {
   it(
     "an org owner with no direct grant who is @mentioned gets the thread",
     async () => {
-      const owner = await call("POST", "/api/users", { login: "own-ev" });
-      const writer = await call("POST", "/api/users", { login: "wri-ev" });
+      const owner = await call<{ token: string }>("POST", "/api/users", {
+        login: "own-ev",
+      });
+      const writer = await call<{ token: string }>("POST", "/api/users", {
+        login: "wri-ev",
+      });
       const oa = { authorization: `Bearer ${owner.json.token}` };
       const wa = { authorization: `Bearer ${writer.json.token}` };
       expect(
@@ -546,7 +566,7 @@ describe("org mentions, end to end", () => {
       );
       expect(r.status, JSON.stringify(r.json)).toBe(201);
       // Invited, and accepting (threat review H6).
-      const inv = await call(
+      const inv = await call<{ invitation: { id: number } }>(
         "PUT",
         "/api/repos/org-ev%2Finbox/grants/wri-ev",
         { role: "write" },
@@ -574,20 +594,20 @@ describe("org mentions, end to end", () => {
       );
       expect(i.status, JSON.stringify(i.json)).toBe(201);
       const list = await until(
-        () => call("GET", "/api/v3/notifications", undefined, oa),
+        () =>
+          call<{ subject: { title: string } }[]>(
+            "GET",
+            "/api/v3/notifications",
+            undefined,
+            oa,
+          ),
         (x) =>
           Array.isArray(x.json) &&
-          x.json.some(
-            (t: { subject: { title: string } }) =>
-              t.subject.title === "Owner, please look",
-          ),
+          x.json.some((t) => t.subject.title === "Owner, please look"),
         "the org owner's inbox has the thread",
       );
       expect(
-        list.json.find(
-          (t: { subject: { title: string } }) =>
-            t.subject.title === "Owner, please look",
-        ),
+        list.json.find((t) => t.subject.title === "Owner, please look"),
       ).toMatchObject({
         reason: "mention",
         repository: { full_name: "org-ev/inbox" },
@@ -612,7 +632,7 @@ describe("webhooks", () => {
     const P = "/api/v3/repos/acceptance/hooked/hooks";
     const bad = await call("POST", P, { config: { url: "ftp://x" } });
     expect(bad.status).toBe(422);
-    const c = await call("POST", P, {
+    const c = await call<{ id: number; deliveries_url: string }>("POST", P, {
       name: "web",
       active: false,
       events: ["push"],
@@ -638,8 +658,8 @@ describe("webhooks", () => {
       /\/api\/v3\/repos\/acceptance\/hooked\/hooks\/\d+\/deliveries$/,
     );
     expect((await call("GET", P, undefined, rita.auth)).status).toBe(404);
-    expect((await call("GET", P)).json.length).toBe(1);
-    const e = await call("PATCH", `${P}/${c.json.id}`, {
+    expect((await call<unknown[]>("GET", P)).json.length).toBe(1);
+    const e = await call<{ events: string[] }>("PATCH", `${P}/${c.json.id}`, {
       add_events: ["pull_request"],
       remove_events: ["push"],
     });
@@ -717,7 +737,7 @@ describe("webhooks", () => {
       "http://169.254.169.254/",
       "http://localhost/",
     ]) {
-      const r = await call("POST", P, {
+      const r = await call<{ message: string }>("POST", P, {
         config: { url, content_type: "json" },
       });
       expect([r.status, r.json.message], url).toEqual([
@@ -725,7 +745,7 @@ describe("webhooks", () => {
         expect.stringMatching(/^Validation Failed: config\.url /),
       ]);
     }
-    const h = await call("POST", P, {
+    const h = await call<{ id: number }>("POST", P, {
       active: false,
       config: { url: "https://hooks.example.com/in", content_type: "json" },
     });
@@ -801,11 +821,9 @@ describe("webhooks", () => {
     await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m1]), e, send);
     expect([sent, m1.acked, m1.retried]).toEqual([0, true, null]);
     const D = `/api/v3/repos/acceptance/inside/hooks/${inside.id}/deliveries`;
-    expect((await call("GET", D)).json[0]).toMatchObject({
+    expect((await call<unknown[]>("GET", D)).json[0]).toMatchObject({
       status_code: 0,
-      status: expect.stringMatching(
-        /^refused: the URL is not a public address/,
-      ),
+      status: stringMatching(/^refused: the URL is not a public address/),
     });
     // The operator allows private targets: delivered; an endless body is cut at the excerpt.
     await deliveryConsumer(
@@ -818,7 +836,10 @@ describe("webhooks", () => {
     expect(sent).toBe(1);
     expect(pulled).toBeLessThan(8);
     const full = (
-      await call("GET", `${D}/${(await call("GET", D)).json[0].id}`)
+      await call<{ response: { payload: string } }>(
+        "GET",
+        `${D}/${(await call<{ id: number }[]>("GET", D)).json[0]?.id}`,
+      )
     ).json;
     expect(full.response.payload.length).toBe(4096);
     // A connection error says only that it failed: not which port or host answered.
@@ -841,12 +862,12 @@ describe("webhooks", () => {
     await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m3]), e, send);
     expect(m3.retried).toEqual({ delaySeconds: 60 });
     const last = (
-      await call(
+      await call<{ status: string }[]>(
         "GET",
         `/api/v3/repos/acceptance/inside/hooks/${pub.id}/deliveries`,
       )
     ).json[0];
-    expect(last.status).toBe("failed to connect");
+    expect(last?.status).toBe("failed to connect");
   });
 
   it("delivers signed, GitHub-shaped requests; retries 5xx with backoff, gives up after five; logs every attempt", async () => {
@@ -901,7 +922,7 @@ describe("webhooks", () => {
     expect(req.headers.get("x-hub-signature-256")).toBe(
       await sign("topsecret", body),
     );
-    const payload = JSON.parse(body);
+    const payload = JSON.parse(body) as { repository: unknown };
     expect(payload).toMatchObject({
       ref: "refs/heads/main",
       before: "0".repeat(40),
@@ -944,7 +965,9 @@ describe("webhooks", () => {
     expect(m8.acked).toBe(true);
     // The log: eight attempts, newest first, with GitHub's fields; one in full; redeliver.
     const P = `/api/v3/repos/acceptance/deliv/hooks/${h.id}`;
-    const log = (await call("GET", `${P}/deliveries?per_page=5`)).json;
+    const log = (
+      await call<{ id: number }[]>("GET", `${P}/deliveries?per_page=5`)
+    ).json;
     expect(log.length).toBe(5);
     expect(log[0]).toMatchObject({
       guid: msg.guid,
@@ -955,14 +978,25 @@ describe("webhooks", () => {
     expect(log[1]).toMatchObject({ status_code: 404 });
     const page2 = await call("GET", `${P}/deliveries?per_page=5`);
     expect(page2.headers.get("link")).toMatch(/cursor=\d+.*rel="next"/);
-    const one = (await call("GET", `${P}/deliveries/${log[0].id}`)).json;
+    const one = (
+      await call<{
+        request: {
+          payload: { after: string };
+          headers: Record<string, string>;
+        };
+        response: unknown;
+      }>("GET", `${P}/deliveries/${log[0]?.id}`)
+    ).json;
     expect(one.request.payload.after).toBe(A);
     expect(one.request.headers["x-hub-signature-256"]).toMatch(/^sha256=/);
     expect(one.response).toMatchObject({ payload: "nope" });
     expect(
-      (await call("POST", `${P}/deliveries/${log[0].id}/attempts`)).status,
+      (await call("POST", `${P}/deliveries/${log[0]?.id}/attempts`)).status,
     ).toBe(202);
-    expect((await call("GET", `${P}`)).json.last_response).toMatchObject({
+    expect(
+      (await call<{ last_response: unknown }>("GET", `${P}`)).json
+        .last_response,
+    ).toMatchObject({
       code: 200,
       status: "active",
     });
@@ -1003,11 +1037,13 @@ describe("notifications", () => {
         ).status,
       ).toBe(201);
       const list = await until(
-        () => call("GET", "/api/v3/notifications", undefined, al.auth),
+        () =>
+          call<Thread[]>("GET", "/api/v3/notifications", undefined, al.auth),
         (r) => r.json.length === 1,
         "the author's inbox has the thread",
       );
       const t = list.json[0];
+      assert(t !== undefined, "the inbox has no thread");
       // collab gives the author reason "comment" on a comment (issues/store.ts record()).
       expect(["author", "comment"]).toContain(t.reason);
       expect(t).toMatchObject({
@@ -1025,7 +1061,7 @@ describe("notifications", () => {
       ).toEqual([]);
       expect(
         (
-          await call(
+          await call<unknown[]>(
             "GET",
             "/api/v3/repos/acceptance/notes/notifications",
             undefined,
@@ -1052,13 +1088,13 @@ describe("notifications", () => {
       ).toEqual([]);
       expect(
         (
-          await call(
+          await call<Thread[]>(
             "GET",
             "/api/v3/notifications?all=true",
             undefined,
             al.auth,
           )
-        ).json[0].unread,
+        ).json[0]?.unread,
       ).toBe(false);
       // A second comment makes the same thread unread again; marking all read clears it.
       await call(
@@ -1068,7 +1104,13 @@ describe("notifications", () => {
         ri.auth,
       );
       await until(
-        () => call("GET", "/api/v3/notifications/count", undefined, al.auth),
+        () =>
+          call<{ unread: number }>(
+            "GET",
+            "/api/v3/notifications/count",
+            undefined,
+            al.auth,
+          ),
         (r) => r.json.unread === 1,
         "unread again",
       );

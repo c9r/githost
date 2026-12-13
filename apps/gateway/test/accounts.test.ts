@@ -14,10 +14,11 @@ import { ledgerName } from "../src/forks/store";
 import { authorizeAs } from "../src/auth/authorize";
 import { parseRepo } from "../src/accounts/names";
 import { describe, expect, it } from "vitest";
+import { anyNumber } from "./matchers";
 
 const ADMIN = { authorization: "Bearer test-admin" };
 
-async function call(
+async function call<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
@@ -32,11 +33,14 @@ async function call(
     body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
-  return { status: res.status, json: text !== "" ? JSON.parse(text) : null };
+  return {
+    status: res.status,
+    json: (text !== "" ? JSON.parse(text) : null) as T,
+  };
 }
 
 async function user(login: string) {
-  const r = await call("POST", "/api/users", { login });
+  const r = await call<{ token: string }>("POST", "/api/users", { login });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   return { login, auth: { authorization: `Bearer ${r.json.token}` } };
 }
@@ -209,11 +213,11 @@ describe("memberships, team repositories, deletion", () => {
           .toArray()
           .map((r) => ({
             ...r,
-            actor: JSON.parse(r.actor).login,
-            payload: JSON.parse(r.payload),
+            actor: (JSON.parse(r.actor) as { login: string }).login,
+            payload: JSON.parse(r.payload) as unknown,
           })),
     );
-    const team = { id: expect.any(Number), slug: "ops", name: "Ops" };
+    const team = { id: anyNumber, slug: "ops", name: "Ops" };
     const m = (login: string, role: string) => ({
       membership: { user: { login }, role, state: "active" },
     });
@@ -225,7 +229,7 @@ describe("memberships, team repositories, deletion", () => {
         action: "created",
         payload: {
           account: {
-            id: expect.any(Number),
+            id: anyNumber,
             login: "acc-eorg",
             type: "Organization",
           },
@@ -242,7 +246,7 @@ describe("memberships, team repositories, deletion", () => {
         action: "member_added",
         payload: {
           ...m("acc-emem", "member"),
-          inviter: { login: "acc-eowner", id: expect.any(Number) },
+          inviter: { login: "acc-eowner", id: anyNumber },
         },
       },
       { type: "team", action: "created", payload: { team } },
@@ -274,7 +278,7 @@ describe("memberships, team repositories, deletion", () => {
     expect(rows.slice(1).map((r) => r.actor)).toEqual([
       "acc-eowner",
       "acc-emem",
-      ...Array(6).fill("acc-eowner"),
+      ...Array<string>(6).fill("acc-eowner"),
     ]);
     expect(rows.every((r) => r.sent === 1)).toBe(true);
     expect(rows[0]).toMatchObject({ actor: "admin", sent: 1 });
@@ -524,7 +528,7 @@ describe("memberships, team repositories, deletion", () => {
       ).status,
     ).toBe(201);
     // Invited, and accepting (threat review H6).
-    const inv = await call(
+    const inv = await call<{ invitation: { id: number } }>(
       "PUT",
       "/api/repos/acc-downer%2Fgone/grants/acc-dother",
       { role: "write" },
@@ -586,16 +590,14 @@ describe("memberships, team repositories, deletion", () => {
       owner.auth,
     );
     expect(again.status, JSON.stringify(again.json)).toBe(201);
-    const got = await call(
+    const got = await call<{ grants: { name: string }[] }>(
       "GET",
       "/api/repos/acc-downer%2Fgone",
       undefined,
       owner.auth,
     );
     expect(got.status).toBe(200);
-    expect(got.json.grants.map((g: { name: string }) => g.name)).not.toContain(
-      "acc-dother",
-    );
+    expect(got.json.grants.map((g) => g.name)).not.toContain("acc-dother");
     expect(
       (await call("GET", "/api/repos/acc-downer%2Fgone", undefined, other.auth))
         .status,
@@ -818,7 +820,7 @@ describe("authorizeAs (auto-merge acting for its enabler, no request)", () => {
         .status,
     ).toBe(201);
     // Invited, and accepting (threat review H6).
-    const inv = await call(
+    const inv = await call<{ invitation: { id: number } }>(
       "PUT",
       "/api/repos/aas-owner%2Fam/grants/aas-writer",
       { role: "write" },
