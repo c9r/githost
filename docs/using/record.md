@@ -11,7 +11,7 @@ them well, and keeps, for every commit, who pushed it, for whom, and from which 
 covers both: the **record home**, which reads where a program stands, and **provenance**, which says
 who did what.
 
-## Make a repository a program's record
+## Make a repository a program's record: .githost/config
 
 Add a `.githost/config` file to the default branch. It names the files and folders the record home reads, and nothing
 else carries special meaning:

@@ -10,7 +10,7 @@ githost's own words, and the GitHub words it uses in its own way. Each links to 
 more.
 
 **`.githost/config`.** The file that makes a repository a program's record, and names the status
-and plan file names and a project's branch. [The record and provenance](record.md#make-a-repository-a-programs-record)
+and plan file names and a project's branch. [The record and provenance](record.md#make-a-repository-a-programs-record-githostconfig)
 
 **Admin, maintainer, writer, triager, reader.** The roles someone can hold on a repository, from
 most access to least; a reader may read and comment, a writer may also push and review.
@@ -105,7 +105,7 @@ kept in a repository with a `.githost/` folder. [Running a program](../program/i
 
 **Project.** Any directory in a program's record that holds a status or plan file; a project inside
 another is its sub-project, and it often has a `project/<name>` branch of its own.
-[The record and provenance](record.md#make-a-repository-a-programs-record)
+[The record and provenance](record.md#make-a-repository-a-programs-record-githostconfig)
 
 **Protected branch.** A branch with a rule, which changes only by a pull request that meets it.
 [Access](access.md#protect-a-branch)
