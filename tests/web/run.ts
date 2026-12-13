@@ -1769,7 +1769,8 @@ try {
               bad.push(
                 `${path} ${colorScheme} ${width}: the page is ${wide}px wide`,
               );
-            await page.addScriptTag({ content: axeSource });
+            // Through DevTools, not an inline <script>: the page's CSP refuses those, as it should.
+            await page.evaluate(`${axeSource}\n;undefined`);
             const v = await page.evaluate(async () =>
               (
                 await axe.run(document, {

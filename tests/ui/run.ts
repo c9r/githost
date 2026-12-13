@@ -494,7 +494,10 @@ try {
     );
   const visual: string[] = [],
     overflows: string[] = [],
-    baselines: string[] = [];
+    baselines: string[] = [],
+    // Content-Security-Policy violations (apps/web/astro.config.ts, the gateway's PAGE_POLICY): a
+    // page whose own scripts, islands or images the policy refuses is broken, whatever it looks like.
+    refused: string[] = [];
   // Warm the server's Mermaid chunks before any page is measured. A diagram is drawn on the client
   // from about 20 chunks fetched in a chain; a server's first serving of them took 22 s on an idle
   // machine (8 s, then 3 s, warm), so under load the first diagram page in a lane could pass
@@ -548,6 +551,10 @@ try {
           await pool(pages, CONCURRENCY, async (p) => {
             const name = `${p.id}.${theme}.${width}`;
             const page = await (p.auth === false ? anon : ctx).newPage();
+            page.on("console", (m) => {
+              if (/Content Security Policy/i.test(m.text()))
+                refused.push(`${name} (${p.path}): ${m.text()}`);
+            });
             try {
               await holdClock();
               const res = await page.goto(BASE + p.path, { waitUntil: "load" });
@@ -801,8 +808,17 @@ try {
     say(
       `baseline rule: every name, ref and label in running text on its line's baseline, on ${shots} page views`,
     );
+  if (refused.length > 0) {
+    console.log(
+      `\nFAIL csp: ${refused.length} things the Content-Security-Policy refused (apps/web/astro.config.ts):`,
+    );
+    for (const r of refused) console.log(`  ${r}`);
+  } else say(`csp: nothing refused, on ${views} page views`);
   failures +=
-    (UPDATE ? 0 : visual.length) + overflows.length + baselines.length;
+    (UPDATE ? 0 : visual.length) +
+    overflows.length +
+    baselines.length +
+    refused.length;
 } catch (e) {
   failures++;
   console.log(

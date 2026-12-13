@@ -20,6 +20,7 @@
 // Anything refused is answered with a small placeholder image and the status that says why.
 
 import { budgetOf } from "./budget";
+import { internalSecret } from "./ci/dispatchtoken";
 import type { Env } from "./env";
 import { b64url, unb64url } from "./auth/jobtoken";
 import { targetRefusal } from "./hooks/target";
@@ -275,9 +276,9 @@ export async function imageProxy(
       status: 405,
       headers: { allow: "GET, HEAD" },
     });
-  const secret = env.INTERNAL_SECRET ?? "";
+  const secret = internalSecret(env);
   const target =
-    secret === "" ? undefined : await verified(secret, url.pathname);
+    secret === undefined ? undefined : await verified(secret, url.pathname);
   if (target === undefined)
     return placeholder({ status: 403, why: "not a signed image URL" }, head);
   // The cache key is the signed path alone: one entry per image, whatever the query or headers.

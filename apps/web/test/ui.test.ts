@@ -678,7 +678,8 @@ void describe("in a browser", () => {
               if (overlay) d.open = false;
             }
           });
-          await page.addScriptTag({ content: axeSource });
+          // Through DevTools, not an inline <script>: the page's CSP refuses those, as it should.
+          await page.evaluate(`${axeSource}\n;undefined`);
           const result = await page.evaluate(
             (off: string[]) =>
               axe.run(document, {

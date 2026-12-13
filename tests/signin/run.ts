@@ -969,7 +969,8 @@ async function browserFlows(cdp: string) {
     await page.emulateMedia({ colorScheme: null });
   };
   const axe = async (page: Page, what: string) => {
-    await page.addScriptTag({ content: axeSource });
+    // Through DevTools, not an inline <script>: the page's CSP refuses those, as it should.
+    await page.evaluate(`${axeSource}\n;undefined`);
     const v = await page.evaluate(async () => {
       const r = await window.axe.run(document, {
         runOnly: {
