@@ -109,3 +109,5 @@ Artifacts and summaries, each call at most 3 subrequests whatever the size:
 - `GET /internal/ci/artifacts/:owner/:repo/runs/:run_id` → `{"artifacts": [{"id", "name", "size", "digest"}]}`: per name, the newest of any attempt, for download-artifact.
 - `GET /internal/ci/artifacts/:owner/:repo/zip/:id` → the zip, streamed.
 - `PUT /internal/ci/summaries/:owner/:repo/:job_id` (markdown, at most 1 MiB, content-length required) → 201; stored at `ci/r<id>/summaries/<job>`.
+
+**Next:** [GitHub's REST API (v3)](v3.md)

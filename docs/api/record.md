@@ -81,7 +81,7 @@ password; and nothing secret-looking in the query or fragment: no parameter name
 random-looking value (32+ characters of `[A-Za-z0-9+/=_.-]` mixing three of lower case, upper
 case, digits and symbols, or 40+ hex digits; a UUID is fine). Stored and shown normalized (the
 WHATWG URL serialization). The engine and the gateway apply one rule, tested against one vector
-file (`tests/vectors/session-urls.json`).
+file.
 
 ### Where it shows
 - `GET /api/v3/repos/{owner}/{repo}/commits`, `…/commits/{ref}`, and `/api/repos/:repo/commits`:
@@ -434,7 +434,7 @@ files".
 
 Wherever githost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
 
-**Delegation never bypasses protection** (`canDecide` in `auth/can.ts`):
+**Delegation never bypasses protection:**
 - Only the current **holder** acts, matched by account id (a re-registered login is someone else).
 - The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a person doesn't approve their own work through their own agent). A Bot's owner is matched by account id where both ids are kept (a re-registered login is someone else), and by login only on rows from before. The same rule holds for direct reviews and fork-run approval.
 - **An agent's owner may approve the agent's work, and it counts** toward required approvals: a person's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
@@ -469,3 +469,5 @@ Wherever githost puts a decision to someone (a merge, a review, a fork run's app
 Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
 
 **Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain` and `note`. They reach the index feed (`/api/repos/:r/events?types=decision`), webhooks (event `decision`), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).
+
+**Next:** [Events](events.md)

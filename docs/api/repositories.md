@@ -74,7 +74,7 @@ the merger one of the approvers, admins included. Replacing the list drops the r
 patterns it leaves out, and keeps the rest.
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
-A whole repository, out and back in bounded pieces. `pnpm backup` drives these (`scripts/backup.ts`), and [Backup and recovery](../selfhost/backup.md) describes the format and what a restore keeps.
+A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backup and recovery](../selfhost/backup.md) describes the format and what a restore keeps.
 - `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
@@ -164,8 +164,8 @@ without `refs/` is taken as a branch: `main` = `refs/heads/main`.
 
 ### Roles and scoping
 
-Every repository endpoint and git itself ask one function, `can(subject, repo, action, ref?)`
-(`apps/gateway/src/auth/can.ts`), with the action table in `auth/actions.ts`: roles are
+Every repository endpoint and git itself ask one function, `can(subject, repo, action, ref?)`,
+with one table of what each action needs: roles are
 `read < triage < write < maintain < admin`, and today's grants map `reader` to `read` and
 `writer` to `write`. What each old role allows:
 
@@ -353,3 +353,5 @@ Each of these requests makes at most 7 subrequests: authorize() (three Durable O
 parallel: the caller's account, the Repo DO's policy, the owner's account), the Repo DO's state,
 one engine call, the Repo DO again for `pushedBy` where commits are listed, and one R2 get for
 archives (two engine calls and two gets if a stored archive expired: 9).
+
+**Next:** [Code and search](code.md)

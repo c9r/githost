@@ -359,7 +359,7 @@ pushes a new head. Each change is a `pull_request` event (`auto_merge_enabled`,
 is the usual `closed`/`merged`, by the enabler.
 
 #### Merge queue
-GitHub's merge queue in GitHub's shapes (`src/pulls/queue.ts`).
+GitHub's merge queue in GitHub's shapes.
 
 **Turning it on.** A branch's protection rule takes
 `"merge_queue": {"check_response_timeout_minutes", "grouping_strategy": "ALLGREEN"|"HEADGREEN",
@@ -542,3 +542,5 @@ an approver who was in the team when they approved: the approval keeps the appro
 and a later change to the team isn't seen until they approve again. A truncated list can't be
 met by reviews and blocks (an admin merges, if `enforce_admins` is off, or split the pull
 request).
+
+**Next:** [The record](record.md)
