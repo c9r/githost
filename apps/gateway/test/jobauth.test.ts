@@ -102,7 +102,11 @@ describe("job tokens in authorize()", () => {
     const a = await authorize(env, req({ authorization: `Bearer ${t}` }), rn);
     expect(a.badCredentials).toBe(false);
     expect(a.subject.login).toBe("github-actions");
-    expect(a.actor).toEqual({ name: "github-actions", kind: "agent" });
+    expect(a.actor).toEqual({
+      name: "github-actions",
+      kind: "agent",
+      chain: [],
+    });
     expect(a.role()).toBe("write");
     expect(a.can("contents:write", "refs/heads/main").ok).toBe(true);
     expect(a.can("issues:write")).toMatchObject({ ok: false, status: 403 });

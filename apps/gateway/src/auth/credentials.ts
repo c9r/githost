@@ -33,22 +33,27 @@ export function cookie(req: Request, name: string): string | null {
   return null;
 }
 
-/** The request's credential; null for none (anonymous), "invalid" for a malformed header. */
+/** The request's credential; undefined for none (anonymous), "invalid" for a malformed header. */
 export function credential(
   req: Request,
   env: Env,
-): Credential | null | "invalid" {
+): Credential | undefined | "invalid" {
   const h = req.headers.get("authorization") ?? "";
-  const bearer = /^(?:Bearer|token) (.+)$/i.exec(h)?.[1]?.trim();
-  if (bearer) {
-    if (env.ACCEPTANCE_TOKEN && timingSafeEqual(bearer, env.ACCEPTANCE_TOKEN))
+  const bearerRaw = /^(?:Bearer|token) (.+)$/i.exec(h)?.[1]?.trim();
+  // A bearer of only spaces names nothing, as none does.
+  const bearer = bearerRaw === "" ? undefined : bearerRaw;
+  // Unset and empty both mean no acceptance token.
+  const acceptance =
+    env.ACCEPTANCE_TOKEN === "" ? undefined : env.ACCEPTANCE_TOKEN;
+  if (bearer !== undefined) {
+    if (acceptance !== undefined && timingSafeEqual(bearer, acceptance))
       return { kind: "admin" };
     return isJobToken(bearer)
       ? { kind: "job", token: bearer }
       : { kind: "bearer", token: bearer };
   }
   const basic = /^Basic (.+)$/i.exec(h)?.[1];
-  if (basic) {
+  if (basic !== undefined) {
     let d: string;
     try {
       d = atob(basic.trim());
@@ -67,7 +72,7 @@ export function credential(
       return { kind: "bearer", token: password };
     return { kind: "basic", login: d.slice(0, i), token: password };
   }
-  if (h) return "invalid";
+  if (h !== "") return "invalid";
   const c = cookie(req, HOST_SESSION_COOKIE) ?? cookie(req, SESSION_COOKIE);
-  return c ? { kind: "cookie", token: c } : null;
+  return c !== null && c !== "" ? { kind: "cookie", token: c } : undefined;
 }

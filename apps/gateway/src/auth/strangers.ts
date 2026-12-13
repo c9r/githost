@@ -48,7 +48,7 @@ export async function answerStranger(
   res: Response,
 ): Promise<Response> {
   const cred = credential(req, env);
-  if (cred !== null && cred !== "invalid") return res;
+  if (cred !== undefined && cred !== "invalid") return res;
   if (!new URL(req.url).pathname.startsWith("/api/")) return res;
   if (!(res.headers.get("content-type") ?? "").includes("application/json"))
     return res;

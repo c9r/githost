@@ -131,7 +131,7 @@ export async function verifyDispatchToken(
   const body = token.slice(0, dot);
   const mac = unb64url(token.slice(dot + 1));
   const raw = unb64url(body.slice(DISPATCH_TOKEN_PREFIX.length));
-  if (mac === null || raw === null) return undefined;
+  if (mac === undefined || raw === undefined) return undefined;
   if (
     !(await crypto.subtle.verify(
       "HMAC",

@@ -55,8 +55,8 @@ export const b64url = (b: Uint8Array) =>
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
-export function unb64url(s: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9_-]*$/.test(s)) return null;
+export function unb64url(s: string): Uint8Array | undefined {
+  if (!/^[A-Za-z0-9_-]*$/.test(s)) return undefined;
   try {
     const bin = atob(
       s.replace(/-/g, "+").replace(/_/g, "/") +
@@ -64,12 +64,12 @@ export function unb64url(s: string): Uint8Array | null {
     );
     return Uint8Array.from(bin, (c) => c.charCodeAt(0));
   } catch {
-    return null;
+    return undefined;
   }
 }
 
 interface Keys {
-  first: { kid: string; key: CryptoKey } | null;
+  first: { kid: string; key: CryptoKey } | undefined;
   byKid: Map<string, CryptoKey>;
 }
 const cache = new Map<string, Promise<Keys>>();
@@ -77,26 +77,31 @@ const cache = new Map<string, Promise<Keys>>();
 function keys(env: KeysEnv): Promise<Keys> {
   const raw = env.JOB_TOKEN_KEYS ?? "";
   let p = cache.get(raw);
-  if (!p) {
+  if (p === undefined) {
     p = (async () => {
-      const out: Keys = { first: null, byKid: new Map() };
+      const out: Keys = { first: undefined, byKid: new Map() };
       let list: unknown;
       try {
-        list = raw ? JSON.parse(raw) : [];
+        list = raw !== "" ? JSON.parse(raw) : [];
       } catch {
         list = [];
       }
-      for (const e of Array.isArray(list) ? list : []) {
-        const bytes =
-          e && typeof e.kid === "string" && typeof e.key === "string"
-            ? unb64url(
-                e.key
-                  .replace(/\+/g, "-")
-                  .replace(/\//g, "_")
-                  .replace(/=+$/, ""),
-              )
-            : null;
-        if (!bytes || bytes.length < 32 || out.byKid.has(e.kid)) continue;
+      const entries: unknown[] = Array.isArray(list) ? list : [];
+      for (const e of entries) {
+        if (
+          e === null ||
+          typeof e !== "object" ||
+          !("kid" in e) ||
+          typeof e.kid !== "string" ||
+          !("key" in e) ||
+          typeof e.key !== "string"
+        )
+          continue;
+        const bytes = unb64url(
+          e.key.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+        );
+        if (bytes === undefined || bytes.length < 32 || out.byKid.has(e.kid))
+          continue;
         const key = await crypto.subtle.importKey(
           "raw",
           bytes,
@@ -117,7 +122,7 @@ function keys(env: KeysEnv): Promise<Keys> {
 /** Keep only what a job token may carry. */
 export function capPerms(p: unknown): JobPerms {
   const out: JobPerms = {};
-  if (!p || typeof p !== "object" || Array.isArray(p)) return out;
+  if (p === null || typeof p !== "object" || Array.isArray(p)) return out;
   for (const k of JOB_PERMISSIONS) {
     const v = (p as Record<string, unknown>)[k];
     if (v === "read" || v === "write") out[k] = v;
@@ -125,14 +130,14 @@ export function capPerms(p: unknown): JobPerms {
   return out;
 }
 
-/** Sign a token for a job; null when there are no keys (JOB_TOKEN_KEYS unset). */
+/** Sign a token for a job; undefined when there are no keys (JOB_TOKEN_KEYS unset). */
 export async function mintJobToken(
   env: KeysEnv,
   c: Omit<JobClaims, "v" | "kid">,
   now = Date.now(),
-): Promise<string | null> {
+): Promise<string | undefined> {
   const k = (await keys(env)).first;
-  if (!k) return null;
+  if (k === undefined) return undefined;
   const claims: JobClaims = {
     v: 1,
     kid: k.kid,
@@ -151,40 +156,41 @@ export async function mintJobToken(
   return `${body}.${b64url(mac)}`;
 }
 
-/** The claims of a valid, unexpired token, else null. Pure: no calls. Liveness is the caller's. */
+const isCount = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+
+/** The claims of a valid, unexpired token, else undefined. Pure: no calls. Liveness is the caller's. */
 export async function verifyJobToken(
   env: KeysEnv,
   token: string,
   now = Date.now(),
-): Promise<JobClaims | null> {
-  if (!isJobToken(token) || token.length > 4096) return null;
+): Promise<JobClaims | undefined> {
+  if (!isJobToken(token) || token.length > 4096) return undefined;
   const dot = token.lastIndexOf(".");
-  if (dot < 0) return null;
+  if (dot < 0) return undefined;
   const body = token.slice(0, dot);
   const mac = unb64url(token.slice(dot + 1));
   const json = unb64url(body.slice(JOB_TOKEN_PREFIX.length));
-  if (!mac || !json) return null;
-  let c: JobClaims;
+  if (mac === undefined || json === undefined) return undefined;
+  let parsed: unknown;
   try {
-    c = JSON.parse(new TextDecoder().decode(json));
+    parsed = JSON.parse(new TextDecoder().decode(json));
   } catch {
-    return null;
+    return undefined;
   }
-  if (!c || c.v !== 1 || typeof c.kid !== "string") return null;
-  const key = (await keys(env)).byKid.get(c.kid);
-  if (!key) return null;
+  if (parsed === null || typeof parsed !== "object") return undefined;
+  const c = parsed as Record<string, unknown>;
+  const kid = c.kid;
+  if (c.v !== 1 || typeof kid !== "string") return undefined;
+  const key = (await keys(env)).byKid.get(kid);
+  if (key === undefined) return undefined;
   if (!(await crypto.subtle.verify("HMAC", key, mac, enc.encode(body))))
-    return null;
-  if (
-    typeof c.r !== "string" ||
-    !/^r\d+$/.test(c.r) ||
-    typeof c.repo !== "string"
-  )
-    return null;
-  if (
-    ![c.run, c.job, c.att, c.exp].every((n) => Number.isSafeInteger(n) && n > 0)
-  )
-    return null;
-  if (c.exp <= now) return null;
-  return { ...c, perms: capPerms(c.perms) };
+    return undefined;
+  const { r, repo, run, job, att, exp } = c;
+  if (typeof r !== "string" || !/^r\d+$/.test(r) || typeof repo !== "string")
+    return undefined;
+  if (!isCount(run) || !isCount(job) || !isCount(att) || !isCount(exp))
+    return undefined;
+  if (exp <= now) return undefined;
+  return { v: 1, kid, r, repo, run, job, att, perms: capPerms(c.perms), exp };
 }

@@ -30,9 +30,12 @@ export async function agentTreeExport(env: object, a: AccountInfo) {
   };
 }
 
-/** Whether the backup says anything of a grant: a null, absent, false, 0 or "" says none (a backup's own are objects, null or "empty"). */
-const grantGiven = (g: unknown): boolean =>
-  g !== undefined && g !== null && g !== false && g !== 0 && g !== "";
+/**
+ * Whether the backup gives a grant: only null or absent says none. A backup's own are objects,
+ * null or "empty"; anything else (false, 0, "", a malformed value) is a grant to come, so the agent
+ * has no access until an administrator sets it: unreadable outside input never widens to "all".
+ */
+const grantGiven = (g: unknown): boolean => g !== undefined && g !== null;
 
 /**
  * `restore`: {creator: login | null, grant: object | null | "empty"} from the backup. The creator

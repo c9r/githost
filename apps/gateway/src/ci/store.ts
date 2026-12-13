@@ -1260,12 +1260,11 @@ export class CiStore {
       owner: null,
       orgs: {},
       token: null,
-      ...(chain.length > 0 ? { chain } : {}),
+      chain,
     };
     const role = roleOf(subject, {
       ...p,
       baseRole: null,
-      botOwner: null,
       ...(chain.length > 0 ? { chainOrgs: {} } : {}),
     });
     return role === "write" || role === "maintain" || role === "admin";
@@ -3569,7 +3568,7 @@ async function ciOpRaw(
       const out = s.jobUpdate(n("id"), args.update as never);
       if (isErr(out) || !("mint" in out) || out.mint === undefined) return out;
       const token = await mintJobToken(env, out.mint);
-      return token !== null
+      return token !== undefined
         ? { cancel: out.cancel, token }
         : { cancel: out.cancel };
     }

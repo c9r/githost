@@ -671,7 +671,7 @@ async function dispatch(req: Request, env: Env, url: URL): Promise<Response> {
         ? parseRepo(`${params.owner}/${params.repo}`)
         : null;
     if (!rn)
-      return credential(req, env) === null
+      return credential(req, env) === undefined
         ? ghError(401, "Requires authentication")
         : ghError(404, "Not Found");
     const auth = await authorize(env, req, rn, {
