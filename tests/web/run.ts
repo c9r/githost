@@ -857,7 +857,8 @@ try {
         "Latest",
         "Pre-release",
         "Draft",
-        '<h2 id="user-content-highlights">Highlights</h2>',
+        // Under each release's own h2, the notes' h2 reads one level deeper (lib/nest.ts).
+        '<h2 aria-level="3" id="user-content-highlights">Highlights</h2>',
       ],
     ],
     [
