@@ -91,7 +91,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "decision",
       title: "A decision asking the viewer: the options as buttons (orbit)",
-      path: "/acceptance/orbit/decisions/decisions/billing-cutover.md",
+      path: "/acceptance/orbit/decisions/projects/geocoding/decisions/reverse-radius.md",
     },
     {
       id: "project",
@@ -114,8 +114,8 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "repo-scoped",
-      title: "Repository overview, scoped writer, many pushes (ledger)",
-      path: "/acceptance/ledger",
+      title: "Repository overview, an agent's own notes (scout-notes)",
+      path: "/acceptance/scout-notes",
     },
     {
       id: "repo-empty",
@@ -193,7 +193,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "settings-agents-revoke",
       title: "Your settings: revoking an agent (Confirm)",
-      path: "/settings/agents?confirm=revoke&login=rhea-scout",
+      path: "/settings/agents?confirm=revoke&login=scout",
     },
     {
       id: "org-settings",
@@ -249,8 +249,8 @@ export function shots(s: Seed): Shot[] {
     { id: "log", title: "Ref log", path: "/acceptance/atlas/log" },
     {
       id: "log-many",
-      title: "Ref log, many updates",
-      path: "/acceptance/ledger/log",
+      title: "Ref log, many updates (orbit's week)",
+      path: "/acceptance/orbit/log",
     },
     {
       id: "commits",
@@ -260,7 +260,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "commits-many",
       title: "Commits, 60+ on an agent branch",
-      path: `/acceptance/ledger/commits?ref=${encodeURIComponent("refs/heads/agents/builder-7/init")}`,
+      path: `/acceptance/atlas/commits?ref=${encodeURIComponent("refs/heads/agents/builder-7/currency")}`,
     },
     {
       id: "commit",
@@ -371,7 +371,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "reviews-empty",
       title: "Pull requests, empty filter",
-      path: "/acceptance/ledger/pulls?state=closed",
+      path: "/acceptance/scout-notes/pulls?state=closed",
     },
     {
       id: "repo-reviews",
@@ -387,13 +387,13 @@ export function shots(s: Seed): Shot[] {
       id: "queue",
       title:
         "A branch's merge queue: three pull requests in line, merge groups built",
-      path: "/acceptance/relay/queue/main",
+      path: "/acceptance/atlas/queue/next",
     },
     {
       id: "pull-queued",
       title:
         "A queued pull request: its place in line and its merge group's checks",
-      path: "/acceptance/relay/pull/1",
+      path: PR("queued"),
     },
     { id: "issues", title: "Issues, open", path: "/acceptance/atlas/issues" },
     {
@@ -568,7 +568,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "agent-revoked",
       title: "A revoked agent",
-      path: "/agents/intern-bot",
+      path: "/agents/old-indexer",
     },
     {
       id: "agent-quiet",
@@ -636,7 +636,7 @@ export function shots(s: Seed): Shot[] {
     {
       id: "notifications-empty",
       title: "Notifications: inbox zero in one repository",
-      path: "/notifications?view=participating&repo=acceptance%2Fledger",
+      path: "/notifications?view=participating&repo=acceptance%2Fscout-notes",
     },
     ...(s.ci !== undefined
       ? [
