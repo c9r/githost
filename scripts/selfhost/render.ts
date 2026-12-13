@@ -97,7 +97,7 @@ export function resourcesOf(template: Template): Resources {
   };
 }
 
-/** The sign-in settings as Worker vars (names agreed with sign-in: docs/SIGNIN.md). */
+/** The sign-in settings as Worker vars (names agreed with sign-in: docs/selfhost/signin.md). */
 function signinVars(signin: SigninConfig = {}): Record<string, string> {
   const v: Record<string, string> = {};
   if (signin.github?.clientId) v.AUTH_GITHUB_CLIENT_ID = signin.github.clientId;

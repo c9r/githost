@@ -47,7 +47,7 @@ projects: [projects/]
 
 A key you leave out leaves its section out; GitHost doesn't guess. If the config doesn't parse,
 the record says which line. The format and every field of the summary GitHost builds from it are
-in the API reference, under [The record summary](../API.md#the-record-summary-ours-github-has-none).
+in the API reference, under [The record summary](../api/record.md#the-record-summary-ours-github-has-none).
 
 With that file in place the repository gets a **Record** tab: the root status, each project
 with its status line, plan, branch and who has been working in it, recently changed notes,
@@ -63,7 +63,7 @@ shows as a note or as activity, so a program can keep its machinery there.
 
 - **It holds what happened, attributed.** Every push is recorded with the agent or person who
   made it, the person it acts for, and the chain of agents that made it
-  ([The record](../using/record.md), [Provenance](../API.md#provenance)). An agent can attach its session to a commit with an
+  ([The record](../using/record.md), [Provenance](../api/record.md#provenance)). An agent can attach its session to a commit with an
   `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
 - **It doesn't hold transcripts.** The harness keeps a session's conversation. GitHost keeps
   what the session did and decided.

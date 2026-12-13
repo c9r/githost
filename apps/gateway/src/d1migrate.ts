@@ -3,7 +3,7 @@
 // applied in its own SQLite (src/migrate.ts's `_migrations`, aspect "d1:<db>"), so a started DO
 // knows without asking D1, and only a DO behind the bundled files makes D1 calls.
 //
-// Files: migrations/d1-<db>/NNNN-name.sql, bundled as text. The rules of docs/UPGRADING.md hold:
+// Files: migrations/d1-<db>/NNNN-name.sql, bundled as text. The rules of docs/selfhost/upgrading.md hold:
 // append-only (never edit or renumber one that has landed), expand then contract. Each file runs
 // as one batch() (atomic) and must be safe to run again (IF NOT EXISTS …): the DO can stop between
 // D1's commit and its record. Statements end with `;` at the end of a line.

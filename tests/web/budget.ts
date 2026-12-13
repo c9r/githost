@@ -8,7 +8,7 @@
 //   - a request went past its page's ceiling, or
 //   - a page, requested again after the worst-case seeding (more repositories than a page holds,
 //     long feeds, many issues and notifications), costs more than it did on the same URL before.
-// Ceilings are what each page was measured at, at the worst cases; docs/UI.md "Budget" explains.
+// Ceilings are what each page was measured at, at the worst cases; docs/contributing/ui.md "Budget" explains.
 import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 

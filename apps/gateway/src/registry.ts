@@ -176,7 +176,7 @@ function registryBaseline(sql: SqlStorage): void {
   );
 }
 
-/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+/** This class's schema migrations, in the order they apply. Append only (docs/selfhost/upgrading.md). */
 export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   baseline("registry", (s) => registryBaseline(s.sql)),
   // The outbox of the mirror to DB_ACCOUNTS, and every row from before it (src/mirror.ts).
@@ -272,7 +272,7 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * Every account by login, a page at a time, for the accounts export (docs/BACKUP.md): from
+   * Every account by login, a page at a time, for the accounts export (docs/selfhost/backup.md): from
    * this object, the source of truth, not the D1 copy, which can lag or miss rows. Admin-only,
    * rare and bounded (at most 500 a call, a keyset on login_lc); the client drives the pages.
    */

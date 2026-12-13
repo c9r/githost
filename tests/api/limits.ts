@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Rate limits end to end (docs/API.md "Rate limits"): GitHub's X-RateLimit-* headers, the
+// Rate limits end to end (docs/api/rate-limits.md "Rate limits"): GitHub's X-RateLimit-* headers, the
 // primary limit (403, remaining 0) and its reset, free 304s and the 200-after-conditional's
 // late charge (and its +1 subrequest), the secondary limit (429, Retry-After), owners' caps
 // on their agents, the admin token's exemption, anonymous callers by IP (the ANON_LIMITER

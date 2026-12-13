@@ -31,7 +31,7 @@ export const DEFAULTS: Config = {
   acceptance: false,
 };
 
-const HEADER = `// githost.config.jsonc: this instance's settings, written by \`pnpm selfhost\` (docs/SELFHOST.md).
+const HEADER = `// githost.config.jsonc: this instance's settings, written by \`pnpm selfhost\` (docs/selfhost/index.md).
 // Edit and rerun \`pnpm selfhost\` to apply. Secrets never go here: they live in Cloudflare.
 `;
 

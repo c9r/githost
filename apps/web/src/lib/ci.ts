@@ -1,4 +1,4 @@
-// A CI step and its states, as GitHub shapes them (docs/API.md, "CI"): the fields the UI reads.
+// A CI step and its states, as GitHub shapes them (docs/api/ci.md, "CI"): the fields the UI reads.
 // Their own module, importing nothing, so joblog.ts (and its tests under Node) can use them
 // without api.ts and its Workers graph; api.ts re-exports them.
 

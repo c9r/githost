@@ -600,7 +600,7 @@ try {
     },
   );
 
-  // A merge queue (docs/API.md "Merge queue"): repository mq, main requiring the queue and a "ci"
+  // A merge queue (docs/api/pulls.md "Merge queue"): repository mq, main requiring the queue and a "ci"
   // check; pull request #1 in the queue (its group's check never posted, so it stays), #2 not yet.
   const mqRemote = (
     await api<{ url: string }>("POST", "/acceptance/repos", {

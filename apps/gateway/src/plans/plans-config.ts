@@ -1,4 +1,4 @@
-// Plans: named sets of limits an operator configures (docs/DEPLOY.md, "Plans and limits").
+// Plans: named sets of limits an operator configures (docs/selfhost/deploy.md, "Plans and limits").
 //
 // Off unless the operator sets PLANS. With it unset, nothing here makes a call, stores a row or
 // refuses anything: githost behaves exactly as without this module. Nothing names a particular

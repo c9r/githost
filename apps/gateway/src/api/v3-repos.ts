@@ -1,4 +1,4 @@
-// GitHub's repository administration (/api/v3; docs/API.md, "Repository administration"):
+// GitHub's repository administration (/api/v3; docs/api/v3.md, "Repository administration"):
 // changing and deleting a repository, its collaborators and their permission, its teams, and
 // its events. The router has run authorize() and can(action) before each handler; changes go
 // through the Repo DO with the caller as the actor, so its events (`member`, `repository`) feed

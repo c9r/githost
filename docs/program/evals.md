@@ -76,7 +76,7 @@ to someone who writes it in.
 
 How agents, grants and chains work is in [Agents](../using/agents.md) and
 [Access](../using/access.md); the endpoints are under
-[Agents that make agents](../API.md#agents-that-make-agents).
+[Agents that make agents](../api/accounts.md#agents-that-make-agents).
 
 > **Planned:** grants on paths, so an evaluator can be given "may write `projects/docs/evals/**`"
 > on the default branch itself.
@@ -122,7 +122,7 @@ Link acts by what GitHost witnessed, not by what anyone wrote about them:
 
 **Sessions, not transcripts.** If a judgment rests on *why* an agent did something, link its
 session: the `Agent-Session:` trailer on its commit, or the session its push carried
-([Provenance](../API.md#provenance)). GitHost stores the link and never fetches it; the
+([Provenance](../api/record.md#provenance)). GitHost stores the link and never fetches it; the
 transcript stays with the harness, and a reader who holds access there follows it. Give the
 evaluator's own judgment commit an `Agent-Session:` trailer too, so the judgment can be judged.
 
@@ -176,8 +176,8 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program repository
 *eval-docs, against projects/docs/RUBRIC.md at <rubric-sha>, judging githost main <landing-sha>.*
 
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
-   they are (`PUT /api/repos/:repo/grants/:name` with `refs`, API.md "Repositories").
-   index.md calls `on: schedule` accepted but not triggered, as docs/CI.md says.
+   they are (`PUT /api/repos/:repo/grants/:name` with `refs`, [Repositories](../api/repositories.md#repositories)).
+   index.md calls `on: schedule` accepted but not triggered, as [CI and workflows](../using/ci.md) says.
    Finding: status-and-plans.md says the Record tab shows how far a project's branch is
    behind the default branch; the Record tab shows only what isn't on the default branch yet.
    → /acme/githost/commit/<landing-sha>

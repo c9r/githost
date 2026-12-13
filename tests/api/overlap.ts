@@ -1,4 +1,4 @@
-// Overlap and watches (V3; apps/gateway/src/overlap/store.ts, docs/API.md "Overlaps"), end to end
+// Overlap and watches (V3; apps/gateway/src/overlap/store.ts, docs/api/record.md "Overlaps"), end to end
 // through real git pushes on a real serve: two agents change one file on two branches; the second
 // push prints the overlap (`remote:` lines naming who, which branch, which pull request, how long
 // ago); both agents get collab.overlap in their notifications (reason subscribed); GET …/overlaps

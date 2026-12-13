@@ -6,7 +6,7 @@
 //   2. A client that blocks its event loop between requests (as scripts/seed-demo.ts does with
 //      synchronous git calls) can reuse its keep-alive socket: the front keeps idle sockets well
 //      past Node's 5 s default.
-//   3. gh's local transport (scripts/front.ts, docs/API.md "gh"): an absolute-form request for
+//   3. gh's local transport (scripts/front.ts, docs/api/gh.md "gh"): an absolute-form request for
 //      api.github.localhost is the same as /api/v3; any other host, and CONNECT, get 403.
 //   4. An engine built from other sources (scripts/build.ts staleBinary) is refused: serve exits
 //      and says to rebuild, rather than serving code that isn't this checkout's.

@@ -1,4 +1,4 @@
-// The Repo DO's schema migrations (src/migrate.ts, docs/UPGRADING.md). Each aspect's entries
+// The Repo DO's schema migrations (src/migrate.ts, docs/selfhost/upgrading.md). Each aspect's entries
 // are numbered and append-only: a change to the Repo DO's tables is a new entry with its aspect's
 // next version, never an edit to one that has shipped. The order of REPO_MIGRATIONS is the
 // order entries apply in.

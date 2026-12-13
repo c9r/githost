@@ -1,4 +1,4 @@
-// CI's API checks (docs/API.md, "Actions, checks and statuses"), run from run.ts. The fake
+// CI's API checks (docs/api/ci.md, "Actions, checks and statuses"), run from run.ts. The fake
 // runner (fake-runner.ts) receives dispatches; these checks then play the runner's side of the
 // contract through /internal/ci/* with the gateway's secret (the fake runner made it; serve took it).
 import { execFileSync, spawn } from "node:child_process";
@@ -493,7 +493,7 @@ export async function ciChecks(t: Helpers) {
     "GET /{repo}/actions/jobs/{n} (web)": 7,
   };
   // `conditional`: the request sent If-None-Match; answered 200, it's charged its rate limit after
-  // the answer, one more call (docs/API.md "Rate limits"): its own entry, held to the ceiling + 1.
+  // the answer, one more call (docs/api/rate-limits.md "Rate limits"): its own entry, held to the ceiling + 1.
   const cost = (
     method: string,
     path: string,
@@ -2940,7 +2940,7 @@ export async function ciChecks(t: Helpers) {
         undefined,
         403,
       );
-      // Delegation (docs/API.md "Delegation"): the approval is a run_approval decision, asked of a
+      // Delegation (docs/api/record.md "Delegation"): the approval is a run_approval decision, asked of a
       // writer; it can be delegated, and approving the run settles it, attributed with its chain.
       const decs = (
         await api<Decision[]>(

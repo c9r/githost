@@ -1,5 +1,5 @@
 /**
- * Schema migrations for Durable Object SQLite (docs/UPGRADING.md).
+ * Schema migrations for Durable Object SQLite (docs/selfhost/upgrading.md).
  *
  * A Durable Object's tables belong to aspects (a Repo DO holds refs, collab, ci, provenance,
  * access, …), and each aspect keeps its own numbered, append-only list of migrations. The object

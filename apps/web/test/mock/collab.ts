@@ -1,4 +1,4 @@
-// Mock of the issues and pull requests API (docs/API.md, "Issues and pull requests"): GitHub's
+// Mock of the issues and pull requests API (docs/api/pulls.md, "Issues and pull requests"): GitHub's
 // v3 shapes for the fixtures in api.ts. Pull requests are the reviews; issues are fixed.
 
 /** The fixture review (api.ts), as far as the pull shapes here read it. */

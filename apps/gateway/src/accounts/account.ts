@@ -407,7 +407,7 @@ function accountBaseline(sql: SqlStorage): void {
   }
 }
 
-/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+/** This class's schema migrations, in the order they apply. Append only (docs/selfhost/upgrading.md). */
 export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   baseline("account", (s) => accountBaseline(s.sql)),
   { aspect: "retention", version: 1, name: "due", sql: retention0001 },
@@ -424,7 +424,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   ...BillingSql.migrations,
 ];
 
-/** How long a revoked or expired personal access token is kept after it ended (docs/RETENTION.md). */
+/** How long a revoked or expired personal access token is kept after it ended (docs/selfhost/retention.md). */
 export const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
 /** When a token ended: the earlier of its revocation and its expiry (the tokens_ended index's expression). */
 const ENDED =
@@ -2227,7 +2227,7 @@ export class Account extends DurableObject<Env> {
 
   /**
    * Retries what the outbox couldn't send (it sets the alarm), deletes sent events past 7 days
-   * and tokens 90 days after they ended (a page of each, docs/RETENTION.md), and fills a Bot's owner id and type when
+   * and tokens 90 days after they ended (a page of each, docs/selfhost/retention.md), and fills a Bot's owner id and type when
    * it was made before ids were kept: one Registry lookup, once per account, never on a request.
    */
   override async alarm(): Promise<void> {

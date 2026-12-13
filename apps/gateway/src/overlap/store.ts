@@ -1,4 +1,4 @@
-// Overlap and watches (V3: program project/collab notebooks/overlap.md; docs/API.md "Overlaps").
+// Overlap and watches (V3: program project/collab notebooks/overlap.md; docs/api/record.md "Overlaps").
 //
 // Two agents changing the same file learn of each other at push, before either opens a pull
 // request; a change to AGENTS.md reaches every agent with open work in the repository.

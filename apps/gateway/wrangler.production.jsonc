@@ -1,4 +1,4 @@
-// Production configuration for the gateway Worker (docs/DEPLOY.md). Local development and
+// Production configuration for the gateway Worker (docs/selfhost/deploy.md). Local development and
 // tests use wrangler.jsonc, where the engine is a native process at ENGINE_URL; here it is
 // the ENGINE Container binding. Nothing deploys without the owner's approval (charter).
 {
@@ -21,12 +21,12 @@
     ]
   },
   // Declarative exports: after the first deploy, this is the classes' history. Never remove an
-  // entry: delete with "state": "deleted", rename with "state": "renamed" (docs/UPGRADING.md).
+  // entry: delete with "state": "deleted", rename with "state": "renamed" (docs/selfhost/upgrading.md).
   // The Durable Object classes keep their state in SQLite; Engine also drives its container.
   "exports": {
     "Registry": { "type": "durable-object", "storage": "sqlite" },
     "Repo": { "type": "durable-object", "storage": "sqlite" },
-    // Deleted in v0.2.0, with its data: the tenants hold it since v0.1.0 (docs/UPGRADING.md, "Required stops").
+    // Deleted in v0.2.0, with its data: the tenants hold it since v0.1.0 (docs/selfhost/upgrading.md, "Required stops").
     "Index": { "type": "durable-object", "state": "deleted" },
     "Inbox": { "type": "durable-object", "storage": "sqlite" },
     "Tenant": { "type": "durable-object", "storage": "sqlite" },
@@ -83,12 +83,12 @@
   },
   "services": [{ "binding": "WEB", "service": "githost-web" }],
   // Pack objects under packs/, temporary fetch packs under tmp/, CI logs under ci/ (lifecycle
-  // rules: docs/DEPLOY.md; ci/live/ parts expire after 7 days).
-  // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/DEPLOY.md
+  // rules: docs/selfhost/deploy.md; ci/live/ parts expire after 7 days).
+  // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/selfhost/deploy.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
   "ratelimits": [{ "name": "ANON_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
   // Global read copies (program reads.md; src/mirror.ts). Ids are the owner's, at deploy
-  // (docs/DEPLOY.md "D1": create it, enable read replication). Their writer DOs apply the
+  // (docs/selfhost/deploy.md "D1": create it, enable read replication). Their writer DOs apply the
   // migrations (src/d1migrate.ts); there is no `wrangler d1 migrations apply` step.
   "d1_databases": [
     { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "00000000-0000-0000-0000-000000000000" }

@@ -1,4 +1,4 @@
-// GitHub v3-shaped code endpoints (docs/API.md, "GitHub-shaped API: code"): contents, git trees
+// GitHub v3-shaped code endpoints (docs/api/code.md, "GitHub-shaped API: code"): contents, git trees
 // and blobs, commits (history by path, Link-paginated), a commit, compare, tarball and zipball.
 // Mounted by platform's /api/v3 router (api/v3.ts, through `codeRoutes()`). Each request: authorize()
 // (at most 3 DO calls, in parallel) + Repo 1 (state) + engine 1, plus Repo 1 (pushedBy) where
@@ -148,7 +148,7 @@ function commitOut(
     })),
     // Ours: who pushed it (the authenticated principal), beside who authored it.
     pushed_by: x.pushedBy ?? null,
-    // Ours: provenance (docs/API.md "Provenance"): who pushed it, for whom, and its sessions.
+    // Ours: provenance (docs/api/record.md "Provenance"): who pushed it, for whom, and its sessions.
     provenance: x.provenance ?? null,
   };
 }

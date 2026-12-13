@@ -1,4 +1,4 @@
-// The post-deploy call for the D1 read copies (src/mirror.ts, docs/DEPLOY.md). Reads never wake a
+// The post-deploy call for the D1 read copies (src/mirror.ts, docs/selfhost/deploy.md). Reads never wake a
 // writer DO, so after a deploy or an upgrade something must: each writer's sync() applies its D1
 // migrations, drains one bounded flush of its outbox and reports its status. The caller repeats
 // until `pending` is 0. Three doors, one handler: POST /api/admin/mirror/sync (a site administrator,

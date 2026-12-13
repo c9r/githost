@@ -6,7 +6,7 @@
 //   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.ts
 //   [PORT=<port>] [ACCEPTANCE_TOKEN=...] node tests/battery/run.ts --serve   (a free port unless PORT)
 //   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.ts
-//     (a deployed instance, as docs/SELFHOST.md's staging check runs it)
+//     (a deployed instance, as docs/selfhost/index.md's staging check runs it)
 //
 // --serve starts `pnpm acceptance:serve` from the repo root, waits for a line
 // containing "ready", and stops it at the end.
@@ -1319,7 +1319,7 @@ async function generateLarge(dir: string): Promise<Gen> {
   return gen;
 }
 
-// Imports (docs/AGENTS.md, "Large pushes"): the large repository as a bundle, uploaded in
+// Imports (docs/using/agents.md, "Large pushes"): the large repository as a bundle, uploaded in
 // parts of at most partSize through the API, then completed; clone and fsck the result.
 async function importPhase(S: State, tmp: string) {
   if (SKIP_LARGE) {

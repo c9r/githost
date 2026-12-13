@@ -55,10 +55,10 @@ import {
  * Writer: the `index` consumer (ingest, one call per tenant per batch: src/events/queue.ts). Every
  * write is idempotent: events by (repository id, seq), state by the repository's state version,
  * membership and grants by seq. (v0.1.0 filled each tenant from the Index it replaced; v0.2.0
- * deleted the Index: docs/UPGRADING.md, "Required stops".)
+ * deleted the Index: docs/selfhost/upgrading.md, "Required stops".)
  */
 
-/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+/** This class's schema migrations, in the order they apply. Append only (docs/selfhost/upgrading.md). */
 export const TENANT_MIGRATIONS: readonly Migration[] = [
   { aspect: "tenant", version: 1, name: "index", sql: tenant0001 },
   // When each retention pass is next due (src/retention.ts).

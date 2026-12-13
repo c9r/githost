@@ -346,7 +346,7 @@ export function job(b: Base, j: CheckRow) {
     workflow_name: j.workflow_name ?? null,
     // Ours: where the log is, and whether it is whole yet (else read the live parts).
     logs_url: `${url}/logs`,
-    // `expired_at`: when the log was deleted, its retention past (docs/RETENTION.md); null while kept.
+    // `expired_at`: when the log was deleted, its retention past (docs/selfhost/retention.md); null while kept.
     log: {
       complete: j.log_stored === 1,
       parts: j.log_parts,
@@ -356,7 +356,7 @@ export function job(b: Base, j: CheckRow) {
     // Ours: the job's key in the workflow, and the keys it waits for (the run's job graph).
     key: j.job_key,
     needs: j.needs ? (JSON.parse(j.needs) as string[]) : [],
-    // Ours: when it was archived, past 90 days (docs/RETENTION.md). Steps over 8 KB moved then: a list
+    // Ours: when it was archived, past 90 days (docs/selfhost/retention.md). Steps over 8 KB moved then: a list
     // shows `steps: []` for those; GET the job for them (one R2 read). Null until then.
     archived_at: j.archived_at ? iso(j.archived_at) : null,
     // Ours: the job's step summary (markdown), or null if it wrote none.
@@ -401,12 +401,12 @@ export function checkRun(b: Base, c: CheckRow) {
       annotations_url: `${b.api}/check-runs/${c.id}/annotations`,
       // Ours: how many of them weren't stored (GET annotations_url lists the rest).
       annotations_dropped: c.ann_dropped ?? 0,
-      // Ours: when the annotations expired with the log (docs/RETENTION.md); annotations_count still
+      // Ours: when the annotations expired with the log (docs/selfhost/retention.md); annotations_count still
       // says how many there were. Null while they're kept.
       annotations_expired_at: c.expired_at ? iso(c.expired_at) : null,
     },
     name: c.name,
-    // Ours: when output.text moved to the archive, past 90 days (docs/RETENTION.md). A list then shows
+    // Ours: when output.text moved to the archive, past 90 days (docs/selfhost/retention.md). A list then shows
     // `output.text: null`; GET the check run for it (one R2 read). Null while it's in the row.
     archived_at: c.archived_at ? iso(c.archived_at) : null,
     check_suite: { id: c.suite_id },

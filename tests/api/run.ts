@@ -2709,7 +2709,7 @@ async function main() {
 
   // ---- part "search" ----
   if (part("search")) {
-    // ---- Code search (docs/API.md, "Code search") ----
+    // ---- Code search (docs/api/code.md, "Code search") ----
     const S = `search-${R}`;
     const sara = await mk("sara"); // reads only the search repository
     await ok("POST", "/api/repos", {
@@ -2882,7 +2882,7 @@ async function main() {
         );
       },
     );
-    // ---- Repository and commit search (docs/API.md, "Repository and commit search") ----
+    // ---- Repository and commit search (docs/api/code.md, "Repository and commit search") ----
     const M = `meta-${R}`;
     const word = `zq${R}`; // a word only this repository's commits use
     await ok("POST", "/api/repos", {
@@ -3153,7 +3153,7 @@ async function main() {
       },
     );
 
-    // ---- Issue and pull request search (docs/API.md, "Issue and pull request search") ----
+    // ---- Issue and pull request search (docs/api/code.md, "Issue and pull request search") ----
     const I = `iss-${R}`;
     const iw = `zi${R}`; // a word only this repository's issues use
     await ok("POST", "/api/repos", {
@@ -3882,7 +3882,7 @@ interface BranchPage {
   total: number;
   branches: Branch[];
 }
-// Code reads (docs/API.md, "Code"): history by path, blame, compare, archives, and the GitHub
+// Code reads (docs/api/pulls.md, "Code"): history by path, blame, compare, archives, and the GitHub
 // v3 shapes, checked against git itself on a repo with edits, a rename, a branch and a merge.
 async function codeReads({
   alice,
@@ -3978,7 +3978,7 @@ async function codeReads({
         .map((l) => l.slice(8));
       eq(lines, want, "blame by line");
       eq(b.lines, 5, "lines");
-      // auth, state, engine, + 1 Repo DO call joining provenance (docs/API.md "Provenance").
+      // auth, state, engine, + 1 Repo DO call joining provenance (docs/api/record.md "Provenance").
       expect(sub(r) <= 6, `subrequests ${sub(r)}`);
       eq(
         (await ok<Blame>("GET", `${A}/blame?ref=main&path=a.txt`, as)).cached,

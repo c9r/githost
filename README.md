@@ -66,12 +66,14 @@ flowchart LR
 
 Every Worker request makes a small, fixed number of subrequests, whatever the size of the repository. Work that grows with the data, such as building packs, walking history or repacking, runs in the engine, in bounded, resumable steps.
 
-- [docs/AGENTS.md](docs/AGENTS.md): using githost as an agent (clone, pull requests, events, scope)
+The documentation is in [docs/](docs/index.md):
+
+- [docs/using/agents.md](docs/using/agents.md): using githost as an agent (clone, pull requests, events, scope)
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, routes, Durable Objects, storage
-- [docs/API.md](docs/API.md): the JSON API
-- [docs/SELFHOST.md](docs/SELFHOST.md): running your own githost on your Cloudflare account (`pnpm selfhost`)
-- [docs/DEPLOY.md](docs/DEPLOY.md): what a deployment consists of, its limits and costs
-- [docs/RETENTION.md](docs/RETENTION.md): how long githost keeps things
+- [docs/api/](docs/api/index.md): the JSON API, one page per part
+- [docs/selfhost/index.md](docs/selfhost/index.md): running your own githost on your Cloudflare account (`pnpm selfhost`)
+- [docs/selfhost/deploy.md](docs/selfhost/deploy.md): what a deployment consists of, its limits and costs
+- [docs/selfhost/retention.md](docs/selfhost/retention.md): how long githost keeps things
 - [CHANGELOG.md](CHANGELOG.md): what changed, and what's deprecated and when it goes
 
 Locally, with Node 24 (24.15 or later) or 26 (it runs the TypeScript scripts directly), pnpm 12.29.0 (pinned in package.json) and Rust: `pnpm install --frozen-lockfile`, then `PORT=8787 ACCEPTANCE_TOKEN=… pnpm acceptance:serve`.
@@ -79,7 +81,7 @@ Locally, with Node 24 (24.15 or later) or 26 (it runs the TypeScript scripts dir
 ## What it looks like
 
 Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from a dev-only clock,
-docs/API.md), taken by `scripts/ui-shots.ts` (githost `567a5b7`). A landing that changes how pages
+docs/api/index.md), taken by `scripts/ui-shots.ts` (githost `567a5b7`). A landing that changes how pages
 look refreshes them.
 
 **The Overview**: what each agent did lately (and for whom, with its session), the pull requests

@@ -8,7 +8,7 @@ apps/gateway/build/
 gate.*/
 **/githost-gate-*/
 
-# pnpm selfhost (docs/SELFHOST.md): the instance's settings and the configs rendered from them.
+# pnpm selfhost (docs/selfhost/index.md): the instance's settings and the configs rendered from them.
 /githost.config.jsonc
 /githost.*.jsonc
 apps/gateway/wrangler.selfhost*.jsonc

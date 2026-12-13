@@ -1,3 +1,9 @@
+---
+title: "How long things are kept"
+description: "What githost keeps forever, what expires and when, and how a store's growth shows."
+order: 6
+---
+
 # How long GitHost keeps things
 
 Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anything that grows forever eventually fills its object. So GitHost follows one rule:
@@ -29,7 +35,7 @@ Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anythi
 
 ## How it works
 
-- **Each window counts from a time stored in the row,** such as an event's `at`. It never counts from when an object was uploaded to R2 or from a bucket lifecycle rule. A restore uploads every object again (docs/BACKUP.md), so an upload time would restart every window.
+- **Each window counts from a time stored in the row,** such as an event's `at`. It never counts from when an object was uploaded to R2 or from a bucket lifecycle rule. A restore uploads every object again ([Backup and recovery](backup.md)), so an upload time would restart every window.
   - For the same reason, a restored repository keeps its rows' original times. Anything already past its window goes on the first pass after the restore.
 - **A Durable Object's alarm does the deleting, one bounded page at a time.**
   - A page is at most 2,000 rows of the object's own SQL.
@@ -44,7 +50,7 @@ What's kept forever still grows. Each kept-forever store has a path for when it 
 
 So every SQLite-backed Durable Object that writes checks its size when its alarm runs: the Repo, Account, Inbox and Tenant DOs, and the Registry. Past 2 GB each logs a warning, at most once a day, like this:
 
-`storage: Repo DO acme/web holds 2.10 GB of SQLite (warning at 2 GB; the cap is 10 GB; see docs/RETENTION.md). Largest tables by row count: ref_log ≈9,800,000, …`
+`storage: Repo DO acme/web holds 2.10 GB of SQLite (warning at 2 GB; the cap is 10 GB; see [How long things are kept]()). Largest tables by row count: ref_log ≈9,800,000, …`
 
 A store's approach shows in the logs long before it reaches the cap.
 - Durable Object SQLite has no `dbstat`, so tables are ranked by row count, read from `MAX(rowid)`.

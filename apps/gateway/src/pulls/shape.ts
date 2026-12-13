@@ -222,13 +222,13 @@ export function pullJson(
     // The head's checks, as the review index has them: {state, failing: [{name, required, url}]} | null.
     checks: p.checks ? (JSON.parse(p.checks) as HeadChecks) : null,
     // GitHub's auto_merge: who enabled it and how (pulls/automerge.ts), or null.
-    // Ours: provenance (docs/API.md "Provenance"): the pull's sessions and the agents that pushed it.
+    // Ours: provenance (docs/api/record.md "Provenance"): the pull's sessions and the agents that pushed it.
     ...(d.provenance ? { provenance: d.provenance } : {}),
     auto_merge: autoMergeJson(
       p.autoMerge ? (JSON.parse(p.autoMerge) as AutoMerge) : null,
       (login, kind) => user(c, login, kind),
     ),
-    // githost (docs/API.md "Merge queue"; GitHub has these in GraphQL only): whether the base
+    // githost (docs/api/pulls.md "Merge queue"; GitHub has these in GraphQL only): whether the base
     // merges through a queue (isMergeQueueEnabled), and this pull request's entry, or null.
     ...(d.queueRequired !== undefined
       ? { merge_queue_required: d.queueRequired }
@@ -379,7 +379,7 @@ export function threadJson(c: C, n: number, t: ThreadData, head: string) {
 }
 
 /**
- * GET pull's `code_owners` (docs/API.md "Code owners"): the sets with the paths each decides,
+ * GET pull's `code_owners` (docs/api/pulls.md "Code owners"): the sets with the paths each decides,
  * and the paths no one owns. Results stored before the engine counted paths lack the counts,
  * and they stay absent here until the next pass (a new head or base tip) fills them.
  */

@@ -1,0 +1,199 @@
+---
+title: "Authentication and tokens"
+description: "Principals, sessions, tokens and fine-grained tokens, the administrator's endpoints, and signing in with a provider."
+order: 2
+---
+
+# Authentication and tokens
+
+## Principals and authentication
+
+A **principal** is an agent, a human, or the administrator. Agents and humans share one
+namespace of names, so a name in a log is never ambiguous.
+
+| Credential | Header | Principal |
+|---|---|---|
+| Agent or human token | `Authorization: Bearer <token>` or `Authorization: token <token>` | that agent/human |
+| Agent name + token (same as git) | `Authorization: Basic base64(name:token)` | that agent/human |
+| Session token (from `POST /api/session`) | `Authorization: Bearer <session>` or cookie `githost_session=<session>` | the human who signed in |
+| `$ACCEPTANCE_TOKEN` | `Authorization: Bearer <token>` | `admin` (kind `admin`) |
+
+Humans with `admin: true` can do everything `admin` can. Cookie-authenticated requests that
+change state must send `content-type: application/json` and, if they send `Origin`, it must
+match the host (CSRF protection); bearer/basic requests are not subject to this.
+
+### `POST /api/session`
+`{"name", "token"}` → `201 {"session", "expiresAt", "me"}` and `Set-Cookie: githost_session=…;
+HttpOnly; SameSite=Lax; Path=/`. Sessions last 7 days. Exchange a long-lived human (or agent)
+token for a session so the long-lived token never sits in a browser.
+
+### `DELETE /api/session`
+Ends the current session. `204`.
+
+### `GET /api/me`
+`{"name", "login", "id", "type": "User"|"Bot", "kind": "agent"|"human"|"admin", "admin": bool}`
+
+### `GET /api/me/orgs`
+`[{"org", "role": "member"|"owner"}]`: the organizations the caller belongs to (at most 500).
+
+### `POST /api/principals` (admin)
+`{"name", "kind": "agent"|"human", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
+"type", "id", "owner", "token"}`. Creates an agent (a `Bot`, owned by `owner`, default the
+built-in org `acceptance`) or a human (a `User`); the token is shown once and has full
+access to whatever its account can reach. (`POST /acceptance/agents` is the same for
+agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first human with
+`admin: true`, then sign in as them.
+
+`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this ([Backup and recovery](../selfhost/backup.md)): people sign in through their provider, and agents get tokens later. An agent owned by a person or an organization is also listed under its owner, like one the owner made.
+
+An agent owned by a person has that person as its creator and chain ([Agents that make agents](accounts.md#agents-that-make-agents)). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a person, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
+
+### `PUT /api/admin/accounts/:agent/grant` (admin)
+`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): any other grant is set for good, and it's `409` "this agent's grant is set; its creator makes a new agent". The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
+
+### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
+Every account (people, agents, organizations) by login: `[{"name", "id", "type", "owner",
+"siteAdmin", "revoked", "createdAt"}]`, with `Link: rel="next"` when the page is full.
+
+### `GET /api/admin/repos?after=<name>&limit=500` (admin)
+Every repository on the instance, by name, from the directory (what `pnpm backup` pages through):
+rows shaped as `GET /api/repos`'s, with `role` `admin`, `updatedAt` the last push, and `refs`,
+`openReviews` and `lastPush` empty (each org's or person's own list has them), and `Link:
+rel="next"` when the page is full. One D1 query.
+
+### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
+The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
+backup: a backup must not miss an account the copy lags behind. One call a page.
+
+### `GET /api/admin/accounts/:login` (admin)
+One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
+"siteAdmin", "baseRole" (organizations), "rateLimit" (people and agents), "revoked",
+"createdAt", "identities"}`. `identities`: a person's linked sign-in identities, `[{"provider",
+"issuer", "subject", "email", "createdAt", "lastUsedAt"}]` (empty for agents and organizations).
+Never a token, session or secret.
+
+### `POST /api/admin/accounts/:login/identities` (admin)
+`{"provider", "issuer", "subject", "email"?, "createdAt"?, "lastUsedAt"?}` → `201 {"status":
+"linked"}`, or `200 {"status": "already"}`. Links a sign-in identity to a person as a backup
+recorded it, with its times (milliseconds), so they sign in through their provider as before.
+`404` if no person has that login; `409` if the identity signs in as another account, or the person
+already has as many identities as allowed.
+
+### `PUT /api/admin/orgs/:org/members/:login` (admin)
+`{"role": "member"|"owner"}` → `{"login", "role", "restore": true}`. Restores an organization's
+member as a backup recorded them: added at once, where the owners' `PUT /api/orgs/:org/members/:login`
+invites anyone who isn't the org's or the inviter's own agent (organization invitations, below).
+The `member_added` event carries `"restore": true`. `404` for an unknown org or account.
+
+### `PUT /api/admin/repos/:repo/grants/:login` (admin)
+`{"role", "refs"?}` → `{"name", "role", "permission", "refs", "restore": true}`. Restores a
+repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
+them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both ([Backup and recovery](../selfhost/backup.md)).
+
+### `GET /api/admin/repos/:repo/tree-mirror` (admin)
+`{"ref", "built_from", "target", "rows", "bytes_dirs"}`: the Repo DO's tree mirror (the default
+branch's directories, kept for `POST …/files`): which commit it describes, and a rebuild in
+progress. A repository has one from its first server-side commit.
+
+### `POST /api/admin/pitr` (admin)
+`{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
+"name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
+recovery of one Durable Object to a moment in the last 30 days, or to a bookmark (an earlier
+answer's `undo` reverses it). `422` when Cloudflare refuses the moment; in local development
+always, since workerd keeps no history. [On a bad day](../selfhost/backup.md#on-a-bad-day).
+
+### `POST /api/users` (admin)
+`{"login", "admin"?: bool}`: the same as `POST /api/principals` with `kind: "human"`.
+
+### `POST /api/admin/mirror/sync` (admin)
+→ `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}` (v0.1.0 also had `index`, its backfill of the tenants). The call to make after every
+deploy ([What a deployment is](../selfhost/deploy.md)): it wakes each D1 writer, applies its migrations and copies one bounded
+batch of its rows to the read copy. Repeat until `pending` is 0; until then reads may see a
+partial copy. Site administrators with a session or a full-access token; fine-grained tokens
+get 403.
+
+Logins follow GitHub's rule.
+
+**Reserved logins.** No account, agent or organization can take these, in any case, so
+`/<owner>/<repo>` never collides with the site's own paths and nothing can pass for an identity
+the host acts as itself. The source of truth is `RESERVED` in
+apps/gateway/src/accounts/names.ts; today it is:
+
+- the API and the UI's top-level pages: `api acceptance-admin settings notifications orgs login
+  logout signin signout new explore search admin internal healthz assets _astro r repos agents
+  activity reviews pulls issues seen 404 500 favicon.svg favicon.ico robots.txt`;
+- GitHub's top-level paths, kept free as the UI grows: `user users organizations dashboard about
+  features marketplace sponsors topics trending collections codespaces copilot join sessions
+  session password_reset site security contact pricing enterprise apps account stars watching
+  gist gists raw releases`;
+- identities the host acts as: `github-actions` (CI's job token).
+
+Creating one is refused and says why, in the caller's spelling:
+`POST /acceptance/agents`, `POST /api/users` and `POST /api/principals` answer
+`400 {"error": "invalid name: \"github-actions\" is reserved"}`, `POST /api/orgs`
+`400 {"error": "invalid login: \"settings\" is reserved"}`, and the `/api/v3` agent creates
+`422 {"message": "invalid login: \"pulls\" is reserved"}`. Other invalid names keep the plain
+`invalid name` / `invalid login`.
+
+**Tokens** look like GitHub's: `ghp_` + 43 characters + the account's login (sessions:
+`gho_…`). The login on the end routes the token to its account with no lookup. A job's
+`GITHUB_TOKEN` is `ghs_…` ([CI and workflows](../using/ci.md)): signed rather than stored, it acts as `github-actions`
+with the write role on its own repository only, capped by the job's `permissions:`. Its calls are rate-limited per job, 1,000 an hour (*Rate limits*). It is
+accepted as Bearer, `token`, or Basic with any username, and refused (401) once the job has
+finished. On account endpoints such as `/user` it is refused.
+
+### `POST /api/principals/:name/token` (admin, or the principal itself)
+Rotate: → `201 {"name", "token"}`. The old token stops working at once and the principal's
+sessions end. Also restores a revoked principal.
+
+### `DELETE /api/principals/:name/token` (admin)
+Revoke: `204`. No token works for `:name` and its sessions end; its name, grants and history
+stay (the log still attributes its past updates). `GET /api/agents` shows `"revoked": true`.
+The agents it made, and theirs, are revoked too, as with `DELETE /api/v3/user/agents/:login`.
+
+### Signing in with a provider ([Sign-in providers](../selfhost/signin.md))
+People sign in with GitHub, Google or the instance's OIDC provider through browser redirects
+(`POST /signin/<github|google|oidc>`, `GET /signin/<provider>/callback`, `POST /signin/join`),
+which end in the same `githost_session` cookie as `POST /api/session`. The API around them:
+
+- `GET /api/instance` (also `GET /api/signin`; no credential) → `{"name", "join":
+  "open"|"domains"|"invite", "providers": [{"id", "name"}], "claim": bool, "plans"}`: what the
+  instance calls itself, who may join (never the domain list), the enabled providers, whether the
+  first-admin claim is still open, and its plans as the public front page shows them: `null` unless
+  the operator configured `PLANS`, else `[{"id", "label", "price", "description", "limits":
+  {"ciMinutes", "storage", "repositories", "agents"}}]` in the operator's order (a missing limit is
+  unlimited; Stripe ids never appear). Limited per address like any anonymous call.
+- `GET /api/me/identities` (people) → `[{"provider", "providerName", "issuer", "subject", "email",
+  "createdAt", "lastUsedAt", "enabled"}]`: the signed-in person's linked identities.
+- `DELETE /api/me/identities/:provider/:subject` → `204`; `409` for the last one still usable.
+- `GET /api/admin/signin` (admin) → `{"name", "join", "domains", "verifiedEmail", "claimed",
+  "invites": [{"email", "invitedBy", "createdAt", "usedBy", "usedAt"}], "providers"}`.
+- `PUT /api/admin/signin` (admin) `{"join", "domains"?: [...], "verifiedEmail"?: bool}`: the
+  join policy (`verifiedEmail`: under `open`, only accounts with a provider-verified email; left
+  out, it keeps its current value).
+- `PUT /api/admin/instance` (admin) `{"name"}`: 1 to 60 characters; default `githost`.
+- `POST /api/admin/signin/invites` (admin) `{"email"}` → `201`; `DELETE
+  /api/admin/signin/invites/:email` → `204`. A restore also gives `"invitedBy"`, `"createdAt"`,
+  `"usedBy"` and `"usedAt"`, as `GET /api/admin/signin` listed them.
+
+## Fine-grained tokens
+
+Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
+ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Managing tokens needs a
+session or a full-access token.
+
+- `GET /api/v3/user/tokens` → `[{"id", "name", "full_access", "permissions", "repositories",
+  "refs", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
+- `POST /api/v3/user/tokens` `{"name", "permissions": {"contents": "write", "issues": "read",
+  …}, "repositories": "all" | ["owner/name", …], "refs"?: [pattern], "expires_at"?: ISO}` →
+  `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
+  `pull_requests`, `checks`, `actions`, `repository_hooks`, `administration`, `metadata`.
+  People's tokens expire in 90 days by default, at most a year; an agent's may not expire
+  (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`).
+- `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([How long things are kept](../selfhost/retention.md)).
+- `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
+  (or the owners of the org that owns it, or an administrator).
+
+A token never exceeds its account: what it may do is the account's role **and** the token's
+permissions, repositories and refs. A repository the token isn't granted answers 404; a
+missing permission answers 403 with a hint naming it.

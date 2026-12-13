@@ -1,6 +1,12 @@
+---
+title: "Upgrading and storage"
+description: "How every store changes through versioned migrations, required stops, and how upgrades are proven."
+order: 4
+---
+
 # Upgrading GitHost, and changing its storage
 
-An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing GitHost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This page is for whoever changes GitHost's storage. The operator's side (how to upgrade, back up and recover) is in `docs/SELFHOST.md`.
+An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing GitHost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This page is for whoever changes GitHost's storage. The operator's side (how to upgrade, back up and recover) is in [Running your own githost](index.md).
 
 ## The stores
 
@@ -43,7 +49,7 @@ A new aspect in an existing class starts at version 1 with a plain `CREATE TABLE
 - **Bounded.** An entry runs inside one object's start, so it may only do work bounded by that object's own rows: an ALTER, an index, or a backfill of its own tables. Anything that reaches other objects, D1 or R2 runs in the object's alarm or through a queue, in pages, like any other growing work (`PLAN.md`, *Bounded subrequests*).
 - **No more try/catch ALTERs or `pragma_table_info` checks in constructors.** An entry runs exactly when it's needed, so it doesn't need to guard itself.
 - **Read every `RETURNING` cursor in a `run` entry.** An unread cursor inside `transactionSync` fails the object with an opaque "internal error".
-- **Exports follow the schema.** A per-repository export (`docs/BACKUP.md`) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason. Retention follows the rows: a window on an exported object (a CI log, an artifact) counts from a time in a row, never from the R2 object's upload time or an R2 lifecycle rule. Restore re-uploads objects, which would restart such a window.
+- **Exports follow the schema.** A per-repository export ([Backup and recovery](backup.md)) takes every Repo DO table not listed in `NOT_EXPORTED` (`src/repo/export.ts`), and a restore brings old exports up through your entries. A new table that holds momentary or instance-bound state belongs in that list, with the reason. Retention follows the rows: a window on an exported object (a CI log, an artifact) counts from a time in a row, never from the R2 object's upload time or an R2 lifecycle rule. Restore re-uploads objects, which would restart such a window.
 
 ## D1
 
@@ -73,7 +79,7 @@ Source: Cloudflare, *Durable Object class exports* (developers.cloudflare.com/du
 
 ## Required stops
 
-Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.ts` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one (docs/SELFHOST.md, "Upgrades").
+Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.ts` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one ([Upgrades](index.md#upgrades)).
 
 | Stop | What it moves | The contract after it |
 |---|---|---|

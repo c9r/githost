@@ -2,7 +2,7 @@
 // class that has applied the same migrations must have the same tables, columns and indexes,
 // whether the object was made by this code or upgraded from the baseline's. A difference means a
 // migration that has shipped was edited (a fresh object runs the new text, an old one never will),
-// which docs/UPGRADING.md forbids. Reads Miniflare's SQLite files directly (node:sqlite), with the
+// which docs/selfhost/upgrading.md forbids. Reads Miniflare's SQLite files directly (node:sqlite), with the
 // host stopped.
 import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";

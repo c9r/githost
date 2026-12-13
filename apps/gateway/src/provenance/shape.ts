@@ -1,4 +1,4 @@
-// The `provenance` object (docs/API.md "Provenance"): on commits, blame commits, pull
+// The `provenance` object (docs/api/record.md "Provenance"): on commits, blame commits, pull
 // requests' commits, GET …/provenance/{sha}. Identity comes only from githost's own records of
 // the authenticated pusher (store.ts); a commit's trailers add only claimed sessions (`trailer`).
 import { chainJson, parseChain, type ProvRow, type Via } from "./store";

@@ -1,4 +1,4 @@
-// Agents people and orgs own, and the profile write (MODEL.md §1; docs/API.md "Agents you own"):
+// Agents people and orgs own, and the profile write (MODEL.md §1; docs/api/accounts.md "Agents you own"):
 //   PATCH  /api/v3/user                                  {name?, bio?} → the User
 //   GET    /api/v3/user/agents?per_page&after            the caller's agents, by login
 //   POST   /api/v3/user/agents                           {login, name?} → 201 Agent
@@ -583,7 +583,7 @@ async function restoreAgent(c: V3Ctx): Promise<Response> {
 }
 
 /**
- * An owner caps an agent's rate limits (docs/API.md "Rate limits"), stored in the agent's own
+ * An owner caps an agent's rate limits (docs/api/rate-limits.md "Rate limits"), stored in the agent's own
  * Account DO, which checks the owner: one call for a person's agent, two for an org's (its
  * owners; a site administrator on any org). Up to the defaults: only the admin form sets more.
  */

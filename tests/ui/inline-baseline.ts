@@ -100,7 +100,7 @@ if (import.meta.main) {
     );
   console.log(
     flags.length
-      ? `inline-baseline: ${flags.length} rules put an inline box's baseline at its bottom edge in Safari (docs/UI.md "Baselines")`
+      ? `inline-baseline: ${flags.length} rules put an inline box's baseline at its bottom edge in Safari (docs/contributing/ui.md "Baselines")`
       : "inline-baseline: no inline box clips its own text (Safari keeps every chip on its line)",
   );
   process.exit(flags.length ? 1 : 0);

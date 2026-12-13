@@ -12,7 +12,7 @@
 //        are given. `old` defaults to the ref's current value.
 //
 // Each request makes a fixed number of subrequests. Uploads left incomplete expire under the
-// R2 lifecycle rule for tmp/ (docs/DEPLOY.md).
+// R2 lifecycle rule for tmp/ (docs/selfhost/deploy.md).
 
 import { engineFetch } from "./budget";
 import { type Env, json } from "./env";

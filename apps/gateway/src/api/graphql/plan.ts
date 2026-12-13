@@ -1,5 +1,5 @@
 // The cost of a GraphQL request, computed from the parsed and validated query and its variables
-// before anything runs (docs/API.md, "GraphQL"):
+// before anything runs (docs/api/graphql.md, "GraphQL"):
 // - every connection needs `first` or `last`, 1..100 (GitHub's MISSING_PAGINATION_BOUNDARIES,
 //   EXCESSIVE_PAGINATION);
 // - nodes, as GitHub counts them: each connection's `first`/`last` times its parents' (summed),

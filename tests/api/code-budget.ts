@@ -991,7 +991,7 @@ export async function run(t: Helpers) {
         "protected branch still there",
       );
       // Deletion of a protected branch needs the rule's allow_deletions, for everyone (bypass actors
-      // and admins included, docs/API.md "Branch protection"): with it, the REST delete goes through.
+      // and admins included, docs/api/repositories.md "Branch protection"): with it, the REST delete goes through.
       await ok("PUT", `${V(B)}/branches/keep/protection`, {
         body: {
           required_status_checks: null,
@@ -1062,7 +1062,7 @@ const CEILINGS: Record<string, number> = {
   "POST {git}/git-receive-pack (one refs/for ref)": 11,
   "POST {git}/git-receive-pack (20 refs/for refs)": 11,
   "POST {git}/git-receive-pack (21 refs/for refs)": 11,
-  // /api code reads (docs/API.md, "Code").
+  // /api code reads (docs/api/pulls.md, "Code").
   "GET {api}/tree": 5,
   "GET {api}/blob": 5,
   "GET {api}/raw": 5,

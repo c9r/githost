@@ -1,4 +1,4 @@
-// Billing in the web UI (docs/API.md "Billing"): the billing box's two forms, and what Stripe's
+// Billing in the web UI (docs/api/billing.md "Billing"): the billing box's two forms, and what Stripe's
 // return to the page says. Shown only where the host has billing (Me.billing), and only to the
 // account's person or its org's owners: the API refuses everyone else.
 import type { Api } from "./api";
