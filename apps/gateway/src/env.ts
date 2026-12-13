@@ -29,6 +29,8 @@ export interface Env {
   HOOK_BACKOFF?: string;
   /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
   WEBHOOK_PRIVATE_TARGETS?: string;
+  /** `1`: the connector's client documents and redirects may be loopback http (tests only; oauth/oauth.ts). Off by default. */
+  OAUTH_CIMD_ALLOW_LOOPBACK?: string;
   /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/using/ci.md. */
   CI_MAX_INFLIGHT_DISPATCHES?: string;
   /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */

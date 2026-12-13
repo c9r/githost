@@ -424,6 +424,13 @@ function startWrangler(): ChildProcess {
             `WEBHOOK_PRIVATE_TARGETS:${process.env.WEBHOOK_PRIVATE_TARGETS}`,
           ]
         : []),
+      // The connector's client documents and redirects on loopback http (tests only): refused unless set.
+      ...(process.env.OAUTH_CIMD_ALLOW_LOOPBACK
+        ? [
+            "--var",
+            `OAUTH_CIMD_ALLOW_LOOPBACK:${process.env.OAUTH_CIMD_ALLOW_LOOPBACK}`,
+          ]
+        : []),
       ...(process.env.CI_MAX_INFLIGHT_DISPATCHES
         ? [
             "--var",

@@ -1,0 +1,678 @@
+// githost as its own OAuth authorization server for /mcp: the owner's connector (apps/gateway/src/
+// oauth/, accounts/connector.ts; program projects/platform/notebooks/mcp.md). What an owner and a
+// client like claude.ai rely on:
+// - discovery: /mcp's 401 names the protected-resource metadata, which names githost as the
+//   authorization server, whose metadata says S256 PKCE, public clients, client ID metadata documents;
+// - authorize checks the client's own document (its client_id, its redirect_uris) and shows an error
+//   without redirecting when the client or redirect can't be trusted; later errors go back to the client;
+// - the owner signs in, sees the client named from its document and marked unverified, and approves;
+//   the page's CSP lets the form's redirect reach the client's origin, and no other;
+// - a code is single use, PKCE-bound, and a replay revokes its grant;
+// - refresh tokens rotate; the replaced one may be retried once within 60 s (that retry ends the pair
+//   the first use made), and any other reuse revokes the grant;
+// - a connector token works at /mcp only, as the owner, with the read tools; the API and git refuse it;
+// - Settings → Connections lists it, and ending it stops its tokens at once.
+// The time rules (code and token lifetimes, the grace window, the idle and one-year limits) are unit
+// tests over the same functions (apps/gateway/test/connector.test.ts).
+import { createServer, type Server } from "node:http";
+import { createHash, randomBytes } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { createRequire } from "node:module";
+import type { Helpers } from "./types.ts";
+
+type Tokens = {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+  scope: string;
+};
+type OAuthErr = { error: string; error_description: string };
+type ResourceMeta = { resource: string; authorization_servers: string[] };
+type ServerMeta = {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  code_challenge_methods_supported: string[];
+  client_id_metadata_document_supported: boolean;
+};
+type Conn = { id: string; client_name: string; client_id: string };
+type ToolList = { result?: { tools: { name: string }[] } };
+
+const b64url = (b: Buffer) =>
+  b
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+
+/** A PKCE verifier and its S256 challenge. */
+function pkce(): { verifier: string; challenge: string } {
+  const verifier = b64url(randomBytes(32));
+  return {
+    verifier,
+    challenge: b64url(createHash("sha256").update(verifier).digest()),
+  };
+}
+
+export async function run(t: Helpers): Promise<void> {
+  const { check, eq, call, ok, mk, bearer, BASE, sh, tmp } = t;
+  const expect: Helpers["expect"] = t.expect;
+  const owner = await mk("conn-owner", "human");
+  const agent = await mk("conn-agent");
+
+  // The client: its metadata document and its redirect, on loopback (the host runs with
+  // OAUTH_CIMD_ALLOW_LOOPBACK=1, tests only).
+  const docs = new Map<string, unknown>();
+  const server: Server = createServer((req, res) => {
+    const doc = docs.get(req.url ?? "");
+    if ((req.url ?? "").startsWith("/callback")) {
+      res.writeHead(200, { "content-type": "text/plain" }).end("connected");
+      return;
+    }
+    if (req.url === "/moved.json") {
+      res.writeHead(302, { location: "/client.json" }).end();
+      return;
+    }
+    if (req.url === "/big.json") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ pad: "x".repeat(20_000) }));
+      return;
+    }
+    if (doc === undefined) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(doc));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as AddressInfo).port;
+  const cbase = `http://127.0.0.1:${port}`;
+  const clientId = `${cbase}/client.json`;
+  const redirect = `${cbase}/callback`;
+  docs.set("/client.json", {
+    client_id: clientId,
+    client_name: "Test chat",
+    redirect_uris: [redirect],
+    token_endpoint_auth_method: "none",
+  });
+  docs.set("/other.json", {
+    client_id: `${cbase}/someone-else.json`,
+    redirect_uris: [redirect],
+  });
+
+  /** A request that doesn't follow redirects. */
+  const raw = (path: string, init: RequestInit = {}) =>
+    fetch(path.startsWith("http") ? path : `${BASE}${path}`, {
+      redirect: "manual",
+      ...init,
+    });
+  const authorizeUrl = (q: Record<string, string>) =>
+    `/oauth/authorize?${new URLSearchParams(q).toString()}`;
+
+  // A session for the owner: the consent page and Settings → Connections are for a person signed in.
+  const session = (
+    await ok<{ session: string }>("POST", "/api/session", {
+      auth: null,
+      body: { name: owner.name, token: owner.token },
+    })
+  ).session;
+  const cookie = `githost_session=${session}`;
+
+  let resource = "";
+  await check("oauth: /mcp's 401 leads to githost's metadata", async () => {
+    const none = await call("POST", "/mcp", {
+      auth: null,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      raw: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    eq(none.status, 401, "no token");
+    const wa = none.headers.get("www-authenticate") ?? "";
+    const meta = /resource_metadata="([^"]+)"/.exec(wa)?.[1];
+    expect(
+      meta !== undefined && /scope="mcp"/.test(wa),
+      `WWW-Authenticate: ${wa}`,
+    );
+    const pr = await ok<ResourceMeta>("GET", new URL(meta ?? "").pathname, {
+      auth: null,
+    });
+    resource = pr.resource;
+    expect(resource.endsWith("/mcp"), `resource ${resource}`);
+    const as = await ok<ServerMeta>(
+      "GET",
+      "/.well-known/oauth-authorization-server",
+      { auth: null },
+    );
+    eq(
+      [
+        pr.authorization_servers,
+        as.code_challenge_methods_supported,
+        as.client_id_metadata_document_supported,
+        as.authorization_endpoint.endsWith("/oauth/authorize"),
+        as.token_endpoint.endsWith("/oauth/token"),
+      ],
+      [[as.issuer], ["S256"], true, true, true],
+      "the metadata",
+    );
+  });
+
+  await check(
+    "oauth: authorize refuses what it can't trust, showing the error, not redirecting",
+    async () => {
+      const p = pkce();
+      const base = {
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: redirect,
+        code_challenge: p.challenge,
+        code_challenge_method: "S256",
+        state: "s1",
+        resource,
+      };
+      for (const [what, q] of [
+        ["no client_id", { ...base, client_id: "" }],
+        ["a client_id that isn't a URL", { ...base, client_id: "chat" }],
+        [
+          "a document that names another client",
+          { ...base, client_id: `${cbase}/other.json` },
+        ],
+        [
+          "a document that isn't there",
+          { ...base, client_id: `${cbase}/none.json` },
+        ],
+        [
+          "a document behind a redirect",
+          { ...base, client_id: `${cbase}/moved.json` },
+        ],
+        ["a document over 16 KiB", { ...base, client_id: `${cbase}/big.json` }],
+        [
+          "a redirect the document doesn't list",
+          { ...base, redirect_uri: `${cbase}/elsewhere` },
+        ],
+      ] as const) {
+        const r = await raw(authorizeUrl(q));
+        await r.body?.cancel();
+        eq([r.status, r.headers.get("location")], [400, null], what);
+      }
+      // Trusted client and redirect: errors go back to it, with the state and the issuer.
+      for (const [what, q, error] of [
+        ["no PKCE", { ...base, code_challenge: "" }, "invalid_request"],
+        [
+          "plain PKCE",
+          { ...base, code_challenge_method: "plain" },
+          "invalid_request",
+        ],
+        [
+          "another resource",
+          { ...base, resource: "https://elsewhere.example/mcp" },
+          "invalid_target",
+        ],
+        [
+          "a scope githost doesn't grant",
+          { ...base, scope: "repo" },
+          "invalid_scope",
+        ],
+        [
+          "response_type token",
+          { ...base, response_type: "token" },
+          "unsupported_response_type",
+        ],
+      ] as const) {
+        const r = await raw(authorizeUrl(q));
+        await r.body?.cancel();
+        const to = new URL(r.headers.get("location") ?? "http://x/");
+        eq(
+          [
+            r.status,
+            to.origin + to.pathname,
+            to.searchParams.get("error"),
+            to.searchParams.get("state"),
+            to.searchParams.get("iss") !== null,
+          ],
+          [302, redirect, error, "s1", true],
+          what,
+        );
+      }
+    },
+  );
+
+  /** Authorize, consent as the owner, and return the code (and the verifier it needs). */
+  const connect = async (
+    approve = true,
+  ): Promise<{ code: string; verifier: string; location: URL }> => {
+    const p = pkce();
+    const r = await raw(
+      authorizeUrl({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: redirect,
+        code_challenge: p.challenge,
+        code_challenge_method: "S256",
+        state: "st",
+        scope: "mcp offline_access",
+        resource,
+      }),
+    );
+    await r.body?.cancel();
+    expect(r.status === 303, `authorize → ${r.status}`);
+    const consent = new URL(r.headers.get("location") ?? "", BASE);
+    expect(consent.pathname === "/oauth/consent", `to ${consent.toString()}`);
+    const req = consent.searchParams.get("req") ?? "";
+    const post = await raw(consent.pathname + consent.search, {
+      method: "POST",
+      headers: {
+        cookie,
+        origin: new URL(BASE).origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        req,
+        action: approve ? "approve" : "decline",
+      }),
+    });
+    await post.body?.cancel();
+    expect(post.status === 303, `consent → ${post.status}`);
+    const location = new URL(post.headers.get("location") ?? "http://x/");
+    return {
+      code: location.searchParams.get("code") ?? "",
+      verifier: p.verifier,
+      location,
+    };
+  };
+
+  const token = (f: Record<string, string>) =>
+    call<Tokens & OAuthErr>("POST", "/oauth/token", {
+      auth: null,
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      raw: new URLSearchParams(f).toString(),
+    });
+  const exchange = (code: string, verifier: string) =>
+    token({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      client_id: clientId,
+      redirect_uri: redirect,
+      resource,
+    });
+  const refreshWith = (rt: string) =>
+    token({
+      grant_type: "refresh_token",
+      refresh_token: rt,
+      client_id: clientId,
+      resource,
+    });
+  const tools = (access: string) =>
+    call<ToolList>("POST", "/mcp", {
+      auth: `Bearer ${access}`,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      raw: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+
+  await check(
+    "oauth: the consent page names the client, unverified, and lets its form reach only that client",
+    async () => {
+      const p = pkce();
+      const r = await raw(
+        authorizeUrl({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: redirect,
+          code_challenge: p.challenge,
+          code_challenge_method: "S256",
+          resource,
+        }),
+      );
+      await r.body?.cancel();
+      const consent = r.headers.get("location") ?? "";
+      const signedOut = await raw(consent);
+      await signedOut.body?.cancel();
+      expect(
+        signedOut.status >= 300 &&
+          signedOut.status < 400 &&
+          (signedOut.headers.get("location") ?? "").includes("/signin"),
+        `signed out → ${signedOut.status} ${signedOut.headers.get("location")}`,
+      );
+      const page = await raw(consent, { headers: { cookie } });
+      const html = await page.text();
+      eq(page.status, 200, "the consent page");
+      expect(
+        html.includes("Test chat") && html.includes("Unverified"),
+        "names the client, unverified",
+      );
+      eq(
+        page.headers.get("content-security-policy"),
+        `form-action 'self' ${cbase}`,
+        "form-action: githost and the client's origin only",
+      );
+      const declined = await connect(false);
+      eq(
+        [
+          declined.location.searchParams.get("error"),
+          declined.location.searchParams.get("state"),
+        ],
+        ["access_denied", "st"],
+        "declining goes back to the client with access_denied",
+      );
+    },
+  );
+
+  await check(
+    "oauth: a code is PKCE-bound and single use; a replay revokes its grant",
+    async () => {
+      const c = await connect();
+      expect(c.code.startsWith("ghc_"), `code ${c.code.slice(0, 4)}`);
+      eq(c.location.searchParams.get("iss"), new URL(resource).origin, "iss");
+      const wrong = await exchange(c.code, pkce().verifier);
+      eq(
+        [wrong.status, wrong.json.error],
+        [400, "invalid_grant"],
+        "a wrong verifier",
+      );
+      const other = await token({
+        grant_type: "authorization_code",
+        code: c.code,
+        code_verifier: c.verifier,
+        client_id: `${cbase}/someone-else.json`,
+        redirect_uri: redirect,
+      });
+      eq(
+        [other.status, other.json.error],
+        [400, "invalid_grant"],
+        "another client",
+      );
+      const t1 = await exchange(c.code, c.verifier);
+      eq(t1.status, 200, `exchange: ${t1.text.slice(0, 200)}`);
+      eq(
+        [
+          t1.json.token_type,
+          t1.json.expires_in,
+          t1.json.scope,
+          t1.json.access_token.slice(0, 4),
+          t1.json.refresh_token.slice(0, 4),
+        ],
+        ["Bearer", 3600, "mcp offline_access", "ghu_", "ghr_"],
+        "the pair",
+      );
+      eq(
+        (await tools(t1.json.access_token)).status,
+        200,
+        "the access token works at /mcp",
+      );
+      const replay = await exchange(c.code, c.verifier);
+      eq(
+        [replay.status, replay.json.error],
+        [400, "invalid_grant"],
+        "the code again",
+      );
+      eq(
+        (await tools(t1.json.access_token)).status,
+        401,
+        "its grant is revoked",
+      );
+    },
+  );
+
+  let live: Tokens | undefined;
+  await check(
+    "oauth: a connector token is the owner at /mcp, with the read tools, and nothing anywhere else",
+    async () => {
+      const c = await connect();
+      const t1 = await exchange(c.code, c.verifier);
+      eq(t1.status, 200, "exchange");
+      live = t1.json;
+      const list = await tools(live.access_token);
+      const names = (list.json.result?.tools ?? []).map((x) => x.name);
+      expect(
+        names.includes("record") && names.includes("read_file"),
+        `read tools: ${names.join(", ")}`,
+      );
+      expect(
+        !names.includes("commit_files") && !names.includes("decide"),
+        "no write tools yet",
+      );
+      const me = await call<{
+        result?: { structuredContent?: { repositories?: unknown } };
+      }>("POST", "/mcp", {
+        auth: `Bearer ${live.access_token}`,
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        raw: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "repos", arguments: {} },
+        }),
+      });
+      eq(me.status, 200, `repos as the owner: ${me.text.slice(0, 200)}`);
+      for (const path of ["/api/me", "/api/v3/user", "/api/repos"])
+        eq(
+          (await call("GET", path, { auth: `Bearer ${live.access_token}` }))
+            .status,
+          401,
+          `${path} refuses it`,
+        );
+      const git = await sh(
+        "git",
+        [
+          "ls-remote",
+          `${BASE.replace("://", `://x-access-token:${live.access_token}@`)}/acceptance/none.git`,
+        ],
+        tmp,
+      );
+      expect(git.code !== 0, "git refuses it");
+      eq(
+        (await call("GET", "/api/me", { auth: `Bearer ${live.refresh_token}` }))
+          .status,
+        401,
+        "a refresh token is no credential",
+      );
+    },
+  );
+
+  await check(
+    "oauth: refresh tokens rotate; one retry within the grace, then reuse revokes the grant",
+    async () => {
+      expect(live !== undefined, "a live pair");
+      const first = await refreshWith(live.refresh_token);
+      eq(first.status, 200, `refresh: ${first.text.slice(0, 200)}`);
+      // The client didn't get that answer: it retries the same token, within the grace.
+      const retry = await refreshWith(live.refresh_token);
+      eq(retry.status, 200, "one retry within the grace");
+      eq(
+        (await tools(first.json.access_token)).status,
+        401,
+        "the retry ends the pair the first use made",
+      );
+      eq(
+        (await tools(retry.json.access_token)).status,
+        200,
+        "the retry's pair works",
+      );
+      const again = await refreshWith(live.refresh_token);
+      eq(
+        [again.status, again.json.error],
+        [400, "invalid_grant"],
+        "a third use",
+      );
+      eq(
+        (await tools(retry.json.access_token)).status,
+        401,
+        "reuse revoked the grant",
+      );
+    },
+  );
+
+  await check(
+    "oauth: Settings → Connections lists a connection, and ending it stops its tokens at once",
+    async () => {
+      const c = await connect();
+      const t1 = (await exchange(c.code, c.verifier)).json;
+      const list = await ok<Conn[]>("GET", "/api/user/connections", {
+        auth: `Bearer ${session}`,
+      });
+      const mine = list.find((x) => x.client_id === clientId);
+      expect(
+        mine !== undefined && mine.client_name === "Test chat",
+        `listed: ${JSON.stringify(list)}`,
+      );
+      eq(
+        (await call("GET", "/api/user/connections", { auth: bearer(agent) }))
+          .status,
+        403,
+        "an agent's token can't list connections",
+      );
+      eq(
+        (await call("GET", "/api/user/connections", { auth: bearer(owner) }))
+          .status,
+        403,
+        "nor can the owner's own token: a session only",
+      );
+      eq(
+        (
+          await call("DELETE", `/api/user/connections/${mine.id}`, {
+            auth: `Bearer ${session}`,
+          })
+        ).status,
+        204,
+        "end it",
+      );
+      eq(
+        (await tools(t1.access_token)).status,
+        401,
+        "its access token stops at once",
+      );
+      eq(
+        (await refreshWith(t1.refresh_token)).json.error,
+        "invalid_grant",
+        "and its refresh token",
+      );
+      const page = await raw("/settings/connections", { headers: { cookie } });
+      eq(page.status, 200, "the Connections page");
+      await page.body?.cancel();
+    },
+  );
+
+  // A browser checks a form's redirect against the page's CSP form-action: Connect must reach the
+  // client's origin in Chromium and in WebKit (VizMode's consent page didn't, with 'self' alone).
+  await check(
+    "oauth: in Chromium and WebKit, Connect on the consent page reaches the client",
+    async () => {
+      const pw = createRequire(import.meta.url)(
+        "playwright-core",
+      ) as typeof import("playwright-core");
+      const engines = [
+        [
+          "Chromium",
+          process.env.PROGRAM_BROWSER,
+          (e: string) => pw.chromium.connectOverCDP(e),
+        ],
+        [
+          "WebKit",
+          process.env.PROGRAM_WEBKIT,
+          (e: string) => pw.webkit.connect(e),
+        ],
+      ] as const;
+      for (const [name, endpoint, open] of engines) {
+        if (endpoint === undefined || endpoint === "") {
+          console.log(`SKIP oauth consent in ${name}: no browser endpoint`);
+          continue;
+        }
+        const browser = await open(endpoint);
+        try {
+          const context = await browser.newContext({ hasTouch: true });
+          await context.addCookies([
+            { name: "githost_session", value: session, url: BASE },
+          ]);
+          const page = await context.newPage();
+          const p = pkce();
+          await page.goto(
+            `${BASE}${authorizeUrl({
+              response_type: "code",
+              client_id: clientId,
+              redirect_uri: redirect,
+              code_challenge: p.challenge,
+              code_challenge_method: "S256",
+              state: "browser",
+              resource,
+            })}`,
+          );
+          const btn = page.getByRole("button", { name: "Connect" });
+          await btn.scrollIntoViewIfNeeded();
+          const bb = await btn.boundingBox();
+          expect(bb !== null, `${name}: Connect is laid out`);
+          const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
+          // Nothing covers the button, by the page's own hit test, where the pointer goes.
+          const top = await page.evaluate(
+            ([px, py]) =>
+              (
+                globalThis as unknown as {
+                  document: {
+                    elementFromPoint(
+                      a: number,
+                      b: number,
+                    ): { textContent: string | null } | null;
+                  };
+                }
+              ).document.elementFromPoint(px, py)?.textContent ?? "",
+            [x, y] as const,
+          );
+          eq(
+            top.trim(),
+            "Connect",
+            `${name}: the button is on top where it's clicked`,
+          );
+          // A real pointer press at the button's center, as a person's, in each engine. Not
+          // Playwright's click(): in the remote Chromium no animation frame ever runs, so its
+          // "stable" wait never ends; and the remote WebKit maps mouse events to the wrong place
+          // (a click sent at (360, 220) arrives at about (-818, 1335) whatever the viewport), while
+          // its touch events land where sent. So Chromium gets raw DevTools mouse events and WebKit
+          // a tap, which is how the owner on a phone presses Connect (mcp.md, step 4a).
+          if (name === "Chromium") {
+            const cdp = await context.newCDPSession(page);
+            for (const type of [
+              "mouseMoved",
+              "mousePressed",
+              "mouseReleased",
+            ] as const)
+              await cdp.send("Input.dispatchMouseEvent", {
+                type,
+                x,
+                y,
+                button: "left",
+                clickCount: 1,
+              });
+          } else await page.touchscreen.tap(x, y);
+          await page.waitForURL((u) => u.toString().startsWith(redirect), {
+            timeout: 15_000,
+          });
+          const back = new URL(page.url());
+          expect(
+            (back.searchParams.get("code") ?? "").startsWith("ghc_") &&
+              back.searchParams.get("state") === "browser",
+            `${name}: back at ${back.toString()}`,
+          );
+          const code = back.searchParams.get("code") ?? "";
+          eq(
+            (await exchange(code, p.verifier)).status,
+            200,
+            `${name}: its code exchanges`,
+          );
+        } finally {
+          await browser.close();
+        }
+      }
+    },
+  );
+
+  server.close();
+}

@@ -27,6 +27,7 @@ import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
 import { anonymous, exempt, limitsOf, type Meter } from "../accounts/ratelimit";
 import { currentMeter, enforce, type MeterCtx, takeMeter } from "./meter";
+import { connectorScope } from "../oauth/scope";
 
 export { ACCEPTANCE_ORG };
 
@@ -125,7 +126,9 @@ export function decide(
 }
 
 /** The login a credential claims, before it is verified (routes it to its Account DO). */
-function claim(c: Credential): { login: string; token: string } | undefined {
+function claim(
+  c: Credential,
+): { login: string; token: string; connector: boolean } | undefined {
   if (c.kind === "admin") return undefined;
   const t = parseToken(c.token);
   // A login no account could have names no Account DO: refused here, with no call (H4 4b).
@@ -133,7 +136,11 @@ function claim(c: Credential): { login: string; token: string } | undefined {
   if (c.kind === "basic" && c.login.toLowerCase() !== t.login.toLowerCase())
     return undefined;
   if (c.kind === "cookie" && t.kind !== "s") return undefined;
-  return { login: t.login, token: c.token };
+  // Refresh tokens and codes are for the token endpoint only; a connector's access token is a
+  // bearer credential only inside /mcp (oauth/scope.ts), checked when it's verified.
+  if (t.kind === "r" || t.kind === "c") return undefined;
+  if (t.kind === "u" && c.kind !== "bearer") return undefined;
+  return { login: t.login, token: c.token, connector: t.kind === "u" };
 }
 
 interface Pending {
@@ -155,12 +162,24 @@ function start(env: Env, req: Request): Pending {
   const claimed =
     cred !== undefined && cred !== "invalid" ? claim(cred) : undefined;
   const meter = takeMeter();
+  const scope = connectorScope();
   const verified =
-    claimed !== undefined
-      ? sha256Hex(claimed.token).then((h) =>
-          accountStub(env, claimed.login).verify(h, meter?.meter),
-        )
-      : undefined;
+    claimed === undefined
+      ? undefined
+      : claimed.connector
+        ? // Outside /mcp's scope a connector token verifies as nothing, with no call.
+          scope === undefined
+          ? Promise.resolve(null)
+          : sha256Hex(claimed.token).then((h) =>
+              accountStub(env, claimed.login).verifyConnector(
+                h,
+                scope.resource,
+                meter?.meter,
+              ),
+            )
+        : sha256Hex(claimed.token).then((h) =>
+            accountStub(env, claimed.login).verify(h, meter?.meter),
+          );
   const job =
     cred !== undefined && cred !== "invalid" && cred.kind === "job"
       ? verifyJobToken(env, cred.token)

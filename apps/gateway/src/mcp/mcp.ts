@@ -12,6 +12,9 @@
 
 import { authenticate } from "../auth/authorize";
 import { type Env, publicOrigin } from "../env";
+import { parseToken } from "../accounts/tokens";
+import { mcpResource, resourceMetadataUrl } from "../oauth/oauth";
+import { inConnectorScope } from "../oauth/scope";
 import {
   AGENT_TOOLS,
   type Plan,
@@ -25,6 +28,7 @@ export const MODERN = "2026-07-28";
 export const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const SUPPORTED = [MODERN, ...LEGACY];
 const PV_META = "io.modelcontextprotocol/protocolVersion";
+const CAPS_META = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
 const SERVER_INFO = { name: "githost", title: "githost", version: "1" };
 /** A request body: a /files commit is ≤ 1 MiB of content, base64 or JSON-escaped. */
@@ -118,23 +122,75 @@ function refusedOrigin(req: Request, env: Env, url: URL): string | null {
   return null;
 }
 
-function unauthorized(id: Id | null, message: string): Response {
+/** A 401 that says where to sign in (RFC 9728): claude.ai starts its OAuth flow only from one. */
+function unauthorized(
+  id: Id | null,
+  message: string,
+  metadata: string,
+): Response {
   const r = rpcError(401, id, -32001, message);
-  r.headers.set("www-authenticate", 'Bearer realm="githost"');
+  r.headers.set(
+    "www-authenticate",
+    `Bearer realm="githost", resource_metadata="${metadata}", scope="mcp"`,
+  );
   return r;
 }
 
-/** The tools a credential sees. Agents' tools now; the owner's connector surface comes later. */
-function toolsFor(): Tool[] {
-  return AGENT_TOOLS;
+/**
+ * The tools a credential sees. An agent's token: the agents' tools. The owner's connector token:
+ * the read tools, as the owner, until the connector's own surface lands (mcp.md, step 4).
+ */
+function toolsFor(connector: boolean): Tool[] {
+  return connector ? AGENT_TOOLS.filter((t) => !t.write) : AGENT_TOOLS;
 }
 
-export async function mcp(
+/**
+ * githost's MCP server. A connector token (`ghu_`) is a credential only inside this request's
+ * connector scope (oauth/scope.ts), for exactly /mcp's canonical URL: the routes its tools call
+ * accept it, and nothing outside /mcp does.
+ */
+export function mcp(
   req: Request,
   env: Env,
   url: URL,
   deps: Deps,
 ): Promise<Response> {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(
+    req.headers.get("authorization") ?? "",
+  )?.[1];
+  const connector = bearer !== undefined && parseToken(bearer)?.kind === "u";
+  return connector
+    ? inConnectorScope({ resource: mcpResource(env, url) }, () =>
+        handle(req, env, url, deps, true),
+      )
+    : handle(req, env, url, deps, false);
+}
+
+/** What a client said it is and can do, logged verbatim on every request (mcp.md: log before reasoning about clients). */
+function logAdvertised(
+  method: string,
+  params: Record<string, unknown>,
+  meta: Record<string, unknown>,
+): void {
+  const caps = meta[CAPS_META];
+  console.log(
+    `mcp ${method}: ${JSON.stringify({
+      ...(method === "initialize"
+        ? { clientInfo: params.clientInfo, capabilities: params.capabilities }
+        : {}),
+      ...(caps === undefined ? {} : { clientCapabilities: caps }),
+    })}`,
+  );
+}
+
+async function handle(
+  req: Request,
+  env: Env,
+  url: URL,
+  deps: Deps,
+  connector: boolean,
+): Promise<Response> {
+  const metadata = resourceMetadataUrl(env, url);
   if (req.method !== "POST")
     return new Response(
       JSON.stringify({
@@ -155,6 +211,7 @@ export async function mcp(
     return unauthorized(
       null,
       "authentication required: send your githost token as Authorization: Bearer <token>",
+      metadata,
     );
   if (!/^application\/json\b/i.test(req.headers.get("content-type") ?? ""))
     return rpcError(415, null, -32600, "Content-Type must be application/json");
@@ -195,6 +252,7 @@ export async function mcp(
     return rpcError(400, null, -32600, "id must be a string or a number");
   const params = isObj(msg.params) ? msg.params : {};
   const meta = isObj(params._meta) ? params._meta : {};
+  logAdvertised(method, params, meta);
 
   // The protocol revision: the handshake for 2025 clients; the header and _meta for 2026.
   const hv = req.headers.get("mcp-protocol-version");
@@ -271,15 +329,15 @@ export async function mcp(
       return deps.limited(false, false, async () => {
         // One call: a token that doesn't verify is a 401 before any tool shows.
         const a = await authenticate(env, req);
-        if (!a.principal) return unauthorized(id, "bad credentials");
+        if (!a.principal) return unauthorized(id, "bad credentials", metadata);
         return ok({
-          tools: toolsFor().map(describe),
+          tools: toolsFor(connector).map(describe),
           ...(modern ? { ttlMs: 300_000, cacheScope: "private" } : {}),
         });
       });
     case "tools/call": {
       const name = typeof params.name === "string" ? params.name : "";
-      const tool = toolsFor().find((t) => t.name === name);
+      const tool = toolsFor(connector).find((t) => t.name === name);
       if (!tool)
         return rpcError(200, id, -32602, `unknown tool: ${name || "(none)"}`);
       const args = isObj(params.arguments) ? params.arguments : {};
@@ -321,12 +379,12 @@ export async function mcp(
         if (typeof plan === "string")
           return ok(toolResult(true, { error: plan }, plan));
         let r = await call(plan);
-        if (!r) return unauthorized(id, "bad credentials");
+        if (!r) return unauthorized(id, "bad credentials", metadata);
         for (const step of tool.then ?? []) {
           const next = step(r.status, r.data, args, ctx);
           if (!("method" in next)) return ok(next);
           r = await call(next);
-          if (r === null) return unauthorized(id, "bad credentials");
+          if (r === null) return unauthorized(id, "bad credentials", metadata);
         }
         return ok(tool.shape(r.status, r.data, args, ctx, r.headers));
       });

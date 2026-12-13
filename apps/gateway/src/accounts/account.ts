@@ -4,7 +4,7 @@ import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Role } from "../auth/actions";
 import type { AgentGrant, ChainLink, TokenLimits } from "../auth/can";
-import { type Env } from "../env";
+import { type Env, sha256Hex } from "../env";
 import {
   actorOf,
   emit,
@@ -33,6 +33,23 @@ import account0005 from "../../migrations/account/0005-owner-type.sql";
 import account0006 from "../../migrations/account/0006-agent-tree.sql";
 import account0007 from "../../migrations/account/0007-retired.sql";
 import account0008 from "../../migrations/account/0008-children.sql";
+import account0009 from "../../migrations/account/0009-connectors.sql";
+import {
+  type CodeRequest,
+  type Connection,
+  connections,
+  exchangeCode,
+  freshPair,
+  issueCode,
+  refresh,
+  type OAuthRefusal,
+  revokeAllGrants,
+  revokeGrant,
+  s256,
+  type Standing,
+  standing,
+  type TokenPair,
+} from "./connector";
 import {
   CASCADE_PAGE,
   type CascadeState,
@@ -246,7 +263,26 @@ export interface Verified {
   tokenId: string;
   /** With a meter (api/v3, api/graphql): the rate-limit state after charging, or the refusal. */
   rate?: RateState | undefined;
+  /** A connector token (kind "u"): the connection it stands on. */
+  connector?: Standing | undefined;
 }
+
+/** What the token endpoint asks the owner's DO (oauth/token.ts). */
+export type ConnectorExchange =
+  | {
+      grant: "authorization_code";
+      code: string;
+      verifier: string;
+      clientId: string;
+      redirectUri: string;
+      resource: string | undefined;
+    }
+  | {
+      grant: "refresh_token";
+      refreshToken: string;
+      clientId: string;
+      resource: string | undefined;
+    };
 
 /** What the repository owner's Account DO says about a caller (auth/authorize.ts). */
 export interface OwnerView {
@@ -501,6 +537,7 @@ export const ACCOUNT_MIGRATIONS: readonly Migration[] = [
   { aspect: "account", version: 6, name: "agent-tree", sql: account0006 },
   { aspect: "account", version: 7, name: "retired", sql: account0007 },
   { aspect: "account", version: 8, name: "children", sql: account0008 },
+  { aspect: "account", version: 9, name: "connectors", sql: account0009 },
   // Billing (src/billing) and the actor queue its webhook events go through (accounts/queue).
   ...QueueSql.migrations,
   ...BillingSql.migrations,
@@ -1117,6 +1154,117 @@ export class Account extends DurableObject<Env> {
     };
   }
 
+  // ---- The owner's connector (accounts/connector.ts; program projects/platform/notebooks/mcp.md) ----
+
+  /** A person's account that can grant a connection now; undefined otherwise (orgs, agents, revoked). */
+  private grantor(): AccountInfo | undefined {
+    const a = this.info();
+    return a !== undefined && a.type === "User" && a.revokedAt === null
+      ? a
+      : undefined;
+  }
+
+  /** The owner's consent: a code for the client (only its hash kept), or undefined if this account can't grant. */
+  async connectorCode(r: CodeRequest): Promise<string | undefined> {
+    const a = this.grantor();
+    if (a === undefined) return undefined;
+    const code = mintToken("c", a.login);
+    const h = await sha256Hex(code);
+    this.ctx.storage.transactionSync(() =>
+      issueCode(this.sql, h, r, Date.now()),
+    );
+    return code;
+  }
+
+  /** The token endpoint: a code or a refresh token for the next pair, or OAuth's refusal. */
+  async connectorToken(
+    x: ConnectorExchange,
+  ): Promise<TokenPair | OAuthRefusal> {
+    const a = this.grantor();
+    if (a === undefined)
+      return {
+        error: "invalid_grant",
+        why: "the account can't hold a connection",
+      };
+    const fresh = await freshPair(a.login, sha256Hex);
+    if (x.grant === "authorization_code") {
+      const codeHash = await sha256Hex(x.code);
+      const verified = await s256(x.verifier);
+      return this.ctx.storage.transactionSync(() =>
+        exchangeCode(
+          this.sql,
+          fresh,
+          {
+            codeHash,
+            verified,
+            clientId: x.clientId,
+            redirectUri: x.redirectUri,
+            resource: x.resource,
+          },
+          Date.now(),
+        ),
+      );
+    }
+    const refreshHash = await sha256Hex(x.refreshToken);
+    return this.ctx.storage.transactionSync(() =>
+      refresh(
+        this.sql,
+        fresh,
+        { refreshHash, clientId: x.clientId, resource: x.resource },
+        Date.now(),
+      ),
+    );
+  }
+
+  /**
+   * A connector token by hash, for exactly `resource` (/mcp's canonical URL): the owner, acting
+   * through the connection, or null. Charged like verify() with a meter.
+   */
+  verifyConnector(
+    hash: string,
+    resource: string,
+    meter?: Meter,
+  ): Verified | null {
+    const account = this.grantor();
+    if (account === undefined) return null;
+    const now = Date.now();
+    const st = standing(this.sql, hash, resource, now);
+    if (st === undefined) return null;
+    const tokenId = `connector:${st.grantId}`;
+    const rated =
+      meter === undefined
+        ? {}
+        : {
+            rate: charge(this.sql, {
+              limits: limitsOf(this.env),
+              caps: this.caps(),
+              tokenId,
+              meter,
+              now,
+            }),
+          };
+    return {
+      account,
+      kind: "u",
+      token: null,
+      tokenId,
+      connector: st,
+      ...rated,
+    };
+  }
+
+  /** The connections that stand (Settings → Connections). */
+  connectorList(): Connection[] {
+    return connections(this.sql, Date.now());
+  }
+
+  /** End one connection and its tokens at once. True if it stood. */
+  connectorRevoke(id: string): boolean {
+    return this.ctx.storage.transactionSync(() =>
+      revokeGrant(this.sql, id, Date.now()),
+    );
+  }
+
   private caps(): Caps | null {
     const r = this.sql
       .exec<{ rate_limit: string | null }>(
@@ -1337,6 +1485,7 @@ export class Account extends DurableObject<Env> {
         now,
       );
       this.sql.exec("DELETE FROM tokens WHERE kind = 's'");
+      revokeAllGrants(this.sql, now);
       if (a.revokedAt === null) {
         this.sql.exec("UPDATE account SET revoked_at = ?", now);
         this.accountEvent(a, "revoked", by);

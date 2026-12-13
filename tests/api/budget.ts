@@ -215,6 +215,16 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call board": 4, // GET /api/repos/{r}/record/board
   "MCP tools/call decision": 4, // GET /api/repos/{r}/decisions/{path}
   "MCP tools/call ask_decision": 5, // POST …/files, one new file
+  // The owner's connector: githost as the OAuth authorization server for /mcp (oauth/oauth.ts).
+  "GET /.well-known/oauth-protected-resource/mcp": 0, // fixed JSON
+  "GET /.well-known/oauth-protected-resource": 0,
+  "GET /.well-known/oauth-authorization-server": 0,
+  "GET /oauth/authorize": 2, // the per-address limiter, the client's metadata document (cached per isolate)
+  "POST /oauth/token": 2, // the per-address limiter, the owner's Account DO
+  "GET /api/oauth/request": 1, // the session's verify (the request is sealed, read here)
+  "POST /api/oauth/consent": 2, // the session's verify, the owner's DO mints the code
+  "GET /api/user/connections": 2, // the session's verify, the owner's DO lists
+  "DELETE /api/user/connections/{id}": 2, // the session's verify, the owner's DO revokes
   "MCP tools/call decide": 12, // GET …/decisions/<path> (may the caller decide?), GET …/blob, then POST …/files
   "MCP tools/call record_reported_decision": 9, // GET /api/repos/{r}/blob, then POST …/files: the two routes' sum
   "MCP tools/call watch": 5, // PUT /api/v3/repos/{o}/{r}/watches/{id}
@@ -298,7 +308,8 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/\/teams\/[^/]+/, "/teams/{t}")
       .replace(/\/(members|grants)\/[^/]+/, "/$1/{u}")
       .replace(/\/repos\/\{r\}\/teams\/\{t\}$/, "/repos/{r}/teams/{t}")
-      .replace(/^(\/repos\/\{r\}\/decisions)\/.+$/, "$1/{path}");
+      .replace(/^(\/repos\/\{r\}\/decisions)\/.+$/, "$1/{path}")
+      .replace(/^\/user\/connections\/[^/]+$/, "/user/connections/{id}");
     const platform =
       /^\/(session|me|principals|users|agents|orgs|events|instance|signin)(\/|$)/.test(
         s,
@@ -309,9 +320,17 @@ export function routeOf(method: string, path: string): string | null {
       /^\/repos(\/\{r\}(\/(grants|teams|protected|log|record|events)(\/|$)|$))?$/.test(
         s,
       ) ||
-      /^\/repos\/\{r\}\/(record\/board|decisions\/\{path\})$/.test(s);
+      /^\/repos\/\{r\}\/(record\/board|decisions\/\{path\})$/.test(s) ||
+      /^\/(oauth\/(request|consent)|user\/connections(\/\{id\})?)$/.test(s);
     return platform ? `${method} /api${s}` : null;
   }
+  // The authorization server for /mcp (oauth/oauth.ts): its metadata, authorize and token.
+  if (
+    /^\/(oauth\/(authorize|token)|\.well-known\/oauth-(authorization-server|protected-resource(\/mcp)?))$/.test(
+      p,
+    )
+  )
+    return `${method} ${p}`;
   // git: the auth path (authorize's calls) is platform's; the transport is code's.
   if (!/^\/(api|internal|acceptance)\//.test(p)) {
     if (/\/info\/refs$/.test(p)) return `${method} {git}/info/refs`;
