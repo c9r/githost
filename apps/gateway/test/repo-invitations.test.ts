@@ -97,7 +97,9 @@ describe("repository invitations", () => {
       expect("invitation" in out).toBe(true);
       expect(await repo.acceptInvitation(31, 21, actor)).toBeNull();
       expect((await repo.acceptInvitation(31, 20, actor))?.role).toBe("write");
-      expect(policyFor(sql, "dee")?.collaborators.dee?.role).toBe("write");
+      expect(policyFor(sql, "dee")?.collaborators.get("dee")?.role).toBe(
+        "write",
+      );
       expect(await repo.acceptInvitation(31, 20, actor)).toBeNull();
       // Expired: refused, and dropped.
       await repo.inviteCollaborator(who("eve", 22), actor, 32);
@@ -106,7 +108,7 @@ describe("repository invitations", () => {
         Date.now() - 1,
       );
       expect(await repo.acceptInvitation(32, 22, actor)).toBeNull();
-      expect(policyFor(sql, "eve")?.collaborators.eve).toBeUndefined();
+      expect(policyFor(sql, "eve")?.collaborators.get("eve")).toBeUndefined();
     });
   });
 

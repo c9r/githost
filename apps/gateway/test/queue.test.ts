@@ -442,7 +442,7 @@ describe("merge queue rule and refs", () => {
       name: "r",
       visibility: "private",
       baseRole: null,
-      collaborators: {},
+      collaborators: new Map(),
       teams: {},
       protected: ["main", "release/*"],
       protection: [
