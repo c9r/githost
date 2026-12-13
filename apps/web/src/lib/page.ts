@@ -26,8 +26,8 @@ export async function load<T>(
 export function flash(url: URL): { kind: "ok" | "bad"; text: string } | null {
   const ok = url.searchParams.get("done");
   const bad = url.searchParams.get("failed");
-  if (bad) return { kind: "bad", text: bad };
-  if (ok) return { kind: "ok", text: ok };
+  if (bad !== null && bad !== "") return { kind: "bad", text: bad };
+  if (ok !== null && ok !== "") return { kind: "ok", text: ok };
   return null;
 }
 

@@ -15,7 +15,7 @@ export interface Fact {
  * else is kept as text, never thrown away and never parsed as code. Returns null without a block.
  */
 export function frontMatter(src: string | null): Fact[] | null {
-  if (!src) return null;
+  if (src === null || src === "") return null;
   const m =
     /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(src);
   const body = m?.[1];
@@ -24,7 +24,7 @@ export function frontMatter(src: string | null): Fact[] | null {
   let open: Fact | null = null;
   let block = false; // a `>` or `|` scalar: its lines are one text
   for (const line of body.split(/\r?\n/)) {
-    if (!line.trim() || /^\s*#/.test(line)) continue;
+    if (line.trim() === "" || /^\s*#/.test(line)) continue;
     const top = /^([^\s:#-][^:]*?)\s*:(?:\s+(.*))?$/.exec(line);
     const key = top?.[1];
     if (key !== undefined) {
@@ -32,12 +32,12 @@ export function frontMatter(src: string | null): Fact[] | null {
       block = /^[|>][-+]?$/.test(v);
       open = {
         key: key.trim(),
-        value: v && !block ? inlineList(v) : block ? "" : [],
+        value: v !== "" && !block ? inlineList(v) : block ? "" : [],
       };
       facts.push(open);
       continue;
     }
-    if (!open) continue;
+    if (open === null) continue;
     if (block) {
       open.value =
         `${typeof open.value === "string" ? open.value : ""} ${line.trim()}`.trim();
@@ -45,9 +45,9 @@ export function frontMatter(src: string | null): Fact[] | null {
     }
     const item = /^\s+-\s+(.*)$/.exec(line) ?? /^-\s+(.*)$/.exec(line);
     const text = unquote(item?.[1] ?? line.trim());
-    if (!text) continue;
+    if (text === "") continue;
     if (typeof open.value === "string")
-      open.value = open.value ? [open.value, text] : [text];
+      open.value = open.value !== "" ? [open.value, text] : [text];
     else open.value.push(text);
   }
   for (const f of facts) {
@@ -55,7 +55,7 @@ export function frontMatter(src: string | null): Fact[] | null {
     if (only !== undefined && more.length === 0) f.value = only;
   }
   return facts.filter((f) =>
-    Array.isArray(f.value) ? f.value.length : f.value !== "",
+    Array.isArray(f.value) ? f.value.length > 0 : f.value !== "",
   );
 }
 
@@ -89,7 +89,7 @@ export function outline(html: string): Heading[] {
     const [, level, id, inner] = m;
     if (id === undefined || inner === undefined) continue;
     const text = decode(inner.replace(/<[^>]+>/g, "")).trim();
-    if (text) out.push({ level: level === "2" ? 2 : 3, id, text });
+    if (text !== "") out.push({ level: level === "2" ? 2 : 3, id, text });
   }
   return out;
 }

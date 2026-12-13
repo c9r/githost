@@ -21,7 +21,7 @@ export function threads(comments: ReviewComment[], head: string): Thread[] {
     let r = c;
     for (
       let i = 0;
-      i < 50 && r.in_reply_to_id && byId.has(r.in_reply_to_id);
+      i < 50 && r.in_reply_to_id !== undefined && byId.has(r.in_reply_to_id);
       i++
     )
       r = byId.get(r.in_reply_to_id)!;
@@ -33,16 +33,19 @@ export function threads(comments: ReviewComment[], head: string): Thread[] {
   )) {
     const root = rootOf(c);
     let t = out.get(root.id);
-    if (!t) {
+    if (t === undefined) {
       t = {
         id: root.id,
         root,
         comments: [],
         path: root.path,
         line: root.line ?? root.original_line,
-        side: root.side ?? "RIGHT",
+        side: root.side,
         outdated:
-          root.line === null || (!!root.commit_id && root.commit_id !== head),
+          root.line === null ||
+          (root.commit_id !== null &&
+            root.commit_id !== "" &&
+            root.commit_id !== head),
         suggestion: false,
       };
       out.set(root.id, t);
@@ -55,11 +58,17 @@ export function threads(comments: ReviewComment[], head: string): Thread[] {
 
 /** The lines a comment's anchor covers, from its diff hunk (the hunk ends at the commented line). */
 export function anchoredLines(c: ReviewComment): string[] {
-  if (!c.diff_hunk) return [];
+  if (c.diff_hunk === "") return [];
   const lines = parsePatch(c.diff_hunk).filter(
     (l) => l.t !== "hunk" && l.t !== "meta",
   ) as { t: string; text: string }[];
-  const want = c.start_line && c.line ? c.line - c.start_line + 1 : 1;
+  const want =
+    c.start_line !== null &&
+    c.start_line !== 0 &&
+    c.line !== null &&
+    c.line !== 0
+      ? c.line - c.start_line + 1
+      : 1;
   return lines
     .filter((l) => (c.side === "LEFT" ? l.t !== "add" : l.t !== "del"))
     .slice(-want)

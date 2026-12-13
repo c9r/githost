@@ -8,7 +8,7 @@ import type { CiStep } from "./ci";
 /** A run of text in one style: `c` is space-separated classes (a-red, a-b, …), or absent for plain. */
 export interface Span {
   text: string;
-  c?: string;
+  c?: string | undefined;
 }
 
 export interface LogLine {
@@ -17,11 +17,11 @@ export interface LogLine {
   /** The line's text, with terminal escape sequences removed. */
   text: string;
   /** The text in styled runs, when the line had ANSI colors (SGR); absent for plain lines. */
-  spans?: Span[];
+  spans?: Span[] | undefined;
   /** The line opens a group (`##[group]`), a heading the reader can scan for. */
-  group?: boolean;
+  group?: boolean | undefined;
   /** `##[error]` / `##[warning]` lines. */
-  level?: "error" | "warning";
+  level?: "error" | "warning" | undefined;
 }
 export interface LogSection {
   /** Sort key: the step's number (0: setup). */
@@ -63,11 +63,11 @@ const BASIC = [
 
 /** The SGR state carried from one escape to the next (and across lines, as a terminal does). */
 export interface Sgr {
-  fg?: string;
-  b?: boolean;
-  dim?: boolean;
-  i?: boolean;
-  u?: boolean;
+  fg?: string | undefined;
+  b?: boolean | undefined;
+  dim?: boolean | undefined;
+  i?: boolean | undefined;
+  u?: boolean | undefined;
 }
 
 /** Basic color `n` (0–7) as the foreground. */
@@ -121,15 +121,15 @@ function applySgr(st: Sgr, params: string): Sgr {
 
 const classOf = (st: Sgr): string | undefined => {
   const c = [
-    st.fg && st.fg !== "white" ? `a-${st.fg}` : "",
-    st.dim && !st.fg ? "a-muted" : "",
-    st.b ? "a-b" : "",
-    st.i ? "a-i" : "",
-    st.u ? "a-u" : "",
+    st.fg !== undefined && st.fg !== "white" ? `a-${st.fg}` : "",
+    st.dim === true && st.fg === undefined ? "a-muted" : "",
+    st.b === true ? "a-b" : "",
+    st.i === true ? "a-i" : "",
+    st.u === true ? "a-u" : "",
   ]
     .filter(Boolean)
     .join(" ");
-  return c || undefined;
+  return c !== "" ? c : undefined;
 };
 
 /**
@@ -140,7 +140,7 @@ const classOf = (st: Sgr): string | undefined => {
 export function ansi(
   raw: string,
   st: Sgr = {},
-): { text: string; spans?: Span[]; st: Sgr } {
+): { text: string; spans?: Span[] | undefined; st: Sgr } {
   const cr = raw.lastIndexOf("\r");
   // Escapes before the last CR still set the state; their text was overwritten.
   if (cr >= 0) {
@@ -150,20 +150,18 @@ export function ansi(
   }
   if (!raw.includes("\x1b") && !HAS_CONTROL.test(raw)) {
     const c = classOf(st);
-    return c && raw
+    return c !== undefined && raw !== ""
       ? { text: raw, spans: [{ text: raw, c }], st }
       : { text: raw, st };
   }
   const spans: Span[] = [];
   let at = 0;
-  let styled = false;
   const push = (t: string) => {
-    if (!t) return;
+    if (t === "") return;
     const c = classOf(st);
-    if (c) styled = true;
     const last = spans[spans.length - 1];
-    if (last && last.c === c) last.text += t;
-    else spans.push(c ? { text: t, c } : { text: t });
+    if (last !== undefined && last.c === c) last.text += t;
+    else spans.push(c !== undefined ? { text: t, c } : { text: t });
   };
   for (const m of raw.matchAll(ESCAPES)) {
     push(raw.slice(at, m.index));
@@ -173,6 +171,7 @@ export function ansi(
   }
   push(raw.slice(at));
   const text = spans.map((x) => x.text).join("");
+  const styled = spans.some((x) => x.c !== undefined);
   return styled ? { text, spans, st } : { text, st };
 }
 
@@ -198,7 +197,7 @@ export function lines(
     let line: LogLine;
     const cut = (k: number): Span[] | undefined => {
       // Drop the first k characters from the spans too.
-      if (!a.spans) return undefined;
+      if (a.spans === undefined) return undefined;
       const sp: Span[] = [];
       let left = k;
       for (const x of a.spans) {
@@ -225,7 +224,7 @@ export function lines(
       line = { n, text: t };
       spans = a.spans;
     }
-    if (spans) line.spans = spans;
+    if (spans !== undefined) line.spans = spans;
     out.push(line);
   }
   return { lines: out, rest, st };
@@ -240,7 +239,7 @@ export function sections(all: LogLine[], steps: CiStep[]): LogSection[] {
   const out: LogSection[] = [cur];
   let i = 0;
   for (const l of all) {
-    if (l.group && l.text.startsWith("Run ")) {
+    if (l.group === true && l.text.startsWith("Run ")) {
       const step = ran[i++] ?? null;
       cur = {
         key: step?.number ?? cur.key + 0.5,
@@ -262,7 +261,7 @@ export function sections(all: LogLine[], steps: CiStep[]): LogSection[] {
   out.sort((a, b) => a.key - b.key);
   const first = out[0];
   if (
-    first &&
+    first !== undefined &&
     first.step === null &&
     first.key === 0 &&
     first.lines.length === 0

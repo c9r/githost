@@ -55,7 +55,10 @@ export function refLimitWords(p: string): string {
 }
 
 type Json = Record<string, unknown>;
-const str = (v: unknown) => (typeof v === "string" ? v : null);
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+/** A string with something in it: an absent, empty or non-string field is none. */
+const filled = (v: unknown) =>
+  typeof v === "string" && v !== "" ? v : undefined;
 const seg = encodeURIComponent;
 /** The API's `owner/name` for a page's repository handle (acceptance's are bare names). */
 export const fullName = (repo: string) =>
@@ -82,7 +85,10 @@ export const permissionLabel = (p: Permission) =>
 
 /** From a GitHub `permissions` object, the highest one held. */
 function highest(o: unknown, fallback: string | null): Permission {
-  const p = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
+  const p = (typeof o === "object" && o !== null ? o : {}) as Record<
+    string,
+    unknown
+  >;
   for (const k of ["admin", "maintain", "push", "triage", "pull"] as const)
     if (p[k] === true) return k;
   return toPermission(fallback);
@@ -97,33 +103,37 @@ export async function listCollaborators(
   repo: string,
 ): Promise<Collaborator[]> {
   const list =
-    (await api.v3<Json[]>(
+    // An empty body parses as null.
+    (await api.v3<Json[] | null>(
       `${base(repo)}/collaborators?affiliation=all&per_page=100`,
     )) ?? [];
   return list.flatMap((c) => {
-    const sources = Array.isArray(c.sources) ? (c.sources as Json[]) : null;
-    const direct = sources ? sources.find((s) => s.kind === "direct") : null;
-    if (sources && !direct) return [];
+    const sources = Array.isArray(c.sources)
+      ? (c.sources as Json[])
+      : undefined;
+    const direct = sources?.find((s) => s.kind === "direct");
+    if (sources !== undefined && direct === undefined) return [];
     const lim = c.limited_by as Json | null | undefined;
+    const limLogin = filled(lim?.login);
+    const role = filled(direct?.role_name) ?? filled(c.role_name);
+    const limRole = filled(lim?.role_name);
     return [
       {
         login: str(c.login) ?? "?",
         type: c.type === "Bot" ? "Bot" : "User",
-        permission: direct?.role_name
-          ? toPermission(str(direct.role_name))
-          : c.role_name
-            ? toPermission(str(c.role_name))
+        permission:
+          role !== undefined
+            ? toPermission(role)
             : highest(c.permissions, null),
         refPatterns: Array.isArray(c.ref_patterns)
           ? c.ref_patterns.filter((x): x is string => typeof x === "string")
           : null,
         limitedBy:
-          lim && str(lim.login)
+          limLogin !== undefined
             ? {
-                login: str(lim.login)!,
-                permission: lim.role_name
-                  ? toPermission(str(lim.role_name))
-                  : null,
+                login: limLogin,
+                permission:
+                  limRole !== undefined ? toPermission(limRole) : null,
               }
             : null,
       },
@@ -147,7 +157,7 @@ export async function setCollaborator(
     `${base(repo)}/collaborators/${seg(login)}`,
     { permission, ref_patterns: refPatterns },
   );
-  return r && typeof r === "object" && typeof r.id === "number"
+  return typeof r === "object" && r !== null && typeof r.id === "number"
     ? "invited"
     : "added";
 }
@@ -167,16 +177,18 @@ export async function listRepoTeams(
 ): Promise<RepoTeam[]> {
   try {
     const list =
-      (await api.v3<Json[]>(`${base(repo)}/teams?per_page=100`)) ?? [];
-    return list.map((t) => ({
-      slug: str(t.slug) ?? "?",
-      name: str(t.name) ?? str(t.slug) ?? "?",
-      permission: t.role_name
-        ? toPermission(str(t.role_name))
-        : t.permission
-          ? toPermission(str(t.permission))
-          : highest(t.permissions, null),
-    }));
+      (await api.v3<Json[] | null>(`${base(repo)}/teams?per_page=100`)) ?? [];
+    return list.map((t) => {
+      const role = filled(t.role_name) ?? filled(t.permission);
+      return {
+        slug: str(t.slug) ?? "?",
+        name: str(t.name) ?? str(t.slug) ?? "?",
+        permission:
+          role !== undefined
+            ? toPermission(role)
+            : highest(t.permissions, null),
+      };
+    });
   } catch (e) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 501))
       return [];
@@ -217,7 +229,7 @@ export function parsePatterns(text: string): string[] | null {
     .split(/[\s,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  return list.length ? list : null;
+  return list.length > 0 ? list : null;
 }
 
 /** PATCH the repository's visibility (repository admins; acceptance repositories stay private). */
@@ -234,10 +246,10 @@ export async function loadAbout(
   api: Api,
   repo: string,
 ): Promise<{ description: string | null; defaultBranch: string | null }> {
-  const r = (await api.v3<Json>(base(repo))) ?? {};
+  const r = (await api.v3<Json | null>(base(repo))) ?? {};
   return {
-    description: str(r.description) || null,
-    defaultBranch: str(r.default_branch),
+    description: filled(r.description) ?? null,
+    defaultBranch: str(r.default_branch) ?? null,
   };
 }
 
@@ -245,7 +257,10 @@ export async function loadAbout(
 export async function setAbout(
   api: Api,
   repo: string,
-  about: { description?: string | null; default_branch?: string },
+  about: {
+    description?: string | null | undefined;
+    default_branch?: string | undefined;
+  },
 ): Promise<void> {
   await api.v3send("PATCH", base(repo), about);
 }

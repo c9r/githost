@@ -80,7 +80,7 @@ export async function readRule(
 /** The rule's required checks, each with its source. */
 export function requiredRows(p: Protection | null): RequiredRow[] {
   const sc = p?.required_status_checks;
-  if (!sc) return [];
+  if (sc === undefined) return [];
   const checks =
     sc.checks ?? sc.contexts.map((context) => ({ context, app_id: null }));
   return checks.map((c) => ({
@@ -95,7 +95,7 @@ export async function jobNames(
   name: string,
   defaultBranch: string | null,
 ): Promise<string[]> {
-  if (!defaultBranch) return [];
+  if (defaultBranch === null || defaultBranch === "") return [];
   const r = await api
     .v3<{ check_runs: { name: string; workflow_run_id?: number | null }[] }>(
       `${v3repo(name)}/commits/${encodeURIComponent(defaultBranch)}/check-runs?filter=latest&per_page=100`,
@@ -103,7 +103,14 @@ export async function jobNames(
     .catch(() => null);
   return [
     ...new Set(
-      (r?.check_runs ?? []).filter((c) => c.workflow_run_id).map((c) => c.name),
+      (r?.check_runs ?? [])
+        .filter(
+          (c) =>
+            c.workflow_run_id !== undefined &&
+            c.workflow_run_id !== null &&
+            c.workflow_run_id !== 0,
+        )
+        .map((c) => c.name),
     ),
   ].sort();
 }
@@ -123,29 +130,31 @@ export async function writeRule(
 ): Promise<void> {
   const rv = p.required_pull_request_reviews;
   await api.v3send("PUT", at(name, pattern), {
-    required_status_checks: rows.length
-      ? {
-          strict,
-          checks: rows.map((r) => ({
-            context: r.context,
-            app_id: r.source === "runner" ? RUNNER_APP_ID : null,
-          })),
-        }
-      : null,
-    required_pull_request_reviews: rv
-      ? {
-          required_approving_review_count: rv.required_approving_review_count,
-          dismiss_stale_reviews: rv.dismiss_stale_reviews,
-          require_code_owner_reviews: rv.require_code_owner_reviews,
-          require_last_push_approval: rv.require_last_push_approval,
-          require_merger_approval: !!rv.require_merger_approval,
-          bypass_pull_request_allowances: {
-            users: (rv.bypass_pull_request_allowances?.users ?? []).map(
-              (u) => u.login,
-            ),
-          },
-        }
-      : null,
+    required_status_checks:
+      rows.length > 0
+        ? {
+            strict,
+            checks: rows.map((r) => ({
+              context: r.context,
+              app_id: r.source === "runner" ? RUNNER_APP_ID : null,
+            })),
+          }
+        : null,
+    required_pull_request_reviews:
+      rv !== undefined
+        ? {
+            required_approving_review_count: rv.required_approving_review_count,
+            dismiss_stale_reviews: rv.dismiss_stale_reviews,
+            require_code_owner_reviews: rv.require_code_owner_reviews,
+            require_last_push_approval: rv.require_last_push_approval,
+            require_merger_approval: rv.require_merger_approval === true,
+            bypass_pull_request_allowances: {
+              users: (rv.bypass_pull_request_allowances?.users ?? []).map(
+                (u) => u.login,
+              ),
+            },
+          }
+        : null,
     enforce_admins: p.enforce_admins.enabled,
     restrictions: null,
     required_linear_history: p.required_linear_history.enabled,

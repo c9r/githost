@@ -34,22 +34,25 @@ export function said(e: Conversation): Said | null {
         return {
           verb: "opened",
           ...pr,
-          ...(e.title ? { title: e.title } : {}),
+          ...(e.title !== "" ? { title: e.title } : {}),
         };
       if (e.action === "synchronize")
         return {
-          verb: e.revision ? `pushed revision ${e.revision} to` : "pushed to",
+          verb:
+            e.revision !== undefined && e.revision !== 0
+              ? `pushed revision ${e.revision} to`
+              : "pushed to",
           ...pr,
         };
       if (e.action === "reopened") return { verb: "reopened", ...pr };
-      if (e.action === "closed" && e.merged)
+      if (e.action === "closed" && e.merged === true)
         return {
           verb: "merged",
           ...pr,
           ...(e.pull_request?.base?.ref !== undefined
             ? { into: e.pull_request.base.ref }
             : {}),
-          ...(e.merge_commit_sha
+          ...(e.merge_commit_sha !== undefined && e.merge_commit_sha !== ""
             ? {
                 detail: {
                   method: e.merge_method ?? "merge",
@@ -71,7 +74,9 @@ export function said(e: Conversation): Said | null {
       return {
         verb,
         ...pr,
-        ...(e.body ? { detail: { body: clip(e.body) } } : {}),
+        ...(e.body !== null && e.body !== ""
+          ? { detail: { body: clip(e.body) } }
+          : {}),
       };
     }
     case "pull_request_review_comment":
@@ -86,7 +91,9 @@ export function said(e: Conversation): Said | null {
       return {
         verb: "commented on",
         ...(e.pull ? pr : { href: issuePath(e.repo, n), label: `issue #${n}` }),
-        ...(e.body ? { detail: { body: clip(e.body) } } : {}),
+        ...(e.body !== null && e.body !== ""
+          ? { detail: { body: clip(e.body) } }
+          : {}),
       };
   }
 }
@@ -102,7 +109,7 @@ export function tally(e: GitEvent): [one: string, many: string] | null {
     if (e.action === "opened")
       return ["pull request opened", "pull requests opened"];
     if (e.action === "synchronize") return ["new revision", "new revisions"];
-    if (e.action === "closed" && e.merged) return ["merge", "merges"];
+    if (e.action === "closed" && e.merged === true) return ["merge", "merges"];
     return null;
   }
   if (e.type === "pull_request_review")

@@ -40,15 +40,15 @@ interface Props {
   initial: GitEvent[];
   cursor: string;
   /** A repository's own feed: rows don't name it, and polling asks for it alone. */
-  repo?: string;
+  repo?: string | undefined;
   /** An identity's own feed (its profile): rows don't repeat its name, and polling asks for it alone. */
-  agent?: string;
+  agent?: string | undefined;
   /** Poll for new events, with the live line and Pause in the sheet's head. */
-  live?: boolean;
+  live?: boolean | undefined;
   /** The feed's accessible name. */
-  label?: string;
+  label?: string | undefined;
   /** What an empty feed says. */
-  empty?: string;
+  empty?: string | undefined;
 }
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
@@ -65,7 +65,7 @@ const Oid = ({ repo, oid }: { repo: string; oid: string }) => (
 );
 
 /** The identity's critter (lib/critters), as IdentityMark draws it: the same bytes on the server and here. */
-function Mark({ name, kind }: { name: string; kind?: string }) {
+function Mark({ name, kind }: { name: string; kind?: string | undefined }) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const person = kind === "human";
   const c = critter(name, person, 24, `cr${id}`);
@@ -131,7 +131,7 @@ function refAct(e: RefUpdate, times?: number): React.ReactNode {
   const r = refWords(e.ref);
   const how = describeUpdate(e.old, e.new);
   const chip = <Chip name={r.name} full={e.ref} />;
-  const n = times ? ` ${times} times` : "";
+  const n = times !== undefined && times !== 0 ? ` ${times} times` : "";
   if (r.kind === "pull")
     return (
       <>
@@ -188,7 +188,7 @@ const pr = (e: { repo: string; number: number }) => (
 
 interface RowProps {
   e: GitEvent;
-  run?: RefUpdate[];
+  run?: RefUpdate[] | undefined;
   at?: string | undefined;
   fresh: boolean;
   showWho: boolean;
@@ -210,14 +210,14 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
   let meta: React.ReactNode[] = [];
   switch (e.type) {
     case "ref.updated": {
-      const oldest = run ? run.at(-1)! : e;
+      const oldest = run !== undefined ? run.at(-1)! : e;
       what = (
         <>
           {refAct(e, run?.length)}
           {inRepo}
         </>
       );
-      if (run && /^0+$/.test(oldest.old) && /^0+$/.test(e.new)) {
+      if (run !== undefined && /^0+$/.test(oldest.old) && /^0+$/.test(e.new)) {
         // Made and gone again within the run (a merge queue's temporary branch): say both.
         meta.push(
           <span key="c">
@@ -246,17 +246,19 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           </>
         );
         const base = e.pull_request?.base?.ref;
-        if (base || at)
+        const hasBase = base !== undefined && base !== "";
+        const hasAt = at !== undefined && at !== "";
+        if (hasBase || hasAt)
           meta.push(
             <span key="t">
-              {base && (
+              {hasBase && (
                 <>
                   into <Chip name={refWords(base).name} full={base} />
                 </>
               )}
-              {at && (
+              {hasAt && (
                 <>
-                  {base ? " " : ""}at <Oid repo={e.repo} oid={at} />
+                  {hasBase ? " " : ""}at <Oid repo={e.repo} oid={at} />
                 </>
               )}
             </span>,
@@ -264,23 +266,25 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
       } else if (e.action === "synchronize") {
         what = (
           <>
-            {e.revision ? `pushed revision ${e.revision} to` : "pushed to"}{" "}
+            {e.revision !== undefined && e.revision !== 0
+              ? `pushed revision ${e.revision} to`
+              : "pushed to"}{" "}
             {pr(e)}
             {inRepo}
           </>
         );
-        if (at)
+        if (at !== undefined && at !== "")
           meta.push(
             <span key="a">
               at <Oid repo={e.repo} oid={at} />
             </span>,
           );
-      } else if (e.action === "closed" && e.merged) {
+      } else if (e.action === "closed" && e.merged === true) {
         const base = e.pull_request?.base?.ref;
         what = (
           <>
             merged {pr(e)}
-            {base && (
+            {base !== undefined && base !== "" && (
               <>
                 {" into "}
                 <Chip name={refWords(base).name} full={base} />
@@ -289,7 +293,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
             {inRepo}
           </>
         );
-        if (e.merge_commit_sha)
+        if (e.merge_commit_sha !== undefined && e.merge_commit_sha !== "")
           meta.push(
             <span key="m">
               {e.merge_method === "fast-forward"
@@ -319,7 +323,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           {inRepo}
         </>
       );
-      if (e.body) quote = excerpt(e.body);
+      if (e.body !== null && e.body !== "") quote = excerpt(e.body);
       break;
     case "pull_request_review_comment":
       what = (
@@ -328,13 +332,13 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           {inRepo}
         </>
       );
-      if (e.body)
+      if (e.body !== null && e.body !== "")
         quote = (
           <>
-            {e.path && (
+            {e.path !== null && e.path !== "" && (
               <span className="mono fe-path">
                 {e.path}
-                {e.line ? `:${e.line}` : ""}
+                {e.line !== null && e.line !== 0 ? `:${e.line}` : ""}
               </span>
             )}
             {excerpt(e.body)}
@@ -353,20 +357,20 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           {inRepo}
         </>
       );
-      if (e.body) quote = excerpt(e.body);
+      if (e.body !== null && e.body !== "") quote = excerpt(e.body);
       break;
     default:
       what = <>did something{inRepo}</>;
   }
   const session = sessionOf(e);
-  if (session) {
+  if (session !== undefined && session !== "") {
     let host = "";
     try {
       host = new URL(session).host.replace(/^www\./, "");
     } catch {
       /* not a URL: not shown */
     }
-    if (host)
+    if (host !== "")
       meta.push(
         <a
           key="s"
@@ -398,7 +402,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
                 {e.agent}
               </a>
               {e.kind === "agent" && <span className="sr-only"> (agent)</span>}
-              {owner && (
+              {owner !== undefined && owner !== "" && (
                 <span className="fe-for">
                   {" for "}
                   <a href={orgPath(owner)}>{owner}</a>
@@ -408,9 +412,9 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           )}
           {what}
         </p>
-        {quote && <p className="fe-quote">{quote}</p>}
+        {quote !== null && quote !== "" && <p className="fe-quote">{quote}</p>}
         {meta.length > 0 && <p className="fe-meta">{meta}</p>}
-        {run && (
+        {run !== undefined && (
           <details className="fe-run">
             <summary>Each of the {run.length} updates</summary>
             <ol className="run-list">
@@ -466,19 +470,22 @@ export default function ActivityFeed({
       return;
     }
     const ctl = new AbortController();
+    // Read through a call: the abort lands while the loop awaits, which narrowing can't see.
+    const stopped = () => ctl.signal.aborted;
     let delay = 1000;
     void (async () => {
-      while (!ctl.signal.aborted) {
+      while (!stopped()) {
         const q = new URLSearchParams({
           wait: "25",
           limit: "100",
           types: SHOWN_TYPES,
         });
-        if (cursor.current) q.set("after", cursor.current);
-        if (repo) q.set("repo", repo);
-        const url = agent
-          ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
-          : `/api/events?${q}`;
+        if (cursor.current !== "") q.set("after", cursor.current);
+        if (repo !== undefined && repo !== "") q.set("repo", repo);
+        const url =
+          agent !== undefined && agent !== ""
+            ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
+            : `/api/events?${q}`;
         try {
           const res = await fetch(url, {
             signal: ctl.signal,
@@ -492,21 +499,21 @@ export default function ActivityFeed({
           if (res.status === 410) {
             // The cursor is from another feed, or past the 90-day window: resume from the head it names.
             const gone = (await res.json().catch(() => null)) as {
-              cursor?: string;
+              cursor?: string | undefined;
             } | null;
-            if (gone?.cursor) {
+            if (gone?.cursor !== undefined && gone.cursor !== "") {
               cursor.current = gone.cursor;
               continue;
             }
           }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const page = (await res.json()) as EventPage;
-          cursor.current = page.cursor || cursor.current;
+          const page = await res.json<EventPage>();
+          cursor.current = page.cursor !== "" ? page.cursor : cursor.current;
           setStatus("live");
           delay = 1000;
           // Labels, assignments and the like arrive too (same types): the feed leaves them out.
           const added = [...page.events].reverse().filter(shown);
-          if (added.length) {
+          if (added.length > 0) {
             setEvents((prev) => [...added, ...prev].slice(0, MAX));
             setFresh(new Set(added.map(key)));
             setAnnounce(
@@ -514,7 +521,7 @@ export default function ActivityFeed({
             );
           }
         } catch {
-          if (ctl.signal.aborted) return;
+          if (stopped()) return;
           setStatus("retrying");
           await new Promise((r) => setTimeout(r, delay));
           delay = Math.min(delay * 2, 30_000);
@@ -525,8 +532,8 @@ export default function ActivityFeed({
   }, [live, paused, repo, agent]);
 
   const owners = ownersIn(events);
-  const showWho = !agent;
-  const showRepo = !repo;
+  const showWho = agent === undefined || agent === "";
+  const showRepo = repo === undefined || repo === "";
   return (
     <div className="feed">
       {live && (

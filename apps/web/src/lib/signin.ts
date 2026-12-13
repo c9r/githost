@@ -28,7 +28,9 @@ export const SIGNIN_ERRORS: Record<string, string> = {
 };
 
 export const errorText = (code: string | null): string | null =>
-  code ? (SIGNIN_ERRORS[code] ?? "Signing in didn't work. Start again.") : null;
+  code !== null && code !== ""
+    ? (SIGNIN_ERRORS[code] ?? "Signing in didn't work. Start again.")
+    : null;
 
 export { safeNext } from "../../../gateway/src/signin/next";
 

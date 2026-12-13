@@ -4,7 +4,7 @@
 // read (the ref log, the refs, the open pull requests), so the prompt costs no subrequest of its own.
 // Self-contained (no imports), so node --test runs it as it is (test/propose.test.ts).
 const refName = (r: string) => r.replace(/^refs\/heads\//, "");
-const isZero = (oid: string) => !oid || /^0+$/.test(oid);
+const isZero = (oid: string) => oid === "" || /^0+$/.test(oid);
 const subject = (m: string) => m.split("\n", 1)[0] ?? "";
 const bodyOf = (m: string) => m.split("\n").slice(1).join("\n").trim();
 
@@ -48,7 +48,8 @@ export function recentPushes(
   defaultBranch: string | null | undefined,
   now = Date.now(),
 ): { shown: RecentPush[]; more: number } {
-  if (!viewer) return { shown: [], more: 0 };
+  if (viewer === null || viewer === undefined || viewer === "")
+    return { shown: [], more: 0 };
   const tips = new Map(refs.map((r) => [r.name, r.oid]));
   // A branch whose tip is already some pull request's head (open or merged) was proposed: GitHub
   // doesn't prompt for it either (the refs listing marks these as `pull`).
@@ -71,7 +72,13 @@ export function recentPushes(
     if (!mine && !forViewer) continue;
     const branch = refName(l.ref);
     if (isZero(l.new) || tips.get(l.ref) !== l.new) continue;
-    if (defaultBranch && refName(defaultBranch) === branch) continue;
+    if (
+      defaultBranch !== null &&
+      defaultBranch !== undefined &&
+      defaultBranch !== "" &&
+      refName(defaultBranch) === branch
+    )
+      continue;
     if (proposed.has(branch) || atPull.has(l.ref)) continue;
     out.push({ branch, at: l.at, agent: l.agent, kind: l.kind, forViewer });
   }
@@ -83,7 +90,7 @@ export function recentPushes(
 export function branchTitle(branch: string): string {
   const last = refName(branch).split("/").filter(Boolean).pop() ?? "";
   const words = last.replace(/[-_]+/g, " ").trim();
-  return words
+  return words !== ""
     ? words.charAt(0).toUpperCase() + words.slice(1)
     : refName(branch);
 }
@@ -93,10 +100,13 @@ export function proposalDefaults(
   head: string,
   commits: { message: string }[],
 ): { title: string; body: string } {
-  if (commits.length === 1)
+  if (commits.length === 1) {
+    const message = commits[0]!.message;
+    const firstLine = subject(message);
     return {
-      title: subject(commits[0]!.message) || branchTitle(head),
-      body: bodyOf(commits[0]!.message),
+      title: firstLine !== "" ? firstLine : branchTitle(head),
+      body: bodyOf(message),
     };
+  }
   return { title: branchTitle(head), body: "" };
 }

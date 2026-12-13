@@ -29,7 +29,7 @@ interface Props {
   /** The next live part to read. */
   next: number;
   /** What to say once the log is complete, if not "Log complete." (a log that ended early). */
-  endNote?: string;
+  endNote?: string | undefined;
 }
 
 const POLL_MS = 2000;
@@ -56,7 +56,7 @@ function StateIcon({ state }: { state: string }) {
 
 /** A section's state: its step's; for the setup (no step), done once a step has started. */
 function stepState(s: LogSection, jobDone: boolean, last: boolean): string {
-  if (s.step) return ciState(s.step.status, s.step.conclusion);
+  if (s.step !== null) return ciState(s.step.status, s.step.conclusion);
   if (!last) return "success";
   return jobDone ? "neutral" : "in_progress";
 }
@@ -69,11 +69,11 @@ const opensItself = (state: string) =>
   state === "cancelled";
 
 function Text({ l }: { l: LogLine }) {
-  if (!l.spans) return <>{l.text}</>;
+  if (l.spans === undefined) return <>{l.text}</>;
   return (
     <>
       {l.spans.map((x: Span, i: number) =>
-        x.c ? (
+        x.c !== undefined ? (
           <span key={i} className={x.c}>
             {x.text}
           </span>
@@ -93,7 +93,7 @@ function Lines({ lines }: { lines: LogLine[] }) {
           <tr
             key={l.n}
             id={`L${l.n}`}
-            className={l.group ? "group" : (l.level ?? undefined)}
+            className={l.group === true ? "group" : (l.level ?? undefined)}
           >
             <td className="ln">
               <a href={`#L${l.n}`} aria-label={`Line ${l.n}`} tabIndex={-1}>
@@ -119,7 +119,7 @@ function Lines({ lines }: { lines: LogLine[] }) {
 function setupEnd(job: Props["job"]): string | null {
   const firsts = job.steps
     .map((st) => st.started_at)
-    .filter((t): t is string => !!t)
+    .filter((t): t is string => t !== null && t !== "")
     .sort();
   return firsts[0] ?? job.completed_at ?? null;
 }
@@ -140,7 +140,7 @@ function Section({
   const time =
     state === "skipped" || state === "queued"
       ? ""
-      : s.step
+      : s.step !== null
         ? span(s.step.started_at, s.step.completed_at)
         : s.key === 0
           ? span(job.started_at, setupEnd(job))
@@ -154,7 +154,7 @@ function Section({
       <summary>
         <StateIcon state={state} />
         <span className="step-name">{s.title}</span>
-        {time && <span className="step-time muted">{time}</span>}
+        {time !== "" && <span className="step-time muted">{time}</span>}
       </summary>
       {s.lines.length === 0 ? (
         <p className="step-empty muted small">
@@ -252,14 +252,14 @@ export default function JobLog({
           headers: { accept: "application/json" },
         });
         if (res.ok) {
-          const p = (await res.json()) as CiLivePage;
-          if (p.text) {
+          const p = await res.json<CiLivePage>();
+          if (p.text !== "") {
             const got = split(rest.current + p.text, 0, sgr.current);
             rest.current = got.rest;
             sgr.current = got.st;
             setAll((prev) => {
               const last = prev.at(-1);
-              const base = last ? last.n + 1 : 1;
+              const base = last !== undefined ? last.n + 1 : 1;
               return prev.concat(
                 got.lines.map((l, i) => ({ ...l, n: base + i })),
               );
@@ -267,7 +267,7 @@ export default function JobLog({
           }
           next.current = p.next;
           if (p.complete) {
-            if (rest.current) {
+            if (rest.current !== "") {
               const tail = split(`${rest.current}\n`, 0, sgr.current).lines;
               rest.current = "";
               setAll((prev) =>
@@ -288,7 +288,7 @@ export default function JobLog({
             headers: { accept: "application/json" },
           });
           if (jr.ok) {
-            const j = (await jr.json()) as CiJob;
+            const j = await jr.json<CiJob>();
             setJob({
               id: j.id,
               status: j.status,
@@ -321,7 +321,11 @@ export default function JobLog({
       <div className="job-log-bar small muted">
         <span role="status" aria-live="polite">
           {complete ? (
-            note || "Log complete."
+            note !== "" ? (
+              note
+            ) : (
+              "Log complete."
+            )
           ) : hydrated ? (
             "Live: new output appears as the job runs."
           ) : (

@@ -7,10 +7,11 @@ import { ciApiPath, commitPath, repoParam } from "../../../../lib/format";
 export const GET: APIRoute = async ({ params, locals }) => {
   const repo = repoParam(params);
   try {
-    const run = await locals.api.v3<{ head_sha?: string }>(
+    // An empty answer parses as null.
+    const run = await locals.api.v3<{ head_sha?: string | undefined } | null>(
       `${ciApiPath(repo).slice("/api/v3".length)}/check-runs/${encodeURIComponent(params.id!)}`,
     );
-    if (run?.head_sha)
+    if (run?.head_sha !== undefined && run.head_sha !== "")
       return new Response(null, {
         status: 302,
         headers: { location: commitPath(repo, run.head_sha) },

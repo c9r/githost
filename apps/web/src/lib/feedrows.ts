@@ -10,14 +10,16 @@ type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 const prov = (e: GitEvent): Provenance => (e.type === "ref.updated" ? e : {});
 
 /** A feed row: one event, or a run of updates by one identity to one ref. */
-export type FeedRow = { one: GitEvent; at?: string } | { run: RefUpdate[] };
+export type FeedRow =
+  | { one: GitEvent; at?: string | undefined }
+  | { run: RefUpdate[] };
 
 /** A pull request's own ref (refs/pull/<n>/head, or its internal refs/reviews/<n>): bookkeeping of opening or revising it, not an act. */
 const reviewRef = (ref: string) =>
   /^refs\/(?:reviews\/(\d+)|pull\/(\d+)\/head)$/
     .exec(ref)
     ?.slice(1)
-    .find(Boolean) ?? null;
+    .find(Boolean);
 
 /**
  * Rows, newest first. A pull request's ref moving as it's opened or revised folds into that act
@@ -35,7 +37,10 @@ export function feedRows(events: GitEvent[]): FeedRow[] {
   }
   const merges = new Set(
     events.flatMap((e) =>
-      e.type === "pull_request" && e.merged && e.merge_commit_sha
+      e.type === "pull_request" &&
+      e.merged === true &&
+      e.merge_commit_sha !== undefined &&
+      e.merge_commit_sha !== ""
         ? [`${e.repo}@${e.merge_commit_sha}`]
         : [],
     ),
@@ -46,8 +51,11 @@ export function feedRows(events: GitEvent[]): FeedRow[] {
     if (!feedShows(e)) continue;
     if (e.type === "ref.updated") {
       const n = reviewRef(e.ref);
-      const act = n ? acts.get(`${e.repo}#${n}`) : undefined;
-      if (act && (e.reason === "review" || e.reason === "pull_request")) {
+      const act = n !== undefined ? acts.get(`${e.repo}#${n}`) : undefined;
+      if (
+        act !== undefined &&
+        (e.reason === "review" || e.reason === "pull_request")
+      ) {
         if (!headOf.has(act)) headOf.set(act, e.new);
         continue;
       }
@@ -58,7 +66,8 @@ export function feedRows(events: GitEvent[]): FeedRow[] {
   const out: FeedRow[] = [];
   for (const e of shown) {
     const last = out.at(-1);
-    const head = last && ("run" in last ? last.run[0] : last.one);
+    const head =
+      last === undefined ? undefined : "run" in last ? last.run[0] : last.one;
     if (
       e.type === "ref.updated" &&
       head?.type === "ref.updated" &&
@@ -83,17 +92,22 @@ export function ownersIn(events: GitEvent[]): Map<string, string> {
   for (const e of events) {
     const o = prov(e).on_behalf_of;
     const login = typeof o === "string" ? o : o?.login;
-    if (login && login !== "acceptance" && !m.has(e.agent))
+    if (
+      login !== undefined &&
+      login !== "" &&
+      login !== "acceptance" &&
+      !m.has(e.agent)
+    )
       m.set(e.agent, login);
   }
   return m;
 }
 
 /** The session a push names (its latest), if any. */
-export function sessionOf(e: GitEvent): string | null {
+export function sessionOf(e: GitEvent): string | undefined {
   const p = prov(e);
   const last = p.sessions?.at(-1);
-  return p.session ?? (typeof last === "string" ? last : last?.url) ?? null;
+  return p.session ?? (typeof last === "string" ? last : last?.url);
 }
 
 /**
@@ -122,6 +136,6 @@ export function refWords(ref: string): {
   if (ref.startsWith("refs/heads/"))
     return { kind: "branch", name: ref.slice(11) };
   const n = reviewRef(ref);
-  if (n) return { kind: "pull", name: n };
+  if (n !== undefined) return { kind: "pull", name: n };
   return { kind: "ref", name: ref };
 }

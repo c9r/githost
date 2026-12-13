@@ -6,7 +6,7 @@ import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS } from "./collab";
 
-export type Outcome = { done: string; anchor?: string };
+export type Outcome = { done: string; anchor?: string | undefined };
 
 /** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
 export async function issueAction(
@@ -20,7 +20,7 @@ export async function issueAction(
   const body = formText(form, "body").trim();
   switch (action) {
     case "comment": {
-      if (!body) throw new ApiError(422, "A comment needs some text.");
+      if (body === "") throw new ApiError(422, "A comment needs some text.");
       const c = await api.issueComment(repo, n, body);
       return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
     }
@@ -31,7 +31,7 @@ export async function issueAction(
         formText(form, "reason") === "not_planned"
           ? "not_planned"
           : "completed";
-      if (body) await api.issueComment(repo, n, body);
+      if (body !== "") await api.issueComment(repo, n, body);
       await api.updateIssue(repo, n, {
         state: "closed",
         ...(noun === "issue" ? { state_reason: reason } : {}),
@@ -46,13 +46,13 @@ export async function issueAction(
       };
     }
     case "reopen": {
-      if (body) await api.issueComment(repo, n, body);
+      if (body !== "") await api.issueComment(repo, n, body);
       await api.updateIssue(repo, n, { state: "open" });
       return { done: "Reopened." };
     }
     case "edit": {
       const title = formText(form, "title").trim();
-      if (!title) throw new ApiError(422, "The title can't be empty.");
+      if (title === "") throw new ApiError(422, "The title can't be empty.");
       await api.updateIssue(repo, n, {
         title,
         body: formText(form, "body"),
@@ -64,7 +64,8 @@ export async function issueAction(
       if (!REACTIONS.some((r) => r.content === content))
         throw new ApiError(422, "Unknown reaction.");
       const [kind, id] = formText(form, "target").split(":");
-      if (!id) throw new ApiError(422, "Nothing to react to.");
+      if (id === undefined || id === "")
+        throw new ApiError(422, "Nothing to react to.");
       await api.react(
         repo,
         kind === "comment"
@@ -83,27 +84,31 @@ export async function issueAction(
     case "labels": {
       const labels = form.getAll("label").map(String).filter(Boolean);
       const extra = formText(form, "new_label").trim();
-      if (extra && !labels.includes(extra)) labels.push(extra);
+      if (extra !== "" && !labels.includes(extra)) labels.push(extra);
       await api.updateIssue(repo, n, { labels });
       return {
-        done: labels.length
-          ? `Labels set: ${labels.join(", ")}.`
-          : "Labels cleared.",
+        done:
+          labels.length > 0
+            ? `Labels set: ${labels.join(", ")}.`
+            : "Labels cleared.",
       };
     }
     case "assignees": {
       const assignees = form.getAll("assignee").map(String).filter(Boolean);
       await api.updateIssue(repo, n, { assignees });
       return {
-        done: assignees.length
-          ? `Assigned to ${assignees.join(", ")}.`
-          : "No one is assigned now.",
+        done:
+          assignees.length > 0
+            ? `Assigned to ${assignees.join(", ")}.`
+            : "No one is assigned now.",
       };
     }
     case "milestone": {
       const m = formText(form, "milestone");
-      await api.updateIssue(repo, n, { milestone: m ? Number(m) : null });
-      return { done: m ? "Milestone set." : "Milestone removed." };
+      await api.updateIssue(repo, n, {
+        milestone: m !== "" ? Number(m) : null,
+      });
+      return { done: m !== "" ? "Milestone set." : "Milestone removed." };
     }
     default:
       return null;
@@ -144,17 +149,18 @@ export async function pullAction(
       // Delegate (docs/api/record.md "Delegation"): hand the decision you hold to someone (or back to the
       // asker), or, with none held (the author's row), ask someone to decide the merge.
       if (event === "DELEGATE") {
+        const named = formText(form, "delegate").trim().replace(/^@/, "");
         const to =
-          formText(form, "delegate").trim().replace(/^@/, "") ||
-          formText(form, "delegate_default").trim();
-        if (!to)
+          named !== "" ? named : formText(form, "delegate_default").trim();
+        if (to === "")
           throw new ApiError(
             422,
             "Name who should decide: an agent or a person.",
           );
         const id = Number(form.get("decision"));
-        if (id > 0) await api.delegateDecision(repo, id, to, body || undefined);
-        else await api.askDecision(repo, Number(n), to, body || undefined);
+        const note = body !== "" ? body : undefined;
+        if (id > 0) await api.delegateDecision(repo, id, to, note);
+        else await api.askDecision(repo, Number(n), to, note);
         return {
           done: `Asked ${to}. They answer in your place; you're told when they do.`,
         };
@@ -165,17 +171,17 @@ export async function pullAction(
         event !== "COMMENT"
       )
         throw new ApiError(422, "Choose comment, approve or request changes.");
-      if (event === "REQUEST_CHANGES" && !body)
+      if (event === "REQUEST_CHANGES" && body === "")
         throw new ApiError(
           422,
           "Requesting changes takes a note saying what to change.",
         );
-      if (event === "COMMENT" && !body)
+      if (event === "COMMENT" && body === "")
         throw new ApiError(422, "A review comment needs some text.");
       const head = formText(form, "head");
       const r = await api.submitReview(repo, n, {
         event,
-        ...(body ? { body } : {}),
+        ...(body !== "" ? { body } : {}),
         ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
       });
       // A decision the viewer holds on this pull is answered too, so it closes with the review.
@@ -185,7 +191,7 @@ export async function pullAction(
           repo,
           held,
           event === "APPROVE" ? "approve" : "feedback",
-          body || undefined,
+          body !== "" ? body : undefined,
         );
       return {
         done:
@@ -207,17 +213,19 @@ export async function pullAction(
       const sha = formText(form, "head");
       const r = await api.mergePull(repo, n, {
         merge_method: method,
-        ...(title ? { commit_title: title } : {}),
-        ...(message ? { commit_message: message } : {}),
+        ...(title !== "" ? { commit_title: title } : {}),
+        ...(message !== "" ? { commit_message: message } : {}),
         ...(/^[0-9a-f]{40}$/.test(sha) ? { sha } : {}),
       });
       // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
+      const base = formText(form, "base");
       const into =
-        formText(form, "base") ||
-        (await api
-          .pull(repo, n)
-          .then((p) => p.base.ref)
-          .catch(() => ""));
+        base !== ""
+          ? base
+          : await api
+              .pull(repo, n)
+              .then((p) => p.base.ref)
+              .catch(() => "");
       const how =
         method === "squash"
           ? ", squashed into one commit"
@@ -225,7 +233,7 @@ export async function pullAction(
             ? ", rebased"
             : "";
       return {
-        done: `Merged${into ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.`,
+        done: `Merged${into !== "" ? ` into ${into}` : ""} as ${r.sha.slice(0, 8)}${how}.`,
       };
     }
     case "enqueue": {
@@ -240,7 +248,7 @@ export async function pullAction(
           if (e instanceof ApiError && e.status === 422) return null;
           throw e;
         });
-      if (entry)
+      if (entry !== null)
         return {
           done: `Added to the ${entry.base_ref} merge queue, ${ordinal(entry.position)} in line.`,
           anchor: "merge",
@@ -262,12 +270,12 @@ export async function pullAction(
       };
     }
     case "line-comment": {
-      if (!body) throw new ApiError(422, "A comment needs some text.");
+      if (body === "") throw new ApiError(422, "A comment needs some text.");
       const path = formText(form, "path");
       const line = Number(form.get("line"));
       const side = formText(form, "side") === "LEFT" ? "LEFT" : "RIGHT";
       const head = formText(form, "head");
-      if (!path || !(line > 0))
+      if (path === "" || !(line > 0))
         throw new ApiError(422, "Choose a line to comment on.");
       const c = await api.reviewComment(repo, n, {
         body,
@@ -282,7 +290,7 @@ export async function pullAction(
       };
     }
     case "reply": {
-      if (!body) throw new ApiError(422, "A reply needs some text.");
+      if (body === "") throw new ApiError(422, "A reply needs some text.");
       const id = formText(form, "comment");
       const c = await api.replyReviewComment(repo, n, id, body);
       return { done: "Reply posted.", anchor: `discussion_r${c.id}` };
@@ -291,7 +299,7 @@ export async function pullAction(
       const id = formText(form, "comment");
       const r = await api.applySuggestions(repo, n, [id]);
       return {
-        done: `Suggestion applied as ${String(r.sha ?? "").slice(0, 8)}: the pull request has a new head.`,
+        done: `Suggestion applied as ${r.sha.slice(0, 8)}: the pull request has a new head.`,
       };
     }
     default:
@@ -304,7 +312,7 @@ export function mergeFailure(e: unknown): string {
   if (
     e instanceof ApiError &&
     Array.isArray(e.body.conflicts) &&
-    e.body.conflicts.length
+    e.body.conflicts.length > 0
   )
     return `The merge has conflicts in ${(e.body.conflicts as string[]).join(", ")}; the branch needs a rebase onto the base branch.`;
   if (e instanceof ApiError && e.status === 409 && /head/i.test(e.message))
@@ -327,13 +335,18 @@ export function failure(e: unknown): string {
 /** The redirect after a post: back to `here` with the outcome, and to an anchor if given. */
 export function after(
   here: string,
-  r: { done?: string; failed?: string; anchor?: string },
+  r: {
+    done?: string | undefined;
+    failed?: string | undefined;
+    anchor?: string | undefined;
+  },
 ): string {
   const q = new URLSearchParams();
-  if (r.failed) q.set("failed", r.failed);
-  else if (r.done) q.set("done", r.done);
+  const failed = r.failed ?? "";
+  if (failed !== "") q.set("failed", failed);
+  else if (r.done !== undefined && r.done !== "") q.set("done", r.done);
   const sep = here.includes("?") ? "&" : "?";
-  return `${here}${sep}${q}${r.anchor && !r.failed ? `#${r.anchor}` : ""}`;
+  return `${here}${sep}${q}${r.anchor !== undefined && r.anchor !== "" && failed === "" ? `#${r.anchor}` : ""}`;
 }
 
 /** 1st, 2nd, 3rd, 4th… */

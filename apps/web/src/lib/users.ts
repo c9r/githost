@@ -47,8 +47,11 @@ const str = (v: unknown) => (typeof v === "string" ? v : null);
 const time = (v: unknown) => (typeof v === "string" ? Date.parse(v) : null);
 
 /** null when the feature is off, the login doesn't exist, or the API isn't there yet (404/501). */
+/** The flag as a flag: `FEATURES` is `as const`, but turning it off must still work here. */
+const usersOn: boolean = FEATURES.users;
+
 async function get<T>(api: Api, path: string): Promise<T | null> {
-  if (!FEATURES.users) return null;
+  if (!usersOn) return null;
   try {
     return (await api.v3<T>(path)) ?? null;
   } catch (e) {
@@ -63,7 +66,8 @@ export async function loadAccount(
   login: string,
 ): Promise<Account | null> {
   const u = await get<Json>(api, `/users/${encodeURIComponent(login)}`);
-  if (!u) return null;
+  if (u === null) return null;
+  const stoppedOrg = str((u.stopped as Json | null | undefined)?.org);
   const owner = u.agent_owner as Json | null | undefined;
   return {
     login: str(u.login) ?? login,
@@ -76,7 +80,7 @@ export async function loadAccount(
     chain: Array.isArray(u.chain)
       ? (u.chain as Json[])
           .map((l) => str(l.login))
-          .filter((l): l is string => !!l)
+          .filter((l): l is string => l !== null && l !== "")
       : [],
     narrowed: Array.isArray(u.narrowed)
       ? (u.narrowed as Json[]).map((n) => ({
@@ -86,9 +90,8 @@ export async function loadAccount(
           by: str(n.limited_by) ?? "?",
         }))
       : [],
-    stopped: str((u.stopped as Json | null | undefined)?.org)
-      ? { org: str((u.stopped as Json).org)! }
-      : null,
+    stopped:
+      stoppedOrg !== null && stoppedOrg !== "" ? { org: stoppedOrg } : null,
     cascade:
       (u.cascade as Json | null | undefined)?.kind === "revoke" ||
       (u.cascade as Json | null | undefined)?.kind === "retire"
@@ -133,13 +136,14 @@ export async function createRepo(
   visibility: "private" | "public",
   description?: string,
 ): Promise<string> {
-  const path = owner
-    ? `/orgs/${encodeURIComponent(owner)}/repos`
-    : "/user/repos";
+  const path =
+    owner !== null && owner !== ""
+      ? `/orgs/${encodeURIComponent(owner)}/repos`
+      : "/user/repos";
   const r = await api.v3send<Json>("POST", path, {
     name,
     visibility,
-    ...(description ? { description } : {}),
+    ...(description !== undefined && description !== "" ? { description } : {}),
   });
   return str(r.full_name) ?? `${owner ?? "?"}/${name}`;
 }
