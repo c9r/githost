@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** in the record summary, a project is a directory with its own status document, nested as deep as it goes, and `GET /api/repos/:repo/record?project=<path>` is a project's page: its status and plan, the projects below it, and its activity on any branch. Walks are bounded, and a summary that stopped early says so (`projects_truncated`). **Migrations:** Repo migration record/2. No action needed. A "For you" heading may also be followed by a colon or a space ("For you: Chris").
+
 ## v0.5.3 (2026-12-12, f06599e1)
 
 - **Behavior — API and UI:** the record's asks come from a "For you" heading in a status or plan file; "For the owner" still counts. The heading matches exactly, so "For your review" doesn't. A record recomputes on its next push. No action needed.
