@@ -407,7 +407,16 @@ export function requestReviewers(
       },
       now,
       {
-        also: remove ? [] : [[w.login, "review_requested"]],
+        // The reviewer is told of a removal too, so requested-then-removed nets to nothing (events/slots.ts).
+        also: [[w.login, "review_requested"]],
+        mine: [
+          [
+            w.login,
+            remove
+              ? { now: { review: "0" }, was: { review: "1" } }
+              : { now: { review: "1" }, was: { review: "0" } },
+          ],
+        ],
         ...(!remove && ctx.self === w.login ? { self: w.login } : {}),
       },
     );

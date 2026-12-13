@@ -48,6 +48,8 @@ export default defineConfig({
           }),
           VAPID_SUBJECT: "mailto:push-tests@githost.test",
           PUSH_ORIGINS: push.origin,
+          // Notifications fire as they arrive; test/slots.test.ts drives settling with its own times.
+          NOTIFY_SETTLE: "0",
         },
       },
     }),

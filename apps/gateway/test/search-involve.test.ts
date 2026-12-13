@@ -400,7 +400,10 @@ describe("the notify consumer, decision events", () => {
     ).toEqual([
       ["kim", "delegated", 4],
       ["bot1", null, 4],
+      // The actor's look at each subject (events/slots.ts).
+      ["lee", null, null],
       ["kim", "delegated", null],
+      ["lee", null, null],
     ]);
   });
 });

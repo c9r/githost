@@ -176,7 +176,11 @@ describe("queues", () => {
       fakeBatch("githost-notify", [fakeMessage(ev(false), 1)]),
       e,
     );
-    expect(out.map((d) => d.login)).toEqual(["other"]);
+    // The actor isn't told, but its own change is a look (events/slots.ts).
+    expect(out.map((d) => [d.login, d.reason])).toEqual([
+      ["other", "author"],
+      ["trig", undefined],
+    ]);
     out.length = 0;
     await notifyConsumer(
       fakeBatch("githost-notify", [fakeMessage(ev(true), 1)]),
@@ -236,6 +240,7 @@ describe("queues", () => {
     expect(out.map((d) => [d.login, d.reason])).toEqual([
       ["ann", "author"],
       ["bob", "team_mention"],
+      ["me", undefined],
     ]);
   });
 
@@ -279,7 +284,7 @@ describe("queues", () => {
     await notifyConsumer(fakeBatch("githost-notify", [again]), e);
     expect([again.retried, out.map((d) => d.login)]).toEqual([
       null,
-      ["author"],
+      ["author", "a"],
     ]);
   });
 

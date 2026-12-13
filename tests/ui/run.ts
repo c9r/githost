@@ -349,6 +349,8 @@ try {
         PORT: String(port),
         ACCEPTANCE_TOKEN: TOKEN,
         GITHOST_DEV_CLOCK: "1",
+        // Notifications without settling: seeding reads them right after acting.
+        GITHOST_NOTIFY_SETTLE: "0",
         RUNNER_URL: runner.url,
         INTERNAL_SECRET: runner.secret,
       },

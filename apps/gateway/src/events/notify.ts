@@ -29,6 +29,7 @@ import {
 import type { Readers } from "./feed";
 import { type Delivery, isDelivery } from "./inbox";
 import { type FeedMessageIn, isFeedMessage } from "../repo/record-feed";
+import type { SlotState } from "./slots";
 
 type Participant = NotifySpec["participants"][number];
 
@@ -163,6 +164,8 @@ export async function notifyConsumer(
     byTenant.set(t, [...(byTenant.get(t) ?? []), want]);
   }
   const admins = [...dir.admins];
+  const adminSet = new Set(admins.map((a) => a.toLowerCase()));
+  const isAdmin = (login: string) => adminSet.has(login.toLowerCase());
   const parts = await Promise.all(
     [...byTenant].map(
       ([t, items]) =>
@@ -191,6 +194,7 @@ export async function notifyConsumer(
     const repo = handleOf(ev.repo.full_name);
     const ok = new Set(readers[repo] ?? []);
     const mine = new Map<string, Delivery>();
+    const looks: Delivery[] = [];
     const subject =
       "notify" in ev && ev.notify !== undefined
         ? ev.notify.subject
@@ -219,7 +223,9 @@ export async function notifyConsumer(
     };
     // Notifications: people first, with their own reasons; then each mentioned team's members who aren't yet.
     if ("notify" in ev && ev.notify !== undefined) {
-      for (const p of ev.notify.participants) {
+      const spec = ev.notify;
+      const seq = ev.seq;
+      for (const p of spec.participants) {
         const to = recipientOf(p);
         const heir = heirOf(p);
         if (
@@ -229,21 +235,50 @@ export async function notifyConsumer(
         )
           add(to, {
             reason: p.reason,
+            state: stateFor(spec, p, ev.id, seq),
+            ...(isAdmin(to) ? { admin: true } : {}),
             ...(p.subject !== undefined ? { subject: p.subject } : {}),
             ...(p.watch !== undefined ? { watch: p.watch } : {}),
             ...(heir !== undefined ? { retired_mention: p.login } : {}),
           });
       }
-      for (const p of ev.notify.participants)
+      for (const p of spec.participants)
         if (isTeam(p))
           for (const login of teamsOf[repo]?.[p.login.toLowerCase()] ?? [])
             if (login !== ev.actor.login.toLowerCase())
-              add(login, { reason: "team_mention" });
+              add(login, {
+                reason: "team_mention",
+                state: stateFor(spec, p, ev.id, seq),
+                ...(isAdmin(login) ? { admin: true } : {}),
+              });
     }
     if (ev.involved !== undefined)
       for (const login of want.logins)
         if (ok.has(login)) add(login, { involved: ev.involved });
-    const ds = [...mine.values()];
+    // The actor's own change is a look at the subject (events/slots.ts): it closes the actor's
+    // pending slot, so the net change it hears of later is only what others did. It rides on the
+    // actor's snapshot delivery when there is one, and is keyed by the event like every delivery,
+    // so a redelivery is one look. None when the actor is told of its own change (ci_activity).
+    if ("notify" in ev && ev.notify !== undefined) {
+      const actor = ev.actor.login;
+      const look = {
+        look: true,
+        state: stateFor(ev.notify, undefined, ev.id, ev.seq),
+      };
+      const own = [...mine.values()].find(
+        (d) => d.login.toLowerCase() === actor.toLowerCase(),
+      );
+      if (own === undefined)
+        looks.push({
+          ...base,
+          event: `${ev.id}#look`,
+          login: actor,
+          subject: ev.notify.subject,
+          ...look,
+        });
+      else if (own.reason === undefined) Object.assign(own, look);
+    }
+    const ds = [...mine.values(), ...looks];
     const n = ds.reduce((t, d) => t + byteSize(d), 0);
     // Bounded sendBatches by construction: past the byte budget, the event comes back later.
     if (out.length > 0 && bytes + n > DELIVER_BYTES)
@@ -272,6 +307,42 @@ export async function notifyConsumer(
     await deliver.sendBatch(
       chunk.map((body) => ({ body, contentType: "json" as const })),
     );
+}
+
+/**
+ * What one recipient's delivery says of the subject's state (events/slots.ts): the subject's
+ * facets the emitter gave, this participant's own (assigned, review requested), a mention's,
+ * and a watch's range. An event that says nothing of its subject's state changes by itself.
+ */
+export function stateFor(
+  spec: NotifySpec,
+  p: Participant | undefined,
+  event: string,
+  seq: number,
+): SlotState {
+  const now: Record<string, string> = { ...spec.state?.now, ...p?.state?.now };
+  const was: Record<string, string> = { ...spec.state?.was, ...p?.state?.was };
+  if (p?.watch !== undefined) {
+    now.range = p.watch.after;
+    was.range = p.watch.before;
+  }
+  if (
+    p !== undefined &&
+    (p.reason === "mention" || p.reason === "team_mention")
+  ) {
+    now.mention = event;
+    was.mention = "";
+  }
+  // An event whose emitter said nothing of the subject's state is news by itself.
+  if (
+    spec.state === undefined &&
+    p?.state === undefined &&
+    Object.keys(now).length === 0
+  ) {
+    now.event = event;
+    was.event = "";
+  }
+  return { v: seq, now, was };
 }
 
 export function inboxStub(env: Env, login: string) {

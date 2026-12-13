@@ -127,7 +127,8 @@ export const ROUTES: Route[] = [
     binding: "NOTIFY_QUEUE",
     wants: (b) =>
       isRepoEvent(b) &&
-      ((b.notify?.participants.length ?? 0) > 0 || b.involved !== undefined),
+      // An event with no one to tell still carries its actor's look (events/slots.ts).
+      (b.notify !== undefined || b.involved !== undefined),
   },
   // Webhooks get GitHub's types only: our dotted feed types (ref.updated, collab.*, githost.*, and
   // any old `review.*` row still in a Repo DO) stay internal.

@@ -66,6 +66,8 @@ export interface Env {
   SUBREQUEST_BUDGET?: string;
   /** "1": local demo seeding may set the clock (src/devclock.ts). Never set in production. */
   DEV_CLOCK?: string;
+  /** "0": notifications fire as soon as they arrive, without settling (events/slots.ts); tests and local suites only. */
+  NOTIFY_SETTLE?: string;
   /** "1": queue invocations log their subrequests for test:api's audit (tests/api/audit.ts). */
   AUDIT?: string;
   /** CI: where the runner listens locally (a native process, scripts/serve.ts). Unused when RUNNER is bound. */

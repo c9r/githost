@@ -65,7 +65,17 @@ export type NotifySpec = {
     /** A watch's match (reason `watch`, watches/store.ts): its own thread, which the Inbox widens
      *  while unread rather than ringing again. */
     watch?: WatchMatch | undefined;
+    /** This participant's own state in the subject (events/slots.ts): {assigned: "1"} for an assignee. */
+    state?: FacetChange | undefined;
   }[];
+  /** The subject's state for everyone told (events/slots.ts): a comment count, the issue's fields' digest. */
+  state?: FacetChange | undefined;
+};
+
+/** Facets of a subject's state (events/slots.ts) after an event, and before it where the emitter knows. */
+export type FacetChange = {
+  now: Record<string, string>;
+  was: Record<string, string>;
 };
 
 /** What a watch's notification covers: its id, the ref, the range, and the paths it matched (≤ 5 named, `total` in all). */

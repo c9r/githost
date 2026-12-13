@@ -431,6 +431,8 @@ function startWrangler(): ChildProcess {
       `AUDIT:${process.env.GITHOST_AUDIT === "1" ? "1" : "0"}`,
       "--var",
       `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
+      // "0": notifications fire as they arrive, without settling (apps/gateway/src/events/slots.ts); test suites that read them at once.
+      ...varIfSet("NOTIFY_SETTLE", "GITHOST_NOTIFY_SETTLE"),
       // Webhook retry delays (seconds, comma-separated); tests shorten them.
       ...varIfSet("HOOK_BACKOFF"),
       // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.

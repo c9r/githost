@@ -544,6 +544,8 @@ async function serve() {
       PORT: String(PORT),
       ACCEPTANCE_TOKEN: TOKEN,
       HOOK_BACKOFF: "1,1,1,1,1",
+      // Notifications without settling: these tests read them right after acting (slots: apps/gateway/test/slots.test.ts).
+      GITHOST_NOTIFY_SETTLE: "0",
       GITHOST_AUDIT: "1",
       WEBHOOK_PRIVATE_TARGETS: "allow",
       // The connector's tests serve their client document and redirect on loopback (tests/api/oauth.ts).

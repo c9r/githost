@@ -355,7 +355,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
             secret: null,
           },
         });
-    // notify: 100 events × 50 readers each = 5000 deliveries, 10 events a run.
+    // notify: 100 events × 50 readers each = 5000 deliveries (and 100 looks), 10 events a run.
     const n = await drain(
       Q.notify,
       Array.from({ length: N }, (_, i) => ev(i)),
@@ -368,7 +368,7 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
           (d) => `${d.event} ${d.login}`,
         ),
       ).size,
-    ).toBe(N * 50);
+    ).toBe(N * 51); // and each event's actor's look (events/slots.ts)
     // hooks: 100 events in the 5 repositories with MAX_HOOKS hooks = 2000 deliveries, 5 events a run.
     const h = await drain(
       Q.hooks,
