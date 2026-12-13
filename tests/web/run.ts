@@ -4520,28 +4520,40 @@ try {
       );
       // The project's status says who wrote it, when in words, and how many cards changed since:
       // those the board read says changed after the status's last commit, linking the board.
-      const facts = (await b.get("/acceptance/brd/record/launch")).html;
-      const recApi = await api<{
-        status: { last: { date: string } | null } | null;
-      }>("GET", "/api/repos/brd/record?project=launch");
-      const boardApi = await api<{
-        columns: { cards: { updated: string }[] }[];
-      }>("GET", "/api/repos/brd/record/board?project=launch");
-      const statusAt = Date.parse(recApi.status?.last?.date ?? "");
-      const since = boardApi.columns
-        .flatMap((c) => c.cards)
-        .filter((k) => Date.parse(k.updated) > statusAt).length;
-      const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(facts)?.[0] ?? "";
-      expect(
-        Number.isFinite(statusAt)
+      // The index catches up a moment after a push: read the page and the reads until they agree.
+      const factsOf = async () => {
+        const recApi = await api<{
+          status: { last: { date: string } | null } | null;
+        }>("GET", "/api/repos/brd/record?project=launch");
+        const boardApi = await api<{
+          columns: { cards: { updated: string | null }[] }[];
+        }>("GET", "/api/repos/brd/record/board?project=launch");
+        const statusAt = Date.parse(recApi.status?.last?.date ?? "");
+        const since = boardApi.columns
+          .flatMap((c) => c.cards)
+          .filter(
+            (k) => k.updated !== null && Date.parse(k.updated) > statusAt,
+          ).length;
+        const html = (await b.get("/acceptance/brd/record/launch")).html;
+        const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
+        const ok = Number.isFinite(statusAt)
           ? /(just now|ago)<\/time>/.test(line) &&
-              (since > 0
-                ? line.includes(
-                    `<a href="/acceptance/brd/board/launch">${since === 1 ? "1 card" : `${since} cards`} changed since</a>`,
-                  )
-                : !line.includes("changed since"))
-          : line === "",
-        `the status's facts (${since} changed since): ${line !== "" ? line.replace(/<[^>]*>/g, "") : "none"}`,
+            (since > 0
+              ? line.includes(
+                  `<a href="/acceptance/brd/board/launch">${since === 1 ? "1 card" : `${since} cards`} changed since</a>`,
+                )
+              : !line.includes("changed since"))
+          : line === "";
+        return { ok, since, line };
+      };
+      let facts = await factsOf();
+      for (let i = 0; i < 40 && !facts.ok; i++) {
+        await new Promise((ok) => setTimeout(ok, 250));
+        facts = await factsOf();
+      }
+      expect(
+        facts.ok,
+        `the status's facts (${facts.since} changed since): ${facts.line !== "" ? facts.line.replace(/<[^>]*>/g, "") : "none"}`,
       );
 
       // An issue file's page: the issue it's part of, its children by state with how many are
