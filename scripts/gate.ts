@@ -77,7 +77,7 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
     }));
 const SUITES: Suite[] = [
   // The preflight checks' own tests: machine paths and TypeScript only (the scans run below).
-  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/"], build: false },
+  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/*.test.ts"], build: false },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // apps/web's in-browser checks (apps/web/test/ui.test.mjs: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
@@ -290,7 +290,14 @@ function runSuite(s: Suite): Promise<Result> {
     const tmp = join(run, file);
     mkdirSync(tmp);
     // GATE_NO_WAIT: the suites' own load waits (the battery's) would wait on this gate's load.
-    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, GATE_NO_WAIT: "1", ...(s.env?.() ?? {}) };
+    // npm_config_manage_package_manager_versions=false: the suites run scripts (`pnpm typecheck`,
+    // `pnpm -r test`) but never install, so whichever pnpm runs them will do. Without it, a pnpm
+    // other than package.json's packageManager would switch to the pinned one first: a download
+    // (no network after install) into its home directory (not writable everywhere a gate runs).
+    // Installs still honor the pin.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, TMPDIR: tmp, GATE_NO_WAIT: "1", npm_config_manage_package_manager_versions: "false", ...(s.env?.() ?? {}),
+    };
     delete env.PORT;
     if (s.prebuilt) env.GITHOST_PREBUILT = bin;
     else delete env.GITHOST_PREBUILT;
