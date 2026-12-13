@@ -60,13 +60,13 @@ export type IndexedReview = ReviewRow & {
 export interface EventQuery {
   after: number;
   limit: number;
-  repo?: string | null;
-  agent?: string | null;
-  types?: string[] | null;
+  repo?: string | undefined;
+  agent?: string | undefined;
+  types?: string[] | undefined;
   /** The newest `last` matching events (oldest first) instead of paging from `after`. */
-  last?: number | null;
+  last?: number | undefined;
   /** Long-poll: seconds to hold the request if nothing matches yet. */
-  wait?: number;
+  wait?: number | undefined;
 }
 
 export interface OutEvent {
@@ -110,15 +110,18 @@ export function feedRow(
   const p = ev.payload;
   if (ev.type === "push") {
     // Ours (provenance): for whom, and the push's sessions (option, trailers ≤20).
-    const pv = isJsonObject(p.provenance) ? p.provenance : {};
-    const prov = p.provenance
-      ? {
-          on_behalf_of: pv.on_behalf_of ?? null,
-          session: pv.session ?? null,
-          sessions: pv.sessions ?? [],
-          ...(pv.sessions_truncated ? { sessions_truncated: true } : {}),
-        }
-      : {};
+    const pv = isJsonObject(p.provenance) ? p.provenance : undefined;
+    const prov =
+      pv !== undefined
+        ? {
+            on_behalf_of: pv.on_behalf_of ?? null,
+            session: pv.session ?? null,
+            sessions: pv.sessions ?? [],
+            ...(pv.sessions_truncated === true
+              ? { sessions_truncated: true }
+              : {}),
+          }
+        : {};
     return {
       type: "ref.updated",
       data: {
@@ -147,9 +150,9 @@ export function feedRow(
   return {
     type: ev.type,
     data: {
-      ...(ev.action ? { action: ev.action } : {}),
+      ...(ev.action !== null && ev.action !== "" ? { action: ev.action } : {}),
       ...payload,
-      ...(ev.notify ? { notify: ev.notify } : {}),
+      ...(ev.notify !== undefined ? { notify: ev.notify } : {}),
     },
   };
 }
@@ -196,7 +199,7 @@ const identityOf = (o: JsonObject, depth: number): JsonObject => {
       if (IDENTITY.has(k)) out[k] = cut(v);
     } else if (depth > 0) {
       const inner = identityOf(v, depth - 1);
-      if (Object.keys(inner).length) out[k] = inner;
+      if (Object.keys(inner).length > 0) out[k] = inner;
     }
   }
   return out;
@@ -225,9 +228,7 @@ export function slimData(data: JsonObject): JsonObject {
           const o = isJsonObject(p) ? p : {};
           return { login: o.login, reason: o.reason };
         }),
-        ...(n?.subject && typeof n.subject === "object"
-          ? { subject: identity(n.subject) }
-          : {}),
+        ...(isJsonObject(n?.subject) ? { subject: identity(n.subject) } : {}),
       };
     } else if (Array.isArray(v)) out[k] = ends(v).map((x) => identity(x));
     else out[k] = v === undefined ? v : identity(v);
@@ -239,7 +240,8 @@ export function slimData(data: JsonObject): JsonObject {
 export function legacyRole(
   r: string | null,
 ): "reader" | "writer" | "admin" | null {
-  if (!r) return null;
+  // An empty role, as old rows hold it, is none.
+  if (r === null || r === "") return null;
   if (r === "admin") return "admin";
   return r === "read" || r === "pull" || r === "triage" || r === "reader"
     ? "reader"
@@ -251,6 +253,7 @@ export const MAX_TEAMS = 10;
 export const TEAM_MEMBERS = 50;
 
 /** `readersOf`'s answer: readers by repository, `behind` repositories, and expanded team mentions. */
+// Bare `?:`: the index signature's string[] can't admit an explicit undefined.
 export type Readers = Record<string, string[]> & {
   behind?: string[];
   teams?: Record<string, Record<string, string[]>>;

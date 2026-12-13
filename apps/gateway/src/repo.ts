@@ -1390,7 +1390,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** One event, payload untruncated: consumers re-fetch payloads the queue message left out. */
-  event(seq: number): RepoEvent | null {
+  event(seq: number): RepoEvent | undefined {
     return storedEvent(this.sql, seq);
   }
 
@@ -5106,7 +5106,8 @@ export class Repo extends DurableObject<Env> {
         ...d,
         redeliverable:
           !hooks.isCut(d) ||
-          (d.event_seq !== null && storedEvent(this.sql, d.event_seq) !== null),
+          (d.event_seq !== null &&
+            storedEvent(this.sql, d.event_seq) !== undefined),
       }
     );
   }
@@ -5133,8 +5134,8 @@ export class Repo extends DurableObject<Env> {
       if (hooks.isCut(d)) {
         // Stored cut short: the original body is re-built from its event while the outbox has it.
         const ev =
-          d.event_seq === null ? null : storedEvent(this.sql, d.event_seq);
-        if (!ev) return null;
+          d.event_seq === null ? undefined : storedEvent(this.sql, d.event_seq);
+        if (ev === undefined) return null;
         body = JSON.stringify(hooks.deliveryBody(ev, origin, this.sql));
       } else body = d.request.payload;
     } else if (m.event === "ping") {
@@ -5166,8 +5167,8 @@ export class Repo extends DurableObject<Env> {
         ),
       });
     } else {
-      const ev = m.seq === null ? null : storedEvent(this.sql, m.seq);
-      if (!ev) return null;
+      const ev = m.seq === null ? undefined : storedEvent(this.sql, m.seq);
+      if (ev === undefined) return null;
       body = JSON.stringify(hooks.deliveryBody(ev, origin, this.sql));
     }
     return {

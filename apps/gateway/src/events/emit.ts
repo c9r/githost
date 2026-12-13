@@ -17,7 +17,7 @@ export interface EventActor {
   id: number;
   login: string;
   type: "User" | "Bot";
-  kind?: string;
+  kind?: string | undefined;
 }
 
 // A type alias, not an interface: a feed row carries it as JSON (events/feed.ts feedRow), and only
@@ -36,7 +36,7 @@ export type NotifySpec = {
       | "AccountNotice"
       | "RepositoryInvitation"
       | "OrganizationInvitation";
-    number?: number;
+    number?: number | undefined;
     title: string;
     url: string;
   };
@@ -57,10 +57,10 @@ export type NotifySpec = {
       | "invitation"
       | "subscribed";
     /** Notify this participant even when they are the event's actor (ci_activity: your run failed). */
-    self?: boolean;
+    self?: boolean | undefined;
     /** This participant's own subject, and so its own thread (collab.overlap: each side is told
      *  about the other branch); the event's `subject` otherwise. */
-    subject?: NotifySpec["subject"];
+    subject?: NotifySpec["subject"] | undefined;
   }[];
 };
 
@@ -69,7 +69,7 @@ export interface RepoRef {
   full_name: string;
   visibility: "private" | "public";
   /** Its tenant's id (program reads.md "Tenants"): the owner's root account. Absent from DOs made before tenants; consumers then ask the directory. */
-  tenant?: number;
+  tenant?: number | undefined;
 }
 
 /** The envelope every queue carries (MODEL.md §5). */
@@ -83,19 +83,19 @@ export interface RepoEvent {
   at: string;
   /** JSON (stored as text, and Serializable across DO RPC: Repo.event). */
   payload: JsonObject;
-  notify?: NotifySpec;
+  notify?: NotifySpec | undefined;
   /** The issue or pull request's snapshot as the event is sent, for involvement search (search/involve.ts); beside notify, never in payload. */
-  involved?: Involved;
+  involved?: Involved | undefined;
 }
 
 /** What a Repo DO emits; the outbox fills in seq, id, repo and time. */
 export interface NewEvent {
   type: string;
-  action?: string | null;
+  action?: string | null | undefined;
   actor: EventActor;
   payload: Record<string, unknown>;
-  notify?: NotifySpec;
-  at?: number;
+  notify?: NotifySpec | undefined;
+  at?: number | undefined;
 }
 
 /**
@@ -117,7 +117,7 @@ export interface StateMessage {
     data: unknown;
   }[];
   /** For the Registry's repository search (registry.ts repo_facts): present only when it changed, or pushed_at moved an hour. */
-  registry?: RepoFacts;
+  registry?: RepoFacts | undefined;
 }
 
 /** pushed_at reaches the Registry only when it moves this far (S2: ≤1 write per repository per hour). */
@@ -135,7 +135,7 @@ export interface OrgRef {
   id: number;
   login: string;
   /** The account's tenant: its own id, or a Bot's owner's. Absent from DOs made before tenants. */
-  tenant?: number;
+  tenant?: number | undefined;
 }
 
 /**
@@ -190,9 +190,13 @@ export function ensureEventTables(sql: SqlStorage): void {
   `);
 }
 
-const getMeta = (sql: SqlStorage, k: string) =>
-  sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]
-    ?.v ?? null;
+const getMeta = (sql: SqlStorage, k: string): string | undefined =>
+  sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v;
+/** A meta value that holds a number, if it's set. */
+const metaNumber = (sql: SqlStorage, k: string): number | undefined => {
+  const v = getMeta(sql, k);
+  return v === undefined ? undefined : Number(v);
+};
 const setMeta = (sql: SqlStorage, k: string, v: string) =>
   sql.exec("INSERT OR REPLACE INTO meta VALUES (?, ?)", k, v);
 
@@ -205,21 +209,23 @@ export function setRepoIdentity(
 ): void {
   setMeta(sql, "full_name", r.full_name);
   if (r.id !== undefined) setMeta(sql, "repo_id", String(r.id));
-  if (r.visibility) setMeta(sql, "visibility", r.visibility);
-  if (r.tenant) setMeta(sql, "tenant_id", String(r.tenant));
+  if (r.visibility !== undefined) setMeta(sql, "visibility", r.visibility);
+  if (r.tenant !== undefined) setMeta(sql, "tenant_id", String(r.tenant));
 }
 
-export function repoIdentity(sql: SqlStorage): RepoRef | null {
+/** The repository's identity, once it is known (undefined before: a DO not yet created). */
+export function repoIdentity(sql: SqlStorage): RepoRef | undefined {
   const named = getMeta(sql, "full_name") ?? getMeta(sql, "name");
-  if (!named) return null;
+  if (named === undefined) return undefined;
   const full_name = named.includes("/") ? named : `acceptance/${named}`;
-  const tenant = Number(getMeta(sql, "tenant_id") ?? 0);
+  const tenant = metaNumber(sql, "tenant_id");
   return {
-    id: Number(getMeta(sql, "repo_id") ?? 0),
+    id: metaNumber(sql, "repo_id") ?? 0,
     full_name,
     visibility:
-      (getMeta(sql, "visibility") as RepoRef["visibility"]) ?? "private",
-    ...(tenant ? { tenant } : {}),
+      (getMeta(sql, "visibility") as RepoRef["visibility"] | undefined) ??
+      "private",
+    ...(tenant !== undefined ? { tenant } : {}),
   };
 }
 
@@ -233,27 +239,28 @@ export const handleOf = (fullName: string): string =>
 export function setOrgIdentity(sql: SqlStorage, o: OrgRef): void {
   setMeta(sql, "org_id", String(o.id));
   setMeta(sql, "org_login", o.login);
-  if (o.tenant) setMeta(sql, "org_tenant", String(o.tenant));
+  if (o.tenant !== undefined) setMeta(sql, "org_tenant", String(o.tenant));
 }
 
-export function orgIdentity(sql: SqlStorage): OrgRef | null {
+/** The organization this Account DO speaks for, once set (undefined for a person's account). */
+export function orgIdentity(sql: SqlStorage): OrgRef | undefined {
   const login = getMeta(sql, "org_login");
-  if (!login) return null;
-  const tenant = Number(getMeta(sql, "org_tenant") ?? 0);
+  if (login === undefined) return undefined;
+  const tenant = metaNumber(sql, "org_tenant");
   return {
-    id: Number(getMeta(sql, "org_id") ?? 0),
+    id: metaNumber(sql, "org_id") ?? 0,
     login,
-    ...(tenant ? { tenant } : {}),
+    ...(tenant !== undefined ? { tenant } : {}),
   };
 }
 
 /** Where this DO's events come from: a repository, or an organization. */
 type Source = { repo: RepoRef } | { org: OrgRef };
-const sourceOf = (sql: SqlStorage): Source | null => {
+const sourceOf = (sql: SqlStorage): Source | undefined => {
   const repo = repoIdentity(sql);
-  if (repo) return { repo };
+  if (repo !== undefined) return { repo };
   const org = orgIdentity(sql);
-  return org ? { org } : null;
+  return org !== undefined ? { org } : undefined;
 };
 
 /** Mark the index's view of this repository stale: the next flush sends a state message. */
@@ -261,7 +268,7 @@ export function touchState(sql: SqlStorage): void {
   setMeta(
     sql,
     "state_dirty",
-    String(Number(getMeta(sql, "state_dirty") ?? 0) + 1),
+    String((metaNumber(sql, "state_dirty") ?? 0) + 1),
   );
 }
 
@@ -274,7 +281,7 @@ export function emit(sql: SqlStorage, ev: NewEvent): number {
     JSON.stringify(ev.actor),
     ev.at ?? Date.now(),
     JSON.stringify(ev.payload),
-    ev.notify ? JSON.stringify(ev.notify) : null,
+    ev.notify !== undefined ? JSON.stringify(ev.notify) : null,
   );
   touchState(sql);
   return sql.exec<{ s: number }>("SELECT last_insert_rowid() AS s").one().s;
@@ -290,10 +297,11 @@ type Row = {
   notify: string | null;
 };
 
+// An id of 0 is a DO from before ids were stored: its name stands in.
 const eventId = (src: Source, seq: number) =>
   "repo" in src
-    ? `${src.repo.id || src.repo.full_name}:${seq}`
-    : `org:${src.org.id || src.org.login}:${seq}`;
+    ? `${src.repo.id !== 0 ? src.repo.id : src.repo.full_name}:${seq}`
+    : `org:${src.org.id !== 0 ? src.org.id : src.org.login}:${seq}`;
 
 function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
   if ("org" in src)
@@ -318,12 +326,15 @@ function envelope(src: Source, r: Row): RepoEvent | OrgEvent {
     at: new Date(r.at).toISOString(),
     payload: JSON.parse(r.payload),
   };
-  if (r.notify) ev.notify = JSON.parse(r.notify);
+  if (r.notify !== null) ev.notify = JSON.parse(r.notify);
   return ev;
 }
 
 /** One stored event as the envelope, payload untruncated (consumers re-fetch truncated ones). */
-export function storedEvent(sql: SqlStorage, seq: number): RepoEvent | null {
+export function storedEvent(
+  sql: SqlStorage,
+  seq: number,
+): RepoEvent | undefined {
   const repo = repoIdentity(sql);
   const r = sql
     .exec<Row>(
@@ -331,7 +342,9 @@ export function storedEvent(sql: SqlStorage, seq: number): RepoEvent | null {
       seq,
     )
     .toArray()[0];
-  return repo && r ? (envelope({ repo }, r) as RepoEvent) : null;
+  return repo !== undefined && r !== undefined
+    ? (envelope({ repo }, r) as RepoEvent)
+    : undefined;
 }
 
 /** How far back GitHub's repository events API reaches, and how many it returns at most. */
@@ -352,21 +365,22 @@ export function recentEvents(
   limit: number,
   now: number,
   skip: readonly string[] = [],
-): { top: { seq: number; at: number } | null; events: RepoEvent[] } {
+): { top: { seq: number; at: number } | undefined; events: RepoEvent[] } {
   const repo = repoIdentity(sql);
   // Types the caller doesn't list are left out here, so a page's LIMIT counts only what it shows.
-  const not = skip.length
-    ? ` AND type NOT IN (${skip.map(() => "?").join(", ")})`
-    : "";
-  const top =
-    sql
-      .exec<{ seq: number; at: number }>(
-        `SELECT seq, at FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%' AND type NOT LIKE 'review.%'${not} ORDER BY seq DESC LIMIT 1`,
-        now - REPO_EVENTS_MS,
-        ...skip,
-      )
-      .toArray()[0] ?? null;
-  if (!repo || !top || offset >= REPO_EVENTS_MAX) return { top, events: [] };
+  const not =
+    skip.length > 0
+      ? ` AND type NOT IN (${skip.map(() => "?").join(", ")})`
+      : "";
+  const top = sql
+    .exec<{ seq: number; at: number }>(
+      `SELECT seq, at FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%' AND type NOT LIKE 'review.%'${not} ORDER BY seq DESC LIMIT 1`,
+      now - REPO_EVENTS_MS,
+      ...skip,
+    )
+    .toArray()[0];
+  if (repo === undefined || top === undefined || offset >= REPO_EVENTS_MAX)
+    return { top, events: [] };
   const events = sql
     .exec<Row>(
       `SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE at >= ? AND type NOT LIKE 'githost.%' AND type NOT LIKE 'review.%'${not} ORDER BY seq DESC LIMIT ? OFFSET ?`,
@@ -384,13 +398,17 @@ export function recentEvents(
 function fit(ev: RepoEvent | OrgEvent): RepoEvent | OrgEvent {
   if (byteSize(ev) <= MAX_MESSAGE) return ev;
   // The snapshot goes first (the item's next event carries a new one), then the payload, then notify.
-  if ("involved" in ev && ev.involved) {
+  if ("involved" in ev && ev.involved !== undefined) {
     const { involved: _i, ...rest } = ev;
     if (byteSize(rest) <= MAX_MESSAGE) return rest;
     ev = rest;
   }
   const small = { ...ev, payload: { truncated: true } } as RepoEvent | OrgEvent;
-  if ("notify" in small && small.notify && byteSize(small) > MAX_MESSAGE)
+  if (
+    "notify" in small &&
+    small.notify !== undefined &&
+    byteSize(small) > MAX_MESSAGE
+  )
     delete small.notify;
   return small;
 }
@@ -429,35 +447,43 @@ export function pruneOutbox(
     key: "seq",
     time: "at",
     where: "sent = 1",
-    keepAbove: keepNewest ? Math.min(top, top - keepNewest + 1) : top,
+    keepAbove: keepNewest > 0 ? Math.min(top, top - keepNewest + 1) : top,
     cutoff: now - OUTBOX_KEEP_MS,
     keepMs: OUTBOX_KEEP_MS,
     page: PRUNE_PAGE,
     now,
   });
-  const old = keepNewest
-    ? prunePrefix(sql, {
-        table: "repo_events",
-        key: "seq",
-        time: "at",
-        where: "sent = 1",
-        keepAbove: top,
-        cutoff: now - REPO_EVENTS_MS,
-        keepMs: REPO_EVENTS_MS,
-        page: PRUNE_PAGE,
-        now,
-      })
-    : { through: 0, next: null };
+  const old =
+    keepNewest > 0
+      ? prunePrefix(sql, {
+          table: "repo_events",
+          key: "seq",
+          time: "at",
+          where: "sent = 1",
+          keepAbove: top,
+          cutoff: now - REPO_EVENTS_MS,
+          keepMs: REPO_EVENTS_MS,
+          page: PRUNE_PAGE,
+          now,
+        })
+      : { through: 0, next: null };
   const through = Math.max(week.through, old.through);
   if (through > prunedThrough(sql))
     setMeta(sql, "events_pruned_through", String(through));
   const due = [week.next, old.next].filter((t): t is number => t !== null);
-  return due.length ? Math.min(...due) : null;
+  return due.length > 0 ? Math.min(...due) : null;
 }
 
 /** The highest event seq the outbox has deleted (0 for none): a cursor below it has a gap. */
 export function prunedThrough(sql: SqlStorage): number {
-  return Number(getMeta(sql, "events_pruned_through") ?? 0);
+  return metaNumber(sql, "events_pruned_through") ?? 0;
+}
+
+export interface OutboxState {
+  summary: unknown;
+  reviews: StateMessage["reviews"];
+  registry?: RepoFacts | undefined;
+  clear: (sent: number[]) => boolean;
 }
 
 export interface OutboxHost {
@@ -465,18 +491,13 @@ export interface OutboxHost {
   queue: Queue | undefined;
   storage: DurableObjectStorage;
   /** Sent events kept past the 7 days, newest first (a repository: REPO_EVENTS_MAX; pruneOutbox). */
-  keepNewest?: number;
-  /** The repository's summary and changed reviews for the index, or null for none (Account DOs). */
-  state(): {
-    summary: unknown;
-    reviews: StateMessage["reviews"];
-    registry?: RepoFacts;
-    clear: (sent: number[]) => boolean;
-  } | null;
+  keepNewest?: number | undefined;
+  /** The repository's summary and changed reviews for the index, or undefined for none (Account DOs). */
+  state(): OutboxState | undefined;
   /** Snapshots of the issues and pull requests a batch's events are about, those to send (Repo DOs; search/involve.ts). */
-  involved?(numbers: number[]): Involved[];
+  involved?: ((numbers: number[]) => Involved[]) | undefined;
   /** The snapshots a batch carried, once it's sent. */
-  involvedSent?(items: Involved[]): void;
+  involvedSent?: ((items: Involved[]) => void) | undefined;
 }
 
 /**
@@ -484,13 +505,13 @@ export interface OutboxHost {
  * concurrent callers, so a request's events are queued before it answers, with one sendBatch.
  */
 export class Outbox {
-  private running: Promise<void> | null = null;
+  private running: Promise<void> | undefined;
   private again = false;
 
   constructor(private readonly h: OutboxHost) {}
 
   flush(): Promise<void> {
-    if (this.running) {
+    if (this.running !== undefined) {
       this.again = true;
       return this.running;
     }
@@ -507,7 +528,7 @@ export class Outbox {
           }
         } while (this.again && ++rounds < 3);
       } finally {
-        this.running = null;
+        this.running = undefined;
       }
     })();
     return this.running;
@@ -524,7 +545,7 @@ export class Outbox {
   private async once(): Promise<boolean> {
     const { sql, queue } = this.h;
     const src = sourceOf(sql);
-    if (!src || !queue) return false;
+    if (src === undefined || queue === undefined) return false;
     const rows = sql
       .exec<Row>(
         "SELECT seq, type, action, actor, at, payload, notify FROM repo_events WHERE sent = 0 ORDER BY seq LIMIT ?",
@@ -533,7 +554,7 @@ export class Outbox {
       .toArray();
     const dirtyMark = getMeta(sql, "state_dirty") ?? "0";
     const dirty = dirtyMark !== "0";
-    if (!rows.length && !dirty) return false;
+    if (rows.length === 0 && !dirty) return false;
     const bodies: QueueBody[] = [];
     let bytes = 0;
     let sentThrough = 0;
@@ -541,31 +562,33 @@ export class Outbox {
     // only if the index would see a change (search/involve.ts involveChanged).
     const items = new Map<number, Involved>();
     const attached: Involved[] = [];
-    if (this.h.involved && "repo" in src) {
+    if (this.h.involved !== undefined && "repo" in src) {
       const nums = [
         ...new Set(
           rows
             .map((r) =>
-              r.notify
+              r.notify !== null
                 ? itemOf({ type: r.type, notify: JSON.parse(r.notify) })
-                : null,
+                : undefined,
             )
-            .filter((n): n is number => n !== null),
+            .filter((n): n is number => n !== undefined),
         ),
       ];
       for (const it of this.h.involved(nums)) items.set(it.number, it);
     }
     for (const r of rows) {
       const base = envelope(src, r);
-      const num = "notify" in base ? itemOf(base) : null;
-      const it = num !== null ? items.get(num) : undefined;
-      const ev = fit(it ? { ...(base as RepoEvent), involved: it } : base);
+      const num = "notify" in base ? itemOf(base) : undefined;
+      const it = num !== undefined ? items.get(num) : undefined;
+      const ev = fit(
+        it !== undefined ? { ...(base as RepoEvent), involved: it } : base,
+      );
       const n = byteSize(ev);
       if (bytes + n > MAX_BATCH_BYTES) break;
       bodies.push(ev);
       bytes += n;
       sentThrough = r.seq;
-      if (it && "involved" in ev && ev.involved) {
+      if (it !== undefined && "involved" in ev && ev.involved !== undefined) {
         attached.push(it);
         items.delete(it.number);
       }
@@ -573,14 +596,14 @@ export class Outbox {
     const more =
       sentThrough !== (rows[rows.length - 1]?.seq ?? 0) ||
       rows.length === MAX_BATCH_MESSAGES - 1;
-    let st: ReturnType<OutboxHost["state"]> = null;
+    let st: OutboxState | undefined;
     const sentReviews: number[] = [];
     if (dirty && "org" in src) setMeta(sql, "state_dirty", "0"); // org events carry no state
     if (dirty && "repo" in src) {
       const repo = src.repo;
       st = this.h.state();
-      if (st) {
-        const v = Number(getMeta(sql, "state_v") ?? 0) + 1;
+      if (st !== undefined) {
+        const v = (metaNumber(sql, "state_v") ?? 0) + 1;
         const msg: StateMessage = {
           type: "githost.state",
           id: `${eventId(src, sentThrough)}:state:${v}`,
@@ -588,7 +611,7 @@ export class Outbox {
           v,
           summary: st.summary,
           reviews: [],
-          ...(st.registry ? { registry: st.registry } : {}),
+          ...(st.registry !== undefined ? { registry: st.registry } : {}),
         };
         // Reviews go in as long as the message stays under the cap; the rest stay dirty.
         let size = byteSize(msg);
@@ -603,10 +626,10 @@ export class Outbox {
         if (size <= room) {
           bodies.push(msg);
           setMeta(sql, "state_v", String(v));
-        } else st = null;
+        } else st = undefined;
       }
     }
-    if (!bodies.length) return false;
+    if (bodies.length === 0) return false;
     try {
       await queue.sendBatch(
         bodies.map((body) => ({ body, contentType: "json" as const })),
@@ -616,8 +639,8 @@ export class Outbox {
       await this.h.storage.setAlarm(Date.now() + 2000);
       return false;
     }
-    if (attached.length) this.h.involvedSent?.(attached);
-    if (sentThrough) {
+    if (attached.length > 0) this.h.involvedSent?.(attached);
+    if (sentThrough > 0) {
       sql.exec(
         "UPDATE repo_events SET sent = 1 WHERE sent = 0 AND seq <= ?",
         sentThrough,
@@ -625,7 +648,7 @@ export class Outbox {
       // The alarm comes back when these are due to go, unless a prune pass is due sooner.
       await retainBy(this.h.storage, "outbox", Date.now() + OUTBOX_KEEP_MS);
     }
-    if (st) {
+    if (st !== undefined) {
       // Reviews changed since the snapshot stay dirty; so does the mark if anything emitted since.
       const remaining = st.clear(sentReviews);
       if (remaining) return true;
