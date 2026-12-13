@@ -142,12 +142,12 @@ An upload never completed expires with R2's lifecycle rule for `tmp/`
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, and no
+  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
   `lock_branch`. `bypass_pull_request_allowances` users skip the review requirements;
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is
@@ -283,9 +283,10 @@ there are more. Fixed cost: Repo state, one engine call, one Repo query for the 
 A page of branches (at most 100), the default first, then by tip commit time, newest first:
 `{"default", "total", "page", "perPage", "branches": [{"name", "oid", "default", "protected",
 "author": {"name", "email", "at"}, "committedAt", "account", "ahead", "behind", "countsCapped",
-"pull"}]}`. `ahead` and `behind` count commits against the default branch's tip (null without a
-default); each count stops at 1000, and `countsCapped` says one did. `protected` says pushes to it
-need review. `account` is as in blame. `pull` is the open pull request from the branch,
+"aheadCapped", "behindCapped", "pull"}]}`. `ahead` and `behind` count commits against the
+default branch's tip (null without a default); each count stops at 1000, `countsCapped` says
+one did, and `aheadCapped` and `behindCapped` say which. `protected` says pushes to it need
+review. `account` is as in blame. `pull` is the open pull request from the branch,
 `{"number", "title", "state", "draft"}`, among the 100 most recently updated open ones, else
 null. `Link: <…?page=n+1&per_page=…>; rel="next"` while there are more. A fixed cost whatever the
 number of branches: Repo state, one engine call, one Repo query for open pull requests, and one
