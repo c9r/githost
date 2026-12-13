@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Scale — reads:** `GET /api/instance` and `/api/me/identities` read the directory database alone and never fall back to the Registry, the directory's single writer: settings the database doesn't have yet are their defaults. An administrator's accounts export reads identities from the database too, and a site administrator's `repo:` search honors the request's bookmark. Every response that called the Registry says so in `x-githost-registry`, and the API tests fail on any read that does. No action needed.
 - **Scale — sign-in:** a returning sign-in reads its identity from the directory database and writes to the Registry only when something changed: a new identity, a claim, a new email, or a day since the identity was last stamped. So an identity's `lastUsedAt` is now to the day. Identity changes reach the database ahead of any other pending directory writes, so an unlinked identity can't sign in from a stale copy. No action needed.
 ## v0.7.10 (2026-12-13, e0476c7c)
 

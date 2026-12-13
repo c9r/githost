@@ -272,6 +272,15 @@ export const CEILINGS: Record<string, number> = {
 
 const costs = new Map<string, { max: number; path: string; status: number }>(); // route → { max, path }
 const missing: string[] = []; // platform requests that came back without the header
+/**
+ * GETs that called the Registry DO (the gateway's `x-githost-registry`): no read may (the goal: no
+ * singleton on a read path), except the administrator's deliberate reads of the source of truth.
+ */
+const registryReads: string[] = [];
+const REGISTRY_READS_ALLOWED = new Set([
+  "GET /api/admin/export/accounts",
+  "GET /api/admin/signin",
+]);
 
 /** The platform route of a request path (no query), or null when it isn't platform's. */
 export function routeOf(method: string, path: string): string | null {
@@ -417,6 +426,14 @@ export function installRecorder(base: string) {
           : r !== null && cond && res.status === 200
             ? `${r} (conditional 200)`
             : r;
+      if (
+        (method === "GET" || method === "HEAD") &&
+        res.headers.has("x-githost-registry") &&
+        !REGISTRY_READS_ALLOWED.has(`GET ${u.pathname}`)
+      )
+        registryReads.push(
+          `${method} ${u.pathname}${u.search} → ${res.status} (${res.headers.get("x-githost-registry")})`,
+        );
       if (k !== null) {
         const h = res.headers.get(HEADER);
         if (h === null || !/^\d+$/.test(h))
@@ -954,6 +971,10 @@ export async function auditCheck(opts: {
       expect(
         missing.length === 0,
         `no ${HEADER} header: ${missing.slice(0, 10).join("; ")}`,
+      );
+      expect(
+        registryReads.length === 0,
+        `reads that called the Registry DO: ${[...new Set(registryReads)].slice(0, 10).join("; ")}`,
       );
       // A 304, and HEAD (GET without the body), are held to the GET's ceiling; a conditional 200 to
       // the ceiling + 1 (its late rate-limit charge).

@@ -1,8 +1,8 @@
 // The sign-in settings and identities are mirrored to DB_ACCOUNTS (REGISTRY_MIRROR; registry v5,
 // accounts D1 v4), so GET /api/instance (every public front-page view) and /api/me/identities read
 // D1 and never the Registry DO (program reads.md, "No request reads a singleton"). Proved with a
-// Registry binding that throws on any call: once the copy has the `mirrored` marker, the reads
-// still answer, with what the Registry holds.
+// Registry binding that throws on any call: the reads answer from D1 alone, with what the Registry
+// holds (and defaults for what D1 doesn't have yet: a new instance's).
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
@@ -127,5 +127,25 @@ describe("sign-in settings and identities from D1", () => {
       ["google", "202", null, 2000],
     ]);
     expect(ids).toEqual(await reg.signinIdentities("sm-ida"));
+  });
+  it("without the copy's mirrored marker, the reads still never call the Registry", async () => {
+    const db = e.DB_ACCOUNTS.withSession("first-primary");
+    const was = await db
+      .prepare("SELECT value FROM SignInSetting WHERE key = 'mirrored'")
+      .first<{ value: string }>();
+    await db.prepare("DELETE FROM SignInSetting WHERE key = 'mirrored'").run();
+    try {
+      const s = await signinSettings(noRegistry());
+      expect(typeof s.join).toBe("string");
+      expect(await signinIdentities(noRegistry(), "nobody-here")).toEqual([]);
+    } finally {
+      if (was !== null)
+        await db
+          .prepare(
+            "INSERT OR REPLACE INTO SignInSetting (key, value) VALUES ('mirrored', ?)",
+          )
+          .bind(was.value)
+          .run();
+    }
   });
 });

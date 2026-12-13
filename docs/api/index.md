@@ -56,7 +56,9 @@ repository, its history or the number of anything. githost runs on Cloudflare Wo
 every call to a Durable Object, R2 or another service counts, and production enforces the limit.
 So every route is held to a budget of 16, and most use far fewer:
 
-- every response carries `x-githost-subrequests`, the count it made;
+- every response carries `x-githost-subrequests`, the count it made, and `x-githost-registry`, the
+  calls among them to the directory's single writer, when there were any (no read makes one,
+  except an administrator's export and sign-in settings);
 - reference pages give each route's count where it matters;
 - GraphQL plans a query's worst case before running it and refuses one that could exceed its
   ceiling (`x-githost-graphql-plan`);
