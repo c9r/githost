@@ -98,7 +98,6 @@ const creds = `${profileTabPath(name)}#credentials`;
         ) : (
           <>
             <ul class="pf-stats">{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
-            <p class="pf-stats-note">In {name}'s latest {feed.events.length === 1 ? "event" : `${feed.events.length} events`}.</p>
           </>
         )}
       </section>
@@ -196,9 +195,10 @@ const creds = `${profileTabPath(name)}#credentials`;
   .pf-sub { font-size: var(--text-meta); color: var(--fg-muted); margin-right: auto; }
   .pf-more { font-size: var(--text-meta); color: var(--fg-muted); }
   /* What it did lately, counted: a strip of figures on one sheet, each with its words under it. */
-  .pf-stats { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  /* As wide as its figures (one figure is a tile, not a band), up to the column. */
+  .pf-stats { width: fit-content; max-width: 100%; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   /* Hairlines between figures however they wrap: each draws its left and top edge, and the sheet clips the outer ones. */
-  .pf-stats li { flex: 1 1 9rem; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--card-pad); box-shadow: -1px -1px 0 var(--border-muted); }
+  .pf-stats li { flex: 1 0 auto; min-width: 9rem; display: flex; flex-direction: column; gap: 2px; padding: var(--space-4) var(--card-pad); box-shadow: -1px -1px 0 var(--border-muted); }
   .pf-num { font-size: var(--text-xl); font-weight: var(--fw-medium); line-height: 1.2; font-variant-numeric: tabular-nums; }
   .pf-what { font-size: var(--text-meta); color: var(--fg-muted); }
   .pf-creds { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
