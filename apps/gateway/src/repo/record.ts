@@ -107,7 +107,7 @@ export type Decisions = {
   decided: Decision[];
 };
 /** GET /api/repos/:repo/decisions/<path>: one decision, its file's blob and body, and whether this viewer may decide it. */
-export type DecisionPage = Decision & { oid: string; body: string; body_truncated: boolean; built_from: string | null; viewer: { can_decide: boolean } };
+export type DecisionPage = Decision & { oid: string; body: string; body_truncated: boolean; built_from: string | null; viewer: { can_decide: boolean; reason: "not_asked" | "no_write" | null } };
 
 export type StatusDoc = { path: string; branch: string; markdown: string | null; truncated: boolean; last: Commit | null };
 
@@ -744,6 +744,9 @@ export function readDecision(sql: SqlStorage, viewer: { login: string | null; ow
     body: truncated ? body.slice(0, -1) : body,
     body_truncated: truncated,
     built_from: metaGet(sql, "issues_from"),
-    viewer: { can_decide: viewer.write && askedOf(d, viewer) },
+    viewer: (() => {
+      const asked = askedOf(d, viewer);
+      return { can_decide: asked && viewer.write, reason: !asked ? "not_asked" : !viewer.write ? "no_write" : null };
+    })(),
   };
 }
