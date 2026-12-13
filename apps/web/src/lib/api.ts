@@ -488,15 +488,22 @@ interface ConversationBase {
   title: string;
   pull: boolean;
 }
+/** Provenance a push's feed row carries (apps/gateway/src/events/feed.ts `feedRow`): for whom, and its sessions. */
+export interface Provenance {
+  on_behalf_of?: { login: string } | string | null;
+  session?: string | null;
+  sessions?: (string | { url: string })[] | null;
+  sessions_truncated?: boolean;
+}
 export type GitEvent = EventBase &
   (
-    | {
+    | ({
         type: "ref.updated";
         ref: string;
         old: string;
         new: string;
         reason: LogEntry["reason"];
-      }
+      } & Provenance)
     | (ConversationBase & {
         type: "pull_request";
         revision?: number;

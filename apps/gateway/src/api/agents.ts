@@ -195,9 +195,12 @@ async function ownerOf(c: V3Ctx, write: boolean): Promise<Owner> {
 async function listMade(c: V3Ctx, me: AccountInfo): Promise<Response> {
   const pg = paging(c.url);
   const after = (c.url.searchParams.get("after") ?? "").toLowerCase();
-  const rows = await query<
-    { login: string; id: number; created_at: number; revoked: number }[]
-  >(c.env, "accounts", {
+  const rows = await query<{
+    login: string;
+    id: number;
+    created_at: number;
+    revoked: number;
+  }>(c.env, "accounts", {
     sql: "SELECT login, id, created_at, revoked FROM accounts WHERE creator_id = ? AND type = 'Bot' AND login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
     params: [
       me.id,

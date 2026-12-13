@@ -34,7 +34,7 @@ export const MAX_GROUP = 400;
 const SWEEP_BATCH = 200;
 
 type Kind = "run" | "job";
-interface Row {
+type Row = {
   kind: Kind;
   id: number;
   run_id: number;
@@ -42,7 +42,7 @@ interface Row {
   label: string;
   state: "running" | "pending";
   cancel: number;
-}
+};
 /** A run the runner should be told to cancel (cancel-in-progress replaced it). */
 export interface Notify {
   dispatchId: string;
@@ -60,9 +60,13 @@ const err = (status: number, message: string): CiError => ({
 
 function rowOf(s: CiStore, kind: Kind, id: number): Row | null {
   return (
-    (s.sql
-      .exec("SELECT * FROM ci_concurrency WHERE kind = ? AND id = ?", kind, id)
-      .toArray()[0] as unknown as Row) ?? null
+    s.sql
+      .exec<Row>(
+        "SELECT * FROM ci_concurrency WHERE kind = ? AND id = ?",
+        kind,
+        id,
+      )
+      .toArray()[0] ?? null
   );
 }
 
@@ -78,8 +82,8 @@ function finished(s: CiStore, r: Row): boolean {
 /** The group's live rows, dropping those whose run or job finished. */
 function live(s: CiStore, grp: string): Row[] {
   const rows = s.sql
-    .exec("SELECT * FROM ci_concurrency WHERE grp = ?", grp)
-    .toArray() as unknown as Row[];
+    .exec<Row>("SELECT * FROM ci_concurrency WHERE grp = ?", grp)
+    .toArray();
   return rows.filter((r) => {
     if (!finished(s, r)) return true;
     s.sql.exec(

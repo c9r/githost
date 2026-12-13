@@ -11,12 +11,26 @@ import {
   Client,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import type { Helpers, Principal } from "./types.ts";
+import { must, type Helpers, type Principal } from "./types.ts";
 
-type ToolOut = {
+/** A tool's result; `S` names the structured content the test reads (githost always sends it). */
+type ToolOut<S> = {
   content: { type: string; text?: string }[];
-  structuredContent?: any;
+  structuredContent: S;
   isError?: boolean;
+};
+/** A tool's refusal: the route's status and error, and a stale base's conflicts. */
+type ToolError = {
+  status: number;
+  error?: string;
+  details?: { conflicts?: { path: string }[] };
+};
+/** commit_files' answer. */
+type Committed = { commit: { sha: string }; page: string };
+/** A JSON-RPC response (or a JSON-RPC error); `Res` names the result the test reads. */
+type RpcAnswer<Res> = {
+  result?: Res;
+  error?: { code: number; data?: { requested?: string } };
 };
 
 const MODERN = "2026-07-28";
@@ -61,7 +75,7 @@ export async function run(t: Helpers): Promise<void> {
 
   /** One JSON-RPC request, raw: the status, the body and the subrequests it cost. */
   let seq = 0;
-  const rpc = async (
+  const rpc = async <Res = ToolOut<unknown>>(
     a: { token: string } | null,
     method: string,
     params: Record<string, unknown> = {},
@@ -83,7 +97,7 @@ export async function run(t: Helpers): Promise<void> {
       : params;
     const nameHdr: Record<string, string> =
       method === "tools/call" ? { "mcp-name": String(params.name) } : {};
-    const r = await call<any>("POST", "/mcp", {
+    const r = await call<RpcAnswer<Res> | null>("POST", "/mcp", {
       auth: a ? bearer(a) : null,
       headers: {
         accept: "application/json, text/event-stream",
@@ -99,17 +113,21 @@ export async function run(t: Helpers): Promise<void> {
     });
     return { ...r, cost: Number(r.headers.get("x-githost-subrequests")) };
   };
-  const tool = async (
+  const tool = async <S>(
     a: Principal,
     toolName: string,
     args: Record<string, unknown>,
   ) => {
-    const r = await rpc(a, "tools/call", { name: toolName, arguments: args });
+    const r = await rpc<ToolOut<S>>(a, "tools/call", {
+      name: toolName,
+      arguments: args,
+    });
+    const out = r.json?.result;
     expect(
-      r.status === 200 && r.json?.result,
+      r.status === 200 && out,
       `tools/call ${toolName} → ${r.status} ${r.text.slice(0, 300)}`,
     );
-    return { out: r.json.result as ToolOut, cost: r.cost };
+    return { out, cost: r.cost };
   };
   const client = async (a: Principal, modern: boolean) => {
     const c = new Client(
@@ -129,7 +147,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "mcp: commit_files makes an empty repository's first commit, as the agent",
     async () => {
-      const { out } = await tool(w, "commit_files", {
+      const { out } = await tool<Committed>(w, "commit_files", {
         repo,
         branch: "main",
         expect: null,
@@ -153,12 +171,13 @@ export async function run(t: Helpers): Promise<void> {
         ),
         `page ${out.structuredContent.page}`,
       );
-      const log = await ok<any>(
+      const log = await ok<{ agent: string; new: string }[]>(
         "GET",
         `/api/repos/${encodeURIComponent(repo)}/log?limit=1`,
       );
+      const last = must(log[0], "the log's latest entry");
       eq(
-        [log[0].agent, log[0].new],
+        [last.agent, last.new],
         [w.name, tip],
         "the log's agent is the caller",
       );
@@ -191,7 +210,7 @@ export async function run(t: Helpers): Promise<void> {
         const f = (await c.callTool({
           name: "read_file",
           arguments: { repo, path: "notes/a.md" },
-        })) as ToolOut;
+        })) as ToolOut<{ content: string; path: string }>;
         eq(
           [
             f.isError ?? false,
@@ -225,11 +244,11 @@ export async function run(t: Helpers): Promise<void> {
         const tr = (await c.callTool({
           name: "list_tree",
           arguments: { repo, recursive: true },
-        })) as ToolOut;
+        })) as ToolOut<{ entries: { path: string }[] }>;
         expect(!tr.isError, `list_tree ${tr.content[0]?.text}`);
         expect(
           tr.structuredContent.entries.some(
-            (e: { path: string }) => e.path === "projects/alpha/STATUS.md",
+            (e) => e.path === "projects/alpha/STATUS.md",
           ),
           "a recursive listing",
         );
@@ -239,19 +258,25 @@ export async function run(t: Helpers): Promise<void> {
     },
   );
 
-  // Each tool against its route: the same data, and exactly the route's subrequests.
+  // Each tool against its route: the same data, and exactly the route's subrequests. Each pick
+  // declares the shape it reads.
+  type Recorded = { status: { markdown: string } };
+  type Oid = { oid: string };
+  type Named = { name: string };
+  type Pull = { number: number; title: string; head: { ref: string } };
+  type Searched = { total_count: number; incomplete_results: boolean };
   const R = `/api/repos/${encodeURIComponent(repo)}`;
   const V = `/api/v3/repos/acceptance/${name}`;
-  const same = async (
+  const same = async <S, J>(
     toolName: string,
     args: Record<string, unknown>,
     route: string,
-    pick: (out: any) => unknown,
-    pickRoute: (j: any) => unknown,
+    pick: (out: S) => unknown,
+    pickRoute: (j: J) => unknown,
   ) => {
-    const { out, cost } = await tool(rd, toolName, args);
+    const { out, cost } = await tool<S>(rd, toolName, args);
     expect(!out.isError, `${toolName}: ${out.content[0]?.text?.slice(0, 300)}`);
-    const direct = await call<any>("GET", route, { auth: bearer(rd) });
+    const direct = await call<J>("GET", route, { auth: bearer(rd) });
     expect(direct.status === 200, `${route} → ${direct.status}`);
     eq(
       pick(out.structuredContent),
@@ -269,7 +294,11 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       // The record summary is computed after the push: wait for it.
       for (let i = 0; i < 100; i++) {
-        const r = await call<any>("GET", `${R}/record`, { auth: bearer(rd) });
+        const r = await call<{ pending: boolean; built_from: string | null }>(
+          "GET",
+          `${R}/record`,
+          { auth: bearer(rd) },
+        );
         if (r.status === 200 && !r.json.pending && r.json.built_from === tip)
           break;
         await new Promise((f) => setTimeout(f, 100));
@@ -278,51 +307,51 @@ export async function run(t: Helpers): Promise<void> {
         "record",
         { repo },
         `${R}/record`,
-        (o) => o.status.markdown,
-        (j) => j.status.markdown,
+        (o: Recorded) => o.status.markdown,
+        (j: Recorded) => j.status.markdown,
       );
       await same(
         "read_file",
         { repo, path: "STATUS.md" },
         `${R}/blob?path=STATUS.md`,
-        (o) => o.sha,
-        (j) => j.oid,
+        (o: { sha: string }) => o.sha,
+        (j: { oid: string }) => j.oid,
       );
       await same(
         "list_tree",
         { repo, path: "projects" },
         `${R}/tree?path=projects&limit=500`,
-        (o) => o.entries,
-        (j) => j.entries,
+        (o: { entries: unknown }) => o.entries,
+        (j: { entries: unknown }) => j.entries,
       );
       await same(
         "log",
         { repo },
         `${R}/commits?limit=30`,
-        (o) => o.commits.map((c: any) => c.oid),
-        (j) => j.map((c: any) => c.oid),
+        (o: { commits: Oid[] }) => o.commits.map((c) => c.oid),
+        (j: Oid[]) => j.map((c) => c.oid),
       );
       await same(
         "compare",
         { repo, base: tip, head: "main" },
         `${R}/compare?base=${tip}&head=main&per_page=30`,
-        (o) => o.status,
-        (j) => j.status,
+        (o: { status: string }) => o.status,
+        (j: { status: string }) => j.status,
       );
       await same(
         "repos",
         { limit: 100 },
         `/api/repos?limit=100`,
-        (o) =>
-          o.repositories.some((x: any) => x.name === repo || x.name === name),
-        (j) => j.some((x: any) => x.name === repo || x.name === name),
+        (o: { repositories: Named[] }) =>
+          o.repositories.some((x) => x.name === repo || x.name === name),
+        (j: Named[]) => j.some((x) => x.name === repo || x.name === name),
       );
       await same(
         "overlaps",
         { repo, path: "STATUS.md" },
         `${V}/overlaps?path=STATUS.md&per_page=50`,
-        (o) => o.overlaps,
-        (j) => j,
+        (o: { overlaps: unknown }) => o.overlaps,
+        (j: unknown) => j,
       );
     },
   );
@@ -334,8 +363,16 @@ export async function run(t: Helpers): Promise<void> {
       const dir = `${tmp}/mcp-${base}`;
       await sh("git", ["clone", "-q", remote(name, w), dir]);
       await git(dir, "push", "-q", "origin", "HEAD:refs/heads/topic");
-      const head = (await tool(w, "log", { repo, ref: "topic", limit: 1 })).out
-        .structuredContent.commits[0].oid;
+      const head = must(
+        (
+          await tool<{ commits: Oid[] }>(w, "log", {
+            repo,
+            ref: "topic",
+            limit: 1,
+          })
+        ).out.structuredContent.commits[0],
+        "topic's tip",
+      ).oid;
       const { out: c } = await tool(w, "commit_files", {
         repo,
         branch: "topic",
@@ -350,7 +387,7 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       expect(!c.isError, `topic commit ${c.content[0]?.text}`);
-      const pull = await ok<any>("POST", `${R}/pulls`, {
+      const pull = await ok<{ number: number }>("POST", `${R}/pulls`, {
         auth: bearer(w),
         body: { title: "Alpha's plan", head: "topic", base: "main" },
       });
@@ -358,20 +395,21 @@ export async function run(t: Helpers): Promise<void> {
         "pull_request",
         { repo, number: pull.number },
         `${R}/pulls/${pull.number}`,
-        (o) => [o.number, o.title, o.head.ref],
-        (j) => [j.number, j.title, j.head.ref],
+        (o: Pull) => [o.number, o.title, o.head.ref],
+        (j: Pull) => [j.number, j.title, j.head.ref],
       );
       await same(
         "pull_files",
         { repo, number: pull.number },
         `${R}/pulls/${pull.number}/files?per_page=30`,
-        (o) => o.files.map((f: any) => f.filename),
-        (j) => j.map((f: any) => f.filename),
+        (o: { files: { filename: string }[] }) =>
+          o.files.map((f) => f.filename),
+        (j: { filename: string }[]) => j.map((f) => f.filename),
       );
       const q = encodeURIComponent(`mcp repo:${repo}`);
       // The search index catches up after the push: compare once it has.
       for (let i = 0; i < 100; i++) {
-        const r = await call<any>(
+        const r = await call<Searched>(
           "GET",
           `/api/v3/search/code?q=${q}&per_page=30`,
           { auth: bearer(rd) },
@@ -388,8 +426,8 @@ export async function run(t: Helpers): Promise<void> {
         "search",
         { repo, query: "mcp" },
         `/api/v3/search/code?q=${q}&per_page=30`,
-        (o) => o.total_count,
-        (j) => j.total_count,
+        (o: Searched) => o.total_count,
+        (j: Searched) => j.total_count,
       );
     },
   );
@@ -397,9 +435,10 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "mcp: commit_files with a stale base is refused with what's there; a reader is refused",
     async () => {
-      const before = (await tool(w, "read_file", { repo, path: "STATUS.md" }))
-        .out.structuredContent.sha;
-      const { out: c1 } = await tool(w, "commit_files", {
+      const before = (
+        await tool<{ sha: string }>(w, "read_file", { repo, path: "STATUS.md" })
+      ).out.structuredContent.sha;
+      const { out: c1 } = await tool<Committed>(w, "commit_files", {
         repo,
         expect: tip,
         message: "status: busy",
@@ -408,7 +447,7 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       expect(!c1.isError, `first ${c1.content[0]?.text}`);
-      const { out: c2 } = await tool(w, "commit_files", {
+      const { out: c2 } = await tool<ToolError>(w, "commit_files", {
         repo,
         expect: tip,
         message: "status: stale",
@@ -421,7 +460,7 @@ export async function run(t: Helpers): Promise<void> {
         c2.structuredContent.details?.conflicts?.[0]?.path === "STATUS.md",
         `conflicts ${JSON.stringify(c2.structuredContent)}`,
       );
-      const { out: c3 } = await tool(rd, "commit_files", {
+      const { out: c3 } = await tool<ToolError>(rd, "commit_files", {
         repo,
         expect: c1.structuredContent.commit.sha,
         message: "x",
@@ -432,13 +471,13 @@ export async function run(t: Helpers): Promise<void> {
         [true, 403],
         "a reader can't commit",
       );
-      const o = await rpc(outsider, "tools/call", {
+      const o = await rpc<ToolOut<ToolError>>(outsider, "tools/call", {
         name: "read_file",
         arguments: { repo, path: "STATUS.md" },
       });
       expect(
         o.status === 200 &&
-          o.json.result.isError &&
+          o.json?.result?.isError &&
           [403, 404].includes(o.json.result.structuredContent.status),
         `an outsider reads nothing: ${o.text.slice(0, 200)}`,
       );
@@ -448,7 +487,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "mcp: bad arguments are tool errors, not protocol errors",
     async () => {
-      const { out: a } = await tool(rd, "read_file", {
+      const { out: a } = await tool<ToolError>(rd, "read_file", {
         repo: "no-slash",
         path: "x",
       });
@@ -459,7 +498,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       const { out: b } = await tool(rd, "log", { repo, limit: 1000 });
       eq(b.isError, true, "limit out of range");
-      const { out: c } = await tool(rd, "read_file", {
+      const { out: c } = await tool<ToolError>(rd, "read_file", {
         repo,
         path: "missing.md",
       });
@@ -584,7 +623,10 @@ export async function run(t: Helpers): Promise<void> {
       [404, -32601],
       "an unknown method",
     );
-    const disc = await rpc(rd, "server/discover");
+    const disc = await rpc<{ supportedVersions: string[] }>(
+      rd,
+      "server/discover",
+    );
     eq(
       [disc.status, disc.json?.result?.supportedVersions?.[0], disc.cost],
       [200, MODERN, 0],

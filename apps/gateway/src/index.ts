@@ -38,7 +38,7 @@ import {
 } from "./budget";
 import { consume } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
-import { type SearchEnv, type SearchMessage, withCtx } from "./search/seam";
+import { withCtx } from "./search/seam";
 
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
@@ -57,7 +57,9 @@ export { Account } from "./accounts/account";
 export { Inbox } from "./events/inbox";
 export { Tenant } from "./tenant";
 import { notifyConsumer, notifyDeliverConsumer } from "./events/notify";
+import { isDelivery } from "./events/inbox";
 import { deliveryConsumer, hooksConsumer } from "./hooks/deliver";
+import { isDeliveryMessage } from "./hooks/store";
 import { indexConsumer, Q, router } from "./events/queue";
 import { ciConsumer } from "./ci/consumer";
 import { collabConsumer } from "./pulls/consumer";
@@ -398,21 +400,63 @@ export const BINDINGS: Record<string, BindingKind> = {
   ANON_LIMITER: "service",
 };
 
-/** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are. */
-const searchConsumer: Consumer = (batch, env) =>
-  consume(batch as unknown as MessageBatch<SearchMessage>, env as SearchEnv);
+/** The search stream's consumer (src/search/consumer.ts) takes the router's `push` envelopes as they are (its `work` reads each body). */
+const searchConsumer: Consumer = (batch, env) => consume(batch, env);
 
 /** Each queue's consumer (src/events/queue.ts). */
 type Consumer = (batch: MessageBatch<QueueBody>, env: Env) => Promise<void>;
+
+/**
+ * A consumer of a queue whose bodies aren't QueueBody: each body is checked (`is`) before the
+ * consumer sees it. One of the wrong shape is retried on its own (on to the dead-letter queue),
+ * and logged; the rest of the batch goes on, so it can't hold good messages back.
+ */
+function checked<M>(
+  is: (b: unknown) => b is M,
+  consumer: (batch: MessageBatch<M>, env: Env) => Promise<void>,
+): Consumer {
+  return async (batch, env) => {
+    const all: readonly Message<unknown>[] = batch.messages;
+    const good: Message<M>[] = [];
+    for (const m of all) {
+      if (isMessageOf(m, is)) good.push(m);
+      else {
+        console.error(
+          `queue ${batch.queue}: message ${m.id} has a body of the wrong shape`,
+        );
+        m.retry();
+      }
+    }
+    if (good.length === 0) return;
+    return consumer(
+      {
+        messages: good,
+        queue: batch.queue,
+        metadata: batch.metadata,
+        retryAll: (o) => {
+          for (const m of good) m.retry(o);
+        },
+        ackAll: () => {
+          for (const m of good) m.ack();
+        },
+      },
+      env,
+    );
+  };
+}
+const isMessageOf = <M>(
+  m: Message<unknown>,
+  is: (b: unknown) => b is M,
+): m is Message<M> => is(m.body);
 export const CONSUMERS: Record<string, Consumer> = {
   [Q.events]: router,
   [Q.index]: indexConsumer,
   [Q.ci]: ciConsumer,
   [Q.collab]: collabConsumer,
   [Q.notify]: notifyConsumer,
-  [Q.notifyDeliver]: notifyDeliverConsumer as unknown as Consumer,
+  [Q.notifyDeliver]: checked(isDelivery, notifyDeliverConsumer),
   [Q.hooks]: hooksConsumer,
-  [Q.hookDeliveries]: deliveryConsumer as unknown as Consumer,
+  [Q.hookDeliveries]: checked(isDeliveryMessage, deliveryConsumer),
   [Q.search]: searchConsumer,
 };
 
