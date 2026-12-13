@@ -75,7 +75,7 @@ const reviews = openPulls.items.slice(0, REVIEWS_SHOWN);
 const moreReviews = openPulls.items.length > REVIEWS_SHOWN;
 const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== latest.author.name);
 ---
-<Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: repo, primary: true }}>
+<Layout title={repo.name} repo={{ name, tab: "code", code: "files", detail: repo, ...(openPulls.next === null ? { openPulls: openPulls.items.length } : {}), primary: true }}>
   <div class="cols">
     <div class="stack-lg main">
       {!tree ? (
