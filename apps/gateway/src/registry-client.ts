@@ -70,6 +70,11 @@ export async function lookupAccounts(
   return query(env, "accounts", accountsQuery(logins));
 }
 
+/** The directory page of repositories after a handle, optionally only those named (json list, lowercased): (after, [names], limit). By index (test/d1-plans.test.ts). */
+export const directoryReposSql = (named: boolean) =>
+  `SELECT r.handle, r.id, r.created_at, f.default_branch, f.pushed_at, f.description FROM repos r LEFT JOIN repo_facts f ON f.id = r.id
+          WHERE r.handle > ?${named ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`;
+
 /**
  * Every repository, by handle, for an administrator's `GET /api/repos` (the instance backup pages
  * through it): an instance-wide list is the directory's, not any tenant's. What only a tenant
@@ -90,8 +95,7 @@ export async function directoryRepoPage(
     pushed_at: number | null;
     description: string | null;
   }>(env, "accounts", {
-    sql: `SELECT r.handle, r.id, r.created_at, f.default_branch, f.pushed_at, f.description FROM repos r LEFT JOIN repo_facts f ON f.id = r.id
-          WHERE r.handle > ?${only !== "all" ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`,
+    sql: directoryReposSql(only !== "all"),
     params: [
       after,
       ...(only !== "all" ? [JSON.stringify(only)] : []),
