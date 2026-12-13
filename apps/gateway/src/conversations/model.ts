@@ -49,8 +49,8 @@ export type Subject = {
   author: Who | null;
   /** When it was opened; null when the index didn't find the commit that added the file. */
   created: string | null;
-  /** The later of its last change and its newest comment. */
-  updated: string;
+  /** The later of its last change and its newest comment; null when neither is known (a file subject's last change the index couldn't date). */
+  updated: string | null;
   comments: number;
   /** File subjects: the issue file, its project, and the branch it's read from (null: the default). */
   path: string | null;

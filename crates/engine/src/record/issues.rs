@@ -220,8 +220,9 @@ impl Rec<'_> {
             // And the commit that added each new comment: its author and time.
             let added: HashSet<String> = out.iter().filter(|f| (f["kind"] == "decision" || f["kind"] == "comment" || f["kind"] == "issue") && f.get("deleted").is_none() && f["new"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
             let grew: HashSet<String> = out.iter().filter(|f| f["feedback_added"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
-            // And who changed each one last: an asker's revision answers the feedback.
-            let changed: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision" && f.get("deleted").is_none()).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+            // And who changed each one last: an asker's revision answers the feedback, and an
+            // issue's or comment's time is its last change, not the push's tip.
+            let changed: HashSet<String> = out.iter().filter(|f| (f["kind"] == "decision" || f["kind"] == "issue" || f["kind"] == "comment") && f.get("deleted").is_none()).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
             for f in out.iter_mut() {
                 if let Some(o) = f.as_object_mut() {
                     o.remove("new");
@@ -286,7 +287,10 @@ impl Rec<'_> {
         // A rebuild knows nothing of who asked: find each decision's adding commit in history.
         // Nor who added each comment.
         let added: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision" || f["kind"] == "comment" || f["kind"] == "issue").filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
-        self.setters(head, None, &mut out, &Seek { added, ..Seek::default() })?;
+        // And each issue's and comment's last change: its time, which a rebuild must not take
+        // from the tip (null when the bounded walk doesn't reach it: unknown, never the tip's).
+        let changed: HashSet<String> = out.iter().filter(|f| f["kind"] == "comment" || f["kind"] == "issue").filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+        self.setters(head, None, &mut out, &Seek { added, changed, ..Seek::default() })?;
         Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "next": next, "truncated": truncated}))
     }
 
@@ -435,7 +439,8 @@ impl Rec<'_> {
         })
     }
 
-    /// Finds, for decision files in `out`, the commits that matter to the record, each as
+    /// Finds, for the files in `out` (decisions; issues and comments for `asked_by`, there
+    /// `added_by`, and `changed_by`), the commits that matter to the record, each as
     /// `{sha, subject, at, author}`, newest first:
     /// - `decided_by`, on every decision with `decided`: the commit whose file says `decided:
     ///   <value>` while none of its parents' does (a merge that only carries the value in is not
@@ -562,6 +567,9 @@ impl Rec<'_> {
             if (f["kind"] == "comment" || f["kind"] == "issue") && f.get("deleted").is_none() {
                 if seek.added.contains(&p) {
                     f["added_by"] = found.remove(&(p.clone(), "asked_by")).unwrap_or(Value::Null);
+                }
+                if seek.changed.contains(&p) {
+                    f["changed_by"] = found.remove(&(p.clone(), "changed_by")).unwrap_or(Value::Null);
                 }
                 continue;
             }

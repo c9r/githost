@@ -152,8 +152,8 @@ export type Card = {
   rank: string | null;
   assignees: string[];
   labels: string[];
-  /** When the index last saw it change. */
-  updated: string;
+  /** When the file last changed (its newest commit); null when unknown. */
+  updated: string | null;
   /** Read from its project's branch; null: the default branch. */
   branch: string | null;
   /** The issue its `parent:` names; title null when no issue is there. Null without one. */

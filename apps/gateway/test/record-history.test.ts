@@ -182,4 +182,69 @@ describe("issue history", () => {
       ).toBe(0);
     });
   });
+
+  it("dates each issue by its last change, and a rebuild keeps those times", async () => {
+    const stub = repoStub(env, `record-times-${Date.now()}`);
+    await stub.state(); // schema
+    await runInDurableObject(stub, (_: Repo, s) => {
+      const sql = s.storage.sql;
+      const commit = (at: number) => ({
+        sha: (++sha).toString(16).padStart(40, "0"),
+        subject: "c",
+        at,
+        author: { name: "ana", email: "ana@example.com" },
+      });
+      const card = (
+        path: string,
+        front: Record<string, string>,
+        at?: number,
+      ) => ({
+        ...file(path, front),
+        title: path,
+        changed_by: at === undefined ? null : commit(at),
+      });
+      const page = (files: RawIssueFile[]) =>
+        applyIssues(
+          sql,
+          {},
+          {
+            mode: "page",
+            next: null,
+            truncated: false,
+            sig: "s",
+            built_from: `rebuilt${sha}`,
+            sources: {},
+            at: 9_000_000_000_000, // the tip: never an issue's time
+            files,
+          },
+          who,
+        );
+      const times = () =>
+        Object.fromEntries(
+          sql
+            .exec<{ path: string; at: number }>(
+              "SELECT path, at FROM record_issues ORDER BY path",
+            )
+            .toArray()
+            .map((r) => [r.path, r.at]),
+        );
+      // Two pushes: a.md changed in the first, b.md in the second.
+      diff(sql, [card("issues/a.md", { state: "todo" }, 1_000)], []);
+      diff(sql, [card("issues/b.md", { state: "todo" }, 2_000)], []);
+      expect(times()).toEqual({ "issues/a.md": 1_000, "issues/b.md": 2_000 });
+      // A rebuild whose walk reaches neither keeps both times: same content, same time.
+      page([
+        card("issues/a.md", { state: "todo" }),
+        card("issues/b.md", { state: "todo" }),
+      ]);
+      expect(times()).toEqual({ "issues/a.md": 1_000, "issues/b.md": 2_000 });
+      // One the walk dates is dated by it; one it can't date, whose content changed, is unknown
+      // (0), never the tip's time.
+      page([
+        card("issues/a.md", { state: "doing" }),
+        card("issues/b.md", { state: "todo" }, 2_500),
+      ]);
+      expect(times()).toEqual({ "issues/a.md": 0, "issues/b.md": 2_500 });
+    });
+  });
 });

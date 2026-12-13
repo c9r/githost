@@ -109,7 +109,7 @@ const planParts = [...planText.matchAll(/<h2 id="([^"]+)">([\s\S]*?)<\/h2>/g)].m
 const openCols = board?.columns.filter((c) => c.value !== null).slice(0, -1) ?? [];
 const open = (board?.columns.filter((c) => c.value === null).reduce((n, c) => n + c.count, 0) ?? 0) + openCols.reduce((n, c) => n + c.count, 0);
 const waiting = openCols.length > 1 ? openCols.at(-1) : undefined;
-const changed = Math.max(0, ...(board?.columns.flatMap((c) => c.cards.map((k) => Date.parse(k.updated) || 0)) ?? []));
+const changed = Math.max(0, ...(board?.columns.flatMap((c) => c.cards.map((k) => (k.updated === null ? 0 : Date.parse(k.updated)) || 0)) ?? []));
 const me = Astro.locals.me?.name;
 // Reordering, here as on the board: its Move menu posts to the board page, which comes back there.
 const steer = steering && me !== undefined && canWrite ? { action: boardPath(name, path) } : undefined;

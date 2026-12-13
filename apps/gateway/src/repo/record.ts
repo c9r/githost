@@ -306,6 +306,8 @@ export type RawIssueFile =
       body_truncated: boolean;
       /** The commit that added the file: a diff's new issues, and every issue in a rebuild; null when not found. */
       added_by?: RawCommit | null | undefined;
+      /** The newest commit that changed the file (its time is the file's); null when the walk didn't reach it. */
+      changed_by?: RawCommit | null | undefined;
     }
   | {
       path: string;
@@ -322,6 +324,8 @@ export type RawIssueFile =
       body_truncated: boolean;
       /** The commit that added it: its author and time. Null when not found (then unknown, never guessed). */
       added_by?: RawCommit | null | undefined;
+      /** The newest commit that changed the file (its time is the file's); null when the walk didn't reach it. */
+      changed_by?: RawCommit | null | undefined;
     }
   | {
       path: string;
@@ -978,6 +982,35 @@ function keptAdder(
  * One index file's row, as a diff or a rebuild's page writes it (applyIssues), and as a commit
  * githost made notes it (noteCommitted): `at` and `builtFrom` are the pass's, or the commit's.
  */
+/**
+ * When an issue or comment file last changed: its `changed_by` commit, else the time kept for it
+ * when its stored content (title, front matter, body) is the same, else 0 (unknown).
+ */
+function fileTime(
+  sql: SqlStorage,
+  f:
+    | Extract<RawIssueFile, { kind: "issue" | "comment"; title: string }>
+    | Exclude<RawIssueFile, { deleted: true }>,
+): number {
+  if ("changed_by" in f && f.changed_by != null) return f.changed_by.at;
+  const kept = sql
+    .exec<{ at: number; title: string; front: string; body: string | null }>(
+      "SELECT at, title, front, body FROM record_issues WHERE path = ?",
+      f.path,
+    )
+    .toArray()[0];
+  return kept !== undefined &&
+    kept.title === f.title &&
+    kept.front === JSON.stringify(f.front) &&
+    kept.body === f.body + (f.body_truncated ? "\u0000" : "")
+    ? kept.at
+    : 0;
+}
+
+/** A stored time as ISO 8601; null for 0, unknown. */
+const when = (at: number): string | null =>
+  at > 0 ? new Date(at).toISOString() : null;
+
 function putIssueFile(
   sql: SqlStorage,
   table: string,
@@ -993,6 +1026,10 @@ function putIssueFile(
 ): void {
   const d = f.kind === "decision" ? f : undefined;
   const by = d?.decided_by ?? undefined;
+  // An issue's or comment's time is its last change: the commit that made it, else (a rebuild
+  // reading a file the walk didn't reach) the time kept for the same content, else 0, unknown.
+  // Never the tip's, which would date every file alike. A decision keeps the pass's time.
+  const time = d !== undefined ? at : fileTime(sql, f);
   // An issue's or comment's adding commit is kept where a decision's asker is: its author and time.
   const added =
     f.kind === "issue" || f.kind === "comment"
@@ -1019,7 +1056,7 @@ function putIssueFile(
     f.project,
     f.title,
     JSON.stringify(f.front),
-    at,
+    time,
     builtFrom,
     f.changed_keys === undefined ? null : JSON.stringify(f.changed_keys),
     f.kind,
@@ -1039,7 +1076,9 @@ function putIssueFile(
     asks.feedback === undefined ? null : JSON.stringify(asks.feedback.author),
     f.kind === "decision" ? null : (f.branch ?? null),
     f.kind === "comment" ? f.issue : null,
-    f.kind === "comment" ? commentSort(f.path, asks.asked?.at ?? at) : null,
+    f.kind === "comment"
+      ? commentSort(f.path, asks.asked?.at ?? (time > 0 ? time : at))
+      : null,
     f.kind === "issue" ? parentOf(sql, f.path, f.project, f.front) : null,
     f.kind === "issue"
       ? JSON.stringify(
@@ -1984,16 +2023,18 @@ export type Card = {
   rank: string | null;
   assignees: string[];
   labels: string[];
-  /** When the index last saw the file change (ISO 8601). */
-  updated: string;
+  /** When the file last changed: its newest commit's time (ISO 8601); null when unknown (docs/api/record.md "Times"). */
+  updated: string | null;
   /** The branch the card is read from: its project's branch (`project/{name}`) when it has one; null for the default branch. */
   branch: string | null;
   /** Its comments (shape C: the files in `<slug>/` beside it). */
   comments: number;
   /** The newest comment's author and time (by the commit that added it); null without comments, or when that commit wasn't found. */
   last_comment: Asker | null;
-  /** The later of `updated` and the newest comment's time (ISO 8601). */
-  activity: string /** The issue its `parent:` names (resolved, as the conversation reads it); title null when the index holds no issue there. Null without one. */;
+  /** The later of `updated` and the newest comment's time (ISO 8601); null when neither is known. */
+  activity:
+    | string
+    | null /** The issue its `parent:` names (resolved, as the conversation reads it); title null when the index holds no issue there. Null without one. */;
   parent: { path: string; title: string | null } | null;
   /** Its direct children: how many, and how many in the page schema's closed state (its state's last value). Null without children. */
   children: { total: number; closed: number } | null;
@@ -2152,7 +2193,7 @@ export function readBoard(
       rank: r.rnk,
       assignees: strings(front["assignees"]),
       labels: strings(front["labels"]),
-      updated: new Date(r.at).toISOString(),
+      updated: when(r.at),
       branch: r.branch,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
@@ -2310,7 +2351,7 @@ function cardTalk(
   return {
     comments: t?.n ?? 0,
     last_comment: t?.last ?? null,
-    activity: new Date(Math.max(at, t?.lastAt ?? 0)).toISOString(),
+    activity: when(Math.max(at, t?.lastAt ?? 0)),
   };
 }
 
@@ -2398,8 +2439,8 @@ export type Conversation = {
   front: Front;
   /** The branch it is read from: its project's branch when it has one; null for the default branch. */
   branch: string | null;
-  /** When the index last saw the file change (ISO 8601). */
-  updated: string;
+  /** When the file last changed (ISO 8601); null when unknown (docs/api/record.md "Times"). */
+  updated: string | null;
   opening: Entry;
   /** All its comments, past this page too. */
   count: number;
@@ -2538,7 +2579,7 @@ export function readConversation(
     title: issue.title,
     front: JSON.parse(issue.front) as Front,
     branch: issue.branch,
-    updated: new Date(issue.at).toISOString(),
+    updated: when(issue.at),
     opening: entryOf(issue),
     count,
     comments,
@@ -2643,7 +2684,7 @@ function readAssigned(
       rank: one(order),
       assignees: strings(front["assignees"]),
       labels: strings(front["labels"]),
-      updated: new Date(r.at).toISOString(),
+      updated: when(r.at),
       branch: r.branch,
       ...cardTalk(talk.get(r.path), r.at),
       ...family(r),
