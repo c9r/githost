@@ -283,9 +283,12 @@ export class PushService {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const i = process.argv.indexOf("--port");
-  const port = i >= 0 ? Number(process.argv[i + 1]) : 0;
+/** Serve a PushService on loopback (port 0: any free one); `close` stops it. */
+export async function listenPushService(port = 0): Promise<{
+  svc: PushService;
+  close: () => Promise<void>;
+}> {
+  let svc = new PushService("http://127.0.0.1:0");
   const serve = async (
     req: IncomingMessage,
     res: ServerResponse,
@@ -313,11 +316,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       res.end(String(e));
     });
   });
-  let svc = new PushService("http://127.0.0.1:0");
-  server.listen(port, "127.0.0.1", () => {
-    const a = server.address();
-    const p = typeof a === "object" && a !== null ? a.port : port;
-    svc = new PushService(`http://127.0.0.1:${p}`);
-    console.log(`push service ready on http://127.0.0.1:${p}`);
-  });
+  await new Promise<void>((resolve) =>
+    server.listen(port, "127.0.0.1", resolve),
+  );
+  const a = server.address();
+  svc = new PushService(
+    `http://127.0.0.1:${typeof a === "object" && a !== null ? a.port : port}`,
+  );
+  return {
+    svc,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const i = process.argv.indexOf("--port");
+  const { svc } = await listenPushService(
+    i >= 0 ? Number(process.argv[i + 1]) : 0,
+  );
+  console.log(`push service ready on ${svc.origin}`);
 }
