@@ -39,9 +39,19 @@ const crumbs = [
   ...(section === undefined ? [] : [{ label: section.label, href: sectionHome?.href ?? "/docs" }]),
 ];
 const h2s = page.headings.filter((h) => h.depth === 2);
-const toc = h2s.length >= 3 ? page.headings.filter((h) => h.depth <= 3) : [];
+// "On this page": the h2s; an h3 shows only while the reader is in its h2 (the script below).
+let under = "";
+const toc =
+  h2s.length >= 3
+    ? page.headings
+        .filter((h) => h.depth <= 3)
+        .map((h) => {
+          if (h.depth === 2) under = h.slug;
+          return { ...h, under };
+        })
+    : [];
 ---
-<Layout title={page.id === "index" ? "Docs" : `${page.title} · Docs`} crumbs={page.id === "index" ? [] : crumbs}>
+<Layout title={page.id === "index" ? "Docs" : `${page.title} · Docs`} description={page.description} crumbs={page.id === "index" ? [] : crumbs}>
   <div class:list={["docs", { "has-toc": toc.length > 0 }]}>
     <aside class="docs-side">
       <DocsSearch />
@@ -60,7 +70,7 @@ const toc = h2s.length >= 3 ? page.headings.filter((h) => h.depth <= 3) : [];
         <nav class="docs-toc" aria-labelledby="docs-toc-title">
           <h2 id="docs-toc-title">On this page</h2>
           <ul>
-            {toc.map((h) => <li class={`d${h.depth}`}><a href={`#${h.slug}`}>{h.text}</a></li>)}
+            {toc.map((h) => <li class={`d${h.depth}`} data-under={h.depth === 3 ? h.under : undefined}><a href={`#${h.slug}`}>{h.text}</a></li>)}
           </ul>
         </nav>
       )}
@@ -107,7 +117,14 @@ const toc = h2s.length >= 3 ? page.headings.filter((h) => h.depth <= 3) : [];
     const mark = () => {
       let cur: HTMLElement | undefined;
       for (const h of heads) if (h.getBoundingClientRect().top < 120) cur = h;
-      for (const [id, a] of links) a.toggleAttribute("data-current", id === cur?.id);
+      // The h2 the reader is in: the current heading's own, or the one its h3 sits under.
+      const item = cur === undefined ? undefined : links.get(cur.id)?.parentElement;
+      const section = item?.dataset.under ?? cur?.id;
+      for (const [id, a] of links) {
+        a.toggleAttribute("data-current", id === cur?.id);
+        const li = a.parentElement;
+        if (li?.dataset.under !== undefined) li.toggleAttribute("data-open", li.dataset.under === section);
+      }
     };
     addEventListener("scroll", mark, { passive: true });
     mark();

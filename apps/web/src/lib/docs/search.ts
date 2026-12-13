@@ -36,7 +36,26 @@ interface Pattern {
   has: string;
   /** The word's first run of letters and digits: some word of a matching section starts with it. */
   first: string;
+  /** The stem, hyphens and spaces out: a match that is the stem plus an ending (WHOLE) is the
+   *  word itself; any longer is only a prefix ("pat" in "path"). */
+  bare: string;
 }
+/** Endings that keep a word itself: "tokens", "refused", "PATs", "merging". */
+const WHOLE = new Set([
+  "",
+  "s",
+  "es",
+  "e",
+  "d",
+  "ed",
+  "ing",
+  "al",
+  "er",
+  "ers",
+]);
+/** 1 for a whole-word match, 0.5 for a prefix of a longer word. */
+const weight = (p: Pattern, captured: string): number =>
+  WHOLE.has(captured.replace(/[- ]/g, "").slice(p.bare.length)) ? 1 : 0.5;
 function pattern(word: string): Pattern {
   let stem = word;
   if (stem.length > 4) stem = stem.replace(/(?:ing|ed|es|s|al)$/, "");
@@ -51,6 +70,7 @@ function pattern(word: string): Pattern {
   const first = stem.split(/[^\p{L}\p{N}]+/u).find((x) => x !== "") ?? stem;
   return {
     first,
+    bare: stem.replace(/[- ]/g, ""),
     re: new RegExp(`(?:^|[^\\p{L}\\p{N}])(${body}[\\p{L}\\p{N}]*)`, "gu"),
     has,
   };
@@ -128,10 +148,9 @@ export function search(index: SearchIndex, q: string, limit = 20): Result {
       const inTitle = test(p, s.title);
       const inHeading = test(p, s.heading);
       const inText = count(p, s.text, 3);
-      if (!inTitle && !inHeading && inText === 0) continue;
+      if (inTitle === 0 && inHeading === 0 && inText === 0) continue;
       matched++;
-      score +=
-        (inTitle ? (r.d === 1 ? 12 : 4) : 0) + (inHeading ? 8 : 0) + inText;
+      score += inTitle * (r.d === 1 ? 12 : 4) + inHeading * 8 + inText;
     }
     if (matched === 0) continue;
     if (phrase !== undefined) {
@@ -176,18 +195,25 @@ export function search(index: SearchIndex, q: string, limit = 20): Result {
   };
 }
 
-function test(p: Pattern, s: string): boolean {
-  if (!s.includes(p.has)) return false;
+/** The best match of the pattern in a text: 1 whole word, 0.5 a prefix, 0 none. */
+function test(p: Pattern, s: string): number {
+  if (!s.includes(p.has)) return 0;
   p.re.lastIndex = 0;
-  return p.re.test(s);
+  let best = 0;
+  for (let m = p.re.exec(s); m !== null && best < 1; m = p.re.exec(s))
+    best = Math.max(best, weight(p, m[1]!));
+  return best;
 }
 
+/** Matches in a text, each weighed as in test(), the first `max` of them. */
 function count(p: Pattern, s: string, max: number): number {
   if (!s.includes(p.has)) return 0;
   p.re.lastIndex = 0;
   let n = 0;
-  while (n < max && p.re.exec(s) !== null) n++;
-  return n;
+  let sum = 0;
+  for (let m = p.re.exec(s); m !== null && n < max; m = p.re.exec(s), n++)
+    sum += weight(p, m[1]!);
+  return sum;
 }
 
 /** About 180 characters around the first match, cut at word boundaries, matches marked. */
