@@ -33,6 +33,40 @@ export interface Envelope {
   payload: Record<string, unknown>;
 }
 
+/**
+ * A queue message's body as an envelope, or undefined when it can't be one (no id, no repository).
+ * Bodies are any producer's JSON: what triggering reads is checked here, once. An envelope
+ * without an actor or a payload reads as one with neither: no login, nothing in it.
+ */
+export function envelopeOf(body: unknown): Envelope | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const { id, type, action, repo, actor, payload } = body as Record<
+    string,
+    unknown
+  >;
+  const full =
+    typeof repo === "object" && repo !== null && "full_name" in repo
+      ? repo.full_name
+      : undefined;
+  if (typeof id !== "string" || typeof full !== "string" || full === "")
+    return undefined;
+  const login =
+    typeof actor === "object" && actor !== null && "login" in actor
+      ? actor.login
+      : undefined;
+  return {
+    id,
+    type: typeof type === "string" ? type : "",
+    action: typeof action === "string" ? action : null,
+    repo: { full_name: full },
+    actor: { login: typeof login === "string" ? login : "" },
+    payload:
+      typeof payload === "object" && payload !== null && !Array.isArray(payload)
+        ? (payload as Record<string, unknown>)
+        : {},
+  };
+}
+
 type NewDispatch = Omit<Dispatch, "dispatchId">;
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -62,15 +96,15 @@ function mergeGroupOf(p: Record<string, unknown>) {
  */
 export function cancelFor(ev: Envelope): { ref: string } | undefined {
   if (ev.type !== "merge_group" || ev.action !== "destroyed") return undefined;
-  const m = mergeGroupOf(ev.payload ?? {});
+  const m = mergeGroupOf(ev.payload);
   return m !== undefined ? { ref: m.head_ref } : undefined;
 }
 
 /** The dispatch an event asks for, or undefined when it can't start a workflow. Pure. */
 export function dispatchFor(ev: Envelope): NewDispatch | undefined {
-  const p = ev.payload ?? {};
+  const p = ev.payload;
   // As on GitHub: what a job's GITHUB_TOKEN does starts no workflow runs (no loops).
-  if (ev.actor?.login === JOB_ACTOR) return undefined;
+  if (ev.actor.login === JOB_ACTOR) return undefined;
   if (ev.type === "push") {
     const ref = typeof p.ref === "string" ? p.ref : "";
     const after = typeof p.after === "string" ? p.after : "";
@@ -230,14 +264,13 @@ export async function ciConsumer(
   );
   const byRepo = new Map<string, Item[]>();
   for (const msg of batch.messages) {
-    const ev = msg.body as Envelope;
-    const ok =
-      typeof ev === "object" &&
-      ev !== null &&
-      typeof ev.id === "string" &&
-      (ev.repo?.full_name ?? "") !== "";
-    const d = ok ? dispatchFor(ev) : undefined;
-    const c = ok && d === undefined ? cancelFor(ev) : undefined;
+    const ev = envelopeOf(msg.body);
+    if (ev === undefined) {
+      msg.ack();
+      continue;
+    }
+    const d = dispatchFor(ev);
+    const c = d === undefined ? cancelFor(ev) : undefined;
     const work =
       d !== undefined
         ? { dispatch: d }
