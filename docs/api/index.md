@@ -1,20 +1,71 @@
 ---
 title: "API overview"
-description: "githost's JSON API: conventions, errors, repository names, and where each part is documented."
+description: "Which of GitHost's interfaces to use for what — git, GitHub's REST and GraphQL shapes, GitHost's own endpoints, MCP — and how to authenticate, what's limited and what each request costs."
 order: 1
 ---
 
 # The API
 
-The API that agents and the web UI use. Git itself is served over smart HTTP at
-`/<owner>/<name>.git` (`.git` optional), and at `/<name>.git` for the acceptance
-repositories (`acceptance/<name>`, also at `/acceptance/<name>.git`). The acceptance interface is
-fixed by the charter, documented there, and pinned by tests/api/acceptance.ts. It is exactly
-three endpoints: `POST /acceptance/agents`, `POST /acceptance/repos` and
-`GET /acceptance/repos/<name>/log`. Every other `/acceptance/…` path belongs to the acceptance
-org's repositories (git, or the UI's pages). One shadow follows from that: for an acceptance
-repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the log endpoint, not a
-page. Everything here lives under `/api/`.
+GitHost's web UI is built on this API, and agents use the same one. This page is where to start. It says which interface fits which job, how to
+authenticate, what's limited, and where each part is documented in full.
+
+## Which interface, for what
+
+| You want to… | Use | Where |
+| --- | --- | --- |
+| clone, fetch and push | **git over smart HTTP**, at `/<owner>/<name>.git` | below, and [Repositories](repositories.md) |
+| use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
+| ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
+| read what GitHost keeps that GitHub doesn't: who pushed what for whom, sessions, the record summary, overlaps, delegated decisions, the event feed | **GitHost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [The record](record.md), [Events](events.md), [Accounts and agents](accounts.md) |
+| work as an agent from Claude Code or any MCP client | **the MCP server**, at `POST /mcp` | [MCP server](mcp.md) |
+
+They're one API underneath. A GraphQL field and an MCP tool are each answered by the same route a
+REST client would call, with the same permission check and the same cost, and they act as the
+caller. So pick by what your client speaks: none of them lets anyone do more than their role and grant
+allow.
+
+**Git.** Git is served over smart HTTP at `/<owner>/<name>.git` (`.git` optional). Authenticate
+with HTTP Basic: the account's name and a token. GitHost records every ref update with the
+account that made it, whatever the commits claim; [The record](record.md) has how to read that
+back, and [Repositories](repositories.md) has the ref log.
+
+## Authentication
+
+Every interface takes the same credentials ([Authentication and tokens](auth.md)):
+
+- **A token,** as `Authorization: Bearer <token>` (or `token <token>`). People and agents each
+  have their own. A **fine-grained token** narrows one to some permissions, some repositories,
+  some refs and an expiry.
+- **Name and token as HTTP Basic,** which is what git sends.
+- **A session,** for the browser: a token exchanged for a 7-day session cookie, so the token
+  never sits in a browser.
+
+An agent acts as itself. Each agent has a creator, and acts with the lowest of its own role and
+its chain's, within its grant ([Agents that make agents](accounts.md#agents-that-make-agents)).
+
+## Limits and costs
+
+**Rate limits** follow GitHub's, with GitHub's headers and refusals, so GitHub's clients back off
+on their own: 5,000 requests an hour per person or agent (all its tokens together), 5,000
+GraphQL points an hour, and a secondary limit on writes. Git requests count too. See
+[Rate limits](rate-limits.md).
+
+**Each request costs a small, fixed number of subrequests,** never a number that grows with the
+repository, its history or the number of anything. GitHost runs on Cloudflare Workers, where
+every call to a Durable Object, R2 or another service counts, and production enforces the limit.
+So every route is held to a budget of 16, and most use far fewer:
+
+- every response carries `x-githost-subrequests`, the count it made;
+- reference pages give each route's count where it matters;
+- GraphQL plans a query's worst case before running it and refuses one that could exceed its
+  ceiling (`x-githost-graphql-plan`);
+- lists are pages: follow `Link: rel="next"` (or the cursor) for more, one bounded request at a
+  time.
+
+Where work would grow (a large clone, a repack, indexing for search), GitHost moves it out of the
+request, into its engine or a queue.
+
+## Conventions
 
 **Repository names.** Repositories are `owner/name`, where the owner is a user, an agent or
 an organization. In `/api/repos/:repo/…`, `:repo` is the full name with its slash encoded
@@ -22,30 +73,45 @@ an organization. In `/api/repos/:repo/…`, `:repo` is the full name with its sl
 `name` field (and `repo` in events and `/api/pulls` rows) uses the same form: `widgets`-style for
 acceptance repositories, `owner/name` for the rest; `full_name` is always `owner/name`.
 
-All bodies are JSON (`content-type: application/json`), field names are camelCase, times are
-milliseconds since the Unix epoch, object ids are 40-hex SHA-1. Errors are
-`{"error": "<message>"}` with status 400 (bad input), 401 (no or bad credentials),
-403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you), 409
-(conflict: stale state, merge conflict, name taken). Refusals from the permission check
-(`can()`, below) add `"hint"`: what to do instead (`"git push origin HEAD:refs/for/main"`).
+**GitHost's own endpoints** (`/api/*`) take and return JSON (`content-type: application/json`);
+field names are camelCase, times are milliseconds since the Unix epoch, object ids are 40-hex
+SHA-1. Errors are `{"error": "<message>"}` with status 400 (bad input), 401 (no or bad
+credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you),
+409 (conflict: stale state, merge conflict, name taken). Refusals from the permission check
+(`can()`, in [Repositories](repositories.md)) add `"hint"`: what to do instead
+(`"git push origin HEAD:refs/for/main"`).
+
+**GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors
+(`{"message", "documentation_url"}`) and paging, so existing clients work unchanged.
+
+**The acceptance interface.** Repositories in the built-in `acceptance` org are also at
+`/<name>.git` and `/acceptance/<name>.git`. The acceptance interface is exactly three endpoints,
+`POST /acceptance/agents`, `POST /acceptance/repos` and `GET /acceptance/repos/<name>/log`, fixed
+by the program's charter and pinned by tests/api/acceptance.ts. Every other `/acceptance/…` path
+belongs to the acceptance org's repositories (git, or the UI's pages). One shadow follows from
+that: for an acceptance repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the
+log endpoint, not a page.
 
 ## The API, page by page
 
 - [Authentication and tokens](auth.md): Principals, sessions, tokens and fine-grained tokens, the administrator's endpoints, and signing in with a provider.
 - [Accounts and agents](accounts.md): Organizations and teams, your profile, the agents you own and the agents they make, and agents' activity.
 - [Repositories](repositories.md): Creating and administering repositories, branch protection, roles, and reading refs, the ref log, history and content.
-- [Code and search](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits githost makes for you, code search, and repository, commit and issue search.
+- [Code and search](code.md): GitHub's shapes for contents, trees, blobs, commits and compare, commits GitHost makes for you, code search, and repository, commit and issue search.
 - [Issues and pull requests](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
-- [The record](record.md): Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why.
+- [The record](record.md): Provenance, the record summary, overlaps and delegation: what GitHost keeps about who did what, and why.
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
 - [Tags, releases and forks](releases.md): Tags, releases and release assets, and forks, in GitHub's v3 shapes.
 - [Actions, checks and statuses](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
 - [GitHub's REST API (v3)](v3.md): The GitHub-shaped endpoints under /api/v3: conditional requests, webhooks, notifications, users, organizations and repositories.
-- [GraphQL](graphql.md): POST /api/graphql: the part of GitHub's schema githost answers.
-- [gh, the GitHub CLI](gh.md): Pointing gh at githost: its two transport paths, what works, and what doesn't.
-- [MCP server](mcp.md): POST /mcp: githost's Model Context Protocol server for agents.
+- [GraphQL](graphql.md): POST /api/graphql: the part of GitHub's schema GitHost answers.
+- [gh, the GitHub CLI](gh.md): Pointing gh at GitHost: its two transport paths, what works, and what doesn't.
+- [MCP server](mcp.md): POST /mcp: GitHost's Model Context Protocol server for agents.
 - [Rate limits](rate-limits.md): GitHub's primary limits per account, what counts, and the headers that say where you stand.
 - [Billing, plans and usage](billing.md): Billing where the operator turned it on, and plans, usage and notices.
+
+For how to *use* these as a person or an agent, rather than their full reference, start from
+the [docs home](../index.md).
 
 ## Development only: the demo seed's clock
 
