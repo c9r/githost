@@ -108,6 +108,59 @@ fn respond_api(req: tiny_http::Request, out: api::Out) {
     }
 }
 
+/// What this process holds in memory, in bytes (0 where the platform doesn't say). `rss` counts
+/// mapped pack files' pages, which are file-backed and reclaimable; `anon` is what isn't (Linux
+/// RssAnon; macOS phys_footprint), the part a container's memory must hold. `*_peak`: the most
+/// since the process started.
+#[derive(serde::Serialize, Default)]
+struct Memory {
+    rss: u64,
+    rss_peak: u64,
+    anon: u64,
+    anon_peak: u64,
+}
+
+#[cfg(target_os = "linux")]
+fn memory() -> Memory {
+    // /proc/self/status, in kB: VmRSS, VmHWM (its peak), RssAnon. No peak for RssAnon.
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let kb = |key: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(key).and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok()))
+            .map_or(0, |k| k * 1024)
+    };
+    Memory { rss: kb("VmRSS:"), rss_peak: kb("VmHWM:"), anon: kb("RssAnon:"), anon_peak: 0 }
+}
+
+#[cfg(target_os = "macos")]
+fn memory() -> Memory {
+    let mut m = Memory::default();
+    // SAFETY: each call fills at most the zeroed struct it's given, for this process.
+    unsafe {
+        let mut task: libc::proc_taskinfo = std::mem::zeroed();
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        if libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKINFO, 0, (&raw mut task).cast(), size) == size {
+            m.rss = task.pti_resident_size;
+        }
+        let mut u: libc::rusage = std::mem::zeroed();
+        if libc::getrusage(libc::RUSAGE_SELF, &mut u) == 0 {
+            m.rss_peak = u.ru_maxrss.max(0) as u64; // bytes on macOS
+        }
+        let mut ri: libc::rusage_info_v4 = std::mem::zeroed();
+        if libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, (&raw mut ri).cast()) == 0 {
+            m.anon = ri.ri_phys_footprint;
+            m.anon_peak = ri.ri_lifetime_max_phys_footprint;
+        }
+    }
+    m
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn memory() -> Memory {
+    Memory::default()
+}
+
 fn header<'a>(req: &'a tiny_http::Request, name: &'static str) -> Option<&'a str> {
     req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
 }
@@ -121,6 +174,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     if header(&req, "x-githost-secret") != Some(cfg.secret.as_str()) {
         respond_json(req, 403, &serde_json::json!({"error": "forbidden"}));
         return;
+    }
+    // What the engine holds in memory now and at most since it started (engine-ceiling: a
+    // container's size is the peak of what it serves).
+    if url == "/memory" {
+        return respond_json(req, 200, &serde_json::json!(memory()));
     }
     let parts: Vec<&str> = url.trim_start_matches('/').split('/').collect();
     if let ["repos", repo, "search", op] = parts.as_slice() {
@@ -1419,6 +1477,11 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
 
 /// Write counted objects as a pack: entries and deltas copied from the stored packs, a delta
 /// whose base isn't in the set sent as its base object (never thin).
+/// Write `counts` as a pack, one entry per chunk: each entry carries its object's compressed bytes
+/// until it's written, so a chunk of 50 held 50 objects at once, and a repack of big blobs held
+/// about 1.8x the bytes it merged. One per chunk holds about the largest object (program
+/// notebooks/engine-ceiling.md: a 453 MB merge of 48 MiB blobs, +723 MiB at 50, +63 MiB at 1;
+/// a fetch of 59k objects about 20% slower on this machine, with one vCPU in production).
 fn write_counts(db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>, out: &mut dyn Write) -> Res<()> {
     let num = counts.len() as u32;
     let entries = gix_pack::data::output::entry::iter_from_counts(
@@ -1429,7 +1492,7 @@ fn write_counts(db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count
             thread_limit: None,
             mode: gix_pack::data::output::entry::iter_from_counts::Mode::PackCopyAndBaseObjects,
             allow_thin_pack: false,
-            chunk_size: 50,
+            chunk_size: 1,
             version: gix_pack::data::Version::V2,
             ..Default::default()
         },
@@ -1524,8 +1587,9 @@ struct RepackReq {
 }
 
 /// The repack merge cap R_max in bytes: GITHOST_REPACK_MAX_BYTES, else 4 GiB, the gateway's
-/// default (apps/gateway/src/packstore.ts REPACK_MAX_BYTES). A merge's memory is about twice
-/// the bytes it merges for big blobs.
+/// default (apps/gateway/src/packstore.ts REPACK_MAX_BYTES). A merge is copied an entry at a time
+/// (write_counts), so the cap bounds the disk a merge needs (its inputs and its output) and its
+/// time, not its memory.
 fn repack_max() -> u64 {
     std::env::var("GITHOST_REPACK_MAX_BYTES").ok().and_then(|v| v.parse().ok()).filter(|&v| v > 0).unwrap_or(4 << 30)
 }
