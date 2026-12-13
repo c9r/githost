@@ -64,10 +64,10 @@ function history() {
 /** Engine `log`: newest first by commit time from `start`, at most `limit`; counts what it walks. */
 function engine(g: Map<string, Node>, calls: number[]) {
   return async (req: Request) => {
-    const { start, limit } = (await req.json()) as {
+    const { start, limit } = await req.json<{
       start: string[];
       limit: number;
-    };
+    }>();
     const heap = [...new Set(start)];
     const seen = new Set(heap);
     const out: EngineCommit[] = [];
@@ -128,7 +128,10 @@ function harness(repo: string, g: Map<string, Node>) {
       get: (t, k) => {
         const v: unknown = Reflect.get(t, k);
         return typeof v === "function" && k !== "then"
-          ? (...a: unknown[]) => (used++, Reflect.apply(v, t, a))
+          ? (...a: unknown[]): unknown => {
+              used++;
+              return Reflect.apply(v, t, a);
+            }
           : v;
       },
     });

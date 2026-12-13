@@ -3,7 +3,8 @@
 // 304s alone), the admin exemption, verify() without a meter counting nothing (git), and
 // GraphQL's cost in points. The HTTP side is tests/api/limits.ts.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
+import { stringContaining } from "./matchers";
 import { getOperationAST, parse } from "graphql";
 import {
   charge,
@@ -151,7 +152,7 @@ describe("verify() and authorize()", () => {
       headers: ADMIN,
       body: JSON.stringify({ name }),
     });
-    return ((await r.json()) as { token: string }).token;
+    return (await r.json<{ token: string }>()).token;
   }
 
   it("count only with a meter: git and the UI's routes call verify() without one", async () => {
@@ -261,13 +262,14 @@ describe("verify() and authorize()", () => {
         `job:${j.run}:${j.job}:1:core`,
       );
     });
-    const err = await metered(core(), () => authorize(env, h, rn)).catch(
-      (e) => e,
-    );
+    const err: unknown = await metered(core(), () =>
+      authorize(env, h, rn),
+    ).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RateLimited);
+    assert(err instanceof RateLimited, "not rate limited");
     expect([err.status, err.message]).toEqual([
       403,
-      expect.stringContaining("API rate limit exceeded for installation"),
+      stringContaining("API rate limit exceeded for installation"),
     ]);
     // Without a meter (git), the job still works.
     expect((await authorize(env, h, rn)).can("contents:read").ok).toBe(true);

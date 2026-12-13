@@ -215,20 +215,20 @@ describe("GET /search/issues and /search/commits need repo:", () => {
       headers: ADMIN,
       body: JSON.stringify({ name: "sr-writer" }),
     });
-    const w = (await (
+    const w = await (
       await SELF.fetch("http://h/acceptance/agents", {
         method: "POST",
         headers: ADMIN,
         body: JSON.stringify({ name: "sr-outsider" }),
       })
-    ).json()) as { token: string };
-    const writer = (await (
+    ).json<{ token: string }>();
+    const writer = await (
       await SELF.fetch("http://h/acceptance/agents", {
         method: "POST",
         headers: ADMIN,
         body: JSON.stringify({ name: "sr-writer2" }),
       })
-    ).json()) as { token: string };
+    ).json<{ token: string }>();
     expect(
       (
         await SELF.fetch("http://h/acceptance/repos", {
@@ -257,7 +257,7 @@ describe("GET /search/issues and /search/commits need repo:", () => {
         headers: as(writer.token),
       });
       expect(r.status, kind).toBe(422);
-      const b = (await r.json()) as {
+      const b = await r.json<{
         message: string;
         errors: {
           resource: string;
@@ -265,7 +265,7 @@ describe("GET /search/issues and /search/commits need repo:", () => {
           code: string;
           message: string;
         }[];
-      };
+      }>();
       expect(b.message).toBe("Validation Failed");
       const [err] = b.errors;
       if (err === undefined) throw new Error(`${kind}: no error in the 422`);
@@ -281,22 +281,22 @@ describe("GET /search/issues and /search/commits need repo:", () => {
       { headers: as(writer.token) },
     );
     expect(ok.status).toBe(200);
-    const body = (await ok.json()) as {
+    const body = await ok.json<{
       total_count: number;
       items: { title: string; repository: { full_name: string } }[];
-    };
+    }>();
     expect(body.total_count).toBe(1);
     expect(body.items[0]).toMatchObject({
       title: "Quokka sighting",
       repository: { full_name: "acceptance/sr-api" },
     });
     // @me is the caller.
-    const mine = (await (
+    const mine = await (
       await SELF.fetch(
         "http://h/api/v3/search/issues?q=author:@me+repo:sr-api",
         { headers: as(writer.token) },
       )
-    ).json()) as { total_count: number };
+    ).json<{ total_count: number }>();
     expect(mine.total_count).toBe(1);
     // An outsider can't search it (422, as GitHub); anonymous gets 401; six repo: are too many.
     expect(

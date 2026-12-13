@@ -25,15 +25,15 @@ const call = (
   });
 
 it("a fine-grained token can't rotate itself into a full-access token", async () => {
-  const u = (await (
+  const u = await (
     await call("POST", "/api/users", ADMIN, { login: "narrow-ana" })
-  ).json()) as { token: string };
+  ).json<{ token: string }>();
   const minted = await call("POST", "/api/v3/user/tokens", as(u.token), {
     name: "narrow",
     permissions: { metadata: "read" },
   });
   expect(minted.status).toBe(201);
-  const narrow = ((await minted.json()) as { token: string }).token;
+  const narrow = (await minted.json<{ token: string }>()).token;
   expect((await call("GET", "/api/v3/user", as(narrow))).status).toBe(200);
 
   const r = await call("POST", "/api/principals/narrow-ana/token", as(narrow));

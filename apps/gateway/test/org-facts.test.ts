@@ -9,7 +9,7 @@ import { OWNER_FACTS_MS, type Repo } from "../src/repo";
 
 const ADMIN = { authorization: "Bearer test-admin" };
 
-async function call(
+async function call<T = unknown>(
   method: string,
   path: string,
   body?: unknown,
@@ -24,11 +24,14 @@ async function call(
     body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
-  return { status: res.status, json: text !== "" ? JSON.parse(text) : null };
+  return {
+    status: res.status,
+    json: (text !== "" ? JSON.parse(text) : null) as T,
+  };
 }
 
 async function user(login: string) {
-  const r = await call("POST", "/api/users", { login });
+  const r = await call<{ token: string }>("POST", "/api/users", { login });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
   return { login, auth: { authorization: `Bearer ${r.json.token}` } };
 }
@@ -212,7 +215,7 @@ describe("org facts, cached in the Repo DO", () => {
       ).status,
     ).toBe(201);
     const search = () =>
-      call(
+      call<{ total_count: number } | null>(
         "GET",
         "/api/v3/search/issues?q=wombat+repo:of-sorg/notes",
         undefined,
@@ -237,9 +240,19 @@ describe("org facts, cached in the Repo DO", () => {
     await call("PATCH", "/api/orgs/of-rorg", { baseRole: "read" }, owner.auth);
     await join("of-rorg", mem, owner.auth);
     const legacy = () =>
-      call("GET", "/api/repos/of-rorg%2Flib", undefined, mem.auth);
+      call<{ permission: string }>(
+        "GET",
+        "/api/repos/of-rorg%2Flib",
+        undefined,
+        mem.auth,
+      );
     const v3 = () =>
-      call("GET", "/api/v3/repos/of-rorg/lib", undefined, mem.auth);
+      call<{ permissions: { push: boolean } }>(
+        "GET",
+        "/api/v3/repos/of-rorg/lib",
+        undefined,
+        mem.auth,
+      );
     expect((await legacy()).json.permission).toBe("read");
     expect((await v3()).json.permissions.push).toBe(false);
     // Cached as read by now; the base role goes to write: both GETs say so at once.

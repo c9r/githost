@@ -184,6 +184,14 @@ async function seed() {
 
 const q = <T>(stub: ReturnType<typeof repoStub>, f: (sql: SqlStorage) => T) =>
   runInDurableObject(stub, (_: Repo, s) => f(s.storage.sql));
+/** A stored issue or pull request event: its columns, its payload's fields, and the notification it carries. */
+interface HandedEvent {
+  type: string;
+  action: string;
+  notify: {
+    participants: { login: string; reason: string; self: boolean }[];
+  } | null;
+}
 const lastEvents = (stub: ReturnType<typeof repoStub>, n: number) =>
   q(stub, (sql) =>
     sql
@@ -198,11 +206,14 @@ const lastEvents = (stub: ReturnType<typeof repoStub>, n: number) =>
       )
       .toArray()
       .reverse()
-      .map((r) => ({
+      .map((r): HandedEvent => ({
         type: r.type,
         action: r.action,
-        ...JSON.parse(r.payload),
-        notify: r.notify !== null ? JSON.parse(r.notify) : null,
+        ...(JSON.parse(r.payload) as object),
+        notify:
+          r.notify !== null
+            ? (JSON.parse(r.notify) as NonNullable<HandedEvent["notify"]>)
+            : null,
       })),
   );
 
@@ -233,7 +244,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       "auto_merge_disabled",
     ]);
     expect(evs[0]).toMatchObject({ assignee: "plead", handed_from: "worker" });
-    expect(evs[0].notify.participants).toContainEqual({
+    expect(evs[0]?.notify?.participants).toContainEqual({
       login: "plead",
       reason: "assign",
       self: true,
@@ -277,7 +288,7 @@ describe("handBack (the Repo DO's side of retiring)", () => {
       requested_reviewer: "plead",
       handed_from: "worker",
     });
-    expect(req.notify.participants).toContainEqual({
+    expect(req?.notify?.participants).toContainEqual({
       login: "plead",
       reason: "review_requested",
       self: true,

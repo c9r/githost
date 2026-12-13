@@ -10,6 +10,7 @@ import {
   SELF,
 } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
+import { anyNumber, anyString } from "./matchers";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -136,7 +137,7 @@ describe("the four-level tree", () => {
     )) as J;
     expect(lead.creator).toBe("tr-ines");
     expect(lead.chain).toEqual([
-      { login: "tr-ines", id: expect.any(Number), type: "User" },
+      { login: "tr-ines", id: anyNumber, type: "User" },
     ]);
     const leadT = await tokenFor("tr-lead");
 
@@ -523,7 +524,7 @@ describe("a person's agent from before V2", () => {
         was: "write",
         now: "read",
         limited_by: "tw-pat",
-        at: expect.any(String),
+        at: anyString,
       },
     ]);
     const capped = await writeProbe("tw-zed/lib", botT);
@@ -622,7 +623,7 @@ describe("a restore fails closed (accounts format 2, scripts/backup.ts)", () => 
     expect(r.restore).toEqual({ creator: "ok", grant: "none" });
     expect(
       ((await ok("GET", "/api/v3/users/rs-mbot", undefined, own)) as J).chain,
-    ).toEqual([{ login: "rs-mem", id: expect.any(Number), type: "User" }]);
+    ).toEqual([{ login: "rs-mem", id: anyNumber, type: "User" }]);
 
     // An agent's agent: its grant waits (empty) until set, which must name repositories that are here…
     await ok(

@@ -14,6 +14,9 @@ const CAPS = [
 ];
 const hex = (i: number) => i.toString(16).padStart(40, "0");
 
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
 async function read(
   s: ReadableStream<Uint8Array>,
 ): Promise<{ bytes: Uint8Array; chunks: number; largest: number }> {
@@ -85,7 +88,7 @@ describe("streamed ref advertisement", () => {
         capabilities: CAPS,
       });
       expect(got.bytes.length).toBe(want.length);
-      expect(Buffer.from(got.bytes).equals(Buffer.from(want))).toBe(true);
+      expect(sameBytes(got.bytes, want)).toBe(true);
       // A page at a time: no chunk near the whole (6+ MB), ~ADVERTISE_PAGE refs each.
       expect(got.chunks).toBeGreaterThanOrEqual(
         Math.ceil(100_003 / ADVERTISE_PAGE),
@@ -105,10 +108,7 @@ describe("streamed ref advertisement", () => {
     ]) {
       const got = await read(await stub.advertisement({ lsRefs: args }));
       const want = lsRefs({ refs: whole.refs, head: whole.head, args });
-      expect(
-        Buffer.from(got.bytes).equals(Buffer.from(want)),
-        args.join(","),
-      ).toBe(true);
+      expect(sameBytes(got.bytes, want), args.join(",")).toBe(true);
     }
   }, 120_000);
 
@@ -127,15 +127,14 @@ describe("streamed ref advertisement", () => {
       }),
     );
     expect(
-      Buffer.from(got.bytes).equals(
-        Buffer.from(
-          advertise({
-            service: "git-upload-pack",
-            refs: whole.refs,
-            head: whole.head,
-            capabilities: CAPS,
-          }),
-        ),
+      sameBytes(
+        got.bytes,
+        advertise({
+          service: "git-upload-pack",
+          refs: whole.refs,
+          head: whole.head,
+          capabilities: CAPS,
+        }),
       ),
     ).toBe(true);
     const empty = await seeded("adv-empty", 0, 0);
@@ -145,10 +144,9 @@ describe("streamed ref advertisement", () => {
         await empty.stub.advertisement({ service, capabilities: CAPS }),
       );
       expect(
-        Buffer.from(e.bytes).equals(
-          Buffer.from(
-            advertise({ service, refs: [], head: null, capabilities: CAPS }),
-          ),
+        sameBytes(
+          e.bytes,
+          advertise({ service, refs: [], head: null, capabilities: CAPS }),
         ),
       ).toBe(true);
     }

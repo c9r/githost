@@ -11,14 +11,14 @@ function routeOf(m: ReturnType<typeof matchRoute>) {
   return m;
 }
 
+// The route requirements that are not actions.
+const NOT_AN_ACTION: readonly string[] = ["user", "any", "public"];
+
 describe("/api/v3 router", () => {
   it("every route names a known action, or user/public", () => {
     for (const r of ROUTES)
       expect(
-        isAction(r.action) ||
-          r.action === "user" ||
-          r.action === "any" ||
-          r.action === "public",
+        isAction(r.action) || NOT_AN_ACTION.includes(r.action),
         `${r.method} ${r.pattern}`,
       ).toBe(true);
     // Repository routes must be checked by can().
