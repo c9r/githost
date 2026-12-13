@@ -20,7 +20,7 @@ import Changes from "./Changes.astro";
 import ProjectRow from "./ProjectRow.astro";
 import type { Readme } from "../../lib/api";
 import { blobPath, branchesPath, commitPath, treePath } from "../../lib/format";
-import { plain, recordPath, shortRef, whoName, type Record } from "../../lib/record";
+import { docName, plain, recordPath, shortRef, whoName, type Record } from "../../lib/record";
 
 interface Props {
   /** The repository ("owner/name"). */
@@ -102,7 +102,7 @@ const moreBranches = record.branches_total - record.branches.length;
             <Fragment slot="actions"><a class="small" href={blobPath(name, shortRef(record.status.branch), record.status.path)}>View file</a></Fragment>
             {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>} · changed <Time at={at(record.status.last)} /></p>}
                         {statusHtml ? <article class:list={["markdown status-body", { long }]} set:html={statusHtml.html} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">Too long to show here.</p>}
-            {record.plan && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{plain(record.plan.heading)}</a></p>}
+            {record.plan && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{docName(record.plan.heading, record.plan.path)}</a></p>}
             {(long || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
           </Box>
         )}

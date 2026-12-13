@@ -1,9 +1,9 @@
 ---
 /**
- * Who a commit is from, as githost saw it: the pusher's mark and name (verified: the host recorded
- * the push), whom they act for, and the session behind it; the author the commit claims only when
- * it names someone else. One line, the same wherever a commit is listed (the Code tab, a file,
- * commits, a commit).
+ * Who a commit is from: its author first, as the record summary says it (on a mirror the pusher is
+ * the sync identity, never the headline), then "pushed by" the pusher only when that's someone else
+ * (verified: the host recorded the push), whom they act for, and the session behind it. One line,
+ * the same wherever a commit is listed (the Code tab, a file, commits, a commit).
  *
  * @example <CommitWho repo={name} commit={c} />
  */
@@ -27,19 +27,23 @@ const pusher = p?.pushed_by?.login ?? c.pushedBy?.agent ?? null;
 const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "human") : null;
 const owner = p?.on_behalf_of?.login && p.on_behalf_of.login !== "acceptance" ? p.on_behalf_of.login : null;
 const sessionUrl = p?.sessions.at(-1)?.url ?? null;
-// The claim, said only when it differs from who pushed (an agent pushing a person's commit, a merge).
-const claimed = !pusher || c.author.name !== pusher ? c.author.name : null;
+// The pusher is said only when it isn't the author (an agent pushing a person's commit, a mirror, a merge).
+const author = c.author.name;
+const by = pusher && pusher !== author ? pusher : null;
 const at = c.pushedBy?.at ?? c.author.at;
 ---
 <span class:list={["cw", cls]}>
-  {pusher ? (
-    <span class="cw-who" title={`pushed ${absolute(at)}: recorded by the host`}>
-      <IdentityMark name={pusher} kind={kind} size={size} />
-      <a class="cw-name" href={profilePath(pusher)}>{pusher}</a>
-      {owner && <span class="cw-for">for <a href={profilePath(owner)}>{owner}</a></span>}
+  <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : `pushed ${absolute(at)}: recorded by the host`}>
+    <IdentityMark name={author} kind={pusher === author ? kind : null} size={size} />
+    {pusher === author ? <a class="cw-name" href={profilePath(author)}>{author}</a> : <span class="cw-name">{author}</span>}
+    {pusher === author && owner && <span class="cw-for">for <a href={profilePath(owner)}>{owner}</a></span>}
+  </span>
+  {by && (
+    <span class="cw-by" title={`pushed ${absolute(at)}: recorded by the host`}>
+      pushed by <a href={profilePath(by)}>{by}</a>{owner && <> for <a href={profilePath(owner)}>{owner}</a></>}
     </span>
-  ) : <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
-  {claimed && <span class="cw-claim" title={c.author.email}>{pusher ? "authored by" : "author claims"} {claimed}</span>}
+  )}
+  {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
   {when && <span class="cw-when"><Time at={at} /></span>}
   {session && sessionUrl && <Session url={sessionUrl} />}
 </span>
@@ -54,8 +58,7 @@ const at = c.pushedBy?.at ?? c.author.at;
   .cw-who { display: inline-flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
   .cw-who :global(.mark) { align-self: baseline; margin-block: calc(var(--size) / -2); /* spacing: takes the mark's height out of the line's */ }
   .cw-name { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; display: inline-block; line-height: 24px; }
-  .cw-name:hover { color: var(--fg-accent); text-decoration: underline; }
-  .cw-for a { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
-  .cw-for a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
-  .cw-claim { color: var(--fg-subtle); }
+  a.cw-name:hover { color: var(--fg-accent); text-decoration: underline; }
+  .cw-for a, .cw-by a { color: var(--fg-default); text-decoration-line: underline; text-decoration-color: var(--border-default); }
+  .cw-for a:hover, .cw-by a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }
 </style>
