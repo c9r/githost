@@ -56,6 +56,8 @@ export type Project = {
     ahead: number;
     behind: number;
     capped: boolean;
+    ahead_capped: boolean;
+    behind_capped: boolean;
     last: Commit;
     status_line: string | null;
   } | null;
@@ -115,6 +117,8 @@ export type RecordSummary = {
     ahead: number;
     behind: number;
     capped: boolean;
+    ahead_capped: boolean;
+    behind_capped: boolean;
     last: Commit;
   }[];
   branches_total: number;
@@ -189,6 +193,8 @@ type Raw = {
     ahead: number;
     behind: number;
     capped: boolean;
+    ahead_capped: boolean;
+    behind_capped: boolean;
     last: RawCommit;
   }[];
   branches_total: number;
