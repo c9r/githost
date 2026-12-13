@@ -36,7 +36,7 @@ describe("sign-in reads D1, and writes only on change", () => {
     const reg = registry(env);
     const me = ext("401", "dee@example.org");
     // Unknown to D1: the Registry answers.
-    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeNull();
+    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeUndefined();
     await reg.signinRestoreIdentity("sd-dee", {
       ...me,
       login: "sd-dee",
@@ -44,7 +44,7 @@ describe("sign-in reads D1, and writes only on change", () => {
       lastUsedAt: 2000,
     });
     // Last used long ago: this sign-in stamps it.
-    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeNull();
+    expect(await signinUnchanged(env.DB_ACCOUNTS, me)).toBeUndefined();
     const r = await reg.signinResolve(me, { claim: false });
     expect(r.value).toEqual({ login: "sd-dee", claimed: false });
     // The write awaited its flush: D1's primary has the stamp, so the next sign-in reads D1 alone.
@@ -58,14 +58,14 @@ describe("sign-in reads D1, and writes only on change", () => {
         ...me,
         email: "dee@example.com",
       }),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       await signinUnchanged(
         env.DB_ACCOUNTS,
         me,
         Date.now() + LAST_USED_STEP_MS,
       ),
-    ).toBeNull();
+    ).toBeUndefined();
   });
 
   it("an unlink reaches D1 before it returns, ahead of a mirror backlog", async () => {
@@ -112,7 +112,7 @@ describe("sign-in reads D1, and writes only on change", () => {
       );
       expect(un.value).toBe("ok");
       // Gone from D1 as the unlink returns: sign-in can't find it there.
-      expect(await signinUnchanged(env.DB_ACCOUNTS, drop)).toBeNull();
+      expect(await signinUnchanged(env.DB_ACCOUNTS, drop)).toBeUndefined();
       const row = await env.DB_ACCOUNTS.withSession("first-primary")
         .prepare(
           "SELECT 1 FROM SignInIdentity WHERE provider = ? AND subject = ?",
