@@ -109,8 +109,9 @@ always, since workerd keeps no history. [On a bad day](../selfhost/backup.md#on-
 ### `POST /api/admin/mirror/sync` (admin)
 → `200 {"pending", "accounts": {"pending", "pruning", "done_at"}}` (v0.1.0 also had `index`, its backfill of the tenants). The call to make after every
 deploy ([What a deployment is](../selfhost/deploy.md)): it wakes each D1 writer, applies its migrations and copies one bounded
-batch of its rows to the read copy. Repeat until `pending` is 0; until then reads may see a
-partial copy. Site administrators with a session or a full-access token; fine-grained tokens
+batch of its rows to the read copy (or, when a whole table is being re-sent, the next page of its
+rows). `pending` counts the rows still to copy, plus one for each table still being re-sent.
+Repeat until `pending` is 0; until then reads may see a partial copy. Site administrators with a session or a full-access token; fine-grained tokens
 get 403.
 
 Logins follow GitHub's rule.
