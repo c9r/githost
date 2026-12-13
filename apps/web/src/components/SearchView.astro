@@ -343,5 +343,7 @@ const many = !within || /(^|\s)repo:/.test(q);
     .sr-side { grid-column: 2; padding-top: 0; }
   }
   .pager { display: flex; justify-content: center; gap: var(--space-2); }
-  mark { background: var(--bg-attention-subtle); color: inherit; border-radius: var(--radius-control); outline: 1px solid var(--fg-attention); }
+  /* A match is a fill, never an outline: an outline on a code line's tight inline box cuts through
+     the letters. No padding either, so the code's columns stay put. */
+  mark { background: color-mix(in oklab, var(--fg-attention) 24%, transparent); color: inherit; border-radius: 2px; }
 </style>
