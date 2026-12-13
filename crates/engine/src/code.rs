@@ -473,6 +473,24 @@ fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     compare_capped(cfg, g, o, COMPARE_TIME, COMPARE_COMMITS)
 }
 
+/// merge-base(base, head), walking at most compare's caps (COMPARE_TIME, COMPARE_COMMITS): a pull
+/// request's diff, hunks, raw diff and changed paths find their start with it. Past a cap, `Err`
+/// holds compare's 422 body (timeout_json). None: no common ancestor.
+pub(crate) fn merge_base(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Result<Option<ObjectId>, Value> {
+    merge_base_capped(g, base, head, COMPARE_TIME, COMPARE_COMMITS)
+}
+
+pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: ObjectId, time: std::time::Duration, max_commits: usize) -> Result<Option<ObjectId>, Value> {
+    let caps = Caps::new(g, time, max_commits);
+    let mut graph = gix::revwalk::Graph::new(&caps, None);
+    let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+    let advice = "Its base and head are too far apart to diff: merge or rebase the head onto a newer base.";
+    match caps.timeout(&format!("finding the merge base of {base} and {head}"), advice) {
+        Some(v) => Err(v),
+        None => Ok(mb),
+    }
+}
+
 fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Duration, max_commits: usize) -> Res<Out> {
     let base = api::oid(o, "base")?;
     let head = api::oid(o, "head")?;
@@ -1311,6 +1329,15 @@ mod tests {
         let (status, v) = json(compare_capped(&cfg, &g, &o, long, 10).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: comparing {main}...{side} took too long to compute (it walked more than 10 commits")), "{v}");
+
+        // A pull request's diff finds its merge base through the same caps: past them, compare's 422.
+        let pr = json!({"base": main.to_string(), "head": side.to_string()});
+        let (status, v) = json(api::diff(&cfg, &g, &pr).unwrap());
+        assert_eq!((status, v["mergeBase"].as_str()), (200, Some(main.to_string().as_str())), "{v}");
+        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 10)).unwrap());
+        assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
+        assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
+        assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");
     }
 
     #[test]

@@ -195,6 +195,8 @@ async function engine<T>(
   >();
   if (res.status === 404) fail(404, v.error ?? "not found");
   if (res.status === 409) fail(409, v.reason ?? v.error ?? "conflict", v);
+  // Past a walk's caps (a merge base too far back): the engine's clear answer, as compare's.
+  if (res.status === 422) fail(422, v.error ?? "unprocessable", v);
   if (!res.ok) fail(502, `engine: ${v.error ?? res.status}`);
   return v;
 }
@@ -258,6 +260,10 @@ async function pullText(
         errors: [{ resource: "PullRequest", field: "diff", code: "too_large" }],
       },
     );
+  }
+  if (res.status === 422) {
+    const v = await res.json<{ error?: string | undefined }>();
+    fail(422, v.error ?? "unprocessable", v);
   }
   if (!res.ok) {
     await res.body?.cancel();
