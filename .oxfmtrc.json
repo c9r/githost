@@ -3,5 +3,6 @@
   "printWidth": 80,
   "singleQuote": false,
   "trailingComma": "all",
-  "semi": true
+  "semi": true,
+  "embeddedLanguageFormatting": "off"
 }

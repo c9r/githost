@@ -19,7 +19,8 @@ const reserved = new Set(
     .flatMap((q) => q.slice(1, -1).split(" "))
     .filter(Boolean),
 );
-const topLevel = JSON.parse(nav.split("export const TOP_LEVEL = ")[1].split(" as const")[0]);
+// The array literal as JSON: a formatter may leave a trailing comma, which JSON refuses.
+const topLevel = JSON.parse(nav.split("export const TOP_LEVEL = ")[1].split(" as const")[0].replace(/,\s*\]$/, "]"));
 /** pages/<x>: directories and files, minus dynamic routes; `foo.astro` and `foo.ts` are `foo`. */
 const segments = readdirSync(pages)
   .filter((e) => !e.startsWith("[") && !e.startsWith("."))
