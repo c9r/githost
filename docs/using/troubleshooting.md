@@ -296,7 +296,7 @@ Pass the repository's full name, `owner/name`: the `full_name` that `repos` give
 ### `<tool>: <status> <message>`
 The route behind the tool refused. The message is the route's own, and is on this page.
 
-### `decide: you can't decide <path>: it doesn't ask you: its for: names who decides (nobody named: the repository's administrators)` (403, `not_asked`)
+### `` decide: you can't decide <path>: it doesn't ask you: its `for:` names who decides (nobody named: the repository's administrators) `` (403, `not_asked`)
 The decision asks someone else. Point whoever its `for:` names at the file, or, if they answered
 you in words, record it with `record_reported_decision`.
 [Decisions](../program/decisions.md#asking-someone-to-choose-decision-files)
