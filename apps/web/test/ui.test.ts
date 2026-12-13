@@ -308,13 +308,15 @@ void describe("server rendering", () => {
     assert.match(await get("/agents/old-bot"), /Issue a new token/);
   });
 
-  void test("signed-out requests redirect to sign-in", async () => {
-    const res = await fetch(`${base}/acceptance/atlas`, { redirect: "manual" });
+  void test("signed out, a repository the API refuses is not found; other pages redirect to sign-in", async () => {
+    // The mock answers every signed-out API call 401, as the gateway does for a private repository.
+    const repo = await fetch(`${base}/acceptance/atlas`, {
+      redirect: "manual",
+    });
+    assert.equal(repo.status, 404);
+    const res = await fetch(`${base}/repos`, { redirect: "manual" });
     assert.equal(res.status, 303);
-    assert.equal(
-      res.headers.get("location"),
-      "/signin?next=%2Facceptance%2Fatlas",
-    );
+    assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
   });
 
   void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {

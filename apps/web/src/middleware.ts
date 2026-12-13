@@ -126,12 +126,16 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         ctx.request.headers.get("cf-connecting-ip"),
       );
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 429)) throw e;
-      ctx.locals.retryAfter = Number(e.body.retry_after) || 60;
-      ctx.locals.retryPath = path + ctx.url.search;
-      const res = await next("/429");
-      res.headers.set("x-githost-web-subrequests", String(budget.used));
-      return res;
+      // Only the limit's answer stops the page; a limiter that can't answer lets it through, as the
+      // gateway does when its binding fails.
+      if (!(e instanceof ApiError)) throw e;
+      if (e.status === 429) {
+        ctx.locals.retryAfter = Number(e.body.retry_after) || 60;
+        ctx.locals.retryPath = path + ctx.url.search;
+        const res = await next("/429");
+        res.headers.set("x-githost-web-subrequests", String(budget.used));
+        return res;
+      }
     }
   }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.

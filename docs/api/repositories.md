@@ -38,6 +38,11 @@ site admin's repository in `acceptance` is the acceptance endpoint's, and its gr
 "defaultBranch", "createdAt", "protected": [pattern], "grants": [{"name", "kind", "role",
 "permission", "refs": [pattern]|null}], "teams": [{"slug", "role"}], "record": bool}`
 
+`grants` and `teams` are `null` when they're hidden from you: you're reading the repository only
+because it's public (signed in or not), so you see its owner and not who else has access. `[]`
+means no one. `teams` is also `null` to someone in the repository who isn't a member of the
+owning organization, a writer or a site administrator, as the collaborators list trims it.
+
 `record` is true when the repository has a record summary (`.githost/` on its default branch; see
 "The record summary").
 

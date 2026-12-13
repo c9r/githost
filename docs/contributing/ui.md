@@ -662,6 +662,9 @@ binding), and the middleware counts them all and puts the total in `x-githost-we
 on every response, redirects included. The `Budget` it uses enforces the gateway's `BUDGET`
 (16): past it, the page fails.
 
+- **Signed out, the shell costs 1**: a public repository's page charges the anonymous page-view
+  limit (`POST /api/page-view`), so the page's own calls fit the same ceiling. tests/web
+  browses a public repository signed out and checks each page costs no more than signed in.
 - **The shell costs 2**: who's signed in and the unread count (middleware, in parallel). It must
   not add calls. The repository header takes `detail` (and `openPulls`) from the page, so it
   costs nothing; a page that doesn't pass them pays 2 more. A new piece of the shell that needs
