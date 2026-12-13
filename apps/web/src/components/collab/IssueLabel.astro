@@ -19,6 +19,9 @@ const Tag = href ? "a" : "span";
 </Tag>
 <style>
   .issue-label { text-decoration: none; color: var(--fg-default); }
+  /* A label that links is a 20px target: 2px clear above and below, so the 24px circle around it
+     meets no other target (WCAG 2.5.8), whatever line it sits on. */
+  a.issue-label { margin-block: 2px; }
   a.issue-label:hover { background: var(--bg-hover); }
   .swatch { width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--swatch); border: 1px solid var(--border-default); flex-shrink: 0; }
 </style>
