@@ -28,7 +28,8 @@ const page = await api.reviewIndex({ state: "open,approved", order: "waiting", l
 const pending = page.pulls;
 // Mergeability and size are kept current on write: checked when a pull request's head moves and
 // again when its base does (pulls/mergeable.ts), so the index row has them and this page checks
-// nothing. "unknown" is a check still pending: shown as "Checking", never placed as if clean.
+// nothing. "unknown" is a check still pending: shown as "Checking", never placed as if clean;
+// "error" is one that failed on its last try, which says so (opening it checks again).
 type Row = IndexedReview;
 const rows: Row[] = pending;
 const roleOf = new Map(pending.map((r) => [r.repo, r.role]));
@@ -261,7 +262,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
                 <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>· <Time at={r.updatedAt} /></span></p>
                 <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <div class="signals">
-                  <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "Checking" }[r.mergeable]} />
+                  <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "Checking", error: "Couldn't check: open it to retry" }[r.mergeable]} />
                   {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
                   {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
                   {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}

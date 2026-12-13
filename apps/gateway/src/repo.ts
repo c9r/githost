@@ -348,7 +348,10 @@ export type ReviewRow = {
 export type Check = {
   head: string;
   tip: string;
+  /** "clean", "fast-forward", "conflict", "unknown", or "error": the check failed on its last try. */
   mergeable: string;
+  /** When a check that failed on its last try (mergeable "error") gave up. */
+  failedAt?: number | undefined;
   conflicts: string[] | null;
   size: { files: number; additions: number; deletions: number } | null;
   /** The pull request's commits at that check (≤250, the log's limit): a merged one keeps showing it. */
@@ -1618,6 +1621,9 @@ export class Repo extends DurableObject<Env> {
       mergeable: fresh ? c.mergeable : "unknown",
       conflicts: fresh ? c.conflicts : null,
       size: at ? c.size : null,
+      ...(fresh && c.mergeable === "error" && c.failedAt !== undefined
+        ? { checkFailedAt: c.failedAt }
+        : {}),
       checks:
         row.checks === null ? null : (JSON.parse(row.checks) as HeadChecks),
     };
