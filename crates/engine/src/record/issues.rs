@@ -107,6 +107,9 @@ impl Rec<'_> {
                     None => json!({"path": path, "project": project, "kind": kind.name(), "deleted": true}),
                 };
                 f["changed_keys"] = json!(changed_keys(f["front"].as_object(), old_front.as_ref().map(|f| &f.1)));
+                if old.is_none() {
+                    f["new"] = json!(true);
+                }
                 // A changed decision: did this change add text under "## Feedback"? One more read
                 // of the old blob, for decisions only.
                 if kind == Kind::Decision && f.get("deleted").is_none() {
@@ -119,7 +122,18 @@ impl Rec<'_> {
                 }
                 out.push(f);
             }
-            self.decided_by(head, Some(old), &mut out)?;
+            // Who asked: the commit that added each new decision. Feedback: the commit whose
+            // Feedback section grew, for each decision whose section grew in this push.
+            let added: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision" && f.get("deleted").is_none() && f["new"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+            let grew: HashSet<String> = out.iter().filter(|f| f["feedback_added"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+            // And who changed each one last: an asker's revision answers the feedback.
+            let changed: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision" && f.get("deleted").is_none()).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+            for f in out.iter_mut() {
+                if let Some(o) = f.as_object_mut() {
+                    o.remove("new");
+                }
+            }
+            self.setters(head, Some(old), &mut out, &Seek { added, grew, changed })?;
             return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "at": at, "files": out}));
         }
         // A page of a rebuild: every issue file at the tip, in path order.
@@ -146,7 +160,9 @@ impl Rec<'_> {
             out.push(self.file(&path, &project, kind, id)?);
         }
         let next = if more { out.last().map(|f| f["path"].clone()) } else { None };
-        self.decided_by(head, None, &mut out)?;
+        // A rebuild knows nothing of who asked: find each decision's adding commit in history.
+        let added: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision").filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+        self.setters(head, None, &mut out, &Seek { added, ..Seek::default() })?;
         Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "at": at, "files": out, "next": next, "truncated": truncated}))
     }
 
@@ -224,29 +240,45 @@ impl Rec<'_> {
         Ok(json!({"path": path, "project": project, "kind": "decision", "title": t, "front": front, "oid": id.to_string(), "body": body, "body_truncated": truncated}))
     }
 
-    /// Fills `decided_by` on every decision file in `out` that has `decided`: the commit that set
-    /// it, `{sha, subject, at, author}`, or null with `known: false` when the walks didn't find it.
-    /// The setter is a commit whose file says `decided: <value>` while none of its parents' does
-    /// (a merge that only carries the value in is not it). First the push's range (`from`..head),
-    /// then history from head, newest first, every pending file at once; a folder whose tree is a
-    /// parent's is skipped without reading its files.
-    fn decided_by(&mut self, head: ObjectId, from: Option<ObjectId>, out: &mut [Value]) -> Res<()> {
-        let mut want: HashMap<String, String> = HashMap::new();
+    /// Finds, for decision files in `out`, the commits that matter to the record, each as
+    /// `{sha, subject, at, author}`, newest first:
+    /// - `decided_by`, on every decision with `decided`: the commit whose file says `decided:
+    ///   <value>` while none of its parents' does (a merge that only carries the value in is not
+    ///   it); null with `known: false` when the walks didn't find it.
+    /// - `asked_by`, on the paths in `added`: the commit where the file exists and in none of its
+    ///   parents; null when not found.
+    /// - `feedback_by`, on the paths in `grew`: the commit whose "## Feedback" section is longer
+    ///   than in every parent; null when not found.
+    /// - `changed_by`, on the paths in `changed`: the newest commit whose file differs from every
+    ///   parent's; null when not found.
+    ///
+    /// First the push's range (`from`..head), then history from head, every pending file at once;
+    /// a folder whose tree is a parent's is skipped without reading its files.
+    fn setters(&mut self, head: ObjectId, from: Option<ObjectId>, out: &mut [Value], seek: &Seek) -> Res<()> {
+        #[derive(Default)]
+        struct Want {
+            decided: Option<String>,
+            added: bool,
+            grew: bool,
+            changed: bool,
+        }
+        let mut want: HashMap<String, Want> = HashMap::new();
         for f in out.iter_mut() {
             if f["kind"] != "decision" || f.get("deleted").is_some() {
                 continue;
             }
-            match decided_value(&f["front"]) {
-                Some(v) => {
-                    want.insert(f["path"].as_str().unwrap_or_default().to_string(), v);
-                }
-                None => {
-                    f["decided_by"] = Value::Null;
-                    f["known"] = json!(true);
-                }
+            let path = f["path"].as_str().unwrap_or_default().to_string();
+            let decided = decided_value(&f["front"]);
+            if decided.is_none() {
+                f["decided_by"] = Value::Null;
+                f["known"] = json!(true);
+            }
+            let w = Want { decided, added: seek.added.contains(&path), grew: seek.grew.contains(&path), changed: seek.changed.contains(&path) };
+            if w.decided.is_some() || w.added || w.grew || w.changed {
+                want.insert(path, w);
             }
         }
-        let mut found: HashMap<String, Value> = HashMap::new();
+        let mut found: HashMap<(String, &str), Value> = HashMap::new();
         let passes = from.map(|f| (Some(f), SETTER_RANGE)).into_iter().chain([(None, SETTER_HISTORY)]);
         for (hidden, limit) in passes {
             if want.is_empty() {
@@ -273,22 +305,55 @@ impl Rec<'_> {
                     if here.is_none() || same {
                         continue;
                     }
-                    let paths: Vec<(String, String)> = want.iter().filter(|(p, _)| p.rsplit_once('/').map_or("", |(d, _)| d) == dir).map(|(p, v)| (p.clone(), v.clone())).collect();
-                    for (path, value) in paths {
+                    let paths: Vec<String> = want.keys().filter(|p| p.rsplit_once('/').map_or("", |(d, _)| d) == dir).cloned().collect();
+                    for path in paths {
                         let Some(id) = self.id_at(tree, &path)? else { continue };
-                        if self.decided_in(id)?.as_deref() != Some(value.as_str()) {
-                            continue;
-                        }
-                        let mut set_here = true;
+                        let mut before: Vec<ObjectId> = Vec::new();
                         for pt in &parents {
-                            if let Some(pid) = self.id_at(*pt, &path)?
-                                && (pid == id || self.decided_in(pid)?.as_deref() == Some(value.as_str()))
-                            {
-                                set_here = false;
+                            if let Some(pid) = self.id_at(*pt, &path)? {
+                                before.push(pid);
                             }
                         }
-                        if set_here {
-                            found.insert(path.clone(), self.commit(info.id)?);
+                        if before.contains(&id) {
+                            continue;
+                        }
+                        let Some(w) = want.get_mut(&path) else { continue };
+                        if let Some(value) = w.decided.clone()
+                            && self.decided_in(id)?.as_deref() == Some(value.as_str())
+                        {
+                            let mut set_here = true;
+                            for pid in &before {
+                                if self.decided_in(*pid)?.as_deref() == Some(value.as_str()) {
+                                    set_here = false;
+                                }
+                            }
+                            if set_here {
+                                found.insert((path.clone(), "decided_by"), self.commit(info.id)?);
+                                w.decided = None;
+                            }
+                        }
+                        if w.added && before.is_empty() {
+                            found.insert((path.clone(), "asked_by"), self.commit(info.id)?);
+                            w.added = false;
+                        }
+                        if w.grew {
+                            let now = self.feedback_len(id)?;
+                            let mut longer = true;
+                            for pid in &before {
+                                if self.feedback_len(*pid)? >= now {
+                                    longer = false;
+                                }
+                            }
+                            if longer {
+                                found.insert((path.clone(), "feedback_by"), self.commit(info.id)?);
+                                w.grew = false;
+                            }
+                        }
+                        if w.changed {
+                            found.insert((path.clone(), "changed_by"), self.commit(info.id)?);
+                            w.changed = false;
+                        }
+                        if w.decided.is_none() && !w.added && !w.grew && !w.changed {
                             want.remove(&path);
                         }
                     }
@@ -297,14 +362,26 @@ impl Rec<'_> {
         }
         for f in out.iter_mut() {
             let Some(p) = f["path"].as_str().map(str::to_string) else { continue };
-            if f["kind"] != "decision" || f.get("deleted").is_some() || f.get("known").is_some() {
+            if f["kind"] != "decision" || f.get("deleted").is_some() {
                 continue;
             }
-            let by = found.remove(&p);
-            f["known"] = json!(by.is_some());
-            f["decided_by"] = by.unwrap_or(Value::Null);
+            if f.get("known").is_none() {
+                let by = found.remove(&(p.clone(), "decided_by"));
+                f["known"] = json!(by.is_some());
+                f["decided_by"] = by.unwrap_or(Value::Null);
+            }
+            for (key, set) in [("asked_by", &seek.added), ("feedback_by", &seek.grew), ("changed_by", &seek.changed)] {
+                if set.contains(&p) {
+                    f[key] = found.remove(&(p.clone(), key)).unwrap_or(Value::Null);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The length of a decision blob's "## Feedback" text (0 without one, or unreadable).
+    fn feedback_len(&self, id: ObjectId) -> Res<usize> {
+        Ok(self.blob(id)?.map(|b| feedback(front_matter(&String::from_utf8_lossy(&b)).1).len()).unwrap_or(0))
     }
 
     /// The object id at a path under a tree ("" is the tree itself).
@@ -328,6 +405,14 @@ impl Rec<'_> {
         let heading = body.lines().map(str::trim).find(|l| l.starts_with('#')).map(|l| l.trim_start_matches('#').trim().to_string()).filter(|h| !h.is_empty());
         Ok((heading, front))
     }
+}
+
+/// The paths whose commits `setters` looks for, besides who decided.
+#[derive(Default)]
+struct Seek {
+    added: HashSet<String>,
+    grew: HashSet<String>,
+    changed: HashSet<String>,
 }
 
 /// The text under a decision's "## Feedback" heading (to the next heading of that level or above),

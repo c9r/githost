@@ -38,6 +38,7 @@ import record0002 from "../../migrations/record/0002-projects.sql";
 import record0003 from "../../migrations/record/0003-issues.sql";
 import record0004 from "../../migrations/record/0004-decisions.sql";
 import record0005 from "../../migrations/record/0005-asks.sql";
+import record0006 from "../../migrations/record/0006-askers.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -204,4 +205,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "record", version: 3, name: "issues", sql: record0003 },
   { aspect: "record", version: 4, name: "decisions", sql: record0004 },
   { aspect: "record", version: 5, name: "asks", sql: record0005 },
+  { aspect: "record", version: 6, name: "askers", sql: record0006 },
 ];

@@ -159,10 +159,21 @@ export type Decision = {
   /** Null while open, or when the engine's walks didn't reach the commit that decided (`known` false). */
   decided_by: DecidedBy | null;
   known: boolean;
-  /** Who asked: the pusher of the push that first brought the file into the record; null when githost didn't see it. */
-  asked_by: { login: string; at: string } | null;
-  /** Feedback from someone other than the asker, added under "## Feedback" since the asker last changed the file; null when there's none, or once decided. */
-  feedback: { by: string; at: string } | null;
+  /** Who asked: the author of the commit that added the file; null when the engine's walks didn't reach it. */
+  asked_by: Asker | null;
+  /** Feedback from someone other than the asker: the author of the commit that added text under "## Feedback" since the asker last changed the file; null when there's none, or once decided. */
+  feedback: Asker | null;
+};
+/** A commit's author, as a decision names who asked and who left feedback. */
+export type Asker = {
+  /** The account the author's email claims (`<login>@agents.invalid`, a noreply or githost address); null when it claims none. */
+  login: string | null;
+  /** The commit's author name. */
+  name: string;
+  /** The commit's author time. */
+  at: string;
+  /** Who pushed the commit, when that isn't the author (a mirror pushes everyone's commits as itself); null otherwise or when githost didn't see the push. */
+  pushed_by: string | null;
 };
 export type Decisions = {
   /** Open decisions, newest first, at most DECISIONS_OPEN. */
@@ -295,6 +306,12 @@ type RawIssueFile =
       known: boolean;
       /** A diff's changed decision: this change added text under "## Feedback". */
       feedback_added?: boolean | undefined;
+      /** The commit that added the file: a diff's new decisions, and every decision in a rebuild. */
+      asked_by?: RawCommit | null | undefined;
+      /** A diff's decision whose Feedback grew: the newest commit that grew it. */
+      feedback_by?: RawCommit | null | undefined;
+      /** A diff's changed decision: the newest commit that changed it. */
+      changed_by?: RawCommit | null | undefined;
     };
 /** A diff from the index's tip, or a page of a rebuild (`next`: the cursor, null on the last). */
 type RawIssues = {
@@ -325,16 +342,18 @@ function emailsOf(raw: RawRecord): string[] {
   for (const b of raw.branches) c(b.last);
   for (const a of raw.activity) c(a);
   for (const f of raw.for_you) c(f.last);
-  out.push(...deciderEmails(raw.issues));
+  out.push(...indexEmails(raw.issues));
   return out;
 }
 
-/** The deciders' emails in the index's part of an answer. */
-function deciderEmails(i: RawIssues | null): string[] {
+/** The emails of who decided, asked, left feedback and changed decisions, in the index's part of an answer. */
+function indexEmails(i: RawIssues | null): string[] {
   if (i === null) return [];
   return i.files.flatMap((f) =>
-    !("deleted" in f) && f.kind === "decision" && f.decided_by !== null
-      ? [f.decided_by.author.email]
+    !("deleted" in f) && f.kind === "decision"
+      ? [f.decided_by, f.asked_by, f.feedback_by, f.changed_by].flatMap((c) =>
+          c === null || c === undefined ? [] : [c.author.email],
+        )
       : [],
   );
 }
@@ -732,45 +751,81 @@ function issuesAsk(
   return from !== undefined && sig !== undefined ? { from, sig } : {};
 }
 
-/** Who pushed a commit, as githost saw it (commit_pushes); undefined when it didn't. */
-function pusherOf(sql: SqlStorage, oid: string): string | undefined {
-  return sql
-    .exec<{ agent: string }>(
-      "SELECT agent FROM commit_pushes WHERE oid = ?",
-      oid,
-    )
-    .toArray()[0]?.agent;
+/** A decision's asker or feedback as the index stores it: the commit, its time, and its author. */
+type Ask = { sha: string; at: number; author: Who };
+
+/** Whether two authors are the same person: their claimed logins, or without one on either side, their names. */
+function samePerson(a: Who, b: Who): boolean {
+  if (a.login !== null && b.login !== null)
+    return a.login.toLowerCase() === b.login.toLowerCase();
+  return a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
 }
 
 /**
- * A decision's asker and feedback, as this pass leaves them: the index's row carries both over. A
- * diff that first brings the file in makes this pass's tip its ask. Feedback is this pass's tip when
- * someone other than the asker added text under "## Feedback"; the asker changing the file clears it.
+ * A decision's asker and feedback, as this pass leaves them. The asker is the author of the commit
+ * that added the file, which the engine finds for a diff's new files and for every file in a
+ * rebuild; otherwise the index's row carries it over. Feedback is the newest commit, by someone
+ * other than the asker, that grew the "## Feedback" section; the asker's own later change clears it.
  */
 function asksOf(
   sql: SqlStorage,
-  i: RawIssues,
   d: Extract<RawIssueFile, { kind: "decision"; front: Front }>,
-  pusher: string | undefined,
-): { asked: string | null; feedback: string | null } {
+  who: (a: RawAuthor) => Who,
+): { asked: Ask | undefined; feedback: Ask | undefined } {
   const prev = sql
-    .exec<{ asked_sha: string | null; feedback_sha: string | null }>(
-      "SELECT asked_sha, feedback_sha FROM record_issues WHERE path = ?",
+    .exec<{
+      asked_sha: string | null;
+      asked_at: number | null;
+      asked_author: string | null;
+      feedback_sha: string | null;
+      feedback_at: number | null;
+      feedback_author: string | null;
+    }>(
+      "SELECT asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author FROM record_issues WHERE path = ?",
       d.path,
     )
     .toArray()[0];
-  if (prev === undefined)
-    return { asked: i.mode === "diff" ? i.built_from : null, feedback: null };
-  if (i.mode === "page" || pusher === undefined)
-    return { asked: prev.asked_sha, feedback: prev.feedback_sha };
-  const asker =
-    prev.asked_sha === null ? undefined : pusherOf(sql, prev.asked_sha);
-  if (asker !== undefined && asker.toLowerCase() === pusher.toLowerCase())
-    return { asked: prev.asked_sha, feedback: null };
-  return {
-    asked: prev.asked_sha,
-    feedback: d.feedback_added === true ? i.built_from : prev.feedback_sha,
-  };
+  const stored = (
+    sha: string | null | undefined,
+    at: number | null | undefined,
+    author: string | null | undefined,
+  ): Ask | undefined =>
+    sha === null ||
+    sha === undefined ||
+    at === null ||
+    at === undefined ||
+    author === null ||
+    author === undefined
+      ? undefined
+      : { sha, at, author: JSON.parse(author) as Who };
+  const found = (c: RawCommit | null | undefined): Ask | undefined =>
+    c === null || c === undefined
+      ? undefined
+      : { sha: c.sha, at: c.at, author: who(c.author) };
+  const asked =
+    d.asked_by === undefined
+      ? stored(prev?.asked_sha, prev?.asked_at, prev?.asked_author)
+      : found(d.asked_by);
+  let feedback = stored(
+    prev?.feedback_sha,
+    prev?.feedback_at,
+    prev?.feedback_author,
+  );
+  const grew = found(d.feedback_by);
+  if (
+    grew !== undefined &&
+    (asked === undefined || !samePerson(grew.author, asked.author))
+  )
+    feedback = grew;
+  // The asker changing the file after the feedback answers it.
+  const changed = found(d.changed_by);
+  if (
+    changed !== undefined &&
+    asked !== undefined &&
+    samePerson(changed.author, asked.author)
+  )
+    feedback = undefined;
+  return { asked, feedback };
 }
 
 /** Folds the engine's answer into the index (inside the compute's transaction). */
@@ -784,15 +839,13 @@ function applyIssues(
     clearIssues(sql);
     return;
   }
-  // Who pushed this pass's tip: the asker of a decision it first brings in, or whoever left feedback.
-  const pusher = pusherOf(sql, i.built_from);
   const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) => {
     const d = f.kind === "decision" ? f : undefined;
     const by = d?.decided_by ?? undefined;
-    const asks = d === undefined ? undefined : asksOf(sql, i, d, pusher);
+    const asks = d === undefined ? undefined : asksOf(sql, d, who);
     sql.exec(
-      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, feedback_sha)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       f.path,
       f.project,
       f.title,
@@ -808,8 +861,14 @@ function applyIssues(
       by?.at ?? null,
       by === undefined ? null : JSON.stringify(who(by.author)),
       d?.known === false ? 0 : 1,
-      asks?.asked ?? null,
-      asks?.feedback ?? null,
+      asks?.asked?.sha ?? null,
+      asks?.asked?.at ?? null,
+      asks?.asked === undefined ? null : JSON.stringify(asks.asked.author),
+      asks?.feedback?.sha ?? null,
+      asks?.feedback?.at ?? null,
+      asks?.feedback === undefined
+        ? null
+        : JSON.stringify(asks.feedback.author),
     );
   };
   if (i.mode === "diff") {
@@ -872,7 +931,7 @@ export async function issuesPage(
   });
   const issues = raw.githost ? raw.issues : null;
   // Deciders' logins: one D1 query, only when the page has a decided file.
-  const who = await people(env, deciderEmails(issues));
+  const who = await people(env, indexEmails(issues));
   transaction(() => applyIssues(sql, ask, issues, who));
   return issuesBuilding(sql);
 }
@@ -1288,15 +1347,18 @@ type DecisionRow = {
   p_agent: string | null;
   p_kind: string | null;
   p_at: number | null;
+  asked_at: number | null;
+  asked_author: string | null;
   a_agent: string | null;
-  a_at: number | null;
+  feedback_at: number | null;
+  feedback_author: string | null;
   f_agent: string | null;
-  f_at: number | null;
 };
 
 /** The columns a decision is read with: its row, and who pushed the commits that decided, asked and left feedback (commit_pushes). */
 const DECISION_COLUMNS = `d.path, d.project, d.title, d.front, d.at, d.blob_oid, d.body, d.decided_sha, d.decided_at, d.decided_author, d.known,
-  cp.agent AS p_agent, cp.kind AS p_kind, cp.at AS p_at, ap.agent AS a_agent, ap.at AS a_at, fp.agent AS f_agent, fp.at AS f_at
+  d.asked_at, d.asked_author, d.feedback_at, d.feedback_author,
+  cp.agent AS p_agent, cp.kind AS p_kind, cp.at AS p_at, ap.agent AS a_agent, fp.agent AS f_agent
   FROM record_issues d LEFT JOIN commit_pushes cp ON cp.oid = d.decided_sha
   LEFT JOIN commit_pushes ap ON ap.oid = d.asked_sha LEFT JOIN commit_pushes fp ON fp.oid = d.feedback_sha`;
 
@@ -1346,15 +1408,31 @@ function asDecision(r: DecisionRow): Decision {
           }
         : null,
     known: decided === null || r.known === 1,
-    asked_by:
-      r.a_agent === null
-        ? null
-        : { login: r.a_agent, at: new Date(r.a_at ?? 0).toISOString() },
+    asked_by: askerOf(r.asked_author, r.asked_at, r.a_agent),
     // Feedback waits on the asker while the decision is open.
     feedback:
-      r.f_agent === null || decided !== null
+      decided !== null
         ? null
-        : { by: r.f_agent, at: new Date(r.f_at ?? 0).toISOString() },
+        : askerOf(r.feedback_author, r.feedback_at, r.f_agent),
+  };
+}
+
+/** A stored author as a decision shows it, with its pusher when that isn't the author. */
+function askerOf(
+  author: string | null,
+  at: number | null,
+  pusher: string | null,
+): Asker | null {
+  if (author === null || at === null) return null;
+  const w = JSON.parse(author) as Who;
+  return {
+    login: w.login,
+    name: w.name,
+    at: new Date(at).toISOString(),
+    pushed_by:
+      pusher === null || pusher.toLowerCase() === w.login?.toLowerCase()
+        ? null
+        : pusher,
   };
 }
 
@@ -1372,7 +1450,8 @@ function askedOf(d: Decision, viewer: Viewer): boolean {
 function feedbackFor(d: Decision, viewer: Viewer): boolean {
   return (
     d.feedback !== null &&
-    d.asked_by !== null &&
+    d.asked_by?.login !== null &&
+    d.asked_by?.login !== undefined &&
     viewer.login !== undefined &&
     d.asked_by.login.toLowerCase() === viewer.login.toLowerCase()
   );
