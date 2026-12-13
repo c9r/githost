@@ -1498,7 +1498,7 @@ try {
   });
 
   await check("a record repository (.githost/config) has a Record home: where it stands, its projects, latest changes; a plain repository's /record is its code home", async () => {
-    const { url: rurl } = await api("POST", "/acceptance/repos", { body: { name: "rec", writers: ["builder"], readers: [] } });
+    const { url: rurl } = await api<{ url: string }>("POST", "/acceptance/repos", { body: { name: "rec", writers: ["builder"], readers: [] } });
     const rremote = rurl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`);
     const rw = join(tmp, "rec");
     await git(tmp, "init", "-q", "-b", "main", rw);
@@ -1517,7 +1517,7 @@ try {
     await git(rw, "push", "-q", rremote, "project/maps");
     // The summary is computed after ref updates: wait (bounded) until it has the project branch.
     for (let i = 0; i < 80; i++) {
-      const s = await api("GET", "/api/repos/rec/record").catch(() => null);
+      const s = await api<{ pending: boolean; branches: { name: string }[] }>("GET", "/api/repos/rec/record").catch(() => null);
       if (s && !s.pending && s.branches.some((x) => /project\/maps$/.test(x.name))) break;
       await new Promise((ok) => setTimeout(ok, 250));
     }
