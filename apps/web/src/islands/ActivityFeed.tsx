@@ -464,7 +464,7 @@ export default function ActivityFeed({
     }
     const ctl = new AbortController();
     let delay = 1000;
-    (async () => {
+    void (async () => {
       while (!ctl.signal.aborted) {
         const q = new URLSearchParams({
           wait: "25",

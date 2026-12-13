@@ -1421,12 +1421,14 @@ export class Tenant extends DurableObject<Env> {
     const w: string[] = [];
     // A site administrator's own private repositories, beside the directory's public ones.
     if (privateOnly) w.push("c.visibility IS NOT 'public'");
-    if (s.readable)
-      (w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))"),
-        args.push(JSON.stringify(s.readable)));
-    if (s.q.owners)
-      (w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))"),
-        args.push(JSON.stringify(s.q.owners)));
+    if (s.readable) {
+      w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))");
+      args.push(JSON.stringify(s.readable));
+    }
+    if (s.q.owners) {
+      w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))");
+      args.push(JSON.stringify(s.q.owners));
+    }
     const RANGE: Record<string, string> = {
       pushed_at: "c.updated_at",
       created_at: "c.created_at",
@@ -1434,8 +1436,14 @@ export class Tenant extends DurableObject<Env> {
     for (const [col, r] of Object.entries(s.q.ranges)) {
       const c = RANGE[col];
       if (!c) continue;
-      if (r.lo !== null) (w.push(`${c} >= ?`), args.push(r.lo));
-      if (r.hi !== null) (w.push(`${c} < ?`), args.push(r.hi));
+      if (r.lo !== null) {
+        w.push(`${c} >= ?`);
+        args.push(r.lo);
+      }
+      if (r.hi !== null) {
+        w.push(`${c} < ?`);
+        args.push(r.hi);
+      }
     }
     const from = `FROM (${cand}) c ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
     const dir = s.order === "asc" ? "ASC" : "DESC";
@@ -2409,7 +2417,9 @@ export class Tenant extends DurableObject<Env> {
           tm.id,
           ev.action === "removed_from_repository"
             ? null
-            : String(p.permission ?? tm.permission ?? "read"),
+            : typeof p.permission === "string"
+              ? p.permission
+              : (tm.permission ?? "read"),
           ev.seq,
         );
         this.job("repo", rid);
@@ -2421,7 +2431,11 @@ export class Tenant extends DurableObject<Env> {
         this.setAccess(
           rid,
           login,
-          ev.action === "removed" ? null : String(p.role ?? "reader"),
+          ev.action === "removed"
+            ? null
+            : typeof p.role === "string"
+              ? p.role
+              : "reader",
           refs ? JSON.stringify(refs) : null,
           ev.seq,
         );

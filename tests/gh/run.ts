@@ -63,7 +63,7 @@ const RECORD = process.argv.includes("--record");
 // What doesn't work yet, by name: these are skipped, and each skip is printed as PENDING with its
 // reason, so nothing passes silently. `--pending` runs them anyway (for whoever is making them
 // work). A group (`repo`) or a group's part (`api:graphql`). Remove an entry when it passes.
-const PENDING = new Map([]);
+const PENDING = new Map<string, string>();
 const RUN_PENDING = process.argv.includes("--pending");
 const pendingReason = (key: string) =>
   RUN_PENDING ? null : (PENDING.get(key) ?? null);
@@ -431,7 +431,10 @@ async function serve() {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout! }).on("line", (l) => {
       log.write(l + "\n");
-      if (l.includes("ready")) (clearTimeout(t), resolve());
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
     child.on("exit", (c) =>
       log.end(() =>

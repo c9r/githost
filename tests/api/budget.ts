@@ -305,7 +305,7 @@ export function routeOf(method: string, path: string): string | null {
  * method, and a tool call's is its tool: `MCP tools/call <name>`, `MCP <method>`.
  */
 function mcpRouteOf(body: unknown): string {
-  let m: { method?: unknown; params?: { name?: unknown } } | null = null;
+  let m: { method?: unknown; params?: { name?: string } } | null = null;
   try {
     m = typeof body === "string" ? JSON.parse(body) : null;
   } catch {}

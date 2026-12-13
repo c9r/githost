@@ -33,7 +33,7 @@ const files = (dir: string): string[] =>
         : [];
   });
 
-test("tests/web, apps/web/test and scripts take no screenshots", () => {
+void test("tests/web, apps/web/test and scripts take no screenshots", () => {
   const hits = [
     join(root, "tests/web"),
     join(root, "apps/web/test"),

@@ -46,12 +46,12 @@ import type { FakeRunner } from "../tests/api/fake-runner.ts";
 // by a name tsc does not resolve and given the shape of what is used here. A plain static import
 // once it is .ts.
 interface Shoot {
-  capture(
+  capture: (
     page: Page,
     opts?: { clip?: { x: number; y: number; width: number; height: number } },
-  ): Promise<Buffer>;
+  ) => Promise<Buffer>;
   captures: { n: number };
-  fullShot(page: Page): Promise<Buffer>;
+  fullShot: (page: Page) => Promise<Buffer>;
 }
 const shootModule = "../tests/ui/shoot.mjs";
 const {

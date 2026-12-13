@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { STALL_MS } from "../src/ci/store";
+import { repoCi } from "../src/ci/dispatchtoken";
 
 const DAY = 86_400_000;
 let n = 0;
@@ -18,7 +19,7 @@ const alarmAt = (stub: ReturnType<typeof fresh>) =>
   runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
 
 async function register(stub: ReturnType<typeof fresh>) {
-  const reg = (await stub.ci("register", {
+  const reg = (await repoCi(stub, "register", {
     repo: "acceptance/x",
     dispatchId: crypto.randomUUID(),
     workflowPath: ".github/workflows/ci.yml",
@@ -29,7 +30,7 @@ async function register(stub: ReturnType<typeof fresh>) {
     actor: "alice",
     jobs: [{ key: "build", name: "build", needs: [] }],
   })) as { runId: number; jobIds: Record<string, number> };
-  await stub.ci("jobUpdate", {
+  await repoCi(stub, "jobUpdate", {
     repo: "acceptance/x",
     id: reg.jobIds.build,
     update: { status: "in_progress", steps: [] },

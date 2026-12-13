@@ -5,6 +5,7 @@ import { assert, describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { CiStore } from "../src/ci/store";
+import { repoCi } from "../src/ci/dispatchtoken";
 
 const SHA = "a".repeat(40);
 const V = "b".repeat(64);
@@ -66,7 +67,7 @@ async function job(
       } as never).dispatchId,
   );
   const register = (id: string, runId?: number) =>
-    stub.ci("register", {
+    repoCi(stub, "register", {
       repo: REPO,
       dispatchId: id,
       ...(runId ? { runId } : {}),
@@ -85,7 +86,7 @@ async function job(
   let reg = await register(dispatchId);
   if (reg.approval === "required") {
     // A fork's run from someone who can't write waits for a writer (#62): approve it, and the runner registers it again.
-    const ok = (await stub.ci("approve", {
+    const ok = (await repoCi(stub, "approve", {
       repo: REPO,
       id: reg.runId,
       actor: { login: "alice", type: "User" },
@@ -94,7 +95,7 @@ async function job(
   }
   const { build } = reg.jobIds;
   assert(build !== undefined, "no build job registered");
-  await stub.ci("jobUpdate", {
+  await repoCi(stub, "jobUpdate", {
     repo: REPO,
     id: build,
     update: { status: "in_progress", steps: [] },
@@ -103,7 +104,7 @@ async function job(
 }
 
 const ci = (stub: Stub, op: string, args: Record<string, unknown>) =>
-  stub.ci(op, { repo: REPO, ...args }) as Promise<Record<string, any>>;
+  repoCi(stub, op, { repo: REPO, ...args }) as Promise<Record<string, any>>;
 
 /** Reserve and complete an entry of `size` bytes. */
 async function save(
@@ -267,7 +268,7 @@ describe("actions/cache scopes", () => {
         .$error,
     ).toBe(404);
 
-    await stub.ci("jobUpdate", {
+    await repoCi(stub, "jobUpdate", {
       repo: REPO,
       id: j,
       update: { status: "completed", conclusion: "success", steps: [] },

@@ -195,22 +195,28 @@ function personSql(
 ): string {
   const parts: string[] = [];
   const want = (r: string) => role === null || role === r;
-  if (want("author")) (parts.push("lower(i.author) = ?"), args.push(login));
-  if (want("assignee"))
-    (parts.push(
+  if (want("author")) {
+    parts.push("lower(i.author) = ?");
+    args.push(login);
+  }
+  if (want("assignee")) {
+    parts.push(
       "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number AND lower(a.login) = ?)",
-    ),
-      args.push(login));
-  if (want("commenter"))
-    (parts.push(
+    );
+    args.push(login);
+  }
+  if (want("commenter")) {
+    parts.push(
       "EXISTS (SELECT 1 FROM comments c WHERE c.review = i.number AND lower(c.author) = ?)",
-    ),
-      args.push(login));
-  if (want("review_requested"))
-    (parts.push(
+    );
+    args.push(login);
+  }
+  if (want("review_requested")) {
+    parts.push(
       "EXISTS (SELECT 1 FROM pull_reviewers p WHERE p.pull = i.number AND lower(p.login) = ?)",
-    ),
-      args.push(login));
+    );
+    args.push(login);
+  }
   if (want("mention")) {
     // `@login` in the title, body or a comment: a substring test, scoped to this repository's rows.
     const at = `@${login}`;
@@ -226,8 +232,14 @@ function personSql(
 }
 
 function rangeSql(expr: string, r: Range, w: string[], args: unknown[]): void {
-  if (r.lo !== null) (w.push(`${expr} >= ?`), args.push(r.lo));
-  if (r.hi !== null) (w.push(`${expr} < ?`), args.push(r.hi));
+  if (r.lo !== null) {
+    w.push(`${expr} >= ?`);
+    args.push(r.lo);
+  }
+  if (r.hi !== null) {
+    w.push(`${expr} < ?`);
+    args.push(r.hi);
+  }
 }
 
 /**
@@ -272,11 +284,12 @@ export function searchIssues(
   }
   for (const person of q.people)
     w.push(personSql(person.roles?.[0] ?? null, person.login, args));
-  for (const l of q.labels)
-    (w.push(
+  for (const l of q.labels) {
+    w.push(
       "EXISTS (SELECT 1 FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = i.number AND l.name = ? COLLATE NOCASE)",
-    ),
-      args.push(l));
+    );
+    args.push(l);
+  }
   const IS: Record<string, string> = {
     issue: "i.pull = 0",
     pr: "i.pull = 1",

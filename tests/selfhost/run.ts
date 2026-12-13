@@ -148,9 +148,9 @@ function selfhost(
     );
   } catch (x) {
     const e = x as Error & { stdout: Buffer; stderr: Buffer; status: number };
-    writeFileSync(out, `${e.stdout}\n${e.stderr}`);
+    writeFileSync(out, `${e.stdout.toString()}\n${e.stderr.toString()}`);
     throw new Error(
-      `${name}: pnpm selfhost --dry-run exited ${e.status}; output in ${out}\n${String(e.stdout).split("\n").slice(-15).join("\n")}${e.stderr}`,
+      `${name}: pnpm selfhost --dry-run exited ${String(e.status)}; output in ${out}\n${String(e.stdout).split("\n").slice(-15).join("\n")}${e.stderr.toString()}`,
     );
   }
   built = true;
@@ -207,7 +207,7 @@ await check(
     assert(
       deploys(r1).join(" ") ===
         "wrangler.selfhost-dry-run-first.jsonc wrangler.selfhost-dry-run.json wrangler.selfhost-dry-run.jsonc",
-      `deploy order: ${deploys(r1)}`,
+      `deploy order: ${deploys(r1).join(",")}`,
     );
     const first = generated<Template>(
       "apps/gateway/wrangler.selfhost-dry-run-first.jsonc",
@@ -271,16 +271,16 @@ await check(
     assert(
       r2.created.includes("D1 acme-accounts") &&
         r2.created.includes("D1 acme-index"),
-      `D1 not created: ${r2.created}`,
+      `D1 not created: ${r2.created.join(",")}`,
     );
     assert(
       r2.created.includes("D1 acme-accounts read replication") &&
         r2.created.includes("D1 acme-index read replication"),
-      `read replication not turned on: ${r2.created}`,
+      `read replication not turned on: ${r2.created.join(",")}`,
     );
     assert(
       !r2.created.some((c) => /githost-/.test(c)),
-      `unprefixed resource: ${r2.created.filter((c) => /githost-/.test(c))}`,
+      `unprefixed resource: ${r2.created.filter((c) => /githost-/.test(c)).join(",")}`,
     );
     eqSet(
       r2.put,
@@ -395,7 +395,7 @@ await check(
     assert(
       deploys(r3).join(" ") ===
         "wrangler.selfhost-dry-run.jsonc wrangler.selfhost-dry-run.json",
-      `deploy order: ${deploys(r3)}`,
+      `deploy order: ${deploys(r3).join(",")}`,
     );
   },
 );
@@ -1065,7 +1065,10 @@ await check(
       );
       const inputs = dockerfileInputs(df);
       for (const p of ["Cargo.toml", "Cargo.lock", "crates", df])
-        assert(inputs.includes(p), `${df}: ${p} not among inputs [${inputs}]`);
+        assert(
+          inputs.includes(p),
+          `${df}: ${p} not among inputs [${inputs.join(",")}]`,
+        );
       assert(/^src-[0-9a-f]{24}$/.test(imageTag(df)), `tag ${imageTag(df)}`);
     }
     // A scratch repository: COPY sources are inputs, --from copies aren't, COPY . is refused.

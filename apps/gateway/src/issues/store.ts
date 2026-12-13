@@ -258,7 +258,7 @@ export function issueData(sql: SqlStorage, rows: IssueRow[]): IssueData[] {
     ...r,
     labels: labels
       .filter((l) => l.issue === r.number)
-      .map(({ issue: _, ...l }) => l),
+      .map(({ issue: _issue, ...l }) => l),
     assignees: assignees
       .filter((x) => x.issue === r.number)
       .map((x) => ({ login: x.login, kind: x.kind })),
@@ -306,13 +306,20 @@ export function listIssues(
 ): { items: IssueData[]; total: number } {
   const where: string[] = [];
   const args: (string | number)[] = [];
-  if (q.state !== "all") (where.push("i.state = ?"), args.push(q.state));
-  if (q.pulls !== null) (where.push("i.pull = ?"), args.push(q.pulls ? 1 : 0));
-  for (const l of q.labels ?? [])
-    (where.push(
+  if (q.state !== "all") {
+    where.push("i.state = ?");
+    args.push(q.state);
+  }
+  if (q.pulls !== null) {
+    where.push("i.pull = ?");
+    args.push(q.pulls ? 1 : 0);
+  }
+  for (const l of q.labels ?? []) {
+    where.push(
       "EXISTS (SELECT 1 FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = i.number AND l.name = ?)",
-    ),
-      args.push(l));
+    );
+    args.push(l);
+  }
   if (q.assignee === "none")
     where.push(
       "NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number)",
@@ -321,20 +328,30 @@ export function listIssues(
     where.push(
       "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number)",
     );
-  else if (q.assignee)
-    (where.push(
+  else if (q.assignee) {
+    where.push(
       "EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number AND a.login = ?)",
-    ),
-      args.push(q.assignee));
-  if (q.creator) (where.push("i.author = ?"), args.push(q.creator));
-  if (q.mentioned)
-    (where.push("instr(lower(i.body), lower(?)) > 0"),
-      args.push(`@${q.mentioned}`));
+    );
+    args.push(q.assignee);
+  }
+  if (q.creator) {
+    where.push("i.author = ?");
+    args.push(q.creator);
+  }
+  if (q.mentioned) {
+    where.push("instr(lower(i.body), lower(?)) > 0");
+    args.push(`@${q.mentioned}`);
+  }
   if (q.milestone === "none") where.push("i.milestone IS NULL");
   else if (q.milestone === "*") where.push("i.milestone IS NOT NULL");
-  else if (q.milestone)
-    (where.push("i.milestone = ?"), args.push(Number(q.milestone)));
-  if (q.since !== null) (where.push("i.updated_at >= ?"), args.push(q.since));
+  else if (q.milestone) {
+    where.push("i.milestone = ?");
+    args.push(Number(q.milestone));
+  }
+  if (q.since !== null) {
+    where.push("i.updated_at >= ?");
+    args.push(q.since);
+  }
   const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const key =
     q.sort === "updated"
@@ -1032,9 +1049,14 @@ export function issueComments(
 ): { items: CommentData[]; total: number } {
   const where = ["path IS NULL"];
   const args: number[] = [];
-  if (n !== null) (where.push("review = ?"), args.push(n));
-  if (since !== null)
-    (where.push("COALESCE(updated_at, at) >= ?"), args.push(since));
+  if (n !== null) {
+    where.push("review = ?");
+    args.push(n);
+  }
+  if (since !== null) {
+    where.push("COALESCE(updated_at, at) >= ?");
+    args.push(since);
+  }
   const w = where.join(" AND ");
   return {
     items: commentRows(sql, w, args, perPage, (page - 1) * perPage),

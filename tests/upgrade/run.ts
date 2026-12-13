@@ -98,14 +98,19 @@ async function locked(dir: string, fn: () => Promise<void>) {
       } catch {}
       let alive = !pid;
       try {
-        if (pid) (process.kill(pid, 0), (alive = true));
+        if (pid) {
+          process.kill(pid, 0);
+          alive = true;
+        }
       } catch (k) {
         alive = (k as NodeJS.ErrnoException).code === "EPERM";
       }
       if (!alive) rmSync(lock, { recursive: true, force: true });
       else {
-        if (!said)
-          (log(`waiting for pid ${pid || "?"} (${lock})`), (said = true));
+        if (!said) {
+          log(`waiting for pid ${pid || "?"} (${lock})`);
+          said = true;
+        }
         await new Promise((r) => setTimeout(r, 1000));
       }
     }
@@ -188,8 +193,10 @@ async function serve(
     for (const s of [child.stdout, child.stderr])
       createInterface({ input: s }).on("line", (l) => {
         appendFileSync(logPath, l + "\n");
-        if (s === child.stdout && l.includes("ready"))
-          (clearTimeout(timer), ok());
+        if (s === child.stdout && l.includes("ready")) {
+          clearTimeout(timer);
+          ok();
+        }
       });
     child.on(
       "exit",
@@ -413,7 +420,7 @@ for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"])
 try {
   await main();
 } catch (e) {
-  failures.push(`error: ${(e as Error).stack ?? e}`);
+  failures.push(`error: ${(e as Error).stack ?? String(e)}`);
 }
 await cleanup();
 if (failures.length) {

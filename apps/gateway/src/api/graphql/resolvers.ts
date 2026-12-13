@@ -439,7 +439,7 @@ async function listConnection<T>(
   const { page, perPage } = alignedPage(offset, n);
   q.set("per_page", String(perPage));
   q.set("page", String(page));
-  const ans = await ctx.dispatch.call(scope, "GET", `${path}?${q}`);
+  const ans = await ctx.dispatch.call(scope, "GET", `${path}?${q.toString()}`);
   if (ans.status >= 400)
     throw new GqlFail(
       ans.status === 404

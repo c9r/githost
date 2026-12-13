@@ -137,7 +137,11 @@ function failed(status: number, data: unknown, what: string): Result {
     string,
     unknown
   >;
-  const message = String(d.message ?? d.error ?? `HTTP ${status}`);
+  const said = d.message ?? d.error;
+  const message =
+    typeof said === "string" || typeof said === "number"
+      ? String(said)
+      : `HTTP ${status}`;
   return toolResult(
     true,
     {
@@ -449,7 +453,7 @@ const pullRequest: Tool = {
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
       ...(data as object),
-      page: `${ctx.links}${r.page}/pull/${a.number}`,
+      page: `${ctx.links}${r.page}/pull/${a.number as number}`,
     });
   },
 };
@@ -494,7 +498,7 @@ const pullFiles: Tool = {
         cutPatch(dropHl(f)),
       ),
       more: nextLink(headers) !== null,
-      page: `${ctx.links}${r.page}/pull/${a.number}/files`,
+      page: `${ctx.links}${r.page}/pull/${a.number as number}/files`,
     });
   },
 };

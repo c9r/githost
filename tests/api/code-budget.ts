@@ -435,7 +435,7 @@ export async function run(t: Helpers) {
       // repack) and the engine (shallow clones, fetches with haves).
       expect(
         servedBy.has("stream") && servedBy.has("engine"),
-        `upload-pack served by ${[...servedBy]}, want stream and engine`,
+        `upload-pack served by ${[...servedBy].join(",")}, want stream and engine`,
       );
       for (const d of ["bud-c1", "bud-c0", "bud-c2", "bud-c8", "bud-s8"])
         rmSync(join(tmp, d), { recursive: true, force: true });

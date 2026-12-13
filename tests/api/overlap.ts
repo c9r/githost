@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { defaultOrder } from "./order.ts";
 import type { Helpers } from "./types.ts";
 
 interface Account {
@@ -283,7 +284,7 @@ export async function overlap(t: Helpers) {
         as(quin),
       );
       eq(
-        byPath.map((h) => h.branch).sort(),
+        byPath.map((h) => h.branch).sort(defaultOrder),
         ["pia/fix", "quin/fix"],
         "src/geo.ts's branches",
       );
@@ -473,7 +474,7 @@ export async function overlap(t: Helpers) {
       );
       const pair = (e: FeedEvent) =>
         e.type === "collab.overlap" &&
-        [e.ref, e.other_ref].sort().join(" ") ===
+        [e.ref, e.other_ref].sort(defaultOrder).join(" ") ===
           "refs/heads/bot/fix refs/heads/bot2/fix";
       const f = await poll(
         () =>

@@ -1540,7 +1540,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     ) as { reviews: Record<string, unknown>[]; cursor: string | null };
     const pulls = page.reviews.map((r) =>
       typeof r.source === "string" && r.source.startsWith("refs/reviews/")
-        ? { ...r, source: `refs/pull/${r.id}/head` }
+        ? { ...r, source: `refs/pull/${r.id as number}/head` }
         : r,
     );
     return json({ pulls, cursor: page.cursor });

@@ -57,7 +57,7 @@ const RECEIVE_CAPS = [
   AGENT,
 ];
 
-function noCache(contentType: string): HeadersInit {
+function noCache(contentType: string): Record<string, string> {
   return { "content-type": contentType, "cache-control": "no-cache" };
 }
 

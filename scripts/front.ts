@@ -81,7 +81,7 @@ export function startFront({
   // Until the gateway is up, requests wait for it (up to READY_WAIT) instead of failing: a
   // client may start as soon as $PORT accepts connections, before serve prints "ready".
   let up = false;
-  ready.then(() => (up = true));
+  void ready.then(() => (up = true));
   const whenReady = () =>
     up
       ? Promise.resolve(true)
@@ -299,7 +299,10 @@ function receive(
       parts = [];
     }
     if (sink) {
-      if (!sink.write(d)) (req.pause(), sink.once("drain", () => req.resume()));
+      if (!sink.write(d)) {
+        req.pause();
+        sink.once("drain", () => req.resume());
+      }
     } else parts.push(d);
   });
   req.on("error", (e) => fail(e));

@@ -10,6 +10,7 @@ import { unthrottle } from "./unthrottle.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { must, type Helpers, type Principal, type Resp } from "./types.ts";
+import { defaultOrder } from "./order.ts";
 
 /** Each operation's worst-case subrequests: authorize (3 for one repository) + its sources (api/graphql/sources.ts). */
 export const GRAPHQL_CEILINGS: Record<string, number> = {
@@ -1352,7 +1353,7 @@ export async function graphqlChecks(t: Helpers) {
   await check(
     "graphql: subrequests per operation, measured ≤ plan ≤ ceiling ≤ 10 (an unaudited operation fails)",
     async () => {
-      const rows = Object.entries(measured).sort();
+      const rows = Object.entries(measured).sort(defaultOrder);
       const bad = [
         ...missing,
         ...rows.flatMap(([op, m]) => {

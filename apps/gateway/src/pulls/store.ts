@@ -580,9 +580,18 @@ export function listPulls(
 ): { items: PullData[]; total: number } {
   const where: string[] = [];
   const args: (string | number)[] = [];
-  if (q.state !== "all") (where.push("i.state = ?"), args.push(q.state));
-  if (q.head) (where.push("r.head_ref = ?"), args.push(q.head));
-  if (q.base) (where.push("r.target = ?"), args.push(q.base));
+  if (q.state !== "all") {
+    where.push("i.state = ?");
+    args.push(q.state);
+  }
+  if (q.head) {
+    where.push("r.head_ref = ?");
+    args.push(q.head);
+  }
+  if (q.base) {
+    where.push("r.target = ?");
+    args.push(q.base);
+  }
   const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const key =
     q.sort === "updated"
@@ -1439,8 +1448,14 @@ export function reviewComments(
 ): { items: CommentData[]; total: number } {
   const where = ["path IS NOT NULL"];
   const args: number[] = [];
-  if (n !== null) (where.push("review = ?"), args.push(n));
-  if (review !== null) (where.push("pull_review = ?"), args.push(review));
+  if (n !== null) {
+    where.push("review = ?");
+    args.push(n);
+  }
+  if (review !== null) {
+    where.push("pull_review = ?");
+    args.push(review);
+  }
   const w = where.join(" AND ");
   return {
     items: commentRows(sql, w, args, perPage, (page - 1) * perPage),

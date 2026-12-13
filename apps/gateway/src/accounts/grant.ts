@@ -61,7 +61,11 @@ export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
   }
   let expiresAt: number | null = null;
   if (g.expires_at !== undefined && g.expires_at !== null) {
-    expiresAt = Date.parse(String(g.expires_at));
+    const raw = g.expires_at;
+    expiresAt =
+      typeof raw === "string" || typeof raw === "number"
+        ? Date.parse(String(raw))
+        : Number.NaN;
     if (!Number.isFinite(expiresAt) || expiresAt <= now)
       return "grant.expires_at must be an ISO 8601 time in the future";
   }

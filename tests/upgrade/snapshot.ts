@@ -642,9 +642,11 @@ export function compare(
         for (const x of a as Rec[]) {
           const y = byId.get(String(x[k]));
           if (y === undefined) {
-            if (rule(`${path}[${k}=${x[k]}]`)?.kind !== "ignore")
-              out.push(`${path}[${k}=${x[k]}]: missing (was ${show(x)})`);
-          } else walk(x, y, `${path}.${x[k]}`);
+            if (rule(`${path}[${k}=${String(x[k])}]`)?.kind !== "ignore")
+              out.push(
+                `${path}[${k}=${String(x[k])}]: missing (was ${show(x)})`,
+              );
+          } else walk(x, y, `${path}.${String(x[k])}`);
         }
       } else {
         if (b.length < a.length)

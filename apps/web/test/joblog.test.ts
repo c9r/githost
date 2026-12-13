@@ -5,7 +5,7 @@ import { ansi, lines } from "../src/lib/joblog.ts";
 
 const E = "\x1b";
 
-test("plain lines have no spans; stamps and ##[endgroup] go", () => {
+void test("plain lines have no spans; stamps and ##[endgroup] go", () => {
   const { lines: ls, rest } = lines(
     "2026-12-09T10:00:00.000Z hello\n##[endgroup]\n2026-12-09T10:00:01Z ##[error]bad\npart",
   );
@@ -16,7 +16,7 @@ test("plain lines have no spans; stamps and ##[endgroup] go", () => {
   assert.equal(rest, "part");
 });
 
-test("SGR colours become theme classes; resets end them", () => {
+void test("SGR colours become theme classes; resets end them", () => {
   const a = ansi(
     `${E}[32m✓${E}[39m src/a.test.ts ${E}[2m(6 tests)${E}[22m ${E}[1;31mFAIL${E}[0m`,
   );
@@ -30,7 +30,7 @@ test("SGR colours become theme classes; resets end them", () => {
   ]);
 });
 
-test("bright, 256-colour (first 16) and true colour; backgrounds dropped", () => {
+void test("bright, 256-colour (first 16) and true colour; backgrounds dropped", () => {
   assert.deepEqual(ansi(`${E}[91mx`).spans, [{ text: "x", c: "a-red" }]);
   assert.deepEqual(ansi(`${E}[38;5;4mx`).spans, [{ text: "x", c: "a-blue" }]);
   assert.equal(ansi(`${E}[38;5;200mx`).spans, undefined);
@@ -38,7 +38,7 @@ test("bright, 256-colour (first 16) and true colour; backgrounds dropped", () =>
   assert.equal(ansi(`${E}[37mwhite`).spans, undefined);
 });
 
-test("other escapes and control bytes are removed; CR keeps the last frame", () => {
+void test("other escapes and control bytes are removed; CR keeps the last frame", () => {
   assert.equal(ansi(`${E}[2K${E}[1Gdone${E}]0;title\x07!\x08`).text, "done!");
   assert.equal(
     ansi(`${E}]8;;https://x.test${E}\\link${E}]8;;${E}\\`).text,
@@ -48,7 +48,7 @@ test("other escapes and control bytes are removed; CR keeps the last frame", () 
   assert.equal(ansi("a\tb").text, "a\tb");
 });
 
-test("colour carries across lines and chunks, as in a terminal", () => {
+void test("colour carries across lines and chunks, as in a terminal", () => {
   const one = lines(`${E}[33mwarn one\nwarn two${E}[0m\nplain\n`);
   assert.deepEqual(
     one.lines.map((l) => l.spans),
@@ -63,7 +63,7 @@ test("colour carries across lines and chunks, as in a terminal", () => {
   assert.deepEqual(b.lines[0]?.spans, [{ text: "next", c: "a-cyan" }]);
 });
 
-test("group, error and warning markers come off the spans too", () => {
+void test("group, error and warning markers come off the spans too", () => {
   const [g, e] = lines(
     `##[group]Run ${E}[1mpnpm test${E}[0m\n##[error]${E}[31mboom${E}[0m\n`,
   ).lines;

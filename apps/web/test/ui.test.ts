@@ -238,8 +238,8 @@ after(async () => {
   rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 });
 
-describe("server rendering", () => {
-  test("the front page sorts pull requests into yours to merge, your view wanted and in motion, each with its act", async () => {
+void describe("server rendering", () => {
+  void test("the front page sorts pull requests into yours to merge, your view wanted and in motion, each with its act", async () => {
     const html = await (
       await fetch(`${base}/`, { headers: { cookie: "githost_session=s-ada" } })
     ).text();
@@ -260,7 +260,7 @@ describe("server rendering", () => {
     assert.match(section("since-h"), /builder-1/);
   });
 
-  test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async () => {
+  void test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async () => {
     const get = (path: string) =>
       fetch(`${base}${path}`, {
         headers: { cookie: "githost_session=s-ada" },
@@ -296,7 +296,7 @@ describe("server rendering", () => {
     assert.match(await get("/agents/old-bot"), /Issue a new token/);
   });
 
-  test("signed-out requests redirect to sign-in", async () => {
+  void test("signed-out requests redirect to sign-in", async () => {
     const res = await fetch(`${base}/acceptance/atlas`, { redirect: "manual" });
     assert.equal(res.status, 303);
     assert.equal(
@@ -305,7 +305,7 @@ describe("server rendering", () => {
     );
   });
 
-  test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
+  void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
     const form = (token: string) => new URLSearchParams({ name: "ada", token });
     const headers = {
       origin: base,
@@ -333,7 +333,7 @@ describe("server rendering", () => {
     );
   });
 
-  test("sign-in never redirects off-site", async () => {
+  void test("sign-in never redirects off-site", async () => {
     const headers = {
       origin: base,
       "content-type": "application/x-www-form-urlencoded",
@@ -347,7 +347,7 @@ describe("server rendering", () => {
     assert.equal(res.headers.get("location"), "/");
   });
 
-  test("cross-origin form posts are refused", async () => {
+  void test("cross-origin form posts are refused", async () => {
     const res = await fetch(`${base}/acceptance/atlas/pull/2`, {
       method: "POST",
       body: new URLSearchParams({ action: "merge" }),
@@ -361,7 +361,7 @@ describe("server rendering", () => {
     assert.equal(res.status, 403);
   });
 
-  test("review actions post, then redirect with the outcome", async () => {
+  void test("review actions post, then redirect with the outcome", async () => {
     const post = (id: number, body: Record<string, string>) =>
       fetch(`${base}/acceptance/atlas/pull/${id}`, {
         method: "POST",
@@ -411,12 +411,12 @@ describe("server rendering", () => {
   });
 });
 
-describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checked in contrast.test.ts)", () => {
+void describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checked in contrast.test.ts)", () => {
   const axeSource = readFileSync(
     require.resolve("axe-core/axe.min.js"),
     "utf8",
   );
-  test("every page is axe-clean", async () => {
+  void test("every page is axe-clean", async () => {
     const { JSDOM, VirtualConsole } = require("jsdom") as Jsdom;
     const failures: string[] = [];
     for (const [path, heading] of PAGES) {
@@ -470,7 +470,7 @@ describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checke
   });
 });
 
-describe("in a browser", () => {
+void describe("in a browser", () => {
   const AXE_OFF = (process.env.UI_TEST_AXE_OFF ?? "")
     .split(",")
     .filter(Boolean);
@@ -500,7 +500,7 @@ describe("in a browser", () => {
   }
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`every page is axe-clean (${scheme})`, async (t) => {
+    void test(`every page is axe-clean (${scheme})`, async (t) => {
       if (!browser) return t.skip(browserError);
       const ctx = await signedIn(scheme);
       const page = await ctx.newPage();
@@ -555,7 +555,7 @@ describe("in a browser", () => {
     });
   }
 
-  test("keyboard: the first Tab reaches a visible skip link that moves focus to the content", async (t) => {
+  void test("keyboard: the first Tab reaches a visible skip link that moves focus to the content", async (t) => {
     if (!browser) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
@@ -577,7 +577,7 @@ describe("in a browser", () => {
     await ctx.close();
   });
 
-  test("the activity island hydrates and polls the events API", async (t) => {
+  void test("the activity island hydrates and polls the events API", async (t) => {
     if (!browser) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
