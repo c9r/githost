@@ -41,7 +41,6 @@ const long = (record.status?.markdown?.length ?? 0) > 1400;
 // Where a change was: its project, and the default branch is the root project, named for the repository.
 const rootName = name.split("/").pop() ?? name;
 const projectOfBranch = (b: string) => (shortRef(b) === ref ? rootName : shortRef(b).startsWith("project/") ? shortRef(b).slice("project/".length) : null);
-const ahead = (n: number, capped: boolean) => (capped ? "1000+" : String(n));
 // Who's doing what: each author's newest commit, and where it was.
 const seen = new Set<string>();
 const doing = record.activity.filter((a) => {

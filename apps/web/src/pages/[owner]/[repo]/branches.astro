@@ -61,7 +61,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                 {b.default || b.ahead === null || b.behind === null ? (
                   <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">{b.default ? "the default branch" : "no default branch"}</span></span>
                 ) : (
-                  <span class="ab" title={`${count(b.behind, b.countsCapped)} behind, ${count(b.ahead, b.countsCapped)} ahead of ${base}`}>{count(b.behind, b.countsCapped)} behind <span class="muted" aria-hidden="true">·</span><span class="sr-only">,</span> {count(b.ahead, b.countsCapped)} ahead</span>
+                  <span class="ab" title={`${count(b.behind, b.behindCapped ?? b.countsCapped)} behind, ${count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead of ${base}`}>{count(b.behind, b.behindCapped ?? b.countsCapped)} behind <span class="muted" aria-hidden="true">·</span><span class="sr-only">,</span> {count(b.ahead, b.aheadCapped ?? b.countsCapped)} ahead</span>
                 )}
               </td>
               <td class="small" data-label="Pull request">

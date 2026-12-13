@@ -46,6 +46,9 @@ export type RecordProject = {
     ahead: number;
     behind: number;
     capped: boolean;
+    /** Which walk stopped (`capped` is either); absent from older summaries. */
+    ahead_capped?: boolean;
+    behind_capped?: boolean;
     last: Commit;
     status_line: string | null;
   } | null;
@@ -79,6 +82,8 @@ export type RecordBranch = {
   ahead: number;
   behind: number;
   capped: boolean;
+  ahead_capped?: boolean;
+  behind_capped?: boolean;
   last: Commit;
 };
 export type RecordActivity = Commit & { branch: string };

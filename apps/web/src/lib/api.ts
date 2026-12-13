@@ -253,6 +253,9 @@ export interface BranchRow {
   ahead: number | null;
   behind: number | null;
   countsCapped: boolean;
+  /** Which count stopped (`countsCapped` is either); absent from older engines. */
+  aheadCapped?: boolean;
+  behindCapped?: boolean;
   /** The tip author's account, where the email is a noreply address naming one. */
   account: { login: string; type: "User" | "Bot" } | null;
   pull: { number: number; title: string; state: string; draft: boolean } | null;
