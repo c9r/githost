@@ -60,8 +60,8 @@ interface Card {
   last_comment: Asker | null;
   activity: string;
 }
-/** GET …/record/schema (docs/api/record.md "Schema"). */
-interface Schema {
+/** GET …/record/counts (docs/api/record.md "Value counts"). */
+interface Counts {
   project: string;
   issues: number;
   keys: {
@@ -71,6 +71,7 @@ interface Schema {
     values: { value: string; count: number }[];
     values_complete: boolean;
   }[];
+  keys_complete: boolean;
 }
 /** GET …/record/conversation (docs/api/record.md "Conversations"). */
 interface Entry {
@@ -980,15 +981,15 @@ export async function run(t: Helpers) {
   );
 
   await check(
-    "record: the issue folder's inferred schema: the keys its issues use, as what, and their values",
+    "record: value counts: the keys a folder's issues use, as what, and their values",
     async () => {
-      const schema = (p?: string) =>
-        call<Schema>(
+      const counts = (p?: string) =>
+        call<Counts>(
           "GET",
           `${path}/schema${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
         );
-      const root = (await schema()).json;
-      const key = (x: Schema, k: string) => x.keys.find((y) => y.key === k);
+      const root = (await counts()).json;
+      const key = (x: Counts, k: string) => x.keys.find((y) => y.key === k);
       eq(root.issues, 2, "the root's own issues");
       eq(
         [key(root, "state")?.count, key(root, "state")?.types],
@@ -1023,7 +1024,7 @@ export async function run(t: Helpers) {
         (x) => x.status === 200 && x.json.built_from === s1,
         "the push indexed",
       );
-      const after = (await schema()).json;
+      const after = (await counts()).json;
       eq(
         key(after, "state")
           ?.values.map((v) => [v.value, v.count])
@@ -1036,11 +1037,11 @@ export async function run(t: Helpers) {
       );
       eq(key(after, "due")?.types, { date: 1 }, "a date");
       eq(
-        (await schema("projects/beta")).json.keys.map((k) => k.key).sort(),
+        (await counts("projects/beta")).json.keys.map((k) => k.key).sort(),
         ["assignees", "rank", "state"],
         "beta's own issues' keys",
       );
-      eq((await schema("projects/nope")).status, 404, "no such project");
+      eq((await counts("projects/nope")).status, 404, "no such project");
     },
   );
 
