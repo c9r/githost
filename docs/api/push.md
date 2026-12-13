@@ -53,6 +53,25 @@ A device:
 
 The subscription's endpoint and keys are never returned: they let anyone push to the device.
 
+## Mutes
+
+Muting a subject stops everything about it: no notification, no push, and anything already
+waiting is dropped. Its threads already in your inbox stay. Muting a repository does the same for
+everything in it. GitHub's endpoints carry both:
+
+- `PUT /api/v3/notifications/threads/:id/subscription` with `{"ignored": true}` mutes the thread's
+  subject; `{"ignored": false}` or `DELETE` unmutes it. `GET` answers
+  `{"subscribed", "ignored", "reason": null, "created_at", "url", "thread_url"}`.
+- `PUT /api/v3/repos/:owner/:repo/subscription` with `{"ignored": true}` mutes the repository;
+  `DELETE` unmutes it. `GET` answers 404 when it isn't muted, as GitHub does with no
+  subscription. githost watches paths rather than whole repositories ([Watches](record.md)), so
+  `subscribed` is always false.
+- `GET /api/v3/user/mutes` (ours) lists everything muted, newest first:
+  `[{"kind": "thread" | "repo", "target", "repository", "label", "created_at"}]`.
+  `DELETE /api/v3/user/mutes?kind=&target=` unmutes one.
+
+People mute from a notification ("Mute") and unmute at Settings › Notifications.
+
 ## Quiet hours
 
 `start` and `end` are local times (`HH:MM`) in the device's `time_zone`. `start` may be later than
