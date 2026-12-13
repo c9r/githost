@@ -143,7 +143,7 @@ const url = cloneUrl(repo.url, Astro.url.origin);
                 <div class="set-row-main">
                   <p class="set-row-h">Delete this repository</p>
                   <p class="set-row-d">
-                    {deletable ? "There is no going back. Its name is free at once; its contents are removed after 15 minutes." : "Acceptance repositories can't be deleted: the acceptance battery owns them."}
+                    {deletable ? "There is no going back. Its name is free at once; its contents are removed after 15 minutes." : "Acceptance repositories can't be deleted: the host's acceptance tests use them."}
                   </p>
                 </div>
                 {deletable && confirm !== "delete" && (

@@ -78,7 +78,7 @@ if (base && head) {
   else if (!(open.reason instanceof ApiError) || open.reason.status >= 500) throw open.reason;
 }
 const say = cmp && {
-  identical: `${refName(head)} and ${refName(base)} are identical.`,
+  identical: refName(head) === refName(base) ? `Choose a branch to compare with ${refName(base)}.` : `${refName(head)} and ${refName(base)} are identical.`,
   ahead: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of ${refName(base)}.`,
   behind: `${refName(head)} is ${plural(cmp.behindBy, "commit")} behind ${refName(base)}: nothing to compare.`,
   diverged: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of and ${plural(cmp.behindBy, "commit")} behind ${refName(base)}.`,

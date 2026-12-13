@@ -254,7 +254,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
                 <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>· <Time at={r.updatedAt} /></span></p>
                 <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <div class="signals">
-                  <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "fast-forward", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
+                  <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
                   {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
                   {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
                   {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}
@@ -273,7 +273,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
           <p class="sec-sub">Approved by you, with no conflicts or failing checks.</p>
           <ul class="sheet-stack">
             {ready.map((r) => { const sz = size(r); return (
-              <li class="sheet padded tone-success ov-card">
+              <li class="sheet padded ov-card">
                 <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
                 <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /></p>
                 <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>

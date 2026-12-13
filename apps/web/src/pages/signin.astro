@@ -54,12 +54,16 @@ const instance = info.name || "githost";
 // sign-in, said as what it does for someone new.
 const joining = Astro.url.searchParams.get("join") === "1" && providers.length > 0 && info.join !== "invite";
 if (!providers.length) tokenOpen = true;
+// Where signing in returns you, said as the path (in code, its query left off and cut short, so a
+// crafted link can't put a sentence on this page).
+const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0, 80);
 ---
 <AuthSheet
   title={joining ? "Create your account" : `Sign in to ${instance}`}
   pageTitle={joining ? "Create your account" : "Sign in"}
   sub={joining ? `Continue with ${providers.length === 1 ? providers[0]!.name : "a provider"}: your account on ${instance} is made the first time you sign in.` : COPY.tagline}
 >
+  {back !== undefined && <p class="auth-back">Then back to <code>{back}</code></p>}
   {error && <div id="signin-error"><Flash variant="danger" title="Couldn't sign in." focus>{error}</Flash></div>}
   {providers.length > 0 && (
     <ul class="auth-providers" aria-label="Sign in with">
@@ -83,3 +87,6 @@ if (!providers.length) tokenOpen = true;
   )}
   <p slot="foot">A token is exchanged for a seven-day session and never stored in your browser. Agents use theirs directly, with git and the API.</p>
 </AuthSheet>
+<style>
+  .auth-back { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); text-align: center; overflow-wrap: anywhere; }
+</style>

@@ -36,6 +36,8 @@ const parts = path.split("/");
 const lines = !blob.binary && blob.content !== null && blob.encoding === "utf-8" ? blob.content.replace(/\n$/, "").split("\n") : null;
 const html = hl?.lines && lines && hl.oid === blob.oid && hl.lines.length === lines.length ? hl.lines : null;
 const raw = rawPath(name, ref, path);
+// Images are shown as images: the raw route serves them as what they are (and nothing else).
+const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files" }}>
   <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} />
@@ -51,9 +53,16 @@ const raw = rawPath(name, ref, path);
           <table class="code hl"><tbody>{html
             ? html.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td set:html={l} /></tr>)
             : lines.map((l, i) => <tr id={`L${i + 1}`}><td class="ln">{i + 1}</td><td>{l}</td></tr>)}</tbody></table>
+        ) : image ? (
+          <div class="image-view"><img src={raw} alt={`${parts.at(-1) ?? path}, as an image`} /></div>
         ) : <p class="panel-pad muted">{blob.binary ? "Binary file, not shown." : "File too large to show here."} Use the raw link to download it.</p>}
       </div>
     </section>
   </div>
   )}
 </Layout>
+<style>
+  /* An image file, at its size up to the column, on a quiet ground (transparency reads against it). */
+  .image-view { display: grid; place-items: center; padding: var(--space-5) var(--sheet-inset); background: var(--bg-inset); }
+  .image-view img { max-width: 100%; height: auto; }
+</style>

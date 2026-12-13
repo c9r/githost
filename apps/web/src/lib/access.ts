@@ -37,6 +37,23 @@ export interface RepoTeam {
   permission: Permission;
 }
 
+/**
+ * A ref pattern a writer is limited to, in words: `refs/heads/agents/builder-7/**` is "branches
+ * under agents/builder-7/", `refs/heads/main` is "the main branch", tags likewise. A pattern of
+ * another shape is shown as written.
+ */
+export function refLimitWords(p: string): string {
+  const m = /^refs\/(heads|tags)\/(.*)$/.exec(p);
+  if (m === null) return p;
+  const kind = m[1] === "heads" ? "branch" : "tag";
+  const rest = m[2] ?? "";
+  const under = /^(.*\/)\*{1,2}$/.exec(rest);
+  if (under !== null)
+    return `${kind === "branch" ? "branches" : "tags"} under ${under[1]}`;
+  if (rest === "*" || rest === "**") return `any ${kind}`;
+  return `the ${rest} ${kind}`;
+}
+
 type Json = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 const seg = encodeURIComponent;

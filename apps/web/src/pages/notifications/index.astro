@@ -160,7 +160,7 @@ const newer = page > 1 ? here({ page: page - 1 > 1 ? page - 1 : null }) : undefi
 const anyUnread = threads.some((t) => t.unread) || notices.some((t) => t.unread);
 const empty = {
   unread: { title: "No unread notifications", text: "New activity on pull requests, issues and runs you take part in appears here." },
-  participating: { title: "No threads you take part in", text: "Threads you authored, were assigned, mentioned in or asked to review appear here." },
+  participating: { title: "No conversations you're in", text: "Pull requests and issues you opened, were assigned, mentioned in or asked to review appear here." },
   all: { title: "No notifications", text: "Comments, reviews and mentions in conversations you take part in appear here." },
 }[view];
 const unreadIn = new Map<string, number>();

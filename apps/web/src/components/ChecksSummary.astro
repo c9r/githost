@@ -89,8 +89,9 @@ const canceled = counted.filter((r) => r.state === CANCELED).length;
 const waiting = counted.filter((r) => WAIT.has(r.state)).length;
 const ok = counted.filter((r) => r.state === "success").length;
 const other = counted.length - bad - canceled - waiting - ok;
-// A report that doesn't count leaves its check waiting for githost's run: never "passing".
-const overall = bad ? "failure" : canceled ? CANCELED : waiting || voided ? "in_progress" : ok ? "success" : "neutral";
+// A report that doesn't count leaves its check waiting for githost's run: never "passing". While
+// any check still runs the head says so; canceled is the head only once nothing runs.
+const overall = bad ? "failure" : waiting || voided ? "in_progress" : canceled ? CANCELED : ok ? "success" : "neutral";
 const parts = [bad && `${bad} failing`, canceled && `${canceled} canceled`, waiting && `${waiting} in progress`, voided && `${voided} not counted`, ok && `${ok} successful`, other && `${other} skipped or neutral`].filter(Boolean);
 const ran = rows.filter((r) => r.run).length;
 const reported = rows.length - ran;

@@ -10,6 +10,7 @@
  */
 import IdentityMark from "../IdentityMark.astro";
 import Who from "../Who.astro";
+import { refLimitWords } from "../../lib/access";
 import { teamPath } from "../../lib/format";
 import type { ExactRole, PeopleGroup, Person, PersonSource } from "../../lib/people";
 interface Props {
@@ -28,7 +29,6 @@ const EXACT: Partial<Record<ExactRole, string>> = { maintain: "Maintain", triage
 const how = (s: PersonSource) =>
   s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : "added directly";
 /** A ref pattern as people write branches: refs/heads/ left off. */
-const short = (x: string) => x.replace(/^refs\/heads\//, "");
 ---
 <div class="sheet people">
   {groups.map((g) => (
@@ -44,7 +44,7 @@ const short = (x: string) => x.replace(/^refs\/heads\//, "");
                 <p class="pp-who"><Who name={p.login} kind={p.type} forWhom={p.owner} mark={false} /></p>
                 {top && (
                   <p class="meta-line">
-                    <span>{how(top)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && " "}<span class="ref"><span class="ref-t">{short(x)}</span></span></>)}</> : null}</span>
+                    <span>{how(top)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && ", "}<span title={x}>{refLimitWords(x)}</span></>)}</> : null}</span>
                     {next && <><span aria-hidden="true">·</span><span>also {next.role ? `${next.role}, ` : ""}{how(next)}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && `, and ${p.sources.length - 2} more`}</span></>}
                   </p>
                 )}

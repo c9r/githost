@@ -50,9 +50,10 @@ if (Astro.request.method === "POST") {
       <div class="field">
         <label for="bp-pattern">Add a rule</label>
         <input id="bp-pattern" name="pattern" type="text" class="mono" required autocomplete="off" spellcheck="false" placeholder="release/*" aria-describedby="bp-pattern-hint" />
-        <span class="hint" id="bp-pattern-hint">A branch name or a pattern. Its rule opens; nothing is protected until you save it.</span>
       </div>
       <Button type="submit">Add rule</Button>
+      {/* Under the row, so the button lines up with the input, not the hint. */}
+      <span class="hint bp-hint" id="bp-pattern-hint">A branch name or a pattern. Its rule opens; nothing is protected until you save it.</span>
     </form>
     <p class="bp-note">Open a rule to set its required checks. The rest of a rule is set through the API, with GitHub’s branch protection endpoints.</p>
   </section>
@@ -70,6 +71,7 @@ if (Astro.request.method === "POST") {
     gap: var(--space-3);
   }
   .bp-add .field { flex: 1 1 16rem; }
+  .bp-hint { flex-basis: 100%; margin-top: calc(-1 * var(--space-2)); }
   .bp-ref {
     font-family: var(--font-mono);
     font-size: var(--text-body);

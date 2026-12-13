@@ -6,7 +6,7 @@
 import IdentityMark from "../IdentityMark.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
-import { commitPath } from "../../lib/format";
+import { commitPath, short } from "../../lib/format";
 import { whoName, type RecordActivity } from "../../lib/record";
 
 interface Props {
@@ -30,7 +30,7 @@ const merged = (rows: RecordActivity[]) =>
       <ul class="change-rows">
         {mine.filter((r) => !r.merge).map((r) => (
           <li>
-            <a href={commitPath(repo, r.sha)}>{r.subject || r.sha.slice(0, 7)}</a>
+            <a href={commitPath(repo, r.sha)}>{r.subject || short(r.sha)}</a>
             <span class="small muted"> · <Time at={Date.parse(r.date)} />{where(r.branch) && <> · on {where(r.branch)}</>}</span>
           </li>
         ))}

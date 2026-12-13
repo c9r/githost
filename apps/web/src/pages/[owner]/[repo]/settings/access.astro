@@ -16,7 +16,7 @@ import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { ApiError } from "../../../../lib/api";
 import { viewerCan } from "../../../../lib/can";
 import { load, flash } from "../../../../lib/page";
-import { PERMISSIONS, fullName, listCollaborators, listRepoTeams, parsePatterns, permissionLabel, removeCollaborator, removeRepoTeam, setCollaborator, setRepoTeam, toPermission, type Permission } from "../../../../lib/access";
+import { PERMISSIONS, fullName, listCollaborators, listRepoTeams, parsePatterns, permissionLabel, refLimitWords, removeCollaborator, removeRepoTeam, setCollaborator, setRepoTeam, toPermission, type Permission } from "../../../../lib/access";
 import { loadMyOrgs, loadOrgTeams } from "../../../../lib/orgs";
 
 const name = repoParam(Astro.params);
@@ -96,7 +96,7 @@ const note = flash(Astro.url);
 const writes = (p: Permission) => order[p] <= order.push;
 ---
 <SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">
-  <PageHeader title="Access" description="Who can access this repository and what each can do. Writers can be limited to their own refs, which keeps an agent on its branches.">
+  <PageHeader title="Access" description="Who can access this repository and what each can do. A writer can be limited to some branches, which keeps an agent on its own.">
     {manage && formFor === undefined && <Button slot="actions" variant="primary" href={`${withQ({ add: "1" })}#grant`}>Add people or agents</Button>}
   </PageHeader>
   <div class="stack-lg">
@@ -161,8 +161,8 @@ const writes = (p: Permission) => order[p] <= order.push;
                         <span class="ac-perm">{permissionLabel(c.permission)}</span>
                         {" · "}
                         {c.refPatterns?.length ? (
-                          <>limited to {c.refPatterns.map((p, i) => <>{i > 0 && ", "}<code class="ac-ref" title={p}>{p}</code></>)}</>
-                        ) : writes(c.permission) ? "pushes to any ref" : PERMISSIONS.find((p) => p.key === c.permission)?.hint}
+                          <>limited to {c.refPatterns.map((p, i) => <>{i > 0 && ", "}<span title={p}>{refLimitWords(p)}</span></>)}</>
+                        ) : writes(c.permission) ? "pushes to any branch" : PERMISSIONS.find((p) => p.key === c.permission)?.hint}
                       </p>
                       {c.limitedBy && (
                         <p class="set-row-d ac-limited">
@@ -259,12 +259,6 @@ const writes = (p: Permission) => order[p] <= order.push;
   .ac-perm {
     color: var(--fg-default);
     font-weight: var(--fw-medium);
-  }
-  .ac-ref {
-    font-family: var(--font-mono);
-    font-size: var(--text-meta);
-    color: var(--fg-default);
-    overflow-wrap: anywhere;
   }
   .ac-roles {
     border: 0;
