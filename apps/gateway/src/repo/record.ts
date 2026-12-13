@@ -167,7 +167,7 @@ export type DecisionPage = Decision & {
   body: string;
   body_truncated: boolean;
   built_from: string | null;
-  viewer: { can_decide: boolean };
+  viewer: { can_decide: boolean; reason: "not_asked" | "no_write" | null };
 };
 
 export type StatusDoc = {
@@ -1179,6 +1179,12 @@ export function readDecision(
     body: truncated ? body.slice(0, -1) : body,
     body_truncated: truncated,
     built_from: metaGet(sql, "issues_from"),
-    viewer: { can_decide: viewer.write && askedOf(d, viewer) },
+    viewer: (() => {
+      const asked = askedOf(d, viewer);
+      return {
+        can_decide: asked && viewer.write,
+        reason: !asked ? "not_asked" : !viewer.write ? "no_write" : null,
+      };
+    })(),
   };
 }
