@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/lockup-on-dark.svg">
-    <img alt="githost" src="apps/web/public/brand/lockup.svg" height="44">
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/readme-header-night.svg">
+    <img alt="githost" src="apps/web/public/brand/readme-header-day.svg" width="640">
   </picture>
 </h1>
 

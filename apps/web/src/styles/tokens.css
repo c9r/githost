@@ -17,7 +17,7 @@
   /* ---- Surfaces. Warm paper, not white: the page is a soft paper tone, and what you read and
      act on (cards, the conversation, forms) sits on a lighter sheet above it. In dark, a warm
      charcoal page with sheets a step lighter. */
-  /* The stones (brand acc410c): brand.ground, paper by day, ink by night. */
+  /* The ground: paper by day, warm charcoal by night. */
   --bg-page: light-dark(#f4f1ea, #151311);
   --bg-canvas: light-dark(#fefdfb, #201d1a);
   --bg-subtle: light-dark(#f8f6f2, #221e1b);
@@ -34,7 +34,7 @@
   --bg-neutral: light-dark(#ebe7e0, #36302a);
 
   /* ---- Text: warm ink, never pure black or white. */
-  /* The stones: text in the wordmark's ink (mark.a) and its secondary (text.secondary). */
+  /* Text in the wordmark's ink, and its secondary. */
   --fg-default: light-dark(#1d1a17, #ece8e1);
   --fg-muted: light-dark(#4a443d, #c9c2b8);
   --fg-subtle: light-dark(#716a63, #998d80);
@@ -117,10 +117,7 @@
      opaque color and never the kit's tint (the owner: no ground that ignores its context). Round
      versus slab carries person versus agent. */
   --critter-ground: color-mix(in oklab, var(--fg-default) 4%, transparent);
-  /* The Lean's two stones (the front page's hero and sign-off): ink, and clay, the only clay. */
-  --mark-a: light-dark(#1d1a17, #ece8e1);
-  --mark-b: light-dark(#c2492f, #d0573c);
-  --mark-human: light-dark(#4a5180, #aeb3dc); /* Brand trial (stones): no clay outside the mark; unused since the stone avatars. */
+  --mark-human: light-dark(#4a5180, #aeb3dc); /* Unused since the critter avatars; kept for flat uses. */
   --mark-org: light-dark(#5b4a8a, #6c5aa3);
 
   /* ---- Focus */
@@ -170,7 +167,7 @@
   /* ---- Radius */
   /* Curvature, with meaning (the owner's decisions, 2026-12-12; program projects/design/PLAN.md
      "Curvature", then "Warmth": softer, inviting forms): a radius marks an object, square marks the
-     ground, the stones' own grammar. Labels, state, counters and the agent tag are full pills.
+     ground. Labels, state, counters and the agent tag are full pills.
      Controls, the things you touch (buttons, inputs, selects, chips and labels, code spans, kbd),
      take 3px. Containers, the things that hold (sheets, cards, the merge box, menus, dialogs, code
      frames, flashes), take 6px. The ground and the parts of a whole (full-bleed bars, rules, tab

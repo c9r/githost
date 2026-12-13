@@ -48,7 +48,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     PUBLIC.has(path) ||
     path.startsWith("/_astro/") ||
     path.startsWith("/brand/") ||
-    path === "/favicon.svg";
+    /^\/(favicon[^/]*|icon-[^/]*|app-icon-[^/]*|manifest\.webmanifest)$/.test(
+      path,
+    );
 
   ctx.locals.unread = null;
   if (session && !isPublic) {

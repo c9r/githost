@@ -23,7 +23,7 @@ interface Props {
   size?: 16 | 20 | 24 | 32 | 48 | 64;
   /** Whom an agent acts for (provenance's on_behalf_of, or its account's owner): "builder-7 for ines". */
   forWhom?: string | null;
-  /** Draw the mark. Off where the row already leads with the identity's stone (People). Default true. */
+  /** Draw the mark. Off where the row already leads with the identity's critter (People). Default true. */
   mark?: boolean;
 }
 const { name, kind, link = true, showKind = false, size = 20, forWhom = null, mark = true } = Astro.props;

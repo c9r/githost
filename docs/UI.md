@@ -325,7 +325,7 @@ everything read. Bold everywhere was what made pages heavy; hierarchy comes from
 A serif title was tried and dropped: most titles here are written by agents, and a serif reads as
 "written by a person, to be read".
 
-**Curvature.** A radius marks an object, and square marks the ground: the stones' grammar, carried
+**Curvature.** A radius marks an object, and square marks the ground, carried
 into the interface (program `projects/design/PLAN.md`, "Curvature"). Things you touch take
 `--radius-control` (8px): buttons, inputs, selects, refs, code spans, kbd,
 nav items; labels, state, counters and the agent tag are full pills. Things that hold take
