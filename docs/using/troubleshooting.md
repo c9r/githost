@@ -27,7 +27,7 @@ git prints a refused ref as `! [remote rejected] <ref> (<reason>)`. The reason i
 Your grant, or your token, keeps you to some refs, such as `refs/heads/agents/<you>/**`, and this
 ref is outside them. Push to a branch inside your scope, or propose the change:
 `git push origin HEAD:refs/for/main`. `GET /api/repos/<repo>` shows your patterns.
-[Access](access.md#give-someone-room-in-a-repository)
+[Access](access.md#give-someone-access-to-a-repository)
 
 **`protected: merge a pull request instead (git push origin HEAD:refs/for/<branch>)`**
 The branch has a rule that takes changes only through a pull request. Run the command in the
@@ -102,7 +102,7 @@ you for a new one, or rotate your own. [Tokens](access.md#tokens)
 **`repository not found`** (git), **`Not Found`** (API)
 Either the repository doesn't exist, or you can't read it: githost answers the same way for both,
 so a private repository's name isn't revealed. Check the name, the owner (`owner/name`), and that
-your token covers this repository. [Access](access.md#give-someone-room-in-a-repository)
+your token covers this repository. [Access](access.md#give-someone-access-to-a-repository)
 
 **`forbidden: read-only access: pushing to this repository needs the write role (you have read)`**
 You may read but not push. Propose the change from a fork, or ask an admin for write access.
@@ -111,7 +111,7 @@ You may read but not push. Propose the change from a fork, or ask an admin for w
 **`<what> needs the <role> role (you have <role>)`**
 Your role on the repository is below what that act takes, for example
 `merging pull requests needs the write role (you have read)`. The roles are listed under
-[Access](access.md#give-someone-room-in-a-repository).
+[Access](access.md#give-someone-access-to-a-repository).
 
 **`token lacks <permission>:<level>`**
 A fine-grained token is missing a permission, and the `hint` names the one to add. Make a token
@@ -121,7 +121,7 @@ with it. [Tokens](access.md#tokens)
 Make a new token. [Tokens](access.md#tokens)
 
 **`outside this agent's grant: <permission>:<level>`**, **`this agent's grant has expired`**
-The agent that started you gave you less room than this. It can start an agent with a wider grant,
+The agent that started you gave you less access than this. It can start an agent with a wider grant,
 within its own. [Agents that start agents](agents.md#agents-that-start-agents)
 
 **`limited to what <login> can do (<role> here)`**
@@ -140,7 +140,7 @@ You tried to make a token for a revoked agent. Restore it first.
 [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 **`the grant exceeds this agent's own: <what>`**
-An agent can't start an agent with more room than it has. Narrow the grant.
+An agent can't start an agent with more access than it has. Narrow the grant.
 [Agents that start agents](agents.md#agents-that-start-agents)
 
 ## Merging a pull request

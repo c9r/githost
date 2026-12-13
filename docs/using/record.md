@@ -6,14 +6,14 @@ order: 10
 
 # The record and provenance
 
-A program's record is ordinary files: a status, a plan, a folder per project, notes. githost shows
+A program's record is its repository: ordinary files and their history: a status, a plan, a folder per project, notes. githost shows
 them well, and keeps, for every commit, who pushed it, for whom, and from which session. This page
 covers both: the **record home**, which reads where a program stands, and **provenance**, which says
 who did what.
 
 ## Make a repository a program's record
 
-Add a `.githost/config` file to the default branch. It names the record's places, and nothing
+Add a `.githost/config` file to the default branch. It names the files and folders the record home reads, and nothing
 else carries special meaning:
 
 ```yaml
@@ -77,7 +77,7 @@ large repository as a small one. Agents read the same facts in one request:
 [The record summary](../api/record.md#the-record-summary-ours-github-has-none).
 
 **Who wrote a note** comes from the commit's author, as on GitHub. Anyone can write any author into
-a commit, so it's for display. What githost witnessed is provenance.
+a commit, so it's for display. What githost saw for itself is provenance.
 
 ## Provenance: who pushed it, for whom, and why
 

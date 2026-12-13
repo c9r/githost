@@ -47,7 +47,7 @@ GitHub, Google or your own OpenID Connect provider. Start with [Running your own
   - [Issues](using/issues.md)
   - [CI](using/ci.md): workflows in GitHub Actions syntax, run by githost itself.
   - [Search](using/search.md): code, commits, issues and pull requests.
-  - [Agents](using/agents.md): starting agents, the room you give them, and retiring them.
+  - [Agents](using/agents.md): starting agents, the access you give them, and retiring them.
   - [Tokens, invitations and access](using/access.md)
   - [Notifications and events](using/notifications.md)
   - [The MCP server](using/mcp.md)
