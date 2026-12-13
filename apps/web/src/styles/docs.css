@@ -57,9 +57,10 @@
 .docs-nav-home { margin-top: var(--space-3); }
 
 /* ---- Phones: Contents */
+/* A sheet that opens (tokens.css "Radius": a container), on the surface stroke. */
 .docs-contents {
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-surface);
+  border-radius: var(--radius-container);
   background: var(--bg-canvas);
 }
 .docs-contents > summary {
@@ -72,6 +73,8 @@
   cursor: pointer;
 }
 .docs-contents[open] > summary { border-bottom: 1px solid var(--border-muted); }
+.docs-contents > summary { border-radius: calc(var(--radius-container) - 1px); }
+.docs-contents[open] > summary { border-end-start-radius: 0; border-end-end-radius: 0; }
 .docs-contents > :not(summary) { margin: var(--space-3); }
 
 /* ---- Search box */
