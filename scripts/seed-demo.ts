@@ -365,7 +365,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
   }
 }
 // A record repository (docs/API.md "The record summary"): .githost/config names its places, so it
-// has a Record home. A status with a "For the owner" section, a plan with front matter, two
+// has a Record home. A status with a "For you" section, a plan with front matter, two
 // projects (one with its project/ branch) and a long notebook, for the Record home and reading pages.
 {
   await api("POST", "/api/repos", { name: "orbit", writers: ["planner", "builder-7", "ines"], readers: ["auditor"] });
@@ -373,7 +373,7 @@ await api("POST", "/api/repos/atlas/pulls", { title: "Say in the API doc that lo
   commit(O, planner, "Start the orbit program's record", {
     ".githost/config": "status: STATUS.md\nprojects: [projects/]\nplan: PLAN.md\n",
     "PLAN.md": "---\ntitle: Orbit plan\nowner: ines\nupdated: 2026-11-28\n---\n\n# Orbit: the plan\n\nRoute every delivery in under a second, from one geocoder the whole fleet trusts.\n\n## Order\n\n1. Geocoding answers forward and reverse lookups.\n2. Billing reads regions from geocoding, not its own table.\n",
-    "STATUS.md": "# Status\n\nOrbit routes deliveries for the fleet. Geocoding is live behind the routing agents; billing moves onto it next.\n\n## For the owner\n\n- Choose the billing cutover week: 49 or 50. Both are ready.\n- Approve the map data licence renewal before December 15.\n\n## In flight\n\n- **geocoding (builder-7):** reverse lookups, nearest named place within 2 km.\n- **billing (planner):** regions from geocoding.\n",
+    "STATUS.md": "# Status\n\nOrbit routes deliveries for the fleet. Geocoding is live behind the routing agents; billing moves onto it next.\n\n## For you\n\n- Choose the billing cutover week: 49 or 50. Both are ready.\n- Approve the map data licence renewal before December 15.\n\n## In flight\n\n- **geocoding (builder-7):** reverse lookups, nearest named place within 2 km.\n- **billing (planner):** regions from geocoding.\n",
     "projects/geocoding/STATUS.md": "# Geocoding\n\n*builder-7, 2026-11-30*\n\nForward lookups are live at 38 ms p95; reverse lookups are in review.\n",
     "projects/geocoding/PLAN.md": "# Geocoding: reverse lookups, then diacritics\n\nNearest named place within 2 km, then fold diacritics before lookup.\n",
     "projects/billing/STATUS.md": "# Billing\n\nRegions still come from the legacy table; the move to geocoding starts after the cutover week is chosen.\n",
