@@ -11,8 +11,26 @@ import inbox0005 from "../../migrations/inbox/0005-owner-type.sql";
 import inbox0006 from "../../migrations/inbox/0006-retired-mention.sql";
 import inbox0007 from "../../migrations/inbox/0007-watches.sql";
 import inbox0008 from "../../migrations/inbox/0008-decisions.sql";
+import notify0001 from "../../migrations/notify/0001-slots.sql";
 import { handleOf } from "./emit";
-import { NAMED_PATHS, watchTitle, watchUrl } from "../watches/store";
+import { tenantStub } from "../env";
+import { ACCEPTANCE_TENANT } from "../tenant";
+import type { Readers } from "./feed";
+import {
+  deliverSlot,
+  dropSlot,
+  dueSlots,
+  fireSlot,
+  lookSlot,
+  nextDue,
+  readSlotKeys,
+  readSlots,
+  type Settled,
+  settleOf,
+  slotKey,
+  type SlotState,
+  stateOf,
+} from "./slots";
 import {
   type DecisionCard,
   type FeedMessageIn,
@@ -31,7 +49,7 @@ import { warnIfLarge } from "../storagewatch";
 import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
 import push0003 from "../../migrations/push/0003-viewing.sql";
-import { markViewing } from "../push/presence";
+import { markViewing, viewingKeys } from "../push/presence";
 import { getMute, mute, mutes, unmute, type Mute } from "./mutes";
 import { drainPushes } from "./channels";
 import {
@@ -74,6 +92,12 @@ export interface Delivery {
   retired_mention?: string | undefined;
   /** A watch's match (reason `watch`): the thread is the watch's own, and holds while unread. */
   watch?: WatchMatch | undefined;
+  /** The subject's state in the reason's terms (events/slots.ts): what settling compares. */
+  state?: SlotState | undefined;
+  /** The actor's own change: a look at the subject as it made it, never a notification. */
+  look?: boolean | undefined;
+  /** The recipient reads the repository as a site administrator (the fire-time readability check). */
+  admin?: boolean | undefined;
   at: number;
 }
 
@@ -213,10 +237,21 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "push", version: 1, name: "devices", sql: push0001 },
   { aspect: "push", version: 2, name: "mutes", sql: push0002 },
   { aspect: "push", version: 3, name: "viewing", sql: push0003 },
+  { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */
 export const DECISION_MARKER_MS = 7 * 86_400_000;
+
+/** Slots one alarm turn fires at most; the rest wait for the next turn, which comes at once. */
+export const SETTLE_TURN = 50;
+
+/** A repository's tenant, as the notify consumer finds it without the directory (acceptance's is fixed). */
+const tenantOf = (r: RepoRef): number | undefined =>
+  r.tenant ??
+  (r.full_name.toLowerCase().startsWith("acceptance/")
+    ? ACCEPTANCE_TENANT
+    : undefined);
 
 /** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/selfhost/retention.md). */
 export const THREAD_KEEP_MS = 152 * 86_400_000;
@@ -270,6 +305,9 @@ export class Inbox extends CountedDurableObject<Env> {
         ),
       );
     }
+    // The actor's look, alone or riding on its snapshot.
+    if (d.look === true && d.repo !== undefined)
+      return this.deliverToSlot(d, d.repo, d.reason ?? "author");
     if (d.reason === undefined) {
       this.sql.exec(
         "INSERT OR IGNORE INTO seen VALUES (?, ?)",
@@ -279,40 +317,23 @@ export class Inbox extends CountedDurableObject<Env> {
       return true;
     }
     const reason = d.reason;
-    // An account notice is its own thread (keyed by its event); repo_name '' keeps it out of
-    // GitHub's list, where every thread has a repository.
-    const key =
-      d.repo === undefined
-        ? `account|${d.subject.type}|${d.event}`
-        : d.watch !== undefined
-          ? `${d.repo.full_name}|Watch|${d.watch.id}`
-          : `${d.repo.full_name}|${d.subject.type}|${d.subject.number ?? d.subject.url}`;
+    if (d.repo !== undefined) return this.deliverToSlot(d, d.repo, reason);
+    // An account notice is its own thread (keyed by its event), delivered at once; repo_name ''
+    // keeps it out of GitHub's list, where every thread has a repository.
+    const key = `account|${d.subject.type}|${d.event}`;
     // A notice's thread is the notice: once written, a resend changes nothing, even after `seen` forgets it.
     if (
-      d.repo === undefined &&
       this.sql.exec("SELECT 1 FROM threads WHERE key = ?", key).toArray()
         .length > 0
     )
       return false;
-    if (d.watch !== undefined && d.repo !== undefined) {
-      const repo = d.repo;
-      const w = d.watch;
-      this.ctx.storage.transactionSync(() => {
-        this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
-        this.watchDeliver(key, repo, d, w, reason);
-      });
-      await retainBy(this.ctx.storage, "threads", d.at + THREAD_KEEP_MS);
-      return true;
-    }
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, Date.now());
       this.sql.exec(
-        `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor, retired_mention) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
+        `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor, retired_mention) VALUES (?, '', 'null', ?, ?, 1, 0, ?, ?, ?, ?)
          ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, actor = excluded.actor, retired_mention = excluded.retired_mention,
            updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
         key,
-        d.repo?.full_name ?? "",
-        d.repo !== undefined ? JSON.stringify(d.repo) : "null",
         JSON.stringify(d.subject),
         reason,
         d.at,
@@ -321,89 +342,128 @@ export class Inbox extends CountedDurableObject<Env> {
         d.retired_mention ?? null,
       );
       this.touch();
-      // Bounded memory of events seen: a redelivery older than this is long settled.
-      this.sql.exec(
-        "DELETE FROM seen WHERE at < ?",
-        Date.now() - 7 * 24 * 3600 * 1000,
-      );
+      this.forgetSeen();
     });
     await retainBy(this.ctx.storage, "threads", d.at + THREAD_KEEP_MS);
     return true;
   }
 
+  /** Bounded memory of events seen: a redelivery older than this is long settled. */
+  private forgetSeen(): void {
+    this.sql.exec(
+      "DELETE FROM seen WHERE at < ?",
+      Date.now() - 7 * 24 * 3600 * 1000,
+    );
+  }
+
   /**
-   * A watch's match (watches/store.ts). Its thread unread: the match only widens it (the range
-   * from its first unrung push to this one, the paths together), keeping its time, so nothing
-   * rings again. Read, done or new: it turns unread with this match alone, and rings.
+   * A repository's notification (or the actor's look) into its subject's slot (events/slots.ts).
+   * Nothing reaches the threads until the slot settles: the alarm fires it, or this call does at
+   * once when NOTIFY_SETTLE=0 (then it makes the fire's one Tenant call).
    */
-  private watchDeliver(
-    key: string,
-    repo: RepoRef,
+  private async deliverToSlot(
     d: Delivery,
-    w: WatchMatch,
+    repo: RepoRef,
     reason: string,
-  ): void {
-    const had = this.sql
-      .exec<{ unread: number; done: number; watch: string | null }>(
-        "SELECT unread, done, watch FROM threads WHERE key = ?",
-        key,
-      )
-      .toArray()[0];
-    const actor = d.actor !== undefined ? JSON.stringify(d.actor) : null;
-    if (
-      had !== undefined &&
-      had.unread === 1 &&
-      had.done === 0 &&
-      had.watch !== null
-    ) {
-      const old = JSON.parse(had.watch) as WatchMatch;
-      const named = [...new Set([...old.paths, ...w.paths])].sort();
-      const whole =
-        old.paths.length === old.total && w.paths.length === w.total;
-      const wide: WatchMatch = {
-        ...w,
-        before: old.before,
-        paths: named.slice(0, NAMED_PATHS),
-        total: whole
-          ? named.length
-          : Math.max(old.total, w.total, named.length),
-      };
-      this.sql.exec(
-        "UPDATE threads SET subject = ?, watch = ?, actor = ?, last_event = ? WHERE key = ?",
-        JSON.stringify({
-          ...d.subject,
-          title: watchTitle(wide.paths, wide.total, wide.ref),
-          url: watchUrl(repo.full_name, wide.before, wide.after),
-        }),
-        JSON.stringify(wide),
-        actor,
-        d.event,
-        key,
+  ): Promise<boolean> {
+    const t = Date.now();
+    const due = this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO seen VALUES (?, ?)", d.event, t);
+      this.forgetSeen();
+      return d.look === true
+        ? lookSlot(this.sql, slotKey(repo, d.subject, undefined), stateOf(d), t)
+        : deliverSlot(
+            this.sql,
+            {
+              login: d.login,
+              repo,
+              subject: d.subject,
+              reason,
+              event: d.event,
+              at: d.at,
+              actor: d.actor,
+              watch: d.watch,
+              retired_mention: d.retired_mention,
+              admin: d.admin,
+              state: d.state,
+            },
+            t,
+            settleOf(this.env.NOTIFY_SETTLE),
+          );
+    });
+    if (d.look !== true)
+      await retainBy(this.ctx.storage, "slots", t + THREAD_KEEP_MS);
+    if (due === undefined) return true;
+    if (due <= t) {
+      const next = await this.settle(t);
+      if (next !== null) await retainBy(this.ctx.storage, "settle", next);
+    } else await retainBy(this.ctx.storage, "settle", due);
+    return true;
+  }
+
+  /**
+   * The settle duty (a pass in the retention sense, src/retention.ts): fire the slots due by `t`,
+   * at most SETTLE_TURN, earliest first. Readability is checked as they fire, in one Tenant call
+   * for the earliest slot's tenant; slots of other tenants wait for the next turn, due at once.
+   * Subrequests: 1 (readersOf), whatever the number of slots. Returns when it's next due, null
+   * when nothing is pending.
+   */
+  private async settle(t: number): Promise<number | null> {
+    const due = dueSlots(this.sql, t, SETTLE_TURN);
+    if (due.length === 0) return nextDue(this.sql) ?? null;
+    const tenant = due
+      .map((s) => tenantOf(s.repo))
+      .find((x) => x !== undefined);
+    const turn = due.filter((s) => {
+      const x = tenantOf(s.repo);
+      return x === undefined || x === tenant;
+    });
+    const readable = new Set<string>();
+    if (tenant !== undefined) {
+      const mine = turn.filter((s) => tenantOf(s.repo) === tenant);
+      const logins = new Map<string, Set<string>>();
+      for (const s of mine) {
+        const h = handleOf(s.repo.full_name);
+        logins.set(h, (logins.get(h) ?? new Set<string>()).add(s.login));
+      }
+      const admins = [
+        ...new Set(mine.filter((s) => s.admin).map((s) => s.login)),
+      ];
+      // 1 subrequest.
+      const readers: Readers = await tenantStub(this.env, tenant).readersOf(
+        [...logins].map(([repo, ls]) => ({ repo, logins: [...ls] })),
+        admins,
       );
-      this.touch();
-      return;
+      for (const [repo, ls] of Object.entries(readers))
+        if (repo !== "behind" && repo !== "teams" && Array.isArray(ls))
+          for (const l of ls)
+            readable.add(`${repo}\t${String(l).toLowerCase()}`);
     }
-    this.sql.exec(
-      `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor, watch) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)
-       ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, actor = excluded.actor, watch = excluded.watch,
-         updated_at = MAX(threads.updated_at, excluded.updated_at), last_event = excluded.last_event`,
-      key,
-      repo.full_name,
-      JSON.stringify(repo),
-      JSON.stringify(d.subject),
-      reason,
-      d.at,
-      d.event,
-      actor,
-      JSON.stringify(w),
-    );
-    this.sql.exec(
-      "UPDATE watches SET last_rang_at = ? WHERE repo_name = ? AND id = ?",
-      d.at,
-      repo.full_name,
-      w.id,
-    );
-    this.touch();
+    const fired: Settled[] = [];
+    this.ctx.storage.transactionSync(() => {
+      for (const s of turn) {
+        if (
+          tenantOf(s.repo) !== undefined &&
+          !readable.has(
+            `${handleOf(s.repo.full_name)}\t${s.login.toLowerCase()}`,
+          )
+        ) {
+          dropSlot(this.sql, s.key);
+          continue;
+        }
+        const out = fireSlot(this.sql, s.key, t);
+        if (out !== undefined) fired.push(out);
+      }
+    });
+    if (fired.length > 0)
+      await retainBy(
+        this.ctx.storage,
+        "threads",
+        Math.min(...fired.map((f) => f.at)) + THREAD_KEEP_MS,
+      );
+    return turn.length < due.length || due.length === SETTLE_TURN
+      ? t
+      : (nextDue(this.sql) ?? null);
   }
 
   /** PUT a watch's copy here (GET /user/watches), after the Repo DO took it. Returns when it last rang. */
@@ -696,15 +756,28 @@ export class Inbox extends CountedDurableObject<Env> {
   }
 
   /**
-   * Threads past 5 months, a page at a time (src/retention.ts); pushes due to devices, at most
-   * PUSH_PER_TURN (events/channels.ts).
+   * The one alarm, at the earliest due pass: settling (events/slots.ts; 1 subrequest), threads
+   * and idle slots past 5 months, a page at a time (src/retention.ts; none), and pushes due to
+   * devices, at most PUSH_PER_TURN (events/channels.ts).
    */
   override async alarm(): Promise<void> {
+    await retain(this.ctx.storage, "settle", Date.now(), (t) => this.settle(t));
     await retain(this.ctx.storage, "threads", Date.now(), (t) =>
       pruneThreads(this.sql, t),
     );
     await retain(this.ctx.storage, "push", Date.now(), (t) =>
       drainPushes(this.sql, this.env, t),
+    );
+    await retain(this.ctx.storage, "slots", Date.now(), (t) =>
+      pruneByTime(this.sql, {
+        table: "slots",
+        time: "updated_at",
+        where: "due IS NULL",
+        cutoff: t - THREAD_KEEP_MS,
+        keepMs: THREAD_KEEP_MS,
+        page: 2_000,
+        now: t,
+      }),
     );
     await warnIfLarge(this.ctx.storage, `Inbox DO ${this.ctx.id.toString()}`);
   }
@@ -802,10 +875,14 @@ export class Inbox extends CountedDurableObject<Env> {
    * its thread read and hold its pushes for a few minutes (push/presence.ts).
    */
   viewing(repo: string, n: number): void {
+    // Looking at it is reading it: its slot closes too (events/slots.ts).
+    readSlotKeys(this.sql, viewingKeys(repo, n));
     if (markViewing(this.sql, repo, n, Date.now())) this.touch();
   }
 
+  /** Read: the thread, and its slot's `seen` moves to `now` (events/slots.ts). */
   markRead(id: number): boolean {
+    readSlots(this.sql, "id = ? AND done = 0", id);
     const ok =
       this.sql.exec(
         "UPDATE threads SET unread = 0, last_read_at = ? WHERE id = ? AND done = 0",
@@ -818,6 +895,12 @@ export class Inbox extends CountedDurableObject<Env> {
 
   /** Mark everything updated up to `lastReadAt` read (optionally in one repository). */
   markAllRead(lastReadAt: number, repo: string | undefined): number {
+    readSlots(
+      this.sql,
+      `unread = 1 AND updated_at <= ? ${repo !== undefined ? "AND repo_name = ?" : ""}`,
+      lastReadAt,
+      ...(repo !== undefined ? [repo] : []),
+    );
     const n = this.sql.exec(
       `UPDATE threads SET unread = 0, last_read_at = ? WHERE unread = 1 AND updated_at <= ? ${repo !== undefined ? "AND repo_name = ?" : ""}`,
       Date.now(),
@@ -829,6 +912,7 @@ export class Inbox extends CountedDurableObject<Env> {
   }
 
   done(id: number): boolean {
+    readSlots(this.sql, "id = ?", id);
     const ok =
       this.sql.exec("UPDATE threads SET done = 1, unread = 0 WHERE id = ?", id)
         .rowsWritten > 0;

@@ -1,0 +1,507 @@
+// Settle and supersede (src/events/slots.ts) in the Inbox DO: one pending slot per recipient and
+// subject, the net change compared when it settles. Time is a parameter here: each case folds
+// deliveries in at the times it names and fires at the time it names, so nothing waits on a clock.
+
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import type { NotifySpec, RepoRef } from "../src/events/emit";
+import type { Delivery, Inbox } from "../src/events/inbox";
+import { inboxStub, stateFor } from "../src/events/notify";
+import { retainBy } from "../src/retention";
+import {
+  deliverSlot,
+  dueSlots,
+  fireSlot,
+  lookSlot,
+  nextDue,
+  SETTLE,
+  type Settled,
+  type SlotDelivery,
+  type SlotState,
+  slotKey,
+} from "../src/events/slots";
+
+// No tenant and not acceptance's: firing skips the readability check (one case below makes it).
+const REPO: RepoRef = { id: 7, full_name: "acme/web", visibility: "private" };
+const ISSUE: NotifySpec["subject"] = {
+  type: "Issue",
+  number: 12,
+  title: "Tabs",
+  url: "/acme/web/issues/12",
+};
+const KEY = slotKey(REPO, ISSUE, undefined);
+const T = 1_000_000_000_000;
+
+let inboxes = 0;
+/** A fresh recipient's Inbox, and `run` to work on its SQL directly. */
+function inbox(login = `kit${++inboxes}`) {
+  const stub = inboxStub(env, login);
+  const run = <R>(f: (sql: SqlStorage, storage: DurableObjectStorage) => R) =>
+    runInDurableObject(stub, async (_o: Inbox, state) =>
+      f(state.storage.sql, state.storage),
+    );
+  return { login, stub, run };
+}
+
+const by = (login: string) => ({ login, type: "User" });
+
+/** A delivery to `login` of facets now/was at version v, by `actor`. */
+function d(
+  login: string,
+  reason: string,
+  v: number,
+  now: Record<string, string>,
+  was: Record<string, string>,
+  actor = "ana",
+): SlotDelivery {
+  return {
+    login,
+    repo: REPO,
+    subject: ISSUE,
+    reason,
+    event: `acme:${v}`,
+    at: T + v,
+    actor: by(actor),
+    state: { v, now, was },
+  };
+}
+
+const threads = (sql: SqlStorage) =>
+  sql
+    .exec<{ key: string; reason: string; unread: number }>(
+      "SELECT key, reason, unread FROM threads ORDER BY id",
+    )
+    .toArray();
+
+/** Fire everything due by `t`, as the settle duty does (without the readability call). */
+function fireDue(sql: SqlStorage, t: number): Settled[] {
+  return dueSlots(sql, t, 50)
+    .map((s) => fireSlot(sql, s.key, t))
+    .filter((s): s is Settled => s !== undefined);
+}
+
+describe("settling", () => {
+  it("a card dragged and dragged back delivers nothing, and appears in no Inbox", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      // "you're next": the recipient's column's top card. ana drags kit's card to the top, then back.
+      const board = (v: number, top: string, was: string, t: number) =>
+        deliverSlot(sql, d(login, "next", v, { top }, { top: was }), t, SETTLE);
+      expect(board(1, "web#12", "web#3", T)).toBe(T + 60_000);
+      // Each drag pushes the wait out.
+      expect(board(2, "web#3", "web#12", T + 20_000)).toBe(T + 80_000);
+      expect(fireDue(sql, T + 79_999)).toEqual([]);
+      expect(fireDue(sql, T + 80_000)).toEqual([]);
+      expect(threads(sql)).toEqual([]);
+      expect(nextDue(sql)).toBeUndefined();
+    });
+  });
+
+  it("assigned and unassigned delivers nothing, through the consumer's state tokens", async () => {
+    const { login, run } = inbox();
+    // The issue emitter's spec for each (issues/store.ts record: `mine`), as the consumer reads it.
+    const spec = (now: string, was: string): NotifySpec => ({
+      subject: ISSUE,
+      participants: [
+        {
+          login,
+          reason: "assign",
+          state: { now: { assigned: now }, was: { assigned: was } },
+        },
+      ],
+      state: { now: {}, was: {} },
+    });
+    const of = (s: NotifySpec, v: number): SlotDelivery => ({
+      ...d(login, "assign", v, {}, {}),
+      state: stateFor(s, s.participants[0], `acme:${v}`, v),
+    });
+    await run((sql) => {
+      deliverSlot(sql, of(spec("1", "0"), 1), T, SETTLE);
+      deliverSlot(sql, of(spec("0", "1"), 2), T + 5_000, SETTLE);
+      expect(fireDue(sql, T + 60_000)).toEqual([]);
+      expect(threads(sql)).toEqual([]);
+      // Assigned and left so: one notification.
+      deliverSlot(sql, of(spec("1", "0"), 3), T + 70_000, SETTLE);
+      const [s] = fireDue(sql, T + 100_000);
+      expect(s?.reason).toBe("assign");
+      expect(s?.change.items).toEqual([{ kind: "assigned", on: true }]);
+      expect(s?.change.text).toBe("assigned to you by ana");
+    });
+  });
+
+  it("three comments in ten seconds are one thread, naming the three and who made them", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      const comment = (n: number, t: number, who: string) =>
+        deliverSlot(
+          sql,
+          d(
+            login,
+            "comment",
+            n,
+            { comments: String(n) },
+            { comments: String(n - 1) },
+            who,
+          ),
+          t,
+          SETTLE,
+        );
+      comment(1, T, "ana");
+      comment(2, T + 4_000, "bo");
+      expect(comment(3, T + 8_000, "cy")).toBe(T + 13_000);
+      expect(fireDue(sql, T + 12_999)).toEqual([]);
+      const fired = fireDue(sql, T + 13_000);
+      expect(fired.map((s) => [s.reason, s.change.text])).toEqual([
+        ["comment", "3 comments by ana, bo, cy"],
+      ]);
+      expect(threads(sql)).toEqual([
+        { key: KEY, reason: "comment", unread: 1 },
+      ]);
+    });
+  });
+
+  it("the actor's own change is a look: it never notifies, and closes what it answered", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      // Alone: a look with no slot leaves nothing behind.
+      expect(
+        lookSlot(sql, KEY, { v: 1, now: { comments: "1" }, was: {} }, T),
+      ).toBeUndefined();
+      expect(sql.exec("SELECT 1 FROM slots").toArray()).toEqual([]);
+      // bo comments; the recipient replies before it settles: nothing to tell.
+      deliverSlot(
+        sql,
+        d(login, "comment", 2, { comments: "2" }, { comments: "1" }, "bo"),
+        T,
+        SETTLE,
+      );
+      expect(
+        lookSlot(
+          sql,
+          KEY,
+          { v: 3, now: { comments: "3" }, was: {} },
+          T + 2_000,
+        ),
+      ).toBeUndefined();
+      expect(fireDue(sql, T + 400_000)).toEqual([]);
+      expect(threads(sql)).toEqual([]);
+      // bo comments again: counted from the recipient's reply, so one comment.
+      deliverSlot(
+        sql,
+        d(login, "comment", 4, { comments: "4" }, { comments: "3" }, "bo"),
+        T + 10_000,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 15_000).map((s) => s.change.text)).toEqual([
+        "1 comment by bo",
+      ]);
+    });
+  });
+
+  it("a look older than what's pending leaves the newer change pending", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      // bo's comment (v5) arrives before the recipient's own earlier edit (v4): the edit's look
+      // can't have seen bo's comment.
+      deliverSlot(
+        sql,
+        d(login, "comment", 5, { comments: "2" }, { comments: "1" }, "bo"),
+        T,
+        SETTLE,
+      );
+      expect(
+        lookSlot(sql, KEY, { v: 4, now: { title: "x" }, was: {} }, T + 1_000),
+      ).toBe(T + 5_000);
+      expect(fireDue(sql, T + 5_000).map((s) => s.change.text)).toEqual([
+        "1 comment by bo",
+      ]);
+    });
+  });
+
+  it("a subject that never stops moving still notifies at the ceiling", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      let due = 0;
+      // A comment every 4 s for six minutes: each pushes the 5 s wait out, never past 5 minutes.
+      for (let i = 1; i <= 90; i++) {
+        const t = T + (i - 1) * 4_000;
+        if (t >= T + SETTLE.ceiling) {
+          // The ceiling came while it was still moving.
+          expect(fireDue(sql, t).map((s) => s.change.items)).toEqual([
+            [{ kind: "comments", count: 75 }],
+          ]);
+          break;
+        }
+        due = deliverSlot(
+          sql,
+          d(
+            login,
+            "comment",
+            i,
+            { comments: String(i) },
+            { comments: String(i - 1) },
+          ),
+          t,
+          SETTLE,
+        )!;
+        expect(due).toBeLessThanOrEqual(T + SETTLE.ceiling);
+      }
+      expect(due).toBe(T + SETTLE.ceiling);
+    });
+  });
+
+  it("redelivered and out-of-order events change nothing twice", async () => {
+    const { login, stub, run } = inbox();
+    const delivery = (v: number, assigned: string): Delivery => ({
+      login,
+      event: `acme:${v}`,
+      repo: REPO,
+      subject: ISSUE,
+      reason: "assign",
+      actor: by("ana"),
+      state: {
+        v,
+        now: { assigned },
+        was: { assigned: assigned === "1" ? "0" : "1" },
+      },
+      at: T + v,
+    });
+    // NOTIFY_SETTLE=0 in tests: the Inbox fires each delivery as it arrives.
+    expect(await stub.deliver(delivery(1, "1"))).toBe(true);
+    expect(await stub.deliver(delivery(1, "1"))).toBe(false);
+    await run((sql) => {
+      expect(threads(sql)).toEqual([{ key: KEY, reason: "assign", unread: 1 }]);
+      // The same state again under another event id (a resent message) is no newer: nothing pending.
+      expect(
+        deliverSlot(
+          sql,
+          {
+            ...d(login, "assign", 1, { assigned: "1" }, { assigned: "0" }),
+            event: "x",
+          },
+          T,
+          SETTLE,
+        ),
+      ).toBeUndefined();
+    });
+    // Out of order: the unassignment (v3) lands, then a stale assignment (v2): unassigned stands.
+    const fresh = inbox();
+    await fresh.run((sql) => {
+      deliverSlot(
+        sql,
+        d(fresh.login, "assign", 3, { assigned: "0" }, { assigned: "1" }),
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        d(fresh.login, "assign", 2, { assigned: "1" }, { assigned: "0" }),
+        T + 1,
+        SETTLE,
+      );
+      // Before v2 the recipient wasn't assigned, and after v3 it isn't: net nothing.
+      expect(fireDue(sql, T + 60_000)).toEqual([]);
+    });
+  });
+
+  it("reading closes the slot; a change and its undoing after a fire withdraws the unread thread", async () => {
+    const { login, stub, run } = inbox();
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        d(login, "assign", 1, { assigned: "1" }, { assigned: "0" }),
+        T,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 30_000)).toHaveLength(1);
+      // Unassigned before it was read: the thread no longer says anything true.
+      deliverSlot(
+        sql,
+        d(login, "assign", 2, { assigned: "0" }, { assigned: "1" }),
+        T + 40_000,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 70_000)).toEqual([]);
+      expect(threads(sql)).toEqual([{ key: KEY, reason: "assign", unread: 0 }]);
+      deliverSlot(
+        sql,
+        d(login, "assign", 3, { assigned: "1" }, { assigned: "0" }),
+        T + 80_000,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 110_000)).toHaveLength(1);
+    });
+    const id = await run(
+      (sql) => sql.exec<{ id: number }>("SELECT id FROM threads").one().id,
+    );
+    expect(await stub.markRead(id)).toBe(true);
+    await run((sql) => {
+      // Read: seen moved to assigned. A comment now is news; the assignment isn't, again.
+      deliverSlot(
+        sql,
+        d(login, "comment", 4, { comments: "1" }, { comments: "0" }, "bo"),
+        T + 200_000,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 205_000).map((s) => s.change.text)).toEqual([
+        "1 comment by bo",
+      ]);
+    });
+  });
+
+  it("a watch's pushes widen one range, with the paths together", async () => {
+    const { login, run } = inbox();
+    const w = (v: number, before: string, after: string, paths: string[]) => ({
+      ...d(login, "watch", v, { range: after }, { range: before }, "bo"),
+      subject: { type: "Commit" as const, title: "t", url: "u" },
+      watch: {
+        id: "docs",
+        ref: "refs/heads/main",
+        before,
+        after,
+        paths,
+        total: paths.length,
+      },
+    });
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        w(1, "a".repeat(40), "b".repeat(40), ["docs/a.md"]),
+        T,
+        SETTLE,
+      );
+      deliverSlot(
+        sql,
+        w(2, "b".repeat(40), "c".repeat(40), ["docs/b.md"]),
+        T + 30_000,
+        SETTLE,
+      );
+      const [s] = fireDue(sql, T + 90_000);
+      expect(s?.change.text).toBe("2 paths changed aaaaaaa..ccccccc by bo");
+      const t = sql
+        .exec<{ watch: string; reason: string }>(
+          "SELECT watch, reason FROM threads",
+        )
+        .one();
+      expect(t.reason).toBe("watch");
+      expect(JSON.parse(t.watch)).toMatchObject({
+        before: "a".repeat(40),
+        after: "c".repeat(40),
+        paths: ["docs/a.md", "docs/b.md"],
+      });
+    });
+  });
+});
+
+describe("the settle duty in the Inbox's alarm", () => {
+  it("fires what's due, checks readability in one Tenant call, and re-arms for the next", async () => {
+    const { login, stub, run } = inbox();
+    const now = Date.now();
+    // An acceptance repository the Tenant doesn't have: no one may read it, so its slot is dropped.
+    const gone: RepoRef = {
+      id: 8,
+      full_name: "acceptance/nowhere",
+      visibility: "private",
+    };
+    // Events of now: the alarm's retention pass would take a thread of 2001 straight away.
+    const comment = {
+      ...d(login, "comment", 1, { comments: "1" }, { comments: "0" }),
+      at: now,
+    };
+    await run(async (sql, storage) => {
+      deliverSlot(sql, comment, now - 10_000, SETTLE);
+      deliverSlot(sql, { ...comment, repo: gone }, now - 10_000, SETTLE);
+      // And one not yet settled.
+      deliverSlot(
+        sql,
+        {
+          ...d(login, "assign", 2, { assigned: "1" }, { assigned: "0" }),
+          subject: { ...ISSUE, number: 13 },
+          at: now,
+        },
+        now,
+        SETTLE,
+      );
+      await retainBy(storage, "settle", now - 5_000);
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    await run(async (sql, storage) => {
+      expect(threads(sql)).toEqual([
+        { key: KEY, reason: "comment", unread: 1 },
+      ]);
+      expect(
+        sql
+          .exec<{ key: string }>("SELECT key FROM slots ORDER BY key")
+          .toArray()
+          .map((r) => r.key),
+      ).toEqual([KEY, "acme/web|Issue|13"]);
+      const due = sql
+        .exec<{ due: number }>(
+          "SELECT due FROM _retention WHERE pass = 'settle'",
+        )
+        .one().due;
+      expect(due).toBe(now + 30_000);
+      expect(await storage.getAlarm()).toBeLessThanOrEqual(due);
+    });
+  });
+
+  it("a delivery without a state token (from before slots) is news by itself", async () => {
+    const { login, stub, run } = inbox();
+    const old: Delivery = {
+      login,
+      event: "old:1",
+      repo: REPO,
+      subject: ISSUE,
+      reason: "author",
+      at: T,
+    };
+    expect(await stub.deliver(old)).toBe(true);
+    await run((sql) => {
+      expect(threads(sql)).toEqual([{ key: KEY, reason: "author", unread: 1 }]);
+      const st = JSON.parse(
+        sql.exec<{ now: string }>("SELECT now FROM slots").one().now,
+      ) as Record<string, unknown>;
+      expect(Object.keys(st)).toEqual(["event"]);
+    });
+  });
+});
+
+describe("the consumer's state tokens", () => {
+  it("say each participant's own facets, a mention's, and fall back to the event", () => {
+    const spec: NotifySpec = {
+      subject: ISSUE,
+      participants: [
+        { login: "a", reason: "mention" },
+        {
+          login: "b",
+          reason: "assign",
+          state: { now: { assigned: "1" }, was: { assigned: "0" } },
+        },
+      ],
+      state: { now: { comments: "2" }, was: { comments: "1" } },
+    };
+    const st = (i: number): SlotState =>
+      stateFor(spec, spec.participants[i], "e:9", 9);
+    expect(st(0)).toEqual({
+      v: 9,
+      now: { comments: "2", mention: "e:9" },
+      was: { comments: "1", mention: "" },
+    });
+    expect(st(1)).toEqual({
+      v: 9,
+      now: { comments: "2", assigned: "1" },
+      was: { comments: "1", assigned: "0" },
+    });
+    expect(
+      stateFor({ subject: ISSUE, participants: [] }, undefined, "e:1", 1),
+    ).toEqual({
+      v: 1,
+      now: { event: "e:1" },
+      was: { event: "" },
+    });
+  });
+});

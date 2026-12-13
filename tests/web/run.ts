@@ -257,6 +257,8 @@ async function serve() {
       RUNNER_URL: runner.url,
       INTERNAL_SECRET: runner.secret,
       GITHOST_PUSH_ORIGINS: pushService.svc.origin,
+      // Notifications without settling: the pages are read right after acting.
+      GITHOST_NOTIFY_SETTLE: "0",
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,

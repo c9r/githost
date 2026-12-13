@@ -50,6 +50,8 @@ export default defineConfig({
           PUSH_ORIGINS: push.origin,
           // Every invocation is held to its ceiling, as serve holds it (src/budget.ts, src/counted.ts).
           SUBREQUEST_BUDGET: "enforce",
+          // Notifications fire as they arrive; test/slots.test.ts drives settling with its own times.
+          NOTIFY_SETTLE: "0",
         },
       },
     }),

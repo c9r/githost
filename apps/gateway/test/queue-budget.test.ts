@@ -397,9 +397,11 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
       withSink: (sink: DeliverySink) => Env,
     ): Promise<{ sent: unknown[]; runs: number }> {
       const sent: unknown[] = [];
+      // A resumed event (events/notify.ts resume_after) comes back as a new message.
+      let resumed: T[] = [];
       const sink: DeliverySink = {
         sendBatch: async (ms) => void sent.push(...ms.map((m) => m.body)),
-        send: async () => {},
+        send: async (b) => void resumed.push(b as T),
       };
       const e = withSink(sink);
       let left = bodies;
@@ -409,7 +411,11 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
         const messages = left.map((body) => fakeMessage(body, 99));
         await consumerOf(queue)(fakeBatch(queue, messages), e);
         expect(messages.filter((m) => m.acked)).toEqual([]);
-        left = messages.filter((m) => m.retried !== null).map((m) => m.body);
+        left = [
+          ...messages.filter((m) => m.retried !== null).map((m) => m.body),
+          ...resumed,
+        ];
+        resumed = [];
       }
       return { sent, runs };
     }
@@ -429,21 +435,25 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
             secret: null,
           },
         });
-    // notify: 100 events × 50 readers each = 5000 deliveries; a run takes the whole events that fit
-    // MAX_SENDS sendBatches of 100 (8 of 50 readers) and retries the rest.
+    // notify: 100 events × 50 readers each = 5000 deliveries, and 100 looks.
     const n = await drain(
       Q.notify,
       Array.from({ length: N }, (_, i) => ev(i)),
-      (sink) => envWith({ NOTIFY_DELIVER: sink }),
+      (sink) => envWith({ NOTIFY_DELIVER: sink, NOTIFY_QUEUE: sink }),
     );
-    expect(n.runs).toBe(Math.ceil(N / ((MAX_SENDS * 100) / 50)));
+    // 51 deliveries an event (its 50 readers and the actor's look): a run fills at most MAX_SENDS
+    // batches and an event cut short resumes in a message of its own (resume_after), so the runs are
+    // the batches' worth and at most one more for the remainders.
+    const full = Math.ceil((N * 51) / (MAX_SENDS * 100));
+    expect(n.runs).toBeGreaterThanOrEqual(full);
+    expect(n.runs).toBeLessThanOrEqual(full + 1);
     expect(
       new Set(
         (n.sent as { login: string; event: string }[]).map(
           (d) => `${d.event} ${d.login}`,
         ),
       ).size,
-    ).toBe(N * 50);
+    ).toBe(N * 51); // and each event's actor's look (events/slots.ts)
     // hooks: 100 events in the 5 repositories with MAX_HOOKS hooks = 2000 deliveries, 5 events a run.
     const h = await drain(
       Q.hooks,
