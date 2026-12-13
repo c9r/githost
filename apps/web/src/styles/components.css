@@ -1010,6 +1010,47 @@ legend {
   accent-color: var(--fg-accent);
 }
 
+/* ---- Checkbox. Drawn, not the platform's: at night the platform fills an unchecked box gray,
+   which reads as disabled. An unchecked box is the surface with the control stroke; checked, it
+   fills with the accent and shows a tick. Zero specificity, so a component can still size it.
+   Forced colors keep the platform's own, which follows the system's colors. */
+:where(input[type="checkbox"]) {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  border: 1px solid var(--border-control);
+  border-radius: 4px; /* spacing: a small control's corner, under --radius-control at 1rem */
+  background: var(--bg-canvas);
+  cursor: pointer;
+}
+:where(input[type="checkbox"])::before {
+  content: "";
+  width: 0.625rem;
+  height: 0.625rem;
+  background: var(--fg-on-emphasis);
+  clip-path: polygon(14% 44%, 0 59%, 40% 100%, 100% 18%, 86% 4%, 39% 70%);
+  transform: scale(0);
+}
+:where(input[type="checkbox"]):checked {
+  background: var(--bg-accent-emphasis);
+  border-color: var(--bg-accent-emphasis);
+}
+:where(input[type="checkbox"]):checked::before {
+  transform: scale(1);
+}
+:where(input[type="checkbox"]):disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+@media (forced-colors: active) {
+  :where(input[type="checkbox"]) {
+    appearance: auto;
+  }
+}
+
 /* ---- Identity (Who, IdentityMark) */
 /* The owner's baseline rule: a name in running text sits on the text's baseline; its mark is
    centered on its own. No vertical-align: bottom (tests/ui: the baseline rule). */
