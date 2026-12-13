@@ -549,18 +549,16 @@ export async function overlap(t: Helpers) {
         !/on st\/base/.test(again.stderr),
         `st/feat's push names its own base: ${again.stderr}`,
       );
-      eq(
-        (await ok<Hit[]>("GET", `${V}/overlaps?ref=st/feat`, as(quin))).map(
-          (h) => h.branch,
-        ),
-        [],
+      // The rows are re-measured against the pull request's base after the push (the collab
+      // queue's check), so read until that has landed rather than racing it.
+      await poll(
+        () => ok<Hit[]>("GET", `${V}/overlaps?ref=st/feat`, as(quin)),
+        (l) => l.length === 0,
         "st/feat's overlaps leave out its base",
       );
-      eq(
-        (await ok<Hit[]>("GET", `${V}/overlaps?ref=st/base`, as(pia))).map(
-          (h) => h.branch,
-        ),
-        [],
+      await poll(
+        () => ok<Hit[]>("GET", `${V}/overlaps?ref=st/base`, as(pia)),
+        (l) => l.length === 0,
         "st/base's overlaps leave out the pull request into it",
       );
       const page = await ok<Page>(
@@ -616,10 +614,13 @@ export async function overlap(t: Helpers) {
         !/on rel\/feat/.test(out),
         `rel/other's push doesn't name rel/feat: ${out}`,
       );
-      const rows = await ok<Hit[]>(
-        "GET",
-        `${V}/overlaps?ref=rel/other`,
-        as(quin),
+      // As above: read once rel/other's rows show stable's change and not rel/feat's.
+      const rows = await poll(
+        () => ok<Hit[]>("GET", `${V}/overlaps?ref=rel/other`, as(quin)),
+        (l) =>
+          !l.some((h) => h.branch === "rel/feat") &&
+          l.some((h) => h.branch === "stable"),
+        "rel/other's overlaps",
       );
       expect(
         !rows.some((h) => h.branch === "rel/feat"),
