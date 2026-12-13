@@ -1,4 +1,5 @@
-import { DurableObject } from "cloudflare:workers";
+import { CEILINGS } from "./ceilings";
+import { budgetEntryPoints, CountedDurableObject } from "./counted";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "./pitr";
 import { applyAspectMigrations, baseline, type Migration } from "./migrate";
 import type { Env } from "./env";
@@ -221,7 +222,12 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
  * it mirrors every change to DB_ACCOUNTS (src/mirror.ts), where every read comes from
  * (src/registry-client.ts). It's on write paths only: no request reads through it.
  */
-export class Registry extends DurableObject<Env> {
+export class Registry extends CountedDurableObject<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.Registry);
+  }
+
   // ---- point-in-time recovery (src/pitr.ts): an administrator's, through /api/admin/pitr ----
 
   /** Have the next session start at `to` (a time or a bookmark); the bookmark that undoes it. */

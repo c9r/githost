@@ -8,6 +8,7 @@
 // Node built-ins only. Exit status 0 iff every check passes.
 import { collabAuditCheck, record } from "./audit.ts";
 import { collabAudit } from "./collab-audit.ts";
+import { doAuditCheck } from "./do-audit.ts";
 import { execFile, spawn } from "node:child_process";
 import {
   existsSync,
@@ -3951,6 +3952,9 @@ async function main() {
         );
       },
     );
+  // Every Durable Object invocation this run made, from serve's log (before tmp goes).
+  if (server !== null)
+    await doAuditCheck(t, readFileSync(join(tmp, "serve.log"), "utf8"));
   // Collab's audit: every collab route any part called, and the collab queue's jobs from serve's
   // log (so it needs the host this run started, and runs before tmp goes).
   if (part("collab") && server !== null)

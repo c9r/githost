@@ -1,4 +1,5 @@
-import { DurableObject } from "cloudflare:workers";
+import { CEILINGS } from "./ceilings";
+import { budgetEntryPoints, CountedDurableObject } from "./counted";
 import { applyAspectMigrations, type Migration } from "./migrate";
 import type { Env } from "./env";
 import {
@@ -344,7 +345,12 @@ export interface PeopleRow {
   refs: string[] | null;
 }
 
-export class Tenant extends DurableObject<Env> {
+export class Tenant extends CountedDurableObject<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.Tenant);
+  }
+
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {

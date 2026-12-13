@@ -1,4 +1,5 @@
-import { DurableObject } from "cloudflare:workers";
+import { CEILINGS } from "../ceilings";
+import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { applyAspectMigrations, baseline, type Migration } from "../migrate";
 import type { Env } from "../env";
 import type { NotifySpec, RepoRef, WatchMatch } from "./emit";
@@ -232,7 +233,12 @@ export function pruneThreads(sql: SqlStorage, now: number): number | null {
   });
 }
 
-export class Inbox extends DurableObject<Env> {
+export class Inbox extends CountedDurableObject<Env> {
+  // Every invocation (fetch, alarm, each RPC method) has its own subrequest budget (src/counted.ts).
+  static {
+    budgetEntryPoints(this, CEILINGS.Inbox);
+  }
+
   private sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {

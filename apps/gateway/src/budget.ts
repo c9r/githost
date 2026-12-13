@@ -25,8 +25,15 @@ export class SubrequestBudgetExceeded extends Error {
   }
 }
 
-export class Budget {
+/** What a counting binding charges for each call: a Budget, or AMBIENT. */
+interface Spender {
+  spend(what: string): void;
+}
+
+export class Budget implements Spender {
   used = 0;
+  /** The instance whose invocation this budget is (budgetEntryPoints), or null. */
+  scope: object | null = null;
   readonly log: string[] = [];
   /** What the budget is for, e.g. "GET /repo.git/info/refs", for messages. */
   label = "";
@@ -48,6 +55,9 @@ export class Budget {
 }
 
 const als = new AsyncLocalStorage<Budget>();
+
+/** Charges the budget of the invocation running now, if there is one (runWith, budgetEntryPoints). */
+const AMBIENT: Spender = { spend: (what) => als.getStore()?.spend(what) };
 const budgets = new WeakMap<object, Budget>();
 
 /** Run `fn` with `budget` as the current request's budget (for stray global fetches). */
@@ -110,7 +120,7 @@ export async function engineFetch(
 
 function counted<T extends object>(
   target: T,
-  budget: Budget,
+  budget: Spender,
   label: string,
   methods: Set<string> | null,
 ): T {
@@ -141,7 +151,7 @@ const R2_METHODS = new Set([
 ]);
 const R2_UPLOAD_METHODS = new Set(["uploadPart", "complete", "abort"]);
 
-function countedR2(bucket: R2Bucket, budget: Budget, label: string): R2Bucket {
+function countedR2(bucket: R2Bucket, budget: Spender, label: string): R2Bucket {
   const wrapped = counted(bucket, budget, label, R2_METHODS);
   return new Proxy(wrapped, {
     get(t, p, r): unknown {
@@ -167,7 +177,7 @@ function countedR2(bucket: R2Bucket, budget: Budget, label: string): R2Bucket {
 
 function countedNamespace<T extends DurableObjectNamespace>(
   ns: T,
-  budget: Budget,
+  budget: Spender,
   label: string,
 ): T {
   return new Proxy(ns, {
@@ -198,7 +208,7 @@ function countedNamespace<T extends DurableObjectNamespace>(
 const D1_RUNS = ["first", "all", "run", "raw"] as const;
 function countedStatement(
   st: D1PreparedStatement,
-  budget: Budget,
+  budget: Spender,
   label: string,
 ): D1PreparedStatement {
   // Reflect.set is the assignment `st[m] = ...`, typed for a wrapper of any of the four.
@@ -219,7 +229,7 @@ function countedStatement(
 
 function countedD1<T extends D1Database | D1DatabaseSession>(
   db: T,
-  budget: Budget,
+  budget: Spender,
   label: string,
 ): T {
   return new Proxy(db, {
@@ -258,6 +268,16 @@ export function budgeted<E extends object>(
   budget: Budget,
   kinds: Record<string, BindingKind>,
 ): E {
+  const out = countEnv(env, budget, kinds);
+  budgets.set(out, budget);
+  return out;
+}
+
+function countEnv<E extends object>(
+  env: E,
+  budget: Spender,
+  kinds: Record<string, BindingKind>,
+): E {
   patchGlobalFetch();
   const out: Record<string, unknown> = {};
   const entries: [string, unknown][] = Object.entries(env);
@@ -270,7 +290,6 @@ export function budgeted<E extends object>(
     else if (kinds[k] === "d1") out[k] = countedD1(v as D1Database, budget, k);
     else out[k] = counted(v, budget, k, null);
   }
-  budgets.set(out, budget);
   return out as E;
 }
 
@@ -281,4 +300,100 @@ export function budgetOf(env: object): Budget | undefined {
 /** `SUBREQUEST_BUDGET`: "enforce" throws past the budget; anything else only counts. */
 export function newBudget(mode: string | undefined): Budget {
   return new Budget(BUDGET, mode === "enforce");
+}
+
+/**
+ * An Env for a Durable Object or a WorkerEntrypoint, for its `super(ctx, env)`: each binding call
+ * counts against the budget of the invocation running when the call is made (budgetEntryPoints),
+ * so a helper that keeps a binding from the constructor is counted too. A call made outside any
+ * invocation (in the constructor itself) isn't counted.
+ */
+export function countedEnv<E extends object>(
+  env: E,
+  kinds: Record<string, BindingKind>,
+): E {
+  return countEnv(env, AMBIENT, kinds);
+}
+
+/** A string setting of the instance's Env (its `env` is protected, so it's read by name). */
+function setting(
+  instance: object,
+  key: "SUBREQUEST_BUDGET" | "AUDIT",
+): string | undefined {
+  const env: unknown = Reflect.get(instance, "env");
+  if (typeof env !== "object" || env === null) return undefined;
+  const v: unknown = Reflect.get(env, key);
+  return typeof v === "string" ? v : undefined;
+}
+
+const finished = new WeakMap<object, Budget>();
+const budgetedClasses = new WeakSet<object>();
+const entries = new WeakSet<object>();
+
+/** Whether budgetEntryPoints has given `cls` its budgets. */
+export function isBudgetedClass(cls: object): boolean {
+  return budgetedClasses.has(cls);
+}
+
+/** Whether `f` is a method budgetEntryPoints made an entry point (for the coverage test). */
+export function isBudgetedEntry(f: unknown): boolean {
+  return typeof f === "function" && entries.has(f);
+}
+
+/** The budget of the instance's most recent finished invocation (for tests). */
+export function lastInvocation(instance: object): Budget | undefined {
+  return finished.get(instance);
+}
+
+/**
+ * Give each invocation of `cls` (a Durable Object or a WorkerEntrypoint) a budget of `limit`
+ * subrequests. Every method on its prototype (fetch, alarm, each RPC method), called from outside
+ * the instance, runs under a new Budget that its countedEnv charges; a call from inside an
+ * invocation runs under that invocation's. SUBREQUEST_BUDGET "enforce" (serve, tests) throws past
+ * the limit; otherwise going past it is logged, as for the Worker's git routes.
+ */
+export function budgetEntryPoints(
+  cls: { readonly prototype: object; readonly name: string },
+  limit: number,
+): void {
+  const proto = cls.prototype;
+  const name = cls.name;
+  budgetedClasses.add(cls);
+  for (const key of Object.getOwnPropertyNames(proto)) {
+    const d = Object.getOwnPropertyDescriptor(proto, key);
+    const f: unknown = d?.value;
+    if (key === "constructor" || d === undefined || typeof f !== "function")
+      continue;
+    const entry = function (this: unknown, ...args: unknown[]): unknown {
+      // A method passed on unbound (no instance) or called within an invocation: no new budget.
+      if (
+        typeof this !== "object" ||
+        this === null ||
+        als.getStore()?.scope === this
+      )
+        return Reflect.apply(f, this, args);
+      const budget = new Budget(
+        limit,
+        setting(this, "SUBREQUEST_BUDGET") === "enforce",
+      );
+      budget.label = `${name}.${key}`;
+      budget.scope = this;
+      const done = (): void => {
+        finished.set(this, budget);
+        // test:api's subrequest audit (tests/api/audit.ts) reads these from serve's log.
+        if (setting(this, "AUDIT") === "1")
+          console.log(`audit do ${budget.label} ${budget.used}`);
+      };
+      return als.run(budget, () => {
+        const r: unknown = Reflect.apply(f, this, args);
+        if (!(r instanceof Promise)) {
+          done();
+          return r;
+        }
+        return r.finally(done);
+      });
+    };
+    entries.add(entry);
+    Object.defineProperty(proto, key, { ...d, value: entry });
+  }
 }
