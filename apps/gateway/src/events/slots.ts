@@ -15,6 +15,7 @@
 // or folds into it silently while it's unread, ringing again only when the reason rises. Reading the thread, or acting on the subject (the actor's `look`), moves `seen`
 // to `now`. Everything here is DO-local SQL: no subrequests.
 
+import { threadKey } from "../push/presence";
 import type { NotifySpec, RepoRef, WatchMatch } from "./emit";
 import { NAMED_PATHS, watchTitle, watchUrl } from "../watches/store";
 
@@ -140,7 +141,7 @@ export function slotKey(
 ): string {
   return watch !== undefined
     ? `${repo.full_name}|Watch|${watch.id}`
-    : `${repo.full_name}|${subject.type}|${subject.number ?? subject.url}`;
+    : threadKey(repo.full_name, subject.type, subject.number ?? subject.url);
 }
 
 type Row = {
