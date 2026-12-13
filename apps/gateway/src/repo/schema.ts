@@ -47,6 +47,7 @@ import record0007 from "../../migrations/record/0007-branches.sql";
 import record0008 from "../../migrations/record/0008-comments.sql";
 import record0009 from "../../migrations/record/0009-comment-order.sql";
 import record0010 from "../../migrations/record/0010-schema.sql";
+import record0011 from "../../migrations/record/0011-record-feed.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -227,4 +228,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     name: "team-grants-team-id",
     sql: access0003,
   },
+  { aspect: "record", version: 11, name: "record-feed", sql: record0011 },
 ];

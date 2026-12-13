@@ -59,8 +59,11 @@ export { Repo } from "./repo";
 export { Account } from "./accounts/account";
 export { Inbox } from "./events/inbox";
 export { Tenant } from "./tenant";
-import { notifyConsumer, notifyDeliverConsumer } from "./events/notify";
-import { isDelivery } from "./events/inbox";
+import {
+  isDeliverBody,
+  notifyConsumer,
+  notifyDeliverConsumer,
+} from "./events/notify";
 import { deliveryConsumer, hooksConsumer } from "./hooks/deliver";
 import { isDeliveryMessage } from "./hooks/store";
 import { indexConsumer, Q, router } from "./events/queue";
@@ -463,7 +466,7 @@ export const CONSUMERS: Record<string, Consumer> = {
   [Q.ci]: ciConsumer,
   [Q.collab]: collabConsumer,
   [Q.notify]: notifyConsumer,
-  [Q.notifyDeliver]: checked(isDelivery, notifyDeliverConsumer),
+  [Q.notifyDeliver]: checked(isDeliverBody, notifyDeliverConsumer),
   [Q.hooks]: hooksConsumer,
   [Q.hookDeliveries]: checked(isDeliveryMessage, deliveryConsumer),
   [Q.search]: searchConsumer,
