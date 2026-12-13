@@ -28,19 +28,27 @@ export interface AutoMerge {
   title: string | null;
   message: string | null;
   at: number;
+  /**
+   * Enabled by approving a merge decision (repo.ts sets these with json_set): the decision's id,
+   * and who delegated it, in order. Absent otherwise.
+   */
+  decision?: number | undefined;
+  delegatedBy?: { login: string; kind: Kind }[] | undefined;
 }
 
 /** Pull requests looked at per trigger that covers several (a rule change, a base move). */
 export const AUTO_MERGE_SCAN = 20;
 
-export function autoMergeOf(sql: SqlStorage, n: number): AutoMerge | null {
-  const r = sql
-    .exec<{ a: string | null }>(
-      "SELECT auto_merge AS a FROM reviews WHERE id = ?",
-      n,
-    )
-    .toArray()[0];
-  return r?.a ? (JSON.parse(r.a) as AutoMerge) : null;
+/** Pull request `n`'s auto-merge, or undefined when it's off (or there's no such pull request). */
+export function autoMergeOf(sql: SqlStorage, n: number): AutoMerge | undefined {
+  const a =
+    sql
+      .exec<{ a: string | null }>(
+        "SELECT auto_merge AS a FROM reviews WHERE id = ?",
+        n,
+      )
+      .toArray()[0]?.a ?? null;
+  return a === null ? undefined : (JSON.parse(a) as AutoMerge);
 }
 
 /** Enable (or re-enable, replacing the enabler and method). Then it's due if nothing blocks. */
@@ -64,10 +72,11 @@ export function enableAutoMerge(
       n,
     )
     .toArray()[0];
-  if (!issue.pull || !r) return refuse(404, "pull request not found");
+  if (issue.pull !== 1 || r === undefined)
+    return refuse(404, "pull request not found");
   if (r.state === "merged") refuse(422, "Pull request is already merged");
   if (issue.state === "closed") refuse(422, "Pull request is closed");
-  if (r.draft)
+  if (r.draft !== 0)
     refuse(
       422,
       "Pull request is in draft state: mark it ready for review first",
@@ -111,7 +120,7 @@ export function disableAutoMerge(
   now: number,
   extra: Record<string, unknown> = {},
 ): boolean {
-  if (!autoMergeOf(db.sql, n)) return false;
+  if (autoMergeOf(db.sql, n) === undefined) return false;
   db.sql.exec(
     "UPDATE reviews SET auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",
     n,
@@ -153,11 +162,20 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
         n,
       )
       .toArray()[0];
-    if (!r?.auto || r.state === "merged" || r.state === "closed" || r.draft)
+    if (
+      r === undefined ||
+      r.auto === null ||
+      r.state === "merged" ||
+      r.state === "closed" ||
+      r.draft !== 0
+    )
       return false;
-    const am = JSON.parse(r.auto) as AutoMerge & { decision?: number };
+    const am = JSON.parse(r.auto) as AutoMerge;
     // Enabled by approving a merge decision: only while that decision holds for this head (canDecide).
-    if (am.decision && !mergeDecisionHolds(sql, am.decision, r.head))
+    if (
+      am.decision !== undefined &&
+      !mergeDecisionHolds(sql, am.decision, r.head)
+    )
       return false;
     const tip =
       sql
@@ -167,10 +185,10 @@ export function autoMergeDue(sql: SqlStorage, n: number, now: number): boolean {
     if (r.due === token) return false;
     // A merge queue on the base: "merge when ready" means enter the queue when ready (gh pr merge
     // --auto on a queue base). One `enqueue` step, which the collab consumer applies.
-    if (queueOf(sql, r.target))
+    if (queueOf(sql, r.target) !== null)
       return enqueueDue(sql, n, am, r.head, r.target, token, now);
     const g = gate(sql, n, { name: am.by, admin: am.admin }, tip);
-    if (!g || g.blockers.length) return false;
+    if (g === null || g.blockers.length > 0) return false;
     sql.exec("UPDATE reviews SET auto_merge_due = ? WHERE id = ?", token, n);
     emitRaw(sql, {
       type: "collab.auto_merge",
@@ -221,21 +239,19 @@ export function autoMergeJson(
   am: AutoMerge | null,
   user: (login: string, kind: Kind) => unknown,
 ) {
-  if (!am) return null;
-  const d = am as AutoMerge & {
-    delegatedBy?: { login: string; kind: Kind }[];
-    decision?: number;
-  };
+  if (am === null) return null;
   return {
     enabled_by: user(am.by, am.byKind),
     merge_method: am.method,
     commit_title: am.title,
     commit_message: am.message,
     // githost (delegation): enabled by approving a merge decision, delegated by these.
-    ...(d.decision
+    ...(am.decision !== undefined
       ? {
-          decision: d.decision,
-          delegated_by: (d.delegatedBy ?? []).map((x) => user(x.login, x.kind)),
+          decision: am.decision,
+          delegated_by: (am.delegatedBy ?? []).map((x) =>
+            user(x.login, x.kind),
+          ),
         }
       : {}),
   };
@@ -254,14 +270,16 @@ export function pusherMayMerge(sql: SqlStorage, login: string): boolean {
   try {
     if (login === "admin") return true;
     const m = readMeta(sql);
-    if (!m || m.owner.toLowerCase() === login.toLowerCase()) return true;
+    if (m === undefined || m.owner.toLowerCase() === login.toLowerCase())
+      return true;
     const c = sql
       .exec<{ role: string }>(
         "SELECT role FROM collaborators WHERE login_lc = ?",
         login.toLowerCase(),
       )
       .toArray()[0];
-    if (c && ["write", "maintain", "admin"].includes(c.role)) return true;
+    if (c !== undefined && ["write", "maintain", "admin"].includes(c.role))
+      return true;
     const teams = sql
       .exec<{ n: number }>(
         "SELECT COUNT(*) AS n FROM team_grants WHERE team_id IS NOT NULL",
