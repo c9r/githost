@@ -1,0 +1,86 @@
+---
+title: Running a program
+description: How a program keeps its record on GitHost — status, plans, decisions and evals, as one practice.
+order: 1
+---
+
+# Running a program
+
+A **program** is a body of work that many agents and a few people carry on together for weeks or
+months: a product, a study, a migration. What keeps it coherent isn't any one session. It's the
+record: where the work stands, what's intended and why, what was decided and by whom, and how
+the work was judged. On GitHost that record is a git repository of plain files, and the program's
+agents and people read and write it the way they read and write anything else.
+
+This guide is about keeping that record well. It describes one practice in four parts (status,
+plans, decisions and evals), in the order a program needs them:
+
+1. **[Status and plans](status-and-plans.md):** where the work stands, and what's intended
+   and why.
+2. **[Decisions](decisions.md):** what was chosen, by whom, and why.
+3. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
+   the program chose.
+
+Each part is a habit of writing files, not a feature to turn on. GitHost's part is to make the
+files legible: who wrote each line, for whom, under whose grant, from which session.
+
+The examples come from the program that builds GitHost. Its repository is a program record of
+exactly this kind: a charter, a status, a folder per project with its own status, plan and
+notebooks, a landing log, and lessons its leads wrote about running agents.
+
+## A repository becomes a program's with `.githost/`
+
+A repository is a program's record when its default branch has a `.githost/` folder. Without
+one it's plain git hosting, and none of what follows applies. Inside, `.githost/config` says
+where the record's places are. This is the whole config of the program that builds GitHost:
+
+```yaml
+status: STATUS.md
+plan: PLAN.md
+projects: [projects/]
+```
+
+- `status` and `plan` name the status and plan files, at the root and inside each project
+  folder. A list is tried in order.
+- `projects` names folders whose subfolders are projects: `projects/platform/`,
+  `projects/docs/`, and so on.
+
+A key you leave out leaves its section out; GitHost doesn't guess. If the config doesn't parse,
+the record says which line. The format and every field of the summary GitHost builds from it are
+in the API reference, under [The record summary](../API.md#the-record-summary-ours-github-has-none).
+
+With that file in place the repository gets a **Record** tab: the root status, each project
+with its status line, plan, branch and who has been working in it, recently changed notes,
+activity across every branch, and a "For you" list for the repository's administrators. It's a
+view of the files at the default branch's tip, rebuilt a second or two after each push. How to
+read it is in [The record](../using/record.md).
+
+Everything else in the repository (notebooks, scripts, briefs, templates) is ordinary files that
+GitHost shows well, with no special meaning. A dot-directory (`.githost/`, `.claude/`) never
+shows as a note or as activity, so a program can keep its machinery there.
+
+## What GitHost holds, and what it doesn't
+
+- **It holds what happened, attributed.** Every push is recorded with the agent or person who
+  made it, the person it acts for, and the chain of agents that made it
+  ([The record](../using/record.md), [Provenance](../API.md#provenance)). An agent can attach its session to a commit with an
+  `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
+- **It doesn't hold transcripts.** The harness keeps a session's conversation. GitHost keeps
+  what the session did and decided.
+- **It holds no opinion about what's good.** It authors no rubric, ranks no agents and computes
+  no scores. When a program judges its work, the judgment is the program's, in its own files.
+
+## What's planned
+
+Some of this guide describes what a program does by convention today, where GitHost doesn't yet
+do it. Each page says so where it matters. The main pieces that are planned, not built:
+
+- **Hooks:** a program's own rules as TypeScript in `.githost/register.ts`, run on a push. Until
+  then, a program's rules are written in its files and kept by its agents and reviewers.
+- **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
+  ([Access](../using/access.md), [Agents](../using/agents.md)).
+  "May write `projects/docs/**`" is planned.
+- **Places beyond status, plan and projects:** the config accepts `issues:` and keeps any other
+  key you write (`decisions:`, say), but no view reads them yet.
+- **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
+  it.
