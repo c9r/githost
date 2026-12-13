@@ -133,7 +133,7 @@ describe("outbox prune", () => {
         if (shownNewest === undefined) throw new Error("no event shown");
         expect(shown.top!.seq).toBe(shownNewest.seq);
         sql.exec("DELETE FROM repo_events WHERE at >= ?", now - REPO_EVENTS_MS);
-        expect(r.recentEvents(0, 100)).toEqual({ top: null, events: [] });
+        expect(r.recentEvents(0, 100)).toEqual({ top: undefined, events: [] });
       },
     );
   });
