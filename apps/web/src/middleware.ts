@@ -52,6 +52,9 @@ export function repositoryRead(method: string, path: string): boolean {
   const [, owner, repo, page] =
     /^\/([^/]+)\/([^/]+)(?:\/([^/]*))?/.exec(path) ?? [];
   if (owner === undefined || repo === undefined || TOP.has(owner)) return false;
+  // A login starts with a letter or digit: /_server-islands/… (the docs' header) and /_astro/… aren't
+  // anyone's repositories.
+  if (!/^[a-z0-9]/i.test(owner)) return false;
   return page === undefined || !SIGNED_IN_REPO_PAGES.has(page);
 }
 
@@ -77,6 +80,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // subrequests (most are prerendered; /docs/search renders here).
   // (Prerendering asks for /docs as /docs.html.)
   const docs = /^\/docs(?:$|\/|\.html$)/.test(path);
+  // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
+  // unread count, as on any page; signed out, the reader's header, not a redirect.
+  const readerHeader = path === "/_server-islands/DocsHeader";
   const isPublic =
     docs ||
     PUBLIC.has(path) ||
@@ -145,7 +151,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     !ctx.locals.me &&
     path === "/" &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD");
-  if (!ctx.locals.me && !isPublic && !front && !read) {
+  if (!ctx.locals.me && !isPublic && !front && !read && !readerHeader) {
     const back = path + ctx.url.search;
     const res = ctx.redirect(
       `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,

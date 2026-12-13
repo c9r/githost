@@ -14,6 +14,7 @@ import "@fontsource/red-hat-text/latin-600.css";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "../styles/global.css";
+import DocsHeader from "../components/docs/DocsHeader.astro";
 import AppHeader from "../components/AppHeader.astro";
 import { COPY } from "../lib/brand-copy";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
@@ -35,8 +36,11 @@ interface Props {
   narrow?: boolean;
   /** A sentence on what the page is, for link previews and search engines (public pages). */
   description?: string | undefined;
+  /** A prerendered page anyone may read: its header comes after it, as a server island
+   *  (components/docs/DocsHeader.astro), titled this on phones. */
+  readerHeader?: string | undefined;
 }
-const { title, section = null, crumbs = [], repo, narrow = false, description } = Astro.props;
+const { title, section = null, crumbs = [], repo, narrow = false, description, readerHeader } = Astro.props;
 // The cross-repository pull request lists belong to the Overview: that is the section they mark.
 const current: SectionKey | null = section === "reviews" || section === "pulls" ? "home" : section;
 ---
@@ -68,7 +72,11 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <AppHeader section={repo ? "repos" : current} repo={repo ? { name: repo.name, full: repo.detail?.full_name ?? (repo.name.includes("/") ? repo.name : `acceptance/${repo.name}`) } : null} />
+    {readerHeader !== undefined ? (
+      <DocsHeader server:defer path={Astro.url.pathname.replace(/\.html$/, "")} label={readerHeader}>
+        <AppHeader slot="fallback" reader label={readerHeader} path={Astro.url.pathname.replace(/\.html$/, "")} />
+      </DocsHeader>
+    ) : <AppHeader section={repo ? "repos" : current} repo={repo ? { name: repo.name, full: repo.detail?.full_name ?? (repo.name.includes("/") ? repo.name : `acceptance/${repo.name}`) } : null} />}
     <main id="main" tabindex="-1">
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
@@ -91,12 +99,18 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
 
       // 2. Menus: one open at a time; Escape closes and returns focus to the toggle; a click
       //    outside closes.
+      //    Delegated from the document, so menus that arrive later (the docs' header, a server
+      //    island) behave the same: toggle doesn't bubble, so it's caught on the way down.
       const menus = () => Array.from(document.querySelectorAll<HTMLDetailsElement>("details[data-menu]"));
-      for (const d of menus()) {
-        d.addEventListener("toggle", () => {
-          if (d.open) for (const o of menus()) if (o !== d && o.open && !o.contains(d)) o.open = false;
-        });
-      }
+      document.addEventListener(
+        "toggle",
+        (e) => {
+          const d = e.target;
+          if (!(d instanceof HTMLDetailsElement) || !d.matches("[data-menu]") || !d.open) return;
+          for (const o of menus()) if (o !== d && o.open && !o.contains(d)) o.open = false;
+        },
+        true,
+      );
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
           const open = menus().filter((d) => d.open).pop();
@@ -121,16 +135,20 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
         for (const d of menus()) if (d.open && !d.contains(e.target as Node)) d.open = false;
       });
 
-      for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-close-menu]")) {
-        b.hidden = false;
-        b.addEventListener("click", () => {
-          const d = b.closest("details");
-          if (d) {
-            d.open = false;
-            d.querySelector<HTMLElement>("summary")?.focus();
-          }
-        });
-      }
+      // Close buttons inside menus: hidden without JavaScript (the summary closes them then).
+      document.addEventListener("click", (e) => {
+        const b = e.target instanceof Element ? e.target.closest("button[data-close-menu]") : null;
+        const d = b?.closest("details");
+        if (d === null || d === undefined) return;
+        d.open = false;
+        d.querySelector<HTMLElement>("summary")?.focus();
+      });
+      const showClose = () => {
+        for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-close-menu][hidden]")) b.hidden = false;
+      };
+      showClose();
+      // A server island's header arrives after this ran.
+      new MutationObserver(showClose).observe(document.body, { childList: true, subtree: true });
 
       // Tabs that overflow: show the current one, and fade whichever side has more.
       for (const nav of document.querySelectorAll<HTMLElement>(".underline-nav")) {

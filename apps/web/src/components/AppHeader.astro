@@ -10,6 +10,10 @@
  *
  * The unread dot reads `Astro.locals.unread` (set by middleware from platform's notifications
  * count; absent means no dot).
+ *
+ * `reader`: a page anyone may read (the docs). Signed out, it shows the sections and search too,
+ * with Sign in and Get started where the create menu, bell and avatar go, in the same width, so the signed-in
+ * header (the docs' server island) replaces it without moving anything.
  */
 import { avatarMenu, createMenu, SECTIONS, type SectionKey } from "../lib/nav";
 import { dashboardPath, notificationsPath, repoSearchPath, searchPath } from "../lib/format";
@@ -19,29 +23,38 @@ import Icon from "./Icon.astro";
 import lockupPaper from "../assets/brand/lockup.svg?raw";
 import lockupInk from "../assets/brand/lockup-on-dark.svg?raw";
 import IdentityMark from "./IdentityMark.astro";
-// Signed out, both ways in come back to this page.
-const back = encodeURIComponent(Astro.url.pathname + Astro.url.search);
 import Menu from "./Menu.astro";
 interface Props {
   /** The current section, marked aria-current in the navigation. */
   section?: SectionKey | null;
   /** On a repository's pages: search scopes to it (a chip in the field, removable). */
   repo?: { name: string; full: string } | null;
+  /** A public page: signed out, the sections, search and Sign in show (see above). */
+  reader?: boolean | undefined;
+  /** Narrow screens' title when the page is in no section ("Docs"). */
+  label?: string | undefined;
+  /** The page's path, where Astro.url isn't it (inside a server island it is the island's). */
+  path?: string | undefined;
 }
-const { section = null, repo = null } = Astro.props;
+const { section = null, repo = null, reader = false, label, path = Astro.url.pathname } = Astro.props;
 /** The scope chip's words: the repository's own name. */
 const scopeName = repo ? repo.full.split("/").at(-1)! : "";
 const me = Astro.locals.me;
+/** The sections, search and tools show: signed in, or on a page a reader may see signed out. */
+const full = me !== null || reader;
+/** Signed out, both ways in come back to this page (inside the island, Astro.url is the island's). */
+const back = encodeURIComponent(path === Astro.url.pathname ? path + Astro.url.search : path);
 const unread = Astro.locals.unread ?? 0;
 const create = me ? createMenu(me) : [];
 const mine = me ? avatarMenu(me) : [];
 /** Narrow screens show the current section beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
 const current = SECTIONS.find((s) => s.key === section) ?? null;
-const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
+const title = current?.label ?? label;
+const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
 ---
 <header class="app-header">
   <div class="app-header-inner">
-    {me && (
+    {full && (
       <details class="drawer" data-menu>
         <summary class="icon-btn" aria-label="Open navigation"><Icon name="three-bars" /></summary>
         <div class="drawer-panel">
@@ -59,9 +72,9 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         </div>
       </details>
     )}
-    <a class="brand" href={dashboardPath()} aria-label={me ? "githost, Overview" : "githost"}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /><span class="brand-name sr-only">githost</span></a>
-    {me && current && <span class="section-title">{current.label}</span>}
-    {me && (
+    <a class="brand" href={dashboardPath()} aria-label={full ? "githost, Overview" : "githost"}><span class="brand-lockup on-light" set:html={lockupPaper} /><span class="brand-lockup on-dark" set:html={lockupInk} /><span class="brand-name sr-only">githost</span></a>
+    {full && title !== undefined && <span class="section-title">{title}</span>}
+    {full && (
       <nav class="sections" aria-label="Main">
         <ul>
           {SECTIONS.map((s) => (
@@ -70,13 +83,13 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
         </ul>
       </nav>
     )}
-    {me === null && (
+    {!full && (
       <div class="app-header-tools signed-out">
         <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
         <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>
       </div>
     )}
-    {me && (
+    {full && (
       <div class="app-header-tools">
         <form class:list={["search", { scoped: !!repo }]} role="search" aria-label="Site" method="get" action={searchPath()} style={repo ? `--scope-ch:${Math.min(scopeName.length, 14)}` : undefined}>
           <label for="global-search" class="sr-only">Search</label>
@@ -92,6 +105,13 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
           <kbd class="search-key" aria-hidden="true">/</kbd>
         </form>
         <a class="icon-btn search-link" href={repo ? repoSearchPath(repo.name) : searchPath()} aria-label={repo ? `Search ${repo.full}` : "Search"}><Icon name="search" /></a>
+        {me === null ? (
+          <div class="header-account signed-out">
+            <a class="signin-link" href={`/signin?next=${back}`}>Sign in</a>
+            <Button variant="primary" size="sm" href={`/signin?join=1&next=${back}`}>Get started</Button>
+          </div>
+        ) : (
+        <div class="header-account">
         <Menu label="Create new…" icon="plus" caret align="end" class="create-menu">
           {create.length > 0 ? (
             <ul class="menu-list">
@@ -106,7 +126,7 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
             </div>
           )}
         </Menu>
-        <a class="icon-btn notif" href={notificationsPath()} aria-current={Astro.url.pathname === notificationsPath() ? "page" : undefined} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
+        <a class="icon-btn notif" href={notificationsPath()} aria-current={path === notificationsPath() ? "page" : undefined} aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}>
           <Icon name="bell" />{unread > 0 && <span class="notif-dot" aria-hidden="true"></span>}
         </a>
         <Menu label={`Account: ${me.name}`} align="end" class="avatar-menu" summaryClass="avatar-btn">
@@ -122,6 +142,8 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
             <button type="submit" class="menu-item"><Icon name="sign-out" />Sign out</button>
           </form>
         </Menu>
+        </div>
+        )}
       </div>
     )}
   </div>

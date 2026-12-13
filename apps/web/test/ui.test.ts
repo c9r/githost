@@ -448,6 +448,30 @@ void describe("docs", () => {
     assert.ok(hits.hits.some((h) => h.href === "/docs/api/pulls#merge-queue"));
     const page = await (await fetch(`${base}/docs/search?q=self-host`)).text();
     assert.match(page, /<mark>self-?host/i);
+    // The header: a server island the static page asks for. Signed out, the reader's header (Sign
+    // in) at no call; signed in, the app's own (the avatar menu), at the shell's calls.
+    const home = await (await fetch(`${base}/docs`)).text();
+    const island = /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
+      home,
+    )?.[1];
+    assert.ok(island !== undefined, "no header island on /docs");
+    assert.match(home, /<header class="app-header">[\s\S]*?Sign in/);
+    const out = await fetch(base + island);
+    assert.equal(out.status, 200);
+    assert.equal(out.headers.get("x-githost-web-subrequests"), "0");
+    assert.match(out.headers.get("cache-control") ?? "", /private/);
+    const outHtml = await out.text();
+    // Both ways in come back to the page, not to the island.
+    assert.match(outHtml, /href="\/signin\?next=%2Fdocs"[^>]*>Sign in/);
+    assert.match(
+      outHtml,
+      /href="\/signin\?join=1&(amp;)?next=%2Fdocs"[^>]*>[\s\S]*?Get started/,
+    );
+    const signedIn = await fetch(base + island, {
+      headers: { cookie: "githost_session=s-ada" },
+    });
+    assert.ok(Number(signedIn.headers.get("x-githost-web-subrequests")) <= 2);
+    assert.match(await signedIn.text(), /Account: ada/);
     // An address with no page: a docs 404 offering search for its words, still calling nothing.
     const miss = await fetch(`${base}/docs/using/rotate-a-token`, {
       redirect: "manual",

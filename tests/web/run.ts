@@ -582,6 +582,7 @@ try {
     expect(info.plans === null, `instance: ${JSON.stringify(info)}`);
   });
 
+  let docsIsland = "/_server-islands/DocsHeader";
   await check(
     "signed out, the docs are readable, and call nothing",
     async () => {
@@ -604,6 +605,25 @@ try {
         j.status === 200 && JSON.parse(j.html).hits.length > 0,
         `search.json: ${j.status}`,
       );
+      // The header, a server island the static page asks for: signed out, Sign in; the worst-case
+      // pass below asks again signed in (the bell and avatar, at the shell's two calls).
+      const home = await b.get("/docs");
+      const island = /fetch\("(\/_server-islands\/DocsHeader\?[^"]+)"/.exec(
+        home.html,
+      )?.[1];
+      expect(island !== undefined, "no header island on /docs");
+      if (island !== undefined) {
+        // Unrecorded here: the audit keys a URL's cost by the URL, and signed in it costs the
+        // shell's two calls (recorded after sign-in, below).
+        const h = await fetch(BASE + island);
+        expect(
+          h.status === 200 &&
+            /Sign in/.test(await h.text()) &&
+            h.headers.get("x-githost-web-subrequests") === "0",
+          `island signed out: ${h.status}`,
+        );
+        docsIsland = island;
+      }
       const miss = await b.get("/docs/no-such-page");
       expect(
         miss.status === 404 && /No docs page at this address/.test(miss.html),
@@ -634,6 +654,17 @@ try {
       expect(
         b.cookie && !b.cookie.includes(ada.token),
         "session cookie set, and it isn't the long-lived token",
+      );
+    },
+  );
+
+  await check(
+    "signed in, the docs' header is the app's own (bell and avatar)",
+    async () => {
+      const h = await b.get(docsIsland);
+      expect(
+        h.status === 200 && /Account: ada/.test(h.html),
+        `island: ${h.status}`,
       );
     },
   );
