@@ -211,6 +211,8 @@ export interface CommitRequest {
   ref: string;
   /** The tip the caller read; null for a new branch. */
   expect: string | null;
+  /** A new branch: the commit it starts from (resolved by the caller). The branch must not exist. */
+  from?: string;
   edits: FileEdit[];
   message: string;
 }
@@ -2858,16 +2860,22 @@ export class Repo extends DurableObject<Env> {
           error: `${req.ref} has moved to ${tip}; read it again`,
           status: 409,
         };
-      // A new branch only as the first commit of an empty repository: other branches start from
-      // an existing commit, with git.
+      // A new branch starts from `from`, and only while it doesn't exist; without `from`, only as
+      // the first commit of an empty repository.
+      if (req.from && tip !== ZERO_ID)
+        return {
+          error: `${req.ref.slice("refs/heads/".length)} exists: commit to it, or name a new branch`,
+          status: 422,
+        };
       if (
+        !req.from &&
         tip === ZERO_ID &&
         (expect !== ZERO_ID ||
           (head !== null && this.cur(head) !== ZERO_ID) ||
           this.sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length)
       )
         return { error: `no branch ${req.ref}`, status: 404 };
-      const parent = tip === ZERO_ID ? null : tip;
+      const parent = tip === ZERO_ID ? (req.from ?? null) : tip;
       // The directories on the edited paths at the tip: the mirror's rows, or the engine's.
       let dirs: Record<string, cg.Row[]> = {};
       let raw: Record<string, Uint8Array> = {};
@@ -2910,7 +2918,12 @@ export class Repo extends DurableObject<Env> {
           error?: string;
         };
         if (!res.ok || !j.dirs)
-          return { error: `engine: ${j.error ?? res.status}`, status: 502 };
+          return req.from && tip === ZERO_ID
+            ? {
+                error: `from: ${req.from} isn't a commit here (${j.error ?? res.status})`,
+                status: 422,
+              }
+            : { error: `engine: ${j.error ?? res.status}`, status: 502 };
         for (const [d, rows] of Object.entries(j.dirs))
           if (rows) dirs[d] = rows;
       }

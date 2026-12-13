@@ -3,13 +3,21 @@
 // draws a view: it returns the route's data, and a link to githost's page where a person would
 // want one. It acts as the calling agent, through its own token.
 
+import { fullOf } from "../search/names";
+
 export type ToolCtx = {
   /** The request's own origin, for the in-process route. */
   origin: string;
   /** githost's public origin, for links people open. */
   links: string;
 };
-export type Plan = { method: "GET" | "POST"; path: string; body?: unknown };
+export type Plan = {
+  method: "GET" | "POST";
+  path: string;
+  body?: unknown;
+  /** The Accept header, when the route shapes its answer by it. Default: application/json. */
+  accept?: string;
+};
 type Args = Record<string, unknown>;
 export type Result = {
   content: { type: "text"; text: string }[];
@@ -115,6 +123,11 @@ const cleanPath = (p: string | undefined) =>
 // ---- schemas ----
 
 const S = {
+  brief: {
+    type: "boolean",
+    description:
+      "Just the top: the status line, projects, what's asked of you and decisions; no status document, notes, branches or activity.",
+  },
   repo: { type: "string", description: 'The repository, "owner/name".' },
   ref: {
     type: "string",
@@ -125,6 +138,41 @@ const S = {
     description: "A path in the repository, relative to its root.",
   },
 };
+
+/** A record page's top (`brief`): trimmed here from the route's one answer, at no cost. */
+function briefOf(d: Record<string, unknown>): Record<string, unknown> {
+  const status = d.status as { path?: string; branch?: string } | null;
+  const proj = d.project as Record<string, unknown> | null;
+  const slim = (p: Record<string, unknown>) => ({
+    path: p.path,
+    name: p.name,
+    status_line: p.status_line,
+    last: (p.last as { date?: string } | null)?.date ?? null,
+    branch: p.branch
+      ? (({ name, ahead, behind }) => ({ name, ahead, behind }))(
+          p.branch as { name: unknown; ahead: unknown; behind: unknown },
+        )
+      : null,
+    below: p.below,
+  });
+  return {
+    brief: true,
+    places: d.places,
+    config_error: d.config_error,
+    pending: d.pending,
+    computed_at: d.computed_at,
+    built_from: d.built_from,
+    project: proj ? slim(proj) : null,
+    status: status ? { path: status.path, branch: status.branch } : null,
+    plan: d.plan,
+    projects: Array.isArray(d.projects)
+      ? (d.projects as Record<string, unknown>[]).map(slim)
+      : [],
+    projects_total: d.projects_total,
+    for_you: d.for_you,
+    decisions: d.decisions,
+  };
+}
 const object = (properties: Record<string, unknown>, required: string[]) => ({
   type: "object",
   properties,
@@ -173,7 +221,7 @@ const repos: Tool = {
   name: "repos",
   title: "Repositories",
   description:
-    "The repositories you hold a role on (reader, writer or admin), by name, with their default branch and last push.",
+    "The repositories you hold a role on (reader, writer or admin), with their default branch and last push. Pass full_name (owner/name) as other tools' repo.",
   inputSchema: object(
     {
       limit: {
@@ -203,7 +251,12 @@ const repos: Tool = {
   shape(status, data) {
     if (status !== 200 || !Array.isArray(data))
       return failed(status, data, "repos");
-    return toolResult(false, { repositories: data });
+    // `name` is the handle (no owner for the built-in org's): every other tool takes `full_name`.
+    const repositories = (data as Record<string, unknown>[]).map((x) => ({
+      full_name: typeof x.name === "string" ? fullOf(x.name) : null,
+      ...x,
+    }));
+    return toolResult(false, { repositories });
   },
 };
 
@@ -212,7 +265,7 @@ const record: Tool = {
   title: "Record summary",
   description:
     "Where a program's repository stands, from its own files: the status document, projects (with their branches ahead/behind), recent notes, branches, activity across branches, what's waiting on the owner, and open and decided decisions. Only for repositories with a .githost/ folder. Start here.",
-  inputSchema: object({ repo: S.repo }, ["repo"]),
+  inputSchema: object({ repo: S.repo, brief: S.brief }, ["repo"]),
   annotations: { title: "Record summary", ...READ },
   write: false,
   plan(a) {
@@ -226,7 +279,9 @@ const record: Tool = {
       return failed(status, data, "record");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(data as object),
+      ...(a.brief === true
+        ? briefOf(data as Record<string, unknown>)
+        : (data as object)),
       page: `${ctx.links}${r.page}/record`,
     });
   },
@@ -538,11 +593,38 @@ const overlaps: Tool = {
   },
 };
 
+/** Matches shown: per file, per result, and each fragment's length. */
+const MATCHES_PER_FILE = 5;
+const MAX_MATCHES = 100;
+const MAX_FRAGMENT = 300;
+type TextMatch = {
+  fragment: string;
+  line?: number;
+  matches?: { text: string; indices: [number, number] }[];
+};
+/** A file's text_matches, as GitHub shapes them, capped: the lines and where each matched. */
+function textMatches(v: unknown, budget: { left: number }): TextMatch[] {
+  if (!Array.isArray(v)) return [];
+  const out: TextMatch[] = [];
+  for (const m of v as TextMatch[]) {
+    if (out.length >= MATCHES_PER_FILE || budget.left <= 0) break;
+    budget.left--;
+    const fragment =
+      typeof m.fragment === "string" ? m.fragment.slice(0, MAX_FRAGMENT) : "";
+    out.push({
+      fragment,
+      ...(typeof m.line === "number" ? { line: m.line } : {}),
+      matches: (m.matches ?? []).filter((x) => x.indices[1] <= fragment.length),
+    });
+  }
+  return out;
+}
+
 const search: Tool = {
   name: "search",
   title: "Search code",
   description:
-    'Search a repository\'s files: words match anywhere (case-insensitive), "an exact phrase", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md.',
+    "Search a repository's files, with each match's line and text (at most 5 a file, 100 in all): words match anywhere (case-insensitive), \"an exact phrase\", /a regex/, NOT term, a OR b, path:dir/, language:ts, extension:md.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -565,9 +647,12 @@ const search: Tool = {
     if (typeof page === "string") return page;
     const per = int(a, "per_page", 1, 100);
     if (typeof per === "string") return per;
+    // GitHub's text-match media type: the route computes the matches either way, so the lines
+    // cost nothing more.
     return {
       method: "GET",
       path: `/api/v3/search/code${qs({ q: `${q} repo:${r.full}`, page, per_page: per ?? 30 })}`,
+      accept: "application/vnd.github.text-match+json",
     };
   },
   shape(status, data, a, ctx) {
@@ -575,12 +660,13 @@ const search: Tool = {
       return failed(status, data, "search");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     const d = data as Record<string, unknown>;
+    const budget = { left: MAX_MATCHES };
     const items = Array.isArray(d.items)
       ? (d.items as Record<string, unknown>[]).map((i) => ({
           path: i.path,
           sha: i.sha,
           html_url: i.html_url,
-          ...(i.text_matches ? { text_matches: i.text_matches } : {}),
+          text_matches: textMatches(i.text_matches, budget),
         }))
       : [];
     return toolResult(false, {
@@ -618,13 +704,19 @@ const commitFiles: Tool = {
   name: "commit_files",
   title: "Commit files",
   description:
-    "One commit of up to 100 files (1 MiB of content) on a branch, made by githost with you as author, committer and pusher. `expect` is the branch tip you read (log's first commit). Give each edit's `base` (the blob you read, or null for a new file) and the commit lands even if the tip moved, as long as those files didn't; otherwise it's refused with what's there now (status 409), and nothing is written; with every base given, `expect` may be left out. Without `base`, the branch must still be at `expect`.",
+    "One commit of up to 100 files (1 MiB of content) on a branch, made by githost with you as author, committer and pusher. `expect` is the branch tip you read (log's first commit). Give each edit's `base` (the blob you read, or null for a new file) and the commit lands even if the tip moved, as long as those files didn't; otherwise it's refused with what's there now (status 409), and nothing is written; with every base given, `expect` may be left out. Without `base`, the branch must still be at `expect`. To start a branch, give `from` (a branch or commit) and the new `branch`: this commit creates it, with each edit's base read at `from`.",
   inputSchema: object(
     {
       repo: S.repo,
       branch: {
         type: "string",
-        description: "Default: the default branch. It must exist.",
+        description:
+          "Default: the default branch. It must exist, unless `from` is given: then it must not.",
+      },
+      from: {
+        type: "string",
+        description:
+          "Start `branch` here (a branch name or a commit id): the commit creates the branch. Leave out `expect`.",
       },
       expect: {
         type: ["string", "null"],
@@ -650,9 +742,12 @@ const commitFiles: Tool = {
     const based =
       Array.isArray(a.edits) &&
       a.edits.every((e) => e && typeof e === "object" && "base" in e);
+    const from = str(a, "from");
+    if (from && !str(a, "branch"))
+      return "from needs branch: the new branch's name";
     if (
       !("expect" in a)
-        ? !based
+        ? !based && !from
         : a.expect !== null && typeof a.expect !== "string"
     )
       return "expect is required (the branch tip you read, or null for an empty repository) unless every edit gives its base";
@@ -666,6 +761,7 @@ const commitFiles: Tool = {
       body: {
         ...(str(a, "branch") ? { branch: str(a, "branch") } : {}),
         ...("expect" in a ? { expect: a.expect } : {}),
+        ...(from ? { from } : {}),
         message,
         edits: a.edits,
       },
@@ -703,7 +799,10 @@ const project: Tool = {
   title: "A project",
   description:
     "One project of a program's repository (a directory holding a status or plan file, at any depth): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, what's waiting on the owner, and its open and decided decisions. `record` is the root's page.",
-  inputSchema: object({ repo: S.repo, path: PROJECT }, ["repo", "path"]),
+  inputSchema: object({ repo: S.repo, path: PROJECT, brief: S.brief }, [
+    "repo",
+    "path",
+  ]),
   annotations: { title: "A project", ...READ },
   write: false,
   plan(a) {
@@ -722,7 +821,9 @@ const project: Tool = {
       return failed(status, data, "project");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(data as object),
+      ...(a.brief === true
+        ? briefOf(data as Record<string, unknown>)
+        : (data as object)),
       page: `${ctx.links}${under(`${r.page}/record`, cleanPath(str(a, "path")))}`,
     });
   },
