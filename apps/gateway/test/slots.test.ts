@@ -446,6 +446,32 @@ describe("settling", () => {
     });
   });
 
+  it("an unread comment thread rings again when a decision is delegated to you", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        d(login, "comment", 1, { comments: "1" }, { comments: "0" }, "bo"),
+        T,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 5_000).map((s) => s.reason)).toEqual(["comment"]);
+      // A delegation carries no state of its own: the event is the news (notify.ts stateFor).
+      deliverSlot(
+        sql,
+        d(login, "delegated", 2, { event: "acme:2" }, {}, "lee"),
+        T + 60_000,
+        SETTLE,
+      );
+      expect(
+        fireDue(sql, T + 90_000).map((s) => [s.reason, s.change.text]),
+      ).toEqual([["delegated", "1 comment, delegated by bo, lee"]]);
+      expect(threads(sql)).toEqual([
+        { key: KEY, reason: "delegated", unread: 1 },
+      ]);
+    });
+  });
+
   it("a watch's pushes widen one range, with the paths together", async () => {
     const { login, run } = inbox();
     const w = (v: number, before: string, after: string, paths: string[]) => ({
