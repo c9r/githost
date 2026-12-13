@@ -15,29 +15,29 @@ import type { EventQuery, OutEvent, Reader } from "./feed";
 export { CursorGone };
 
 /**
- * The tenant a credential's subject lives in: a person's own, a Bot's owner's (null if not yet
- * known: the caller asks the directory), and for the built-in administrator (no account) the
+ * The tenant a credential's subject lives in: a person's own, a Bot's owner's (undefined if not
+ * yet known: the caller asks the directory), and for the built-in administrator (no account) the
  * acceptance org's, which it administers. Anonymous callers have none.
  */
-export function homeOf(s: Subject): number | null {
-  if (s.type === "Anonymous") return null;
+export function homeOf(s: Subject): number | undefined {
+  if (s.type === "Anonymous") return undefined;
   if (s.id === 0) return ACCEPTANCE_TENANT;
-  if (s.type === "Bot") return s.ownerId ?? null;
+  if (s.type === "Bot") return s.ownerId;
   return s.id;
 }
 
-/** The tenant of the account `login` (any case), from DB_ACCOUNTS, or null. One query (none for the built-in org). */
+/** The tenant of the account `login` (any case), from DB_ACCOUNTS, or undefined. One query (none for the built-in org). */
 export async function tenantOfLogin(
   env: object,
   login: string,
-): Promise<number | null> {
+): Promise<number | undefined> {
   const lc = login.toLowerCase();
   if (lc === "acceptance") return ACCEPTANCE_TENANT;
   const rows = await query<{ tenant: number }>(env, "accounts", {
     sql: "SELECT t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = ?",
     params: [lc],
   });
-  return rows[0]?.tenant ?? null;
+  return rows[0]?.tenant;
 }
 
 /** A repository handle's tenant: its owner's (`acceptance` for a bare name). */
@@ -60,10 +60,10 @@ export const tenantOfAccount = (
 export async function homeTenant(
   env: object,
   p: Reader,
-): Promise<number | null> {
-  if (p.home !== undefined && p.home !== null) return p.home;
+): Promise<number | undefined> {
+  if (p.home !== undefined) return p.home;
   // An anonymous reader's name is "": no home.
-  return p.name !== "" ? tenantOfLogin(env, p.name) : null;
+  return p.name !== "" ? tenantOfLogin(env, p.name) : undefined;
 }
 
 /** `wait=` asks the tenant at most this many times, whatever the wait (reads.md decision 3). */
@@ -77,11 +77,11 @@ export const WAIT_PROBES = 3;
  */
 export async function events(
   env: Env,
-  t: number | null,
+  t: number | undefined,
   p: Reader,
   q: EventQuery,
 ): Promise<{ events: OutEvent[]; cursor: string }> {
-  if (t === null) return { events: [], cursor: String(q.after) };
+  if (t === undefined) return { events: [], cursor: String(q.after) };
   const stub = tenantStub(env, t);
   const ask = async (qq: EventQuery) => {
     const r = await stub.eventsOrGone(t, p, qq);
@@ -197,7 +197,13 @@ export async function principalsPage(
       a.tenant === null
         ? []
         : await tenantStub(env, a.tenant).repoPage(
-            { name: a.name, admin: false },
+            {
+              name: a.name,
+              admin: false,
+              repos: "all",
+              grant: "all",
+              home: undefined,
+            },
             "",
             100,
           );
@@ -213,7 +219,7 @@ export async function principalsPage(
   }
   const t =
     org !== null ? await tenantOfLogin(env, org) : await homeTenant(env, p);
-  if (t === null) return org !== null ? null : { items: [], next: null };
+  if (t === undefined) return org !== null ? null : { items: [], next: null };
   const res = await tenantStub(env, t).principals(p, cursor, lim, only, org);
   if (res === null) return null;
   const byLogin = new Map(res.items.map((x) => [x.login, x.repos]));

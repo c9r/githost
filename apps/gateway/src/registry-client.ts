@@ -74,13 +74,13 @@ export async function lookupAccounts(
  * Every repository, by handle, for an administrator's `GET /api/repos` (the instance backup pages
  * through it): an instance-wide list is the directory's, not any tenant's. What only a tenant
  * holds (refs, open pull requests, the last push's agent) is left empty; each org's list has it.
- * `only`: a token's repositories (lower case). One D1 query.
+ * `only`: a token's repositories (lower case), or "all". One D1 query.
  */
 export async function directoryRepoPage(
   env: object,
   after: string,
   limit: number,
-  only: string[] | undefined,
+  only: string[] | "all",
 ): Promise<RepoListItem[]> {
   const rows = await query<{
     handle: string;
@@ -91,10 +91,10 @@ export async function directoryRepoPage(
     description: string | null;
   }>(env, "accounts", {
     sql: `SELECT r.handle, r.id, r.created_at, f.default_branch, f.pushed_at, f.description FROM repos r LEFT JOIN repo_facts f ON f.id = r.id
-          WHERE r.handle > ?${only !== undefined ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`,
+          WHERE r.handle > ?${only !== "all" ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`,
     params: [
       after,
-      ...(only !== undefined ? [JSON.stringify(only)] : []),
+      ...(only !== "all" ? [JSON.stringify(only)] : []),
       Math.min(limit, 1000),
     ],
   });

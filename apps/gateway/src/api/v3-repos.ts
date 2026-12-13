@@ -306,7 +306,7 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
  */
 async function chainLimits(
   c: V3Ctx,
-  tenant: () => Promise<number | null>,
+  tenant: () => Promise<number | undefined>,
   accounts: { type: string; chain: { login: string }[] }[],
   merged: Map<string, { role: Role }>,
   all: { after: string; through: string | null } | null,
@@ -397,7 +397,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     ghFail(422, "follow the Link header's next to page further");
   const n = skip + pg.perPage;
   // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
-  let tid: Promise<number | null> | null = null;
+  let tid: Promise<number | undefined> | undefined;
   const tenant = () =>
     (tid ??=
       c.full!.owner.toLowerCase() === ACCEPTANCE_ORG

@@ -188,7 +188,13 @@ export const bySourceRole = <T extends { role_name: ExactRole }>(xs: T[]) =>
     (a, b) => EXACT.indexOf(b.role_name) - EXACT.indexOf(a.role_name),
   );
 const maxExact = (a: ExactRole | null, b: ExactRole | null) =>
-  !a ? b : !b ? a : EXACT.indexOf(a) >= EXACT.indexOf(b) ? a : b;
+  a === null
+    ? b
+    : b === null
+      ? a
+      : EXACT.indexOf(a) >= EXACT.indexOf(b)
+        ? a
+        : b;
 const RANK = (e: string) =>
   `CASE ${e} WHEN 'admin' THEN 3 WHEN 'writer' THEN 2 WHEN 'reader' THEN 1 ELSE 0 END`;
 const roleOf = (rank: number) =>
@@ -235,6 +241,9 @@ type SummaryRow = {
   last_push: string | null;
   open_reviews: number;
 };
+/** A `last_push` column (JSON, or NULL before any push) as the list shows it. */
+const lastPushOf = (col: string | null): RepoSummaryRow["lastPush"] =>
+  col !== null ? (JSON.parse(col) as RepoSummaryRow["lastPush"]) : null;
 const summary = (r: SummaryRow) => ({
   name: r.repo,
   id: r.id,
@@ -243,9 +252,7 @@ const summary = (r: SummaryRow) => ({
   refs: r.refs ?? 0,
   openReviews: r.open_reviews ?? 0,
   updatedAt: r.updated_at,
-  lastPush: r.last_push
-    ? (JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])
-    : null,
+  lastPush: lastPushOf(r.last_push),
 });
 type EventRow = {
   seq: number;
@@ -264,7 +271,7 @@ const outEvent = (r: EventRow): OutEvent => ({
   at: r.at,
   repo: r.repo,
   agent: r.agent,
-  agent_id: r.agent_id ?? null,
+  agent_id: r.agent_id,
   kind: r.kind,
   type: r.type,
 });
@@ -274,9 +281,18 @@ const ownerOf = (handle: string) =>
   handle.includes("/")
     ? handle.slice(0, handle.indexOf("/")).toLowerCase()
     : "acceptance";
+/** The actor's account id for the feed: null for the built-in administrator, which has none (0). */
+const agentId = (ev: RepoEvent) => (ev.actor.id !== 0 ? ev.actor.id : null);
 const kindOf = (ev: RepoEvent) =>
   ev.actor.kind ?? (ev.actor.type === "Bot" ? "agent" : "human");
-const lc = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : null);
+/** A login from an event's payload, lowercased; null when there isn't one. */
+const lc = (v: unknown) =>
+  typeof v === "string" && v !== "" ? v.toLowerCase() : null;
+/** A payload field that should be an object, or undefined when it isn't one. */
+const field = (v: unknown): Record<string, unknown> | undefined =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : undefined;
 /** An org's base role ("none" is none). */
 const baseOf = (v: unknown) =>
   typeof v === "string" && v !== "none" ? legacyRole(v) : null;
@@ -306,12 +322,25 @@ export class Tenant extends DurableObject<Env> {
     applyAspectMigrations(ctx.storage, TENANT_MIGRATIONS);
   }
 
-  private meta(k: string): string | null {
-    return (
-      this.sql
-        .exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = ?", k)
-        .toArray()[0]?.v ?? null
-    );
+  private meta(k: string): string | undefined {
+    return this.sql
+      .exec<{ v: string }>("SELECT v FROM tenant_meta WHERE k = ?", k)
+      .toArray()[0]?.v;
+  }
+
+  /** Whether the query answers any row. */
+  private has(query: string, ...args: unknown[]): boolean {
+    return this.sql.exec(query, ...args).toArray().length > 0;
+  }
+
+  /** `login`'s (lowercased) role in this tenant's org, or undefined when it isn't a member. */
+  private memberRole(login: string): string | undefined {
+    return this.sql
+      .exec<{ role: string }>(
+        "SELECT role FROM org_members WHERE login = ? AND role IS NOT NULL",
+        login,
+      )
+      .toArray()[0]?.role;
   }
 
   private setMeta(k: string, v: string): void {
@@ -324,9 +353,10 @@ export class Tenant extends DurableObject<Env> {
 
   /** This object's tenant id: set by its first write, which names it (reads never need it). */
   private tenantId(t: number): number {
-    const had = Number(this.meta("tenant") ?? 0);
-    if (had && had !== t) throw new Error(`tenant ${t} written to t${had}`);
-    if (!had) {
+    const had = this.meta("tenant");
+    if (had !== undefined && Number(had) !== t)
+      throw new Error(`tenant ${t} written to t${had}`);
+    if (had === undefined) {
       this.setMeta("tenant", String(t));
       // This tenant's feed cursors start at its own base (FEED_SLOT).
       this.sql.exec(
@@ -375,12 +405,7 @@ export class Tenant extends DurableObject<Env> {
    * which reads them. Done when `private_after` is gone.
    */
   private async forgetPrivate(): Promise<void> {
-    if (
-      this.sql
-        .exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'")
-        .toArray().length
-    )
-      return;
+    if (this.has("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'")) return;
     const after = this.sql
       .exec<{ v: string }>(
         "SELECT v FROM tenant_meta WHERE k = 'private_after'",
@@ -395,7 +420,7 @@ export class Tenant extends DurableObject<Env> {
       )
       .toArray()
       .map((r) => r.id);
-    if (ids.length) await registry(this.env).forgetFacts(ids);
+    if (ids.length > 0) await registry(this.env).forgetFacts(ids);
     if (ids.length < FACTS_PAGE)
       this.sql.exec("DELETE FROM tenant_meta WHERE k = 'private_after'");
     else
@@ -423,15 +448,16 @@ export class Tenant extends DurableObject<Env> {
       )
       .toArray()
       .map((r) => r.id);
-    const got = ids.length
-      ? ((
-          await this.env.DB_ACCOUNTS.prepare(
-            "SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))",
-          )
-            .bind(JSON.stringify(ids))
-            .all<{ id: number; description: string | null }>()
-        ).results ?? [])
-      : [];
+    const got =
+      ids.length > 0
+        ? ((
+            await this.env.DB_ACCOUNTS.prepare(
+              "SELECT id, description FROM repo_facts WHERE id IN (SELECT value FROM json_each(?))",
+            )
+              .bind(JSON.stringify(ids))
+              .all<{ id: number; description: string | null }>()
+          ).results ?? [])
+        : [];
     this.ctx.storage.transactionSync(() => {
       for (const g of got)
         if (
@@ -440,10 +466,10 @@ export class Tenant extends DurableObject<Env> {
             "UPDATE repos SET description = ? WHERE id = ? AND description IS NULL",
             g.description,
             g.id,
-          ).rowsWritten
+          ).rowsWritten > 0
         ) {
           const row = this.repoRow(g.id);
-          if (row) this.fan(g.id, { k: "repo", repo: row });
+          if (row !== undefined) this.fan(g.id, { k: "repo", repo: row });
         }
       if (ids.length < FACTS_PAGE)
         this.sql.exec("DELETE FROM tenant_meta WHERE k = 'facts_after'");
@@ -550,15 +576,13 @@ export class Tenant extends DurableObject<Env> {
     );
   }
 
-  private repoRow(rid: number): RepoRow | null {
-    return (
-      this.sql
-        .exec<RepoRow>(
-          `SELECT ${REPO_COLS} FROM repos r WHERE r.id = ? AND r.deleted = 0`,
-          rid,
-        )
-        .toArray()[0] ?? null
-    );
+  private repoRow(rid: number): RepoRow | undefined {
+    return this.sql
+      .exec<RepoRow>(
+        `SELECT ${REPO_COLS} FROM repos r WHERE r.id = ? AND r.deleted = 0`,
+        rid,
+      )
+      .toArray()[0];
   }
 
   /**
@@ -594,7 +618,7 @@ export class Tenant extends DurableObject<Env> {
             .toArray()[0]?.rk ?? 0);
     const role = roleOf(rk);
     const now = Date.now();
-    if (cur && (!role || cur.home !== home)) {
+    if (cur !== undefined && (role === null || cur.home !== home)) {
       this.sql.exec(
         "DELETE FROM readers WHERE rid = ? AND login = ?",
         rid,
@@ -607,18 +631,16 @@ export class Tenant extends DurableObject<Env> {
       );
     }
     if (
-      !role ||
+      role === null ||
       home === undefined ||
-      (cur && cur.role === role && cur.home === home)
+      (cur !== undefined && cur.role === role && cur.home === home)
     )
       return;
-    const fresh = !this.sql
-      .exec(
-        "SELECT 1 FROM readers WHERE rid = ? AND home = ? LIMIT 1",
-        rid,
-        home,
-      )
-      .toArray().length;
+    const fresh = !this.has(
+      "SELECT 1 FROM readers WHERE rid = ? AND home = ? LIMIT 1",
+      rid,
+      home,
+    );
     this.sql.exec(
       "INSERT INTO readers (rid, login, home, role) VALUES (?, ?, ?, ?) ON CONFLICT (rid, login) DO UPDATE SET home = excluded.home, role = excluded.role",
       rid,
@@ -648,7 +670,7 @@ export class Tenant extends DurableObject<Env> {
         "SELECT id, kind, arg, after FROM jobs ORDER BY id LIMIT 1",
       )
       .toArray()[0];
-    if (!j) return false;
+    if (j === undefined) return false;
     this.ctx.storage.transactionSync(() => {
       let next: string | null = null;
       if (j.kind === "repo") {
@@ -699,7 +721,7 @@ export class Tenant extends DurableObject<Env> {
         )
           next = last;
       } else if (j.kind === "login") {
-        const after = Number(j.after || 0);
+        const after = Number(j.after);
         const rids = this.sql
           .exec<{ id: number }>(
             "SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?",
@@ -726,7 +748,7 @@ export class Tenant extends DurableObject<Env> {
         const rids = this.sql
           .exec<{ id: number }>(
             "SELECT id FROM repos WHERE id > ? ORDER BY id LIMIT ?",
-            Number(j.after || 0),
+            Number(j.after),
             RECHECK_PAGE,
           )
           .toArray();
@@ -750,7 +772,7 @@ export class Tenant extends DurableObject<Env> {
     if (rid === undefined || home === undefined)
       throw new Error(`copy job: bad arg ${arg}`);
     if (!after.startsWith("r")) {
-      const from = Number(after.slice(1) || 0);
+      const from = Number(after.slice(1));
       const rows = this.sql
         .exec<EventRow & { repo_seq: number }>(
           "SELECT seq, repo, repo_seq, type, agent, agent_id, kind, at, data FROM feed WHERE rid = ? AND seq > ? ORDER BY seq LIMIT ?",
@@ -777,7 +799,9 @@ export class Tenant extends DurableObject<Env> {
           } satisfies FanItem),
         );
       const last = rows.at(-1);
-      return rows.length === RECHECK_PAGE && last ? `f${last.seq}` : "r";
+      return rows.length === RECHECK_PAGE && last !== undefined
+        ? `f${last.seq}`
+        : "r";
     }
     const [kind, number] =
       after.length > 1
@@ -810,7 +834,7 @@ export class Tenant extends DurableObject<Env> {
         JSON.stringify({ k: "review", rid, ...r } satisfies FanItem),
       );
     const last = rows.at(-1);
-    return rows.length === RECHECK_PAGE && last
+    return rows.length === RECHECK_PAGE && last !== undefined
       ? `r${last.kind}|${last.number}`
       : null;
   }
@@ -828,7 +852,7 @@ export class Tenant extends DurableObject<Env> {
         DELIVER_HOMES,
       )
       .toArray();
-    if (!homes.length) return true;
+    if (homes.length === 0) return true;
     const pages = homes.flatMap(({ home }) => {
       const rows = this.sql
         .exec<{ n: number; item: string }>(
@@ -841,13 +865,13 @@ export class Tenant extends DurableObject<Env> {
       let bytes = 0;
       const take: typeof rows = [];
       for (const r of rows) {
-        if (take.length && bytes + r.item.length > DELIVER_BYTES) break;
+        if (take.length > 0 && bytes + r.item.length > DELIVER_BYTES) break;
         bytes += r.item.length;
         take.push(r);
       }
       const last = take.at(-1);
       // A home listed from the outbox has items there; with none, there's nothing to send it.
-      return last
+      return last !== undefined
         ? [
             {
               home,
@@ -865,7 +889,7 @@ export class Tenant extends DurableObject<Env> {
     let ok = true;
     for (const [i, d] of done.entries()) {
       const p = pages[i];
-      if (!p) throw new Error("allSettled answers each page");
+      if (p === undefined) throw new Error("allSettled answers each page");
       if (d.status === "fulfilled")
         this.sql.exec(
           "DELETE FROM outbox WHERE home = ? AND n <= ?",
@@ -888,20 +912,16 @@ export class Tenant extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.tenantId(to);
       const viewed = (rid: number) =>
-        this.sql
-          .exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", rid)
-          .toArray().length > 0;
+        this.has("SELECT 1 FROM views WHERE rid = ? LIMIT 1", rid);
       for (const it of items) {
         if (it.k === "view") {
-          const hidden = this.sql
-            .exec(
-              "SELECT 1 FROM hides WHERE login = ? AND tenant = ? AND rid IN (0, ?) AND at >= ?",
-              it.login,
-              from,
-              it.rid,
-              it.at,
-            )
-            .toArray().length;
+          const hidden = this.has(
+            "SELECT 1 FROM hides WHERE login = ? AND tenant = ? AND rid IN (0, ?) AND at >= ?",
+            it.login,
+            from,
+            it.rid,
+            it.at,
+          );
           if (hidden) continue;
           this.sql.exec(
             "INSERT INTO views (login, rid, tenant, role, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (login, rid) DO UPDATE SET tenant = excluded.tenant, role = excluded.role, at = excluded.at WHERE excluded.at >= views.at",
@@ -911,7 +931,7 @@ export class Tenant extends DurableObject<Env> {
             it.role,
             it.at,
           );
-          if (it.repo) this.setViewRepo(from, it.repo);
+          this.setViewRepo(from, it.repo);
           gone.delete(it.rid);
         } else if (it.k === "unview") {
           this.sql.exec(
@@ -983,20 +1003,16 @@ export class Tenant extends DurableObject<Env> {
       );
       const rids = this.sql
         .exec<{ rid: number }>(
-          rid
+          rid !== 0
             ? "DELETE FROM views WHERE login = ? AND tenant = ? AND rid = ? RETURNING rid"
             : "DELETE FROM views WHERE login = ? AND tenant = ? RETURNING rid",
           lc,
           tenant,
-          ...(rid ? [rid] : []),
+          ...(rid !== 0 ? [rid] : []),
         )
         .toArray();
       for (const r of rids)
-        if (
-          !this.sql
-            .exec("SELECT 1 FROM views WHERE rid = ? LIMIT 1", r.rid)
-            .toArray().length
-        )
+        if (!this.has("SELECT 1 FROM views WHERE rid = ? LIMIT 1", r.rid))
           this.forget(r.rid);
     });
     await alarmBy(this.ctx.storage, Date.now() + HIDE_MS);
@@ -1052,12 +1068,12 @@ export class Tenant extends DurableObject<Env> {
   ): { sql: string; args: unknown[] } {
     let sql = "";
     const args: unknown[] = [];
-    if (p.repos) {
+    if (p.repos !== "all") {
       sql += ` AND lower(${col}) IN (SELECT value FROM json_each(?))`;
       args.push(JSON.stringify(p.repos));
     }
     // An agent's grant (V2): its repositories by id; nothing outside them is listed (can() answers 404 there).
-    if (p.grant) {
+    if (p.grant !== "all") {
       sql += ` AND ${idCol} IN (SELECT value FROM json_each(?))`;
       args.push(JSON.stringify(p.grant));
     }
@@ -1107,7 +1123,7 @@ export class Tenant extends DurableObject<Env> {
   })[] {
     const lc = p.name.toLowerCase();
     const o = this.only(p, "r.repo", "r.id");
-    const anon = !p.name;
+    const anon = p.name === "";
     const rows = this.sql
       .exec<SummaryRow & { role: string | null; visibility: string }>(
         `SELECT r.repo, r.id, ${p.admin ? "'admin'" : anon ? "NULL" : "CASE WHEN rk >= 3 THEN 'admin' WHEN rk = 2 THEN 'writer' WHEN rk = 1 THEN 'reader' END"} AS role,
@@ -1130,7 +1146,7 @@ export class Tenant extends DurableObject<Env> {
 
   /** `/api/v3/orgs/:o/teams/:t/repos`: this tenant's facts for named repositories (≤ 101 handles, any case). */
   reposByName(names: string[]) {
-    if (!names.length) return [];
+    if (names.length === 0) return [];
     return this.sql
       .exec<{
         repo: string;
@@ -1152,10 +1168,7 @@ export class Tenant extends DurableObject<Env> {
         createdAt: r.created_at ?? 0,
         defaultBranch: r.head,
         updatedAt: r.updated_at,
-        lastPushAt: r.last_push
-          ? ((JSON.parse(r.last_push) as RepoSummaryRow["lastPush"])?.at ??
-            null)
-          : null,
+        lastPushAt: lastPushOf(r.last_push)?.at ?? null,
       }));
   }
 
@@ -1166,7 +1179,7 @@ export class Tenant extends DurableObject<Env> {
    */
   private visible(
     p: Reader,
-    repo: string | null,
+    repo: string | undefined,
   ): { where: string; role: string; args: unknown[]; roleArgs: unknown[] } {
     const lc = p.name.toLowerCase();
     const o = this.only(p, "x.repo", "x.rid");
@@ -1175,7 +1188,7 @@ export class Tenant extends DurableObject<Env> {
       ? "'admin'"
       : `COALESCE((SELECT w.role FROM views w WHERE w.rid = x.rid AND w.login = ?), ${ROLE_CASE(local)})`;
     const roleArgs = p.admin ? [] : [lc, ...rankArgs(lc), ...rankArgs(lc)]; // ROLE_CASE names `local` twice
-    if (repo !== null) {
+    if (repo !== undefined) {
       const cur =
         "x.rid = (SELECT id FROM repos WHERE repo = ? AND deleted = 0 ORDER BY id DESC LIMIT 1)";
       if (p.admin)
@@ -1212,29 +1225,32 @@ export class Tenant extends DurableObject<Env> {
   reviewPage(
     p: Reader,
     q: {
-      states: string[] | null;
-      repo: string | null;
-      kind?: string | null;
+      /** Undefined: every state. */
+      states: string[] | undefined;
+      /** Undefined: every repository `p` reads. */
+      repo: string | undefined;
+      /** Undefined: both kinds. */
+      kind: string | undefined;
       order: "recent" | "waiting";
-      after: string | null;
+      after: string | undefined;
       limit: number;
     },
   ) {
     const v = this.visible(p, q.repo);
     const where = [v.where];
     const args: unknown[] = [...v.args];
-    if (q.states) {
+    if (q.states !== undefined) {
       where.push("x.state IN (SELECT value FROM json_each(?))");
       args.push(JSON.stringify(q.states));
     }
-    if (q.kind) {
+    if (q.kind !== undefined) {
       where.push("x.kind = ?");
       args.push(q.kind);
     }
     const op = q.order === "waiting" ? ">" : "<";
-    if (q.after) {
+    if (q.after !== undefined) {
       const m = /^(\d+):(\d+):([a-z_]+):(.*)$/.exec(q.after);
-      if (m) {
+      if (m !== null) {
         where.push(
           `(x.updated_at, x.number, x.kind, x.repo) ${op} (?, ?, ?, ?)`,
         );
@@ -1274,7 +1290,7 @@ export class Tenant extends DurableObject<Env> {
           : { ...data, kind: r.kind, repo: r.repo, role: r.role };
       }),
       cursor:
-        more && last
+        more && last !== undefined
           ? `${last.updated_at}:${last.number}:${last.kind}:${last.repo}`
           : null,
     };
@@ -1297,31 +1313,34 @@ export class Tenant extends DurableObject<Env> {
     const top = Math.max(head.s ?? 0, feedBase(t) - 1);
     if (
       q.after > 0 &&
-      (!sameSlot(t, q.after) || (head.gone && q.after < head.gone))
+      (!sameSlot(t, q.after) || (head.gone !== null && q.after < head.gone))
     )
       throw new CursorGone(top);
-    const v = this.visible(p, q.repo ?? null);
+    const v = this.visible(p, q.repo);
     const where = ["x.seq > ?", v.where];
     const args: unknown[] = [q.after, ...v.args];
-    if (q.agent) {
+    if (q.agent !== undefined) {
       where.push("x.agent = ?");
       args.push(q.agent);
     }
-    if (q.types?.length) {
+    if (q.types !== undefined) {
       where.push("x.type IN (SELECT value FROM json_each(?))");
       args.push(JSON.stringify(q.types));
     }
     const rows = this.sql
       .exec<EventRow>(
-        `SELECT x.seq, x.repo, x.type, x.agent, x.agent_id, x.kind, x.at, x.data FROM feed x WHERE ${where.join(" AND ")} ORDER BY x.seq ${q.last ? "DESC" : ""} LIMIT ?`,
+        `SELECT x.seq, x.repo, x.type, x.agent, x.agent_id, x.kind, x.at, x.data FROM feed x WHERE ${where.join(" AND ")} ORDER BY x.seq ${q.last !== undefined ? "DESC" : ""} LIMIT ?`,
         ...args,
         q.last ?? q.limit,
       )
       .toArray();
-    if (q.last) rows.reverse();
+    if (q.last !== undefined) rows.reverse();
     // With `last`, or no match, the cursor is the head: everything up to it has been considered.
     const last = rows.at(-1);
-    const cursor = !q.last && last ? last.seq : Math.max(q.after, top);
+    const cursor =
+      q.last === undefined && last !== undefined
+        ? last.seq
+        : Math.max(q.after, top);
     return { events: rows.map(outEvent), cursor: String(cursor) };
   }
 
@@ -1391,11 +1410,7 @@ export class Tenant extends DurableObject<Env> {
     s: Search,
     privateOnly = false,
   ): Promise<{ total: number; rows: (SearchRepoRow & { score: number })[] }> {
-    if (
-      this.sql
-        .exec("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'")
-        .toArray().length
-    )
+    if (this.has("SELECT 1 FROM tenant_meta WHERE k = 'facts_after'"))
       await alarmBy(this.ctx.storage, Date.now());
     const lc = p.name.toLowerCase();
     const o1 = this.only(p, "r.repo", "r.id");
@@ -1414,18 +1429,19 @@ export class Tenant extends DurableObject<Env> {
       ...o2.args,
     ];
     const args: unknown[] = [];
-    const join = s.q.match
-      ? "JOIN search_fts x ON x.rowid = c.rid AND search_fts MATCH ?"
-      : "";
-    if (s.q.match) args.push(s.q.match);
+    const join =
+      s.q.match !== null
+        ? "JOIN search_fts x ON x.rowid = c.rid AND search_fts MATCH ?"
+        : "";
+    if (s.q.match !== null) args.push(s.q.match);
     const w: string[] = [];
     // A site administrator's own private repositories, beside the directory's public ones.
     if (privateOnly) w.push("c.visibility IS NOT 'public'");
-    if (s.readable) {
+    if (s.readable !== null) {
       w.push("lower(c.repo) IN (SELECT lower(value) FROM json_each(?))");
       args.push(JSON.stringify(s.readable));
     }
-    if (s.q.owners) {
+    if (s.q.owners !== null) {
       w.push("lower(c.owner) IN (SELECT lower(value) FROM json_each(?))");
       args.push(JSON.stringify(s.q.owners));
     }
@@ -1435,7 +1451,7 @@ export class Tenant extends DurableObject<Env> {
     };
     for (const [col, r] of Object.entries(s.q.ranges)) {
       const c = RANGE[col];
-      if (!c) continue;
+      if (c === undefined) continue;
       if (r.lo !== null) {
         w.push(`${c} >= ?`);
         args.push(r.lo);
@@ -1445,12 +1461,12 @@ export class Tenant extends DurableObject<Env> {
         args.push(r.hi);
       }
     }
-    const from = `FROM (${cand}) c ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
+    const from = `FROM (${cand}) c ${join} ${w.length > 0 ? `WHERE ${w.join(" AND ")}` : ""}`;
     const dir = s.order === "asc" ? "ASC" : "DESC";
     const order =
       s.sort === "updated"
         ? `coalesce(c.updated_at, c.created_at) ${dir}`
-        : s.q.match
+        : s.q.match !== null
           ? `x.rank ${s.order === "asc" ? "DESC" : "ASC"}`
           : `coalesce(c.updated_at, c.created_at) ${dir}`;
     const total = this.sql
@@ -1458,7 +1474,7 @@ export class Tenant extends DurableObject<Env> {
       .one().n;
     const rows = this.sql
       .exec<SearchRepoRow & { score: number }>(
-        `SELECT c.rid AS id, c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, CASE WHEN c.head LIKE 'refs/heads/%' THEN substr(c.head, 12) ELSE c.head END AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
+        `SELECT c.rid AS id, c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, CASE WHEN c.head LIKE 'refs/heads/%' THEN substr(c.head, 12) ELSE c.head END AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match !== null ? "-x.rank" : "1.0"} AS score
          ${from} ORDER BY ${order}, c.rid LIMIT ? OFFSET ?`,
         ...candArgs,
         ...args,
@@ -1491,21 +1507,17 @@ export class Tenant extends DurableObject<Env> {
   } | null {
     const lc = p.name.toLowerCase();
     const orgLc = org?.toLowerCase() ?? null;
-    if (orgLc && !p.admin) {
+    if (orgLc !== null && !p.admin) {
       const member =
-        this.sql
-          .exec(
-            "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
-            lc,
-          )
-          .toArray().length ||
-        this.sql
-          .exec(
-            "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
-            lc,
-            orgLc,
-          )
-          .toArray().length;
+        this.has(
+          "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
+          lc,
+        ) ||
+        this.has(
+          "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
+          lc,
+          orgLc,
+        );
       if (!member) return null;
     }
     const ownerOfView =
@@ -1581,28 +1593,22 @@ export class Tenant extends DurableObject<Env> {
       }
       const always =
         x === lc ||
-        this.sql
-          .exec(
-            "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
-            x,
-            lc,
-          )
-          .toArray().length > 0 ||
+        this.has(
+          "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
+          x,
+          lc,
+        ) ||
         (orgLc !== null &&
-          (this.sql
-            .exec(
-              "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
+          (this.has(
+            "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
+            x,
+          ) ||
+            this.has(
+              "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
               x,
-            )
-            .toArray().length > 0 ||
-            this.sql
-              .exec(
-                "SELECT 1 FROM accounts WHERE lower(login) = ? AND lower(bot_owner) = ?",
-                x,
-                orgLc,
-              )
-              .toArray().length > 0));
-      if (always || shared.length) items.push({ login: x, repos: shared });
+              orgLc,
+            )));
+      if (always || shared.length > 0) items.push({ login: x, repos: shared });
     }
     // More when a candidate remains past the last one looked at (cands holds one past the scan).
     return {
@@ -1618,30 +1624,19 @@ export class Tenant extends DurableObject<Env> {
    * reads, a site administrator. (A walk in name order then finds shared repositories at once.)
    */
   private readsAll(y: string): boolean {
-    if (
-      this.sql
-        .exec("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", y)
-        .toArray().length
-    )
+    if (this.has("SELECT 1 FROM site_admins WHERE login = ? AND admin = 1", y))
       return true;
     if (
-      this.sql
-        .exec(
-          "SELECT 1 FROM accounts WHERE lower(login) = ? AND type = 'User' AND bot_owner IS NULL",
-          y,
-        )
-        .toArray().length
-    )
-      return true;
-    const m = this.sql
-      .exec<{ role: string | null }>(
-        "SELECT role FROM org_members WHERE login = ?",
+      this.has(
+        "SELECT 1 FROM accounts WHERE lower(login) = ? AND type = 'User' AND bot_owner IS NULL",
         y,
       )
-      .toArray()[0];
-    if (!m?.role) return false;
+    )
+      return true;
+    const role = this.memberRole(y);
+    if (role === undefined) return false;
     return (
-      m.role === "admin" ||
+      role === "admin" ||
       (this.sql
         .exec<{ b: number }>(`SELECT ${RANK("base")} AS b FROM org_base`)
         .toArray()[0]?.b ?? 0) > 0
@@ -1716,7 +1711,7 @@ export class Tenant extends DurableObject<Env> {
         : xSet === null || callerSet.length <= xSet.length
           ? callerSet
           : xSet;
-    if (!set.length) return { rows: [], cost: 1 };
+    if (set.length === 0) return { rows: [], cost: 1 };
     const rs = this.sql
       .exec<{ repo: string; rk: number }>(
         `SELECT r.repo, ${RANK_SQL()} AS rk FROM repos r WHERE r.id IN (SELECT value FROM json_each(?)) AND ${both} ORDER BY r.repo LIMIT ?`,
@@ -1762,7 +1757,7 @@ export class Tenant extends DurableObject<Env> {
         continue;
       }
       const readable = (logins: string[]) =>
-        !r
+        r === undefined
           ? logins.filter((l) => isAdmin.has(l.toLowerCase()))
           : r.v === "public"
             ? logins
@@ -1780,28 +1775,17 @@ export class Tenant extends DurableObject<Env> {
         ]),
       ];
       const ts = (it.teams ?? []).slice(0, MAX_TEAMS);
-      if (!ts.length || !it.actor) continue;
+      if (ts.length === 0 || it.actor === undefined) continue;
       const actor = it.actor.toLowerCase();
       for (const team of ts) {
-        const [org, slug] = team.toLowerCase().split("/", 2);
-        if (!org || !slug) continue;
-        const ours =
-          this.sql
-            .exec(
-              "SELECT 1 FROM accounts WHERE login = ? AND type = 'Organization'",
-              org,
-            )
-            .toArray().length > 0;
+        const [org = "", slug = ""] = team.toLowerCase().split("/", 2);
+        if (org === "" || slug === "") continue;
+        const ours = this.has(
+          "SELECT 1 FROM accounts WHERE login = ? AND type = 'Organization'",
+          org,
+        );
         if (!ours) continue;
-        if (
-          !isAdmin.has(actor) &&
-          !this.sql
-            .exec(
-              "SELECT 1 FROM org_members WHERE login = ? AND role IS NOT NULL",
-              actor,
-            )
-            .toArray().length
-        )
+        if (!isAdmin.has(actor) && this.memberRole(actor) === undefined)
           continue;
         const members = this.sql
           .exec<{ login: string }>(
@@ -1815,12 +1799,12 @@ export class Tenant extends DurableObject<Env> {
         t[team] = [
           ...new Set([
             ...(t[team] ?? []),
-            ...(members.length ? readable(members) : []),
+            ...(members.length > 0 ? readable(members) : []),
           ]),
         ];
       }
     }
-    return Object.keys(teams).length
+    return Object.keys(teams).length > 0
       ? (Object.assign(out, { teams }) as Readers)
       : out;
   }
@@ -1849,7 +1833,7 @@ export class Tenant extends DurableObject<Env> {
         rid,
       )
       .toArray()[0];
-    if (!repo) return null;
+    if (repo === undefined) return null;
     const own = this.sql
       .exec<{ type: string | null; bot_owner: string | null }>(
         "SELECT type, bot_owner FROM accounts WHERE login = ?",
@@ -1869,7 +1853,9 @@ export class Tenant extends DurableObject<Env> {
       ? []
       : [
           repo.owner,
-          ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : []),
+          ...(own?.type === "Bot" && own.bot_owner !== null
+            ? [own.bot_owner]
+            : []),
         ];
     const L = n + 1;
     const sources: [string, unknown[]][] = [];
@@ -1885,7 +1871,7 @@ export class Tenant extends DurableObject<Env> {
       // Members reach it through the base role; with none, only the org's owners do.
       if (orgOwned)
         sources.push([
-          `SELECT login FROM org_members WHERE ${baseRole ? "role IS NOT NULL" : "role = 'admin'"} AND login > ? ORDER BY 1 LIMIT ?`,
+          `SELECT login FROM org_members WHERE ${baseRole !== null ? "role IS NOT NULL" : "role = 'admin'"} AND login > ? ORDER BY 1 LIMIT ?`,
           [],
         ]);
       sources.push([
@@ -1905,20 +1891,24 @@ export class Tenant extends DurableObject<Env> {
         .toArray();
       for (const r of rows) all.add(r.login);
       const last = rows.at(-1);
-      if (last && rows.length === L && (bound === null || last.login < bound))
+      if (
+        last !== undefined &&
+        rows.length === L &&
+        (bound === null || last.login < bound)
+      )
         bound = last.login;
     }
     const logins = [...all].filter((l) => bound === null || l <= bound).sort();
     const page = logins.slice(0, n);
     const rows: PeopleRow[] = [];
     for (const login of page) {
-      let role: ExactRole | null = null;
       const src: PeopleSource[] = [];
       const add = (s: Omit<PeopleSource, "role_name">, r: ExactRole | null) => {
-        if (!r) return;
-        src.push({ ...s, role_name: r });
-        role = maxExact(role, r);
+        if (r !== null) src.push({ ...s, role_name: r });
       };
+      // The highest of the sources' roles; null without any.
+      const top = () =>
+        src.reduce<ExactRole | null>((a, s) => maxExact(a, s.role_name), null);
       if (mode === "outside") {
         if (owners.includes(login)) continue;
         const d = this.sql
@@ -1928,27 +1918,23 @@ export class Tenant extends DurableObject<Env> {
             rid,
           )
           .toArray()[0];
-        if (d)
-          add({ kind: "direct" }, exactRole(d.exact) ?? fromLegacy(d.role));
-        if (role)
+        if (d === undefined) continue;
+        add({ kind: "direct" }, exactRole(d.exact) ?? fromLegacy(d.role));
+        const role = top();
+        if (role !== null)
           rows.push({
             login,
             role,
             sources: src,
-            refs: d?.refs ? (JSON.parse(d.refs) as string[]) : null,
+            refs: d.refs !== null ? (JSON.parse(d.refs) as string[]) : null,
           });
         continue;
       }
       if (owners.includes(login)) add({ kind: "owner" }, "admin");
       if (orgOwned) {
-        const m = this.sql
-          .exec<{ role: string | null }>(
-            "SELECT role FROM org_members WHERE login = ?",
-            login,
-          )
-          .toArray()[0]?.role;
+        const m = this.memberRole(login);
         if (m === "admin") add({ kind: "org" }, "admin");
-        else if (m && baseRole) add({ kind: "org" }, baseRole);
+        else if (m !== undefined) add({ kind: "org" }, baseRole);
       }
       for (const t of this.sql.exec<{
         slug: string | null;
@@ -1960,10 +1946,11 @@ export class Tenant extends DurableObject<Env> {
         login,
       ))
         add(
-          { kind: "team", ...(t.slug ? { team: t.slug } : {}) },
+          { kind: "team", ...(t.slug !== null ? { team: t.slug } : {}) },
           exactRole(t.exact) ?? fromLegacy(t.role),
         );
-      if (role)
+      const role = top();
+      if (role !== null)
         rows.push({ login, role, sources: bySourceRole(src), refs: null });
     }
     // Complete through the page's last login when more remain, else to the end.
@@ -1989,7 +1976,7 @@ export class Tenant extends DurableObject<Env> {
       )
       .toArray()[0];
     const out: Record<string, ExactRole | null> = {};
-    if (!repo) return null;
+    if (repo === undefined) return null;
     const own = this.sql
       .exec<{ type: string | null; bot_owner: string | null }>(
         "SELECT type, bot_owner FROM accounts WHERE login = ?",
@@ -2008,7 +1995,9 @@ export class Tenant extends DurableObject<Env> {
       ? []
       : [
           repo.owner,
-          ...(own?.type === "Bot" && own.bot_owner ? [own.bot_owner] : []),
+          ...(own?.type === "Bot" && own.bot_owner !== null
+            ? [own.bot_owner]
+            : []),
         ].map((l) => l.toLowerCase());
     for (const login of logins.slice(0, 64).map((l) => l.toLowerCase())) {
       let role: ExactRole | null = owners.includes(login) ? "admin" : null;
@@ -2019,17 +2008,13 @@ export class Tenant extends DurableObject<Env> {
           rid,
         )
         .toArray()[0];
-      if (d) role = maxExact(role, exactRole(d.exact) ?? fromLegacy(d.role));
+      if (d !== undefined)
+        role = maxExact(role, exactRole(d.exact) ?? fromLegacy(d.role));
       if (orgOwned) {
-        const m = this.sql
-          .exec<{ role: string | null }>(
-            "SELECT role FROM org_members WHERE login = ?",
-            login,
-          )
-          .toArray()[0]?.role;
+        const m = this.memberRole(login);
         role = maxExact(
           role,
-          m === "admin" ? "admin" : m && baseRole ? baseRole : null,
+          m === "admin" ? "admin" : m !== undefined ? baseRole : null,
         );
       }
       for (const t of this.sql.exec<{ role: string; exact: string | null }>(
@@ -2085,7 +2070,7 @@ export class Tenant extends DurableObject<Env> {
       seq,
     );
     // Leaving the org leaves its teams (no per-team events are sent for that).
-    if (!role)
+    if (role === null)
       this.sql.exec(
         "UPDATE team_members SET present = 0, seq = ? WHERE login = ? AND seq < ?",
         seq,
@@ -2106,11 +2091,9 @@ export class Tenant extends DurableObject<Env> {
     ).rowsWritten;
     // A base role change reaches every member on every repository: rechecked in pages.
     if (
-      n &&
+      n > 0 &&
       (was?.base ?? null) !== base &&
-      this.sql
-        .exec("SELECT 1 FROM org_members WHERE role IS NOT NULL LIMIT 1")
-        .toArray().length
+      this.has("SELECT 1 FROM org_members WHERE role IS NOT NULL LIMIT 1")
     )
       this.job("all", 0);
   }
@@ -2130,7 +2113,7 @@ export class Tenant extends DurableObject<Env> {
       seq,
     );
     // A deleted team's members go; its grants then reach no one (a new team of the slug has a new id).
-    if (deleted)
+    if (deleted !== 0)
       this.sql.exec(
         "UPDATE team_members SET present = 0, seq = ? WHERE tid = ? AND seq < ?",
         seq,
@@ -2146,7 +2129,7 @@ export class Tenant extends DurableObject<Env> {
     seq: number,
   ): void {
     // Nothing from before the team was deleted, or before the member left the org, comes back.
-    if (present) {
+    if (present !== 0) {
       const gone = this.sql
         .exec<{ n: number }>(
           `SELECT (SELECT COUNT(*) FROM teams WHERE tid = ? AND deleted = 1 AND seq > ?)
@@ -2157,7 +2140,7 @@ export class Tenant extends DurableObject<Env> {
           seq,
         )
         .one().n;
-      if (gone) return;
+      if (gone > 0) return;
     }
     this.sql.exec(
       `INSERT INTO team_members (tid, login, present, seq) VALUES (?, ?, ?, ?)
@@ -2275,27 +2258,24 @@ export class Tenant extends DurableObject<Env> {
         this.sql.exec(
           "INSERT INTO site_admins (login, admin, seq) VALUES (?, ?, ?) ON CONFLICT (login) DO UPDATE SET admin = excluded.admin, seq = excluded.seq WHERE excluded.seq > site_admins.seq",
           login,
-          p.site_admin ? 1 : 0,
+          p.site_admin === true ? 1 : 0,
           seq,
         );
-        if (was !== (p.site_admin ? 1 : 0)) this.job("login", login);
+        if (was !== (p.site_admin === true ? 1 : 0)) this.job("login", login);
       }
     } else if (ev.type === "organization") {
       if (ev.action === "edited" && "default_repository_permission" in p)
         this.setBase(baseOf(p.default_repository_permission), seq);
-      const m = (p.membership ?? null) as {
-        user?: { login?: string };
-        role?: string;
-      } | null;
-      const login = lc(m?.user?.login);
+      const m = field(p.membership);
+      const login = lc(field(m?.user)?.login);
       if (
-        login &&
+        login !== null &&
         (ev.action === "member_added" || ev.action === "member_removed")
       ) {
         this.setMember(
           login,
           ev.action === "member_added"
-            ? m!.role === "admin"
+            ? m?.role === "admin"
               ? "admin"
               : "member"
             : null,
@@ -2304,20 +2284,20 @@ export class Tenant extends DurableObject<Env> {
         this.job("login", login);
       }
     } else if (ev.type === "team") {
-      const t = (p.team ?? null) as { id?: number; slug?: string } | null;
+      const t = field(p.team);
       if (typeof t?.id === "number")
         this.setTeam(
           t.id,
-          t.slug ?? null,
+          typeof t.slug === "string" ? t.slug : null,
           ev.action === "deleted" ? 1 : 0,
           seq,
         );
       // A deleted team's members may lose what it granted: everyone is rechecked, in pages.
       if (ev.action === "deleted") this.job("all", 0);
     } else if (ev.type === "membership" && p.scope === "team") {
-      const t = (p.team ?? null) as { id?: number } | null;
-      const login = lc((p.member as { login?: string } | undefined)?.login);
-      if (typeof t?.id === "number" && login) {
+      const t = field(p.team);
+      const login = lc(field(p.member)?.login);
+      if (typeof t?.id === "number" && login !== null) {
         this.setTeamMember(t.id, login, ev.action === "added" ? 1 : 0, seq);
         this.job("login", login);
       }
@@ -2361,7 +2341,7 @@ export class Tenant extends DurableObject<Env> {
 
   private applyEvent(t: number, ev: RepoEvent): number {
     const rid = ev.repo.id;
-    if (!rid) return 0;
+    if (rid === undefined) return 0;
     const repo = handleOf(ev.repo.full_name);
     const p = ev.payload as Record<string, unknown>;
     const at = Date.parse(ev.at);
@@ -2389,7 +2369,7 @@ export class Tenant extends DurableObject<Env> {
             rid,
             c.login,
             c.role,
-            c.refs ? JSON.stringify(c.refs) : null,
+            c.refs !== null ? JSON.stringify(c.refs) : null,
             ev.seq,
           );
         this.job("repo", rid);
@@ -2404,13 +2384,10 @@ export class Tenant extends DurableObject<Env> {
           rid,
         );
         const row = this.repoRow(rid);
-        if (row) this.fan(rid, { k: "repo", repo: row });
+        if (row !== undefined) this.fan(rid, { k: "repo", repo: row });
       }
     } else if (ev.type === "team" || ev.type === "team_add") {
-      const tm = (p.team ?? null) as {
-        id?: number | null;
-        permission?: string;
-      } | null;
+      const tm = field(p.team);
       if (typeof tm?.id === "number") {
         this.setTeamGrant(
           rid,
@@ -2419,15 +2396,17 @@ export class Tenant extends DurableObject<Env> {
             ? null
             : typeof p.permission === "string"
               ? p.permission
-              : (tm.permission ?? "read"),
+              : typeof tm.permission === "string"
+                ? tm.permission
+                : "read",
           ev.seq,
         );
         this.job("repo", rid);
       }
     } else if (ev.type === "member") {
-      const login = (p.member as { login?: string } | undefined)?.login;
-      const refs = (p.refs as string[] | null) ?? null;
-      if (login) {
+      const login = field(p.member)?.login;
+      const refs = Array.isArray(p.refs) ? (p.refs as string[]) : null;
+      if (typeof login === "string" && login !== "") {
         this.setAccess(
           rid,
           login,
@@ -2436,7 +2415,7 @@ export class Tenant extends DurableObject<Env> {
             : typeof p.role === "string"
               ? p.role
               : "reader",
-          refs ? JSON.stringify(refs) : null,
+          refs !== null ? JSON.stringify(refs) : null,
           ev.seq,
         );
         this.check(rid, login.toLowerCase());
@@ -2444,7 +2423,7 @@ export class Tenant extends DurableObject<Env> {
     }
     const row = feedRow(ev);
     // Old review.* rows aren't kept: each act's pull_request twin is (docs/API.md, Events).
-    if (!row || isReviewAlias(row.type)) return 0;
+    if (row === null || isReviewAlias(row.type)) return 0;
     const data = JSON.stringify(slimData(row.data));
     const n = this.sql.exec(
       "INSERT OR IGNORE INTO feed (tenant, rid, repo, repo_seq, type, agent, agent_id, kind, at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -2454,13 +2433,13 @@ export class Tenant extends DurableObject<Env> {
       ev.seq,
       row.type,
       ev.actor.login,
-      ev.actor.id || null,
+      agentId(ev),
       kindOf(ev),
       at,
       data,
     ).rowsWritten;
     // Every home that reads the repository gets the slim row too.
-    if (n)
+    if (n > 0)
       this.fan(rid, {
         k: "feed",
         rid,
@@ -2468,7 +2447,7 @@ export class Tenant extends DurableObject<Env> {
         repo_seq: ev.seq,
         type: row.type,
         agent: ev.actor.login,
-        agent_id: ev.actor.id || null,
+        agent_id: agentId(ev),
         kind: kindOf(ev),
         at,
         data,
@@ -2478,40 +2457,40 @@ export class Tenant extends DurableObject<Env> {
 
   private applyState(m: StateMessage): void {
     const rid = m.repo.id;
-    if (!rid) return;
+    if (rid === undefined) return;
     const repo = handleOf(m.repo.full_name);
     if (this.current(rid, repo).stale) return;
     const t = Number(this.meta("tenant"));
     const s = m.summary as RepoSummaryRow | null;
-    if (s) {
+    if (s !== null) {
       const n = this.sql.exec(
         `UPDATE repos SET head = ?, refs = ?, updated_at = ?, last_push = ?, open_reviews = ?, state_v = ? WHERE id = ? AND state_v < ?`,
         s.head,
         s.refs,
         s.updatedAt,
-        s.lastPush ? JSON.stringify(s.lastPush) : null,
+        s.lastPush !== null ? JSON.stringify(s.lastPush) : null,
         s.openReviews,
         m.v,
         rid,
         m.v,
       ).rowsWritten;
-      const row = n ? this.repoRow(rid) : null;
-      if (row) this.fan(rid, { k: "repo", repo: row });
+      const row = n > 0 ? this.repoRow(rid) : undefined;
+      if (row !== undefined) this.fan(rid, { k: "repo", repo: row });
     }
     // Search's facts (present when they changed): the description; head and updated_at are kept above.
     const f = m.registry;
     if (
-      f &&
+      f !== undefined &&
       this.sql.exec(
         "UPDATE repos SET description = ? WHERE id = ? AND state_v <= ? AND description IS NOT ?",
         f.description,
         rid,
         m.v,
         f.description,
-      ).rowsWritten
+      ).rowsWritten > 0
     ) {
       const row = this.repoRow(rid);
-      if (row) this.fan(rid, { k: "repo", repo: row });
+      if (row !== undefined) this.fan(rid, { k: "repo", repo: row });
     }
     for (const r of m.reviews) {
       const data = JSON.stringify(r.data);
@@ -2526,7 +2505,7 @@ export class Tenant extends DurableObject<Env> {
           r.updated_at,
           data,
           m.v,
-        )
+        ) > 0
       )
         this.fan(rid, {
           k: "review",

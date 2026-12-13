@@ -196,7 +196,7 @@ async function repoList(
     ? await tenantOfAccount(c.env, owner)
     : await homeTenant(c.env, reader);
   const rows: Row[] =
-    t === null
+    t === undefined
       ? []
       : owner
         ? await tenantStub(c.env, t).ownerRepoPage(

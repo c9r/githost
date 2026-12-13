@@ -59,11 +59,9 @@ export const readerOf = (p: Principal, s: Subject): Reader => ({
   grant: grantIds(s),
   home: homeOf(s),
 });
-/** An agent's grant's repository ids, for listings (V2: what it lists is what it may reach), or null. */
-export const grantIds = (s: Subject): number[] | null =>
-  s.grant !== undefined && s.grant.repositories !== "all"
-    ? s.grant.repositories
-    : null;
+/** An agent's grant's repository ids, for listings (V2: what it lists is what it may reach); "all" without a grant. */
+export const grantIds = (s: Subject): number[] | "all" =>
+  s.grant !== undefined ? s.grant.repositories : "all";
 
 export interface Authenticated {
   /** Anonymous when no credential verified (see badCredentials). */
@@ -310,7 +308,7 @@ function finish(p: Pending, v: Verified | null): Authenticated {
       type: a.type === "Bot" ? "Bot" : "User",
       siteAdmin: a.siteAdmin,
       owner: a.owner,
-      ownerId: a.ownerId ?? null,
+      ownerId: a.ownerId ?? undefined,
       ownerType: a.ownerType ?? null,
       orgs: {},
       token: v.token,
@@ -641,7 +639,7 @@ export async function authorizeAs(
             type: a.type === "Bot" ? "Bot" : "User",
             siteAdmin: a.siteAdmin,
             owner: a.owner,
-            ownerId: a.ownerId ?? null,
+            ownerId: a.ownerId ?? undefined,
             ownerType: a.ownerType ?? null,
             orgs:
               owner !== null && owner.membership !== null

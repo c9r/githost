@@ -37,7 +37,13 @@ export async function narrowPage(
   if (a.ownerId === null || lastLink === undefined)
     return { rows: [], next: null };
   const page = await tenantStub(env, a.ownerId).repoPage(
-    { name: a.login, admin: false, home: a.ownerId },
+    {
+      name: a.login,
+      admin: false,
+      repos: "all",
+      grant: "all",
+      home: a.ownerId,
+    },
     after,
     NARROW_PAGE + 1,
   );

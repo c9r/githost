@@ -6,6 +6,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { tenantStub } from "../src/env";
 import { PRINCIPAL_REPOS_LISTED } from "../src/tenant";
+import { reader } from "./reader";
 
 const e = env;
 const T = 990_001;
@@ -57,13 +58,13 @@ describe("GET /api/agents at scale (one Tenant call)", () => {
     await seed(T);
     const stub = tenantStub(e, T);
     const member = await time(() =>
-      stub.principals({ name: "m0001", admin: false }, "", 100, null, "big"),
+      stub.principals(reader("m0001"), "", 100, null, "big"),
     );
     const direct = await time(() =>
-      stub.principals({ name: "x007", admin: false }, "", 100, null, null),
+      stub.principals(reader("x007"), "", 100, null, null),
     );
     const one = await time(() =>
-      stub.principals({ name: "m0001", admin: false }, "", 1, "m0777", "big"),
+      stub.principals(reader("m0001"), "", 1, "m0777", "big"),
     );
     // Every page, a member's, to the end: each ends by the page or the work bound.
     let pages = 0;
@@ -71,13 +72,7 @@ describe("GET /api/agents at scale (one Tenant call)", () => {
     let after = "";
     for (; pages < 30; pages++) {
       const pg = await time(() =>
-        stub.principals(
-          { name: "m0001", admin: false },
-          after,
-          100,
-          null,
-          "big",
-        ),
+        stub.principals(reader("m0001"), after, 100, null, "big"),
       );
       worst = Math.max(worst, pg.ms);
       if (!pg.r?.next) break;
@@ -136,7 +131,7 @@ describe("GET /search/repositories at scale (one Tenant call)", () => {
         invalid: [],
       },
     });
-    const m = { name: "m0001", admin: false };
+    const m = reader("m0001");
     const best1 = await time(() =>
       stub.searchRepos(m, q('"parser"*', null, 0)),
     );
@@ -148,10 +143,7 @@ describe("GET /search/repositories at scale (one Tenant call)", () => {
     );
     const all10 = await time(() => stub.searchRepos(m, q(null, null, 900)));
     const outsider = await time(() =>
-      stub.searchRepos(
-        { name: "nobody", admin: false },
-        q('"parser"*', null, 0),
-      ),
+      stub.searchRepos(reader("nobody"), q('"parser"*', null, 0)),
     );
     console.log(
       `search-scale: best match page 1 ${best1.ms} ms, page 10 ${best10.ms} ms, recency page 10 ${recent10.ms} ms, no text page 10 ${all10.ms} ms, outsider ${outsider.ms} ms (totals ${best1.r.total}, ${all10.r.total})`,

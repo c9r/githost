@@ -13,12 +13,13 @@ import type {
 } from "../src/events/emit";
 import type { JsonObject } from "../src/json";
 import type { Reader } from "../src/events/feed";
+import { reader } from "./reader";
 
 const e = env;
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const at = () => new Date().toISOString();
-const who = (name: string): Reader => ({ name, admin: false });
+const who = (name: string) => reader(name);
 
 type Fields = Record<string, unknown>;
 const isFields = (x: unknown): x is Fields =>
@@ -65,10 +66,11 @@ const tenant = (t: number) => {
     },
     reviews: (p: Reader, repo: string) =>
       s().reviewPage(p, {
-        states: null,
+        states: undefined,
         repo,
+        kind: undefined,
         order: "recent",
-        after: null,
+        after: undefined,
         limit: 10,
       }),
     stub: s,
