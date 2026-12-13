@@ -11,8 +11,8 @@
 // Every delivery pushes the slot's deadline out by its kind's settle time, never past the ceiling
 // from the slot's first change. When the deadline passes, the Inbox's alarm fires the slot: if no
 // facet differs from `seen` (a card dragged and dragged back, assigned and unassigned), nothing is
-// sent and an unread thread from it is withdrawn; otherwise the slot becomes, or widens, the
-// unread thread. Reading the thread, or acting on the subject (the actor's `look`), moves `seen`
+// sent and an unread thread from it is withdrawn; otherwise the slot becomes the unread thread,
+// or folds into it silently while it's unread, ringing again only when the reason rises. Reading the thread, or acting on the subject (the actor's `look`), moves `seen`
 // to `now`. Everything here is DO-local SQL: no subrequests.
 
 import type { NotifySpec, RepoRef, WatchMatch } from "./emit";
@@ -431,18 +431,21 @@ export function fireSlot(
     row.watch !== null ? (JSON.parse(row.watch) as WatchMatch) : undefined;
   const change = netChange(seen, now, acc, JSON.parse(row.by) as string[]);
   const thread = sql
-    .exec<{ id: number; unread: number; done: number; watch: string | null }>(
-      "SELECT id, unread, done, watch FROM threads WHERE key = ?",
-      key,
-    )
+    .exec<{
+      id: number;
+      unread: number;
+      done: number;
+      watch: string | null;
+      reason: string;
+    }>("SELECT id, unread, done, watch, reason FROM threads WHERE key = ?", key)
     .toArray()[0];
   const open = thread !== undefined && thread.unread === 1 && thread.done === 0;
-  const settled =
-    "due = NULL, first_at = NULL, by = '[]', watch = NULL, updated_at = ?";
+  // `by` stays: it names who changed the subject since the recipient last read it.
+  const settled = "due = NULL, first_at = NULL, watch = NULL, updated_at = ?";
   if (change.items.length === 0) {
     // Net nothing: an unread thread from an earlier fire says what's no longer so.
     sql.exec(
-      `UPDATE slots SET ${settled}, fired = NULL, change = NULL WHERE key = ?`,
+      `UPDATE slots SET ${settled}, by = '[]', fired = NULL, change = NULL WHERE key = ?`,
       t,
       key,
     );
@@ -494,6 +497,28 @@ export function fireSlot(
       ? (JSON.parse(row.actor) as { login: string; type: string })
       : undefined;
   const reason = reasonOf(seen, now);
+  // Until it's read, a thread folds later changes in silently (thesis rule 5: an agent answers
+  // every ring). It rings again only when what's asked of you rises: a review request or an
+  // assignment after comments. The fold keeps the thread's time and reason, and the slot's
+  // `fired` token, so no channel offers it again.
+  if (open && rank(reason) >= rank(thread.reason)) {
+    sql.exec(
+      "UPDATE threads SET subject = ?, actor = ?, retired_mention = ?, watch = ? WHERE key = ?",
+      JSON.stringify(subject),
+      row.actor,
+      row.retired_mention,
+      match !== undefined ? JSON.stringify(match) : null,
+      key,
+    );
+    sql.exec(
+      `UPDATE slots SET ${settled}, change = ? WHERE key = ?`,
+      t,
+      JSON.stringify(change),
+      key,
+    );
+    touched(sql, t);
+    return undefined;
+  }
   const id = sql
     .exec<{ id: number }>(
       `INSERT INTO threads (key, repo_name, repo, subject, reason, unread, done, updated_at, last_event, actor, retired_mention, watch) VALUES (?, ?, ?, ?, ?, 1, 0, ?, NULL, ?, ?, ?)

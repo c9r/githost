@@ -354,6 +354,60 @@ describe("settling", () => {
     });
   });
 
+  it("while unread, more comments fold in silently; a review request rings again", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      const comment = (n: number, t: number) =>
+        deliverSlot(
+          sql,
+          d(
+            login,
+            "comment",
+            n,
+            { comments: String(n) },
+            { comments: String(n - 1) },
+            "bo",
+          ),
+          t,
+          SETTLE,
+        );
+      comment(1, T);
+      expect(fireDue(sql, T + 5_000).map((s) => s.change.text)).toEqual([
+        "1 comment by bo",
+      ]);
+      const rang = sql
+        .exec<{ updated_at: number }>("SELECT updated_at FROM threads")
+        .one();
+      // Three more, a minute apart: each settles, and none rings.
+      for (const n of [2, 3, 4]) {
+        comment(n, T + n * 60_000);
+        expect(fireDue(sql, T + n * 60_000 + 5_000)).toEqual([]);
+      }
+      expect(sql.exec("SELECT updated_at FROM threads").one()).toEqual(rang);
+      // The slot still holds the net since the read: 4 comments.
+      expect(
+        JSON.parse(
+          sql.exec<{ change: string }>("SELECT change FROM slots").one().change,
+        ),
+      ).toMatchObject({ items: [{ kind: "comments", count: 4 }] });
+      // A review request is more than a comment: it rings, with the whole net.
+      deliverSlot(
+        sql,
+        d(login, "review_requested", 5, { review: "1" }, { review: "0" }),
+        T + 400_000,
+        SETTLE,
+      );
+      expect(
+        fireDue(sql, T + 430_000).map((s) => [s.reason, s.change.text]),
+      ).toEqual([
+        ["review_requested", "4 comments, review requested by bo, ana"],
+      ]);
+      expect(threads(sql)).toEqual([
+        { key: KEY, reason: "review_requested", unread: 1 },
+      ]);
+    });
+  });
+
   it("a watch's pushes widen one range, with the paths together", async () => {
     const { login, run } = inbox();
     const w = (v: number, before: string, after: string, paths: string[]) => ({
