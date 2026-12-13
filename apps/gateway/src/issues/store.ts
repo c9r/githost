@@ -123,9 +123,10 @@ export type CommentRow = {
   updatedAt: number | null;
   path: string | null;
   line: number | null;
-  side: string | null;
+  /** null on conversation comments, and on review comments from before sides were stored (read as RIGHT). */
+  side: "LEFT" | "RIGHT" | null;
   startLine: number | null;
-  startSide: string | null;
+  startSide: "LEFT" | "RIGHT" | null;
   commitId: string | null;
   originalCommitId: string | null;
   originalLine: number | null;

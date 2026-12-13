@@ -283,7 +283,7 @@ describe("repository export and restore (DO side)", () => {
     });
   });
 
-  it("refuses another format, an export from a newer githost, and a repository that isn't empty", async () => {
+  it("refuses another format, a malformed manifest, an export from a newer githost, and a repository that isn't empty", async () => {
     const base: ExportManifest = await runInDurableObject(
       repoStub(env, "exp/c"),
       (r: Repo) => r.exportStart(),
@@ -302,6 +302,13 @@ describe("repository export and restore (DO side)", () => {
           }),
         ),
       ).toMatch(/newer githost.*upgrade this instance first/);
+      // The client sends the manifest: one of this format but not an export's shape is refused, not thrown on.
+      expect(err(await r.restoreStart({ format: EXPORT_FORMAT }))).toMatch(
+        /not a githost export's manifest/,
+      );
+      expect(
+        err(await r.restoreStart({ ...base, tables: [{ rows: 1 }] })),
+      ).toMatch(/not a githost export's manifest/);
       s.storage.sql.exec(
         "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
         "a".repeat(40),

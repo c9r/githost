@@ -19,14 +19,19 @@
 //   POST   …/restore/<id>/commit                    → {rows}
 import { type Env, json, type repoStub } from "../env";
 import { PART } from "../packstore";
-import { type ExportManifest, PAGE_BYTES } from "./export";
+import { isJsonObject, type Json, type JsonObject, parseJson } from "../json";
+import {
+  type ExportManifest,
+  PAGE_BYTES,
+  type RestoreManifest,
+} from "./export";
 
 type Who = { key: string; stub: ReturnType<typeof repoStub> };
 const err = (status: number, message: string) => json({ message }, status);
 
 /** The R2 key a manifest path names, for repository key `key`; undefined if the path isn't one the export can hold. */
 export function objectKey(
-  m: ExportManifest,
+  m: RestoreManifest,
   path: string,
   key: string,
 ): string | undefined {
@@ -72,21 +77,26 @@ const unb64url = (s: string): string | undefined => {
   }
 };
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
+/** A client's `{partNumber, etag}`, or undefined. */
+const uploadedPart = (v: Json): R2UploadedPart | undefined =>
+  isJsonObject(v) &&
+  typeof v.partNumber === "number" &&
+  typeof v.etag === "string"
+    ? { partNumber: v.partNumber, etag: v.etag }
+    : undefined;
 
 /** The body as a JSON object; undefined if it's larger than `max` or not one. */
 async function jsonBody(
   req: Request,
   max: number,
-): Promise<Record<string, unknown> | undefined> {
+): Promise<JsonObject | undefined> {
   const n = Number(req.headers.get("content-length") ?? NaN);
   if (n > max) return undefined;
   const t = await req.text();
   if (t.length > max) return undefined;
   try {
-    const v: unknown = JSON.parse(t);
-    return isObject(v) ? v : undefined;
+    const v = parseJson(t);
+    return isJsonObject(v) ? v : undefined;
   } catch {
     return undefined;
   }
@@ -177,12 +187,10 @@ export async function restoreRoutes(
     if (m !== "POST")
       return err(405, "POST an export's manifest to start a restore");
     const manifest = (await jsonBody(req, 4 << 20))?.manifest;
-    if (typeof manifest !== "object" || manifest === null)
-      return err(400, "body must be {manifest}");
+    if (!isJsonObject(manifest)) return err(400, "body must be {manifest}");
     // Its shape is restoreStart's to check (the format first).
-    return result(
-      await who.stub.restoreStart(manifest as ExportManifest),
-      (rid) => json({ id: rid }, 201),
+    return result(await who.stub.restoreStart(manifest), (rid) =>
+      json({ id: rid }, 201),
     );
   }
   if (what === "tables" && arg !== undefined && m === "POST") {
@@ -226,7 +234,7 @@ export async function restoreRoutes(
             req.headers.get("content-type") ?? "application/octet-stream",
         },
       });
-      return json({ path, size: o?.size ?? len });
+      return json({ path, size: o.size });
     }
     if (what === "uploads" && arg === undefined && m === "POST") {
       const up = await env.PACKS.createMultipartUpload(key);
@@ -249,8 +257,15 @@ export async function restoreRoutes(
       return json({ partNumber: p.partNumber, etag: p.etag });
     }
     if (sub === "complete" && m === "POST") {
-      const parts = (await jsonBody(req, 1 << 20))?.parts;
-      if (!Array.isArray(parts) || parts.length === 0)
+      const raw = (await jsonBody(req, 1 << 20))?.parts;
+      const parts = Array.isArray(raw)
+        ? raw.map(uploadedPart).filter((p) => p !== undefined)
+        : [];
+      if (
+        !Array.isArray(raw) ||
+        parts.length === 0 ||
+        parts.length < raw.length
+      )
         return err(400, "body must be {parts: [{partNumber, etag}]}");
       const o = await upload.complete(parts);
       return json({ path, size: o.size });
