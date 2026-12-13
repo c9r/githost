@@ -421,12 +421,15 @@ const unreadAll = recent.filter((t) => t.unread).length;
   .thread + .thread {
     border-top: 1px solid var(--border-muted);
   }
-  /* Unread: a clay bar at the row's edge and a clay icon; the title keeps its row weight. */
+  /* Unread: a clay pill at the row's edge (clear of the sheet's corners) and a clay icon; the title keeps its row weight. */
   .thread.unread::before {
     content: "";
     position: absolute;
-    inset: 0 auto 0 0;
+    left: 2px;
+    top: var(--radius-container);
+    bottom: var(--radius-container);
     width: 3px;
+    border-radius: var(--radius-full);
     background: var(--border-current);
   }
   .nt-kind {

@@ -77,7 +77,8 @@ const at = Date.parse(card.updated);
 </li>
 <style>
   .board-card { position: relative; display: grid; gap: var(--space-1); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); }
-  .board-card.mine { box-shadow: inset 3px 0 0 var(--fg-accent); }
+  /* Yours: an accent pill at the left edge, clear of the corners' curve (a thicker side pinches there). */
+  .board-card.mine::before { content: ""; position: absolute; left: 2px; top: var(--radius-card); bottom: var(--radius-card); width: 3px; border-radius: var(--radius-full); background: var(--fg-accent); }
   .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; }
   .board-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
   .board-card:hover { border-color: var(--border-control); }

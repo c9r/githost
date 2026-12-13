@@ -96,6 +96,10 @@ const watching = findWatch(watches, watchGlob, watchOn, ref) !== undefined;
 // A project that keeps issues reads as a project: where it stands, where it's going, what's being
 // worked, in that order. The status stays short: the issues carry the detail.
 const steering = path !== "" && board !== null;
+// Kept short: up to its first section when it has more than one (a clip there would cut through a
+// heading), else clipped to a reading height.
+const statusParts = steering && statusHtml !== null ? statusHtml.html.split(/(?=<h2[\s>])/) : [];
+const statusLead = statusParts.length > 1 && (statusParts[0] ?? "").includes("<p") ? statusParts[0] : undefined;
 // The plan's frame: its first paragraph, and its sections as an outline into the file.
 const planText = planHtml?.html ?? "";
 const planLede = /<p>[\s\S]*?<\/p>/.exec(planText.split(/<h2[\s>]/)[0] ?? "")?.[0] ?? null;
@@ -150,7 +154,7 @@ const crumbs = path
           <Box title={record.status.path} id="status" flush>
             <Fragment slot="actions"><a class="small" href={blobPath(name, shortRef(record.status.branch), record.status.path)}>View file</a></Fragment>
             {record.status.last && <p class="small muted pad">Written by <Who name={whoName(record.status.last.author)} kind={record.status.last.author.kind === "unknown" ? null : record.status.last.author.kind} forWhom={record.status.last.author.owner} link={false} size={16} />{elsewhere(record.status.branch) && <> on {elsewhere(record.status.branch)}</>} · changed <Time at={at(record.status.last)} /></p>}
-                        {statusHtml ? <article class:list={["markdown status-body", { long: long || steering, thin: steering }]} set:html={nested(statusHtml.html, 2)} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">Too long to show here.</p>}
+                        {statusHtml ? <article class:list={["markdown status-body", { long: statusLead === undefined && (long || steering), thin: steering && statusLead === undefined }]} set:html={nested(statusLead ?? statusHtml.html, 2)} /> : record.status.markdown != null ? <pre class:list={["status-body", { long }]}>{record.status.markdown}</pre> : <p class="small muted pad">Too long to show here.</p>}
             {record.plan && !steering && <p class="small status-more"><span class="muted">Plan:</span> <a href={blobPath(name, ref, record.plan.path)}>{docName(record.plan.heading, record.plan.path)}</a></p>}
             {(long || steering || record.status.markdown == null) && <p class="small status-more"><a href={blobPath(name, shortRef(record.status.branch), record.status.path)}>Read the whole status</a></p>}
           </Box>
