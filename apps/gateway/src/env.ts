@@ -35,6 +35,15 @@ export interface Env {
   OAUTH_CIMD_ALLOW_LOOPBACK?: string;
   /** At most this many dispatches of one repository in flight at once (default 20; 0: no limit). docs/using/ci.md. */
   CI_MAX_INFLIGHT_DISPATCHES?: string;
+  /**
+   * Web Push (src/push/, docs/selfhost/push.md): the VAPID key pair, a secret, as JSON
+   * `{"publicKey","privateKey"}` (base64url; `node scripts/vapid-keys.ts` makes one), and the
+   * operator's contact (`mailto:` or `https:`). Unset, devices can't subscribe and nothing is pushed.
+   */
+  VAPID_KEYS?: string;
+  VAPID_SUBJECT?: string;
+  /** Origins a push subscription may name besides the browser vendors' push services, comma-separated (tests and local serve: the push stand-in). */
+  PUSH_ORIGINS?: string;
   /** Bearer token for /acceptance/* (administrator). Unset, those three routes answer 404. */
   ACCEPTANCE_TOKEN?: string;
   /** `pnpm selfhost`'s token for /-/setup/* only, new on every run (src/setup/migrate.ts). */

@@ -27,6 +27,24 @@ import type { MetaQuery } from "../search/metaquery";
 import type { Page } from "../search/repo";
 import retention0001 from "../../migrations/retention/0001-due.sql";
 import { warnIfLarge } from "../storagewatch";
+import push0001 from "../../migrations/push/0001-devices.sql";
+import { drainPushes } from "./channels";
+import {
+  CHANNELS,
+  type Address,
+  type Device,
+  type Outcome,
+  type Quiet,
+} from "../push/channel";
+import { testPush } from "../push/copy";
+import {
+  getDevice,
+  listDevices,
+  putDevice,
+  removeDevice,
+  touchDevice,
+  updateDevice,
+} from "../push/devices";
 
 /**
  * One per account (`idFromName(login.toLowerCase())`): its notification threads, GitHub's way
@@ -187,6 +205,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 6, name: "retired-mention", sql: inbox0006 },
   { aspect: "inbox", version: 7, name: "watches", sql: inbox0007 },
   { aspect: "inbox", version: 8, name: "decisions", sql: inbox0008 },
+  { aspect: "push", version: 1, name: "devices", sql: push0001 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */
@@ -544,10 +563,59 @@ export class Inbox extends DurableObject<Env> {
     return openWork(this.sql, login, after, Math.min(Math.max(limit, 1), 50));
   }
 
-  /** Threads past 5 months, a page at a time (src/retention.ts). */
+  /** This principal's devices (GET /user/push/devices). */
+  devices(): Device[] {
+    return listDevices(this.sql);
+  }
+
+  /** Subscribe a device, or update the one with this address; "full" past MAX_DEVICES. */
+  putDevice(
+    address: Address,
+    name: string,
+    quiet: Quiet | undefined,
+  ): Device | "full" {
+    return putDevice(this.sql, address, name, quiet, Date.now());
+  }
+
+  updateDevice(
+    id: string,
+    change: { name?: string | undefined; quiet?: Quiet | null | undefined },
+  ): Device | undefined {
+    return getDevice(this.sql, id) !== undefined
+      ? updateDevice(this.sql, id, change)
+      : undefined;
+  }
+
+  removeDevice(id: string): boolean {
+    return removeDevice(this.sql, id);
+  }
+
+  /** "Send a test": one push to one device, now, quiet hours or not (one subrequest). */
+  async testDevice(id: string): Promise<Outcome | undefined> {
+    const d = getDevice(this.sql, id);
+    if (d === undefined) return undefined;
+    const now = Date.now();
+    const out = await CHANNELS[d.address.kind].send(
+      this.env,
+      d.address,
+      testPush(d.name, now),
+      now,
+    );
+    if (out.kind === "sent") touchDevice(this.sql, id, now);
+    if (out.kind === "gone") removeDevice(this.sql, id);
+    return out;
+  }
+
+  /**
+   * Threads past 5 months, a page at a time (src/retention.ts); pushes due to devices, at most
+   * PUSH_PER_TURN (events/channels.ts).
+   */
   override async alarm(): Promise<void> {
     await retain(this.ctx.storage, "threads", Date.now(), (t) =>
       pruneThreads(this.sql, t),
+    );
+    await retain(this.ctx.storage, "push", Date.now(), (t) =>
+      drainPushes(this.sql, this.env, t),
     );
     await warnIfLarge(this.ctx.storage, `Inbox DO ${this.ctx.id.toString()}`);
   }

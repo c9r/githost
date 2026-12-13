@@ -26,6 +26,7 @@ import {
 } from "./build.ts";
 import { startFront } from "./front.ts";
 import { env } from "./env.ts";
+import { vapidKeysIn } from "./vapid-keys.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** `--var <name>:<value>` for wrangler, from the variable `from`; none when that is unset. */
@@ -77,6 +78,10 @@ const jobTokenKeys = JSON.stringify([
     key: randomBytes(32).toString("base64"),
   },
 ]);
+// Web Push's VAPID key pair (apps/gateway/src/push/): GITHOST_VAPID_KEYS if given, else one kept
+// in the state directory, so a device subscribed before a restart stays subscribed.
+const vapidKeys =
+  env("GITHOST_VAPID_KEYS") ?? (await vapidKeysIn(join(state, "vapid.json")));
 const log = (s: string) => process.stderr.write(`[serve] ${s}\n`);
 const children: ChildProcess[] = [];
 
@@ -461,6 +466,11 @@ function startWrangler(): ChildProcess {
         "STRIPE_API_BASE",
       ].flatMap((k) => varIfSet(k, `GITHOST_${k}`)),
       ...varIfSet("ENGINE_IDLE_MS", "GITHOST_ENGINE_IDLE_MS"),
+      "--var",
+      `VAPID_KEYS:${vapidKeys}`,
+      ...varIfSet("VAPID_SUBJECT", "GITHOST_VAPID_SUBJECT"),
+      // Push services besides the browser vendors' (tests' local stand-in, tests/push/service.ts): none unless set.
+      ...varIfSet("PUSH_ORIGINS", "GITHOST_PUSH_ORIGINS"),
     ],
     {
       cwd: join(root, "apps/gateway"),
