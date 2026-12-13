@@ -58,6 +58,8 @@ import { warnIfLarge } from "../storagewatch";
 import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
 import push0003 from "../../migrations/push/0003-viewing.sql";
+import stats0001 from "../../migrations/stats/0001-counts.sql";
+import { readStats, type StatsHour } from "./stats";
 import { markViewing, viewingKeys } from "../push/presence";
 import { getMute, isMuted, mute, mutes, unmute, type Mute } from "./mutes";
 import { drainPushes, queuePushes } from "./channels";
@@ -248,6 +250,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "push", version: 3, name: "viewing", sql: push0003 },
   { aspect: "notify", version: 1, name: "slots", sql: notify0001 },
   { aspect: "notify", version: 2, name: "rings", sql: notify0002 },
+  { aspect: "stats", version: 1, name: "counts", sql: stats0001 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */
@@ -985,6 +988,11 @@ export class Inbox extends CountedDurableObject<Env> {
       )
         this.touch();
     });
+  }
+
+  /** How much reached this principal in the last `hours` hours (events/stats.ts), for an admin. */
+  stats(hours: number): StatsHour[] {
+    return readStats(this.sql, hours, Date.now());
   }
 
   /** Read: the thread, and its slot's `seen` moves to `now` (events/slots.ts). */

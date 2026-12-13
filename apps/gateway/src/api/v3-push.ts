@@ -5,12 +5,15 @@
 // - GET /user/push: whether this instance pushes, and the key a browser subscribes with.
 // - GET /user/push/devices, POST (subscribe), PATCH/DELETE /user/push/devices/:id.
 // - POST /user/push/devices/:id/test: one push, now.
+// - GET /admin/users/:login/notification-stats?hours=: how much reached a principal, by the hour
+//   (events/stats.ts); site administrators only. One Inbox DO call.
 
 import type { Device, Quiet } from "../push/channel";
 import { subscriptionOf, vapidOf } from "../push/channel";
 import { MAX_DEVICES, NAME_MAX } from "../push/devices";
 import { zoneKnown } from "../push/quiet";
 import { inboxStub } from "../events/notify";
+import { STATS_HOURS, type StatsHour } from "../events/stats";
 import { iso } from "./shapes";
 import {
   ghBody,
@@ -80,7 +83,39 @@ function login(c: V3Ctx): string {
   return c.subject.login;
 }
 
+/** One hour's counters as the API shows them: deliveries and lines by channel, nil and fold. */
+function statsHourOut(h: StatsHour) {
+  const by = (prefix: string) =>
+    Object.fromEntries(
+      Object.entries(h.counts)
+        .filter(([k]) => k.startsWith(prefix))
+        .map(([k, n]) => [k.slice(prefix.length), n]),
+    );
+  return {
+    hour: iso(h.hour),
+    deliveries: by("delivery:"),
+    lines: by("lines:"),
+    nil: h.counts.nil ?? 0,
+    fold: h.counts.fold ?? 0,
+  };
+}
+
 export const routes: Route[] = [
+  {
+    method: "GET",
+    pattern: "/admin/users/:login/notification-stats",
+    action: "user",
+    handler: async (c) => {
+      if (!c.subject.siteAdmin) ghFail(403, "site administrators only");
+      const raw = c.url.searchParams.get("hours");
+      const hours = raw === null ? 24 : Number(raw);
+      if (!Number.isInteger(hours) || hours < 1 || hours > STATS_HOURS)
+        ghFail(422, `hours is a whole number from 1 to ${String(STATS_HOURS)}`);
+      const login = c.params.login ?? "";
+      const hs = await inboxStub(c.env, login).stats(hours);
+      return ghJson({ login, hours: hs.map(statsHourOut) });
+    },
+  },
   {
     method: "GET",
     pattern: "/user/push",
