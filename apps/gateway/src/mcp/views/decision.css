@@ -30,18 +30,25 @@ body {
 #app {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 10px 12px;
 }
 .page {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+}
+/* A reason's page shows what fits the inline height; the rest is in githost. */
+.page.text p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
 }
 h1 {
   margin: 0;
-  font-size: 18px;
-  line-height: 1.25;
+  font-size: 17px;
+  line-height: 1.2;
   font-weight: 650;
   text-wrap: balance;
 }
@@ -69,6 +76,12 @@ p {
   gap: 6px;
   color: var(--muted);
 }
+.meta.ok {
+  color: var(--ok);
+}
+.meta.bad {
+  color: var(--bad);
+}
 .state {
   padding: 0 7px;
   border: 1px solid currentColor;
@@ -81,18 +94,6 @@ p {
 }
 .state.done {
   color: light-dark(#6b3fa0, #c9a6ff);
-}
-.note {
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  border: 1px solid currentColor;
-  font-size: 14px;
-}
-.note.ok {
-  color: var(--ok);
-}
-.note.bad {
-  color: var(--bad);
 }
 .tag {
   font-weight: 600;
@@ -123,25 +124,27 @@ a:focus-visible {
   cursor: default;
   opacity: 0.6;
 }
-.btn.sm {
-  min-height: 32px;
-  padding: 0 10px;
-  font-size: 13px;
+.btn.pg {
+  min-width: 32px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 15px;
+  line-height: 1;
 }
+/* Two to a row where the host is phone-wide or more: four options take two rows. */
 .dc-choices {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 6px;
 }
 .dc-choice {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: baseline;
-  column-gap: 12px;
-  row-gap: 2px;
+  column-gap: 8px;
   width: 100%;
-  min-height: 44px;
-  padding: 8px 14px;
+  min-height: 34px;
+  padding: 6px 10px 6px 12px;
   text-align: start;
   font-size: 15px;
   line-height: 1.25;
@@ -156,12 +159,6 @@ a:focus-visible {
 .dc-choice-rec {
   font-weight: 600;
   color: var(--muted);
-}
-.dc-choice-d {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
 }
 .dc-choice.rec {
   border-color: var(--amber);
@@ -180,7 +177,8 @@ a:focus-visible {
   border-style: dashed;
 }
 .more {
-  align-self: flex-start;
+  min-height: 34px;
+  text-align: start;
   padding: 4px 0;
   font: inherit;
   font-size: 13px;
@@ -189,25 +187,26 @@ a:focus-visible {
   border: 0;
   cursor: pointer;
 }
-.dc-list {
-  margin: 0;
-  padding-left: 18px;
-}
-.dc-list .chosen {
-  font-weight: 600;
-}
-.pager {
+.bar {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
-  padding-top: 8px;
+  column-gap: 14px;
+  row-gap: 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--line);
 }
-.pager .open {
+.pager {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
   margin-inline-start: auto;
 }
-.acts {
-  display: flex;
-  gap: 16px;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
