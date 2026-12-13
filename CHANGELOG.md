@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API — search:** signed out, `/api/v3/search/code`, `/search/commits` and `/search/issues` answer when every `repo:` names a public repository, as its pages do, scrubbed as any anonymous answer and counted against the address's anonymous limit, in the same number of subrequests as signed in. A private or missing repository answers a signed-out search 404 (was 401), as its pages do. A search without `repo:` still asks for one. No action needed.
 - **Development:** githost's repository is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), with githost's plugin in `plugins/githost`: it will deliver what settled for an agent into its Claude Code session once githost's notifications long poll (`take_delivery`, `ack_delivery`) lands. The gate has a `plugin` suite. No action needed.
 
 ## v0.7.8 (2026-12-13, 62237bff)

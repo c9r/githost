@@ -39,8 +39,8 @@ export type Answered = {
 /**
  * Ask each repository `repo:` names (handles; `\0…` for a malformed one) for its part of the
  * search (`ask` builds the request once the caller is known: `@me`). A Response when the search can't run: more than MAX_REPO_QUALIFIERS (422), a credential
- * that didn't verify or an anonymous caller on a repository it can't read (401), or a repository
- * the caller can't read (422, as GitHub).
+ * that didn't verify (401), a stranger naming a repository that isn't public (404, as its pages
+ * answer), or a signed-in caller naming one they can't read (422, as GitHub).
  */
 export async function askRepos(
   env: SearchEnv,
@@ -54,9 +54,18 @@ export async function askRepos(
   const asked = await askerOf(env, req);
   const { auth, asker } = asked;
   if (auth.badCredentials) return json({ message: "Bad credentials" }, 401);
+  // A stranger is told what a repository's own pages tell them: a private repository answers
+  // exactly as a missing one (404). Signed in, GitHub's 422.
   const cannot = () =>
     auth.subject.type === "Anonymous"
-      ? json({ message: "Requires authentication" }, 401)
+      ? json(
+          {
+            message: "Not Found",
+            documentation_url: "https://docs.github.com/rest",
+            status: "404",
+          },
+          404,
+        )
       : invalid("Validation Failed", [
           { message: CANNOT, resource: "Search", field: "q", code: "invalid" },
         ]);
