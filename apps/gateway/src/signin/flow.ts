@@ -370,9 +370,9 @@ async function callback(
     return redirect(errorPage("claim", "code"), [done]);
   // A returning sign-in with nothing to record reads D1 alone: the Registry is written only when
   // something changes (a new identity, a claim, a day-old stamp, a new email).
-  const known = claim ? null : await signinUnchanged(env.DB_ACCOUNTS, ext);
+  const known = claim ? undefined : await signinUnchanged(env.DB_ACCOUNTS, ext);
   const r: SignInResolved =
-    known !== null
+    known !== undefined
       ? { login: known, claimed: false }
       : await registryWrite(env, (g) => g.signinResolve(ext, { claim }));
   if (r.login !== null) {

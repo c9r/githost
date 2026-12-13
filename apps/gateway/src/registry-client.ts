@@ -352,7 +352,7 @@ export const LAST_USED_STEP_MS = 86_400_000;
 
 /**
  * A returning sign-in that needs no write: its identity is in D1, used within LAST_USED_STEP_MS,
- * and the provider's email (if it sent one) is the one recorded. The login, or null when the
+ * and the provider's email (if it sent one) is the one recorded. The login, or undefined when the
  * Registry must answer (a new identity, a stale stamp, a changed email, or no copy yet). One D1
  * query on the primary, which every Registry write reaches before it returns (each awaits its
  * mirror's flush), so a link or unlink just made is already there.
@@ -361,7 +361,7 @@ export async function signinUnchanged(
   db: D1Database,
   ext: Pick<SignIn.External, "provider" | "issuer" | "subject" | "email">,
   now = Date.now(),
-): Promise<string | null> {
+): Promise<string | undefined> {
   try {
     const row = await db
       .withSession("first-primary")
@@ -374,14 +374,14 @@ export async function signinUnchanged(
         email: string | null;
         lastUsedAt: number | null;
       }>();
-    if (row === null) return null;
+    if (row === null) return undefined;
     if (row.lastUsedAt === null || now - row.lastUsedAt >= LAST_USED_STEP_MS)
-      return null;
-    if (ext.email !== null && ext.email !== row.email) return null;
+      return undefined;
+    if (ext.email !== null && ext.email !== row.email) return undefined;
     return row.login;
   } catch (e) {
     // The Registry hasn't made DB_ACCOUNTS's tables yet: the Registry answers.
-    if (/no such table/i.test(errorText(e))) return null;
+    if (/no such table/i.test(errorText(e))) return undefined;
     throw e;
   }
 }
