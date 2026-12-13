@@ -191,6 +191,8 @@ const creds = `${profileTabPath(name)}#credentials`;
   .pf-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .pf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
   .pf-head h2 { margin: 0; font-size: var(--text-md); }
+  /* The live feed's island has no box, so section-head.css can't see the sheet after the head. */
+  .pf-head:has(~ astro-island) { padding-inline: var(--head-inset); }
   .pf-sub { font-size: var(--text-meta); color: var(--fg-muted); margin-right: auto; }
   .pf-more { font-size: var(--text-meta); color: var(--fg-muted); }
   /* What it did lately, counted: a strip of figures on one sheet, each with its words under it. */

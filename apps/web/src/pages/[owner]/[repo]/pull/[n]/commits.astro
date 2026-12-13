@@ -27,9 +27,9 @@ const total = commits.items.length ? (commits.next ? null : commits.items.length
         {pull.merged ? <>Merged{pull.merge_commit_sha && <> as <Oid oid={pull.merge_commit_sha} href={commitPath(name, pull.merge_commit_sha)} /></>}: its commits are in the history of {pull.base.ref}.</> : <>The head is already in {pull.base.ref}.</>}
       </Blankslate>
     ) : (
-      <section class="box" aria-labelledby="commits-h">
-        <h2 id="commits-h" class="box-header box-title">Commits, oldest first</h2>
-        <ol class="box-rows">
+      <section class="stack-sm" aria-labelledby="commits-h">
+        <div class="sec-head"><h2 id="commits-h">Commits, oldest first</h2></div>
+        <ol class="box box-rows">
           {commits.items.map((c) => (
             <li class="box-row">
               <div class="box-row-main">
@@ -50,7 +50,6 @@ const total = commits.items.length ? (commits.next ? null : commits.items.length
   </div>
 </Layout>
 <style>
-  .box-header.box-title { margin: 0; font-size: var(--text-sm); }
   .c-title { margin: 0; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .c-title a { color: var(--fg-default); }
   .box-row-meta { margin: var(--space-1) 0 0; line-height: 24px; }
