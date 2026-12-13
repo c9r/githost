@@ -24,7 +24,7 @@ async function call(
   const r = await SELF.fetch(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
   let json: unknown = null;
@@ -52,9 +52,6 @@ const user = async (login: string) =>
   as(String((await ok("POST", "/api/users", { login })).token));
 const tokenFor = async (agent: string) =>
   as(String((await ok("POST", `/api/principals/${agent}/token`)).token));
-/** An agent's own request: 200 while it stands, 401 once revoked. */
-const me = async (who: H) =>
-  (await call("GET", "/api/v3/user", undefined, who)).status;
 /** A direct grant, accepted at once. */
 async function grant(
   repo: string,

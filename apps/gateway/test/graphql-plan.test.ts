@@ -97,16 +97,12 @@ describe("refusals, before any call", () => {
     ).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
   it("createPullRequest from a fork: POST …/pulls' fork path (7), the fork not authorized here", () => {
-    const base = nodeId(
-      "Repository",
-      { id: 1, owner: "acceptance", name: "demo" },
-      null,
-    );
-    const fork = nodeId(
-      "Repository",
-      { id: 2, owner: "fern", name: "demo" },
-      null,
-    );
+    const base = nodeId("Repository", {
+      id: 1,
+      owner: "acceptance",
+      name: "demo",
+    });
+    const fork = nodeId("Repository", { id: 2, owner: "fern", name: "demo" });
     const q = `mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { id url } } }`;
     const p = plan(q, {
       input: {

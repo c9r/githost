@@ -267,12 +267,14 @@ describe("GET /search/issues and /search/commits need repo:", () => {
         }[];
       };
       expect(b.message).toBe("Validation Failed");
-      expect(b.errors[0]).toMatchObject({
+      const [err] = b.errors;
+      if (err === undefined) throw new Error(`${kind}: no error in the 422`);
+      expect(err).toMatchObject({
         resource: "Search",
         field: "q",
         code: "missing",
       });
-      expect(b.errors[0].message).toContain("repo:");
+      expect(err.message).toContain("repo:");
     }
     const ok = await SELF.fetch(
       "http://h/api/v3/search/issues?q=quokka+repo:acceptance/sr-api",

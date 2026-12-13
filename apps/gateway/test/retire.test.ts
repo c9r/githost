@@ -43,7 +43,7 @@ async function call(
   const r = await SELF.fetch(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
   return { status: r.status, json: (text ? JSON.parse(text) : null) as J };
@@ -99,14 +99,15 @@ const outside = { ...reaches, siteAdmin: false };
 
 /** A repository with: #1 the worker's pull request (auto-merge on), #2 bob's asking the worker to review, #3 an issue assigned to the worker, #4 closed and assigned, #5 the worker's, queued. */
 async function seed() {
-  const repo = `acme/rt${++k}-${Date.now()}`;
+  const name = `rt${++k}-${Date.now()}`;
+  const repo = `acme/${name}`;
   const stub = repoStub(env, repo);
   await stub.initRepo(
     {
       id: 7700 + k,
       owner: "acme",
       ownerType: "Organization",
-      name: repo.split("/")[1],
+      name,
       visibility: "private",
       protected: [],
       createdAt: Date.now(),

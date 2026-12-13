@@ -3,7 +3,7 @@
 // from. Direct grants from the Repo DO; owner, org, teams and site admins from the repository's
 // tenant, which has a change once the index consumer has delivered it (hence until()).
 import { SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -23,7 +23,7 @@ async function call(
   const r = await SELF.fetch(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
   return {
@@ -75,6 +75,12 @@ interface Person {
   agent_owner?: { login: string; type: string | null } | null;
   ref_patterns: string[] | null;
 }
+/** The invitation's id in a collaborator PUT's 201. */
+function invitationId(json: Record<string, unknown>): number {
+  const { id } = json;
+  assert(typeof id === "number", `no invitation id in ${JSON.stringify(json)}`);
+  return id;
+}
 const brief = (ps: Person[]) =>
   ps.map((p) => [
     p.login,
@@ -101,7 +107,7 @@ async function collaborator(
   if (r.status === 201)
     await ok(
       "PATCH",
-      `/api/v3/user/repository_invitations/${(r.json as { id: number }).id}`,
+      `/api/v3/user/repository_invitations/${invitationId(r.json)}`,
       undefined,
       accepter,
     );
@@ -157,7 +163,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
     if (r.status === 201)
       await ok(
         "PATCH",
-        `/api/v3/user/repository_invitations/${(r.json as { id: number }).id}`,
+        `/api/v3/user/repository_invitations/${invitationId(r.json)}`,
         undefined,
         cy.h,
       );
@@ -181,20 +187,24 @@ describe("GET /repos/:o/:r/collaborators", () => {
       ["pp-bot", "read", "direct=read"],
       ["pp-cy", "write", "direct=write"],
     ]);
-    const byLogin = Object.fromEntries(all.json.map((p) => [p.login, p]));
-    expect(byLogin["pp-bob"].permissions).toEqual({
+    const person = (login: string) => {
+      const p = all.json.find((x) => x.login === login);
+      assert(p, `${login} not listed`);
+      return p;
+    };
+    expect(person("pp-bob").permissions).toEqual({
       admin: false,
       maintain: true,
       push: true,
       triage: true,
       pull: true,
     });
-    expect([byLogin["pp-bot"].type, byLogin["pp-bot"].agent_owner]).toEqual([
+    expect([person("pp-bot").type, person("pp-bot").agent_owner]).toEqual([
       "Bot",
       { login: "pp-ann", type: "User" },
     ]);
-    expect(byLogin["pp-cy"].ref_patterns).toEqual(["refs/heads/feature/*"]);
-    expect(byLogin["pp-ann"].agent_owner).toBeUndefined();
+    expect(person("pp-cy").ref_patterns).toEqual(["refs/heads/feature/*"]);
+    expect(person("pp-ann").agent_owner).toBeUndefined();
 
     expect(brief((await list("?affiliation=direct")).json)).toEqual([
       ["pp-bot", "read", "direct=read"],

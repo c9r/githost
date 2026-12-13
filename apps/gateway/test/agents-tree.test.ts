@@ -9,7 +9,7 @@ import {
   runInDurableObject,
   SELF,
 } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -31,7 +31,7 @@ async function call(
   const r = await SELF.fetch(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
   let json: unknown = null;
@@ -343,18 +343,20 @@ describe("the four-level tree", () => {
       undefined,
       ines,
     )) as J;
+    const [, ownerId] = ids;
+    assert(ownerId !== undefined, "tr-ana-rev's chain has no second link");
     const who = {
       id: rev.id as number,
       login: "tr-ana-rev",
       type: "Bot" as const,
       owner: "tr-ana",
-      ownerId: ids[1],
+      ownerId,
       chainIds: ids,
     };
     expect(
       isAuthorish(who, { login: "tr-ana-lead", id: lead.id as number }),
     ).toBe(true);
-    expect(isAuthorish(who, { login: "tr-ana", id: ids[1] })).toBe(true);
+    expect(isAuthorish(who, { login: "tr-ana", id: ownerId })).toBe(true);
     expect(
       isAuthorish(
         { ...who, chainIds: [], owner: null, ownerId: null },

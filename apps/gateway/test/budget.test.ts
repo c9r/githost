@@ -13,7 +13,7 @@ describe("subrequest budget", () => {
     });
     const stub = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
     expect(b.used).toBe(0);
-    await stub.accounts(["nope"]);
+    await stub.accountsForWrite(["nope"]);
     await e.PACKS.head("nothing");
     expect(b.used).toBe(2);
   });

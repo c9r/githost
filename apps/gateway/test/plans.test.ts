@@ -119,8 +119,10 @@ describe("plans in the Account DO", () => {
           T,
         );
         expect(at80.notices).toHaveLength(1);
-        expect(at80.notices[0]).toMatchObject({ key: "ci:80:2031-03" });
-        expect(at80.notices[0].title).toMatch(
+        const [n80] = at80.notices;
+        if (n80 === undefined) throw new Error("no 80% CI notice");
+        expect(n80).toMatchObject({ key: "ci:80:2031-03" });
+        expect(n80.title).toMatch(
           /CI minutes 80 of 100 \(80%\) for March on the Free plan\. Over 110, new CI runs are refused until April 1 \(UTC\)/,
         );
         expect(
@@ -211,9 +213,9 @@ describe("plans in the Account DO", () => {
         );
         expect(s80.total).toBe(850);
         expect(s80.notices).toHaveLength(1);
-        expect(s80.notices[0].title).toMatch(
-          /storage 850 B|storage 1 kB of 1 kB/,
-        );
+        const [s80n] = s80.notices;
+        if (s80n === undefined) throw new Error("no 80% storage notice");
+        expect(s80n.title).toMatch(/storage 850 B|storage 1 kB of 1 kB/);
         expect(PlansOps.admitPush(E, sql, who, "r1", april)).toMatchObject({
           ok: true,
           storageLeft: 250,

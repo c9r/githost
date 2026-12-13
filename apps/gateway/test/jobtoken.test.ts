@@ -1,5 +1,5 @@
 // Job tokens (src/auth/jobtoken.ts): sign, verify, refuse tampering, expiry, unknown keys; cap permissions.
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
 import { isJobToken, mintJobToken, verifyJobToken } from "../src/auth/jobtoken";
 
@@ -47,6 +47,7 @@ describe("job tokens", () => {
     const e = env([{ kid: "k1", key: key(1) }]);
     const t = (await mintJobToken(e, claims))!;
     const [body, mac] = t.split(".");
+    assert(body !== undefined && mac !== undefined, `not body.mac: ${t}`);
     const forged =
       "ghs_" +
       btoa(

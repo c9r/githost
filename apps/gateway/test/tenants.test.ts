@@ -31,7 +31,7 @@ async function call<T = Record<string, unknown>>(
   const r = await SELF.fetch(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   expect(r.status, `${method} ${path}: ${r.status}`).toBeLessThan(300);
   return (r.status === 204 ? {} : await r.json()) as T;

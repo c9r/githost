@@ -21,7 +21,7 @@ const call = (
   SELF.fetch(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
 
 it("a fine-grained token can't rotate itself into a full-access token", async () => {

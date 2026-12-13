@@ -18,7 +18,7 @@ import { TENANT_MIGRATIONS } from "../src/tenant";
 import demo1 from "./fixtures/migrations/demo/0001-initial.sql";
 import demo2 from "./fixtures/migrations/demo/0002-note.sql";
 
-const DEMO: Migration[] = [
+const DEMO: readonly [Migration, Migration] = [
   { aspect: "demo", version: 1, name: "initial", sql: demo1 },
   { aspect: "demo", version: 2, name: "note", sql: demo2 },
 ];

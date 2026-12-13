@@ -119,6 +119,17 @@ async function due(
   return sent;
 }
 
+/** The first dispatch `due` sends, failing the test when none is due. */
+async function firstDue(
+  full: string,
+  send?: (d: Dispatch) => Promise<string | null>,
+  now?: number,
+) {
+  const [d] = await due(full, send, now);
+  if (d === undefined) throw new Error(`no dispatch due for ${full}`);
+  return d;
+}
+
 describe("a pull request's title", () => {
   it("goes with the dispatch: the run's display_title, as on GitHub", () => {
     const ev = pr("acceptance/x", "t", "opened");
@@ -317,7 +328,7 @@ describe("merge_group", () => {
     const r = repo();
     const stub = repoStub(env, r);
     await ciConsumer(batch([group(r, `${r}:g1`, "checks_requested")]).b, env);
-    const [d] = await due(r);
+    const d = await firstDue(r);
     expect([d.event, d.ref, d.mergeGroup]).toEqual([
       "merge_group",
       QREF,
@@ -369,7 +380,7 @@ describe("merge_group", () => {
     const r = repo();
     const stub = repoStub(env, r);
     await ciConsumer(batch([group(r, `${r}:g1`, "checks_requested")]).b, env);
-    const [d] = await due(r);
+    const d = await firstDue(r);
     await ciConsumer(
       batch([group(r, `${r}:g2`, "destroyed", "dequeued")]).b,
       env,
@@ -409,8 +420,11 @@ describe("ciConsumer", () => {
 
   it("a flat name (an acceptance repository) is dispatched as owner/name", async () => {
     const r = repo();
-    await ciConsumer(batch([push(r.split("/")[1], `${r}:flat`)]).b, env);
-    const [d] = await due(r);
+    await ciConsumer(
+      batch([push(r.slice("acceptance/".length), `${r}:flat`)]).b,
+      env,
+    );
+    const d = await firstDue(r);
     expect(d.repo).toBe(r);
   });
 
@@ -426,21 +440,23 @@ describe("ciConsumer", () => {
     const first = batch([push(r, `${r}:5`)]);
     await ciConsumer(first.b, env);
     expect([first.log.acked, first.log.retried]).toEqual([[0], []]);
-    const [tried] = await due(
+    const tried = await firstDue(
       r,
       async () => "the runner answered 503: starting",
     );
     expect(await due(r)).toEqual([]); // backing off
-    const [later] = await due(r, async () => null, Date.now() + 60_000);
+    const later = await firstDue(r, async () => null, Date.now() + 60_000);
     expect(later.dispatchId).toBe(tried.dispatchId);
   });
 
   it("stays within the subrequest budget: one DO call per repository, at most MAX_REPOS, the rest retried", async () => {
     const repos = Array.from({ length: MAX_REPOS + 4 }, () => repo());
     // Two events for the first repository: still one call.
+    const [r0] = repos;
+    if (r0 === undefined) throw new Error("no repositories");
     const bodies = [
       ...repos.map((r, i) => push(r, `${r}:${i}`)),
-      push(repos[0], `${repos[0]}:again`),
+      push(r0, `${r0}:again`),
     ];
     const { b, log } = batch(bodies);
     const budget = new Budget(16, true);
@@ -459,7 +475,7 @@ describe("ciConsumer", () => {
     const r = repo();
     const stub = repoStub(env, r);
     await ciConsumer(batch([push(r, `${r}:1`)]).b, env);
-    const [d] = await due(r);
+    const d = await firstDue(r);
     const reg = {
       repo: r,
       dispatchId: d.dispatchId,

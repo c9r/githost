@@ -1,7 +1,7 @@
 // actions/cache in the Repo DO: scopes (no poisoning), actions/cache's lookup, immutability, the cap.
 
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { CiStore } from "../src/ci/store";
@@ -92,12 +92,14 @@ async function job(
     })) as { dispatch: { dispatchId: string } };
     reg = await register(ok.dispatch.dispatchId, reg.runId);
   }
+  const { build } = reg.jobIds;
+  assert(build !== undefined, "no build job registered");
   await stub.ci("jobUpdate", {
     repo: REPO,
-    id: reg.jobIds.build,
+    id: build,
     update: { status: "in_progress", steps: [] },
   });
-  return reg.jobIds.build;
+  return build;
 }
 
 const ci = (stub: Stub, op: string, args: Record<string, unknown>) =>
