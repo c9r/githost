@@ -3,10 +3,13 @@
 // viewing when it isn't the default; nobody types one. docs/api/record.md "Watches".
 import type { Watch } from "./api";
 
-/** What a page watches: a file's path, or a folder's `dir/` ("" is the whole repository: `**`). */
+/** What a page watches: a file's path, or everything under a folder, `dir/**` ("" is the whole
+ * repository: `**`), as the API keeps it (it writes a trailing `dir/` as `dir/**`). */
 export const fileGlob = (path: string): string => path;
 export const folderGlob = (path: string): string =>
-  path === "" ? "**" : `${path.replace(/\/+$/, "")}/`;
+  path === "" ? "**" : `${path.replace(/\/+$/, "")}/**`;
+/** A glob as the API keeps it: `dir/` is `dir/**`. */
+const kept = (g: string): string => (g.endsWith("/") ? `${g}**` : g);
 
 /** The ref a watch from this page follows: none (the default branch, whichever it is) when the
  * page shows the default branch, else the branch shown. */
@@ -34,7 +37,8 @@ export function findWatch(
   return watches.find((w) => {
     const base = w.repository.default_branch;
     return (
-      w.paths.includes(glob) && short(w.ref ?? base) === short(ref ?? base)
+      w.paths.some((p) => kept(p) === kept(glob)) &&
+      short(w.ref ?? base) === short(ref ?? base)
     );
   });
 }
