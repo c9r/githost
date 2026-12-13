@@ -15,6 +15,8 @@ gix-parallel = "0.50"
 gix-archive = { version = "0.40", default-features = false, features = ["tar_gz", "zip"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 ammonia = "4.1"
+hmac = "0.12"
+sha2 = "0.10"
 githost-wire = { path = "../wire" }
 regex = "1"
 url = "2"

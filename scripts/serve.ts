@@ -437,6 +437,8 @@ function startWrangler(): ChildProcess {
       ...varIfSet("HOOK_BACKOFF"),
       // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.
       ...varIfSet("WEBHOOK_PRIVATE_TARGETS"),
+      // The image proxy's fetches from loopback and private addresses (tests' fixture image servers): refused unless set.
+      ...varIfSet("IMAGE_PROXY_PRIVATE_TARGETS"),
       // The connector's client documents and redirects on loopback http (tests only): refused unless set.
       ...varIfSet("OAUTH_CIMD_ALLOW_LOOPBACK"),
       ...varIfSet("CI_MAX_INFLIGHT_DISPATCHES"),

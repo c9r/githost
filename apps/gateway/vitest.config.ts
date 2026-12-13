@@ -2,10 +2,13 @@ import { fileURLToPath } from "node:url";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { PushService } from "../../tests/push/service.ts";
+import { ImageHost } from "../../tests/images/service.ts";
 
 // The push service stand-in (tests/push/service.ts): the one origin tests reach, as a browser
 // vendor's push service would be reached in production (test/push-e2e.test.ts).
 const push = new PushService("https://push.test");
+// An image host stand-in (tests/images/service.ts) for the image proxy (test/imageproxy.test.ts).
+const images = new ImageHost("https://images.test");
 
 export default defineConfig({
   // The Workers pool resolves `../build/wire.wasm` (and commit.wasm) from the wrong directory; pin them.
@@ -31,6 +34,8 @@ export default defineConfig({
         // connection would, without a DNS lookup or a socket.
         outboundService: (req: Request) => {
           if (new URL(req.url).origin === push.origin) return push.handle(req);
+          if (new URL(req.url).origin === images.origin)
+            return images.handle(req);
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
         },
         bindings: {

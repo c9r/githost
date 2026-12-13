@@ -73,6 +73,7 @@ fn main() {
     }
     let secret = std::env::var("GITHOST_INTERNAL_SECRET").expect("GITHOST_INTERNAL_SECRET");
     std::fs::create_dir_all(&data).expect("data dir");
+    markdown::init_proxy(&secret);
     let cfg = Cfg { data, gateway, secret, fill: Arc::default() };
     highlight::warm();
     let server = tiny_http::Server::http(&listen).expect("listen");

@@ -3,11 +3,65 @@
 //! scripts, styles or event handlers. Relative links and images are rewritten by the caller's
 //! resolver (to blob, tree and raw URLs). Heading ids and fragment links get the
 //! `user-content-` prefix, as on GitHub, so they can't clobber the page's own ids.
+//!
+//! External images never reach a viewer's browser directly: each becomes a signed URL on the
+//! host's image proxy (`/-/img/<mac>/<url>`, apps/gateway/src/imageproxy.ts), which only this
+//! renderer can mint, so a README can't log its readers' addresses or plant tracking pixels.
 
+use hmac::{Hmac, Mac};
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The image proxy's path prefix; the gateway serves it (apps/gateway/src/imageproxy.ts).
+pub const PROXY_PREFIX: &str = "/-/img/";
+/// The proxy's key is HMAC-SHA-256(INTERNAL_SECRET, this label): the gateway derives the same one,
+/// and rotating the secret rotates it.
+const PROXY_LABEL: &str = "githost/image-proxy/v1";
+static PROXY_KEY: OnceLock<[u8; 32]> = OnceLock::new();
+
+fn hmac256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut m = Hmac::<sha2::Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
+    m.update(msg);
+    m.finalize().into_bytes().into()
+}
+
+/// Sets the image proxy's key, from the engine's INTERNAL_SECRET, once at start. Until it's set,
+/// external images are dropped: nothing reaches a viewer unproxied.
+pub fn init_proxy(secret: &str) {
+    PROXY_KEY.get_or_init(|| hmac256(secret.as_bytes(), PROXY_LABEL.as_bytes()));
+}
+
+fn b64url(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
+    for ch in data.chunks(3) {
+        let n = (ch[0] as u32) << 16 | (*ch.get(1).unwrap_or(&0) as u32) << 8 | *ch.get(2).unwrap_or(&0) as u32;
+        let k = ch.len() + 1;
+        for i in 0..k {
+            s.push(T[(n >> (18 - 6 * i)) as usize & 63] as char);
+        }
+    }
+    s
+}
+
+/// An external image URL → its signed proxy path, or None (not http(s), unparseable, or no key).
+/// The MAC (128 bits of HMAC-SHA-256) covers the URL exactly as the path carries it.
+pub fn proxied(url: &str) -> Option<String> {
+    let key = PROXY_KEY.get()?;
+    let abs = match url.strip_prefix("//") {
+        Some(rest) => Cow::Owned(format!("https://{rest}")),
+        None => Cow::Borrowed(url),
+    };
+    let parsed = url::Url::parse(&abs).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    let canonical = parsed.as_str();
+    let mac = hmac256(key, canonical.as_bytes());
+    Some(format!("{PROXY_PREFIX}{}/{}", b64url(&mac[..16]), b64url(canonical.as_bytes())))
+}
 
 /// What a relative URL in the document points at.
 pub enum Target {
@@ -104,6 +158,15 @@ pub fn plain(src: &str) -> String {
 /// The URL attributes the resolver rewrites: (is image, value as ammonia passes it to the filter).
 type UrlKey = (bool, String);
 
+/// What becomes of a URL attribute.
+#[derive(Clone)]
+enum Rewrite {
+    Keep,
+    To(String),
+    /// The attribute goes: an image the proxy can't carry.
+    Drop,
+}
+
 /// ammonia's filter must be `'static`, and the resolver borrows the repository. So: one pass
 /// collects the URLs that survive sanitizing, they're resolved here, and a second pass rewrites
 /// them from an owned map. (Sanitizing a capped README twice costs a few milliseconds.)
@@ -112,23 +175,23 @@ fn sanitize(raw: &str, resolve: &dyn Fn(&str, Target) -> Option<String>) -> Stri
     let rec = seen.clone();
     builder(move |key| {
         rec.lock().unwrap().push(key.clone());
-        None
+        Rewrite::Keep
     })
     .clean(raw);
     let keys = std::mem::take(&mut *seen.lock().unwrap());
-    let map: HashMap<UrlKey, String> = keys
+    let map: HashMap<UrlKey, Rewrite> = keys
         .into_iter()
         .map(|k| {
             let to = rewrite(&k.1, if k.0 { Target::Image } else { Target::Link }, resolve);
             (k, to)
         })
         .collect();
-    builder(move |key| map.get(key).cloned()).clean(raw).to_string()
+    builder(move |key| map.get(key).cloned().unwrap_or(if key.0 { Rewrite::Drop } else { Rewrite::Keep })).clean(raw).to_string()
 }
 
-/// The sanitizer: GitHub-like allowlist; `url` maps an `a href` / `img src` (after ammonia's
-/// scheme check) to its replacement, None to keep it.
-fn builder(url: impl Fn(&UrlKey) -> Option<String> + Send + Sync + 'static) -> ammonia::Builder<'static> {
+/// The sanitizer: GitHub-like allowlist; `url` says what becomes of an `a href` / `img src`
+/// (after ammonia's scheme check).
+fn builder(url: impl Fn(&UrlKey) -> Rewrite + Send + Sync + 'static) -> ammonia::Builder<'static> {
     let mut b = ammonia::Builder::default();
     b.id_prefix(Some("user-content-"))
         .add_tags(["input", "label"])
@@ -150,7 +213,11 @@ fn builder(url: impl Fn(&UrlKey) -> Option<String> + Send + Sync + 'static) -> a
         let ok = match (tag, attr) {
             ("a", "href") | ("img", "src") => {
                 let key = (tag == "img", value.to_owned());
-                return Some(url(&key).map_or(Cow::Borrowed(value), Cow::Owned));
+                return match url(&key) {
+                    Rewrite::Keep => Some(Cow::Borrowed(value)),
+                    Rewrite::To(to) => Some(Cow::Owned(to)),
+                    Rewrite::Drop => None,
+                };
             }
             ("input", "type") => value == "checkbox",
             ("input", "disabled") | ("input", "checked") => true,
@@ -174,22 +241,25 @@ fn is_relative(url: &str) -> bool {
     !url.starts_with("//") && !url.split(['/', '?', '#']).next().unwrap_or("").contains(':')
 }
 
-fn rewrite(url: &str, kind: Target, resolve: &dyn Fn(&str, Target) -> Option<String>) -> String {
+fn rewrite(url: &str, kind: Target, resolve: &dyn Fn(&str, Target) -> Option<String>) -> Rewrite {
     if !is_relative(url) {
-        return url.to_owned();
+        return match kind {
+            Target::Link => Rewrite::Keep,
+            Target::Image => proxied(url).map_or(Rewrite::Drop, Rewrite::To),
+        };
     }
     if let Some(f) = url.strip_prefix('#') {
-        return format!("#user-content-{f}");
+        return Rewrite::To(format!("#user-content-{f}"));
     }
     let (path, frag) = match url.split_once('#') {
         Some((p, f)) => (p, Some(f)),
         None => (url, None),
     };
-    let Some(to) = resolve(path, kind) else { return url.to_owned() };
-    match frag {
+    let Some(to) = resolve(path, kind) else { return Rewrite::Keep };
+    Rewrite::To(match frag {
         Some(f) if !f.is_empty() => format!("{to}#user-content-{f}"),
         _ => to,
-    }
+    })
 }
 
 /// Resolve `url` (relative, as written in a document at `dir`) to a repository path:
@@ -267,6 +337,25 @@ mod tests {
         assert!(html.contains(r#"<li><label><input type="checkbox" disabled="" checked=""> done</label></li>"#), "{html}");
         assert!(html.contains(r#"style="text-align: center""#), "{html}");
         assert!(html.contains(r#"<code class="language-rust">"#), "{html}");
+    }
+
+    #[test]
+    fn external_images_go_through_the_proxy() {
+        init_proxy("s");
+        let html = render("![a](https://img.example/a.png?x=1) ![b](//img.example/b.svg) ![c](ftp://img.example/c.png) ![d](local.png)\n\n<img src=\"http://img.example/d.gif\" width=\"20\">\n\n[l](https://x.org/)\n", &res);
+        assert!(!html.contains("img.example/"), "no external image URL reaches the page: {html}");
+        let a = proxied("https://img.example/a.png?x=1").unwrap();
+        assert!(a.starts_with(PROXY_PREFIX), "{a}");
+        assert!(html.contains(&format!(r#"src="{a}""#)), "{html}");
+        assert!(html.contains(&format!(r#"src="{}""#, proxied("https://img.example/b.svg").unwrap())), "protocol-relative is https: {html}");
+        assert!(html.contains(r#"<img alt="c">"#), "a scheme the proxy can't fetch loses its src: {html}");
+        assert!(html.contains(r#"src="/raw?path=docs/local.png""#), "{html}");
+        assert!(html.contains(r#"width="20""#), "{html}");
+        // The gateway checks this: HMAC-SHA-256 under HMAC-SHA-256("s", label), first 16 bytes, base64url;
+        // apps/gateway/test/imageproxy.test.ts holds the same vector.
+        assert_eq!(proxied("https://img.example/a.png").unwrap(), "/-/img/EPOaq1Y7k63ZCm6Rt5tDYQ/aHR0cHM6Ly9pbWcuZXhhbXBsZS9hLnBuZw");
+        assert_eq!(b64url(b"ab"), "YWI");
+        assert_eq!(b64url(b"abc"), "YWJj");
     }
 
     #[test]
