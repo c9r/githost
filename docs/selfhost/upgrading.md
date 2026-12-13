@@ -125,7 +125,7 @@ Source: Cloudflare, *Durable Object class exports* (developers.cloudflare.com/du
 
 ### Required stops
 
-Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.ts` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one ([Upgrades](index.md#upgrades)).
+Expand, then contract. When data moves to a new home, one release (the expand) writes and reads only the new home, and moves what the old one held. A later release (the contract) deletes the old home. An instance must run the expand before it goes past it, or the contract would delete data nothing has moved yet. That expand is a **required stop**. `scripts/selfhost/stops.ts` lists them, CHANGELOG.md marks them, and `pnpm selfhost` refuses to skip one ([Upgrades](#upgrades)).
 
 | Stop | What it moves | The contract after it |
 |---|---|---|
