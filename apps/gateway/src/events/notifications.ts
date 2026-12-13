@@ -9,6 +9,7 @@ import type { Thread } from "./inbox";
 import { tokenScope } from "../auth/can";
 import type { Scope } from "./slots";
 import { inboxStub } from "./notify";
+import { bodyOf } from "../push/copy";
 import { isJsonObject, type Json, type JsonObject } from "../json";
 
 /** A time as GitHub writes it: ISO 8601, or null where there's none. */
@@ -53,6 +54,14 @@ function threadOut(c: V3Ctx, t: Thread) {
     subscription_url: `${url}/subscription`,
     /** githost's addition: who caused the latest update. */
     actor: t.actor ?? null,
+    /**
+     * githost's addition: what changed since you last saw it, in the words a push uses
+     * ("Assigned to you · 3 new comments from scout"); null once read.
+     */
+    summary:
+      t.change !== undefined
+        ? bodyOf({ reason: t.reason, actor: t.actor, change: t.change })
+        : null,
     /** githost's addition: a watch's thread names the watch and what it covers since it rang. */
     ...(t.watch !== undefined ? { watch: t.watch } : {}),
     /** githost's addition (V2-3): the retired agent a mention named; it reached you as its nearest active ancestor. */

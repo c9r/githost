@@ -35,6 +35,7 @@ import {
   readyLines,
   inScope,
   type Scope,
+  type NetChange,
   type Settled,
   WAIT_MAX_S,
   settleOf,
@@ -156,6 +157,8 @@ export interface Thread {
   retired_mention: string | undefined;
   /** A watch's thread: what it covers since it last rang. */
   watch: WatchMatch | undefined;
+  /** What changed since its owner last saw it, as its slot settled it (events/slots.ts); undefined once read. */
+  change: NetChange | undefined;
 }
 
 type Raw = {
@@ -170,6 +173,7 @@ type Raw = {
   actor: string | null;
   retired_mention: string | null;
   watch: string | null;
+  change: string | null;
 };
 
 // The row's own spellings of absence (repo_name '' for an account notice, SQL nulls) end here.
@@ -185,10 +189,15 @@ const threadOf = (r: Raw): Thread => ({
     r.actor !== null ? (JSON.parse(r.actor) as Thread["actor"]) : undefined,
   retired_mention: r.retired_mention ?? undefined,
   watch: r.watch !== null ? (JSON.parse(r.watch) as WatchMatch) : undefined,
+  change:
+    r.change !== null && r.unread !== 0
+      ? (JSON.parse(r.change) as NetChange)
+      : undefined,
 });
 
+// `change`: the thread's slot's net change (one primary-key read per row; the slot shares its key).
 const COLS =
-  "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention, watch";
+  "id, repo_name, repo, subject, reason, unread, updated_at, last_read_at, actor, retired_mention, watch, (SELECT change FROM slots WHERE slots.key = threads.key) AS change";
 
 const PARTICIPATING = [
   "author",

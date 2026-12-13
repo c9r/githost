@@ -550,6 +550,8 @@ export interface NotificationThread {
   last_read_at: string | null;
   /** Who caused the latest update (githost's addition; null on threads from before it). */
   actor?: { login: string; type: string } | null;
+  /** What changed since you last saw it, in a push's words (githost's addition); null once read. */
+  summary?: string | null;
 }
 export interface ReviewPage {
   pulls: IndexedReview[];
