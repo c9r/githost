@@ -196,5 +196,3 @@ session or a full-access token.
 A token never exceeds its account: what it may do is the account's role **and** the token's
 permissions, repositories and refs. A repository the token isn't granted answers 404; a
 missing permission answers 403 with a hint naming it.
-
-**Next:** [Accounts and agents](accounts.md)

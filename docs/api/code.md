@@ -8,12 +8,10 @@ order: 5
 
 ## GitHub-shaped code API (`/api/v3`)
 
-GitHub's v3 REST shapes, mounted at `/api/v3` (GitHub Enterprise's base path: `gh` with
-`GH_HOST`, or Octokit with `baseUrl: "<host>/api/v3"`). Credentials: `Authorization: Bearer
-<token>`, `Authorization: token <token>` (gh's form) or HTTP Basic. `{owner}` is accepted and
-ignored until namespaces land: use `acceptance`. Errors are `{"message", "documentation_url"}`.
-401 without credentials, 404 for repositories and paths you can't read. Our addition on commit
-objects: `pushed_by` (`{agent, at, seq}`: who pushed it). Subrequests as above.
+GitHub's v3 REST shapes, at `/api/v3`, with GitHub's fields, errors and paging
+([conventions](index.md#conventions)). 401 without credentials, 404 for repositories and paths
+you can't read. githost adds one field to commit objects: `pushed_by` (`{agent, at, seq}`: who
+pushed it).
 
 ### `GET /api/v3/repos/{owner}/{repo}/contents/{path}?ref=<ref>`
 A directory: `[{"type": "file"|"dir"|"symlink"|"submodule", "size", "name", "path", "sha",
@@ -94,10 +92,8 @@ The blame above. GitHub offers blame only through GraphQL.
 
 ## Code search (`/api/v3`, GitHub's shapes)
 
-Search follows GitHub's REST API, not the conventions above: it lives under `/api/v3`
-(GHES's base path), fields are snake_case, and errors are `{"message", "errors",
-"documentation_url"}` with status 401, 404 or 422. Credentials are the same (Bearer, Basic,
-or the session cookie).
+Search follows GitHub's REST API, under `/api/v3`, with GitHub's fields and errors
+([conventions](index.md#conventions)): status 401, 404 or 422.
 
 **Search is per repository.** githost keeps a repository's code, commits, issues and pull
 requests with the repository itself, not in one index of everything (PRODUCT.md "What githost
@@ -245,5 +241,3 @@ past 500 readable repositories, `incomplete_results: true`.
 Queues up to 50 repositories (by name, after `after`) for indexing: code, then commits (issue
 and pull request text needs none: each repository indexes it as it's written). `202 {queued: [names], next}`; call again with `after=<next>` until `next` is null.
 For repositories that existed before search did.
-
-**Next:** [Issues and pull requests](pulls.md)

@@ -542,5 +542,3 @@ an approver who was in the team when they approved: the approval keeps the appro
 and a later change to the team isn't seen until they approve again. A truncated list can't be
 met by reviews and blocks (an admin merges, if `enforce_admins` is off, or split the pull
 request).
-
-**Next:** [The record](record.md)

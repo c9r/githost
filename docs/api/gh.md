@@ -127,5 +127,3 @@ depends on something githost doesn't have.
 - Any `--json` field outside the catalog's queries: gh builds those queries from the fields
   asked for, so an unknown field set is a new operation, and may ask for fields githost lacks.
 - Interactive flows (prompts, `--web`, editors): the suite runs with `GH_PROMPT_DISABLED=1`.
-
-**Next:** [MCP server](mcp.md)
