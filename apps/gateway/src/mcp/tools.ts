@@ -1826,7 +1826,7 @@ const promote: Tool = {
   name: "promote",
   title: "Make a checklist item a child issue",
   description:
-    "Makes an unticked checklist item (- [ ] text) of an issue file a child issue, in one commit as you: a new issue file beside it whose parent: names it, and the item ticked with a link to the child (- [x] [text](child.md)). `item` is the item's text as written; `title` defaults to it.",
+    "Makes an unticked checklist item (- [ ] text) of an issue file a child issue, in one commit as you: a new issue file beside it whose parent: names it, and the item made a plain link to the child (- [text](child.md)): the child carries its own state. `item` is the item's text as written; `title` defaults to it.",
   inputSchema: object(
     {
       repo: S.repo,

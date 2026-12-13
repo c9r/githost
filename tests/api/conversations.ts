@@ -798,7 +798,7 @@ export async function run(t: Helpers) {
   );
 
   await check(
-    "conversations: a checklist item becomes a child issue in one commit: the child names its parent, the item is ticked with a link",
+    "conversations: a checklist item becomes a child issue in one commit: the child names its parent, the item becomes a link to it",
     async () => {
       const family = (p: string) =>
         call<Family>("GET", `${api}/${enc(`file:${p}`)}`);
@@ -858,10 +858,10 @@ export async function run(t: Helpers) {
         ],
         [
           "---\nstate: todo\nparent: epic.md\n---\n# Ship it\n\nRelease when the docs are in.",
-          "---\nstate: doing\n---\n# The epic\n\n- [ ] Write the docs\n- [x] [Ship it](ship-it.md)\n\n```\n- [ ] Not an item\n```",
+          "---\nstate: doing\n---\n# The epic\n\n- [ ] Write the docs\n- [Ship it](ship-it.md)\n\n```\n- [ ] Not an item\n```",
           `${other.name} Issue: Ship it, from The epic`,
         ],
-        "one commit as the caller: the child with its parent, the item ticked and linked",
+        "one commit as the caller: the child with its parent, the item a plain link",
       );
       eq(
         (await family("issues/ship-it.md")).json.parent?.found,
@@ -877,7 +877,7 @@ export async function run(t: Helpers) {
           (await promote("issue:1", { item: "x" }, other)).status,
         ],
         [422, 422, 422],
-        "a ticked item, a line in fenced code, and a database issue are refused",
+        "an item already linked, a line in fenced code, and a database issue are refused",
       );
     },
   );

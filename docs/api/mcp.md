@@ -50,7 +50,7 @@ of their own.
 | `issue` (`repo`, `subject`, `cursor`) | `GET /api/repos/:repo/conversations/<subject>` |
 | `open_issue` (`repo`, `title`, `markdown`, `project`, `assignees`, `labels`) | `POST /api/repos/:repo/conversations`: an issue file committed as you, or a database issue where the repository has no `issues:` |
 | `comment` (`repo`, `subject`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/entries`: a comment file committed as you, or a database comment |
-| `promote` (`repo`, `subject`, `item`, `title`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/promote`: a checklist item made a child issue, the child file and the ticked, linked item in one commit as you |
+| `promote` (`repo`, `subject`, `item`, `title`, `markdown`) | `POST /api/repos/:repo/conversations/<subject>/promote`: a checklist item made a child issue, the child file, and the item made a plain link to it (no box), in one commit as you |
 | `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
 | `decide` (`repo`, `path`, `option`, `message`) | `GET /api/repos/:repo/decisions/<path>` (refused unless `viewer.can_decide`), `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` set, `reported` removed |

@@ -118,10 +118,11 @@ const linkText = (s: string) => s.replace(/[\\[\]]/g, (c) => `\\${c}`);
 
 /**
  * `text` with its first unticked checklist item reading `item` (`- [ ] item`, compared trimmed)
- * ticked and linked to `href`: `- [x] [item](href)`. Front matter and fenced code are skipped.
+ * made a plain list item linking to `href`: `- [item](href)`, no box, as the child carries its own
+ * state (planning DIRECTION §3). Front matter and fenced code are skipped.
  * Undefined when no such item.
  */
-export function tickItem(
+export function linkItem(
   text: string,
   item: string,
   href: string,
@@ -136,7 +137,7 @@ export function tickItem(
     if (fenced) continue;
     const m = UNTICKED.exec(l);
     if (m === null || m[2] !== item.trim()) continue;
-    lines[i] = `${m[1] ?? ""}[x] [${linkText(m[2])}](${encodeURI(href)})`;
+    lines[i] = `${m[1] ?? ""}[${linkText(m[2])}](${encodeURI(href)})`;
     return text.slice(0, start) + lines.join("\n");
   }
   return undefined;

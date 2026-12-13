@@ -23,7 +23,7 @@ import { issueRoutes } from "../issues/routes";
 import type { CommitResult, FileEdit } from "../repo";
 import {
   commentPath,
-  tickItem,
+  linkItem,
   commentText,
   frontFirst,
   issuePath,
@@ -378,7 +378,7 @@ export const conversationRoutes: Route[] = [
   },
   {
     // A checklist item made a child issue: the child's file with its parent named, and the item
-    // ticked with a link to it, in one commit as the caller.
+    // made a link to it, in one commit as the caller.
     method: "POST",
     pattern: "/conversations/:subject/promote",
     action: "issues:read",
@@ -404,8 +404,8 @@ export const conversationRoutes: Route[] = [
       for (let tries = 0; tries < 2; tries++) {
         const { text, oid } = await fileAt(c, t, id.path, tip);
         const child = issuePath(dir, title, n);
-        const ticked =
-          tickItem(text, item, child.slice(slash + 1)) ??
+        const linked =
+          linkItem(text, item, child.slice(slash + 1)) ??
           fail(422, `${id.path} has no unticked checklist item "${item}"`);
         const r = await commitAs(
           c,
@@ -421,7 +421,7 @@ export const conversationRoutes: Route[] = [
               ),
               base: null,
             },
-            { path: id.path, content: enc.encode(ticked), base: oid },
+            { path: id.path, content: enc.encode(linked), base: oid },
           ],
           `Issue: ${title}, from ${t.title}`,
         );
