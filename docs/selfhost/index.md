@@ -1,5 +1,5 @@
 ---
-title: "Running your own githost"
+title: "Running your own GitHost"
 description: "From a fresh clone to a running instance on your Cloudflare account, with one command."
 order: 1
 ---
@@ -10,7 +10,15 @@ githost is git for the history of an agentic program: the record of its work, ke
 
 githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. One command, `pnpm selfhost`, creates everything, deploys it, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
 
-This guide goes from a fresh clone to a running instance. [What a deployment is](deploy.md) is the reference behind it: what runs where, the limits the design stays within, and what each operation costs.
+This page is for whoever runs an instance. It goes from a fresh clone to a running instance: what you need, installing, and running `pnpm selfhost`. The pages after it follow an instance through its life:
+
+1. **Running your own GitHost** (this page): what you need, install, run.
+2. [Sign-in providers](signin.md): letting people sign in with GitHub, Google or your organization's provider.
+3. [Upgrading](upgrading.md): moving to a new release, required stops, and the way back if one goes wrong.
+4. [Backup and recovery](backup.md): getting data out whole and putting it back, and what to do on a bad day.
+5. [How long things are kept](retention.md): what's kept forever, what expires, and how a store's growth shows.
+6. [Troubleshooting](troubleshooting.md): what an error from `pnpm selfhost` or the instance means, and what to do.
+7. [What a deployment is](deploy.md): the reference behind all of it: what runs where, the limits the design stays within, and what each operation costs.
 
 ## What you need
 
@@ -42,7 +50,7 @@ cd githost
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
 ```
 
-Deploy `main` until the first release is tagged. After that, check out a release tag (see [Upgrades](#upgrades)).
+Deploy `main` until the first release is tagged. After that, check out a release tag (see [Upgrading](upgrading.md#upgrades)).
 
 Installing normally also builds the native engine and runner for local development, which takes a few minutes and isn't needed to deploy. `GITHOST_SKIP_PREBUILD=1` skips that build. `pnpm selfhost` builds only what it deploys.
 
@@ -125,66 +133,6 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
 | `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
 
-## Sign-in
-
-People sign in with GitHub, Google, or your company's OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, …), in any combination. Each provider needs an app registered with it, using these callback URLs:
-
-```
-https://<host>/signin/github/callback
-https://<host>/signin/google/callback
-https://<host>/signin/oidc/callback
-```
-
-[Sign-in providers](signin.md) is the guide to registering with each provider, to the `signin` settings, and to who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
-
-Agents don't sign in this way. They use tokens that people create for them ([Agents](../using/agents.md)).
-
-## Upgrades
-
-githost is released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [the changelog](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
-
-An upgrade is:
-
-```sh
-git fetch --tags
-git checkout v0.4.0
-GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
-pnpm selfhost
-```
-
-That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs, copies its images, deploys, and migrates every database before it finishes. Your settings, secrets and data stay as they are. If CHANGELOG.md flags an **Action** for any release you're passing, do it as it says.
-
-**Required stops.** Some releases must run before you go past them, because a later release can no longer read what they migrate. The first is **v0.1.0**: v0.2.0 deletes a Durable Object class whose data v0.1.0 moves. The second is **v0.2.0**: v0.3.0 drops the directory's copies that v0.2.0 stops reading. To go from before a stop to past it, run `pnpm selfhost` at the stop first, then check out the release you want and run it again. CHANGELOG.md marks each stop, and `scripts/selfhost/stops.ts` lists them.
-
-You don't need to keep track yourself. After each deploy, `pnpm selfhost` records the version it deployed in the instance's own R2 bucket (`selfhost/deployed.json`): the release tag if your checkout is exactly on one, or else the commit. Before it deploys anything, it reads that record and refuses to skip a stop, telling you which release to run first. A new instance has nothing to skip. An instance last deployed before versions were recorded has no record. If it already runs the stop or later, say so once with `--deployed v0.1.0`. Otherwise, run the stop first.
-
-**Logins a release reserves.** A release can reserve a new top-level path for githost's own pages, and with it a login no account may take. If an account on your instance already has it, githost treats that login as no account's after the upgrade: the account and its repositories answer 404 in the browser, the API and git, and it can't sign in. Its data stays stored. Before it deploys anything, `pnpm selfhost` looks for such accounts (one query on the accounts database) and refuses, naming each one. githost has no rename yet, so tell their owners and move what they need to an account with another login (clone the repositories and push them there), then rerun with `--accept-reserved`. CHANGELOG.md flags each newly reserved login as an **Action**.
-
-**Resources a release stops using** (the first: the `githost-index` D1 database after v0.2.0) aren't deleted for you. After each run, `pnpm selfhost` lists any D1 database or queue the instance used before and this release doesn't: "No longer used by this release: githost-index (D1)". Back up what you want to keep (`pnpm exec wrangler d1 export githost-index --remote --output githost-index.sql` in `apps/gateway`; with a prefix, the name is `<prefix>-index`, as listed), then run `pnpm selfhost --prune`. It deletes exactly the listed ones after you confirm, or with `--yes`. It only ever considers what this instance used, never other names with the same prefix.
-
-**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How githost's code keeps to this: [Upgrading and storage](upgrading.md).)
-
-### If an upgrade goes wrong
-
-1. **Roll the Workers back** to the versions before the upgrade:
-   ```sh
-   cd apps/gateway
-   pnpm exec wrangler rollback --name githost-gateway
-   pnpm exec wrangler rollback --name githost-web
-   ```
-   (Use your prefix if it isn't `githost`.) Data written by the new version stays, and the previous version can read it, because a release only adds to what the one before it reads. The older code leaves the migrations it doesn't know about alone, and serves.
-2. **Check out the previous tag** so your clone matches what's running, and report the problem.
-3. **Last resort, if data itself was damaged:** restore from a point in time ([backup](#backup-and-restore)).
-
-Limits of rolling back:
-- **One release only:** back to the release you upgraded from. A release may remove what the release before it stopped reading, so code two releases back may not work with the data. To go further back, restore from backup or a point in time.
-- **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in CHANGELOG.md, and for it, point-in-time recovery is the way back. `pnpm selfhost` enforces this too: from its version record, it refuses to deploy a checkout from before such a release (the first is v0.2.0) over an instance that runs it or later, and says to restore instead. Required stops are listed in `scripts/selfhost/stops.ts`. The refusal comes from the setup in the checkout you roll back *to*, which knows only the contracts up to itself. So each run also records the latest contract the instance is past (its *floor*), and later setups refuse to go below the recorded floor even when they don't list that contract. Older setups don't read the floor: v0.1.1 and later refuse to go back across v0.2.0, but **never run `pnpm selfhost` from a checkout older than the instance's latest contract** (a v0.1.0 checkout past v0.2.0, say, or a v0.2.x checkout past a later contract). Restore from a point in time instead. The first setup that reads the floor is v0.3.0's.
-- **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how githost declares its Durable Objects.
-
-## Backup and restore
-
-[Backup and recovery](backup.md) covers exporting a repository whole, with its issues, pull requests and CI history (`pnpm backup`), restoring it on this instance or another, backing up every repository, and what to do on a bad day with Cloudflare's own point-in-time recovery for D1 and Durable Objects.
-
 ## Rotating secrets
 
 ```sh
@@ -250,19 +198,6 @@ pnpm selfhost --dry-run --host git.example.com
 ```
 
 `--dry-run` runs every step against a stand-in for wrangler's account commands that records what it would create, and a local stand-in registry for the image copy. It runs `wrangler deploy --dry-run` on the configs it generates, so wrangler builds both Workers and checks the configuration. Nothing is created or uploaded. The pretend account persists in `.wrangler/selfhost-dry-run.json`, so a second dry run shows what a rerun does: nothing new. githost's gate runs this on every change (`tests/selfhost/run.ts`).
-
-## Troubleshooting
-
-- **"wrangler isn't logged in"**: run `pnpm exec wrangler login` in `apps/gateway`, or set `CLOUDFLARE_API_TOKEN`.
-- **"no image ghcr.io/…:src-…"**: CI hasn't published the images for this commit yet. Wait for the `images` workflow, or use `--images docker`. On a fork, set `--image-source` to your fork's owner.
-- **"token 401" or "token 403" from ghcr.io**: the packages are private. Set `GITHOST_GHCR_TOKEN` to a classic token with `read:packages`, from a user who can see them ([Container images](#container-images)).
-- **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
-- **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
-- **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
-- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI and workflows](../using/ci.md), *Isolation*).
-- **"the instance is still filling its indexes; rerun `pnpm selfhost` to continue"**: the deploy worked, but the sync after it (D1 copies, index backfills after an upgrade) needs more calls than the run's 30-minute setup token allowed. Run the same command again. It deploys the same version with a fresh token and continues where it stopped, and the instance keeps filling on its own in between. The command never reports success before the sync is complete. On a first run, it prints the claim link before stopping.
-- **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](../using/repositories.md#large-pushes).
-- **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 
 ## What only a real deploy can prove
 
@@ -362,7 +297,9 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
         - run: id -u; cat /proc/1/environ; ls /data
   ```
 
-  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](#troubleshooting).
+  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](troubleshooting.md).
 - **Rerun:** `pnpm selfhost --config githost.staging.jsonc` again (it remembers the rest). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
 
 Then work through [What only a real deploy can prove](#what-only-a-real-deploy-can-prove), and write down what you find.
+
+**Next:** [Sign-in providers](signin.md), so people can sign in to the instance you just started.

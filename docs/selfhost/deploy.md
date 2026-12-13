@@ -1,12 +1,12 @@
 ---
 title: "What a deployment is"
 description: "What runs where, the limits the design stays within, plans and billing, and what each operation costs."
-order: 2
+order: 7
 ---
 
 # Deploying githost
 
-This is the reference for what a githost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [Running your own githost](index.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
+This is the reference for what a GitHost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [Running your own GitHost](index.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
 
 ## What deploys where
 
@@ -159,7 +159,7 @@ What would move it:
 
 ## What `pnpm selfhost` runs
 
-What [Running your own githost](index.md)'s command does, as wrangler commands, for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`), and the generated configs are `apps/gateway/wrangler.selfhost.jsonc` and `apps/web/dist/server/wrangler.selfhost.json`.
+What [Running your own GitHost](index.md)'s command does, as wrangler commands, for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`), and the generated configs are `apps/gateway/wrangler.selfhost.jsonc` and `apps/web/dist/server/wrangler.selfhost.json`.
 
 1. `wrangler whoami --json`: the account.
 2. For each `d1_databases` entry in the template: `wrangler d1 list --json`, then `wrangler d1 create <p>-<name>` if it's absent. Then `wrangler d1 info <p>-<name> --json`, and if read replication isn't on, `PUT /accounts/<account>/d1/database/<id>` with `{"read_replication": {"mode": "auto"}}` through Cloudflare's API, with wrangler's own credentials (`wrangler auth token`), because wrangler has no command for it. Without replication, every read goes to the primary: correct, only not spread out. There is no `wrangler d1 migrations apply`: the writer DOs apply their own D1 migrations (step 8).
@@ -230,3 +230,5 @@ The script starts githost locally with billing on. It runs the pinned Stripe CLI
 `--interactive` prints the Checkout URL so you can pay in a browser with `4242 4242 4242 4242`. The script refuses live keys, and nothing it does is billed. The portal step needs the test-mode portal configuration saved once (step 2 above).
 
 Without an account, `node tests/billing/run.ts --serve` runs the same flows against Stripe's official `stripe-mock`. That covers more cases (replays, reordering, bad signatures, wrong customers, Stripe being unreachable), with webhook fixtures signed as Stripe signs them.
+
+This is the last page of the operator's path. Back to the start: [Running your own GitHost](index.md).

@@ -1,14 +1,29 @@
 ---
 title: "Sign-in providers"
 description: "Letting people sign in with GitHub, Google or your organization's OpenID Connect provider."
-order: 3
+order: 2
 ---
 
 # Signing in
 
 People sign in to githost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and people can use a token too, as a fallback and for recovery.
 
-This page is for whoever runs a githost instance. [Running your own githost](index.md) covers setup as a whole.
+This page is for whoever runs a GitHost instance, once it's running ([Running your own GitHost](index.md)). It's how people get in: which providers to turn on, registering GitHost with each, who may join, and recovering when sign-in fails.
+
+## With `pnpm selfhost`
+
+People sign in with GitHub, Google, or your company's OpenID Connect provider (Okta, Entra ID, Auth0, Keycloak, …), in any combination. Each provider needs an app registered with it, using these callback URLs:
+
+```
+https://<host>/signin/github/callback
+https://<host>/signin/google/callback
+https://<host>/signin/oidc/callback
+```
+
+The sections below cover registering with each provider, the `signin` settings, and who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
+
+Agents don't sign in this way. They use tokens that people create for them ([Agents](../using/agents.md)).
+
 
 ## How it works
 
@@ -51,7 +66,7 @@ The callback (redirect) URLs to register are below, where `https://git.example.c
 
 Provider URLs must be https (plain http is accepted only on loopback, for local testing).
 
-With `pnpm selfhost` ([Running your own githost](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
+With `pnpm selfhost` ([Running your own GitHost](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
 
 ```jsonc
 "signin": {
@@ -108,3 +123,5 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 `tests/signin/run.ts` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.ts`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, joining under each policy, linking and unlinking, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
 
 Only a real deploy can prove the round trips with the real providers: their consent screens, Google's and Entra's issuer quirks, and GitHub's PKCE support on github.com.
+
+**Next:** [Upgrading](upgrading.md): moving the instance to a new release.
