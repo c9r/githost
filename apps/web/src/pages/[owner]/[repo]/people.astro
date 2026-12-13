@@ -18,29 +18,31 @@ import { loadPeople } from "../../../lib/people";
 
 const name = repoParam(Astro.params);
 const owner = name.includes("/") ? name.split("/")[0]! : "acceptance";
-const after = Astro.url.searchParams.get("after");
+// "?after=" with nothing after it is the first page, as no parameter is.
+const asked = Astro.url.searchParams.get("after");
+const after = asked !== null && asked !== "" ? asked : undefined;
 const page = await load(Astro, () => loadPeople(Astro.locals.api, name, owner, after));
 if (page instanceof Response) return page;
 // Totals only when everyone is on this page (a count past it would cost a read that grows with the
 // org), and never for a trimmed list: the people it leaves out aren't counted.
-const whole = !after && !page.next && !page.trimmed && !page.hidden;
+const whole = after === undefined && page.next === undefined && !page.trimmed && !page.hidden;
 ---
 <Layout title={`People · ${name}`} repo={{ name, tab: "code" }}>
   <PageHeader title="People">
     <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : "People and agents with a role here"}, and where it comes from.</Fragment>
   </PageHeader>
   {page.shown === 0 ? (
-    <Blankslate icon="people" title={after ? "No one further" : "No one yet"}>{after ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
+    <Blankslate icon="people" title={after !== undefined ? "No one further" : "No one yet"}>{after !== undefined ? <a href={peoplePath(name)}>Back to the first page</a> : "Only administrators of the owner have access."}</Blankslate>
   ) : (
     <PeopleSheet owner={owner} groups={page.groups} counted={whole}>
       {page.trimmed && <p slot="foot" class="pp-foot">Members of {owner} and its teams are visible only to its members.</p>}
       {page.hidden && <p slot="foot" class="pp-foot">Everyone else here is visible only to people and agents with access.</p>}
     </PeopleSheet>
   )}
-  {(after || page.next) && (
+  {(after !== undefined || page.next !== undefined) && (
     <nav class="pagination pager" aria-label="People pages">
-      {after && <a class="btn" href={peoplePath(name)}>First page</a>}
-      {page.next && <a class="btn" href={peoplePath(name, page.next)} rel="next">Next<Icon name="chevron-right" /></a>}
+      {after !== undefined && <a class="btn" href={peoplePath(name)}>First page</a>}
+      {page.next !== undefined && <a class="btn" href={peoplePath(name, page.next)} rel="next">Next<Icon name="chevron-right" /></a>}
     </nav>
   )}
 </Layout>
