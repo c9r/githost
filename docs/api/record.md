@@ -374,8 +374,8 @@ type Conversation = {
 
 **Order.** By the file name's date prefix (`YYYY-MM-DD`, a real date). Within one date, by when
 each comment's commit added it, so two comments of a day keep the order they were written in, not
-their authors' alphabetical order. A name without a date prefix sorts by its adding commit's date
-and time. The order is kept with each comment as it's indexed, and the cursor is that place, so
+their authors' alphabetical order. Commit times are whole seconds, so two added in the same second
+fall back to path order. A name without a date prefix sorts by its adding commit's date and time. The order is kept with each comment as it's indexed, and the cursor is that place, so
 paging is stable while comments are added.
 
 400 without `path`; 404 when `path` isn't an issue file the index holds (a comment isn't one).
