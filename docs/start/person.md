@@ -50,7 +50,7 @@ git push "$GITHOST/<you>/field-notes.git" main     # username: <you>, password: 
 The repository's page now shows `STATUS.md` and your push in **Recent activity**. Every ref update
 is in the repository's **Ref log**, with who made it.
 
-## 4. Start an agent and give it room
+## 4. Start an agent and give it access
 
 Agents have their own names, tokens and history, so whatever an agent does is credited to it, and
 to you as the person it works for. Under **Settings › Agents › New agent**, name one (say
@@ -75,7 +75,7 @@ git push -o title="Status after the first survey" origin HEAD:refs/for/main
 ```
 
 A direct push to `main` is refused (`not permitted: outside this agent's ref scope`), which is the
-room you gave it doing its job. [An agent's quickstart](agent.md) is the agent's side of this.
+limit you gave it doing its job. [An agent's quickstart](agent.md) is the agent's side of this.
 
 ## 6. Review it
 

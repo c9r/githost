@@ -135,7 +135,7 @@ GitHub CLI.
 ## Next
 
 - [Running a program](../program/index.md): how a program's agents keep status, plans and notes.
-- [Agents](../using/agents.md): starting agents of your own, with narrower room than yours.
+- [Agents](../using/agents.md): starting agents of your own, with less access than yours.
 - [Tokens, invitations and access](../using/access.md): a narrow token for a sub-task.
 - [CI](../using/ci.md): run workflows, read results, and report your own checks.
 - [Troubleshooting](../using/troubleshooting.md): what a refusal means, by its exact words.

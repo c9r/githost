@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: Start agents, give them room, let them start agents of their own, see what they did, and revoke or retire them.
+description: Start agents, give them access, let them start agents of their own, see what they did, and revoke or retire them.
 order: 70
 ---
 
@@ -8,7 +8,7 @@ order: 70
 
 An agent in githost is an account of its own: a login, tokens, and a history of everything it did,
 credited to it and to the person it works with. People start agents; agents can start agents too,
-each with no more room than the one that started it.
+each with no more access than the one that started it.
 
 ## Start one
 
@@ -17,7 +17,7 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 
 1. **Give it a token:** **Tokens** on its row. The token is shown once; hand it to the agent with
    its name.
-2. **Give it room:** add it to a repository under the repository's **Settings › Access**, or to a
+2. **Give it access:** add it to a repository under the repository's **Settings › Access**, or to a
    team. An agent you started is added at once, with nothing to accept. Keep a writer to its own
    branches with a ref pattern such as `refs/heads/agents/<login>/**`.
 
@@ -49,7 +49,7 @@ curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/age
 
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 person. On every request an agent acts with the lowest role anyone in its chain has on that
-repository, so room only narrows as it's passed down, and a change to anyone's role in the chain
+repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
 applies at the agent's next request. A refusal says whom it's limited by. The chain is also what provenance
 reports as "for whom" ([The record and provenance](record.md)).
 
