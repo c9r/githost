@@ -29,8 +29,11 @@ export function deciderOf(c: V3Ctx): Decider {
     login: s.login,
     type: s.type,
     owner: s.owner,
-    ...(s.chain?.length ? { chainIds: s.chain.map((l) => l.id) } : {}),
-    role: c.policy ? roleOf(s, c.policy) : null,
+    // No chain (a person) and an empty one (a root agent) both send none.
+    ...(s.chain !== undefined && s.chain.length > 0
+      ? { chainIds: s.chain.map((l) => l.id) }
+      : {}),
+    role: c.policy === null ? null : roleOf(s, c.policy),
     siteAdmin: s.siteAdmin,
   };
 }
@@ -43,19 +46,22 @@ const actorOf = (c: V3Ctx) => ({
   ...(c.actor.owner !== undefined ? { owner: c.actor.owner } : {}),
   ownerId: c.actor.ownerId ?? null,
   ownerType: c.actor.ownerType ?? null,
-  ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}),
+  ...(c.actor.chain !== undefined && c.actor.chain.length > 0
+    ? { chain: c.actor.chain }
+    : {}),
 });
 const iso = (ms: number | null | undefined) =>
   ms == null ? null : new Date(ms).toISOString();
 type P = { id: number; login: string; type?: string };
-const who = (c: V3Ctx, p: P | null | undefined) =>
-  p
-    ? simpleUser(c.origin, {
-        id: p.id || undefined,
+const who = (c: V3Ctx, p: P | null) =>
+  p === null
+    ? null
+    : simpleUser(c.origin, {
+        // An id of 0 is none (matched by login; a deferred item: 0 should not mean absent).
+        id: p.id === 0 ? undefined : p.id,
         login: p.login,
         type: p.type === "Bot" ? "Bot" : "User",
-      })
-    : null;
+      });
 
 function base(c: V3Ctx): string {
   return `${c.origin}/api/v3/repos/${c.full!.owner}/${c.full!.name}`;
@@ -77,18 +83,19 @@ export function decisionOut(c: V3Ctx, d: DecisionJson) {
           title: d.title,
           url: `${b}/${d.ref === null && d.kind === "ask" ? "issues" : "pulls"}/${d.subject}`,
         };
-  const viewer = d.viewer
-    ? {
-        ...d.viewer,
-        delegate: d.viewer.delegate.allowed
-          ? {
-              ...d.viewer.delegate,
-              suggested: d.viewer.delegate.suggested.map((x) => who(c, x)),
-              asker: who(c, d.viewer.delegate.asker),
-            }
-          : d.viewer.delegate,
-      }
-    : undefined;
+  const viewer =
+    d.viewer === undefined
+      ? undefined
+      : {
+          ...d.viewer,
+          delegate: d.viewer.delegate.allowed
+            ? {
+                ...d.viewer.delegate,
+                suggested: d.viewer.delegate.suggested.map((x) => who(c, x)),
+                asker: who(c, d.viewer.delegate.asker),
+              }
+            : d.viewer.delegate,
+        };
   return {
     id: d.id,
     url: `${b}/decisions/${d.id}`,
@@ -111,10 +118,10 @@ export function decisionOut(c: V3Ctx, d: DecisionJson) {
     decided_at: iso(d.decided_at),
     note: d.note,
     counts: d.counts,
-    author: d.author ? { login: d.author.login } : null,
+    author: d.author === null ? null : { login: d.author.login },
     created_at: iso(d.created_at),
     updated_at: iso(d.updated_at),
-    ...(viewer ? { viewer } : {}),
+    ...(viewer === undefined ? {} : { viewer }),
   };
 }
 
@@ -131,7 +138,8 @@ const str = (v: unknown, field: string, max: number): string | null => {
 };
 
 function needUser(c: V3Ctx): void {
-  if (c.subject.type === "Anonymous" || !c.subject.id)
+  // An id of 0 is none (the anonymous subject's, or an account without one yet).
+  if (c.subject.type === "Anonymous" || c.subject.id === 0)
     ghFail(401, "Requires authentication");
 }
 
@@ -157,7 +165,9 @@ export const routes: Route[] = [
       const forLogin = f === "@me" ? (needUser(c), c.subject.login) : f;
       const s = param("subject");
       const subject = s === undefined ? undefined : Number(s);
-      const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
+      // Not a number (`?page=x`) is page 1, as anything below 1 is.
+      const n = Number(q.get("page") ?? 1);
+      const page = Number.isNaN(n) ? 1 : Math.max(1, n);
       const out = await c.repo.decisionsList(deciderOf(c), {
         state,
         kind,
@@ -193,7 +203,9 @@ export const routes: Route[] = [
       const askedOf =
         str(b.asked_of, "asked_of", 100) ?? ghFail(422, "asked_of is required");
       const question = str(b.question, "question", 2000);
-      if (kind === "ask" && !question) ghFail(422, "an ask needs a question");
+      // An empty question is none.
+      if (kind === "ask" && (question ?? "") === "")
+        ghFail(422, "an ask needs a question");
       const out = unwrap(
         await c.repo.decisionAsk(actorOf(c), deciderOf(c), {
           kind,
@@ -216,7 +228,7 @@ export const routes: Route[] = [
       const d = Number.isInteger(id)
         ? await c.repo.decisionGet(id, deciderOf(c))
         : null;
-      return d ? ghJson(decisionOut(c, d)) : ghFail(404, "Not Found");
+      return d === null ? ghFail(404, "Not Found") : ghJson(decisionOut(c, d));
     },
   },
   {

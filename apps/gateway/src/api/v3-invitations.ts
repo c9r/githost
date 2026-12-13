@@ -33,6 +33,7 @@ import {
   type V3Ctx,
 } from "./v3";
 import { lookupAccounts } from "../registry-client";
+import { query } from "../issues/http";
 
 const R = "/repos/:owner/:repo";
 const TO_GITHUB: Record<Role, string> = {
@@ -46,7 +47,8 @@ const TO_GITHUB: Record<Role, string> = {
 /** A new invitation's id: random, and safe in JSON (53 bits); it names the invitation everywhere. */
 export const newInvitationId = (): number => {
   const [hi, lo] = crypto.getRandomValues(new Uint32Array(2));
-  return (hi! & 0x1fffff) * 0x1_0000_0000 + lo! || 1;
+  const id = (hi! & 0x1fffff) * 0x1_0000_0000 + lo!;
+  return id === 0 ? 1 : id;
 };
 
 /**
@@ -60,11 +62,11 @@ async function agentOwner(
 ): Promise<{ owner: string | null; direct: boolean }> {
   // An agent with no owner (only administrators make them, POST /api/principals) is the site's:
   // a site admin, its keeper, adds it at once.
-  if (a.type === "Bot" && !a.owner)
+  if (a.type === "Bot" && a.owner === null)
     return { owner: null, direct: c.subject.siteAdmin };
   if (a.type !== "Bot") return { owner: null, direct: false };
   const p = await accountStub(c.env, a.login).profile();
-  if (!p || p.id !== a.id) return { owner: null, direct: false };
+  if (p === null || p.id !== a.id) return { owner: null, direct: false };
   return {
     owner: p.owner,
     direct:
@@ -94,7 +96,11 @@ export async function inviteOrAdd(
     refs: grant.refs,
     id: a.id,
   };
-  const ag = await agentOwner(c, a, [c.subject.id || null, c.policy!.ownerId]);
+  // An id of 0 is none (a deferred item: 0 should not mean absent).
+  const ag = await agentOwner(c, a, [
+    c.subject.id === 0 ? null : c.subject.id,
+    c.policy!.ownerId,
+  ]);
   if (ag.direct) return { added: await c.repo.setCollaborator(col, by) };
   const out = await c.repo.inviteCollaborator(
     { ...col, owner: ag.owner },
@@ -129,12 +135,12 @@ export async function inviteOrAdd(
     await Promise.all([
       c.repo.removeInvitation(inv.id),
       ...who
-        .filter((_, i) => ok[i])
+        .filter((_, i) => ok[i] === true)
         .map((l) => accountStub(c.env, l).dropRepoInvitation(inv.id)),
     ]);
     return ghFail(
       422,
-      `${ag.owner && !ok[1] ? ag.owner : a.login} has too many pending invitations (${MAX_HELD_INVITATIONS}); they can accept or decline some first`,
+      `${ag.owner !== null && ok[1] !== true ? ag.owner : a.login} has too many pending invitations (${MAX_HELD_INVITATIONS}); they can accept or decline some first`,
     );
   }
   if (!out.renewed) {
@@ -149,9 +155,10 @@ export async function inviteOrAdd(
       },
       subject: {
         type: "RepositoryInvitation",
-        title: ag.owner
-          ? `Invitation for ${a.login} to join ${c.full!.full}`
-          : `Invitation to join ${c.full!.full}`,
+        title:
+          ag.owner !== null
+            ? `Invitation for ${a.login} to join ${c.full!.full}`
+            : `Invitation to join ${c.full!.full}`,
         url: `${c.origin}/api/v3/user/repository_invitations/${inv.id}`,
       },
       reason: "invitation",
@@ -168,7 +175,7 @@ export async function inviteOrAdd(
 
 /** Who holds a copy of an invitation: the invitee, and an agent's owner. */
 const holders = (invitee: string, owner: string | null): string[] =>
-  owner ? [invitee, owner] : [invitee];
+  owner === null ? [invitee] : [invitee, owner];
 
 /** GitHub's repository-invitation shape. */
 export function invitationShape(
@@ -242,7 +249,7 @@ async function listRepoInvitations(c: V3Ctx): Promise<Response> {
 /** `DELETE /repos/:owner/:repo/invitations/:id` (admins): 204 whether or not it was pending. 2–3 calls. */
 async function deleteRepoInvitation(c: V3Ctx): Promise<Response> {
   const inv = await c.repo.removeInvitation(idParam(c.params.invitation_id));
-  if (inv)
+  if (inv !== null)
     await Promise.all(
       holders(inv.login, inv.owner).map((l) =>
         accountStub(c.env, l).dropRepoInvitation(inv.id),
@@ -253,9 +260,10 @@ async function deleteRepoInvitation(c: V3Ctx): Promise<Response> {
 
 /** Accepting and declining are the invitee's own: a session or a full-access token, never a fine-grained one. */
 function ownCredential(c: V3Ctx): void {
-  if (c.subject.type === "Anonymous" || !c.subject.id)
+  // An id of 0 is none (the anonymous subject's, or an account without one yet).
+  if (c.subject.type === "Anonymous" || c.subject.id === 0)
     ghFail(401, "Requires authentication");
-  if (c.subject.token || c.subject.job)
+  if (c.subject.token !== null || c.subject.job !== undefined)
     ghFail(
       403,
       "accepting or declining an invitation needs a session or a full-access token",
@@ -274,7 +282,8 @@ async function invitee(
   if (u === undefined || u.toLowerCase() === c.subject.login.toLowerCase())
     return c.subject;
   const p = await accountStub(c.env, u).profile();
-  if (!p || p.type !== "Bot" || !p.owner) return ghFail(404, "Not Found");
+  if (p === null || p.type !== "Bot" || p.owner === null)
+    return ghFail(404, "Not Found");
   let ok =
     p.ownerId != null
       ? p.ownerId === c.subject.id
@@ -292,7 +301,7 @@ async function invitee(
  * with its `invitee` (≤ 100); or an agent's (`/users/:agent/…`). 1 call (2–3 for an agent's).
  */
 async function listUserInvitations(c: V3Ctx): Promise<Response> {
-  if (!c.subject.id) ghFail(401, "Requires authentication");
+  if (c.subject.id === 0) ghFail(401, "Requires authentication");
   const who = await invitee(c);
   const held = (await accountStub(c.env, who.login).repoInvitations()).filter(
     (h) => mayAnswer(h, who),
@@ -305,7 +314,7 @@ async function listUserInvitations(c: V3Ctx): Promise<Response> {
 /** `who` holds `h` as its invitee, or as the owner of the agent it invites. */
 const mayAnswer = (h: RepoInvitationHeld, who: { id: number; login: string }) =>
   h.invitee.id === who.id ||
-  (!!h.owner && h.owner.toLowerCase() === who.login.toLowerCase());
+  (h.owner !== null && h.owner.toLowerCase() === who.login.toLowerCase());
 
 const heldRepo = (h: RepoInvitationHeld) => {
   const i = h.repo.indexOf("/");
@@ -324,7 +333,7 @@ async function held(
   id: number,
 ): Promise<RepoInvitationHeld | null> {
   const [h] = await accountStub(c.env, who.login).repoInvitations(id);
-  return h && mayAnswer(h, who) ? h : null;
+  return h !== undefined && mayAnswer(h, who) ? h : null;
 }
 
 /**
@@ -335,7 +344,7 @@ async function acceptInvitation(c: V3Ctx): Promise<Response> {
   ownCredential(c);
   const id = idParam(c.params.invitation_id);
   const h = await held(c, await invitee(c), id);
-  if (!h) return ghFail(404, "Not Found");
+  if (h === null) return ghFail(404, "Not Found");
   const by: Actor = {
     repo: h.repo,
     name: c.actor.name,
@@ -352,7 +361,7 @@ async function acceptInvitation(c: V3Ctx): Promise<Response> {
       accountStub(c.env, l).dropRepoInvitation(id),
     ),
   );
-  if (!inv) ghFail(404, "Not Found");
+  if (inv === null) ghFail(404, "Not Found");
   return noContent();
 }
 
@@ -361,7 +370,7 @@ async function declineInvitation(c: V3Ctx): Promise<Response> {
   ownCredential(c);
   const id = idParam(c.params.invitation_id);
   const h = await held(c, await invitee(c), id);
-  if (!h) return noContent();
+  if (h === null) return noContent();
   await Promise.all([
     repoStub(c.env, h.repo).removeInvitation(id, h.invitee.id),
     ...holders(h.invitee.login, h.owner).map((l) =>
@@ -386,7 +395,11 @@ export async function inviteMemberOrAdd(
   role: "member" | "owner",
   by: EventActor,
 ): Promise<{ added: true } | { invitation: OrgInvitation }> {
-  const ag = await agentOwner(c, a, [c.subject.id || null, org.id]);
+  // An id of 0 is none, as in inviteOrAdd.
+  const ag = await agentOwner(c, a, [
+    c.subject.id === 0 ? null : c.subject.id,
+    org.id,
+  ]);
   if (ag.direct)
     return (
       await setMembership(c.env, org.login, a.login, role, by), { added: true }
@@ -427,12 +440,12 @@ export async function inviteMemberOrAdd(
     await Promise.all([
       accountStub(c.env, org.login).removeOrgInvitation(inv.id),
       ...who
-        .filter((_, i) => ok[i])
+        .filter((_, i) => ok[i] === true)
         .map((l) => accountStub(c.env, l).dropOrgInvitation(inv.id)),
     ]);
     return ghFail(
       422,
-      `${ag.owner && !ok[1] ? ag.owner : a.login} has too many pending invitations (${MAX_HELD_INVITATIONS}); they can accept or decline some first`,
+      `${ag.owner !== null && ok[1] !== true ? ag.owner : a.login} has too many pending invitations (${MAX_HELD_INVITATIONS}); they can accept or decline some first`,
     );
   }
   if (!out.renewed) {
@@ -444,9 +457,10 @@ export async function inviteMemberOrAdd(
       repo: { id: org.id, full_name: org.login, visibility: "private" },
       subject: {
         type: "OrganizationInvitation",
-        title: ag.owner
-          ? `Invitation for ${a.login} to join ${org.login}`
-          : `Invitation to join ${org.login}`,
+        title:
+          ag.owner !== null
+            ? `Invitation for ${a.login} to join ${org.login}`
+            : `Invitation to join ${org.login}`,
         url: `${c.origin}/api/v3/user/memberships/orgs/${org.login}`,
       },
       reason: "invitation",
@@ -506,7 +520,11 @@ function orgInvitationShape(origin: string, inv: OrgInvitation) {
 async function ownedOrg(c: V3Ctx): Promise<OrgRef> {
   const o = accountStub(c.env, c.params.org ?? "");
   const [p, v] = await Promise.all([o.profile(), o.ownerView(c.subject.login)]);
-  if (!p || p.type !== "Organization" || v?.membership?.role !== "owner")
+  if (
+    p === null ||
+    p.type !== "Organization" ||
+    v?.membership?.role !== "owner"
+  )
     return ghFail(404, "Not Found");
   return { id: p.id, login: p.login };
 }
@@ -527,7 +545,7 @@ async function deleteOrgInvitation(c: V3Ctx): Promise<Response> {
   const inv = await accountStub(c.env, org.login).removeOrgInvitation(
     idParam(c.params.invitation_id),
   );
-  if (inv)
+  if (inv !== null)
     await Promise.all(
       holders(inv.login, inv.owner).map((l) =>
         accountStub(c.env, l).dropOrgInvitation(inv.id),
@@ -546,7 +564,7 @@ const heldOrg = (h: OrgInvitationHeld): OrgRef => ({
  * agents'; `?state=` narrows); or an agent's (`/users/:agent/…`, pending only). 1–2 calls (2 more for an agent's).
  */
 async function listUserMemberships(c: V3Ctx): Promise<Response> {
-  if (!c.subject.id) ghFail(401, "Requires authentication");
+  if (c.subject.id === 0) ghFail(401, "Requires authentication");
   const who = await invitee(c);
   const state = c.url.searchParams.get("state");
   const me = accountStub(c.env, who.login);
@@ -558,16 +576,17 @@ async function listUserMemberships(c: V3Ctx): Promise<Response> {
     state === "pending" || c.params.username !== undefined
       ? []
       : await me.memberships();
-  const ids = active.length
-    ? new Map(
-        (
-          await lookupAccounts(
-            c.env,
-            active.map((m) => m.org),
-          )
-        ).map((a) => [a.login.toLowerCase(), a.id]),
-      )
-    : new Map<string, number>();
+  const ids =
+    active.length > 0
+      ? new Map(
+          (
+            await lookupAccounts(
+              c.env,
+              active.map((m) => m.org),
+            )
+          ).map((a) => [a.login.toLowerCase(), a.id]),
+        )
+      : new Map<string, number>();
   return ghJson([
     ...active.map((m) =>
       membershipShape(
@@ -589,7 +608,7 @@ const mayAnswerOrg = (
   who: { id: number; login: string },
 ) =>
   h.invitee.id === who.id ||
-  (!!h.owner && h.owner.toLowerCase() === who.login.toLowerCase());
+  (h.owner !== null && h.owner.toLowerCase() === who.login.toLowerCase());
 
 /** The pending invitation to `org` that `who` may answer: its own first, else an agent's (`?invitee=` picks one). 1 call. */
 async function heldFor(
@@ -600,20 +619,22 @@ async function heldFor(
   const all = (
     await accountStub(c.env, who.login).heldOrgInvitations(org)
   ).filter((h) => mayAnswerOrg(h, who));
-  const pick = c.url.searchParams.get("invitee")?.toLowerCase();
+  const pick = query(c.url, "invitee")?.toLowerCase();
   return (
     all.find((h) =>
-      pick ? h.invitee.login.toLowerCase() === pick : h.invitee.id === who.id,
-    ) ?? (pick ? null : all.length === 1 ? all[0]! : null)
+      pick === undefined
+        ? h.invitee.id === who.id
+        : h.invitee.login.toLowerCase() === pick,
+    ) ?? (pick === undefined && all.length === 1 ? all[0]! : null)
   );
 }
 
 /** `GET /user/memberships/orgs/:org`: the caller's membership, active, or pending (an invitation). 1–2 calls. */
 async function getUserMembership(c: V3Ctx): Promise<Response> {
-  if (!c.subject.id) ghFail(401, "Requires authentication");
+  if (c.subject.id === 0) ghFail(401, "Requires authentication");
   const who = await invitee(c);
   const h = await heldFor(c, who, c.params.org ?? "");
-  if (h)
+  if (h !== null)
     return ghJson(
       membershipShape(c.origin, heldOrg(h), h.invitee, h.role, "pending"),
     );
@@ -623,7 +644,7 @@ async function getUserMembership(c: V3Ctx): Promise<Response> {
           (x) => x.org.toLowerCase() === (c.params.org ?? "").toLowerCase(),
         )
       : undefined;
-  if (!m) return ghFail(404, "Not Found");
+  if (m === undefined) return ghFail(404, "Not Found");
   const [o] = await lookupAccounts(c.env, [m.org]);
   return ghJson(
     membershipShape(
@@ -645,7 +666,7 @@ async function acceptOrgInvitation(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   if (b.state !== "active") ghFail(422, "state must be active");
   const h = await heldFor(c, await invitee(c), c.params.org ?? "");
-  if (!h) return ghFail(404, "Not Found");
+  if (h === null) return ghFail(404, "Not Found");
   const actor: EventActor = {
     id: c.subject.id,
     login: c.subject.login,
@@ -660,13 +681,13 @@ async function acceptOrgInvitation(c: V3Ctx): Promise<Response> {
     holders(h.invitee.login, h.owner).map((l) =>
       accountStub(c.env, l).dropOrgInvitation(
         h.id,
-        inv && l.toLowerCase() === h.invitee.login.toLowerCase()
+        inv !== null && l.toLowerCase() === h.invitee.login.toLowerCase()
           ? { org: h.org, role: inv.role }
           : undefined,
       ),
     ),
   );
-  if (!inv) return ghFail(404, "Not Found");
+  if (inv === null) return ghFail(404, "Not Found");
   return ghJson(
     membershipShape(c.origin, heldOrg(h), h.invitee, inv.role, "active"),
   );
@@ -676,7 +697,7 @@ async function acceptOrgInvitation(c: V3Ctx): Promise<Response> {
 async function declineOrgInvitation(c: V3Ctx): Promise<Response> {
   ownCredential(c);
   const h = await heldFor(c, await invitee(c), c.params.org ?? "");
-  if (!h) return noContent();
+  if (h === null) return noContent();
   await Promise.all([
     accountStub(c.env, h.org).removeOrgInvitation(h.id, h.invitee.id),
     ...holders(h.invitee.login, h.owner).map((l) =>

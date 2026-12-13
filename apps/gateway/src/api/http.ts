@@ -20,13 +20,19 @@ export const fail = (
   throw new HttpError(status, message, extra);
 };
 
+/** A request header, where it's read: missing and empty are both unset, undefined. */
+export const header = (req: Request, name: string): string | undefined => {
+  const v = req.headers.get(name);
+  return v === null || v === "" ? undefined : v;
+};
+
 /** Cookie-authenticated writes must be JSON and same-origin (CSRF). */
 export function csrf(req: Request, url: URL, a: Authenticated): void {
   if (!a.viaCookie || req.method === "GET" || req.method === "HEAD") return;
-  const origin = req.headers.get("origin");
+  const origin = header(req, "origin");
   if (
     !(req.headers.get("content-type") ?? "").startsWith("application/json") ||
-    (origin && origin !== url.origin)
+    (origin !== undefined && origin !== url.origin)
   )
     fail(403, "cross-site request refused");
 }
@@ -45,8 +51,8 @@ export function parseRole(v: unknown): Role {
 
 export async function body(req: Request): Promise<Record<string, unknown>> {
   try {
-    const v = await req.json();
-    if (v && typeof v === "object" && !Array.isArray(v))
+    const v: unknown = await req.json();
+    if (typeof v === "object" && v !== null && !Array.isArray(v))
       return v as Record<string, unknown>;
   } catch {
     // fall through

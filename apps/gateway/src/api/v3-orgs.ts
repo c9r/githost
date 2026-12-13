@@ -24,7 +24,7 @@ import { actorOf, type EventActor } from "../events/emit";
 import type { AccountRef } from "../registry";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
 import { inviteMemberOrAdd } from "./v3-invitations";
-import { repoShape, simpleUser } from "./shapes";
+import { repoShape, simpleUser, textOrNull } from "./shapes";
 import { descriptionOf } from "./v3-repos";
 import {
   ghBody,
@@ -89,7 +89,9 @@ async function person(
   const [a] = forWrite
     ? await accountsForWrite(c.env, [name])
     : await lookupAccounts(c.env, [name]);
-  return a && a.type !== "Organization" ? a : ghFail(404, "Not Found");
+  return a !== undefined && a.type !== "Organization"
+    ? a
+    : ghFail(404, "Not Found");
 }
 
 const userOf = (c: V3Ctx, a: AccountRef) =>
@@ -111,7 +113,7 @@ async function patchOrg(c: V3Ctx): Promise<Response> {
   const unknown = Object.keys(b).filter(
     (k) => k !== "default_repository_permission",
   );
-  if (unknown.length)
+  if (unknown.length > 0)
     ghFail(422, `unsupported fields: ${unknown.join(", ")}`, {
       errors: unknown.map((field) => ({
         resource: "Organization",
@@ -160,7 +162,9 @@ async function isMember(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, param(c, "org"));
   needMember(v);
   const m = await accountStub(c.env, v.org.login).ownerView(login(c));
-  return m?.membership ? noContent() : ghFail(404, "Not Found");
+  return m !== null && m.membership !== null
+    ? noContent()
+    : ghFail(404, "Not Found");
 }
 
 /** `GET /orgs/:org/memberships/:username` (members). 4 calls. */
@@ -172,8 +176,8 @@ async function getMembership(c: V3Ctx): Promise<Response> {
     accountStub(c.env, v.org.login).ownerView(name),
     person(c, name),
   ]);
-  if (!m?.membership) ghFail(404, "Not Found");
-  return ghJson(membershipShape(c, v.org, a, m!.membership!.role));
+  if (m === null || m.membership === null) return ghFail(404, "Not Found");
+  return ghJson(membershipShape(c, v.org, a, m.membership.role));
 }
 
 /**
@@ -235,7 +239,7 @@ async function createTeam(c: V3Ctx): Promise<Response> {
   needOwner(v);
   const b = await ghBody(c.req);
   const name =
-    typeof b.name === "string" && b.name.trim() && b.name.length <= 100
+    typeof b.name === "string" && b.name.trim() !== "" && b.name.length <= 100
       ? b.name.trim()
       : ghFail(422, "name is required", {
           errors: [{ resource: "Team", field: "name", code: "missing_field" }],
@@ -287,7 +291,7 @@ async function teamMembers(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const slice = ms.slice((p.page - 1) * p.perPage, p.page * p.perPage);
   const ids = new Map(
-    (slice.length
+    (slice.length > 0
       ? await lookupAccounts(
           c.env,
           slice.map((m) => m.login),
@@ -300,9 +304,9 @@ async function teamMembers(c: V3Ctx): Promise<Response> {
     p,
     slice.map((m) => {
       const a = ids.get(m.login.toLowerCase());
-      return a
-        ? userOf(c, a)
-        : simpleUser(c.origin, { login: m.login, type: "User" });
+      return a === undefined
+        ? simpleUser(c.origin, { login: m.login, type: "User" })
+        : userOf(c, a);
     }),
     false,
     ms.length,
@@ -325,7 +329,8 @@ async function getTeamMembership(c: V3Ctx): Promise<Response> {
     findTeam(c, v),
     accountStub(c.env, v.org.login).ownerView(name),
   ]);
-  if (!m?.membership?.teams.includes(String(t.id))) ghFail(404, "Not Found");
+  if (m?.membership?.teams.includes(String(t.id)) !== true)
+    ghFail(404, "Not Found");
   return ghJson(teamMembership(c, v.org.login, param(c, "team_slug"), name));
 }
 
@@ -372,7 +377,7 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
   needMember(v);
   const pg = paging(c.url);
   const after = c.url.searchParams.get("after") ?? "";
-  const skip = after ? 0 : (pg.page - 1) * pg.perPage;
+  const skip = after === "" ? (pg.page - 1) * pg.perPage : 0;
   if (skip + pg.perPage + 1 > 500)
     ghFail(422, "follow the Link header's next to page further");
   const slug = param(c, "team_slug");
@@ -386,12 +391,12 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
       : null) ?? ghFail(404, "Not Found");
   const page = rows.slice(skip, skip + pg.perPage).flatMap((r) => {
     const rn = parseRepo(r.repo);
-    return rn ? [{ rn, role: r.role }] : [];
+    return rn === null ? [] : [{ rn, role: r.role }];
   });
   const more = rows.length > skip + pg.perPage;
   // The org's own tenant (its id) has its repositories' facts.
   const facts = new Map(
-    (page.length
+    (page.length > 0
       ? await tenantStub(c.env, v.org.id).reposByName(
           page.map((x) => x.rn.handle),
         )
@@ -401,7 +406,8 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
   const items = page.map(({ rn, role }) => {
     const f = facts.get(rn.handle.toLowerCase());
     // The name as created (the grant keeps it as typed).
-    const name = f ? f.name.slice(f.name.lastIndexOf("/") + 1) : rn.name;
+    const name =
+      f === undefined ? rn.name : f.name.slice(f.name.lastIndexOf("/") + 1);
     return repoShape(c.origin, {
       ...(f?.id != null ? { id: f.id } : {}),
       owner: { id: v.org.id, login: v.org.login, type: v.org.type },
@@ -418,7 +424,7 @@ async function teamRepos(c: V3Ctx): Promise<Response> {
   const res = pageResponse(c, pg, items, more);
   const link = res.headers.get("link");
   const last = rows[skip + pg.perPage - 1];
-  if (more && link && last)
+  if (more && link !== null && last !== undefined)
     res.headers.set(
       "link",
       link.replace(/<([^>]*)>; rel="next"/, (_m, u: string) => {
@@ -440,7 +446,7 @@ async function teamRepoGrant(c: V3Ctx): Promise<Response> {
   const rn = parseRepo(`${param(c, "owner")}/${param(c, "repo")}`);
   const slug = param(c, "team_slug");
   if (
-    !rn ||
+    rn === null ||
     rn.owner.toLowerCase() !== v.org.login.toLowerCase() ||
     !validTeamSlug(slug)
   )
@@ -450,7 +456,7 @@ async function teamRepoGrant(c: V3Ctx): Promise<Response> {
     const b = await ghBody(c.req);
     const p = b.permission ?? "push";
     role =
-      (typeof p === "string" && FROM_GITHUB[p]) ||
+      (typeof p === "string" ? FROM_GITHUB[p] : undefined) ??
       ghFail(422, "permission must be pull, triage, push, maintain or admin");
   }
   const r = await setTeamGrant(c.env, rn, slug, role, {
@@ -496,7 +502,8 @@ async function createBody(
   return {
     name,
     visibility,
-    description: descriptionOf(b.description) || null,
+    // None, null and "" all leave the repository without one.
+    description: textOrNull(descriptionOf(b.description) ?? ""),
   };
 }
 
@@ -535,7 +542,7 @@ async function create(
     ghFail(403, g.message, g.extra);
   }
   const ref = r as RepoRef;
-  if (b.description)
+  if (b.description !== null)
     await repoStub(c.env, ref.full).editRepo(
       { description: b.description },
       {
