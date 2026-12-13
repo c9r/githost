@@ -14,6 +14,11 @@ import { join, relative } from "node:path";
 
 export const HEADER = "x-githost-web-subrequests";
 
+/** Server islands: rendered by the Worker at /_server-islands/<name>, audited by their component
+ *  (relative to apps/web/src/pages, as the pages are). */
+const ISLAND_FILE = "../components/docs/DocsHeader.astro";
+const ISLANDS = new Map([["/_server-islands/DocsHeader", ISLAND_FILE]]);
+
 /** Each page's ceiling, by its file under apps/web/src/pages. A page not listed fails. */
 export const CEILINGS: Record<string, number> = {
   "-/ui.astro": 2,
@@ -97,6 +102,9 @@ export const CEILINGS: Record<string, number> = {
   "docs/search.astro": 0,
   "docs/search.json.ts": 0,
   "-/docs-missing.astro": 0,
+  // The docs' header, a server island the prerendered pages ask for: signed in, the shell's two
+  // calls (who, the unread dot); signed out, none.
+  [ISLAND_FILE]: 2,
   "signin.astro": 2,
   "signin/claim.astro": 1,
   "signin/refused.astro": 0,
@@ -175,7 +183,10 @@ export function pageRoutes(pagesDir: string) {
 
 /** The recorder run.ts feeds every UI response to. */
 export function budgetRecorder(pagesDir: string) {
-  const { files, match } = pageRoutes(pagesDir);
+  const routes = pageRoutes(pagesDir);
+  const files = [...routes.files, ...ISLANDS.values()];
+  const match = (url: string): string | null =>
+    ISLANDS.get(url.split("?")[0] ?? "") ?? routes.match(url);
   const missing: string[] = []; // responses without the header
   const over: string[] = []; // responses past their page's ceiling
   const unknown = new Set<string>(); // paths no page matches (404s from the catch-all are "404.astro")
