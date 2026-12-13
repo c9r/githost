@@ -126,8 +126,10 @@ GET /api/v3/repos/{owner}/{repo}/push-hooks?per_page=30
 
 ## Not yet
 
-- Hooks judge pushes to branches, not pull requests opened with `refs/for/…`, merges made through
-  the API, or files committed through the web and MCP. Those come next.
+- Hooks judge pushes to branches and files committed through the API, the web and MCP (a commit
+  they refuse answers 422 with the same lines git shows). Merges made through the API, the web or
+  the merge queue, and suggestions applied to a pull request, come next. Pull requests opened with
+  `refs/for/…` are judged when they merge.
 - Hooks can observe and refuse. Effects that land only with the push (`$.stage`), reactions after
   it (`pushed`), and rewriting a push come later.
 - `register.ts` is one file and imports nothing.
