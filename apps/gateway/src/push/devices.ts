@@ -46,24 +46,39 @@ export function getDevice(sql: SqlStorage, id: string): Device | undefined {
 
 /**
  * Add a device, or update the one with this address (a browser re-subscribing keeps its row,
- * name and quiet hours unless given). "full" past MAX_DEVICES.
+ * and its quiet hours unless given). `renews`: the endpoint a renewed subscription replaces
+ * (pushsubscriptionchange), whose row it takes over, name and all. "full" past MAX_DEVICES.
  */
 export function putDevice(
   sql: SqlStorage,
   address: Address,
-  name: string,
+  name: string | undefined,
   quiet: Quiet | undefined,
   now: number,
+  renews?: string | undefined,
 ): Device | "full" {
   const endpoint = endpointOf(address);
-  const had = sql
-    .exec<{ id: string }>("SELECT id FROM devices WHERE endpoint = ?", endpoint)
-    .toArray()[0];
+  const had =
+    sql
+      .exec<{ id: string }>(
+        "SELECT id FROM devices WHERE endpoint = ?",
+        endpoint,
+      )
+      .toArray()[0] ??
+    (renews !== undefined
+      ? sql
+          .exec<{ id: string }>(
+            "SELECT id FROM devices WHERE endpoint = ?",
+            renews,
+          )
+          .toArray()[0]
+      : undefined);
   if (had !== undefined) {
     sql.exec(
-      "UPDATE devices SET address = ?, name = ?, quiet = COALESCE(?, quiet) WHERE id = ?",
+      "UPDATE devices SET endpoint = ?, address = ?, name = COALESCE(?, name), quiet = COALESCE(?, quiet) WHERE id = ?",
+      endpoint,
       JSON.stringify(address),
-      name,
+      name ?? null,
       quiet !== undefined ? JSON.stringify(quiet) : null,
       had.id,
     );
@@ -78,7 +93,7 @@ export function putDevice(
     "INSERT INTO devices (id, endpoint, name, address, quiet, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     id,
     endpoint,
-    name,
+    name ?? "This device",
     JSON.stringify(address),
     quiet !== undefined ? JSON.stringify(quiet) : null,
     now,

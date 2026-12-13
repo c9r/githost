@@ -29,6 +29,24 @@ export interface Session {
   me: Me;
 }
 /** A watch: hear when someone else changes these paths on this branch (docs/api/record.md "Watches"). */
+/** A device that takes pushes (GET /api/v3/user/push/devices; docs/api/push.md). */
+export interface PushDevice {
+  id: string;
+  name: string;
+  channel: string;
+  push_service: string;
+  quiet_hours: { start: string; end: string; time_zone: string } | null;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+/** Whether this instance pushes, and the key a browser subscribes with. */
+export interface PushInfo {
+  enabled: boolean;
+  application_server_key: string | null;
+  max_devices: number;
+}
+
 export interface Watch {
   id: string;
   repository: { full_name: string };
@@ -1385,6 +1403,35 @@ export function api(
     /** The viewer's watches everywhere, by repository then id, each with when it last rang. */
     myWatches: (page = 1) =>
       call<Watch[]>("GET", "/v3/user/watches", { per_page: 100, page }),
+
+    pushInfo: () => call<PushInfo>("GET", "/v3/user/push"),
+    pushDevices: () => call<PushDevice[]>("GET", "/v3/user/push/devices"),
+    /** Subscribe this browser (or update it: the same endpoint is the same device). */
+    addPushDevice: (b: {
+      subscription: unknown;
+      /** Absent when `renews` names the device whose name it keeps. */
+      name?: string;
+      /** The endpoint a renewed subscription replaces (the service worker's pushsubscriptionchange). */
+      renews?: string;
+      quiet_hours?: PushDevice["quiet_hours"];
+    }) => call<PushDevice>("POST", "/v3/user/push/devices", undefined, b),
+    updatePushDevice: (
+      id: string,
+      b: { name?: string; quiet_hours?: PushDevice["quiet_hours"] },
+    ) =>
+      call<PushDevice>(
+        "PATCH",
+        `/v3/user/push/devices/${seg(id)}`,
+        undefined,
+        b,
+      ),
+    removePushDevice: (id: string) =>
+      call<void>("DELETE", `/v3/user/push/devices/${seg(id)}`),
+    testPushDevice: (id: string) =>
+      call<{ result: "sent" | "gone" | "retry" | "refused" }>(
+        "POST",
+        `/v3/user/push/devices/${seg(id)}/test`,
+      ),
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
     /** Code search (`GET /api/v3/search/code`), with text matches. */
