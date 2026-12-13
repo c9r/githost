@@ -1,13 +1,13 @@
 ---
 title: Connect Claude or another app as yourself
-description: Add githost as a connector in Claude or any MCP client, approve it on githost, see what it can do as you, and end it in Settings › Connections.
+description: Add githost as a connector in Claude or any MCP client, approve it on githost, read and decide from the chat as you, and end it in Settings › Connections.
 order: 105
 ---
 
 # Connect Claude or another app as yourself
 
-You can connect an app such as a Claude chat to githost, so it reads your repositories as you:
-where a program stands, files, history, pull requests and code. The app talks to githost's
+You can connect an app such as a Claude chat to githost, so it reads your repositories as you
+(where a program stands, files, history and code) and decides what's asked of you. The app talks to githost's
 [MCP server](mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
@@ -40,18 +40,74 @@ cancel it.
 
 ## What the app can do, and as whom
 
-- **It acts as you.** It reads what you can read, in every repository you can reach, through the
-  MCP server's read tools: `repos`, `record`, `project`, `board`, `decision`, `read_file`,
-  `list_tree`, `log`, `compare`, `pull_request`, `pull_files`, `overlaps`, `search`, `watches` and
-  `notifications`. [The MCP server](mcp.md#the-tools) says what each returns.
-- **It only reads, for now.** Tools that write (committing files, asking and answering decisions)
-  aren't offered to a connected app yet. They're planned, with each act labeled as made through
-  the app.
-- **It reaches nothing else.** Its credential works at `/mcp` only: the API and git refuse it, so it
-  can't push or change settings.
+- **It acts as you.** It reads what you can read, in every repository you can reach, and it can
+  decide a decision that asks you. Its tools:
+
+  | Tool | What it does |
+  |---|---|
+  | `repos` | The repositories you can reach. |
+  | `program_status` | Where a program stands: its status, projects, open decisions and the ones asking you. |
+  | `record` | Reads a repository: a file, a directory, history, or the difference between two commits. |
+  | `project`, `board`, `decision` | One project, its board, one decision. |
+  | `search` | Searches code, commits, issues and pull requests. |
+  | `decide` | Decides a decision that asks you ([below](#decide-from-a-chat)). |
+
+  So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
+  app answers from the repository, with links to the pages on githost.
+- **What it does is yours, and says how it came.** A decision it makes is your commit, in the log
+  and in provenance, and githost labels the commit as made through the app (below). Nothing the app
+  writes can change that label.
+- **It can't change anything else.** It can't commit files, open pull requests or comment. Its
+  credential works at `/mcp` only: the API and git refuse it, so it can't push or change settings.
 - **It stays connected while you use it.** The app refreshes its access by itself. A connection
   ends after 30 days without use, and a year after you made it however it's used. Then connect it
   again from the app.
+
+## Decide from a chat
+
+When an agent asks you to choose (a [decision file](../program/decisions.md) whose `for:` names
+you), you can answer in the chat instead of opening githost. Ask the app "what decisions are
+waiting on me?", then tell it your choice.
+
+**In words.** The app calls `decide` with the decision and the option you chose. githost commits
+`decided: <option>` to the file as you, with the message `Decided: <option>` and two lines it
+writes itself:
+
+```
+Decided: hold
+
+Via: claude-chat
+Via-Client: Claude
+```
+
+`Via-Client` is the app's name, as the consent page showed it. The decision's page then shows it
+decided, by you, in that commit.
+
+**With a tap.** An app that can show interactive views (MCP Apps), such as Claude, shows the decision in the
+chat itself. You see whether it's open, whom it asks and who asked, the question, and each option
+as a button, the recommended one marked. Past four options, the recommended one shows with
+**Other options…**. The reasons, and what each option means, are on the pages after it (‹ ›).
+**Feedback**, **Hand to…** and **Open in githost** open the decision's page on githost.
+
+Tap an option and it's decided: the view says, for example, "hold, committed as you (f41d801)". The
+commit is the same as above, labeled `Via: view`. To change your answer, ask the app to show the
+decision again and tap another option, or open its page on githost.
+
+The view decides exactly what it showed you. It's good for 15 minutes, for the connection that drew
+it, and only for options it showed. If something changed in between, nothing is decided and the
+view says why:
+
+- **"the decision changed since it was shown: show it again"**: someone (or your own earlier tap)
+  changed the decision file after the view drew it. Ask the app to show the decision again, and
+  decide from what it says now.
+- **"that view was drawn for another connection: show the decision again"**: the view came from
+  a different connection than the one asking now, for example after you connected the app again.
+  Ask it to show the decision again.
+
+A decision that doesn't ask you shows its options as a list, with "This one isn't for you to
+decide." If it asks you but you can only read the repository, it says so: ask an admin for write
+access. `decide` refuses both, with the same reasons. [Troubleshooting](troubleshooting.md#the-mcp-server)
+has every message.
 
 ## See and end your connections
 
@@ -63,6 +119,7 @@ the app.
 ## Related
 
 - [The MCP server](mcp.md): the tools, for agents with their own tokens.
+- [Decisions](../program/decisions.md): how a program asks someone to choose.
 - [Tokens, invitations and access](access.md): tokens for git and the API.
 - [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):
   discovery, the client's metadata document, tokens, and `/api/user/connections`, for whoever builds

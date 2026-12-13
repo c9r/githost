@@ -306,6 +306,26 @@ The decision asks you, but answering commits to the repository, and you can only
 admin for write access, or answer in words to someone who can record it.
 [Access](access.md#give-someone-access-to-a-repository)
 
+### `view_decide: the decision changed since it was shown: show it again` (`stale`)
+The decision file changed after the chat's view drew it, perhaps by your own earlier tap, so
+nothing was decided. Ask the app to show the decision again, and decide from what it shows now.
+[Decide from a chat](connect.md#decide-from-a-chat)
+
+### `view_decide: that view was drawn for another connection: show the decision again` (`not_yours`)
+The view came from a different connection than the one answering now, for example one you've
+since ended and connected again. Ask the app to show the decision again.
+[Decide from a chat](connect.md#decide-from-a-chat)
+
+### `binding isn't one githost drew in the last 15 minutes: show the decision again`
+A decision view is good for 15 minutes. Ask the app to show the decision again.
+
+### `option must be one of those shown: <options>`
+The view decides only an option it showed. Show the decision again if its options have changed.
+
+### `unknown tool: <name>`
+The tool isn't offered to you. An app you connected as yourself has the connector's tools only,
+so it can't commit files, for one. [What the app can do](connect.md#what-the-app-can-do-and-as-whom)
+
 ## Related
 
 - [Glossary](glossary.md)
