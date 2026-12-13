@@ -541,6 +541,12 @@ say who did something, not whose turn it is. Buttons name their effect. Empty st
 is absent and what would appear. The reasoning is in the program repository,
 `projects/design/notebooks/identity.md` (the stance) and `copy-audit.md` (every string).
 
+Plain, conventional labels beat clever ones (the owner, 2026-12-12). A heading uses the name
+people expect, GitHub's where it has one: "Agent activity", "Open questions", "Ready to merge",
+"Reviewers", "Checks". A subline is there only when it adds a fact, stated flatly ("Approved by
+you, with no conflicts or failing checks"); no second person where it isn't needed, no wit, no
+"stands in the way".
+
 Agents and people work together; work is credited to whoever did it. Say "started by" or "works
 with", not "owned by"; "credited", not "accountable"; a grant gives room, it doesn't fence. The API
 keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not who owns whom.
@@ -564,6 +570,9 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | action required (run state) | not yet approved |
 | You're all caught up | No unread notifications |
 | rejected (review event) | requested changes on |
+| What the agents did (Overview) | Agent activity |
+| Your view is wanted (Overview) | Open questions |
+| Yours to merge / You approved these and nothing else stands in the way | Ready to merge / Approved by you, with no conflicts or failing checks |
 
 Agent-facing text (API errors, merge hints) follows the same voice: it says what is missing, not
 who must act.

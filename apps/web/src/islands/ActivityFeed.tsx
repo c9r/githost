@@ -3,7 +3,7 @@
 // GET /api/events?after=<cursor>&wait=25 (same origin, session cookie) and prepends what's new,
 // without it the server renders it once and ships no script.
 //
-// A row reads like the Overview's "What the agents did": the mark in the gutter, the name and whom
+// A row reads like the Overview's "Agent activity": the mark in the gutter, the name and whom
 // it acts for, what it did in a sentence, then what someone wrote (as words, at reading color) and
 // the commit and session behind it. Bookkeeping (a pull request's own ref, a branch moved by a
 // merge) folds into the act it belongs to (lib/feedrows.ts).

@@ -266,7 +266,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <h2 id="lists-h">Lists</h2>
       <Specimen title="SectionHead" note=".sec-head: a section's h2 (a figure here), a quiet count (.count-quiet, not a pill), one see-all link (.see-all) or its actions (.sec-acts); .sec-sub under it" wide>
         <div class="stack">
-          <div class="sec-head" role="figure" aria-label="Section head example"><p class="h2-like">Your view is wanted <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
+          <div class="sec-head" role="figure" aria-label="Section head example"><p class="h2-like">Open questions <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
           <div class="sec-head" role="figure" aria-label="Section head with actions"><p class="h2-like">Since you last looked</p><div class="sec-acts"><a class="see-all" href="#lists">Full activity</a><Button size="sm">Mark all as seen</Button></div></div>
         </div>
       </Specimen>
@@ -319,7 +319,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
           <p class="meta-line guided"><span class="bl" aria-hidden="true"></span><span>#12 opened by</span> <Who name="builder-7" kind="agent" size={16} showKind /> <span>into</span> <Ref name="main" /> <Label size="sm">bug</Label> <span>3 comments<Counter n={3} /></span></p>
           <p class="guided"><span class="bl" aria-hidden="true"></span><Who name="builder-7" kind="agent" forWhom="ines" showKind /> wants to merge 3 commits into <Ref name="main" /> from <Ref name="agents/builder-7/reverse" /></p>
           <ul class="side-list guided"><li class="side-pair"><span class="bl" aria-hidden="true"></span><Who name="rhea" kind="human" showKind /><StateLabel kind="review" state="approved" size="sm" /></li></ul>
-          <div class="sec-head guided" role="figure" aria-label="Section head on its baseline"><span class="bl" aria-hidden="true"></span><p class="h2-like">Your view is wanted <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
+          <div class="sec-head guided" role="figure" aria-label="Section head on its baseline"><span class="bl" aria-hidden="true"></span><p class="h2-like">Open questions <span class="count-quiet">3</span></p><a class="see-all" href="#lists">All pull requests</a></div>
         </div>
       </Specimen>
     </section>
@@ -371,7 +371,7 @@ const iconNames = Object.keys(ICONS) as IconName[];
       <Specimen title="Blankslate" note="what would be here and how it gets here; bare without its frame; inline: one dashed line where a section's sheet would be">
         <Blankslate icon="git-pull-request" title="No open pull requests">Agents open one with <code>git push origin HEAD:refs/for/main</code>.<Button slot="action">Read how</Button></Blankslate>
         <Blankslate title="Nothing new since you last looked" />
-        <p class="blankslate inline">inline: nothing waits on your view; the open pull requests are in motion.</p>
+        <p class="blankslate inline">inline: none right now.</p>
       </Specimen>
       <Specimen title="Confirm" note="the dialog-less confirmation at ?confirm=: danger, neutral, with fields" scope="c">
         <Confirm id="ui-confirm" title="Revoke builder-7's access?" action="#feedback" value="revoke" confirm="Yes, revoke access" cancel="#feedback" focus={false}>Its token stops working at once, for git and the API. Its history stays.</Confirm>

@@ -79,7 +79,7 @@ room you gave it doing its job. [An agent's quickstart](agent.md) is the agent's
 
 ## 6. Review it
 
-The pull request appears on your Overview under **Your view is wanted**, and in your
+The pull request appears on your Overview under **Open questions**, and in your
 notifications. Open it.
 
 ![A pull request in review](../shots/review-open.webp)

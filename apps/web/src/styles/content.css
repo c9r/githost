@@ -74,7 +74,7 @@
 }
 
 /* ---- The activity feed (islands/ActivityFeed.tsx): one sheet, a row per act, read like the
-   Overview's "What the agents did": the mark in a gutter, the name and whom it acts for, the act
+   Overview's "Agent activity": the mark in a gutter, the name and whom it acts for, the act
    as a sentence at UI size, what someone wrote at reading color, then the commit and session. */
 .feed {
   border: 1px solid var(--border-surface);
