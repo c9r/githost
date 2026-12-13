@@ -1,7 +1,8 @@
 // The record summary (docs/api/record.md "Record"): a program repository's status, projects, branches,
 // notes, activity and "for you" lines, in one Repo DO read. Only a repository with `.githost/` on
-// its default branch has one; its places come from `.githost/config` (crates/engine/src/config.rs),
-// and a place without a key is left out. The engine computes it (crates/engine/
+// its default branch has one; its places come from `.githost/config` (crates/engine/src/config.rs):
+// any directory holding a `status:` or `plan:` file is a project, and a place without a key is
+// left out (`branch:` alone has a default, `project/{name}`). The engine computes it (crates/engine/
 // src/record.rs) from the alarm after ref updates, coalesced: the first update arms the pass
 // RECORD_DELAY_MS ahead and later ones ride along, so a burst of pushes costs one compute and the
 // summary trails a push by seconds. A compute is 1 engine call + ≤1 D1 query (the authors'

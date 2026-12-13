@@ -5,9 +5,12 @@
 //! `{head: ref|null, tips: [[name, oid]]}` → `{githost, config, built_from,
 //! ref, status, projects, notes, branches, branches_total, activity, for_you}`. Only a repository
 //! with a `.githost/` folder on its default branch has a record: without one the answer is
-//! `{githost: false}`. Its places come from `.githost/config` (config.rs): `status:` (a file, or
-//! files tried in order) and `projects:` (folders). A missing key, or a config that doesn't parse,
-//! leaves that section out (null): no defaults, no guessing. `tips` are the branches
+//! `{githost: false}`. Its places come from `.githost/config` (config.rs): `status:` and `plan:`
+//! (a file name, or names tried in order). Any directory holding one is a project, at any depth,
+//! the root included; `projects: {include, exclude}` globs narrow which count, and the old
+//! `projects: [folder/]` is ignored with a warning. A project's branch is `branch:`, by default
+//! `project/{name}`. Any other missing key, or a config that doesn't parse, leaves that section
+//! out (null), with no guessing. `tips` are the branches
 //! (`refs/heads/*`). Commits are `{sha, subject, at, author: {name, email}, merge?}`; the
 //! gateway maps authors to accounts.
 //!
