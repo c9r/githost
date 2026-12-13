@@ -326,21 +326,20 @@ export function settledSteps<
   steps: S[];
 }): S[] {
   if (job.status !== "completed") return job.steps;
-  return job.steps.map(
-    (s) =>
-      (s.status === "completed"
-        ? s
-        : {
-            ...s,
-            status: "completed",
-            conclusion:
-              s.status === "queued"
-                ? "skipped"
-                : job.conclusion === "cancelled"
-                  ? "cancelled"
-                  : "failure",
-            completed_at: s.status === "queued" ? null : job.completed_at,
-          }) as S,
+  return job.steps.map((s) =>
+    s.status === "completed"
+      ? s
+      : {
+          ...s,
+          status: "completed",
+          conclusion:
+            s.status === "queued"
+              ? "skipped"
+              : job.conclusion === "cancelled"
+                ? "cancelled"
+                : "failure",
+          completed_at: s.status === "queued" ? null : job.completed_at,
+        },
   );
 }
 /** What a run's title says: what ran (display_title) when it says more than the workflow's name. */

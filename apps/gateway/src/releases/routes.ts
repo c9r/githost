@@ -108,12 +108,7 @@ async function withHtml(
     // Root-relative, as README links are: right on this host's pages whichever origin served them.
     origin: "",
     issues: new Map(kinds.map((k) => [k.number, k.pull])),
-    accounts: new Map(
-      accounts.map((a) => [
-        a.login.toLowerCase(),
-        a.type as "User" | "Bot" | "Organization",
-      ]),
-    ),
+    accounts: new Map(accounts.map((a) => [a.login.toLowerCase(), a.type])),
     commits: new Map(
       Object.entries(out.commits ?? {}).filter(
         (e): e is [string, string] => !!e[1],

@@ -3761,7 +3761,7 @@ async function main() {
             `${route}: no ceiling (unaudited route)`,
           );
           expect(
-            n <= ceiling!,
+            n <= ceiling,
             `${route}: ${n} subrequests, ceiling ${ceiling}`,
           );
         }
@@ -3793,10 +3793,10 @@ async function main() {
           await new Promise((r) => setTimeout(r, 100));
         expect(!alive(), "serve still running 15 s after SIGTERM");
         serverPid = null;
-        expect(!existsSync(state!), `left ${state} behind`);
+        expect(!existsSync(state), `left ${state} behind`);
         await new Promise((r) => setTimeout(r, 1000));
         expect(
-          !existsSync(state!),
+          !existsSync(state),
           `${state} came back after serve stopped (a child still writing)`,
         );
       },

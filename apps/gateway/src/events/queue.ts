@@ -140,9 +140,9 @@ export const ROUTES: Route[] = [
     delaySeconds: INDEX_DELAY_S,
     wants: (b) => {
       if (!isRepoEvent(b)) return false;
-      if (b.type === "repository") return (b as RepoEvent).action === "created";
+      if (b.type === "repository") return b.action === "created";
       if (b.type !== "push") return false;
-      const p = (b as RepoEvent).payload as {
+      const p = b.payload as {
         ref?: string;
         deleted?: boolean;
         default_branch?: string | null;
@@ -212,16 +212,14 @@ const ownerLogin = (b: QueueBody): string =>
   (isOrgEvent(b)
     ? b.organization.login
     : (() => {
-        const full = (b as RepoEvent | StateMessage).repo.full_name;
+        const full = b.repo.full_name;
         return full.includes("/")
           ? full.slice(0, full.indexOf("/"))
           : "acceptance";
       })()
   ).toLowerCase();
 const carried = (b: QueueBody): number | undefined =>
-  isOrgEvent(b)
-    ? b.organization.tenant
-    : (b as RepoEvent | StateMessage).repo.tenant;
+  isOrgEvent(b) ? b.organization.tenant : b.repo.tenant;
 
 /**
  * Logins a message may give a role to (grants, membership, a site admin's account), lowercased:

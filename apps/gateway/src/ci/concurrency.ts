@@ -282,7 +282,7 @@ export function concurrencyOp(
           "job",
           id,
           run.id,
-          args.group as string,
+          args.group,
           args.cancelInProgress === true,
           now,
         )

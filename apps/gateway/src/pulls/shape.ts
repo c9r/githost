@@ -258,16 +258,11 @@ export function queueEntryJson(
       ? {
           title: e.pr?.title ?? null,
           user: e.pr
-            ? authorUser(
-                c,
-                e.pr.author,
-                e.pr.authorKind as Parameters<typeof authorUser>[2],
-                {
-                  id: e.pr.authorId,
-                  owner: e.pr.owner,
-                  ownerType: e.pr.ownerType,
-                },
-              )
+            ? authorUser(c, e.pr.author, e.pr.authorKind, {
+                id: e.pr.authorId,
+                owner: e.pr.owner,
+                ownerType: e.pr.ownerType,
+              })
             : null,
         }
       : {}),

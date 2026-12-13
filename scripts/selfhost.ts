@@ -297,7 +297,7 @@ if (!cfg.accountId) {
     cfg.accountId = picked.id;
   }
 }
-wr.setAccount(cfg.accountId!);
+wr.setAccount(cfg.accountId);
 say(
   `  ${accounts.find((a) => a.id === cfg.accountId)?.name ?? ""} (${cfg.accountId})`,
 );

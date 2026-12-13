@@ -532,9 +532,7 @@ const handler = {
     budget.label = `queue ${batch.queue} (${batch.messages.length})`;
     const env = budgeted(rawEnv, budget, BINDINGS);
     try {
-      await runWith(budget, () =>
-        handler(batch as MessageBatch<QueueBody>, env),
-      );
+      await runWith(budget, () => handler(batch, env));
     } catch (e) {
       console.error(
         `queue ${batch.queue}: ${(e as Error).message}${e instanceof SubrequestBudgetExceeded ? `: ${budget.log.join(", ")}` : ""}`,

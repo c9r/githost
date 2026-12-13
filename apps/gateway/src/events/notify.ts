@@ -164,7 +164,7 @@ export async function notifyConsumer(
         tenantStub(env, t).readersOf(items, admins) as Promise<Readers>,
     ),
   );
-  const readers: Readers = {} as Readers;
+  const readers: Readers = {};
   for (const r of parts) {
     for (const [k, v] of Object.entries(r))
       if (k !== "behind" && k !== "teams") readers[k] = v as string[];

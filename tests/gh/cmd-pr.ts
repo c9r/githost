@@ -92,7 +92,7 @@ export default async function pr(t: GhCtx) {
     ]);
     const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
     expect(m, `no PR URL in: ${r.stdout}`);
-    n = Number(m![1]);
+    n = Number(m[1]);
     const j = await rest<Pull>(`repos/${full}/pulls/${n}`);
     eq(
       [j.title, j.body, j.state, j.head.ref, j.base.ref, j.user.login],
@@ -397,7 +397,7 @@ export default async function pr(t: GhCtx) {
       ]);
       const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
       expect(m, `no PR URL in: ${r.stdout}\n${r.stderr ?? ""}`);
-      const j = await rest<Pull>(`repos/${full}/pulls/${m![1]}`);
+      const j = await rest<Pull>(`repos/${full}/pulls/${m[1]}`);
       eq(
         [
           j.title,

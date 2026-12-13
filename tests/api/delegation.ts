@@ -247,7 +247,7 @@ export async function run(t: Helpers) {
         (
           await call("GET", `${V}/decisions?for=@me`, {
             ...as(lee),
-            headers: { "if-none-match": tag! },
+            headers: { "if-none-match": tag },
           })
         ).status,
         304,

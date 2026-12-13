@@ -281,10 +281,11 @@ export async function snapshot({
     > = {};
     r.release = release;
     for (const rel of list<{ id: number }>(r.releases)) {
+      const bytes: Rec = {};
       const x = (release[rel.id] = {
         one: await body(`${V}/releases/${rel.id}`),
         assets: await body(`${V}/releases/${rel.id}/assets`),
-        bytes: {} as Rec,
+        bytes,
       });
       for (const a of list<{ name: string; browser_download_url: string }>(
         x.assets,

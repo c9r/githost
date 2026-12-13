@@ -16,14 +16,14 @@ describe("session URLs: the shared vectors", () => {
   it("accepts each valid case, normalized", () => {
     expect(vectors.valid.length).toBeGreaterThan(10);
     for (const c of vectors.valid) {
-      const i = input(c.input as Input);
+      const i = input(c.input);
       expect(validateSession(i), i).toEqual({ ok: true, href: c.href || i });
     }
   });
   it("refuses each invalid case, for its reason", () => {
     expect(vectors.invalid.length).toBeGreaterThan(20);
     for (const c of vectors.invalid) {
-      const i = input(c.input as Input);
+      const i = input(c.input);
       expect(validateSession(i), i).toEqual({ ok: false, reason: c.reason });
     }
   });

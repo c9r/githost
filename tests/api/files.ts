@@ -575,7 +575,7 @@ export async function run(t: Helpers): Promise<void> {
       const row = rec.activity.find((a) => a.sha === made);
       expect(row, `activity has ${made}: ${JSON.stringify(rec.activity)}`);
       eq(
-        [row!.subject, row!.author.login, row!.author.kind],
+        [row.subject, row.author.login, row.author.kind],
         ["Status: the board is wired", w.name, "agent"],
         "activity row",
       );

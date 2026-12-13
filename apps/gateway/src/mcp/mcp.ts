@@ -198,8 +198,7 @@ export async function mcp(
 
   // The protocol revision: the handshake for 2025 clients; the header and _meta for 2026.
   const hv = req.headers.get("mcp-protocol-version");
-  const mv =
-    typeof meta[PV_META] === "string" ? (meta[PV_META] as string) : null;
+  const mv = typeof meta[PV_META] === "string" ? meta[PV_META] : null;
   let version: string;
   if (method === "initialize") version = "handshake";
   else if (hv !== null) {

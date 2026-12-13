@@ -479,17 +479,13 @@ export const issueRoutes: Route[] = [
       const v =
         c.req.headers.get("content-length") === "0"
           ? {}
-          : await body(c.req).catch(() => ({}) as Record<string, unknown>);
+          : await body(c.req).catch(() => ({}));
       unwrap(
         await write(c, {
           op: "lock",
           n,
           locked: true,
-          reason:
-            (nullStr(v.lock_reason, "lock_reason", 40) as
-              | string
-              | null
-              | undefined) ?? null,
+          reason: nullStr(v.lock_reason, "lock_reason", 40) ?? null,
         }),
       );
       return reply(null, 204);

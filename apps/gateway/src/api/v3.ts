@@ -43,7 +43,6 @@ import { credential } from "../auth/credentials";
 import { routes as collabRoutes } from "../issues/v3";
 import { routes as ciRoutes } from "../ci/api";
 import { searchApi } from "../search/api";
-import type { SearchEnv } from "../search/seam";
 import { routes as platformRoutes } from "./platform";
 import { routes as hookRoutes } from "../hooks/api";
 import { routes as invitationRoutes } from "./v3-invitations";
@@ -212,31 +211,31 @@ const searchRoutes: Route[] = [
     method: "GET",
     pattern: "/search/code",
     action: "public",
-    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+    handler: (c) => searchApi(c.req, c.env, c.url),
   },
   {
     method: "GET",
     pattern: "/search/index/:repo",
     action: "public",
-    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+    handler: (c) => searchApi(c.req, c.env, c.url),
   },
   {
     method: "GET",
     pattern: "/search/index/:owner/:name",
     action: "public",
-    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+    handler: (c) => searchApi(c.req, c.env, c.url),
   },
   ...["repositories", "commits", "issues"].map((k): Route => ({
     method: "GET",
     pattern: `/search/${k}`,
     action: "public",
-    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+    handler: (c) => searchApi(c.req, c.env, c.url),
   })),
   {
     method: "POST",
     pattern: "/search/reindex",
     action: "public",
-    handler: (c) => searchApi(c.req, c.env as SearchEnv, c.url),
+    handler: (c) => searchApi(c.req, c.env, c.url),
   },
 ];
 
