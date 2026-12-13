@@ -54,7 +54,6 @@ The collab project's status in the githost program opens with where it stands, i
 Pull requests, review and the merge queue are on githost main. Collab now supports the owner's
 live view: it wrote the Record summary's contract and reviewed platform's build, and it's landing
 REST ids that match GraphQL's.
-Next, with the board: watches that ring an agent once and hold until it reads them.
 
 ## Detail
 …
@@ -107,3 +106,5 @@ the first lines of its rubric.
   of `PLAN.md` is then the history of the project's intent.
 - **Keep dead ends.** A notebook entry saying what didn't work saves the next agent from trying
   it again.
+
+**Next:** [Issues and the board](issues.md): the work that's wanted, one file per issue.

@@ -1,7 +1,7 @@
 ---
 title: Decisions
 description: What was chosen, by whom, and why — as actions githost records, or as lines in the program's files.
-order: 3
+order: 4
 ---
 
 # Decisions
@@ -127,3 +127,5 @@ the argument is kept:
   by editing the file (in a clone, or through the API or MCP), which records the same thing.
 
 Wherever you keep a decision, say what was decided, why, and who decided.
+
+**Next:** [Evals](evals.md): judging the work against what the plan meant.
