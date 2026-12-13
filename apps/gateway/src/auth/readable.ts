@@ -19,6 +19,7 @@ import type {
 } from "../search/meta";
 import { can, type RepoPolicy, type Subject } from "./can";
 import { tenantStub } from "../env";
+import { query } from "../d1";
 import { homeTenant } from "../events/tenant-reads";
 import type { Reader } from "../events/feed";
 
@@ -182,9 +183,13 @@ async function searchNamed(
   named: string[],
 ): Promise<{ total: number; rows: (MetaRepoRow & { score: number })[] }> {
   const names = named.slice(0, 5);
-  const { results } = await env.DB_ACCOUNTS.prepare(NAMED_REPOS)
-    .bind(JSON.stringify(names))
-    .all<{ handle: string; tenant: number }>();
+  // Through the request's session (src/d1.ts): it honors the caller's bookmark, so a repository
+  // created a moment ago is found.
+  const results = await query<{ handle: string; tenant: number }>(
+    env,
+    "accounts",
+    { sql: NAMED_REPOS, params: [JSON.stringify(names)] },
+  );
   const by = new Map<number, string[]>();
   for (const r of results)
     by.set(r.tenant, [...(by.get(r.tenant) ?? []), r.handle]);

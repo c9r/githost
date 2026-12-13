@@ -113,6 +113,7 @@ import {
   accountsForWrite,
   directoryRepoPage,
   registryWrite,
+  signinIdentities,
 } from "./registry-client";
 import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
@@ -1392,7 +1393,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         // A person's sign-in identities (provider, issuer, subject, email, times): no secret is stored.
         identities:
           a!.type === "User"
-            ? (await registry(env).signinIdentities(a!.login)).map((i) => ({
+            ? (await signinIdentities(env, a!.login)).map((i) => ({
                 provider: i.provider,
                 issuer: i.issuer,
                 subject: i.subject,

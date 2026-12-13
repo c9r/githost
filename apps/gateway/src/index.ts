@@ -553,6 +553,9 @@ const handler = {
     res = await answerStranger(req, env, res);
     const out = new Response(res.body, res);
     out.headers.set("x-githost-subrequests", String(budget.used));
+    // Calls to the Registry DO, when there were any: no read may make one (tests/api's audit).
+    const reg = budget.log.filter((w) => w.startsWith("REGISTRY.")).length;
+    if (reg > 0) out.headers.set("x-githost-registry", String(reg));
     if (bm !== null) out.headers.set(BOOKMARK_HEADER, bm);
     return out;
   },

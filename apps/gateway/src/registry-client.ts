@@ -2,7 +2,7 @@
 // session (src/d1.ts), one query each; writes through the Registry DO, whose answer carries the
 // bookmark the response passes on. Only a write's own checks ask the DO (accountsForWrite).
 
-import { batch, query, type Query, wrote } from "./d1";
+import { query, type Query, wrote } from "./d1";
 import type * as SignIn from "./signin/signin";
 import { settingsFrom } from "./signin/signin-ops";
 import { MAX_IDENTITIES } from "./signin/signin-sql";
@@ -331,19 +331,15 @@ export async function ownersAndAdmins(
 
 /**
  * The instance's sign-in settings (name, join policy, domains, the claim) from D1's copy: one
- * query, no DO, for GET /api/instance (every public front-page view). Until the copy has the
- * Registry's `mirrored` marker (migrations/registry/0006-signin-mirror.sql: just after an upgrade,
- * or a database the mirror hasn't reached), the Registry answers instead.
+ * query, no DO, for GET /api/instance (every public front-page view). A setting the copy doesn't
+ * have is its default: a new instance's, before the Registry's first write reaches D1 (admission
+ * and the claim are decided in the Registry, never from this).
  */
-export async function signinSettings(
-  env: Parameters<typeof registry>[0],
-): Promise<SignIn.Settings> {
+export async function signinSettings(env: object): Promise<SignIn.Settings> {
   const rows = await query<{ key: string; value: string }>(env, "accounts", {
     sql: "SELECT key, value FROM SignInSetting",
     params: [],
   });
-  if (!rows.some((r) => r.key === "mirrored"))
-    return registry(env).signinSettings();
   const by = new Map(rows.map((r) => [r.key, r.value]));
   return settingsFrom((k) => {
     const v = by.get(k);
@@ -390,22 +386,13 @@ export async function signinUnchanged(
   }
 }
 
-/** A person's linked identities from D1's copy, oldest first (the Registry's until the copy is marked mirrored). One D1 batch. */
+/** A person's linked identities from D1's copy, oldest first. One D1 query, no DO. */
 export async function signinIdentities(
-  env: Parameters<typeof registry>[0],
+  env: object,
   login: string,
 ): Promise<SignIn.IdentityVal[]> {
-  const markedQuery: Query<{ m: number }[]> = {
-    sql: "SELECT 1 AS m FROM SignInSetting WHERE key = 'mirrored'",
-    params: [],
-  };
-  const identitiesQuery: Query<SignIn.IdentityVal[]> = {
+  return query<SignIn.IdentityVal>(env, "accounts", {
     sql: `SELECT provider, issuer, subject, login, email, createdAt, lastUsedAt FROM SignInIdentity WHERE loginLc = ? ORDER BY createdAt LIMIT ${MAX_IDENTITIES}`,
     params: [login.toLowerCase()],
-  };
-  const [marked, rows] = await batch(env, "accounts", [
-    markedQuery,
-    identitiesQuery,
-  ] as const);
-  return marked.length > 0 ? rows : registry(env).signinIdentities(login);
+  });
 }
