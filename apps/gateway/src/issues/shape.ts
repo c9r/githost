@@ -57,18 +57,19 @@ export function issueJson(c: C, i: IssueData) {
   const assignees = i.assignees.map((a) => user(c, a.login, a.kind));
   return {
     id: i.number,
-    node_id: nodeId(i.pull ? "PullRequest" : "Issue", c.node, i.number),
+    node_id: nodeId(i.pull === 1 ? "PullRequest" : "Issue", c.node, i.number),
     url,
     repository_url: c.apiBase,
     labels_url: `${url}/labels{/name}`,
     comments_url: `${url}/comments`,
     events_url: `${url}/events`,
-    html_url: `${c.htmlBase}/${i.pull ? "pull" : "issues"}/${i.number}`,
+    html_url: `${c.htmlBase}/${i.pull === 1 ? "pull" : "issues"}/${i.number}`,
     number: i.number,
     state: i.state,
     state_reason: i.stateReason,
     title: i.title,
-    body: i.body || null,
+    // The row keeps no body as ""; GitHub's JSON says null.
+    body: i.body === "" ? null : i.body,
     user: authorUser(c, i.author, i.authorKind, {
       id: i.authorId,
       owner: i.authorOwner,
@@ -77,11 +78,12 @@ export function issueJson(c: C, i: IssueData) {
     labels: i.labels.map((l) => labelJson(c, l)),
     assignee: assignees[0] ?? null,
     assignees,
-    milestone: i.milestoneRow ? milestoneJson(c, i.milestoneRow) : null,
+    milestone:
+      i.milestoneRow === null ? null : milestoneJson(c, i.milestoneRow),
     locked: i.locked === 1,
     active_lock_reason: null,
     comments: i.comments,
-    ...(i.pull
+    ...(i.pull === 1
       ? {
           pull_request: {
             url: `${c.apiBase}/pulls/${i.number}`,
@@ -166,26 +168,26 @@ export function issueEventJson(
       null,
     commit_url: null,
     created_at: iso(e.at),
-    ...(d.label ? { label: d.label } : {}),
-    ...(d.assignee
+    ...(d.label !== undefined ? { label: d.label } : {}),
+    ...(typeof d.assignee === "string"
       ? {
           assignee: user(
             c,
-            d.assignee as string,
+            d.assignee,
             (d.assignee_kind as Kind | undefined) ?? null,
           ),
         }
       : {}),
-    ...(d.requested_reviewer
+    ...(typeof d.requested_reviewer === "string"
       ? {
           requested_reviewer: user(
             c,
-            d.requested_reviewer as string,
+            d.requested_reviewer,
             (d.requested_reviewer_kind as Kind | undefined) ?? null,
           ),
         }
       : {}),
-    ...(renamed ? { rename: { from: renamedFrom } } : {}),
+    ...(renamed !== undefined ? { rename: { from: renamedFrom } } : {}),
     ...(d.milestone !== undefined
       ? { milestone: { number: d.milestone } }
       : {}),
@@ -198,7 +200,7 @@ export function issueEventJson(
           },
         }
       : {}),
-    ...(e.event === "cross-referenced" && d.source
+    ...(e.event === "cross-referenced" && d.source !== undefined
       ? { source: crossSource(c, d.source as CrossSource, live) }
       : {}),
     ...(e.event.startsWith("review_thread_")
@@ -209,21 +211,24 @@ export function issueEventJson(
       ? { decision: decisionEventJson(c, d) }
       : {}),
     // The merge queue (pulls/queue.ts): GraphQL's AddedToMergeQueueEvent and RemovedFromMergeQueueEvent fields.
-    ...(e.event === "added_to_merge_queue" && d.enqueuer
-      ? { enqueuer: user(c, d.enqueuer as string, null) }
+    ...(e.event === "added_to_merge_queue" && typeof d.enqueuer === "string"
+      ? { enqueuer: user(c, d.enqueuer, null) }
       : {}),
     ...(e.event === "removed_from_merge_queue"
       ? {
           reason: d.reason ?? null,
           detail: d.detail ?? null,
-          before_commit: d.before_commit ? { sha: d.before_commit } : null,
+          before_commit:
+            typeof d.before_commit === "string"
+              ? { sha: d.before_commit }
+              : null,
         }
       : {}),
-    ...(e.event === "review_requested" && d.delegated_by
+    ...(e.event === "review_requested" && typeof d.delegated_by === "string"
       ? {
           delegated_by: user(
             c,
-            d.delegated_by as string,
+            d.delegated_by,
             (d.delegated_by_kind as Kind | undefined) ?? null,
           ),
         }
@@ -236,7 +241,7 @@ type U = { login: string; type: string };
 /** A decision's timeline entry: who holds it, the chain as users, the note, and the outcome. */
 function decisionEventJson(c: C, d: Record<string, unknown>) {
   const u = (x: unknown) =>
-    x && typeof x === "object"
+    typeof x === "object" && x !== null
       ? user(c, (x as U).login, (x as U).type === "Bot" ? "agent" : "human")
       : null;
   const chain = (Array.isArray(d.chain) ? d.chain : []) as {
@@ -256,7 +261,7 @@ function decisionEventJson(c: C, d: Record<string, unknown>) {
     chain: chain.map((h) => ({ from: u(h.from), to: u(h.to), note: h.note })),
     decided_by: u(d.decided_by),
     outcome: d.outcome ?? null,
-    ...(d.reason ? { reason: d.reason } : {}),
+    ...(typeof d.reason === "string" ? { reason: d.reason } : {}),
   };
 }
 
@@ -278,7 +283,7 @@ function crossSource(c: C, s: CrossSource, live?: Map<number, IssueData>) {
   // From this repository: GitHub's whole issue as it is now (state, state_reason, closed_at, and
   // a pull request's merged_at), so a reader can tell the reference has since merged or closed.
   const now = live?.get(s.number);
-  if (now)
+  if (now !== undefined)
     return {
       type: "issue",
       issue: {
