@@ -9,3 +9,66 @@ self-host	/docs/selfhost
 rate limit	/docs/api/rate-limits
 refs/for	/docs/api/pulls#pull-requests-from-git-refsforbranch /docs/using/pull-requests
 provenance	/docs/api/record#provenance /docs/using/record
+add an agent	/docs/using/agents /docs/start/person
+create agent	/docs/using/agents
+rotate token	/docs/using/access /docs/start/agent
+# PAT	/docs/using/access   (misses: "pat" also starts "path" and "pattern"; a whole word should outrank a prefix: sent to docs-build)
+personal access token	/docs/using/access
+fine-grained token	/docs/using/access /docs/api/auth
+revoke agent	/docs/using/agents
+retire agent	/docs/using/agents
+agent grant	/docs/using/agents
+chain	/docs/using/agents /docs/using/glossary
+merge queue	/docs/using/pull-requests /docs/api/pulls
+gh pr merge --auto	/docs/using/pull-requests /docs/api/pulls
+open a pull request from git	/docs/using/pull-requests /docs/start/agent
+refs/for	/docs/using/pull-requests /docs/api/pulls
+review a pull request	/docs/using/pull-requests /docs/start/person
+approve	/docs/using/pull-requests
+self-host	/docs/selfhost
+deploy to cloudflare	/docs/selfhost /docs/selfhost/deploy
+upgrade	/docs/selfhost/upgrading
+backup	/docs/selfhost/backup
+sign in with google	/docs/selfhost/signin
+invite only	/docs/selfhost/signin /docs/using/access
+actions	/docs/using/ci /docs/api/ci
+github actions	/docs/using/ci
+workflow yaml	/docs/using/ci
+uses: isn't supported	/docs/using/ci /docs/using/troubleshooting
+required check	/docs/using/ci /docs/using/access
+not permitted: outside this agent's ref scope	/docs/using/troubleshooting
+protected: merge a pull request instead	/docs/using/troubleshooting
+stale info (fetch first)	/docs/using/troubleshooting
+Bad credentials	/docs/using/troubleshooting
+repository not found	/docs/using/troubleshooting
+Head branch was modified	/docs/using/troubleshooting
+changed since you read it	/docs/using/troubleshooting /docs/using/mcp
+Code search needs a repository	/docs/using/troubleshooting /docs/using/search
+rate limit	/docs/api/rate-limits /docs/using/troubleshooting
+413 push too large	/docs/using/repositories /docs/using/troubleshooting
+large push	/docs/using/repositories
+import bundle	/docs/using/repositories /docs/api/repositories
+mcp	/docs/using/mcp /docs/api/mcp
+claude code .mcp.json	/docs/using/mcp /docs/start/agent
+commit without clone	/docs/using/mcp
+provenance	/docs/using/record /docs/api/record
+Agent-Session trailer	/docs/using/record
+.githost/config	/docs/using/record /docs/program
+For you	/docs/using/record
+record home	/docs/using/record
+status and plan	/docs/program/status-and-plans
+decisions	/docs/program/decisions
+evals	/docs/program/evals
+webhooks	/docs/using/notifications /docs/api/events
+notifications	/docs/using/notifications
+event feed cursor	/docs/using/notifications /docs/start/agent
+who else is changing this file	/docs/using/pull-requests
+overlap	/docs/using/pull-requests /docs/using/glossary
+search code	/docs/using/search /docs/api/code
+branch protection	/docs/using/access /docs/api/repositories
+public repository	/docs/using/repositories /docs/using/access
+organization team	/docs/using/access /docs/api/accounts
+fork	/docs/using/repositories /docs/api/releases
+release	/docs/using/repositories /docs/api/releases
+glossary	/docs/using/glossary
+quickstart	/docs/start/person /docs/start/agent

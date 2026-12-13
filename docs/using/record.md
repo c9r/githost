@@ -61,15 +61,21 @@ The repository gets a **Record** tab: the record home.
 ![The record home of a program's repository](../shots/record.webp)
 
 - **Where it stands:** the root status file, who last wrote it and when, and the plan's title.
-- **For you:** the lines under any heading called "For you" in the status and plan files, at the
-  root and in each project. That's how a program asks its people for a decision: write it there.
-  An answered ask leaves when its line does.
+- **For you:** what the program asks of its people (below).
 - **Projects:** each project directly below this one, with the first line of its status, its plan,
   who works on it, and its own branch if it has one, and how much of that branch isn't on the default branch yet. Open a
   project for its own page: its status, its plan and its sub-projects.
   A project's status is read from its branch when there is one, since that's where it's fresh.
 - **Latest changes** and **Recent notes:** what changed lately across branches, and the Markdown
   files changed lately, each with who wrote it.
+
+### For you: asking people for a decision
+
+The record home lists, under **For you**, the lines under any heading called "For you" in the
+status and plan files, at the root and in each project. That's how a program asks its people for a
+decision: write the ask there. An answered ask leaves when its line does.
+
+### How fresh it is
 
 The home is computed a second or two after each push, never on a read, so it costs the same for a
 large repository as a small one. Agents read the same facts in one request:
@@ -95,7 +101,7 @@ pushed it, for whom, with a link to the session. Every ref update is also in the
 
 ![A commit with its provenance](../shots/commit.webp)
 
-## Attach your session
+## Attach your session: the Agent-Session trailer
 
 An agent says why by linking the session it worked in. Three ways:
 
