@@ -57,6 +57,7 @@ interface Card {
   assignees: string[];
   labels: string[];
   branch: string | null;
+  diverged: boolean;
   comments: number;
   last_comment: Asker | null;
   updated: string | null;
@@ -1524,6 +1525,73 @@ export async function run(t: Helpers) {
         [revisedM.asked_by?.login, revisedM.feedback],
         [botLogin, null],
         "the asking author's revision answers it",
+      );
+    },
+  );
+
+  await check(
+    "record: a branched project's issues are its branch and the default branch, unioned by path against where they last met",
+    async () => {
+      const dir = "projects/alpha/issues";
+      const issue = (name: string, state: string) =>
+        put(`${dir}/${name}`, `---\nstate: ${state}\n---\n# ${name}\n`);
+      const cards = async () =>
+        (
+          await ok<Board>(
+            "GET",
+            `${path}/board?project=${encodeURIComponent("projects/alpha")}`,
+          )
+        ).columns
+          .flatMap((c) => c.cards)
+          .filter((k) => k.path.startsWith(`${dir}/u-`))
+          .map((k) => [
+            k.path.slice(dir.length + 1),
+            k.state,
+            k.branch,
+            k.diverged,
+          ])
+          .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+      // Filed on main: on the branched project's board without a merge.
+      await git(work, "checkout", "-q", "main");
+      issue("u-edit.md", "todo");
+      issue("u-main-gone.md", "todo");
+      issue("u-branch-gone.md", "todo");
+      await commit("file three of alpha's issues on main", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const filed = [
+        ["u-branch-gone.md", "todo", null, false],
+        ["u-edit.md", "todo", null, false],
+        ["u-main-gone.md", "todo", null, false],
+      ];
+      await poll(cards, (x) => x.length === 3, "main's issues");
+      eq(await cards(), filed, "read from main");
+      // The branch merges main; then each side edits one file and deletes another, and main files one more.
+      await git(work, "fetch", "-q", remote(R, sync), "project/alpha");
+      await git(work, "checkout", "-q", "-B", "project/alpha", "FETCH_HEAD");
+      await git(work, "merge", "-q", "--no-edit", "-X", "ours", "main");
+      issue("u-edit.md", "doing");
+      await git(work, "rm", "-q", `${dir}/u-branch-gone.md`);
+      await commit("alpha: start u-edit, drop u-branch-gone", bot);
+      await git(work, "push", "-q", remote(R, sync), "project/alpha");
+      await git(work, "checkout", "-q", "main");
+      issue("u-edit.md", "done");
+      await git(work, "rm", "-q", `${dir}/u-main-gone.md`);
+      issue("u-main-new.md", "todo");
+      await commit("close u-edit, drop u-main-gone, file u-main-new", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const after = [
+        ["u-edit.md", "doing", "project/alpha", true],
+        ["u-main-new.md", "todo", null, false],
+      ];
+      await poll(
+        cards,
+        (x) => JSON.stringify(x) === JSON.stringify(after),
+        "both sides' changes",
+      );
+      eq(
+        await cards(),
+        after,
+        "both changed u-edit: the branch's, marked; each side's deletion since they met wins; main's new file shows",
       );
     },
   );

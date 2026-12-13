@@ -1406,11 +1406,11 @@ mod tests {
         let i = ask(json!({"from": from, "sig": sig, "sources": sources}));
         assert_eq!(i["mode"], "diff");
         assert_eq!(rows(&i), vec![("projects/web/issues/c.md".into(), "issue".into(), "done".into(), json!("project/web"))]);
-        // Main's copy of the project's folder no longer counts while the branch exists.
+        // An issue filed on main after the fork shows too: the folder is the two sides' union.
         let (from, sources) = (i["built_from"].clone(), i["sources"].clone());
         r.commit("projects/web/issues/d.md", "---\nstate: todo\n---\n# Only on main\n", "d on main");
         let i = ask(json!({"from": from, "sig": sig, "sources": sources}));
-        assert_eq!((i["mode"].clone(), rows(&i)), (json!("diff"), vec![]));
+        assert_eq!((i["mode"].clone(), rows(&i)), (json!("diff"), vec![("projects/web/issues/d.md".into(), "issue".into(), "todo".into(), Value::Null)]));
         // The branch goes away: the project reads from main again, by a rebuild.
         r.git(&["branch", "-q", "-D", "project/web"]);
         let i = ask(json!({"from": i["built_from"], "sig": sig, "sources": i["sources"]}));
@@ -1688,6 +1688,114 @@ mod tests {
         let rows: Vec<&str> = v["projects"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
         assert_eq!(rows, vec!["", "design/notes/system"], "the root, and what the globs include below it");
         assert!(glob("**", "a/b") && glob("a/*", "a/b") && !glob("a/*", "a/b/c") && glob("**/vendor/**", "lib/vendor/z") && glob("**/vendor/**", "vendor"));
+    }
+
+    #[test]
+    fn a_branched_projects_issues_are_its_branch_and_main_unioned() {
+        let r = Repo::new("record-union");
+        r.write(".githost/config", "status: STATUS.md\nbranch: project/{name}\nissues: issues/\n");
+        r.write("projects/web/STATUS.md", "# Web\n");
+        let issue = |title: &str, state: &str| format!("---\nstate: {state}\n---\n# {title}\n");
+        for n in ["a", "b", "c", "d", "e"] {
+            r.write(&format!("projects/web/issues/{n}.md"), &issue(n, "todo"));
+        }
+        r.commit("STATUS.md", "# Root\n", "start");
+        r.git(&["checkout", "-q", "-b", "project/web"]);
+        // The branch: files x, changes b, deletes e after merging main once.
+        r.commit("projects/web/issues/x.md", &issue("x", "todo"), "branch files x");
+        r.commit("projects/web/issues/b.md", &issue("b", "doing"), "branch moves b");
+        r.commit("projects/web/issues/c.md", &issue("c", "doing"), "branch moves c");
+        r.git(&["checkout", "-q", "main"]);
+        // Main: files m, changes a, changes c differently, deletes d.
+        r.commit("projects/web/issues/m.md", &issue("m", "todo"), "main files m");
+        r.commit("projects/web/issues/a.md", &issue("a", "done"), "main closes a");
+        r.commit("projects/web/issues/c.md", &issue("c", "done"), "main closes c");
+        r.git(&["rm", "-q", "projects/web/issues/d.md"]);
+        r.git(&["commit", "-q", "-m", "main drops d"]);
+        r.git(&["checkout", "-q", "project/web"]);
+        r.git(&["merge", "-q", "--no-ff", "-m", "merge main", "main", "-X", "ours"]);
+        r.git(&["rm", "-q", "projects/web/issues/e.md"]);
+        r.git(&["commit", "-q", "-m", "branch drops e"]);
+        r.git(&["checkout", "-q", "main"]);
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        let row = |f: &Value| (f["path"].as_str().unwrap().trim_start_matches("projects/web/issues/").to_string(), f["front"]["state"].as_str().unwrap_or("").to_string(), f["branch"].as_str().unwrap_or("main").to_string(), f["diverged"] == true);
+        let i = ask(Value::Null);
+        let got: Vec<_> = i["files"].as_array().unwrap().iter().map(row).collect();
+        let want = |n: &str, s: &str, b: &str, d: bool| (format!("{n}.md"), s.to_string(), b.to_string(), d);
+        assert_eq!(
+            got,
+            vec![
+                // Main closed a, the branch's merge took main's: the same on both sides.
+                want("a", "done", "project/web", false),
+                // Only the branch moved b since the merge base (the merge of main).
+                want("b", "doing", "project/web", false),
+                // The merge kept the branch's c ("ours"). Since the merge, the base is main's tip,
+                // whose c says "done": the branch's "doing" is the change since, so it wins.
+                want("c", "doing", "project/web", false),
+                // Gone: d, which main dropped and the merge took; e, which the branch dropped after it.
+                want("m", "todo", "project/web", false),
+                want("x", "todo", "project/web", false),
+            ],
+            "after a merge of main"
+        );
+        let (from, sig) = (i["built_from"].as_str().unwrap().to_string(), i["sig"].as_str().unwrap().to_string());
+        let sources = i["sources"].clone();
+        // Since the merge: main files n and changes m; the branch changes x; both change b.
+        r.commit("projects/web/issues/n.md", &issue("n", "todo"), "main files n");
+        r.commit("projects/web/issues/m.md", &issue("m", "doing"), "main moves m");
+        r.commit("projects/web/issues/b.md", &issue("b", "review"), "main moves b");
+        r.git(&["checkout", "-q", "project/web"]);
+        r.commit("projects/web/issues/x.md", &issue("x", "done"), "branch closes x");
+        r.commit("projects/web/issues/b.md", &issue("b", "blocked"), "branch blocks b");
+        r.git(&["checkout", "-q", "main"]);
+        let i = ask(json!({"from": from, "sig": sig, "sources": sources}));
+        assert_eq!(i["mode"], "diff", "{i}");
+        let mut got: Vec<_> = i["files"].as_array().unwrap().iter().map(row).collect();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                want("b", "blocked", "project/web", true),
+                want("m", "doing", "main", false),
+                want("n", "todo", "main", false),
+                want("x", "done", "project/web", false),
+            ],
+            "filed on main, changed on either side, and changed on both"
+        );
+        // Each file's time is the commit that made the version read, on whichever side: b's is
+        // the branch's though main changed it later, x's is the branch's alone.
+        let by = |i: &Value| -> Vec<(String, String)> {
+            let mut v: Vec<_> = i["files"].as_array().unwrap().iter().filter(|f| f["kind"] == "issue").map(|f| (row(f).0, f["changed_by"]["subject"].as_str().unwrap_or("?").to_string())).collect();
+            v.sort();
+            v
+        };
+        let times = |names: &[(&str, &str)]| names.iter().map(|(n, s)| (format!("{n}.md"), s.to_string())).collect::<Vec<_>>();
+        assert_eq!(by(&i), times(&[("b", "branch blocks b"), ("m", "main moves m"), ("n", "main files n"), ("x", "branch closes x")]));
+        // A rebuild reads the same, and dates the same.
+        let i = ask(Value::Null);
+        assert_eq!(by(&i), times(&[("a", "main closes a"), ("b", "branch blocks b"), ("c", "branch moves c"), ("m", "main moves m"), ("n", "main files n"), ("x", "branch closes x")]));
+        let mut got: Vec<_> = i["files"].as_array().unwrap().iter().map(row).collect();
+        got.sort();
+        assert_eq!(got.iter().find(|g| g.0 == "b.md").unwrap(), &want("b", "blocked", "project/web", true));
+        assert_eq!(got.iter().find(|g| g.0 == "n.md").unwrap(), &want("n", "todo", "main", false));
+        // Main deletes n, which the branch never had: gone. Main deletes a, which the branch has
+        // unchanged since the merge: gone too.
+        r.git(&["rm", "-q", "projects/web/issues/n.md", "projects/web/issues/a.md"]);
+        r.git(&["commit", "-q", "-m", "main drops n and a"]);
+        let i = ask(Value::Null);
+        let paths: Vec<String> = i["files"].as_array().unwrap().iter().map(|f| row(f).0).collect();
+        assert_eq!(paths, vec!["b.md", "c.md", "m.md", "x.md"]);
     }
 
     #[test]

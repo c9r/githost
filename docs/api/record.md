@@ -339,14 +339,30 @@ rolls up its issues and those of every project below it, in the page's columns. 
 fixed front-matter names: `title` (else the file's first heading, else its name), `assignees` and
 `labels` (a string or a list). 404 without `issues:`, or when `project` names no project.
 
-**Where a project's issues are read.** A project's issues are read from its branch
-(`project/{name}`, or what `branch:` names) whenever that branch exists, the way its status is.
-Otherwise they're read from the default branch. An agent that files or moves an issue on its
-project's branch puts it on the board with that push, with no merge needed. Each card names the
-branch it was read from (`branch`; null for the default branch). The root's issues, and every
-decision, are always read from the default branch: a decision is answered there, so that's where
-it's asked. While a project's branch exists, the default branch's copy of that project's issue
-folder doesn't count, and when the branch is deleted the board goes back to it.
+**Where a project's issues are read.** A project without a branch has its issues read from the
+default branch. A project whose branch exists (`project/{name}`, or what `branch:` names) has
+both: its issue folder is the union of the branch's and the default branch's, file by file. Each
+file is compared with its version where the two last met (their merge base; a missing file is a
+version too):
+- **The same on both sides:** that version, from the branch.
+- **Changed on one side only:** that side's version. An issue filed or moved on the branch shows
+  with that push, with no merge needed. One filed on the default branch shows too.
+- **Deleted on one side only:** gone. The default branch deleting it after the branch forked
+  removes it, and so does the branch deleting it after merging the default branch.
+- **Changed on both sides:** the branch's version, marked `diverged: true`. If the branch deleted
+  it and the default branch changed it, the default branch's version is shown, still marked, so
+  the edit isn't lost silently. A merge that settles it clears the mark.
+
+A file never touched on the other side shows as it is. Each card names the branch it was read
+from (`branch`; null for the default branch). The root's issues, and every decision, are always
+read from the default branch: a decision is answered there, so that's where it's asked. A comment
+is read with its issue. When the branch is deleted, the board goes back to the default branch's
+folder.
+
+The union costs one merge-base lookup per branched project, from ancestry marks the pass
+computes anyway, plus a read of the folder at each of the three commits. A push that leaves a
+branched folder's tree the same on both sides reads nothing more. A folder too large to read
+within the pass's budget rebuilds in pages, like any other.
 
 **A folder's README.** A `README.md` (any case) in an issue folder, or a decision folder, describes
 the folder. It's never a card or a decision. The board's `description` is the page's own issue
@@ -367,6 +383,7 @@ type Card = { path: string; project: string; title: string;
               assignees: string[]; labels: string[];
               updated: string | null;      // when the file last changed (Times, below); null: unknown
               branch: string | null /* read from its project's branch; null: the default branch */;
+              diverged: boolean;           // its project's branch and the default branch both changed it since they last met (Where a project's issues are read)
               comments: number;            // its comments (Conversations, below)
               last_comment: Asker | null;  // the newest comment's author and time; null without one, or unknown
               activity: string | null;     // the later of `updated` and the newest comment's time; null when neither is known
@@ -407,11 +424,12 @@ skipped. What it holds is kept whole, empty values included: `assignees: []`, an
 `assignees:` with no items, are both an empty list.
 
 **Times.** An issue's or comment's `updated` is the author time of the newest commit that
-changed its file, so two issues changed in different pushes keep different times. It isn't the
-time of the push, or of the branch's tip.
+changed its file to the version read, so two issues changed in different pushes keep different
+times. It isn't the time of the push, or of the branch's tip. On a project with a branch, that
+commit may be on either side, and the walk starts from both.
 - **A push** dates each file it changed by the walk of the push's commits.
-- **A rebuild** walks history from the tip, at most 2,000 commits within the index's read
-  budget. A file the walk doesn't reach keeps the time stored for it when its content (title,
+- **A rebuild** walks history from the default branch's tip and each project branch's, at most
+  2,000 commits in all within the index's read budget. A file the walk doesn't reach keeps the time stored for it when its content (title,
   front matter, body) is unchanged.
 - **Otherwise** the time is `null`: unknown, never guessed, and never the tip's. A reader shows
   no time, and the file's git log has it.
@@ -469,6 +487,7 @@ type Conversation = {
   path: string; project: string; title: string;
   front: Record<string, string | string[]>;   // the issue's front matter, whole
   branch: string | null; updated: string | null;   // when the file last changed (Times); null: unknown
+  diverged: boolean;   // both sides changed it since they met (Where a project's issues are read)
   opening: Entry;            // the issue's own text, and who filed it
   count: number;             // all its comments
   comments: Entry[];         // after `cursor`, in conversation order (below), ≤ 50

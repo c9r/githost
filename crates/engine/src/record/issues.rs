@@ -80,8 +80,9 @@ impl Kind {
 /// name, tip). Projects without one, the root and every decision are read at the default branch.
 pub(super) type Sources = BTreeMap<String, (String, ObjectId)>;
 
-/// How index files are read: change it when a file reads differently (2: empty front-matter lists kept; 3: schema files).
-const READING: &str = "3\0";
+/// How index files are read: change it when a file reads differently (2: empty front-matter lists
+/// kept; 3: schema files; 4: a branched project's issues are its branch and main, unioned).
+const READING: &str = "4\0";
 
 /// The places an index is built for, and which projects read their issues from a branch: a change
 /// makes the next pass a rebuild.
@@ -103,14 +104,53 @@ pub(super) fn sig(places: &[(Kind, String)], projects: &[String], sources: &Sour
     format!("{h:016x}")
 }
 
-/// One index file a diff reports: path, project, kind, new and old blob, and for a comment its issue.
+/// One index file a diff reports: path, project, kind, new and old blob, and for a comment its
+/// issue; for a branched project's issue folder, where the new one is read from.
 struct Changed {
     path: String,
     project: String,
     kind: Kind,
     new: Option<ObjectId>,
     old: Option<ObjectId>,
+    from: From,
     issue: Option<String>,
+}
+
+/// Where a file of a branched project's issue folder is read from (`union`): the project's
+/// branch, `main`, or the branch where both changed it since they last met (`diverged`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum From {
+    #[default]
+    Main,
+    Branch,
+    Diverged,
+}
+
+/// A branched project's issue folder as read: each file's path, blob, and the side it comes from.
+type Folder = BTreeMap<String, (ObjectId, From)>;
+
+/// Three-way, by path, against the version where the two last met (`base`; a missing file is a
+/// version too): the side that changed it since wins, and where both did and differ, the
+/// branch's, marked diverged. A file the branch deleted while main changed it shows main's,
+/// marked diverged: a deletion has no card to carry the mark.
+fn union(main: &BTreeMap<String, ObjectId>, branch: &BTreeMap<String, ObjectId>, base: &BTreeMap<String, ObjectId>) -> Folder {
+    let mut out = Folder::new();
+    for path in main.keys().chain(branch.keys()) {
+        let (m, b, o) = (main.get(path), branch.get(path), base.get(path));
+        let pick = if m == b {
+            m.map(|id| (*id, From::Branch))
+        } else if m == o {
+            b.map(|id| (*id, From::Branch))
+        } else if b == o {
+            m.map(|id| (*id, From::Main))
+        } else {
+            b.or(m).map(|id| (*id, From::Diverged))
+        };
+        if let Some(v) = pick {
+            out.insert(path.clone(), v);
+        }
+    }
+    out
 }
 
 /// The issue `path` comments on, if it is a comment: a `*.md` directly in `<dir>/<slug>/` where
@@ -175,13 +215,28 @@ impl Rec<'_> {
         // The branch tips this answer read, for the next pass's diff.
         let read: Map<String, Value> = sources.values().map(|(b, t)| (b.clone(), json!(t.to_string()))).collect();
         let branch_of = |kind: Kind, project: &str| if kind == Kind::Issue { sources.get(project).map(|(b, _)| b.clone()) } else { None };
+        // Where a branched project's file is read from: its branch (named on the file), or main
+        // (no branch), and whether both changed it since they met.
+        let mark = |f: &mut Value, branch: Option<String>, from: Option<From>| {
+            match (branch, from) {
+                (Some(_), Some(From::Main)) | (None, _) => {}
+                (Some(b), _) => f["branch"] = json!(b),
+            }
+            if from == Some(From::Diverged) {
+                f["diverged"] = json!(true);
+            }
+        };
         let at = self.g.find_commit(head)?.time().map(|t| t.seconds).unwrap_or(0) * 1000;
         if let (Some(old), Some(s), None) = (from, prev_sig, cursor)
             && s == now_sig
             && let Some(files) = self.issue_diff(head, old, places, projects, sources, prev_sources)?
         {
             let mut out = Vec::new();
-            for Changed { path, project, kind, new, old, issue } in files {
+            let mut ids = HashMap::new();
+            for Changed { path, project, kind, new, old, issue, from } in files {
+                if let Some(id) = new {
+                    ids.insert(path.clone(), id);
+                }
                 let old_front = old.map(|id| self.front(id)).transpose()?;
                 let mut f = match new {
                     Some(id) => self.file(&path, &project, kind, id, issue.as_deref())?,
@@ -200,8 +255,8 @@ impl Rec<'_> {
                 if old.is_none() {
                     f["new"] = json!(true);
                 }
-                if let Some(b) = branch_of(kind, &project) {
-                    f["branch"] = json!(b);
+                if new.is_some() {
+                    mark(&mut f, branch_of(kind, &project), Some(from));
                 }
                 // A changed decision: did this change add text under "## Feedback"? One more read
                 // of the old blob, for decisions only.
@@ -228,7 +283,10 @@ impl Rec<'_> {
                     o.remove("new");
                 }
             }
-            self.setters(head, Some(old), &mut out, &Seek { added, grew, changed })?;
+            // From every tip read, past the last pass's: a branch's file was changed on the branch.
+            let tips: Vec<ObjectId> = [head].into_iter().chain(sources.values().map(|(_, t)| *t)).collect();
+            let hidden: Vec<ObjectId> = [old].into_iter().chain(prev_sources.values().copied()).collect();
+            self.setters(&tips, &hidden, &mut out, &Seek { added, grew, changed, ids })?;
             let history = self.history(head, old, sources, prev_sources, &out)?;
             return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "history": history}));
         }
@@ -237,17 +295,26 @@ impl Rec<'_> {
         let tree = self.tree_of(head)?;
         let mut all: Vec<(String, String, Kind, ObjectId)> = Vec::new();
         let mut truncated = false;
+        // A branched project's issue files: where each is read from (union).
+        let mut froms: HashMap<String, From> = HashMap::new();
         for (k, d) in places {
             for p in projects {
                 let dir = folder(p, d);
-                let at_tree = match (k, sources.get(p)) {
-                    (Kind::Issue, Some((_, tip))) => self.tree_of(*tip)?,
-                    _ => tree,
-                };
                 let mut listed = Vec::new();
-                match self.entry_path(Some(at_tree), &dir)? {
-                    Some((m, id)) if m.is_tree() => truncated |= !self.list_md(id, &dir, &mut listed)?,
-                    _ => {}
+                match (k, sources.get(p)) {
+                    (Kind::Issue, Some((_, tip))) => match self.folder_of(&dir, head, *tip)? {
+                        Some((f, _)) => {
+                            for (path, (id, from)) in f {
+                                froms.insert(path.clone(), from);
+                                listed.push((path, String::new(), id));
+                            }
+                        }
+                        None => truncated = true,
+                    },
+                    _ => match self.entry_path(Some(tree), &dir)? {
+                        Some((m, id)) if m.is_tree() => truncated |= !self.list_md(id, &dir, &mut listed)?,
+                        _ => {}
+                    },
                 }
                 // Each file's kind and project: the deepest whose folder holds it, read where that project's are.
                 for (path, _, id) in listed {
@@ -276,11 +343,11 @@ impl Rec<'_> {
         let rest: Vec<_> = all.into_iter().filter(|f| cursor.is_none_or(|c| f.0.as_str() > c)).collect();
         let more = rest.len() > MAX_FILES;
         let mut out = Vec::new();
+        let mut ids = HashMap::new();
         for (path, project, kind, id) in rest.into_iter().take(MAX_FILES) {
+            ids.insert(path.clone(), id);
             let mut f = self.file(&path, &project, kind, id, on.get(&path).map(String::as_str))?;
-            if let Some(b) = branch_of(kind, &project) {
-                f["branch"] = json!(b);
-            }
+            mark(&mut f, branch_of(kind, &project), froms.get(&path).copied());
             out.push(f);
         }
         let next = if more { out.last().map(|f| f["path"].clone()) } else { None };
@@ -290,7 +357,8 @@ impl Rec<'_> {
         // And each issue's and comment's last change: its time, which a rebuild must not take
         // from the tip (null when the bounded walk doesn't reach it: unknown, never the tip's).
         let changed: HashSet<String> = out.iter().filter(|f| f["kind"] == "comment" || f["kind"] == "issue").filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
-        self.setters(head, None, &mut out, &Seek { added, changed, ..Seek::default() })?;
+        let tips: Vec<ObjectId> = [head].into_iter().chain(sources.values().map(|(_, t)| *t)).collect();
+        self.setters(&tips, &[], &mut out, &Seek { added, changed, ids, ..Seek::default() })?;
         Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "next": next, "truncated": truncated}))
     }
 
@@ -303,13 +371,18 @@ impl Rec<'_> {
         let mut out: Vec<Changed> = Vec::new();
         for (p, k, d) in projects.iter().flat_map(|p| places.iter().map(move |(k, d)| (p, *k, d))) {
             let dir = folder(p, d);
-            let (nt, ot) = match (k, sources.get(p)) {
-                (Kind::Issue, Some((b, tip))) => {
-                    let Some(was) = prev_sources.get(b) else { return Ok(None) };
-                    (self.tree_of(*tip)?, self.tree_of(*was)?)
+            if let (Kind::Issue, Some((b, tip))) = (k, sources.get(p)) {
+                let Some(was) = prev_sources.get(b) else { return Ok(None) };
+                match self.branched_diff(&dir, p, places, projects, (head, *tip), (old, *was))? {
+                    Some(mut files) => out.append(&mut files),
+                    None => return Ok(None),
                 }
-                _ => (ht, hot),
-            };
+                if out.len() > MAX_FILES || self.budget == 0 || self.entry_budget == 0 {
+                    return Ok(None);
+                }
+                continue;
+            }
+            let (nt, ot) = (ht, hot);
             let sub = |e: Option<(gix::objs::tree::EntryMode, ObjectId)>| e.filter(|(m, _)| m.is_tree()).map(|(_, id)| id);
             let (n, o) = (sub(self.entry_path(Some(nt), &dir)?), sub(self.entry_path(Some(ot), &dir)?));
             if n == o {
@@ -323,7 +396,7 @@ impl Rec<'_> {
                     && pk == k
                     && !out.iter().any(|o| o.path == path)
                 {
-                    out.push(Changed { path, project: p.clone(), kind: pk, new: nb, old: ob, issue: None });
+                    out.push(Changed { path, project: p.clone(), kind: pk, new: nb, old: ob, issue: None, from: From::Main });
                 }
             }
             if k == Kind::Issue {
@@ -366,6 +439,111 @@ impl Rec<'_> {
             }
         }
         Ok(Some(out))
+    }
+
+    /// A branched project's issue folder between two passes: its union now (`now`: main's tip and
+    /// the branch's) against its union then. Skipped, at the cost of the merge bases, when the
+    /// folder is the same tree on both sides and at the base as before. A file that changed only
+    /// where it's read from is reported too, so its card says so. None: rebuild (the budget ran
+    /// out, or an issue file came or went without its comments).
+    fn branched_diff(&mut self, dir: &str, p: &str, places: &[(Kind, String)], projects: &[String], now: (ObjectId, ObjectId), then: (ObjectId, ObjectId)) -> Res<Option<Vec<Changed>>> {
+        let Some((nf, nids)) = self.folder_of(dir, now.0, now.1)? else { return Ok(None) };
+        let Some((of, oids)) = self.folder_of(dir, then.0, then.1)? else { return Ok(None) };
+        let mut out: Vec<Changed> = Vec::new();
+        if nids == oids {
+            return Ok(Some(out));
+        }
+        for path in nf.keys().chain(of.keys().filter(|k| !nf.contains_key(*k))) {
+            let (n, o) = (nf.get(path), of.get(path));
+            if n == o {
+                continue;
+            }
+            if let Some((pk, q)) = place_of(path, places, projects)
+                && q == p
+                && pk == Kind::Issue
+            {
+                let issue = match n {
+                    Some(_) if path.ends_with(".md") => comment_of(path, |c| Ok(nf.contains_key(c)))?,
+                    _ => None,
+                };
+                out.push(Changed { path: path.clone(), project: p.to_string(), kind: pk, new: n.map(|v| v.0), old: o.map(|v| v.0), issue, from: n.map_or(From::Main, |v| v.1) });
+            }
+        }
+        // An issue file that came or went: its comments must come or go with it, else their kind
+        // changes without their being listed: rebuild.
+        for c in &out {
+            if c.new.is_some() == c.old.is_some() || is_readme(&c.path) || !c.path.ends_with(".md") {
+                continue;
+            }
+            let came = c.old.is_none();
+            let prefix = format!("{}/", c.path.trim_end_matches(".md"));
+            let side = if came { &nf } else { &of };
+            for child in side.keys().filter(|k| k.strip_prefix(prefix.as_str()).is_some_and(|rest| !rest.contains('/') && rest.ends_with(".md") && !rest.starts_with('.'))) {
+                if !out.iter().any(|o| &o.path == child && (if came { o.old.is_none() } else { o.new.is_none() })) {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Where `head` and a branch's `tip` last met: of the commits both reach, one that no other
+    /// such commit reaches, found with the date-free marks ahead and behind use (`reach`,
+    /// `beyond`, ≤ MARK_COUNT and MAX_COUNT). None when the walks don't meet within their caps.
+    fn base_of(&mut self, head: ObjectId, tip: ObjectId) -> Res<Option<ObjectId>> {
+        if head == tip {
+            return Ok(Some(head));
+        }
+        let marked = self.reach(head)?;
+        let (_, meet, _) = self.beyond(tip, &marked, super::MAX_COUNT)?;
+        // A meeting commit another one reaches (through the marks) is an older common ancestor.
+        let mut older: HashSet<ObjectId> = HashSet::new();
+        for m in &meet {
+            let mut stack: Vec<ObjectId> = marked.parents.get(m).cloned().unwrap_or_default();
+            while let Some(id) = stack.pop() {
+                if older.insert(id)
+                    && let Some(ps) = marked.parents.get(&id)
+                {
+                    stack.extend(ps.iter().copied());
+                }
+            }
+        }
+        let best = marked.order.iter().find(|id| meet.contains(*id) && !older.contains(*id)).copied();
+        Ok(best.or_else(|| meet.first().copied()))
+    }
+
+    /// The index files under `dir` in a commit's tree (`*.md`, and a schema file), by path; None
+    /// when the budget ran out first.
+    fn files_at(&mut self, commit: Option<ObjectId>, dir: &str) -> Res<Option<BTreeMap<String, ObjectId>>> {
+        let Some(c) = commit else { return Ok(Some(BTreeMap::new())) };
+        let tree = self.tree_of(c)?;
+        let mut listed = Vec::new();
+        if let Some((m, id)) = self.entry_path(Some(tree), dir)?
+            && m.is_tree()
+            && !self.list_md(id, dir, &mut listed)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(listed.into_iter().map(|(p, _, id)| (p, id)).collect()))
+    }
+
+    /// A branched project's issue folder as read: main's and the branch's, unioned against where
+    /// they last met (`union`). Three listings and one merge base; None when the budget ran out.
+    /// Also the folder's tree id on each side and at the base, which a diff compares to skip it.
+    fn folder_of(&mut self, dir: &str, head: ObjectId, tip: ObjectId) -> Res<Option<(Folder, [Option<ObjectId>; 3])>> {
+        let base = self.base_of(head, tip)?;
+        let mut ids = [None; 3];
+        let mut lists = Vec::new();
+        for (i, c) in [Some(head), Some(tip), base].into_iter().enumerate() {
+            if let Some(c) = c {
+                let tree = self.tree_of(c)?;
+                ids[i] = self.entry_path(Some(tree), dir)?.filter(|(m, _)| m.is_tree()).map(|(_, id)| id);
+            }
+            let Some(l) = self.files_at(c, dir)? else { return Ok(None) };
+            lists.push(l);
+        }
+        let (Some(o), Some(b), Some(m)) = (lists.pop(), lists.pop(), lists.pop()) else { return Ok(None) };
+        Ok(Some((union(&m, &b, &o), ids)))
     }
 
     /// Every `*.md` under a tree, recursively, as (path, project placeholder, blob). False when the
@@ -449,12 +627,15 @@ impl Rec<'_> {
     ///   parents; null when not found.
     /// - `feedback_by`, on the paths in `grew`: the commit whose "## Feedback" section is longer
     ///   than in every parent; null when not found.
-    /// - `changed_by`, on the paths in `changed`: the newest commit whose file differs from every
-    ///   parent's; null when not found.
+    /// - `changed_by`, on the paths in `changed`: the commit that made the file the version read
+    ///   (`ids`; it is there and in none of its parents); null when not found. A branched
+    ///   project's file may be read from either side, so not simply the newest change.
     ///
-    /// First the push's range (`from`..head), then history from head, every pending file at once;
-    /// a folder whose tree is a parent's is skipped without reading its files.
-    fn setters(&mut self, head: ObjectId, from: Option<ObjectId>, out: &mut [Value], seek: &Seek) -> Res<()> {
+    /// First the push's range (`tips` less `hidden`), then history from the tips (the default
+    /// branch's and each branched project's), every pending file at once, at most the same number
+    /// of commits however many tips; a folder whose tree is a parent's is skipped without reading
+    /// its files.
+    fn setters(&mut self, tips: &[ObjectId], hidden: &[ObjectId], out: &mut [Value], seek: &Seek) -> Res<()> {
         #[derive(Default)]
         struct Want {
             decided: Option<String>,
@@ -481,13 +662,14 @@ impl Rec<'_> {
             }
         }
         let mut found: HashMap<(String, &str), Value> = HashMap::new();
-        let passes = from.map(|f| (Some(f), SETTER_RANGE)).into_iter().chain([(None, SETTER_HISTORY)]);
+        let range = (!hidden.is_empty()).then_some((hidden, SETTER_RANGE));
+        let passes = range.into_iter().chain([(&[][..], SETTER_HISTORY)]);
         for (hidden, limit) in passes {
             if want.is_empty() {
                 break;
             }
             self.limits(SETTER_TREES, SETTER_ENTRIES);
-            let walk = self.g.rev_walk([head]).with_hidden(hidden).all()?;
+            let walk = self.g.rev_walk(tips.iter().copied()).with_hidden(hidden.iter().copied()).all()?;
             for info in walk.take(limit) {
                 let info = info?;
                 if want.is_empty() || self.budget == 0 || self.entry_budget == 0 {
@@ -551,7 +733,7 @@ impl Rec<'_> {
                                 w.grew = false;
                             }
                         }
-                        if w.changed {
+                        if w.changed && seek.ids.get(&path).is_none_or(|read| *read == id) {
                             found.insert((path.clone(), "changed_by"), self.commit(info.id)?);
                             w.changed = false;
                         }
@@ -781,6 +963,8 @@ struct Seek {
     added: HashSet<String>,
     grew: HashSet<String>,
     changed: HashSet<String>,
+    /// The version of each file read, which `changed_by` must have made.
+    ids: HashMap<String, ObjectId>,
 }
 
 /// The text under a decision's "## Feedback" heading (to the next heading of that level or above),

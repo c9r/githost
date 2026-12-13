@@ -156,6 +156,8 @@ export type Card = {
   updated: string | null;
   /** Read from its project's branch; null: the default branch. */
   branch: string | null;
+  /** Its project's branch and the default branch both changed it since they last met; read from the branch. */
+  diverged: boolean;
   /** The issue its `parent:` names; title null when no issue is there. Null without one. */
   parent: { path: string; title: string | null } | null;
   /** Its direct children, and how many are closed (the schema's last state). Null without any. */
