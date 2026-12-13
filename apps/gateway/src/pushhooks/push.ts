@@ -1,0 +1,474 @@
+// Push hooks on receive-pack (program project/hooks notebooks/design.md): after the engine's check
+// and githost's own policy, before the CAS. The default branch's current registration judges every
+// push (never the pushed commits' own). Subrequests: none when nothing matches; one Loader call when
+// a program hook matches (plus one Repo DO call for the code on a cold isolate); one Loader call
+// when the push registers a new register.ts. All fixed, whatever the push carries.
+import type { Env } from "../env";
+import { ZERO_ID } from "../wire";
+import { mainModule, RUNTIME_VERSION } from "./sandbox";
+import {
+  type Builtins,
+  type EngineChange,
+  type EngineConfig,
+  type EngineGithost,
+  type EngineHooks,
+  type Registration,
+  type RegistrationWrite,
+  type Run,
+  type SandboxInput,
+  type SandboxRef,
+  type SandboxRefResult,
+  type SandboxRegisterResult,
+  type Verdict,
+} from "./types";
+
+/** Matchers, and globs per matcher, at most (crates/engine pushhooks.rs MATCHERS, GLOBS). */
+export const MAX_MATCHERS = 64;
+export const MAX_GLOBS = 32;
+/** The matchers' header, at most (a registration past it is refused when pushed). */
+export const MAX_SPEC = 4096;
+/** The gateway's wall clock on one Loader call. Production's CPU cap is the Loader's `limits`. */
+export const HOOKS_WALL_MS = 5_000;
+/** The Loader's limits on every call: CPU per call, and no subrequests (it has nothing to make them with). */
+export const HOOK_LIMITS = { cpuMs: 50, subRequests: 0 };
+const COMPATIBILITY_DATE = "2026-12-01";
+/** The push option an admin skips the program's hooks with. */
+export const SKIP_OPTION = "githost.hooks";
+const MODULE = "register.ts";
+const BUILTIN = "keep-comments";
+
+// ---- the matchers sent to the engine ----
+
+interface SpecMatcher {
+  p: string[];
+  c: boolean;
+}
+
+/** The engine's matchers for `reg`: its hooks in order, then keep-comments (paths only) if on. */
+export function matchers(reg: Registration): SpecMatcher[] {
+  const out = reg.hooks.map((h) => ({ p: h.paths ?? [], c: h.content }));
+  const kept = reg.builtins[BUILTIN];
+  if (kept !== null) out.push({ p: kept, c: false });
+  return out;
+}
+
+export function specHeader(reg: Registration): string {
+  return encodeURIComponent(JSON.stringify({ m: matchers(reg) }));
+}
+
+// ---- refs ----
+
+/** A ref glob: `*` within a segment, `**` across; anything else literal. */
+export function refMatches(pattern: string, ref: string): boolean {
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern.charAt(i);
+    if (c === "*" && pattern.charAt(i + 1) === "*") {
+      re += ".*";
+      i++;
+    } else if (c === "*") re += "[^/]*";
+    else re += c.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`).test(ref);
+}
+
+/** Refs hooks judge: branches, not the merge queue's own. */
+export function judged(ref: string): boolean {
+  return (
+    ref.startsWith("refs/heads/") &&
+    !ref.startsWith("refs/heads/gh-readonly-queue/")
+  );
+}
+
+// ---- built-ins, natively ----
+
+/** keep-comments: a file under its paths can't be deleted (a rename keeps it). */
+export function keepComments(
+  changes: EngineChange[],
+  index: number,
+  cut: boolean,
+): Verdict {
+  if (cut)
+    return {
+      refuse: `${BUILTIN} couldn't see every path this push changes (over 1,000, or too large a tree to compare). Push in smaller pieces.`,
+      by: BUILTIN,
+    };
+  const gone = changes.filter((c) => c.status === "D" && c.m.includes(index));
+  if (gone.length === 0) return null;
+  const shown = gone
+    .slice(0, 5)
+    .map((c) => c.path)
+    .join(", ");
+  const more = gone.length > 5 ? ` and ${gone.length - 5} more` : "";
+  return {
+    refuse: `${shown}${more}: a conversation's files are kept. Instead of deleting one, empty its body and set \`deleted: true\` in its front matter.`,
+    by: BUILTIN,
+  };
+}
+
+// ---- registering ----
+
+function builtinsOf(config: EngineConfig | undefined): Builtins | string {
+  const none: Builtins = { [BUILTIN]: null };
+  if (config === undefined) return none;
+  if ("error" in config) return `.githost/config: ${config.error}`;
+  const b = config.builtins?.[BUILTIN];
+  if (b === undefined) return none;
+  const list = typeof b === "string" ? [b] : b;
+  if (!Array.isArray(list) || list.some((x) => typeof x !== "string"))
+    return `.githost/config: builtins: ${BUILTIN} is a list of globs`;
+  if (list.length > MAX_GLOBS)
+    return `.githost/config: builtins: ${BUILTIN} has at most ${MAX_GLOBS} globs`;
+  return { [BUILTIN]: list as string[] };
+}
+
+export interface Registered {
+  write: RegistrationWrite;
+  warnings: string[];
+}
+
+/**
+ * The registration a push to the default branch that changes `.githost/` makes: config parsed,
+ * register.ts compiled (the engine) and run once in the Loader. A string: why it's refused.
+ */
+export async function register(
+  env: Env,
+  repoKey: string,
+  g: EngineGithost,
+): Promise<Registered | string> {
+  if (g.tree === undefined)
+    return {
+      write: { ref: g.ref, registration: null, code: null },
+      warnings: [],
+    };
+  const builtins = builtinsOf(g.config);
+  if (typeof builtins === "string") return builtins;
+  const warnings =
+    g.config !== undefined && !("error" in g.config)
+      ? (g.config.warnings ?? []).map((w) => `.githost/config: ${w}`)
+      : [];
+  let hooks: Registration["hooks"] = [];
+  let code: string | null = null;
+  let bundle: string | null = null;
+  if (g.register !== undefined) {
+    if (g.register.source === undefined)
+      return g.register.error ?? "register.ts couldn't be read";
+    // Only a registering push evaluates the stripper (platform-lead: no cost to other requests).
+    const stripped = (await import("./strip")).strip(g.register.source);
+    if ("error" in stripped) return stripped.error;
+    code = stripped.code;
+    bundle = g.register.oid;
+    const got = await callLoader<SandboxRegisterResult>(
+      env,
+      repoKey,
+      bundle,
+      async () => code ?? "",
+      (w) => w.register(),
+    );
+    if ("error" in got) return `register.ts: ${got.error}`;
+    hooks = got.hooks.map((h) => ({ module: MODULE, ...h }));
+  }
+  const registration: Registration = { tree: g.tree, bundle, hooks, builtins };
+  const m = matchers(registration);
+  if (
+    m.length > MAX_MATCHERS ||
+    m.some((x) => x.p.length > MAX_GLOBS) ||
+    specHeader(registration).length > MAX_SPEC
+  )
+    return `register.ts registers too many matchers: at most ${MAX_MATCHERS} hooks of ${MAX_GLOBS} globs, ${MAX_SPEC} bytes in all. Combine hooks, or use broader globs.`;
+  return { write: { ref: g.ref, registration, code }, warnings };
+}
+
+// ---- the Loader ----
+
+interface HookWorker {
+  register(): Promise<SandboxRegisterResult>;
+  push(input: SandboxInput): Promise<SandboxRefResult[]>;
+}
+
+class HooksTimedOut extends Error {}
+
+/** One call to `bundle`'s Dynamic Worker: no network, no bindings, CPU-capped; raced against HOOKS_WALL_MS. */
+async function callLoader<T>(
+  env: Env,
+  repoKey: string,
+  bundle: string,
+  code: () => Promise<string>,
+  run: (w: HookWorker) => Promise<T>,
+): Promise<T> {
+  const loader = env.LOADER;
+  if (loader === undefined)
+    throw new Error("this host runs no hooks (no Worker Loader bound)");
+  const worker = loader.get(
+    `${repoKey}:${bundle}:${RUNTIME_VERSION}`,
+    async () => ({
+      compatibilityDate: COMPATIBILITY_DATE,
+      mainModule: "main.js",
+      modules: { "main.js": mainModule(), "register.js": await code() },
+      globalOutbound: null,
+      env: {},
+      limits: HOOK_LIMITS,
+    }),
+  );
+  // The entrypoint's RPC methods are the runtime's (sandbox.ts mainModule): typed here, once.
+  const entry = worker.getEntrypoint() as unknown as HookWorker;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      run(entry),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new HooksTimedOut("timed out")),
+          HOOKS_WALL_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+// ---- judging a push ----
+
+export interface Update {
+  ref: string;
+  old: string;
+  new: string;
+}
+
+export interface Judged {
+  /** Refs refused, with the report-status reason. */
+  refused: Map<string, string>;
+  /** `remote:` lines for the pusher. */
+  lines: string[];
+  runs: Run[];
+  registration?: RegistrationWrite | undefined;
+}
+
+export interface JudgeInput {
+  env: Env;
+  repoKey: string;
+  /** The current registration (the Repo DO's, with the push's start); null: none. */
+  reg: Registration | null;
+  engine: EngineHooks | undefined;
+  updates: Update[];
+  pusher: { name: string; kind: string };
+  admin: boolean;
+  /** `-o githost.hooks=skip`. */
+  skip: boolean;
+  /** register.ts's code, for a cold isolate (one Repo DO call). */
+  bundleCode: (bundle: string) => Promise<string>;
+}
+
+const refusalLine = (ref: string, v: { refuse: string; by: string }) => {
+  const who =
+    v.by === BUILTIN
+      ? `githost's ${BUILTIN} (built in)`
+      : v.by === MODULE
+        ? MODULE
+        : `${MODULE}'s hook ${v.by}`;
+  return `${who} refused ${ref}:\n  ${v.refuse.split("\n").join("\n  ")}`;
+};
+
+const ngOf = (v: { by: string }) =>
+  v.by === BUILTIN
+    ? `refused by ${BUILTIN}`
+    : v.by === MODULE
+      ? `refused: ${MODULE} failed`
+      : `refused by hook ${v.by}`;
+
+export async function judge(x: JudgeInput): Promise<Judged> {
+  const out: Judged = { refused: new Map(), lines: [], runs: [] };
+  const refuse = (ref: string, v: { refuse: string; by: string }) => {
+    out.refused.set(ref, ngOf(v));
+    out.lines.push(refusalLine(ref, v));
+  };
+  const g = x.engine?.githost;
+  // The registration this push makes, if it changes .githost/ on the default branch: an admin's.
+  if (g !== undefined && x.updates.some((u) => u.ref === g.ref)) {
+    if (!x.admin) {
+      refuse(g.ref, {
+        refuse: `only a repository admin can change .githost/ on ${g.ref.replace(/^refs\/heads\//, "")}. Put the change on a branch and ask an admin to land it.`,
+        by: MODULE,
+      });
+    } else {
+      let made: Registered | string;
+      try {
+        made = await register(x.env, x.repoKey, g);
+      } catch (e) {
+        made = `register.ts couldn't run: ${(e as Error).message}`;
+      }
+      if (typeof made === "string") refuse(g.ref, { refuse: made, by: MODULE });
+      else {
+        out.registration = made.write;
+        out.lines.push(...made.warnings);
+      }
+    }
+  }
+  const reg = x.reg;
+  if (reg === null) return out;
+  const byRef = new Map((x.engine?.refs ?? []).map((r) => [r.ref, r]));
+  const kcIndex = reg.builtins[BUILTIN] !== null ? reg.hooks.length : -1;
+  const toRun: SandboxRef[] = [];
+  const base = (u: Update) => ({ ref: u.ref, old: u.old, new: u.new });
+  const run = (
+    u: Update,
+    hook: string,
+    outcome: Run["outcome"],
+    message: string | null,
+    ms = 0,
+  ): Run => ({
+    ...base(u),
+    hook,
+    event: "push",
+    outcome,
+    message,
+    ms,
+    bundle: hook === BUILTIN ? null : reg.bundle,
+  });
+  for (const u of x.updates) {
+    if (!judged(u.ref) || out.refused.has(u.ref)) continue;
+    const e = byRef.get(u.ref);
+    const changes = e?.changes ?? [];
+    const cut = new Set(e?.cut ?? []);
+    // Built-ins: always, natively, whatever the program's hooks do. Deletions of the branch carry
+    // no changes, so nothing here refuses them.
+    const kc =
+      kcIndex >= 0 && u.new !== ZERO_ID
+        ? keepComments(changes, kcIndex, cut.has(kcIndex))
+        : null;
+    if (
+      kcIndex >= 0 &&
+      (kc !== null || changes.some((c) => c.m.includes(kcIndex)))
+    )
+      out.runs.push(
+        run(u, BUILTIN, kc === null ? "pass" : "refuse", kc?.refuse ?? null),
+      );
+    // The program's hooks that match: by ref, and by path (a hook without paths: every update).
+    const matched = reg.hooks.flatMap((h, i) =>
+      (h.ref === null ? true : h.ref.some((p) => refMatches(p, u.ref))) &&
+      (h.paths === null || changes.some((c) => c.m.includes(i)) || cut.has(i))
+        ? [i]
+        : [],
+    );
+    // An admin's .githost/-only push to the default branch skips them (the way out of a broken
+    // hook), and so does an admin's `-o githost.hooks=skip`. Recorded as skipped, never passed.
+    const recovery =
+      x.admin && g !== undefined && g.ref === u.ref && !g.outside;
+    if (matched.length > 0 && (x.skip || recovery)) {
+      for (const i of matched)
+        out.runs.push(
+          run(
+            u,
+            reg.hooks[i]?.name ?? "",
+            "skipped",
+            recovery
+              ? "an admin's push that changes only .githost/"
+              : `an admin skipped hooks (-o ${SKIP_OPTION}=skip)`,
+          ),
+        );
+      out.lines.push(
+        `hooks skipped for ${u.ref}: ${recovery ? "an admin's push that changes only .githost/" : `-o ${SKIP_OPTION}=skip by an admin`}`,
+      );
+      if (kc !== null) refuse(u.ref, kc);
+      continue;
+    }
+    // Fail closed on what a matched hook asked for and couldn't see, unless it takes part of a push.
+    const blind = matched.flatMap((i) => {
+      const h = reg.hooks[i];
+      if (h === undefined || h.partial) return [];
+      if (cut.has(i))
+        return [
+          { h: h.name, why: "over 1,000 changed paths, or too large a tree" },
+        ];
+      const om = h.content
+        ? changes.find((c) => c.m.includes(i) && c.omitted !== undefined)
+        : undefined;
+      if (om !== undefined)
+        return [
+          {
+            h: h.name,
+            why:
+              om.omitted === "size"
+                ? `${om.path} is over 64 KiB`
+                : om.omitted === "total"
+                  ? "the push's text is over 1 MiB in all"
+                  : `${om.path} couldn't be read`,
+          },
+        ];
+      return [];
+    });
+    const first = blind[0];
+    if (first !== undefined) {
+      for (const b of blind)
+        out.runs.push(
+          run(u, b.h, "cut", `couldn't see all of this push: ${b.why}`),
+        );
+      refuse(u.ref, {
+        refuse: `couldn't see all of this push: ${first.why}. Push in smaller pieces, or, if the hook can judge part of a push, set partial: true in its matcher.`,
+        by: first.h,
+      });
+      continue;
+    }
+    if (matched.length === 0) {
+      if (kc !== null) refuse(u.ref, kc);
+      continue;
+    }
+    toRun.push({
+      ...base(u),
+      changes: changes.filter((c) => c.m.some((i) => matched.includes(i))),
+      hooks: matched,
+      builtin: kc,
+    });
+  }
+  if (toRun.length === 0) return out;
+  const bundle = reg.bundle;
+  let results: SandboxRefResult[];
+  const t = Date.now();
+  try {
+    if (bundle === null) throw new Error("no register.ts is registered");
+    results = await callLoader(
+      x.env,
+      x.repoKey,
+      bundle,
+      () => x.bundleCode(bundle),
+      (w) => w.push({ pusher: x.pusher, refs: toRun }),
+    );
+  } catch (e) {
+    const timedOut = e instanceof HooksTimedOut;
+    const why = timedOut
+      ? `timed out after ${HOOKS_WALL_MS / 1000} s`
+      : `couldn't run: ${(e as Error).message}`;
+    for (const r of toRun) {
+      for (const i of r.hooks)
+        out.runs.push(
+          run(
+            r,
+            reg.hooks[i]?.name ?? "",
+            timedOut ? "timeout" : "threw",
+            why,
+            Date.now() - t,
+          ),
+        );
+      refuse(r.ref, {
+        refuse: `the hooks ${why}. An admin can push a fix to .githost/ on its own, or push with -o ${SKIP_OPTION}=skip.`,
+        by: MODULE,
+      });
+    }
+    return out;
+  }
+  for (const r of toRun) {
+    const got = results.find((x) => x.ref === r.ref);
+    let v: Verdict =
+      got === undefined
+        ? { refuse: "the hooks gave no answer", by: MODULE }
+        : got.verdict;
+    // Wrapped, never bypassed: a built-in's refusal stands whatever the program's hooks answered.
+    if (v === null && r.builtin !== null) v = r.builtin;
+    for (const h of got?.runs ?? [])
+      out.runs.push(run(r, h.hook, h.outcome, h.message, h.ms));
+    out.lines.push(...(got?.logs ?? []).map((l) => `${MODULE}: ${l}`));
+    if (v !== null) refuse(r.ref, v);
+  }
+  return out;
+}

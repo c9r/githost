@@ -1,0 +1,404 @@
+// Push hooks (apps/gateway/src/pushhooks/; program project/hooks) end to end with plain git on a
+// real serve: an admin commits .githost/register.ts and .githost/config; the owner's keep-comments
+// example refuses deleting an issue and lets an edit through; a content hook sees old and new
+// text; a throwing hook refuses naming itself; a non-admin can't change .githost/; a broken
+// register.ts refuses the push that brings it; an admin's .githost/-only push gets past a broken
+// hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks. Subrequests: a push
+// nothing matches makes exactly a push's without hooks (no Loader call); one that matches, one more.
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { Helpers } from "./types.ts";
+
+interface Runs {
+  registration: {
+    hooks: { name: string; paths: string[] | null; content: boolean }[];
+    builtins: Record<string, string[] | null>;
+  } | null;
+  runs: {
+    ref: string;
+    hook: string;
+    outcome: string;
+    message: string | null;
+    pusher: { login: string };
+  }[];
+}
+
+const REGISTER = `// The program's own rules for this repository.
+interface Change { path: string; status: string; old?: string; new?: string }
+interface Push { ref: string; changes: Change[] }
+type Verdict = { refuse: string } | null | undefined;
+type Next = (e: Push) => Promise<Verdict>;
+
+export function register(on: (event: "push", m: object, hook: Function) => { catch(h: Function): void }): void {
+  // Notes start with who wrote them and when.
+  on("push", { paths: ["notes/**"], content: true }, function noteDated(_$: unknown, e: Push, next: Next) {
+    for (const c of e.changes)
+      if (c.new !== undefined && !c.new.startsWith("*("))
+        return { refuse: \`\${c.path}: start a note with *(author, date)*\` };
+    return next(e);
+  });
+  // Shows what a content hook sees.
+  on("push", { paths: ["echo/**"], content: true }, function echo(_$: unknown, e: Push) {
+    const c = e.changes[0]!;
+    return { refuse: \`old=\${JSON.stringify(c.old)} new=\${JSON.stringify(c.new)}\` };
+  });
+  on("push", { paths: ["boom/**"] }, function thrower(): never {
+    throw new Error("kaboom");
+  });
+}
+`;
+
+const CONFIG = `status: STATUS.md
+issues: issues/
+builtins:
+  keep-comments: ["**/issues/**"]
+`;
+
+export async function pushHooks(t: Helpers) {
+  const {
+    check,
+    ok,
+    git,
+    sh,
+    eq,
+    bearer,
+    remote,
+    mk,
+    tmp,
+    R: base,
+    BASE,
+    basic,
+  } = t;
+  const expect: Helpers["expect"] = t.expect;
+  const R = `ph-${base}`;
+  const C = `ph-control-${base}`;
+  const admin = await mk("ph-admin");
+  const writer = await mk("ph-writer");
+  await ok("POST", "/api/repos", {
+    body: { name: R, writers: [admin.name, writer.name], readers: [] },
+  });
+  await ok("POST", "/api/repos", {
+    body: { name: C, writers: [writer.name], readers: [] },
+  });
+  await ok("PUT", `/api/repos/${R}/grants/${admin.name}`, {
+    body: { role: "admin" },
+  });
+
+  const dir = (who: string) => join(tmp, `ph-${who}`);
+  const write = (d: string, path: string, text: string) => {
+    mkdirSync(dirname(join(d, path)), { recursive: true });
+    writeFileSync(join(d, path), text);
+  };
+  /** Commit everything in `d` and push it; the push's stderr (git's `remote:` lines) and whether it went. */
+  const push = async (d: string, msg: string, ...args: string[]) => {
+    await git(d, "add", "-A");
+    await git(d, "commit", "-qm", msg);
+    const r = await sh("git", ["push", ...args, "origin", "HEAD:main"], d);
+    if (r.code !== 0) await git(d, "reset", "-q", "--hard", "@{u}");
+    else await git(d, "fetch", "-q", "origin");
+    return { ok: r.code === 0, err: r.stderr };
+  };
+  const clone = async (
+    who: string,
+    a: { name: string; token: string },
+    repo = R,
+  ) => {
+    rmSync(dir(who), { recursive: true, force: true });
+    await git(tmp, "clone", "-q", remote(repo, a), dir(who));
+    await git(dir(who), "config", "user.email", `${who}@example.com`);
+    await git(dir(who), "config", "user.name", who);
+    return dir(who);
+  };
+
+  // The writer starts the repository with conversation files, notes and code.
+  const w0 = join(tmp, `ph-seed`);
+  await git(tmp, "init", "-q", "-b", "main", w0);
+  await git(w0, "config", "user.email", "seed@example.com");
+  await git(w0, "config", "user.name", "seed");
+  write(w0, "issues/1.md", "---\nstate: open\n---\nfirst\n");
+  write(w0, "issues/2.md", "---\nstate: open\n---\nsecond\n");
+  write(w0, "notes/a.md", "*(seed, 2026-12-13)*\nhello\n");
+  write(w0, "echo/x.txt", "one\n");
+  write(w0, "src/a.ts", "export const a = 1;\n");
+  await git(w0, "add", "-A");
+  await git(w0, "commit", "-qm", "seed");
+  await git(w0, "push", "-q", remote(R, writer), "main");
+  await git(w0, "push", "-q", remote(C, writer), "main");
+  const wd = await clone("writer", writer);
+  const ad = await clone("admin", admin);
+
+  await check(
+    "push hooks: a non-admin's change to .githost/ is refused",
+    async () => {
+      write(wd, ".githost/register.ts", REGISTER);
+      const r = await push(wd, "hooks by a writer");
+      expect(!r.ok, "refused");
+      expect(
+        /only a repository admin can change \.githost\/ on main/.test(r.err),
+        r.err,
+      );
+    },
+  );
+
+  await check(
+    "push hooks: a broken register.ts refuses the push that brings it",
+    async () => {
+      write(ad, ".githost/register.ts", "export function register(on {\n");
+      const r = await push(ad, "broken hooks");
+      expect(!r.ok, "refused");
+      expect(/register\.ts:1: /.test(r.err), r.err);
+    },
+  );
+
+  await check(
+    "push hooks: an admin registers register.ts and config",
+    async () => {
+      write(ad, ".githost/register.ts", REGISTER);
+      write(ad, ".githost/config", CONFIG);
+      const r = await push(ad, "hooks");
+      expect(r.ok, r.err);
+      const got = await ok<Runs>(
+        "GET",
+        `/api/v3/repos/acceptance/${R}/push-hooks`,
+        { auth: bearer(admin) },
+      );
+      eq(
+        got.registration?.hooks.map((h) => h.name),
+        ["noteDated", "echo", "thrower"],
+        "registered hooks",
+      );
+      eq(
+        got.registration?.builtins,
+        { "keep-comments": ["**/issues/**"] },
+        "built-ins",
+      );
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
+    },
+  );
+
+  await check(
+    "push hooks: deleting an issue is refused with the pointer to deleted: true",
+    async () => {
+      await git(wd, "rm", "-q", "issues/1.md");
+      const r = await push(wd, "delete an issue");
+      expect(!r.ok, "refused");
+      expect(
+        /keep-comments \(built in\) refused refs\/heads\/main/.test(r.err),
+        r.err,
+      );
+      expect(
+        /issues\/1\.md: .*set `deleted: true` in its front matter/.test(r.err),
+        r.err,
+      );
+      expect(
+        /\[remote rejected\] HEAD -> main \(refused by keep-comments\)/.test(
+          r.err,
+        ),
+        r.err,
+      );
+    },
+  );
+
+  await check("push hooks: any edit of an issue passes", async () => {
+    write(wd, "issues/1.md", "---\nstate: closed\ndeleted: true\n---\n");
+    const r = await push(wd, "empty an issue");
+    expect(r.ok, r.err);
+  });
+
+  await check("push hooks: a content hook sees old and new text", async () => {
+    write(wd, "echo/x.txt", "two\n");
+    const r = await push(wd, "echo");
+    expect(!r.ok, "refused");
+    expect(r.err.includes(`old="one\\n" new="two\\n"`), r.err);
+    expect(
+      /register\.ts's hook echo refused refs\/heads\/main/.test(r.err),
+      r.err,
+    );
+  });
+
+  await check(
+    "push hooks: a program hook refuses with its own message",
+    async () => {
+      write(wd, "notes/b.md", "undated\n");
+      const r = await push(wd, "undated note");
+      expect(!r.ok, "refused");
+      expect(
+        /notes\/b\.md: start a note with \*\(author, date\)\*/.test(r.err),
+        r.err,
+      );
+    },
+  );
+
+  await check(
+    "push hooks: a throwing hook refuses, naming itself",
+    async () => {
+      write(wd, "boom/x", "x\n");
+      const r = await push(wd, "boom");
+      expect(!r.ok, "refused");
+      expect(
+        /register\.ts's hook thrower refused refs\/heads\/main:\s+remote:\s+threw: kaboom/.test(
+          r.err,
+        ),
+        r.err,
+      );
+    },
+  );
+
+  await check(
+    "push hooks: -o githost.hooks=skip is an admin's, and recorded as skipped",
+    async () => {
+      write(wd, "boom/x", "x\n");
+      const r = await push(wd, "boom, skipping", "-o", "githost.hooks=skip");
+      expect(
+        !r.ok &&
+          /only a repository admin can push without the hooks/.test(r.err),
+        r.err,
+      );
+      await git(ad, "pull", "-q", "--rebase", "origin", "main");
+      write(ad, "boom/y", "y\n");
+      const s = await push(ad, "boom, skipped", "-o", "githost.hooks=skip");
+      expect(s.ok, s.err);
+      expect(/hooks skipped for refs\/heads\/main/.test(s.err), s.err);
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
+    },
+  );
+
+  await check(
+    "push hooks: an admin's .githost/-only push gets past a broken hook",
+    async () => {
+      await git(ad, "pull", "-q", "--rebase", "origin", "main");
+      write(
+        ad,
+        ".githost/register.ts",
+        `export function register(on) { on("push", function broken() { throw new Error("oops"); }); }\n`,
+      );
+      const r = await push(ad, "a hook that refuses everything");
+      expect(r.ok, r.err);
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
+      write(wd, "src/b.ts", "export const b = 2;\n");
+      const blocked = await push(wd, "anything");
+      expect(
+        !blocked.ok && /hook broken refused/.test(blocked.err),
+        blocked.err,
+      );
+      write(ad, ".githost/register.ts", REGISTER);
+      const fixed = await push(ad, "fix the hooks");
+      expect(fixed.ok, fixed.err);
+      expect(
+        /hooks skipped for refs\/heads\/main: an admin's push that changes only \.githost\//.test(
+          fixed.err,
+        ),
+        fixed.err,
+      );
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
+      write(wd, "src/b.ts", "export const b = 2;\n");
+      const after = await push(wd, "anything, again");
+      expect(after.ok, after.err);
+    },
+  );
+
+  await check(
+    "push hooks: every run is witnessed on GET …/push-hooks",
+    async () => {
+      const got = await ok<Runs>(
+        "GET",
+        `/api/v3/repos/acceptance/${R}/push-hooks?per_page=100`,
+        { auth: bearer(writer) },
+      );
+      const seen = new Set(got.runs.map((x) => `${x.hook}:${x.outcome}`));
+      for (const k of [
+        "keep-comments:refuse",
+        "keep-comments:pass",
+        "echo:refuse",
+        "noteDated:refuse",
+        "thrower:threw",
+        "thrower:skipped",
+        "broken:threw",
+        "broken:skipped",
+      ])
+        expect(seen.has(k), `${k} in ${[...seen].join(", ")}`);
+      expect(
+        got.runs.every(
+          (x) =>
+            x.pusher.login === writer.name || x.pusher.login === admin.name,
+        ),
+        "attributed",
+      );
+    },
+  );
+
+  // Subrequests, read off raw receive-pack requests (git doesn't show the header): a push of one
+  // new file outside every matcher costs what the same push costs in a repository without hooks.
+  const raw = async (
+    d: string,
+    repo: string,
+    who: { name: string; token: string },
+    path = `src/raw-${Date.now()}.ts`,
+    accepted = true,
+  ) => {
+    const old = await git(d, "rev-parse", "HEAD");
+    write(d, path, "x\n");
+    await git(d, "add", "-A");
+    await git(d, "commit", "-qm", "raw");
+    const neu = await git(d, "rev-parse", "HEAD");
+    const pack = (
+      await sh(
+        "sh",
+        [
+          "-c",
+          `git rev-list --objects ${neu} ^${old} | git pack-objects --stdout -q | base64`,
+        ],
+        d,
+      )
+    ).stdout;
+    const line = `${old} ${neu} refs/heads/main\0report-status\n`;
+    const cmds =
+      (line.length + 4).toString(16).padStart(4, "0") + line + "0000";
+    const res = await fetch(`${BASE}/${repo}.git/git-receive-pack`, {
+      method: "POST",
+      headers: {
+        authorization: basic(who),
+        "content-type": "application/x-git-receive-pack-request",
+      },
+      body: Buffer.concat([Buffer.from(cmds), Buffer.from(pack, "base64")]),
+    });
+    const text = await res.text();
+    const want = accepted
+      ? /ok refs\/heads\/main/
+      : /ng refs\/heads\/main refused by hook/;
+    expect(
+      res.status === 200 && want.test(text),
+      `raw push to ${repo}: ${text.slice(0, 300)}`,
+    );
+    if (accepted) await git(d, "fetch", "-q", "origin");
+    else await git(d, "reset", "-q", "--hard", old);
+    return Number(res.headers.get("x-githost-subrequests"));
+  };
+  await check(
+    "push hooks: a push nothing matches makes no Loader call (subrequests as without hooks)",
+    async () => {
+      const cd = await clone("control", writer, C);
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
+      const plain = await raw(cd, C, writer);
+      const hooked = await raw(wd, R, writer);
+      eq(
+        hooked,
+        plain,
+        `an unmatched push's subrequests (without hooks: ${plain})`,
+      );
+      // One that matches and is refused: the Loader call, plus the code from the Repo DO when the
+      // isolate is cold; a refused push deletes its pack where an accepted one tells search (±0).
+      const matched = await raw(
+        wd,
+        R,
+        writer,
+        `notes/raw-${Date.now()}.md`,
+        false,
+      );
+      expect(
+        matched === plain + 1 || matched === plain + 2,
+        `a matched, refused push's subrequests: ${matched} (without hooks: ${plain}; want +1, +2 on a cold isolate)`,
+      );
+    },
+  );
+}

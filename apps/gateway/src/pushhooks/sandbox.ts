@@ -1,0 +1,322 @@
+// The code that runs inside the Dynamic Worker beside register.ts (program project/hooks
+// notebooks/design.md, "Middleware"). It is shipped as source: `sandboxRuntime.toString()`, so the
+// function must be self-contained: no imports, nothing from outside its body (types are erased).
+// It never throws across the RPC boundary: every hook's throw is caught here and returned as a run.
+import type {
+  HookChange,
+  Outcome,
+  PushEvent,
+  SandboxInput,
+  SandboxRefResult,
+  SandboxRegisterResult,
+  Verdict,
+} from "./types";
+
+/** What register.ts exports, as the runtime reads it. */
+export interface ProgramModule {
+  register?: unknown;
+}
+
+export interface Runtime {
+  register(mod: ProgramModule): Promise<SandboxRegisterResult>;
+  push(mod: ProgramModule, input: SandboxInput): Promise<SandboxRefResult[]>;
+}
+
+export function sandboxRuntime(): Runtime {
+  type Next = (e?: PushEvent) => Promise<Verdict>;
+  type HookFn = (
+    $: { log(...parts: unknown[]): void },
+    e: PushEvent,
+    next: Next,
+  ) => unknown;
+  type CatchFn = (
+    err: unknown,
+    $: { log(...parts: unknown[]): void },
+    e: PushEvent,
+    next: Next,
+  ) => unknown;
+  interface Entry {
+    name: string;
+    event: "push";
+    ref: string[] | null;
+    paths: string[] | null;
+    content: boolean;
+    partial: boolean;
+    fn: HookFn;
+    onError: CatchFn | null;
+  }
+  const LOG_LINES = 20;
+  const LOG_CHARS = 200;
+  const MESSAGE_CHARS = 2000;
+
+  const strings = (v: unknown, what: string): string[] | null => {
+    if (v === undefined) return null;
+    const list: unknown[] | null =
+      typeof v === "string" ? [v] : Array.isArray(v) ? (v as unknown[]) : null;
+    const out: string[] = [];
+    for (const x of list ?? [null])
+      if (typeof x === "string") out.push(x);
+      else throw new Error(`${what} is a string or a list of strings`);
+    return out;
+  };
+
+  /** Run register(on), collecting the hooks in order. */
+  const collect = async (mod: ProgramModule): Promise<Entry[]> => {
+    if (typeof mod.register !== "function")
+      throw new Error("register.ts must export function register(on)");
+    const entries: Entry[] = [];
+    const names = new Set<string>();
+    const on = (event: unknown, a: unknown, b?: unknown) => {
+      if (event !== "push")
+        throw new Error(
+          `on(${JSON.stringify(event)}): register.ts can use the event "push"`,
+        );
+      const fn = b === undefined ? a : b;
+      const m = (b === undefined ? {} : (a ?? {})) as Record<string, unknown>;
+      if (typeof fn !== "function")
+        throw new Error("on(event, matcher?, hook): the hook is a function");
+      if (typeof m !== "object" || Array.isArray(m))
+        throw new Error(
+          "on(event, matcher?, hook): the matcher is an object: {ref?, paths?, content?, partial?, name?}",
+        );
+      for (const k of Object.keys(m))
+        if (!["ref", "paths", "content", "partial", "name"].includes(k))
+          throw new Error(
+            `matcher key ${JSON.stringify(k)}: a matcher has ref, paths, content, partial and name`,
+          );
+      const given =
+        typeof m.name === "string" && m.name !== ""
+          ? m.name
+          : typeof fn.name === "string" && fn.name !== ""
+            ? fn.name
+            : `push#${entries.length + 1}`;
+      let name = given;
+      for (let n = 2; names.has(name); n++) name = `${given}#${n}`;
+      names.add(name);
+      const entry: Entry = {
+        name,
+        event: "push",
+        ref: strings(m.ref, "ref"),
+        paths: strings(m.paths, "paths"),
+        content: m.content === true,
+        partial: m.partial === true,
+        fn: fn as HookFn,
+        onError: null,
+      };
+      entries.push(entry);
+      return {
+        catch(handler: unknown) {
+          if (typeof handler !== "function")
+            throw new Error(".catch(handler): the handler is a function");
+          entry.onError = handler as CatchFn;
+        },
+      };
+    };
+    await (mod.register as (o: typeof on) => unknown)(on);
+    return entries;
+  };
+
+  const message = (e: unknown): string => {
+    const s =
+      e instanceof Error
+        ? e.message
+        : typeof e === "string"
+          ? e
+          : e === undefined
+            ? "undefined"
+            : JSON.stringify(e);
+    return s.slice(0, MESSAGE_CHARS);
+  };
+
+  const freeze = <T>(v: T): T => {
+    if (v !== null && typeof v === "object") {
+      for (const x of Object.values(v)) freeze(x);
+      Object.freeze(v);
+    }
+    return v;
+  };
+
+  /** A hook's answer as a verdict: nothing is a pass; `{refuse}` refuses, named for the hook. */
+  const verdictOf = (v: unknown, by: string, beneath: Verdict): Verdict => {
+    if (v === undefined || v === null) return null;
+    if (typeof v !== "object")
+      throw new Error(
+        "a hook returns nothing (pass), next(e)'s result, or {refuse: message}",
+      );
+    const r = v as { refuse?: unknown; by?: unknown };
+    if (r.refuse === undefined) return null;
+    if (typeof r.refuse !== "string" || r.refuse === "")
+      throw new Error("{refuse}: the message is a non-empty string");
+    // next(e)'s own result handed back unchanged keeps the name of the layer that refused.
+    if (beneath !== null && r.refuse === beneath.refuse) return beneath;
+    return { refuse: r.refuse.slice(0, MESSAGE_CHARS), by };
+  };
+
+  return {
+    async register(mod) {
+      try {
+        const entries = await collect(mod);
+        return {
+          hooks: entries.map((e) => ({
+            name: e.name,
+            event: e.event,
+            ref: e.ref,
+            paths: e.paths,
+            content: e.content,
+            partial: e.partial,
+            catches: e.onError !== null,
+          })),
+        };
+      } catch (e) {
+        return { error: message(e) };
+      }
+    },
+
+    async push(mod, input) {
+      let entries: Entry[];
+      try {
+        entries = await collect(mod);
+      } catch (e) {
+        const err = `register.ts threw: ${message(e)}`;
+        return input.refs.map((r) => ({
+          ref: r.ref,
+          verdict: { refuse: err, by: "register.ts" },
+          runs: [],
+          logs: [],
+        }));
+      }
+      const out: SandboxRefResult[] = [];
+      for (const r of input.refs) {
+        const logs: string[] = [];
+        const runs: {
+          hook: string;
+          outcome: Outcome;
+          message: string | null;
+          ms: number;
+        }[] = [];
+        const layers = r.hooks
+          .map((i) => ({ i, h: entries[i] }))
+          .filter((x): x is { i: number; h: Entry } => x.h !== undefined);
+        const view = (i: number, h: Entry): PushEvent =>
+          freeze({
+            event: "push",
+            ref: r.ref,
+            old: r.old,
+            new: r.new,
+            pusher: { ...input.pusher },
+            truncated: false,
+            changes: r.changes
+              .filter((c) => c.m.includes(i))
+              .map((c) => {
+                const v: HookChange = { path: c.path, status: c.status };
+                if (c.from !== undefined) v.from = c.from;
+                if (c.old_oid !== undefined) v.oldOid = c.old_oid;
+                if (c.new_oid !== undefined) v.newOid = c.new_oid;
+                if (h.content) {
+                  if (c.old !== undefined) v.old = c.old;
+                  if (c.new !== undefined) v.new = c.new;
+                  if (c.binary === true) v.binary = true;
+                  if (c.omitted !== undefined) v.omitted = c.omitted;
+                }
+                return v;
+              }),
+          });
+        // Layer k's `next` runs layer k-1; beneath the first, the built-ins' verdict.
+        const reached = new Set<number>();
+        const call = async (k: number): Promise<Verdict> => {
+          const layer = layers[k];
+          if (layer === undefined) return r.builtin;
+          reached.add(k);
+          const { i, h } = layer;
+          const $ = {
+            log(...parts: unknown[]) {
+              if (logs.length < LOG_LINES)
+                logs.push(
+                  `${h.name}: ${parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ")}`.slice(
+                    0,
+                    LOG_CHARS,
+                  ),
+                );
+            },
+          };
+          const e = view(i, h);
+          let beneath: Verdict = null;
+          const pending: { below: Promise<Verdict> | null } = { below: null };
+          // Round 1: observe and refuse. The layers beneath see the push as it came (a rewrite
+          // through next(e) comes later, design.md), so next's argument is accepted and unused.
+          const next: Next = () => {
+            pending.below ??= call(k - 1).then((v) => (beneath = v));
+            return pending.below;
+          };
+          const t = Date.now();
+          let v: Verdict;
+          let outcome: Outcome;
+          try {
+            v = verdictOf(await h.fn($, e, next), h.name, beneath);
+            outcome = v === null ? "pass" : "refuse";
+          } catch (err) {
+            if (h.onError !== null) {
+              try {
+                v = verdictOf(
+                  await h.onError(err, $, e, next),
+                  h.name,
+                  beneath,
+                );
+                outcome = v === null ? "pass" : "refuse";
+              } catch (err2) {
+                v = { refuse: `threw: ${message(err2)}`, by: h.name };
+                outcome = "threw";
+              }
+            } else {
+              v = { refuse: `threw: ${message(err)}`, by: h.name };
+              outcome = "threw";
+            }
+          }
+          if (pending.below !== null) await pending.below;
+          runs.push({
+            hook: h.name,
+            outcome,
+            message: v?.refuse ?? null,
+            ms: Date.now() - t,
+          });
+          return v;
+        };
+        const verdict = await call(layers.length - 1);
+        for (const [k, { h }] of layers.entries())
+          if (!reached.has(k))
+            runs.push({
+              hook: h.name,
+              outcome: "not-reached",
+              message: "a hook above it answered without next()",
+              ms: 0,
+            });
+        out.push({ ref: r.ref, verdict, runs, logs });
+      }
+      return out;
+    },
+  };
+}
+
+/** A short, stable fingerprint of the runtime's source: part of every Loader id, so a new runtime gets new isolates. */
+export const RUNTIME_SOURCE = sandboxRuntime.toString();
+export const RUNTIME_VERSION = (() => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < RUNTIME_SOURCE.length; i++)
+    h = Math.imul(h ^ RUNTIME_SOURCE.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16);
+})();
+
+/** The Dynamic Worker's main module: the runtime, then an entrypoint over register.ts. */
+export function mainModule(): string {
+  // `__name`: esbuild's keepNames helper, which wrangler's bundle references inside functions;
+  // the shipped source has no module around it to define it.
+  return `import { WorkerEntrypoint } from "cloudflare:workers";
+import * as program from "./register.js";
+const __name = (f) => f;
+const runtime = (${RUNTIME_SOURCE})();
+export default class extends WorkerEntrypoint {
+  register() { return runtime.register(program); }
+  push(input) { return runtime.push(program, input); }
+}
+`;
+}

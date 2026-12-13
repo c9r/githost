@@ -54,6 +54,12 @@ export interface Env {
   INTERNAL_SECRET?: string;
   /** Where the engine listens locally (a native process). Unused when ENGINE is bound. */
   ENGINE_URL: string;
+  /**
+   * Push hooks (src/pushhooks/): runs a repository's .githost/register.ts in a Dynamic Worker, no
+   * network, no bindings. Unbound, a push any program hook matches is refused (fail closed).
+   * Dynamic Workers are Workers Paid, billed per use: binding it in production is the owner's call.
+   */
+  LOADER?: WorkerLoader;
   /** Production: the engine as a Container, one instance per repository (src/container.ts). */
   ENGINE?: DurableObjectNamespace<Engine>;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */

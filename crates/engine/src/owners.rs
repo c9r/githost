@@ -127,7 +127,7 @@ impl Rule {
 
 /// `*` (not across `/`), `**` (across), `?` (one character, not `/`). Each step spends one of
 /// `b`; once it's spent, every match fails (the caller reports the result as truncated).
-fn glob(p: &str, s: &str, b: &mut Budget) -> bool {
+pub fn glob(p: &str, s: &str, b: &mut Budget) -> bool {
     fn go(p: &[u8], s: &[u8], b: &mut Budget) -> bool {
         if b.left == 0 {
             return false;

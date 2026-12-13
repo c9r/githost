@@ -191,7 +191,11 @@ export const CEILINGS: Record<string, number> = {
   "POST /api/v3/users/{u}/retire": 5,
   // V2-2 (api/agents.ts adoptAgent): authentication + the agent's Account (+ the org's ownerView) + reparent + Registry + the owner's list.
   "POST /api/v3/users/{u}/adopt": 6,
-  "POST {git}/git-receive-pack": 5,
+  // A push: Account 1 + Repo 2 (authorize with its start; the CAS) + engine 1 + (an R2 delete if
+  // refused, or a search send if the default branch moved). Push hooks (src/pushhooks/): +0 when
+  // nothing matches; +1 Loader call when a program hook matches, +1 Repo DO (the code) on a cold
+  // isolate; a push that registers a new register.ts +1 Loader call. Worst: 5 + 3 (tests/api/pushhooks.ts).
+  "POST {git}/git-receive-pack": 8,
   "PUT /api/orgs/{org}/members/{u}": 9,
   // A restore (scripts/backup.ts), administrators only, measured at the org of 100 members and the
   // repository of 100 collaborators: the Registry read, then the org's DO and the member's

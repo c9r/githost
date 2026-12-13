@@ -78,6 +78,9 @@
   "d1_databases": [
     { "binding": "DB_ACCOUNTS", "database_name": "githost-accounts", "database_id": "local-accounts" }
   ],
+  // Push hooks (src/pushhooks/): a repository's .githost/register.ts runs in a Dynamic Worker,
+  // sandboxed (no network, no bindings), one Loader call per push that matches.
+  "worker_loaders": [{ "binding": "LOADER" }],
   "r2_buckets": [{ "binding": "PACKS", "bucket_name": "githost-packs" }],
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
