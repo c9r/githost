@@ -612,10 +612,16 @@ try {
 
   let docsIsland = "/_server-islands/DocsHeader";
   await check(
-    "signed out, the docs are readable, and their header asks only whether joining is open",
+    "signed out, the docs and the changelog are readable, and their header asks only whether joining is open",
     async () => {
       // Prerendered pages are static assets; search and a miss run in the Worker with no API call.
-      for (const path of ["/docs", "/docs/api/auth", "/docs/using/ci"]) {
+      // The changelog is prerendered the same way, with the same header.
+      for (const path of [
+        "/docs",
+        "/docs/api/auth",
+        "/docs/using/ci",
+        "/changelog",
+      ]) {
         const r = await b.get(path);
         expect(
           r.status === 200 && /<h1[ >]/.test(r.html),
