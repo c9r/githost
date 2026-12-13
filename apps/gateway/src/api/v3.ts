@@ -57,6 +57,7 @@ import { fileRoutes } from "../code/files";
 import { routes as orgRoutes } from "./v3-orgs";
 import { routes as repoRoutes } from "./v3-repos";
 import { routes as overlapRoutes } from "./v3-overlaps";
+import { routes as pushHookRoutes } from "./v3-pushhooks";
 import { routes as watchRoutes } from "./v3-watches";
 import { routes as pushRoutes } from "./v3-push";
 import { routes as muteRoutes } from "./v3-mutes";
@@ -286,6 +287,7 @@ export const ROUTES: Route[] = [
   ...orgRoutes,
   ...repoRoutes,
   ...overlapRoutes,
+  ...pushHookRoutes,
   ...watchRoutes,
   ...pushRoutes,
   ...muteRoutes,

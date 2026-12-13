@@ -29,6 +29,8 @@ import type { Authorized } from "./auth/authorize";
 import { repoHtmlUrl, type RepoRef } from "./accounts/names";
 import { sessionError, validateSession } from "./provenance/session";
 import { type PushPaths, remoteLines } from "./overlap/store";
+import { judge, SKIP_OPTION, specHeader } from "./pushhooks/push";
+import type { EngineHooks } from "./pushhooks/types";
 
 const AGENT = "agent=githost/0.1";
 const UPLOAD_CAPS = [
@@ -271,6 +273,8 @@ interface EngineReceive {
   sessions_ignored?: number | undefined;
   /** Per pushed branch (and refs/for into the default branch): the paths it changes (overlap.rs); `paths` null: unknown. */
   paths?: ({ ref: string } & PushPaths)[] | undefined;
+  /** Push hooks (pushhooks.rs): change lists for the matchers sent, and `.githost/` when it changes. */
+  hooks?: EngineHooks | undefined;
 }
 
 /** A side-band progress line (band 2): git prints it as `remote: <text>`. */
@@ -368,6 +372,10 @@ export async function receivePack(
           // What new branches' changed paths are compared against (overlap.rs).
           ...(start.head !== null && start.head.oid !== ZERO_ID
             ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` }
+            : {}),
+          // Push hooks: the registration's matchers, only when there is one (src/pushhooks/).
+          ...(start.hooks !== undefined
+            ? { "x-githost-hooks": specHeader(start.hooks) }
             : {}),
         },
         body: whole,
@@ -585,8 +593,70 @@ export async function receivePack(
       })),
     );
   }
+  // Push hooks (src/pushhooks/): the default branch's registration judges the updates githost's own
+  // policy let through, before the CAS. No call when nothing matches.
+  const admin = auth.role() === "admin";
+  const skipOpt = opts.get(SKIP_OPTION);
+  if (skipOpt !== undefined && (skipOpt !== "skip" || !admin)) {
+    await settle();
+    const error =
+      skipOpt !== "skip"
+        ? `-o ${SKIP_OPTION}=${skipOpt}: the only value is skip`
+        : `-o ${SKIP_OPTION}=skip: only a repository admin can push without the hooks`;
+    return respond(
+      null,
+      cmds.commands.map((c) => ({ ref: c.ref, error })),
+      error,
+    );
+  }
+  const hooked = await judge({
+    env,
+    repoKey: repo.key,
+    reg: start.hooks ?? null,
+    engine: checked.hooks,
+    updates,
+    pusher: { name: agent, kind: auth.actor.kind },
+    admin,
+    skip: skipOpt === "skip",
+    bundleCode: async (bundle) => {
+      const code = await stub.pushHookBundle(bundle);
+      if (code === null) throw new Error("the registration changed meanwhile");
+      return code;
+    },
+  });
+  const hookWrite =
+    hooked.runs.length > 0 || hooked.registration !== undefined
+      ? { agent, runs: hooked.runs, registration: hooked.registration }
+      : undefined;
+  if (hooked.refused.size > 0) {
+    for (const [ref, error] of hooked.refused) results.set(ref, error);
+    const kept_ = updates.filter((u) => !hooked.refused.has(u.ref));
+    updates.length = 0;
+    updates.push(...kept_);
+    if (atomic) {
+      await settle();
+      if (hookWrite !== undefined)
+        await stub.pushHookRuns(agent, hookWrite.runs);
+      return respond(
+        null,
+        cmds.commands.map((c) => ({
+          ref: c.ref,
+          error: results.get(c.ref) ?? "atomic push failed",
+        })),
+        hooked.lines.join("\n"),
+      );
+    }
+  }
   const actor = { repo: repo.handle, ...auth.actor, session };
-  const applied = await stub.push(actor, updates, atomic, pack, pushed);
+  const applied = await stub.push(
+    actor,
+    updates,
+    atomic,
+    pack,
+    pushed,
+    undefined,
+    hookWrite,
+  );
   for (const r of applied.results) {
     results.set(r.ref, r.error);
     if (r.error === null) kept = true;
@@ -687,6 +757,7 @@ export async function receivePack(
   // Invalid trailers are the client's history: ignored, and counted here (sessions_ignored).
   const ignored = checked.sessions_ignored ?? 0;
   const notes = [
+    ...hooked.lines,
     ...proposed,
     ...overlapNotes,
     ...(ignored > 0

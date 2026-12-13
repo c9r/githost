@@ -287,6 +287,7 @@ const PARTS = [
   "files",
   "mcp",
   "oauth",
+  "hooks",
 ];
 const NEEDS: Record<string, string[]> = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
@@ -2544,6 +2545,12 @@ async function main() {
     await (await import("./conversations.ts")).run(helpers);
   // Server-side commits: POST /files and GitHub's contents writes (tests/api/files.ts).
   if (part("files")) await (await import("./files.ts")).run(helpers);
+  // Push hooks: .githost/register.ts end to end with plain git (tests/api/pushhooks.ts).
+  if (part("hooks"))
+    await (await import("./pushhooks.ts")).pushHooks(helpers).catch((e) => {
+      failures++;
+      console.log(`FAIL push hooks setup: ${(e as Error).message}`);
+    });
   // githost's MCP server for agents (tests/api/mcp.ts).
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
   // githost as the OAuth authorization server for /mcp: the owner's connector (tests/api/oauth.ts).

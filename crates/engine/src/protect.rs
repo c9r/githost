@@ -42,6 +42,19 @@ impl gix::objs::Find for Both<'_> {
     }
 }
 
+/// Sizes and kinds without inflating (pushhooks.rs: a blob past its cap is never read).
+impl gix::objs::FindHeader for Both<'_> {
+    fn try_header(&self, id: &gix::oid) -> gix::Result<Option<gix::objs::Header>> {
+        if let Some(n) = self.new
+            && !self.live.exists_without_refresh(id)
+            && n.exists(id)
+        {
+            return n.try_header(id);
+        }
+        self.live.try_header(id)
+    }
+}
+
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Check {
     #[serde(rename = "ref")]

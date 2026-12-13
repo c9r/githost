@@ -33,6 +33,7 @@ mod markdown;
 mod rawdiff;
 mod session;
 mod overlap;
+mod pushhooks;
 mod record;
 mod config;
 mod mirror;
@@ -230,6 +231,15 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             paths: Vec::new(),
             objects: header(&req, "x-githost-objects").and_then(|v| v.parse().ok()).unwrap_or(0),
             max_objects: header(&req, "x-githost-max-objects").and_then(|v| v.parse().ok()),
+            hooks: None,
+            default_update: None,
+        };
+        // x-githost-hooks: the repository's push-hook matchers (pushhooks.rs), sent only when it has a
+        // registration. A bad header is the gateway's bug: refused, never ignored.
+        let spec = match header(&req, "x-githost-hooks").map(pushhooks::Spec::parse) {
+            None => None,
+            Some(Ok(s)) => Some(s),
+            Some(Err(e)) => return respond_json(req, 400, &serde_json::json!({"error": e, "capabilities": null})),
         };
         // x-githost-head: "<default branch ref> <tip>" (the Repo DO's, read with the live packs):
         // what new branches' paths are compared against (overlap.rs).
@@ -262,6 +272,12 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                         .collect();
                     let all: Vec<_> = c.commands.iter().map(|c| (c.name.clone(), c.old.clone(), c.new.clone())).collect();
                     r.paths = overlap::wants(&all, head.as_ref().map(|(n, t)| (n.as_str(), *t)));
+                    let head_ref = head.as_ref().map(|(n, t)| (n.as_str(), *t));
+                    if let Some(spec) = spec {
+                        let w = pushhooks::wants(&all, head_ref);
+                        r.hooks = Some((spec, w));
+                    }
+                    r.default_update = default_update(&all, head.as_ref().map(|(n, _)| n.as_str()));
                     commands = Some(c);
                 }
                 Err(e) => {
@@ -611,6 +627,11 @@ struct ReceiveReq {
     /// (`x-githost-objects`, `x-githost-max-objects`; gateway engine-size.ts). None: no limit.
     objects: u64,
     max_objects: Option<u64>,
+    /// Push hooks (pushhooks.rs): the repository's matchers, when it has any, and the refs whose
+    /// change lists they want.
+    hooks: Option<(pushhooks::Spec, Vec<pushhooks::Want>)>,
+    /// The default branch's update in this push (name, old, new; None: zero), for `.githost/`.
+    default_update: Option<(String, Option<ObjectId>, Option<ObjectId>)>,
 }
 
 #[derive(Serialize, Default)]
@@ -645,6 +666,10 @@ struct ReceiveRes {
     /// and budgeted (overlap.rs), for the Repo DO's overlap index and watches.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     paths: Vec<overlap::TipPaths>,
+    /// Push hooks: the change lists the matchers cover, and `.githost/` on the default branch when
+    /// the push changes it (pushhooks.rs). Absent when there's nothing to say.
+    #[serde(skip_serializing_if = "pushhooks::Answer::is_empty")]
+    hooks: pushhooks::Answer,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -878,6 +903,24 @@ const WORKFLOW_TIPS: usize = 64;
 
 /// Does commit `id`'s tree have `.github/workflows` with a `.yml` or `.yaml` file in it (as the
 /// runner reads them: code.rs workflows)? Four object reads at most; blobs aren't read.
+/// The default branch's update among `commands`, if the push moves it: the repository's HEAD
+/// (`head`), or, in a repository with no branch yet, the one HEAD will name (repo.ts headRef: main,
+/// else master, else the first branch).
+fn default_update(commands: &[(String, String, String)], head: Option<&str>) -> Option<(String, Option<ObjectId>, Option<ObjectId>)> {
+    let id = |s: &str| if s.bytes().all(|b| b == b'0') { None } else { ObjectId::from_hex(s.as_bytes()).ok() };
+    let branches = || commands.iter().filter(|c| c.0.starts_with("refs/heads/") && !c.0.starts_with("refs/heads/gh-readonly-queue/"));
+    let name = match head {
+        Some(h) => h.to_owned(),
+        None => ["refs/heads/main", "refs/heads/master"]
+            .into_iter()
+            .find(|n| branches().any(|c| c.0 == *n))
+            .map(str::to_owned)
+            .or_else(|| branches().next().map(|c| c.0.clone()))?,
+    };
+    let c = commands.iter().find(|c| c.0 == name)?;
+    Some((name, id(&c.1), id(&c.2)))
+}
+
 fn has_workflows(db: impl Find, id: &gix::oid) -> Res<bool> {
     let mut buf = Vec::new();
     let mut tree = db.find_commit(id, &mut buf)?.tree();
@@ -896,7 +939,7 @@ fn has_workflows(db: impl Find, id: &gix::oid) -> Res<bool> {
 /// object it references exists, and so does every new tip. Every accepted pack passed this
 /// check, so objects already in the cache have complete closures and the check never walks
 /// older history. Only then is the pack stored in R2.
-fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<ReceiveRes> {
+fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res<ReceiveRes> {
     let t0 = std::time::Instant::now();
     ensure_packs(cfg, repo, &r.packs)?;
     sweep_staging(cfg, repo);
@@ -986,6 +1029,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
     let (mut sessions, mut sessions_truncated, mut sessions_ignored) = (Vec::new(), false, 0);
     let mut protected = Vec::new();
     let mut paths = Vec::new();
+    let mut hooks = pushhooks::Answer::default();
     let checked = (|| -> Res<Vec<TipInfo>> {
         // `live`: every accepted pack. `new`: the staged pack alone (self-contained: no-thin).
         let live = odb(cfg, repo)?;
@@ -1063,6 +1107,22 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             }
         }
         // Branch tips only: a tag or blob pushed to refs/heads is refused by the gateway anyway.
+        // Push hooks: a fault here refuses nothing by itself; the gateway fails closed on a matcher
+        // it was sent and got no answer for (pushhooks.rs `cut`).
+        if let Some((spec, w)) = r.hooks.take() {
+            let th = std::time::Instant::now();
+            let w: Vec<_> = w.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
+            let n = spec.m.len() as u16;
+            let names: Vec<String> = w.iter().map(|w| w.name.clone()).collect();
+            hooks.refs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pushhooks::changes(db, &spec, w))).unwrap_or_else(|_| {
+                eprintln!("receive {repo}: push-hook changes panicked; every matcher cut");
+                names.into_iter().map(|name| pushhooks::RefChanges { name, changes: Vec::new(), cut: (0..n).collect() }).collect()
+            });
+            eprintln!("receive {repo}: push-hook changes of {} refs in {:?}", hooks.refs.len(), th.elapsed());
+        }
+        if let Some((name, old, new)) = r.default_update.take() {
+            hooks.githost = pushhooks::githost(db, &name, old, new);
+        }
         let tp = std::time::Instant::now();
         let wanted: Vec<_> = r.paths.into_iter().filter(|w| tips.iter().any(|t| t.kind == "commit" && t.oid == w.new.to_string())).collect();
         if !wanted.is_empty() {
@@ -1120,6 +1180,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             res.duplicates = duplicates;
             res.protected = std::mem::take(&mut protected);
             res.paths = std::mem::take(&mut paths);
+            res.hooks = std::mem::take(&mut hooks);
             Ok(res)
         }
         (Ok(tips), new_pack) => {
@@ -1130,6 +1191,7 @@ fn receive(cfg: &Cfg, repo: &str, r: ReceiveReq, body: &mut dyn Read) -> Res<Rec
             res.duplicates = duplicates;
             res.protected = protected;
             res.paths = paths;
+            res.hooks = hooks;
             Ok(res)
         }
         (Err(e), new_pack) => {
@@ -1616,7 +1678,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None }, &mut reader)?;
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None, hooks: None, default_update: None }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)

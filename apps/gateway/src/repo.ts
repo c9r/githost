@@ -183,6 +183,12 @@ import { retain, retainBy } from "./retention";
 import { normalizePattern } from "./patterns";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
+import * as ph from "./pushhooks/store";
+import type {
+  PushHooksWrite,
+  Registration,
+  Run as PushHookRun,
+} from "./pushhooks/types";
 import * as wt from "./watches/store";
 
 /** Refs per page of a streamed advertisement (~80 bytes each on the wire). */
@@ -492,6 +498,8 @@ export interface AccessAnswer {
 export interface PushStart {
   packs: PackRow[];
   head: { ref: string; oid: string } | null;
+  /** Push hooks (src/pushhooks/): the default branch's registration; absent: none. */
+  hooks?: Registration | undefined;
 }
 
 /** How long a Repo DO trusts the owner's view of a subject (API.md: membership changes take effect within it). */
@@ -2882,9 +2890,34 @@ export class Repo extends CountedDurableObject<Env> {
    */
   pushStart(): PushStart {
     const ref = this.headRef();
+    const registration = ph.readRegistration(this.sql);
     return {
       packs: this.packList(),
       head: ref === undefined ? null : { ref, oid: this.cur(ref) },
+      ...(registration !== null ? { hooks: registration } : {}),
+    };
+  }
+
+  // ---- push hooks (src/pushhooks/; program project/hooks) ----
+
+  /** register.ts's JavaScript, for the Loader on a cold isolate (one call); null: not the current bundle. */
+  pushHookBundle(bundle: string): string | null {
+    return ph.readBundle(this.sql, bundle);
+  }
+
+  /** A refused push's hook runs (a push that goes ahead records them with its CAS). One call. */
+  pushHookRuns(agent: string, runs: PushHookRun[]): void {
+    ph.recordRuns(this.sql, agent, runs, Date.now());
+  }
+
+  /** The newest hook runs, newest first (≤ 100), and the registration. One call. */
+  pushHookRunList(limit: number): {
+    registration: Registration | null;
+    runs: ph.RunRow[];
+  } {
+    return {
+      registration: ph.readRegistration(this.sql),
+      runs: ph.listRuns(this.sql, limit),
     };
   }
 
@@ -3075,13 +3108,22 @@ export class Repo extends CountedDurableObject<Env> {
     pack?: NewPack,
     pushed?: prov.PushProvenance,
     within?: () => void,
+    pushHooks?: PushHooksWrite,
   ): Promise<{
     results: { ref: string; error: string | null }[];
     overlaps: ov.PushOverlap[];
   }> {
     this.pushing = pushed ?? null;
     try {
-      return await this.updateNow(actor, updates, atomic, pack, pushed, within);
+      return await this.updateNow(
+        actor,
+        updates,
+        atomic,
+        pack,
+        pushed,
+        within,
+        pushHooks,
+      );
     } finally {
       this.pushing = null;
     }
@@ -3103,6 +3145,8 @@ export class Repo extends CountedDurableObject<Env> {
     pushed: prov.PushProvenance | undefined,
     /** Runs in the same transaction once every update has applied (commitFiles: the mirror). */
     within: (() => void) | undefined,
+    /** Push hooks: the runs to record, and the registration, written only if its ref updates. */
+    pushHooks?: PushHooksWrite,
   ): Promise<{
     results: { ref: string; error: string | null }[];
     overlaps: ov.PushOverlap[];
@@ -3135,6 +3179,15 @@ export class Repo extends CountedDurableObject<Env> {
         .filter((c) => c.result.error === null)
         .map((c) => c.u);
       const allOk = results.every((r) => r.error === null);
+      // Push hooks: every run is witnessed, whatever the CAS decides; the registration a push
+      // makes takes effect only with its default-branch update.
+      if (pushHooks !== undefined)
+        ph.writePushHooks(
+          this.sql,
+          pushHooks,
+          (ref) => (!atomic || allOk) && applied.some((u) => u.ref === ref),
+          Date.now(),
+        );
       if (atomic && !allOk) {
         return {
           results: results.map((r) => ({

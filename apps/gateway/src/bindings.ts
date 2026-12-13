@@ -25,4 +25,6 @@ export const BINDINGS: Record<string, BindingKind> = {
   SEARCH_INDEX: "service",
   // Rate limits: anonymous API callers (auth/authorize.ts), one call each.
   ANON_LIMITER: "service",
+  // Push hooks (src/pushhooks/): each Loader get, with the one call to the Worker it returns, is one.
+  LOADER: "service",
 };
