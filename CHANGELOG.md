@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API — conversations:** a write is visible to the writer's next read: the commit that writes an issue or comment file notes it in the issue index in the same call (no extra subrequest), until the record pass reads it. Reopening an issue file sets the first state value (`todo` by default) instead of removing it. `Subject.rank` is a number. MCP tools take a bare repository name as REST does (the acceptance org's). No action needed.
+
 ## v0.7.11 (2026-12-13, a445615b)
 
 - **Fix — queues:** notify sends at most 4 sendBatches an invocation, down from 7, so it makes at most 12 subrequests, not 15. Whatever doesn't fit goes on with `resume_after` as before. No action needed.
