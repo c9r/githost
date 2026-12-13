@@ -685,3 +685,164 @@ function touched(sql: SqlStorage, t: number): void {
     t,
   );
 }
+
+/** Reading the subject itself (MCP issue, pull_request): `seen` moves to `now`, nothing pending. */
+export function readSlot(sql: SqlStorage, key: string): void {
+  sql.exec(
+    "UPDATE slots SET seen = now, due = NULL, first_at = NULL, by = '[]', watch = NULL WHERE key = ? COLLATE NOCASE",
+    key,
+  );
+}
+
+// ---- The agents' channel: one labeled delivery of what settled, leased until acknowledged ----
+// (agreed with notify-plugin, 2026-12-13; plugins/githost/test/stub.ts is its reference.)
+//
+// A slot is ready when it fired with a net change at a token (`fired`) it wasn't acknowledged at
+// (`delivered`), its thread is still unread, and no live lease holds it. A take folds the ready
+// slots, oldest first, into one delivery of at most DELIVERY_LINES lines and leases them for
+// LEASE_MS; one that lapses unacknowledged comes back, with whatever folded in since. The id is
+// a hash of the sorted (thread, token) pairs, so the same content re-offered has the same id.
+
+export const DELIVERY_LINES = 20;
+export const LEASE_MS = 120_000;
+/** The longest a take waits for something to settle, in seconds. */
+export const WAIT_MAX_S = 50;
+
+/** One subject in a delivery: a pointer, not the content. */
+export interface Line {
+  thread: string;
+  reason: string;
+  subject: {
+    type: string;
+    repo: string;
+    number?: number | undefined;
+    title: string;
+    url: string;
+  };
+  /** The net change since the recipient last read the subject. */
+  change: string;
+  /** What to read, where it's a real range: a watch's before..after and its paths. */
+  range?: { seen: string; now: string; paths: string[] } | undefined;
+}
+
+export interface AgentDelivery {
+  id: string;
+  lease_s: number;
+  lines: Line[];
+  /** Ready subjects past this delivery's lines: they come in the next one. */
+  more: number;
+}
+
+const READY = `FROM slots s JOIN threads th ON th.key = s.key
+  WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)
+    AND (s.lease_until IS NULL OR s.lease_until <= ?) AND th.unread = 1 AND th.done = 0`;
+
+const LINE_TYPES: Record<string, string> = {
+  Issue: "issue",
+  PullRequest: "pull_request",
+  Commit: "watch",
+};
+
+/** The ready slots as lines (at most DELIVERY_LINES), and how many more are ready. */
+export function readyLines(
+  sql: SqlStorage,
+  t: number,
+): { lines: (Line & { key: string; token: string })[]; more: number } {
+  const rows = sql
+    .exec<{
+      key: string;
+      fired: string;
+      change: string | null;
+      id: number;
+      reason: string;
+      subject: string;
+      repo: string;
+      watch: string | null;
+    }>(
+      `SELECT s.key, s.fired, s.change, th.id, th.reason, th.subject, th.repo, th.watch ${READY}
+       ORDER BY th.updated_at, th.id LIMIT ?`,
+      t,
+      DELIVERY_LINES,
+    )
+    .toArray();
+  const all = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n ${READY}`, t)
+    .one().n;
+  const lines = rows.map((r) => {
+    const subject = JSON.parse(r.subject) as NotifySpec["subject"];
+    const repo = JSON.parse(r.repo) as RepoRef;
+    const change =
+      r.change !== null ? (JSON.parse(r.change) as NetChange) : undefined;
+    const w =
+      r.watch !== null ? (JSON.parse(r.watch) as WatchMatch) : undefined;
+    return {
+      key: r.key,
+      token: r.fired,
+      thread: String(r.id),
+      reason: r.reason,
+      subject: {
+        type: LINE_TYPES[subject.type] ?? subject.type.toLowerCase(),
+        repo: repo.full_name,
+        ...(subject.number !== undefined ? { number: subject.number } : {}),
+        title: subject.title,
+        url: subject.url,
+      },
+      change:
+        change !== undefined && change.text !== ""
+          ? change.text
+          : r.reason.replace(/_/g, " "),
+      ...(w !== undefined
+        ? { range: { seen: w.before, now: w.after, paths: w.paths } }
+        : {}),
+    };
+  });
+  return { lines, more: all - lines.length };
+}
+
+/** Lease the lines to the delivery `id` until `until`. */
+export function leaseLines(
+  sql: SqlStorage,
+  id: string,
+  lines: { key: string; token: string }[],
+  until: number,
+): void {
+  for (const l of lines)
+    sql.exec(
+      "UPDATE slots SET lease = ?, lease_until = ? WHERE key = ?",
+      `${id}\t${l.token}`,
+      until,
+      l.key,
+    );
+}
+
+/** The delivery `id` reached the agent: each of its slots still at the token it carried is delivered. */
+export function ackDelivery(sql: SqlStorage, id: string): void {
+  const rows = sql
+    .exec<{ key: string; lease: string; fired: string | null }>(
+      "SELECT key, lease, fired FROM slots WHERE substr(lease, 1, ?) = ?",
+      id.length + 1,
+      `${id}\t`,
+    )
+    .toArray();
+  for (const r of rows) {
+    const token = r.lease.slice(id.length + 1);
+    sql.exec(
+      "UPDATE slots SET delivered = CASE WHEN fired = ? THEN ? ELSE delivered END, lease = NULL, lease_until = NULL WHERE key = ?",
+      token,
+      token,
+      r.key,
+    );
+  }
+}
+
+/** When the earliest live lease on a not-yet-delivered slot runs out (undefined: none). */
+export function nextLeaseEnd(sql: SqlStorage, t: number): number | undefined {
+  return (
+    sql
+      .exec<{ u: number | null }>(
+        "SELECT MIN(lease_until) AS u FROM slots WHERE lease_until > ? AND fired IS NOT NULL AND (delivered IS NULL OR delivered != fired)",
+        t,
+      )
+      .one().u ?? undefined
+  );
+}
