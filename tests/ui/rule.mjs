@@ -32,10 +32,14 @@ export function overflowRule() {
 
 // The baseline rule (the owner's): an inline component in running text (a name, a ref, an oid, a
 // chip, a state label: any atomic inline, inline-block/-flex/-grid, with text of its own) sits with
-// its text on the baseline of the line around it, within `tolerance` px. Read-only, from Range
-// rects: a text fragment's client rect starts at its font's ascent above the baseline, so
-// baseline = rect.top + ascent, the ascent read from canvas metrics for the computed font (rounded,
-// as layout rounds it). A mark (the identity square or circle) is centered on its own by the same
+// its text on the baseline of the line around it, within `tolerance` px. Baselines are measured,
+// the same way in every engine: a zero-size inline-block put before a text sits on that text's
+// baseline, so each text node's ascent is that marker's bottom less its first fragment's top, and a
+// fragment's baseline is its top plus that ascent. (Reading the ascent from canvas metrics instead
+// was right in Chromium and up to a pixel off in WebKit, which rounds a fragment's rect differently
+// at small sizes.) The markers go in all at once, are read in one layout and come out again; a text
+// that is a flex or grid item of its own is wrapped in a span for the reading, as its anonymous item
+// would be. A mark (the identity square or circle) is centered on its own by the same
 // rule and is skipped. Multi-line components are skipped (their baseline is their last line's).
 //
 // It also checks that a box in a line sits on that line: a mark beside a name (`.who > .mark`), a
@@ -63,6 +67,33 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
   };
   const ATOMIC = /^inline-(block|flex|grid|table)$/;
   const SKIP = ".mark, .sr-only, svg, script, style, template, [hidden], [aria-hidden='true']";
+  // Measured ascents, by text node (see above).
+  const measured = new Map();
+  {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (t) => (t.nodeValue.trim() && !t.parentElement.closest("script, style, template, svg") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+    const probes = [];
+    for (let t = w.nextNode(); t; t = w.nextNode()) probes.push(t);
+    const placed = probes.map((t) => {
+      const p = t.parentElement;
+      let wrap = null;
+      if (/(^|-)(flex|grid)$/.test(getComputedStyle(p).display)) { wrap = document.createElement("span"); p.insertBefore(wrap, t); wrap.append(t); }
+      const m = document.createElement("i");
+      m.style.cssText = "display:inline-block;width:0;height:0;margin:0;padding:0;border:0;vertical-align:baseline;position:static;float:none";
+      t.parentNode.insertBefore(m, t);
+      return { t, m, wrap };
+    });
+    for (const { t, m } of placed) {
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      const q = [...r.getClientRects()].find((q) => q.width > 0 && q.height > 0);
+      // A marker can stay at the end of the line before while its text wraps to the next: then it
+      // isn't on the text's first line, and the canvas ascent stands in.
+      const b = m.getBoundingClientRect().bottom;
+      if (q && b > q.top && b <= q.bottom) measured.set(t, b - q.top);
+    }
+    for (const { t, m, wrap } of placed) { m.remove(); if (wrap) wrap.replaceWith(t); }
+  }
+  const ascentOf = (t) => measured.get(t) ?? ascent(t.parentElement);
   // Boxes beside text with no text of their own, checked against the cap height below: icons only.
   // A count is text in the line (its figures on the baseline), checked as every inline component.
   const BOXES = ":not(*)";
@@ -79,13 +110,13 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
     const r = document.createRange();
     r.selectNodeContents(t);
     const rect = [...r.getClientRects()].find((q) => q.width > 0 && q.height > 0);
-    return rect ? { rect, baseline: rect.top + ascent(t.parentElement) } : null;
+    return rect ? { rect, baseline: rect.top + ascentOf(t) } : null;
   };
   // Every fragment of a text node (one per line it runs over).
   const fragments = (t) => {
     const r = document.createRange();
     r.selectNodeContents(t);
-    const a = ascent(t.parentElement);
+    const a = ascentOf(t);
     return [...r.getClientRects()].filter((q) => q.width > 0 && q.height > 0).map((rect) => ({ rect, baseline: rect.top + a, el: t.parentElement, text: t.nodeValue.trim() }));
   };
   const texts = (el, filter) => {
