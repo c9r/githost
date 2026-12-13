@@ -67,6 +67,11 @@ export function shots(s: Seed): Shot[] {
       title: "Record home: a record repository (orbit, .githost/config)",
       path: "/acceptance/orbit/record",
     },
+    {
+      id: "decision",
+      title: "A decision asking the viewer: the options as buttons (orbit)",
+      path: "/acceptance/orbit/decisions/decisions/billing-cutover.md",
+    },
     { id: "branches", title: "Branches", path: "/acceptance/atlas/branches" },
     { id: "tags", title: "Tags", path: "/acceptance/atlas/tags" },
     { id: "releases", title: "Releases", path: "/acceptance/atlas/releases" },

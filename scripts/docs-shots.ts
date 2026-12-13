@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `pnpm docs:shots` (node scripts/docs-shots.ts [--check] [--base URL --seed FILE]):
+// `pnpm docs:shots` (node scripts/docs-shots.ts [--stale | --check] [--base URL --seed FILE]):
 // the documentation's screenshots, generated, never hand-made (the owner).
 //
 // A docs page names a shot in plain Markdown by a page id from scripts/ui-pages.ts:
@@ -11,6 +11,16 @@
 // saying each shot's size. The /docs build turns the Markdown image into a <picture> that follows
 // the reader's theme, and fails on a shot that isn't here with both cuts. Shots no page names are
 // removed.
+//
+// The pages are seeded and read at a fixed SEED_NOW (ui-shots --docs), so the same commit draws the
+// same shots, and each shot's first screens are fingerprinted (tests/ui/settle.ts: text, boxes,
+// styles) into docs/shots/fingerprints.json, with the commit they were taken at.
+//
+// --stale: the maintainer's pass after UI landings, and a release step. It shoots every named
+// page, but writes only the shots whose fingerprints changed (and any missing), so the diff it
+// leaves is exactly the shots that went stale, ready to land as their own commit; it prints the
+// commit message, naming the apps/web commits since the last retake. Nothing fails because a shot
+// is stale, and no landing waits for one.
 //
 // --check shoots nothing: it fails when a page names a shot that isn't a page id, or that
 // docs/shots lacks a cut of.
@@ -109,6 +119,14 @@ function check(want: Map<string, string[]>): string[] {
   return problems;
 }
 
+/** docs/shots/fingerprints.json: the commit the shots were taken at, and each cut's fingerprint. */
+interface Prints {
+  taken: string;
+  shots: Record<string, Record<string, string>>;
+}
+const SEED_NOW = "2026-12-01T12:00:00.000Z"; // tests/ui/run.ts's, so the docs show the gate's seed
+const VIEWS = ["light.1440", "dark.1440", "light.390", "dark.390"];
+
 const want = named();
 if (args.includes("--check")) {
   const problems = check(want);
@@ -132,6 +150,22 @@ if (want.size === 0) {
   process.exit(0);
 }
 
+const stale = args.includes("--stale");
+const git = (...a: string[]): string =>
+  execFileSync("git", a, { cwd: root, encoding: "utf8" }).trim();
+const printsFile = join(dir, "fingerprints.json");
+const before: Prints = existsSync(printsFile)
+  ? (JSON.parse(readFileSync(printsFile, "utf8")) as Prints)
+  : { taken: "", shots: {} };
+const manifestFile = join(dir, "shots.json");
+type Manifest = Record<
+  string,
+  { width: number; height: number; phone: boolean }
+>;
+const manifest: Manifest = existsSync(manifestFile)
+  ? (JSON.parse(readFileSync(manifestFile, "utf8")) as Manifest)
+  : {};
+
 mkdirSync(dir, { recursive: true });
 const work = mkdtempSync(join(tmpdir(), "docs-shots-"));
 try {
@@ -144,17 +178,33 @@ try {
     [
       join(root, "scripts/ui-shots.ts"),
       "--shoot",
+      "--docs",
       "--only",
       [...want.keys()].join(","),
       "--out",
       work,
       ...pass,
     ],
-    {
-      cwd: root,
-      stdio: "inherit",
-    },
+    { cwd: root, stdio: "inherit", env: { ...process.env, SEED_NOW } },
   );
+  const taken = JSON.parse(
+    readFileSync(join(work, "fingerprints.json"), "utf8"),
+  ) as Record<string, string>;
+  const cutFiles = (id: string): string[] =>
+    ["light", "dark"].flatMap((t) =>
+      CUTS.map((c) => join(dir, `${id}.${t}${c.suffix}.webp`)),
+    );
+  /** The shots to write: all of them, or with --stale those whose page changed or that are missing. */
+  const changed = [...want.keys()].filter((id) => {
+    if (!stale) return true;
+    const was = before.shots[id];
+    return (
+      was === undefined ||
+      !Object.hasOwn(manifest, id) ||
+      cutFiles(id).some((f) => !existsSync(f)) ||
+      VIEWS.some((v) => was[v] !== taken[`${id}.${v}`])
+    );
+  });
   // WebP through Chrome's canvas, as ui-shots does for the README (no image library).
   const { chromium } = await import("playwright-core");
   const endpoint = process.env.PROGRAM_BROWSER;
@@ -163,11 +213,7 @@ try {
       ? await chromium.connectOverCDP(endpoint)
       : await chromium.launch();
   const page = await browser.newPage();
-  const manifest: Record<
-    string,
-    { width: number; height: number; phone: boolean }
-  > = {};
-  for (const id of want.keys()) {
+  for (const id of changed) {
     for (const theme of ["light", "dark"])
       for (const cut of CUTS) {
         const png = join(work, `${id}.${theme}.${cut.width}.png`);
@@ -204,14 +250,54 @@ try {
   }
   await browser.close();
   // Shots no page names any more go.
+  const gone = Object.keys(manifest).filter((id) => !want.has(id));
+  for (const id of gone) delete manifest[id];
   for (const f of readdirSync(dir))
     if (f.endsWith(".webp") && !want.has(f.slice(0, f.indexOf("."))))
       rmSync(join(dir, f));
-  writeFileSync(
-    join(dir, "shots.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-  );
-  console.log(`docs shots: ${want.size} written to docs/shots/`);
+  if (changed.length === 0 && gone.length === 0) {
+    console.log(`docs shots: all ${want.size} current; nothing to commit`);
+  } else {
+    const sorted: Manifest = {};
+    for (const id of Object.keys(manifest).sort()) sorted[id] = manifest[id]!;
+    writeFileSync(manifestFile, `${JSON.stringify(sorted, null, 2)}\n`);
+    const head = git("rev-parse", "HEAD");
+    const shots: Prints["shots"] = {};
+    for (const id of [...want.keys()].sort())
+      shots[id] = changed.includes(id)
+        ? Object.fromEntries(VIEWS.map((v) => [v, taken[`${id}.${v}`] ?? ""]))
+        : before.shots[id]!;
+    writeFileSync(
+      printsFile,
+      `${JSON.stringify({ taken: head, shots } satisfies Prints, null, 2)}\n`,
+    );
+    // The commits the retake is for: what changed the web app since the shots were last taken.
+    const since =
+      before.taken === ""
+        ? []
+        : git(
+            "log",
+            "--format=%h",
+            `${before.taken}..${head}`,
+            "--",
+            "apps/web",
+            "scripts/ui-pages.ts",
+            "scripts/seed-demo.ts",
+            "scripts/seed-ci.ts",
+          )
+            .split("\n")
+            .filter((l) => l !== "");
+    console.log(
+      `docs shots: ${changed.length} of ${want.size} retaken (${changed.join(", ")})${gone.length > 0 ? `; ${gone.length} no page names removed (${gone.join(", ")})` : ""}`,
+    );
+    if (git("status", "--porcelain", "--", "apps/web") !== "")
+      console.log(
+        "  (apps/web has uncommitted changes: these shots show them)",
+      );
+    console.log(
+      `\nCommit docs/shots as:\n  Docs shots: retaken for ${since.length > 0 ? since.slice(0, 8).join(", ") + (since.length > 8 ? ` and ${since.length - 8} more` : "") : head.slice(0, 9)}`,
+    );
+  }
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
