@@ -83,11 +83,6 @@ export function shots(s: Seed): Shot[] {
       path: "/acceptance/orbit/record",
     },
     {
-      id: "board",
-      title: "Board: the record's issues by state (orbit)",
-      path: "/acceptance/orbit/board",
-    },
-    {
       id: "decision",
       title: "A decision asking the viewer: the options as buttons (orbit)",
       path: "/acceptance/orbit/decisions/decisions/billing-cutover.md",
