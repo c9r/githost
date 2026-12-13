@@ -12,11 +12,15 @@ import worker from "../src/index";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import type { Env } from "../src/env";
-import type {
-  OrgEvent,
-  QueueBody,
-  RepoEvent,
-  RepoRef,
+import {
+  isOrgEvent,
+  isRepoEvent,
+  type OrgEvent,
+  type QueueBody,
+  type RepoEvent,
+  type RepoRef,
+  setRepoIdentity,
+  storedEvent,
 } from "../src/events/emit";
 import type { JsonObject } from "../src/json";
 import type { SearchMessage } from "../src/search/seam";
@@ -1099,4 +1103,47 @@ describe("notifications", () => {
     },
     2 * UNTIL_MS + 10_000,
   );
+});
+
+describe("events from a DO with no identity", () => {
+  it("a stored event goes out only once the repository has an identity; org and repo events are told apart on the wire", async () => {
+    // A Repo DO nobody created through the API: no name, id or visibility in its meta.
+    const stub = repoStub(env, "acceptance/nameless-events");
+    await runInDurableObject(stub, (_r: Repo, state) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "INSERT INTO repo_events (type, action, actor, at, payload, notify) VALUES ('push', NULL, ?, ?, '{}', NULL)",
+        JSON.stringify({ id: 1, login: "pusher", type: "Bot", kind: "agent" }),
+        Date.now(),
+      );
+      const seq = sql
+        .exec<{ seq: number }>("SELECT max(seq) AS seq FROM repo_events")
+        .one().seq;
+      expect(storedEvent(sql, seq)).toBeUndefined();
+      setRepoIdentity(sql, {
+        full_name: "acceptance/nameless-events",
+        id: 7,
+        visibility: "private",
+      });
+      const e = storedEvent(sql, seq);
+      assert(e, "no event once the repository has an identity");
+      expect(e.repo.full_name).toBe("acceptance/nameless-events");
+      // As the queue delivers them: JSON, where an org event's repo is null.
+      const wire = (b: RepoEvent | OrgEvent) =>
+        JSON.parse(JSON.stringify(b)) as QueueBody;
+      const org: OrgEvent = {
+        ...e,
+        repo: null,
+        organization: { login: "org", id: 3 },
+      };
+      expect([isRepoEvent(wire(e)), isOrgEvent(wire(e))]).toEqual([
+        true,
+        false,
+      ]);
+      expect([isRepoEvent(wire(org)), isOrgEvent(wire(org))]).toEqual([
+        false,
+        true,
+      ]);
+    });
+  });
 });

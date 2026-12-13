@@ -151,11 +151,15 @@ export type OrgEvent = Omit<RepoEvent, "repo" | "notify"> & {
 
 export type QueueBody = RepoEvent | OrgEvent | StateMessage;
 
-/** A repository's event (not an org event, not a state message). */
+/**
+ * A repository's event (not an org event, not a state message). An org event's `repo` is null on
+ * the wire, so the two are told apart by it; the cast is to the union, never to one side, so the
+ * comparison stays one TypeScript can check.
+ */
 export const isRepoEvent = (b: QueueBody): b is RepoEvent =>
-  b.type !== "githost.state" && (b as RepoEvent).repo !== null;
+  b.type !== "githost.state" && (b as RepoEvent | OrgEvent).repo !== null;
 export const isOrgEvent = (b: QueueBody): b is OrgEvent =>
-  b.type !== "githost.state" && (b as OrgEvent).repo === null;
+  b.type !== "githost.state" && (b as RepoEvent | OrgEvent).repo === null;
 
 /** Queue limits: a message is at most 128 KB, a sendBatch at most 100 messages and 256 KB. */
 export const MAX_MESSAGE = 120_000;
@@ -512,6 +516,11 @@ export class Outbox {
 
   constructor(private readonly h: OutboxHost) {}
 
+  /** Whether a flush came in while this one ran (set by another call, across the await). */
+  private askedAgain(): boolean {
+    return this.again;
+  }
+
   flush(): Promise<void> {
     if (this.running !== undefined) {
       this.again = true;
@@ -528,7 +537,7 @@ export class Outbox {
             await this.h.storage.setAlarm(Date.now());
             break;
           }
-        } while (this.again && ++rounds < 3);
+        } while (this.askedAgain() && ++rounds < 3);
       } finally {
         this.running = undefined;
       }
