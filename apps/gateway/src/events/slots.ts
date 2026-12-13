@@ -413,6 +413,16 @@ export function dropSlot(sql: SqlStorage, key: string): void {
   sql.exec("DELETE FROM slots WHERE key = ?", key);
 }
 
+/** Every slot in one repository (muting it): a range of the primary key, DO-local. */
+export function dropSlotsOfRepo(sql: SqlStorage, repoFullName: string): void {
+  // "}" sorts right after "|": the range is exactly the keys `<repo>|…`.
+  sql.exec(
+    "DELETE FROM slots WHERE key >= ? AND key < ?",
+    `${repoFullName}|`,
+    `${repoFullName}}`,
+  );
+}
+
 /**
  * Fire one settled slot: compare, then drop or deliver. Returns what to send when there is a net
  * change. Call inside a transaction.
