@@ -14,7 +14,7 @@ export interface Seed {
     runs: Record<string, string | number | undefined>;
     jobs: Record<string, string | number | undefined>;
     /** orbit's Links runs (seed-ci): the failing run, its job, and the run that passes. */
-    links?: Record<string, number | undefined>;
+    links?: Record<string, string | number | undefined>;
   };
 }
 
@@ -721,6 +721,12 @@ export function shots(s: Seed): Shot[] {
             id: "job-links",
             title: "orbit's Links job log, the broken link named",
             path: `/acceptance/orbit/actions/jobs/${s.ci.links?.job}`,
+          },
+          {
+            id: "commit-links",
+            title:
+              "The broken note's commit: githost's links failing, builder-7's own links shown, not counted",
+            path: `/acceptance/orbit/commit/${s.ci.links?.sha}`,
           },
           {
             id: "commit-checks",

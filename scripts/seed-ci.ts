@@ -106,6 +106,8 @@ export interface SeedCiIds {
     failed: number | undefined;
     job: number | undefined;
     fixed: number | undefined;
+    /** The broken note's commit: its failing run, and the "links" status builder-7 posted itself. */
+    sha: string | undefined;
   };
   main: string;
 }
@@ -893,10 +895,8 @@ export async function seedCi({
       ],
     };
     const D = 24 * 60;
-    const bad = await register(
-      shaOf("geocoding: notes on radius search"),
-      D + 12 * 60,
-    );
+    const badSha = shaOf("geocoding: notes on radius search");
+    const bad = await register(badSha, D + 12 * 60);
     await finish(
       jobId(bad, "links"),
       story(
@@ -941,7 +941,7 @@ export async function seedCi({
       "success",
       "orbit",
     );
-    return { bad, good };
+    return { bad, good, badSha };
   });
   await clock(holdClock ? 0 : null);
   return {
@@ -962,6 +962,7 @@ export async function seedCi({
       failed: links?.bad.runId,
       job: links?.bad.jobIds.links,
       fixed: links?.good.runId,
+      sha: links?.badSha,
     },
     main,
   };
