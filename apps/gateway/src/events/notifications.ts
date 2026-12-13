@@ -150,7 +150,24 @@ async function take(c: V3Ctx): Promise<Response> {
   const w = Number(c.url.searchParams.get("wait"));
   if (!Number.isFinite(w) || w < 0)
     return ghFail(422, "wait must be a number of seconds, 0 to 50");
-  return ghJson(await inboxStub(c.env, c.subject.login).take(w));
+  const { delivery } = await inboxStub(c.env, c.subject.login).take(w);
+  return ghJson({
+    delivery:
+      delivery === null
+        ? null
+        : {
+            ...delivery,
+            lines: delivery.lines.map((l) => ({
+              ...l,
+              subject: {
+                ...l.subject,
+                url: l.subject.url.startsWith("/")
+                  ? `${c.origin}${l.subject.url}`
+                  : l.subject.url,
+              },
+            })),
+          },
+  });
 }
 
 const deliveryId = (v: string | undefined): string =>
