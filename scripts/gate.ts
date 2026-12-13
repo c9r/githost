@@ -170,8 +170,8 @@ const SUITES: Suite[] = [
     cmd: [node, "tests/billing/run.ts", "--serve"],
     prebuilt: true,
   },
-  // The UI gate (tests/ui/run.ts): every page scripts/ui-pages.ts lists, light and dark, at 1440
-  // and 390, answers its expected status and passes the layout checks in the DOM (overflow, things
+  // The UI gate (tests/ui/run.ts): every page scripts/ui-pages.ts lists, at 1440 and 390 (by
+  // day: the checks measure geometry, which the moods share), answers its expected status and passes the layout checks in the DOM (overflow, things
   // on their line, heads on their sheet's inset). No pixels are compared and no images are taken:
   // a visual change costs no retake (pnpm ui:shots is for looking; scripts/ui-same.ts proves a
   // refactor changes nothing). It runs only when the change touches what it checks (UI_PATHS),
