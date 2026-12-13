@@ -10,6 +10,7 @@ import type { Repo } from "../src/repo";
 import {
   applyIssues,
   type Front,
+  noteCommitted,
   type RawIssueFile,
   valueTypeOf,
 } from "../src/repo/record";
@@ -258,4 +259,91 @@ describe("value counts", () => {
       });
     });
   }
+});
+
+describe("a commit githost made, noted at once (noteCommitted), then the engine's diff of it", () => {
+  it("leaves the counts what a diff alone gives", async () => {
+    const stub = repoStub(env, `record-counts-note-${Date.now()}`);
+    await stub.state(); // schema
+    await runInDurableObject(stub, (_: Repo, s) => {
+      const sql = s.storage.sql;
+      // A record whose root project keeps its issues in issues/.
+      sql.exec(
+        "INSERT OR REPLACE INTO record_summary (id, githost, config_tree, config, body, tips, gen, computed_at) VALUES (1, 1, NULL, ?, '{}', '[]', 0, 0)",
+        JSON.stringify({ keys: { issues: "issues/" }, warnings: [] }),
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO record_projects (path, parent, last_at, body, doc) VALUES ('', NULL, 0, '{}', NULL)",
+      );
+      const before: Tree = new Map([
+        [
+          "issues/a.md",
+          { project: "", front: { state: "todo", labels: ["ui"] } },
+        ],
+      ]);
+      const diffTo = (from: Tree, to: Tree, sha: string, at: number) =>
+        applyIssues(
+          sql,
+          { from: "c0", sig: "s", sources: {} },
+          {
+            mode: "diff",
+            sig: "s",
+            built_from: sha,
+            sources: {},
+            at,
+            files: diff(from, to),
+          },
+          who,
+        );
+      diffTo(new Map(), before, "c1", 1);
+      // githost's commit: a's state changed, b opened, a comment on a. Noted in the same call.
+      noteCommitted(sql, {
+        sha: "c2",
+        at: 2,
+        author: {
+          login: "ana",
+          name: "ana",
+          email: "ana@githost",
+          kind: "agent",
+          owner: null,
+        },
+        branch: null,
+        files: [
+          {
+            path: "issues/a.md",
+            text: "---\nstate: done\nlabels: [ui]\n---\n# A\n",
+          },
+          {
+            path: "issues/b.md",
+            text: "---\nstate: todo\nassignees: []\n---\n# B\n",
+          },
+          { path: "issues/a/2026-12-13-ana.md", text: "Done.\n" },
+        ],
+      });
+      const after: Tree = new Map([
+        [
+          "issues/a.md",
+          { project: "", front: { state: "done", labels: ["ui"] } },
+        ],
+        [
+          "issues/b.md",
+          { project: "", front: { state: "todo", assignees: [] } },
+        ],
+      ]);
+      expect(stored(sql), "noted: the counts of the commit's tree").toEqual(
+        expected(after),
+      );
+      expect(
+        sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM record_issues WHERE kind = 'comment' AND issue = 'issues/a.md'",
+          )
+          .one().n,
+        "the comment noted on its issue",
+      ).toBe(1);
+      // The engine's diff of the same commit, from the index's own tip: the same counts.
+      diffTo(before, after, "c2", 3);
+      expect(stored(sql), "then diffed: unchanged").toEqual(expected(after));
+    });
+  });
 });
