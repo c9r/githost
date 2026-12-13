@@ -334,16 +334,6 @@ Full round (`--radius-full`) only for a person, a state pill and a disc. Identit
 slabs, orgs' tiles) keep their drawn shapes. 8 and 12 are fixed, never scaled by size ("Warmth": 3 and 6 still read sharp). Focus rings
 follow the element's radius (outline does). No `corner-shape: squircle` yet: it ships only in Chromium, and at 8 and 12px the
 difference is slight; revisit with brand if radii grow further.
-
-**Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
-icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
-centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a
-stack, 0 when rows are ruled), `--gap-section` (between sections); `--pad-inline` is the one inset
-they share. Components own no outer margin: the parent stack spaces them. Control anatomy (a
-button's or chip's own padding) and drawn data marks keep their values with the reason written
-beside them, `/* spacing: … */`. `node tests/ui/spacing.mjs` lists every padding, margin, gap and
-radius off the levels (`--summary` for counts; `--strict` fails on any).
-
 **Baselines (a guideline).** A line of text reads as one line when everything inline in it sits on
 the text's baseline; a chip, an avatar's letter or a label lifted half a pixel breaks it into pieces.
 So whatever has text of its own aligns from that text, not from its box's middle: refs and code
