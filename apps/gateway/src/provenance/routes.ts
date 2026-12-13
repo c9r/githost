@@ -17,19 +17,16 @@ const HEX40 = /^[0-9a-f]{40}$/;
 
 async function one(c: V3Ctx): Promise<Response> {
   const ref = param(c, "sha").replace(/^\/+|\/+$/g, "");
-  if (!ref) return v3fail(404, "Not Found");
+  if (ref === "") return v3fail(404, "Not Found");
   // One Repo DO call: resolve the ref and read the stored record together.
   const p = await c.stub.provenanceAt(ref);
-  if (!p.resolved) return v3fail(422, `No commit found for SHA: ${ref}`);
+  if (p.resolved === null)
+    return v3fail(422, `No commit found for SHA: ${ref}`);
   let commits: ({ oid: string; sessions?: string[] } | null)[];
   try {
-    commits = await codeJson<({ oid: string; sessions?: string[] } | null)[]>(
-      c.env,
-      c.repo.key,
-      "commits",
-      p.state.packs,
-      { oids: [p.resolved.oid] },
-    );
+    commits = await codeJson(c.env, c.repo.key, "commits", p.state.packs, {
+      oids: [p.resolved.oid],
+    });
   } catch (e) {
     if (e instanceof EngineError)
       return v3fail(
@@ -38,8 +35,8 @@ async function one(c: V3Ctx): Promise<Response> {
       );
     throw e;
   }
-  const x = commits[0];
-  if (!x) return v3fail(422, `No commit found for SHA: ${ref}`);
+  const x = commits[0] ?? null;
+  if (x === null) return v3fail(422, `No commit found for SHA: ${ref}`);
   const api = `${publicOrigin(c.env, c.url)}/api/v3/repos/${c.repo.full}`;
   return v3json({
     sha: x.oid,
@@ -49,16 +46,20 @@ async function one(c: V3Ctx): Promise<Response> {
 }
 
 async function attach(c: V3Ctx): Promise<Response> {
-  let v: { commits?: unknown; session?: unknown };
+  let raw: unknown;
   try {
-    v = (await c.req.json()) as typeof v;
+    raw = await c.req.json();
   } catch {
     return v3fail(400, "Problems parsing JSON");
   }
-  const list = Array.isArray(v.commits) ? v.commits : null;
+  const v: { commits?: unknown; session?: unknown } =
+    typeof raw === "object" && raw !== null ? raw : {};
+  const list: unknown[] | undefined = Array.isArray(v.commits)
+    ? v.commits
+    : undefined;
   if (
-    !list ||
-    !list.length ||
+    list === undefined ||
+    list.length === 0 ||
     !list.every(
       (o): o is string => typeof o === "string" && HEX40.test(o.toLowerCase()),
     )
@@ -72,7 +73,10 @@ async function attach(c: V3Ctx): Promise<Response> {
   if (!s.ok) return v3fail(422, sessionError(s.reason));
   const oids = [...new Set(list.map((o) => o.toLowerCase()))];
   const actor = { repo: c.repo.handle, ...c.auth.actor };
-  const who = { id: c.auth.subject.id || null, admin: c.can("members:admin") };
+  const who = {
+    id: c.auth.subject.id === 0 ? null : c.auth.subject.id,
+    admin: c.can("members:admin"),
+  };
   const r = await c.stub.attachSessions(actor, who, oids, s.href);
   if (!r.ok)
     return v3json(

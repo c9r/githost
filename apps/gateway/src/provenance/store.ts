@@ -21,7 +21,7 @@ export type ProvRow = {
   at: number;
   seq: number | null;
   /** V2: the agent's chain as stored (JSON [{id, login, type}]), or null. */
-  chain?: string | null;
+  chain: string | null;
 };
 
 /** What a push carries for provenance (git.ts): its `-o session=`, and its trailer sessions. */
@@ -85,27 +85,41 @@ export function migrateProvenance(sql: SqlStorage): void {
 
 /** A stored chain column back to links; [] when absent or unreadable. */
 export function parseChain(
-  s: string | null | undefined,
+  s: string | null,
 ): { id: number; login: string; type: string }[] {
-  if (!s) return [];
+  if (s === null || s === "") return [];
   try {
-    const v = JSON.parse(s);
-    return Array.isArray(v) ? v : [];
+    const v: unknown = JSON.parse(s);
+    return Array.isArray(v) ? v.filter(isLink) : [];
   } catch {
     return [];
   }
 }
 
+const isLink = (l: unknown): l is { id: number; login: string; type: string } =>
+  typeof l === "object" &&
+  l !== null &&
+  "id" in l &&
+  typeof l.id === "number" &&
+  "login" in l &&
+  typeof l.login === "string" &&
+  "type" in l &&
+  typeof l.type === "string";
+
 /** An agent's chain as the API shows it: [{login, id, type}], creator first. */
 export const chainJson = (
-  c: { id: number; login: string; type: string }[] | null | undefined,
+  c: { id: number; login: string; type: string }[] | undefined,
 ) => (c ?? []).map((l) => ({ login: l.login, id: l.id, type: l.type }));
 
 /** A Bot's owner, from the actor (authorize's account): login and id, or nulls. */
 const ownerOf = (a: Actor) => ({
   owner: a.owner ?? null,
-  owner_id: a.owner ? (a.ownerId ?? null) : null,
-  chain: a.chain?.length ? JSON.stringify(a.chain) : null,
+  owner_id:
+    a.owner !== undefined && a.owner !== null ? (a.ownerId ?? null) : null,
+  chain:
+    a.chain !== undefined && a.chain.length > 0
+      ? JSON.stringify(a.chain)
+      : null,
 });
 
 /**
@@ -132,7 +146,7 @@ export function recordCommits(
         oid,
       )
       .toArray()[0];
-    if (!had) {
+    if (had === undefined) {
       sql.exec(
         "INSERT INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via, chain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         oid,
@@ -144,11 +158,11 @@ export function recordCommits(
         o.owner,
         o.owner_id,
         session,
-        session ? via : null,
+        session !== null ? via : null,
         o.chain,
       );
     } else if (
-      session &&
+      session !== null &&
       had.session === null &&
       had.agent_id !== null &&
       had.agent_id === (a.id ?? null)
@@ -182,6 +196,7 @@ export function recordRewrites(
         old,
       )
       .toArray()[0];
+    const session = src?.session ?? null;
     sql.exec(
       "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at, agent_id, kind, owner, owner_id, session, session_via, origin, chain) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       neu,
@@ -192,8 +207,8 @@ export function recordRewrites(
       a.kind,
       o.owner,
       o.owner_id,
-      src?.session ?? null,
-      src?.session ? "rebase" : null,
+      session,
+      session !== null ? "rebase" : null,
       old,
       o.chain,
     );
@@ -226,12 +241,12 @@ export function pushEventProvenance(a: Actor, p: PushProvenance | null) {
       type: a.kind === "agent" ? "Bot" : "User",
       kind: a.kind,
     },
-    on_behalf_of: o.owner ? { login: o.owner, id: o.owner_id } : null,
+    on_behalf_of: o.owner !== null ? { login: o.owner, id: o.owner_id } : null,
     // V2: from its creator up to a person ([] for a person or a root agent).
     chain: chainJson(a.chain),
     session: a.session ?? null,
     sessions: p?.trailers ?? [],
-    sessions_truncated: !!p?.truncated,
+    sessions_truncated: p?.truncated === true,
   };
 }
 
@@ -255,7 +270,7 @@ export function provenanceRows(
           oid,
         )
         .toArray()[0];
-    if (r) out[oid] = r;
+    if (r !== undefined) out[oid] = r;
   }
   return out;
 }
@@ -272,10 +287,10 @@ export function recordPullSessions(
   at: number,
 ): void {
   const urls: [string, Via][] = [
-    ...(p.session ? [[p.session, "push"] as [string, Via]] : []),
+    ...(p.session !== null ? [[p.session, "push"] as [string, Via]] : []),
     ...p.trailers.map((u) => [u, "trailer"] as [string, Via]),
   ];
-  if (!urls.length && !p.truncated) return;
+  if (urls.length === 0 && !p.truncated) return;
   if (!ref.startsWith("refs/heads/")) return;
   const pulls = sql
     .exec<{ id: number }>(
@@ -305,7 +320,7 @@ export function addPullSessions(
           pull,
           url,
         )
-        .toArray().length
+        .toArray().length > 0
     )
       continue;
     const n = sql
@@ -405,37 +420,41 @@ export function pullProvenance(
   // The agents that pushed its head branch from the push that made its first head on (that
   // update's seq, found by `new`); a pull whose first head no update made (an older row): its
   // branch's latest pushes. Either way at most PULL_AGENTS_SCAN rows, through ref_log(ref, seq).
-  const from = pull.headRef
-    ? (sql
-        .exec<{ seq: number | null }>(
-          "SELECT min(seq) AS seq FROM ref_log WHERE new = (SELECT head FROM revisions WHERE review = ? ORDER BY revision LIMIT 1) AND ref = ?",
-          pull.id,
-          pull.headRef,
-        )
-        .toArray()[0]?.seq ?? null)
-    : null;
-  const rows = pull.headRef
-    ? sql
-        .exec<A>(
-          from === null ? PULL_AGENTS_LATEST : PULL_AGENTS_FROM,
-          pull.headRef,
-          ...(from === null ? [] : [from]),
-          MAX_PULL_AGENTS,
-        )
-        .toArray()
-    : [];
-  const truncated = !!sql
-    .exec<{ t: number }>(
-      "SELECT sessions_truncated AS t FROM reviews WHERE id = ?",
-      pull.id,
-    )
-    .toArray()[0]?.t;
+  const from =
+    pull.headRef !== null
+      ? (sql
+          .exec<{ seq: number | null }>(
+            "SELECT min(seq) AS seq FROM ref_log WHERE new = (SELECT head FROM revisions WHERE review = ? ORDER BY revision LIMIT 1) AND ref = ?",
+            pull.id,
+            pull.headRef,
+          )
+          .toArray()[0]?.seq ?? null)
+      : null;
+  const rows =
+    pull.headRef !== null
+      ? sql
+          .exec<A>(
+            from === null ? PULL_AGENTS_LATEST : PULL_AGENTS_FROM,
+            pull.headRef,
+            ...(from === null ? [] : [from]),
+            MAX_PULL_AGENTS,
+          )
+          .toArray()
+      : [];
+  const truncated =
+    (sql
+      .exec<{ t: number }>(
+        "SELECT sessions_truncated AS t FROM reviews WHERE id = ?",
+        pull.id,
+      )
+      .toArray()[0]?.t ?? 0) > 0;
   return {
     sessions,
     agents: rows.map((r) => ({
       login: r.agent,
       id: r.agent_id,
-      on_behalf_of: r.owner ? { login: r.owner, id: r.owner_id } : null,
+      on_behalf_of:
+        r.owner !== null ? { login: r.owner, id: r.owner_id } : null,
     })),
     truncated,
   };
@@ -460,10 +479,10 @@ export function attachSessions(
   const unknown: string[] = [];
   for (const o of oids) {
     const r = rows[o];
-    if (r) known.push([o, r]);
+    if (r !== undefined) known.push([o, r]);
     else unknown.push(o);
   }
-  if (unknown.length)
+  if (unknown.length > 0)
     return {
       ok: false,
       status: 422,
@@ -474,7 +493,7 @@ export function attachSessions(
     who.admin ||
     (who.id !== null && (r.agent_id === who.id || r.owner_id === who.id));
   const forbidden = known.filter(([, r]) => !mine(r)).map(([o]) => o);
-  if (forbidden.length)
+  if (forbidden.length > 0)
     return {
       ok: false,
       status: 403,
@@ -483,7 +502,7 @@ export function attachSessions(
       commits: forbidden,
     };
   const taken = known.filter(([, r]) => r.session !== null).map(([o]) => o);
-  if (taken.length)
+  if (taken.length > 0)
     return {
       ok: false,
       status: 422,
