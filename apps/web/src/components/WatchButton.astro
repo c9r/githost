@@ -16,13 +16,15 @@ interface Props {
   glob: string;
   /** The branch, when the page shows one that isn't the default. */
   ref?: string | undefined;
+  /** The default branch, so Unwatch finds a watch made either way (on it by name, or on the default). */
+  base: string;
   watching: boolean;
   /** What it covers, in words for the title: "projects/web", "AGENTS.md". */
   what: string;
   /** The size of the buttons beside it. Default sm. */
   size?: "sm" | "md";
 }
-const { repo, glob, ref, watching, what, size = "sm" } = Astro.props;
+const { repo, glob, ref, base, watching, what, size = "sm" } = Astro.props;
 const back = Astro.url.pathname + Astro.url.search.replace(/([?&])watch_error=[^&]*&?/, "$1").replace(/[?&]$/, "");
 const on = ref !== undefined ? ` on ${ref}` : "";
 // A refusal from the watch route (a full repository, a path it won't take), said beside the button.
@@ -33,6 +35,7 @@ const error = Astro.url.searchParams.get("watch_error");
     <input type="hidden" name="glob" value={glob} />
     {ref !== undefined && <input type="hidden" name="ref" value={ref} />}
     <input type="hidden" name="back" value={back} />
+    <input type="hidden" name="base" value={base} />
     <input type="hidden" name="action" value={watching ? "unwatch" : "watch"} />
     <Button type="submit" size={size} icon="bell" aria-pressed={watching ? "true" : "false"} title={watching ? `Watching ${what}${on}: you hear when someone else changes it. Unwatch.` : `Hear when someone else changes ${what}${on}`} class="watch-btn">{watching ? "Watching" : "Watch"}</Button>
   </form>
