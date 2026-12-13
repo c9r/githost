@@ -154,3 +154,28 @@ The server describes itself in `serverInfo`: `title`, `description`, `websiteUrl
 origin) and `icons` served from that origin. Its `instructions` are written for the person
 connecting, not for an agent.
 
+### Views: a decision you decide in the chat
+
+A client that draws views (MCP Apps) also sees two more tools, and a page:
+
+- **`show_decision(repo, item)`** answers as `decision` does, plus `repo`, `page` and a `binding`.
+  It names its view, `ui://githost/decision`, under `_meta.ui.resourceUri` and `_meta["ui/resourceUri"]`.
+  `resources/read` of that URI is one self-contained page (`text/html;profile=mcp-app`) that fetches
+  nothing itself.
+- **`view_decide(binding, option)`** is the view's button, hidden from the model
+  (`_meta.ui.visibility: ["app"]`). It commits `decided: <option>` to the file the view showed, as
+  you, with the message `Decided: <option>` and the trailers `Via: view` and `Via-Client: <the app>`.
+  It answers `{decided, commit, page}`.
+- **What's decided is what was shown.** The binding is sealed by githost over the connection, the
+  repository, the file, its blob as shown, and the options shown, for 15 minutes. Nothing is stored. A
+  binding githost didn't make, or one that's expired, is refused, and so is an option the view didn't
+  show. One drawn for another connection is refused with `reason: "not_yours"`. If the file changed
+  since it was shown, including by this very tap, the answer is `reason: "stale"`, and the view
+  shows the decision again. A binding is given only to someone the decision asks; for anyone else it's
+  `""`.
+- **Who draws views.** The view tools are listed to a client that advertises the
+  `io.modelcontextprotocol/ui` extension: a 2026 client in each request's `_meta`, a 2025 client at
+  `initialize`. A 2025 client gets an `Mcp-Session-Id` that records what it advertised, signed by
+  githost, and sends it back on each request. A missing or unrecognized one means no views, never
+  an error. An agent's token never sees the view tools and gets no session id.
+

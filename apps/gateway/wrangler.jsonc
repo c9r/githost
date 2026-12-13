@@ -82,7 +82,8 @@
   "rules": [
     { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true },
     // Migration SQL (migrations/<aspect>/NNNN-name.sql), imported as strings (src/migrate.ts).
-    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }
+    { "type": "Text", "globs": ["**/*.sql"], "fallthrough": true },
+    { "type": "Text", "globs": ["**/*.html"], "fallthrough": true }
   ],
   // Set at dev time with --var (see scripts/serve.ts); secrets in production.
   "vars": { "ENGINE_URL": "http://127.0.0.1:8788", "RUNNER_URL": "" }

@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API — MCP:** decide in the chat: a client that draws views (MCP Apps) gets `show_decision(repo, item)`, which draws the decision with a button for each option, and the view's own `view_decide(binding, option)`, whose commit is yours, labeled `Via: view`. A tap decides only the file as it was shown: a changed file is refused as stale. 2025 clients get a signed `Mcp-Session-Id` that remembers whether they draw views. No action needed.
 - **API and UI:** an issue or pull request timeline's assigned, unassigned, review_requested, review_request_removed and auto_merge_disabled events carry `handed_from` (a user) when a retired agent's work was handed back, and the pages read "handed back from …". The pull request page's review sheet folds to "You approved <sha>" once your latest review approves the head. No action needed.
 
 ## v0.7.4 (2026-12-13, 643ba554)
