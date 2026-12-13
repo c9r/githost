@@ -85,6 +85,13 @@ export const REGISTRY_MIRROR: readonly MirrorTable[] = [
   { name: "account_reach", key: ["id"], cols: ["id", "repos"] },
 ];
 
+/**
+ * The directory database's split trigger: half of D1's 10 GB cap, so the split (agents into a
+ * database of their own: program projects/platform/notebooks/directory-writer.md "Growth") starts
+ * with room to run. Past it, every Registry write and alarm warns once a day.
+ */
+export const D1_SPLIT_BYTES = 5 * 1024 ** 3;
+
 /** Logins a Tenant sends to setReach at once (one Registry call per alarm). */
 export const REACH_PAGE = 100;
 /** A Tenant sends an unchanged count again after this long (tenant migration 0010): a day. */
@@ -249,6 +256,7 @@ export class Registry extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     await this.mirror.alarm();
+    this.mirror.d1SizeCheck("DB_ACCOUNTS", Date.now(), D1_SPLIT_BYTES);
     // Past 2 GB, a daily warning naming the largest tables (src/storagewatch.ts): the split trigger.
     await warnIfLarge(this.ctx.storage, "the Registry DO");
   }
@@ -281,7 +289,10 @@ export class Registry extends DurableObject<Env> {
 
   /** The value, once this call's changes are in DB_ACCOUNTS (or queued for the alarm). */
   private async written<T>(value: T): Promise<Written<T>> {
-    return { value, bookmark: await this.mirror.flush() };
+    const bookmark = await this.mirror.flush();
+    // The directory database's growth trigger, from the size the drain just read (no I/O).
+    this.mirror.d1SizeCheck("DB_ACCOUNTS", Date.now(), D1_SPLIT_BYTES);
+    return { value, bookmark };
   }
 
   /**
