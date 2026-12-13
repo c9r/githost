@@ -88,14 +88,15 @@ function repoOf(
   | { owner: string; name: string; full: string; api: string; page: string }
   | string {
   const r = str(a, "repo");
-  const m = r ? REPO.exec(r) : null;
-  if (!m) return `repo must be "owner/name"`;
+  const [, owner, name] = (r ? REPO.exec(r) : null) ?? [];
+  if (r === undefined || owner === undefined || name === undefined)
+    return `repo must be "owner/name"`;
   return {
-    owner: m[1],
-    name: m[2],
-    full: r!,
-    api: encodeURIComponent(r!),
-    page: `/${m[1]}/${m[2]}`,
+    owner,
+    name,
+    full: r,
+    api: encodeURIComponent(r),
+    page: `/${owner}/${name}`,
   };
 }
 const qs = (o: Record<string, string | number | boolean | undefined>) => {
