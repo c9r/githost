@@ -27,13 +27,20 @@
   font-size: var(--text-sm);
   color: var(--fg-muted);
 }
-/* The quiet count after a head: a number, not a pill (Counter is for tabs and filters). */
+/* The quiet count after a head: a number, not a pill (Counter is for tabs and filters). It owns no
+   margin: the head sets its words and its count apart by a gap, the level between things in a line
+   (4px read as part of the word: "Admin 1"), on one baseline. */
 .count-quiet {
   font-size: var(--text-sm);
   font-weight: var(--fw-normal);
   color: var(--fg-subtle);
-  margin-left: var(--space-1);
   letter-spacing: 0;
+}
+:where(h1, h2, h3, h4, p, div):has(> .count-quiet) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-inline);
 }
 /* A section's see-all link: muted at UI size, no underline; clay and underlined on hover. */
 .see-all {
