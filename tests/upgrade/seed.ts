@@ -28,8 +28,8 @@ export interface SeedPrincipal {
   admin?: boolean;
   owner?: string;
   oldToken?: string;
-  revoked?: boolean;
-  fineGrained?: { id: number; token: string; name: string };
+  revoked?: boolean | undefined;
+  fineGrained?: { id: number; token: string; name: string } | undefined;
 }
 
 /** A seeded repository: its names in each API's form, and what was pushed to it. */
@@ -81,7 +81,7 @@ export interface Manifest {
   >;
   ci?: Record<string, SeedCi>;
   hooks?: Record<string, number[]>;
-  incomplete?: string;
+  incomplete?: string | undefined;
   seedMs?: number;
 }
 
@@ -149,7 +149,7 @@ export async function seed({
     const t = await r.text();
     let json: unknown = null;
     try {
-      json = t ? JSON.parse(t) : null;
+      json = t !== "" ? JSON.parse(t) : null;
     } catch {
       json = t;
     }
@@ -436,7 +436,7 @@ export async function seed({
     await api(
       "POST",
       `${R}/labels`,
-      { name, color, ...(description ? { description } : {}) },
+      { name, color, ...(description !== null ? { description } : {}) },
       ada.token,
     );
   const ms = await api<Num>(
@@ -775,7 +775,7 @@ export async function seed({
     } else {
       // Recorded anyway if it exists, so the snapshot still covers whatever state it reached... but a
       // run still moving would make two snapshots differ: leave it out and say so.
-      const note = `workflow run not completed within ${CI_WAIT_MS / 1000} s (last: ${run ? `${run.id} ${run.status}` : "none"}); check runs and statuses only`;
+      const note = `workflow run not completed within ${CI_WAIT_MS / 1000} s (last: ${run !== null ? `${run.id} ${run.status}` : "none"}); check runs and statuses only`;
       m.notes.push(note);
       m.incomplete = note;
       log(note);
@@ -786,8 +786,8 @@ export async function seed({
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [base, admin, work] = process.argv.slice(2);
-  if (!base || !admin || !work) {
+  const [base = "", admin = "", work = ""] = process.argv.slice(2);
+  if (base === "" || admin === "" || work === "") {
     console.error(
       "usage: node tests/upgrade/seed.ts <base> <admin token> <work dir>",
     );

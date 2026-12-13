@@ -38,7 +38,7 @@ export async function exercise({
     const t = await r.text();
     let json: unknown = null;
     try {
-      json = t ? JSON.parse(t) : null;
+      json = t !== "" ? JSON.parse(t) : null;
     } catch {
       json = t;
     }
@@ -51,7 +51,7 @@ export async function exercise({
       problems.push(`${what}: ${(e as Error).message}`);
     }
   };
-  const expect: (cond: unknown, msg: string) => asserts cond = (cond, msg) => {
+  const expect: (cond: boolean, msg: string) => asserts cond = (cond, msg) => {
     if (!cond) throw new Error(msg);
   };
   const env = {
@@ -76,9 +76,9 @@ export async function exercise({
       `://${encodeURIComponent(who.name)}:${encodeURIComponent(who.token)}@`,
     ) + `/${path}.git`;
   const upa = m.repos.upa;
-  if (!botA) return ["the manifest has no principal bot-a"];
-  if (!ada) return ["the manifest has no principal ada"];
-  if (!upa) return ["the manifest has no repository upa"];
+  if (botA === undefined) return ["the manifest has no principal bot-a"];
+  if (ada === undefined) return ["the manifest has no principal ada"];
+  if (upa === undefined) return ["the manifest has no repository upa"];
 
   let pushed: string | null = null;
   await step("a push to a seeded repository", async () => {
@@ -105,7 +105,7 @@ export async function exercise({
     ]);
     expect(
       remoteRefs.startsWith(pushed),
-      `ls-remote shows ${remoteRefs || "nothing"}, not ${pushed}`,
+      `ls-remote shows ${remoteRefs !== "" ? remoteRefs : "nothing"}, not ${pushed}`,
     );
     const log = await call("GET", `/acceptance/repos/${upa.name}/log`);
     const last = (Array.isArray(log.json) ? log.json.at(-1) : null) as {
@@ -138,7 +138,10 @@ export async function exercise({
       ada.token,
     );
     const seededComments = m.issueComments!.upa?.[n];
-    expect(seededComments, `the manifest has no comments seeded on issue ${n}`);
+    expect(
+      seededComments !== undefined,
+      `the manifest has no comments seeded on issue ${n}`,
+    );
     expect(
       Array.isArray(list.json) &&
         list.json.length === seededComments.length + 1,
@@ -147,7 +150,7 @@ export async function exercise({
   });
 
   await step("a new pull request numbered after the seeded ones", async () => {
-    expect(pushed, "no branch pushed");
+    expect(pushed !== null, "no branch pushed");
     const r = await call(
       "POST",
       `${upa.v3}/pulls`,
@@ -166,7 +169,7 @@ export async function exercise({
     const issues = m.issues!.upa,
       pulls = m.pulls!.upa;
     expect(
-      issues && pulls,
+      issues !== undefined && pulls !== undefined,
       "the manifest has no seeded issues or pulls on upa",
     );
     const seeded = [...Object.values(issues), ...Object.values(pulls)];

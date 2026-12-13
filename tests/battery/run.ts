@@ -39,17 +39,25 @@ import { servePort } from "../port.ts";
 const SERVE = process.argv.includes("--serve");
 // --serve: PORT if given (and free; taken stops the run), else a free port, and a fresh token
 // unless one is given. Without --serve, both name the host already running.
-const URL_ = process.env.BATTERY_URL?.replace(/\/+$/, "");
-if (!SERVE && (!(process.env.PORT || URL_) || !process.env.ACCEPTANCE_TOKEN)) {
+/** The environment variable `k`, or "" where it's unset: an empty one counts as unset. */
+const env = (k: string): string => process.env[k] ?? "";
+const URL_ = env("BATTERY_URL").replace(/\/+$/, "");
+if (
+  !SERVE &&
+  ((env("PORT") === "" && URL_ === "") || env("ACCEPTANCE_TOKEN") === "")
+) {
   console.error(
     "usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.ts --serve",
   );
   process.exit(2);
 }
 const PORT = SERVE ? await servePort() : Number(process.env.PORT);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || randomBytes(16).toString("hex");
+const TOKEN =
+  env("ACCEPTANCE_TOKEN") !== ""
+    ? env("ACCEPTANCE_TOKEN")
+    : randomBytes(16).toString("hex");
 
-const BASE = !SERVE && URL_ ? URL_ : `http://127.0.0.1:${PORT}`;
+const BASE = !SERVE && URL_ !== "" ? URL_ : `http://127.0.0.1:${PORT}`;
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -126,8 +134,12 @@ interface EarlyResult {
   body: string;
 }
 interface ErrLike {
-  message?: string;
-  cause?: string | { code?: string; message?: string };
+  message?: string | undefined;
+  cause?:
+    | string
+    | { code?: string | undefined; message?: string | undefined }
+    | null
+    | undefined;
 }
 interface ExecError extends Error {
   stderr?: string;
@@ -145,19 +157,20 @@ const oneLine = (s: unknown, max = 400): string => {
   return t.length > max ? `${t.slice(0, max)}...` : t;
 };
 const errMsg = (e: unknown): string => {
-  if (!e) return "unknown error";
+  if (e === undefined || e === null) return "unknown error";
   const x = e as ErrLike;
   const base = x.message ?? (typeof e === "string" ? e : JSON.stringify(e));
-  return x.cause
-    ? `${base} (${typeof x.cause === "string" ? x.cause : (x.cause.code ?? x.cause.message ?? JSON.stringify(x.cause))})`
+  const cause = x.cause ?? "";
+  return cause !== ""
+    ? `${base} (${typeof cause === "string" ? cause : (cause.code ?? cause.message ?? JSON.stringify(cause))})`
     : base;
 };
 const info = (msg: string) => console.log(`INFO ${msg}`);
 
-function report(ok: boolean, name: string, ms: number, detail?: string) {
+function report(ok: boolean, name: string, ms: number, detail = "") {
   if (ok) passed++;
   else failed++;
-  const tail = detail ? ` -- ${oneLine(detail)}` : "";
+  const tail = detail !== "" ? ` -- ${oneLine(detail)}` : "";
   console.log(`${ok ? "PASS" : "FAIL"} ${name} [${ms.toFixed(0)} ms]${tail}`);
 }
 
@@ -185,7 +198,7 @@ async function phase(name: string, fn: () => Promise<void> | void) {
   }
 }
 
-function expect(cond: unknown, msg: string): asserts cond {
+function expect(cond: boolean, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 function expectEq(actual: unknown, expected: unknown, what: string) {
@@ -228,7 +241,7 @@ function git(
         encoding: "utf8",
       },
       (err, stdout, stderr) => {
-        if (!err) return resolve({ code: 0, stdout, stderr });
+        if (err === null) return resolve({ code: 0, stdout, stderr });
         const code = typeof err.code === "number" ? err.code : 1;
         const extra = typeof err.code === "number" ? "" : err.message;
         resolve({
@@ -324,9 +337,10 @@ async function adminOk(
 async function createAgent(name: string): Promise<Agent> {
   const a = (await adminOk("POST", "/acceptance/agents", { name })) as
     | { name?: string; token?: string }
+    | null
     | undefined;
   expect(
-    a && typeof a === "object" && a.name === name,
+    typeof a === "object" && a !== null && a.name === name,
     `agent ${name}: unexpected response ${oneLine(JSON.stringify(a))}`,
   );
   expect(
@@ -344,9 +358,12 @@ async function createRepo(
   const r = (await adminOk("POST", "/acceptance/repos", {
     name,
     ...grants,
-  })) as { url?: string } | undefined;
+  })) as { url?: string } | null | undefined;
   expect(
-    r && typeof r.url === "string" && r.url.length > 0,
+    typeof r === "object" &&
+      r !== null &&
+      typeof r.url === "string" &&
+      r.url.length > 0,
     `repo ${name}: unexpected response ${oneLine(JSON.stringify(r))}`,
   );
   return { name, url: new URL(r.url, BASE).toString() };
@@ -376,7 +393,8 @@ function checkChain(entries: LogEntry[], finalRefs: Record<string, string>) {
     ...Object.keys(state),
     ...Object.keys(finalRefs),
   ])) {
-    const fin = finalRefs[ref] ? zn(finalRefs[ref]) : Z;
+    const remote = finalRefs[ref];
+    const fin = remote !== undefined ? zn(remote) : Z;
     expect(
       (state[ref] ?? Z) === fin,
       `log ends at ${state[ref] ?? Z} for ${ref}, remote has ${fin}`,
@@ -447,7 +465,7 @@ function startServer(logPath: string): Promise<ChildProcess> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (err) reject(err);
+      if (err !== undefined) reject(err);
       else resolve(child);
     };
     const timer = setTimeout(
@@ -1011,7 +1029,8 @@ async function duplicatesPhase(S: State, tmp: string) {
       expect(r.code !== 0, "push of a tag to refs/heads/bad was accepted");
       const refs = await lsRemote(url!);
       expect(
-        !refs["refs/heads/a"] && !refs["refs/heads/bad"],
+        refs["refs/heads/a"] === undefined &&
+          refs["refs/heads/bad"] === undefined,
         `refused refs exist: ${Object.keys(refs).join(" ")}`,
       );
     },
@@ -1166,7 +1185,8 @@ async function manyPushesPhase(S: State, tmp: string) {
 }
 
 function xorshift(seed: number) {
-  let s = seed >>> 0 || 1;
+  // A zero state stays zero: start from 1 instead.
+  let s = seed >>> 0 !== 0 ? seed >>> 0 : 1;
   return () => {
     s ^= s << 13;
     s >>>= 0;
@@ -1476,11 +1496,11 @@ async function largePhase(S: State, tmp: string) {
 // This run's temp dir, removed on every exit path (success, failure, SIGINT, SIGTERM, SIGHUP,
 // a crash) unless BATTERY_KEEP=1. Its path is printed first, so a leftover can be removed by
 // its recorded path, never by a glob that could catch another run's live dir.
-let TMP: string | null = null;
+let TMP: string | undefined;
 function removeTmp() {
-  if (!TMP || KEEP) return;
+  if (TMP === undefined || KEEP) return;
   const t = TMP;
-  TMP = null;
+  TMP = undefined;
   try {
     rmSync(t, { recursive: true, force: true, maxRetries: 3 });
   } catch (e) {
@@ -1508,21 +1528,20 @@ const lockGit = (args: string[]) =>
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 
-function lockRemote(): string | null {
-  if (process.env.BATTERY_LOCK === "0") return null;
+/** The lock's remote, or "" for no lock. */
+function lockRemote(): string {
+  if (process.env.BATTERY_LOCK === "0") return "";
+  if (env("BATTERY_LOCK_REMOTE") !== "") return env("BATTERY_LOCK_REMOTE");
   try {
-    return (
-      process.env.BATTERY_LOCK_REMOTE ||
-      lockGit(["remote", "get-url", "origin"])
-    );
+    return lockGit(["remote", "get-url", "origin"]);
   } catch {
-    return null;
+    return "";
   }
 }
 
 async function acquireLargeLock() {
   const remote = lockRemote();
-  if (!remote) {
+  if (remote === "") {
     info("large-phase lock: none (BATTERY_LOCK=0, or no githost remote)");
     return;
   }
@@ -1547,7 +1566,7 @@ async function acquireLargeLock() {
       ]);
       LOCK = { remote, sha };
       info(
-        `large-phase lock: taken (${LOCK_REF} on ${remote}${waiting ? `, after ${Math.round(waiting / 1000)} s` : ""})`,
+        `large-phase lock: taken (${LOCK_REF} on ${remote}${waiting > 0 ? `, after ${Math.round(waiting / 1000)} s` : ""})`,
       );
       return;
     } catch {}
@@ -1556,12 +1575,12 @@ async function acquireLargeLock() {
     let msg = "";
     try {
       cur = lockGit(["ls-remote", remote, LOCK_REF]).split(/\s/)[0] ?? "";
-      if (cur) {
+      if (cur !== "") {
         lockGit(["fetch", "-q", remote, LOCK_REF]);
         msg = lockGit(["log", "-1", "--format=%B", cur]);
       }
     } catch {}
-    if (!cur) continue; // released meanwhile
+    if (cur === "") continue; // released meanwhile
     const since = Date.parse(/^start: (.+)$/m.exec(msg)?.[1] ?? "");
     const who = /^holder: (.+)$/m.exec(msg)?.[1] ?? "unknown";
     if (!Number.isFinite(since) || Date.now() - since > LOCK_STALE_MS) {
@@ -1590,7 +1609,7 @@ async function acquireLargeLock() {
 }
 
 function releaseLargeLock() {
-  if (!LOCK) return;
+  if (LOCK === null) return;
   const { remote, sha } = LOCK;
   LOCK = null;
   try {
@@ -1632,7 +1651,7 @@ async function main() {
     LC_ALL: "C",
     NO_PROXY: "127.0.0.1,localhost",
     no_proxy: "127.0.0.1,localhost",
-    ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
+    ...(env("TMPDIR") !== "" ? { TMPDIR: env("TMPDIR") } : {}),
   };
 
   const S: State = { agents: {}, conc: [], repos: {}, mainShas: null };
@@ -1647,7 +1666,7 @@ async function main() {
         SERVER = await startServer(logPath);
         readySeen = true;
       });
-      if (SERVER) {
+      if (SERVER !== null) {
         await check(
           "serve: a request sent as soon as the port opens, before ready, succeeds",
           async () => {
@@ -1661,7 +1680,7 @@ async function main() {
           },
         );
       }
-      if (!SERVER) {
+      if (SERVER === null) {
         // Nothing else may run: whatever holds the port isn't the host under test, and a
         // stale server could pass checks for it. The log goes with the temp dir, so show it.
         let tail = "";
@@ -1705,7 +1724,7 @@ async function main() {
       releaseLargeLock();
     }
   } finally {
-    if (SERVER) await stopServer(SERVER);
+    if (SERVER !== null) await stopServer(SERVER);
     if (KEEP) info(`kept ${tmp}`);
     else removeTmp();
   }
@@ -1721,7 +1740,7 @@ const sigs: [NodeJS.Signals, number][] = [
 ];
 for (const [sig, code] of sigs) {
   process.once(sig, async () => {
-    if (SERVER) await stopServer(SERVER).catch(() => {});
+    if (SERVER !== null) await stopServer(SERVER).catch(() => {});
     removeTmp();
     process.exit(code);
   });

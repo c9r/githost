@@ -51,9 +51,10 @@ const GROUPS = ["api", "repo", "issue", "pr", "run"].filter((g) =>
   existsSync(join(here, `cmd-${g}.ts`)),
 );
 const argOf = (k: string) => process.argv.find((a, i, all) => all[i - 1] === k);
-const only = argOf("--only") ? argOf("--only")!.split(",") : GROUPS;
+const onlyArg = argOf("--only") ?? "";
+const only = onlyArg !== "" ? onlyArg.split(",") : GROUPS;
 const unknownGroups = only.filter((g) => !GROUPS.includes(g));
-if (unknownGroups.length) {
+if (unknownGroups.length > 0) {
   console.error(
     `error: unknown group ${unknownGroups.join(", ")} (groups: ${GROUPS.join(", ")})`,
   );
@@ -65,8 +66,9 @@ const RECORD = process.argv.includes("--record");
 // work). A group (`repo`) or a group's part (`api:graphql`). Remove an entry when it passes.
 const PENDING = new Map<string, string>();
 const RUN_PENDING = process.argv.includes("--pending");
-const pendingReason = (key: string) =>
-  RUN_PENDING ? null : (PENDING.get(key) ?? null);
+/** Why `key` is pending, or "" when it isn't (or --pending runs it anyway). */
+const pendingReason = (key: string): string =>
+  RUN_PENDING ? "" : (PENDING.get(key) ?? "");
 const SERVE = process.argv.includes("--serve");
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
@@ -80,14 +82,19 @@ try {
   process.exit(1);
 }
 
-const PORT = SERVE ? await servePort() : Number(process.env.PORT || 8790);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || `gh-test-${process.pid}`;
+/** The environment variable `k`, or `fallback` where it's unset or empty. */
+const envOr = (k: string, fallback: string): string => {
+  const v = process.env[k] ?? "";
+  return v !== "" ? v : fallback;
+};
+const PORT = SERVE ? await servePort() : Number(envOr("PORT", "8790"));
+const TOKEN = envOr("ACCEPTANCE_TOKEN", `gh-test-${process.pid}`);
 const BASE = `http://127.0.0.1:${PORT}`;
 const tmp = mkdtempSync(join(tmpdir(), "githost-gh-"));
 console.log(`scratch: ${tmp}`);
-let serverPid: number | undefined | null = null;
+let serverPid: number | undefined;
 process.on("exit", () => {
-  if (serverPid)
+  if (serverPid !== undefined)
     try {
       process.kill(-serverPid, "SIGTERM");
     } catch {}
@@ -144,7 +151,7 @@ interface UnknownOp {
   name?: string | null;
   method?: string;
   path?: string;
-  sha256?: string;
+  sha256?: string | undefined;
 }
 const unknown: UnknownOp[] = []; // operations gh sent that the catalog lacks
 const seen = { graphql: new Set<string>(), rest: new Set<string>() };
@@ -207,7 +214,7 @@ function checkCatalog(calls: GhCall[], command: string) {
           sha256: h,
           commands: [command],
           query: c.query,
-          variables: JSON.parse(c.variables || "{}"),
+          variables: JSON.parse(c.variables !== "" ? c.variables : "{}"),
         };
         catalog.graphql.push(op);
         byHash.set(h, op);
@@ -264,7 +271,7 @@ async function check(name: string, fn: () => unknown) {
     );
   }
 }
-const expect: (c: unknown, msg: string) => asserts c = (c, msg) => {
+const expect: (c: boolean, msg: string) => asserts c = (c, msg) => {
   if (!c) throw new Error(msg);
 };
 const eq = (a: unknown, b: unknown, what: string) =>
@@ -284,7 +291,7 @@ async function admin<T = unknown>(
       authorization: `Bearer ${TOKEN}`,
       "content-type": "application/json",
     },
-    body: body ? JSON.stringify(body) : null,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${text}`);
@@ -374,7 +381,8 @@ function ghUser(agent: Agent): GhUser {
         args,
         { cwd, env, maxBuffer: 64 << 20, timeout: 180_000 },
         (err, stdout, stderr) => {
-          const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+          const code =
+            err !== null ? (typeof err.code === "number" ? err.code : 1) : 0;
           const calls = traceOf(stderr);
           const command =
             args[0] === "api" ? "gh api" : `gh ${args.slice(0, 2).join(" ")}`;
@@ -382,7 +390,7 @@ function ghUser(agent: Agent): GhUser {
           const r = { code, stdout, stderr, calls };
           const tail = () =>
             `\n--- stdout\n${stdout.slice(-1500)}\n--- stderr (tail)\n${stderr.slice(-20000)}`;
-          if (problems.length)
+          if (problems.length > 0)
             return reject(
               new Error(
                 `gh ${args.join(" ")}: ${problems.join("; ")}${tail()}`,
@@ -461,7 +469,7 @@ async function checkUnlessPending(
   fn: () => unknown,
 ) {
   const why = pendingReason(key);
-  if (!why) return check(name, fn);
+  if (why === "") return check(name, fn);
   pendings++;
   console.log(`PENDING ${name}: ${why}`);
 }
@@ -513,7 +521,7 @@ if (SERVE)
     },
   );
 for (const g of GROUPS.filter((g) => only.includes(g))) {
-  if (pendingReason(g)) {
+  if (pendingReason(g) !== "") {
     pendings++;
     console.log(`PENDING group ${g}: ${pendingReason(g)}`);
     continue;
@@ -529,18 +537,18 @@ for (const g of GROUPS.filter((g) => only.includes(g))) {
       `group ${g}: nothing tried to reach beyond the host (no request refused by the front)`,
       async () => {
         const seenNow = refusedSoFar();
-        expect(!seenNow.length, `refused: ${seenNow.join("; ")}`);
+        expect(seenNow.length === 0, `refused: ${seenNow.join("; ")}`);
       },
     );
   console.log(`INFO group ${g}: ${Date.now() - t} ms`);
 }
 await check("every operation gh sent is in the query catalog", async () => {
   expect(
-    !unknown.length,
+    unknown.length === 0,
     unknown
       .map(
         (u) =>
-          `${u.command}: ${u.kind} ${u.name ?? `${u.method} ${u.path}`}${u.sha256 ? ` ${u.sha256}` : ""}`,
+          `${u.command}: ${u.kind} ${u.name ?? `${u.method} ${u.path}`}${u.sha256 !== undefined ? ` ${u.sha256}` : ""}`,
       )
       .join("\n"),
   );
@@ -554,9 +562,9 @@ if (RECORD) {
 console.log(
   `INFO operations seen: ${seen.graphql.size} GraphQL, ${seen.rest.size} REST`,
 );
-if (pendings)
+if (pendings > 0)
   console.log(
     `INFO ${pendings} pending (not run): see PENDING in tests/gh/run.ts`,
   );
-console.log(failures ? `${failures} failed` : "all passed");
-process.exit(failures ? 1 : 0);
+console.log(failures > 0 ? `${failures} failed` : "all passed");
+process.exit(failures > 0 ? 1 : 0);

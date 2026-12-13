@@ -35,13 +35,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = await servePort();
 const TOKEN = `serve-test-${process.pid}`;
 const tmp = mkdtempSync(join(tmpdir(), "githost-serve-test-"));
-let serverPid: number | null = null;
+let serverPid: number | undefined;
 const stop = () => {
-  if (serverPid)
+  if (serverPid !== undefined)
     try {
       process.kill(-serverPid, "SIGTERM");
     } catch {}
-  serverPid = null;
+  serverPid = undefined;
 };
 process.on(
   "exit",
@@ -65,7 +65,7 @@ async function check(name: string, f: () => void | Promise<void>) {
     );
   }
 }
-function expect(ok: unknown, what: string): asserts ok {
+function expect(ok: boolean, what: string): asserts ok {
   if (!ok) throw new Error(what);
 }
 
@@ -81,7 +81,7 @@ async function admin<T = unknown>(
       authorization: `Bearer ${TOKEN}`,
       "content-type": "application/json",
     },
-    body: body ? JSON.stringify(body) : null,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${text}`);
@@ -118,7 +118,7 @@ const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   stdio: ["ignore", "pipe", "pipe"],
   detached: true,
 });
-serverPid = child.pid!;
+serverPid = child.pid;
 child.stderr.pipe(log);
 await new Promise<void>((resolve, reject) => {
   const t = setTimeout(
@@ -147,7 +147,7 @@ interface Agent {
   name: string;
   token: string;
 }
-let cold: Agent | null = null;
+let cold: Agent | undefined;
 await check(
   "cold engine: a push and a clone work as soon as ready is printed",
   async () => {
@@ -222,7 +222,7 @@ const raw = (
 await check(
   "front: absolute-form api.github.localhost is /api/v3; other hosts and CONNECT get 403",
   async () => {
-    expect(cold, "needs check 1's agent");
+    expect(cold !== undefined, "needs check 1's agent");
     const auth = { authorization: `token ${cold.token}` };
     const direct = await raw("GET", "/api/v3/repos/acceptance/cold", auth);
     expect(direct.status === 200, `direct: ${direct.status} ${direct.body}`);
@@ -290,7 +290,7 @@ await check(
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
-    serverPid = c.pid!;
+    serverPid = c.pid;
     let out = "";
     c.stdout.on("data", (d) => (out += d));
     c.stderr.on("data", (d) => (out += d));
@@ -298,7 +298,7 @@ await check(
       const t = setTimeout(() => resolve("timeout"), 60_000);
       c.on("exit", (code) => (clearTimeout(t), resolve(code)));
     });
-    serverPid = null;
+    serverPid = undefined;
     if (code === "timeout")
       try {
         process.kill(-c.pid!, "SIGTERM");
@@ -320,5 +320,5 @@ await check(
   },
 );
 
-console.log(failed ? `${failed} failed` : "all passed");
-process.exit(failed ? 1 : 0);
+console.log(failed > 0 ? `${failed} failed` : "all passed");
+process.exit(failed > 0 ? 1 : 0);

@@ -25,17 +25,17 @@ type Area = "google" | "oidc" | "github";
 
 /** A test user at the provider; the faults and extras are described above. */
 export interface MockUser {
-  sub?: string;
-  githubId?: number;
-  login?: string;
-  email?: string;
-  emailVerified?: boolean;
-  extraEmails?: { email: string; verified: boolean }[];
-  name?: string;
-  hd?: string;
-  nonce?: "wrong";
-  expired?: boolean;
-  badSig?: boolean;
+  sub?: string | undefined;
+  githubId?: number | undefined;
+  login?: string | undefined;
+  email?: string | undefined;
+  emailVerified?: boolean | undefined;
+  extraEmails?: { email: string; verified: boolean }[] | undefined;
+  name?: string | undefined;
+  hd?: string | undefined;
+  nonce?: "wrong" | undefined;
+  expired?: boolean | undefined;
+  badSig?: boolean | undefined;
 }
 export interface MockClient {
   id: string;
@@ -56,7 +56,7 @@ interface Grant {
   challenge: string | null;
   nonce: string | null;
   at: number;
-  used?: boolean;
+  used?: boolean | undefined;
 }
 
 const b64u = (b: string | Buffer) => Buffer.from(b).toString("base64url");
@@ -117,7 +117,8 @@ export async function startMockIdp(config: MockConfig) {
     res: ServerResponse,
     area: Area,
     q: URLSearchParams,
-    user: string | null,
+    /** The mock_user chosen, or "" for none yet (the consent page). */
+    user: string,
   ) {
     const client = config.clients[area];
     if (q.get("client_id") !== client.id)
@@ -130,16 +131,20 @@ export async function startMockIdp(config: MockConfig) {
         `<p>redirect_uri isn't registered: ${esc(q.get("redirect_uri"))}</p>`,
       );
     const back = new URL(client.redirect);
-    if (q.get("state")) back.searchParams.set("state", q.get("state")!);
+    const state = q.get("state") ?? "";
+    if (state !== "") back.searchParams.set("state", state);
     if (area !== "github" && q.get("response_type") !== "code")
       return send(res, 400, "<p>response_type must be code</p>");
-    if (q.get("code_challenge_method") !== "S256" || !q.get("code_challenge"))
+    if (
+      q.get("code_challenge_method") !== "S256" ||
+      (q.get("code_challenge") ?? "") === ""
+    )
       return send(res, 400, "<p>PKCE S256 is required</p>");
     if (user === "deny") {
       back.searchParams.set("error", "access_denied");
       return send(res, 302, "", { location: back.toString() });
     }
-    if (!user) {
+    if (user === "") {
       const tx = new URLSearchParams(q);
       return send(
         res,
@@ -155,7 +160,8 @@ export async function startMockIdp(config: MockConfig) {
         <button name="mock_user" value="deny">Cancel</button></form></main></html>`,
       );
     }
-    if (!config.users[user]) return send(res, 400, "<p>no such user</p>");
+    if (config.users[user] === undefined)
+      return send(res, 400, "<p>no such user</p>");
     const code = b64u(randomBytes(24));
     codes.set(code, {
       area,
@@ -179,7 +185,7 @@ export async function startMockIdp(config: MockConfig) {
     const client = config.clients[area];
     let id = f.get("client_id");
     let secret = f.get("client_secret");
-    if (auth?.startsWith("Basic ")) {
+    if (auth?.startsWith("Basic ") === true) {
       const [basicId, basicSecret] = Buffer.from(auth.slice(6), "base64")
         .toString()
         .split(":");
@@ -193,9 +199,9 @@ export async function startMockIdp(config: MockConfig) {
       send(res, area === "github" ? 200 : status, { error });
     if (id !== client.id || secret !== client.secret)
       return bad("invalid_client", 401);
-    if (!g || g.area !== area)
+    if (g === undefined || g.area !== area)
       return bad(area === "github" ? "bad_verification_code" : "invalid_grant");
-    if (g.used)
+    if (g.used === true)
       return bad(area === "github" ? "bad_verification_code" : "invalid_grant");
     g.used = true;
     if (Date.now() - g.at > 60_000) return bad("invalid_grant");
@@ -213,25 +219,24 @@ export async function startMockIdp(config: MockConfig) {
         scope: "read:user,user:email",
       });
     }
-    if (!u) throw new Error(`mock idp: no user ${g.user}`);
+    if (u === undefined) throw new Error(`mock idp: no user ${g.user}`);
     const now = Math.floor(Date.now() / 1000);
     const claims = {
       iss: issuers[area](),
       aud: client.id,
       sub: u.sub ?? `${g.user}-sub`,
-      iat: u.expired ? now - 7200 : now,
-      exp: u.expired ? now - 3600 : now + 3600,
+      iat: u.expired === true ? now - 7200 : now,
+      exp: u.expired === true ? now - 3600 : now + 3600,
       nonce: u.nonce === "wrong" ? "not-the-nonce" : g.nonce,
-      ...(u.email
+      ...(u.email !== undefined
         ? { email: u.email, email_verified: u.emailVerified !== false }
         : {}),
-      ...(u.name ? { name: u.name } : {}),
-      ...(u.login ? { preferred_username: u.login } : {}),
-      ...(u.hd ? { hd: u.hd } : {}),
+      ...(u.name !== undefined ? { name: u.name } : {}),
+      ...(u.login !== undefined ? { preferred_username: u.login } : {}),
+      ...(u.hd !== undefined ? { hd: u.hd } : {}),
     };
-    const idToken = u.badSig
-      ? signJwt(claims, rogue.privateKey)
-      : signJwt(claims);
+    const idToken =
+      u.badSig === true ? signJwt(claims, rogue.privateKey) : signJwt(claims);
     return send(res, 200, {
       access_token: b64u(randomBytes(18)),
       token_type: "Bearer",
@@ -242,10 +247,11 @@ export async function startMockIdp(config: MockConfig) {
 
   function githubApi(res: ServerResponse, path: string, auth?: string) {
     const t = /^Bearer (.+)$/.exec(auth ?? "")?.[1];
-    const user = t && tokens.get(t);
-    if (!user) return send(res, 401, { message: "Bad credentials" });
+    const user = t !== undefined ? tokens.get(t) : undefined;
+    if (user === undefined)
+      return send(res, 401, { message: "Bad credentials" });
     const u = config.users[user];
-    if (!u) throw new Error(`mock idp: no user ${user}`);
+    if (u === undefined) throw new Error(`mock idp: no user ${user}`);
     if (path === "/user")
       return send(res, 200, {
         id: u.githubId ?? 1000 + Object.keys(config.users).indexOf(user),
@@ -254,16 +260,17 @@ export async function startMockIdp(config: MockConfig) {
         email: null,
       });
     if (path === "/user/emails") {
-      const list = u.email
-        ? [
-            {
-              email: u.email,
-              verified: u.emailVerified !== false,
-              primary: true,
-              visibility: "private",
-            },
-          ]
-        : [];
+      const list =
+        u.email !== undefined
+          ? [
+              {
+                email: u.email,
+                verified: u.emailVerified !== false,
+                primary: true,
+                visibility: "private",
+              },
+            ]
+          : [];
       return send(res, 200, [
         ...list,
         ...(u.extraEmails ?? []).map((e) => ({
@@ -281,7 +288,7 @@ export async function startMockIdp(config: MockConfig) {
     const p = url.pathname;
     const m = /^\/(google|oidc)(\/.*)$/.exec(p);
     try {
-      if (m) {
+      if (m !== null) {
         const area = m[1] as "google" | "oidc";
         const rest = m[2];
         const iss = issuers[area]();
@@ -305,11 +312,11 @@ export async function startMockIdp(config: MockConfig) {
             res,
             area,
             url.searchParams,
-            url.searchParams.get("mock_user"),
+            url.searchParams.get("mock_user") ?? "",
           );
         if (rest === "/authorize" && req.method === "POST") {
           const f = await readForm(req);
-          return authorize(res, area, f, f.get("mock_user"));
+          return authorize(res, area, f, f.get("mock_user") ?? "");
         }
         if (rest === "/token" && req.method === "POST")
           return token(
@@ -324,11 +331,11 @@ export async function startMockIdp(config: MockConfig) {
           res,
           "github",
           url.searchParams,
-          url.searchParams.get("mock_user"),
+          url.searchParams.get("mock_user") ?? "",
         );
       if (p === "/github/login/oauth/authorize" && req.method === "POST") {
         const f = await readForm(req);
-        return authorize(res, "github", f, f.get("mock_user"));
+        return authorize(res, "github", f, f.get("mock_user") ?? "");
       }
       if (p === "/github/login/oauth/access_token" && req.method === "POST")
         return token(
