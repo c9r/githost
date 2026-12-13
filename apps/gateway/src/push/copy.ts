@@ -14,7 +14,7 @@ const cut = (s: string, n: number): string =>
 
 /** "atlas #12 Cache lookups for an hour", "plans · launch/STATUS.md": the title only is cut. */
 export function titleOf(s: Settled): string {
-  const repo = s.repo?.full_name.split("/").pop();
+  const repo = s.repo.full_name.split("/").pop();
   const head =
     repo === undefined
       ? ""
