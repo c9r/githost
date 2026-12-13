@@ -10,7 +10,7 @@ import {
 } from "../src/lib/bookmark.ts";
 
 const answer = (b: string | null) =>
-  new Response(null, { headers: b ? { [BOOKMARK_HEADER]: b } : {} });
+  new Response(null, { headers: b !== null ? { [BOOKMARK_HEADER]: b } : {} });
 
 void test("a write's bookmark becomes the cookie, HttpOnly, Lax, 60 s, Path=/", () => {
   const bm = new Bookmarks(null);

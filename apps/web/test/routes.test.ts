@@ -30,11 +30,16 @@ const reserved = new Set(
     .filter(Boolean),
 );
 // The array literal as JSON: a formatter may leave a trailing comma, which JSON refuses.
-const topLevel = JSON.parse(
+const topLevel: unknown = JSON.parse(
   between(nav, "export const TOP_LEVEL = ", " as const").replace(
     /,\s*\]$/,
     "]",
   ),
+);
+assert.ok(
+  Array.isArray(topLevel) &&
+    topLevel.every((s): s is string => typeof s === "string"),
+  "TOP_LEVEL in lib/nav.ts is a list of strings",
 );
 /** pages/<x>: directories and files, minus dynamic routes; `foo.astro` and `foo.ts` are `foo`. */
 const segments = readdirSync(pages)

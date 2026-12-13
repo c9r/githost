@@ -104,9 +104,9 @@ if (import.meta.main) {
       `${f.file}:${f.line}  ${f.selector}  inline box with overflow: its baseline is its bottom edge in Safari`,
     );
   console.log(
-    flags.length
+    flags.length > 0
       ? `inline-baseline: ${flags.length} rules put an inline box's baseline at its bottom edge in Safari (docs/contributing/ui.md "Baselines")`
       : "inline-baseline: no inline box clips its own text (Safari keeps every chip on its line)",
   );
-  process.exit(flags.length ? 1 : 0);
+  process.exit(flags.length > 0 ? 1 : 0);
 }
