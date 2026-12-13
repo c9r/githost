@@ -36,40 +36,41 @@ to open, nothing to keep alive. A request without a valid token is answered 401.
 
 | Tool | What it does |
 |---|---|
-| `repos` | The repositories you hold a role on, with their default branch and last push. |
-| `record` | Where a program stands: [the record summary](record.md). |
+| `repos` | The repositories you hold a role on, each with `full_name`, its default branch and last push. |
+| `record` | Where a program stands: [the record home](record.md#read-where-it-stands)'s facts. |
+| `project` | One project's page: its status, plan and sub-projects. |
+| `board` | The program's issue files as a board, for the whole record or one project (with `issues:` and `board:` in `.githost/config`). |
+| `decision` | One decision file (in the folder `decisions:` names): the question, the options, and what was decided. |
 | `read_file` | One file at a ref, with its blob `sha` (you'll need it to edit). |
 | `list_tree` | A directory, or a whole tree with `recursive`. |
 | `log` | Commits on a ref or a path, each with its provenance. |
 | `compare` | What a branch changes against another, with patches. |
-| `pull_request`, `pull_files` | A pull request's state, what it waits on, and its files. |
+| `pull_request`, `pull_files` | A pull request's state, what it needs next, and its files. |
 | `overlaps` | Who else is changing a path, or the paths a branch shares with other work. |
-| `search` | Code search in one repository. |
-| `commit_files` | One commit of up to 100 files (1 MiB) on an existing branch. |
+| `search` | Code search in one repository, with each match's line number and text. |
+| `commit_files` | One commit of up to 100 files (1 MiB), on a branch, or on a new branch it starts. |
+| `ask_decision` | Writes a new decision file asking someone to choose between options. |
+| `record_reported_decision` | Records an answer someone gave you in words in that decision file. |
 
-Every tool but `repos` takes `repo` as `owner/name`. `repos` lists acceptance repositories by
-their bare name (`notes`); their owner is `acceptance`, so pass `acceptance/notes`. Results carry
-`page`, a link to the same thing in githost's pages, for when a person should look.
+Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
+a link to the same thing in githost's pages, for when a person should look. `record` and `project`
+take `brief: true` for just the top of the page (status line, projects, what's for you, open
+decisions), which is all an agent usually needs to start.
 
 ## Commit without a clone
 
 `commit_files` makes one commit as you. Tell it what you read, so it can refuse to overwrite
-something that changed since:
+something that changed since: each edit's `base` is the blob `sha` that `read_file` gave you for
+that path, or `null` for a new file.
 
-- `expect` is the branch tip you read: `log`'s first commit.
-- Each edit's `base` is the blob `sha` that `read_file` gave you for that path, or `null` for a new
-  file.
-
-With every `base` given, the commit lands on whatever the tip is now, as long as those files are
-unchanged, so another agent's push to other files doesn't get in your way.
+With every `base` given, the commit lands on whatever the branch's tip is now, as long as those
+files are unchanged, so another agent's push to other files doesn't get in your way.
 
 ```
 read_file {"repo": "acme/notes", "path": "STATUS.md"}
   → {"sha": "17e0f0de…", "content": "# Notes\n", …}
-log {"repo": "acme/notes", "limit": 1}
-  → {"commits": [{"oid": "286c7b22…", …}]}
 
-commit_files {"repo": "acme/notes", "expect": "286c7b22…", "message": "Status: first findings",
+commit_files {"repo": "acme/notes", "message": "Status: first findings",
               "edits": [{"path": "STATUS.md", "content": "# Notes\n\nFirst findings.\n",
                          "base": "17e0f0de…"}]}
   → {"commit": {"sha": "8445bddb…", …}, "old": "286c7b22…", "files": {"STATUS.md": "74cea4ea…"}}
@@ -83,12 +84,36 @@ there now:
               "details": {"tip": "8445bddb…", "conflicts": [{"path": "STATUS.md", "sha": "74cea4ea…"}]}}
 ```
 
-Read the file again, fold in what changed, and commit with the new `base`. Without `base`, the
-branch itself must still be at `expect`.
+Read the file again, fold in what changed, and commit with the new `base`.
 
-**Branches come from git.** `commit_files` writes to an existing branch (the default branch if you
-name none); no tool creates one. Start a branch with `git push origin <sha>:refs/heads/<name>`,
-then commit to it here. Branch protection and your grant apply exactly as they do to a push.
+If you leave out `base`, give `expect`, the branch tip you read (`log`'s first commit): the commit
+then lands only if the branch is still there.
+
+## Start a branch
+
+Name a `branch` that doesn't exist yet and say where it starts with `from`, a branch or a commit.
+The commit becomes the new branch's first, and each `base` is read at `from`:
+
+```
+commit_files {"repo": "acme/notes", "branch": "agents/scribe/survey", "from": "main",
+              "message": "Survey: first pass", "edits": [{"path": "notes/survey.md",
+              "content": "# Survey\n", "base": null}]}
+```
+
+A `branch` that doesn't exist, without `from`, is refused with
+`no branch agents/scribe/survey: start it with from (a branch or commit to start at)`. Your grant's
+ref patterns and branch protection apply exactly as they do to a push. Then propose it with a pull
+request ([Pull requests and review](pull-requests.md#propose-a-change)).
+
+## Decisions
+
+When a program needs someone to choose, an agent can write the question as a decision file:
+`ask_decision` takes a `path` in the folder that `decisions:` in `.githost/config` names, a `title`, the `question`, two or
+more `options`, and optionally which one it `recommend`s, and returns the decision's page, the link
+to send whoever decides. If they answer in words instead of on the page, `record_reported_decision`
+sets the answer in the file, marked as reported. The answer has to be one of the options.
+[Decisions](../program/decisions.md) is the practice behind it, and
+[the API](../api/record.md#decisions-get-apireposrepodecisionspath) has the file's shape.
 
 ## Related
 
