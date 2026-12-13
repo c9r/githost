@@ -51,8 +51,15 @@ export function closingReferences(text: string | null | undefined): Ref[] {
   return collect(
     [...prose(text).matchAll(CLOSING)].flatMap(([, ref]) => {
       if (ref === undefined) return [];
-      const [repo, n] = ref.split("#");
-      return [{ repo: repo || null, number: Number(n) }];
+      // `owner/repo#n` or `#n`: the regex puts one `#` in every match.
+      const hash = ref.indexOf("#");
+      const repo = ref.slice(0, hash);
+      return [
+        {
+          repo: repo === "" ? null : repo,
+          number: Number(ref.slice(hash + 1)),
+        },
+      ];
     }),
   );
 }

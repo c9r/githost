@@ -10,11 +10,13 @@ import {
   fail,
   int,
   isoParam,
+  isoTime,
   nullStr,
   oneOf,
   optStr,
   page,
   paging,
+  query,
   reply,
   str,
   strList,
@@ -53,13 +55,13 @@ export async function collaborators(
   logins: string[],
   field: string,
 ): Promise<Who[]> {
-  if (!logins.length) return [];
+  if (logins.length === 0) return [];
   const all = await c.collaborators();
   return logins.map((l) => {
     const w = all.find((x) => x.login.toLowerCase() === l.toLowerCase());
-    return w
-      ? { login: w.login, kind: w.kind }
-      : fail(422, `${field}: ${l} cannot be assigned in this repository`);
+    return w === undefined
+      ? fail(422, `${field}: ${l} cannot be assigned in this repository`)
+      : { login: w.login, kind: w.kind };
   });
 }
 
@@ -82,7 +84,7 @@ async function patchFrom(
       fail(403, "only the author or someone with triage access can edit this");
   }
   if (title !== undefined) {
-    if (!title.trim()) fail(422, "title cannot be blank");
+    if (title.trim() === "") fail(422, "title cannot be blank");
     p.title = title;
   }
   if (bodyText !== undefined) p.body = bodyText ?? "";
@@ -112,15 +114,7 @@ async function patchFrom(
     if (v.labels !== undefined)
       p.labels = (
         Array.isArray(v.labels) ? v.labels : fail(422, "labels must be a list")
-      ).map((l) =>
-        typeof l === "string"
-          ? l
-          : l &&
-              typeof l === "object" &&
-              typeof (l as { name?: unknown }).name === "string"
-            ? (l as { name: string }).name
-            : fail(422, "bad label"),
-      );
+      ).map(labelName);
     if (v.assignees !== undefined)
       p.assignees = await collaborators(
         c,
@@ -144,6 +138,17 @@ async function patchFrom(
   return p;
 }
 
+/** A label as a request names it: its name, or `{name}`. */
+const labelName = (l: unknown): string =>
+  typeof l === "string"
+    ? l
+    : typeof l === "object" &&
+        l !== null &&
+        "name" in l &&
+        typeof l.name === "string"
+      ? l.name
+      : fail(422, "bad label");
+
 const content = (v: unknown): Reaction =>
   (REACTIONS as readonly unknown[]).includes(v)
     ? (v as Reaction)
@@ -155,13 +160,14 @@ async function reactionRoutes(
   id: number,
 ): Promise<Response> {
   if (subject === "issue") await issueOr404(c, id);
-  else if (!(await c.stub.commentById(id))) fail(404, "comment not found");
+  else if ((await c.stub.commentById(id)) === null)
+    fail(404, "comment not found");
   if (c.req.method === "GET") {
     const p = paging(c.url);
     const r = await c.stub.reactionsOf(
       subject,
       id,
-      c.url.searchParams.get("content"),
+      query(c.url, "content"),
       p.page,
       p.perPage,
     );
@@ -176,10 +182,10 @@ async function reactionRoutes(
   const out = unwrap<{ id: number; created: boolean }>(
     await write(c, { op: "react", subject, id, content: content(v.content) }),
   );
-  const r = await c.stub.reactionsOf(subject, id, null, 1, 100);
+  const r = await c.stub.reactionsOf(subject, id, undefined, 1, 100);
   const row = r.items.find((x) => x.id === out.id);
   return reply(
-    row ? reactionJson(c, row) : { id: out.id },
+    row === undefined ? { id: out.id } : reactionJson(c, row),
     out.created ? 201 : 200,
   );
 }
@@ -194,7 +200,7 @@ export const issueRoutes: Route[] = [
       const p = paging(c.url);
       const r = (await c.stub.issueComments(
         null,
-        isoParam(c.url.searchParams.get("since"), "since"),
+        isoParam(c.url, "since"),
         p.page,
         p.perPage,
       ))!;
@@ -212,8 +218,8 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const m = await c.stub.commentById(int(c.params.id, "comment"));
-      if (!m || m.path !== null) fail(404, "comment not found");
-      return reply(commentJson(c, m!));
+      if (m === null || m.path !== null) return fail(404, "comment not found");
+      return reply(commentJson(c, m));
     },
   },
   {
@@ -223,8 +229,8 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
-      if (!m || m.path !== null) fail(404, "comment not found");
-      if (m!.author !== c.actor.name && !c.can("issues:triage"))
+      if (m === null || m.path !== null) return fail(404, "comment not found");
+      if (m.author !== c.actor.name && !c.can("issues:triage"))
         fail(403, "only the comment's author or someone with triage access");
       const text = str((await body(c.req)).body, "body");
       unwrap(await write(c, { op: "editComment", id, body: text }));
@@ -238,8 +244,8 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
-      if (!m || m.path !== null) fail(404, "comment not found");
-      if (m!.author !== c.actor.name && !c.can("issues:triage"))
+      if (m === null || m.path !== null) return fail(404, "comment not found");
+      if (m.author !== c.actor.name && !c.can("issues:triage"))
         fail(403, "only the comment's author or someone with triage access");
       unwrap(await write(c, { op: "deleteComment", id }));
       return reply(null, 204);
@@ -295,19 +301,16 @@ export const issueRoutes: Route[] = [
             ? false
             : q.get("pulls") === "true"
               ? true
-              : null,
-        labels: q.get("labels")
-          ? q
-              .get("labels")!
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : null,
-        assignee: q.get("assignee"),
-        creator: q.get("creator"),
-        mentioned: q.get("mentioned"),
-        milestone: q.get("milestone"),
-        since: isoParam(q.get("since"), "since"),
+              : undefined,
+        labels: query(c.url, "labels")
+          ?.split(",")
+          .map((s) => s.trim())
+          .filter((s) => s !== ""),
+        assignee: query(c.url, "assignee"),
+        creator: query(c.url, "creator"),
+        mentioned: query(c.url, "mentioned"),
+        milestone: query(c.url, "milestone"),
+        since: isoParam(c.url, "since"),
         sort: oneOf(
           q.get("sort"),
           ["created", "updated", "comments"] as const,
@@ -323,7 +326,7 @@ export const issueRoutes: Route[] = [
         ...p,
       });
       const cond = await c.conditional(r.version);
-      if (cond.notModified) return cond.notModified;
+      if (cond.notModified !== null) return cond.notModified;
       return withHeaders(
         page(
           c.url,
@@ -345,7 +348,7 @@ export const issueRoutes: Route[] = [
         typeof v.title === "number"
           ? String(v.title)
           : str(v.title, "title", 1024);
-      if (!title.trim()) fail(422, "title cannot be blank");
+      if (title.trim() === "") fail(422, "title cannot be blank");
       // GitHub drops labels, assignees and milestone silently for callers without triage.
       const p = await patchFrom(
         c,
@@ -362,8 +365,8 @@ export const issueRoutes: Route[] = [
           op: "createIssue",
           title,
           body: nullStr(v.body, "body") ?? "",
-          labels: p.labels ?? null,
-          assignees: p.assignees ?? null,
+          labels: p.labels ?? [],
+          assignees: p.assignees ?? [],
           milestone: p.milestone ?? null,
         }),
       );
@@ -382,7 +385,7 @@ export const issueRoutes: Route[] = [
         (await c.stub.issue(int(c.params.number, "issue"))) ??
         fail(404, "issue not found");
       const cond = await c.conditional(d.version);
-      if (cond.notModified) return cond.notModified;
+      if (cond.notModified !== null) return cond.notModified;
       const merged = d.pr?.reviewState === "merged";
       return withHeaders(
         reply({
@@ -393,8 +396,8 @@ export const issueRoutes: Route[] = [
             issue: {
               author: d.author,
               state: d.state,
-              locked: !!d.locked,
-              pull: !!d.pull,
+              locked: d.locked === 1,
+              pull: d.pull === 1,
               merged,
             },
           }),
@@ -425,14 +428,14 @@ export const issueRoutes: Route[] = [
     handler: (c) => {
       const n = encodeURIComponent(param(c, "number"));
       const all = { per_page: "100" };
-      const pg = c.url.searchParams.get("page");
+      const pg = query(c.url, "page");
       return bundle(c, [
         { key: "issue", routes: issueRoutes, path: `/issues/${n}` },
         {
           key: "comments",
           routes: issueRoutes,
           path: `/issues/${n}/comments`,
-          query: pg ? { ...all, page: pg } : all,
+          query: pg === undefined ? all : { ...all, page: pg },
         },
         {
           key: "events",
@@ -519,12 +522,12 @@ export const issueRoutes: Route[] = [
       const r =
         (await c.stub.issueComments(
           n,
-          isoParam(c.url.searchParams.get("since"), "since"),
+          isoParam(c.url, "since"),
           p.page,
           p.perPage,
         )) ?? fail(404, "issue not found");
       const cond = await c.conditional(r.version);
-      if (cond.notModified) return cond.notModified;
+      if (cond.notModified !== null) return cond.notModified;
       return withHeaders(
         page(
           c.url,
@@ -543,7 +546,7 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "issue");
       const text = str((await body(c.req)).body, "body");
-      if (!text.trim()) fail(422, "body cannot be blank");
+      if (text.trim() === "") fail(422, "body cannot be blank");
       const id = unwrap<number>(
         await write(c, { op: "comment", n, body: text }),
       );
@@ -585,15 +588,7 @@ export const issueRoutes: Route[] = [
         : (raw as { labels?: unknown })?.labels;
       const names = (
         Array.isArray(list) ? list : fail(422, "labels must be a list")
-      ).map((l: unknown) =>
-        typeof l === "string"
-          ? l
-          : l &&
-              typeof l === "object" &&
-              typeof (l as { name?: unknown }).name === "string"
-            ? (l as { name: string }).name
-            : fail(422, "bad label"),
-      );
+      ).map(labelName);
       unwrap(
         await write(c, {
           op: "labels",
@@ -876,7 +871,7 @@ export const issueRoutes: Route[] = [
       const dueOn =
         v.due_on === undefined || v.due_on === null
           ? null
-          : isoParam(str(v.due_on, "due_on", 40), "due_on");
+          : isoTime(str(v.due_on, "due_on", 40), "due_on");
       const m = unwrap<Parameters<typeof milestoneJson>[1]>(
         await write(c, {
           op: "saveMilestone",
@@ -924,7 +919,7 @@ export const issueRoutes: Route[] = [
           ? undefined
           : v.due_on === null
             ? null
-            : isoParam(str(v.due_on, "due_on", 40), "due_on");
+            : isoTime(str(v.due_on, "due_on", 40), "due_on");
       const m = unwrap<Parameters<typeof milestoneJson>[1]>(
         await write(c, {
           op: "saveMilestone",
