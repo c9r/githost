@@ -101,6 +101,13 @@ describe("a stranger's search, scoped to public repositories", () => {
         )
       ).status,
     ).toBe(422);
+    // A public repository answers them as it answers a stranger: signing in takes nothing away.
+    const otto200 = await SELF.fetch(
+      "http://h/api/v3/search/issues?q=quokka+repo:ss-ann/open",
+      { headers: as(otto) },
+    );
+    expect(otto200.status).toBe(200);
+    expect((await otto200.json<{ total_count: number }>()).total_count).toBe(1);
 
     // Each search counts against the address's anonymous limit (60 a minute in tests).
     let last: Response | null = null;
