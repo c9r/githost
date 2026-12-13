@@ -190,7 +190,7 @@ const SUITES: Suite[] = [
     cmd: [node, "tests/serve/run.ts"],
     when: () => existsSync(join(root, "tests/serve/run.ts")),
     after: "unit",
-    env: () => ({ GITHOST_BIN_CACHE: "" }),
+    env: () => ({ GITHOST_BIN_CACHE: "off" }),
   },
   // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
   // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI

@@ -57,6 +57,8 @@ Releases are made only on commits that passed githost's acceptance battery; `mai
 
 Installing normally also builds the native engine and runner for local development, which takes a few minutes and isn't needed to deploy. `GITHOST_SKIP_PREBUILD=1` skips that build. `pnpm selfhost` builds only what it deploys.
 
+The engine and runner a local build compiles are kept in a per-user cache (`~/Library/Caches/githost/bin` on macOS, `~/.cache/githost/bin` on Linux, or under `$XDG_CACHE_HOME`), so another checkout of the same Rust sources reuses them instead of compiling again. Only your own builds fill it, and nothing is downloaded into it. `GITHOST_BIN_CACHE=off` turns it off. [Building githost locally](../contributing/building.md) has the details.
+
 ## Sign in to Cloudflare
 
 ```sh

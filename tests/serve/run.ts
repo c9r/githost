@@ -116,7 +116,13 @@ if (existsSync(engineBin)) rmSync(engineBin);
 const log = createWriteStream(join(tmp, "serve.log"));
 const child = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
   cwd: root,
-  env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
+  // The bin cache off: cargo must build the engine, which is what this checks.
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    ACCEPTANCE_TOKEN: TOKEN,
+    GITHOST_BIN_CACHE: "off",
+  },
   stdio: ["ignore", "pipe", "pipe"],
   detached: true,
 });

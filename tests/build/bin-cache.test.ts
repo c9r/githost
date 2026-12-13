@@ -4,12 +4,15 @@
 // separate processes, as checkouts do.
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -23,6 +26,9 @@ import {
   cachedBuild,
   evict,
   KEEP,
+  KEEP_DEFAULT,
+  openCache,
+  untrusted,
 } from "../../scripts/bin-cache.ts";
 import type { CacheOptions } from "../../scripts/bin-cache.ts";
 
@@ -236,17 +242,41 @@ void test("a build that doesn't verify (a stale uplift) is used but not publishe
   );
 });
 
-void test("GITHOST_BIN_CACHE: opt-in, and off beside flags the source hash doesn't cover", () => {
-  assert.deepEqual(binCacheDir({}), { dir: null });
-  assert.deepEqual(binCacheDir({ GITHOST_BIN_CACHE: "" }), { dir: null });
-  assert.deepEqual(binCacheDir({ GITHOST_BIN_CACHE: "/c" }), { dir: "/c" });
-  assert.deepEqual(
+void test("GITHOST_BIN_CACHE: on by default in the per-user cache, off when it says so or beside flags the source hash doesn't cover", () => {
+  const home = "/h";
+  assert.deepEqual(binCacheDir({}, "linux", home), {
+    dir: "/h/.cache/githost/bin",
+    keep: KEEP_DEFAULT,
+  });
+  assert.equal(
+    binCacheDir({}, "darwin", home).dir,
+    "/h/Library/Caches/githost/bin",
+  );
+  assert.equal(
+    binCacheDir({ XDG_CACHE_HOME: "/x" }, "darwin", home).dir,
+    "/x/githost/bin",
+  );
+  // A relative XDG_CACHE_HOME is ignored, as the XDG spec says.
+  assert.equal(
+    binCacheDir({ XDG_CACHE_HOME: "rel" }, "linux", home).dir,
+    "/h/.cache/githost/bin",
+  );
+  for (const off of ["", "off", "OFF", "0", "false"])
+    assert.deepEqual(binCacheDir({ GITHOST_BIN_CACHE: off }), {
+      dir: undefined,
+      keep: 0,
+    });
+  assert.deepEqual(binCacheDir({ GITHOST_BIN_CACHE: "/c" }), {
+    dir: "/c",
+    keep: KEEP,
+  });
+  assert.equal(
     binCacheDir({
       GITHOST_BIN_CACHE: "/c",
       CARGO_BUILD_JOBS: "4",
       CARGO_TARGET_DIR: "/t",
-    }),
-    { dir: "/c" },
+    }).dir,
+    "/c",
   );
   for (const flag of [
     "RUSTFLAGS",
@@ -257,10 +287,53 @@ void test("GITHOST_BIN_CACHE: opt-in, and off beside flags the source hash doesn
   ]) {
     assert.equal(
       binCacheDir({ GITHOST_BIN_CACHE: "/c", [flag]: "x" }).dir,
-      null,
+      undefined,
       flag,
     );
+    assert.equal(binCacheDir({ [flag]: "x" }, "linux", home).dir, undefined);
   }
+});
+
+void test("only this user's own directory: made private, and refused when others can write it", () => {
+  const made = join(tmp, "own", "githost", "bin");
+  assert.deepEqual(openCache(made), { dir: made });
+  assert.equal(statSync(made).mode & 0o777, 0o700);
+  const open = join(tmp, "open");
+  mkdirSync(open);
+  chmodSync(open, 0o777);
+  const r = openCache(open);
+  assert.ok(
+    "why" in r && /writable by group or others/.test(r.why),
+    JSON.stringify(r),
+  );
+  chmodSync(open, 0o775);
+  assert.ok("why" in openCache(open));
+  const link = join(tmp, "link");
+  symlinkSync(made, link);
+  assert.match(untrusted(link) ?? "", /symbolic link/);
+});
+
+void test("a cached binary others can rewrite is a miss: rebuilt and replaced", async () => {
+  const { o, out } = setup({ "githost-engine": "e1", "githost-runner": "r1" });
+  const count = { n: 0 };
+  const first = await cachedBuild(
+    o,
+    fakeBuild(out, (name) => name, count),
+  );
+  assert.equal(first.built, true);
+  const engine = enginePath(first.paths);
+  chmodSync(engine, 0o666);
+  const again = await cachedBuild(
+    o,
+    fakeBuild(out, (name) => name, count),
+  );
+  assert.equal(again.built, true, "rebuilt, not taken from the cache");
+  assert.equal(count.n, 2);
+  assert.equal(
+    statSync(engine).mode & 0o022,
+    0,
+    "replaced by this user's build",
+  );
 });
 
 void test("eviction: entries unused for a week go, and all but the newest KEEP", () => {
