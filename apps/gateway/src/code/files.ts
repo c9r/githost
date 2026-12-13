@@ -170,7 +170,9 @@ async function commit(
     req.edits.map((e) => e.path),
     head,
   );
-  return c.repo.commitFiles(actorOf(c), req);
+  // A repository admin may change the push hooks here, as with git (pushhooks/write.ts).
+  const admin = (c.auth as Authorized).role() === "admin";
+  return c.repo.commitFiles(actorOf(c), { ...req, admin });
 }
 
 const message = (v: unknown, fallback: string): string => {

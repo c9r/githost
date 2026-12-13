@@ -198,6 +198,7 @@ import { normalizePattern } from "./patterns";
 import { warnIfLarge } from "./storagewatch";
 import * as ov from "./overlap/store";
 import * as ph from "./pushhooks/store";
+import { judgeWrite, writeJudged } from "./pushhooks/write";
 import type {
   PushHooksWrite,
   Registration,
@@ -293,6 +294,8 @@ export const COMMIT_MAX_BYTES = 1 << 20;
 // Each try is at most 7 subrequests (engine dirs, the pack, the push and its flush, a lost pack's
 // delete): 4 keep commitFiles within CEILINGS.Repo.
 const COMMIT_TRIES = 4;
+// A try the push hooks judge adds the engine's push-hooks call and a Loader call: 9, so 3 tries.
+const JUDGED_TRIES = 3;
 
 /** One file of a server-side commit: new content (null deletes), its mode, and the blob last read. */
 export interface FileEdit {
@@ -312,6 +315,8 @@ export interface CommitRequest {
   from?: string | undefined;
   edits: FileEdit[];
   message: string;
+  /** The caller is a repository admin: may change the push hooks (.githost/register.ts). */
+  admin?: boolean | undefined;
 }
 
 export type CommitResult =
@@ -4100,7 +4105,16 @@ export class Repo extends CountedDurableObject<Env> {
     const head = this.headRef();
     if (req.ref === head && tm.enable(this.sql, head))
       await retainBy(this.ctx.storage, "tree_mirror", Date.now());
-    for (let attempt = 0; attempt < COMMIT_TRIES; attempt++) {
+    // Push hooks (pushhooks/write.ts): judged as a push of this commit would be, when anything
+    // could judge it; the registration is the one the default branch carries at each try.
+    const judging = writeJudged(
+      ph.readRegistration(this.sql),
+      req.ref,
+      head,
+      paths,
+    );
+    const tries = judging ? JUDGED_TRIES : COMMIT_TRIES;
+    for (let attempt = 0; attempt < tries; attempt++) {
       const tip = this.cur(req.ref);
       const expect = req.expect ?? ZERO_ID;
       // A new branch starts from `from`, and only while it doesn't exist; without `from`, only as
@@ -4208,13 +4222,41 @@ export class Repo extends CountedDurableObject<Env> {
         };
       if ("refused" in built) return { error: built.refused, status: 422 };
       const { out, pack, trees } = built;
-      // The seam for pre-receive hooks (when they exist): they see the edits and the commit before
-      // anything is stored, as they would a push.
-      const refused = this.preReceive(a, req.ref, tip, out);
-      if (refused !== null) return { error: refused, status: 422 };
       const key = `${storageKey}/${now}-${crypto.randomUUID()}.pack`;
       await this.env.PACKS.put(packKey(key), pack);
       const known = this.packList().map((p) => p.key);
+      // Push hooks see the commit before the branch moves, as they would a push of it: stored
+      // first, so the engine reads it; a refusal leaves nothing but the witnessed runs.
+      let pushHooks: PushHooksWrite | undefined;
+      if (judging) {
+        const headTip = head === undefined ? undefined : this.cur(head);
+        const v = await judgeWrite({
+          env: this.env,
+          repoKey: storageKey,
+          reg: ph.readRegistration(this.sql),
+          packs: [...known, key],
+          update: { ref: req.ref, old: tip, new: out.commit },
+          head:
+            head === undefined || headTip === undefined
+              ? null
+              : { ref: head, oid: headTip },
+          pusher: { name: a.name, kind: a.kind },
+          admin: req.admin === true,
+          bundleCode: (bundle) => {
+            const code = ph.readBundle(this.sql, bundle);
+            return code === null
+              ? Promise.reject(new Error("the registration changed meanwhile"))
+              : Promise.resolve(code);
+          },
+        });
+        if (v.refused !== null) {
+          await deletePacks(this.env, [key]).catch(() => {});
+          if (v.write !== undefined)
+            ph.recordRuns(this.sql, v.write.agent, v.write.runs, Date.now());
+          return { error: v.refused, status: 422 };
+        }
+        pushHooks = v.write;
+      }
       const [r] = (
         await this.push(
           a,
@@ -4243,6 +4285,7 @@ export class Repo extends CountedDurableObject<Env> {
             if (onMirror)
               tm.advance(this.sql, out.commit, out.upserts, out.removes, trees);
           },
+          pushHooks,
         )
       ).results;
       if (r === undefined)
@@ -4265,16 +4308,6 @@ export class Repo extends CountedDurableObject<Env> {
         return { error: r.error, status: 422 };
     }
     return { error: `${req.ref} is busy; try again`, status: 409 };
-  }
-
-  /** Pre-receive hooks' seam for server-side commits: null to go ahead, or the refusal. None yet. */
-  private preReceive(
-    _a: Actor,
-    _ref: string,
-    _old: string,
-    _built: cg.FilesOutput,
-  ): string | null {
-    return null;
   }
 
   /** Schedule the mirror's alarm pass when the default branch moved under it. */
