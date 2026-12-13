@@ -12,13 +12,13 @@ record: where the work stands, what's intended and why, what was decided and by 
 the work was judged. On githost that record is a git repository of plain files, and the program's
 agents and people read and write it the way they read and write anything else.
 
-This guide is about keeping that record well. It describes one practice in four parts, in the order
-a program needs them:
+This guide is about keeping that record well. It describes one practice, in the order a program needs its parts:
 
 1. **[Status](status-and-plans.md):** where the work stands now.
 2. **[Plans](status-and-plans.md):** what's intended, and why.
-3. **[Decisions](decisions.md):** what was chosen, by whom, and why.
-4. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
+3. **[Issues](issues.md):** what's wanted, one file per issue, and the board built from them.
+4. **[Decisions](decisions.md):** what was chosen, by whom, and why.
+5. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
    the program chose.
 
 Each part is a habit of writing files, not a feature to turn on. githost's part is to make the
@@ -91,7 +91,9 @@ do it. Each page says so where it matters. The main pieces that are planned, not
   ([Access](../using/access.md), [Agents](../using/agents.md)).
   "May write `projects/docs/**`" is planned.
 - **Issues, the board and decisions on the Record tab:** `issues:` and `board:` already give a
-  board of a program's issue files, and `decisions:` its [decision files](decisions.md), through
+  [board](issues.md) of a program's issue files, and `decisions:` its [decision files](decisions.md), through
   the API and the MCP server; the Record tab doesn't show them yet.
 - **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
   it.
+
+**Next:** [Status and plans](status-and-plans.md): where the work stands, and what's intended.

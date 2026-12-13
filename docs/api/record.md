@@ -245,7 +245,7 @@ else null. A project's page shows the lines of it and the projects below it.
 
 ### `GET /api/repos/:repo/record/board[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
-most). A board is a view over issue files: nothing is stored but the files. It needs two keys in
+most). A board is a view over issue files: nothing is stored but the files. [Issues and the board](../program/issues.md) is the practice behind it. It needs two keys in
 `.githost/config`:
 
 ```yaml
