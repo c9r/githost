@@ -126,6 +126,26 @@ function clientIdRefusal(env: Env, clientId: string): string | undefined {
   return refused === null ? undefined : `client_id ${refused}`;
 }
 
+/**
+ * A redirect githost will send a browser to: https, or http on a loopback host (a native app's
+ * local listener, RFC 8252 §7.3), with no fragment and no credentials. Never `javascript:`, `data:`
+ * or an app's own scheme: githost echoes the redirect as a Location, and the consent page's CSP
+ * allows its origin, which for those is "null".
+ */
+function usableRedirect(x: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(x);
+  } catch {
+    return false;
+  }
+  if (u.hash !== "" || u.username !== "" || u.password !== "") return false;
+  return (
+    u.protocol === "https:" ||
+    (u.protocol === "http:" && loopbackHost(u.hostname))
+  );
+}
+
 /** Read at most DOC_MAX bytes of a response; undefined when it's longer. */
 async function capped(res: Response): Promise<string | undefined> {
   const reader = res.body?.getReader();
@@ -196,6 +216,10 @@ async function clientOf(env: Env, clientId: string): Promise<Client | string> {
     !uris.every((x) => typeof x === "string")
   )
     return "the client's metadata document lists no redirect_uris";
+  // The ones githost can send a browser to; the rest are left out, and none at all refuses it.
+  const usable = (uris as string[]).filter(usableRedirect);
+  if (usable.length === 0)
+    return "the client's metadata document lists no https (or loopback http) redirect_uris";
   const method = d.token_endpoint_auth_method;
   if (method !== undefined && method !== "none")
     return "githost accepts public clients only (token_endpoint_auth_method none)";
@@ -204,7 +228,7 @@ async function clientOf(env: Env, clientId: string): Promise<Client | string> {
     typeof d.client_name === "string" && d.client_name.trim() !== ""
       ? d.client_name.trim().slice(0, 100)
       : host;
-  const client: Client = { id: clientId, name, redirectUris: uris as string[] };
+  const client: Client = { id: clientId, name, redirectUris: usable };
   docCache.set(clientId, { at: Date.now(), client });
   return client;
 }
@@ -292,7 +316,11 @@ async function authorize(req: Request, env: Env, url: URL): Promise<Response> {
   const redirect =
     asked ??
     (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
-  if (redirect === undefined || !redirectListed(client, redirect))
+  if (
+    redirect === undefined ||
+    !usableRedirect(redirect) ||
+    !redirectListed(client, redirect)
+  )
     return shown(
       400,
       "invalid_request",

@@ -3,6 +3,7 @@
 // draws a view: it returns the route's data, and a link to githost's page where a person would
 // want one. It acts as the calling agent, through its own token.
 
+import { connectorScope } from "../oauth/scope";
 import { fullOf } from "../search/names";
 import {
   frontOf,
@@ -1103,6 +1104,22 @@ const askDecision: Tool = {
   },
 };
 
+/**
+ * The trailers that say how a person's act came: `Via: <via>`, and the connected app's name from its
+ * own metadata document (oauth/scope.ts; set when the token verified), on one line.
+ */
+function viaTrailers(via: string): string {
+  // Control characters (a newline would start a trailer of its own) become spaces.
+  const raw = connectorScope()?.client ?? "";
+  let line = "";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    line += c < 0x20 || c === 0x7f ? " " : raw.charAt(i);
+  }
+  const client = line.trim().slice(0, 100);
+  return client === "" ? `Via: ${via}` : `Via: ${via}\nVia-Client: ${client}`;
+}
+
 /** How a decision-writing tool differs: its name, words, argument and whether the answer was reported. */
 interface Deciding {
   name: string;
@@ -1116,8 +1133,16 @@ interface Deciding {
    * doesn't matter. False: the caller decides, so the decision must ask them (`decision`'s `can_decide`).
    */
   reported: boolean;
+  /** The argument that names the decision file (default `path`). */
+  pathArg?: string | undefined;
   /** The default commit message. */
   message: (answer: string) => string;
+  /**
+   * How the act came, for a person's own connector (mcp.md, "Attribution"): githost adds it as the
+   * commit's last paragraph, `Via: <via>` and `Via-Client: <the app's name>`, and the tool takes no
+   * message of its own. The commit is the person's either way (its pusher).
+   */
+  via?: string | undefined;
   /** The result's text before the link. */
   done: string;
 }
@@ -1136,12 +1161,14 @@ const NOT_DECIDER: Record<string, string> = {
  * can't decide, with its reason, so the tool, the page and `decision` agree.
  */
 function decidingTool(t: Deciding): Tool {
+  const pathArg = t.pathArg ?? "path";
+  const pathOf = (a: Args) => cleanPath(str(a, pathArg));
   const answerOf = (a: Args): string => (a[t.arg] as string).trim();
   const repoArg = (a: Args) =>
     repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
   const blobPlan = (a: Args): Plan => ({
     method: "GET",
-    path: `/api/repos/${repoArg(a).api}/blob${qs({ path: cleanPath(str(a, "path")) })}`,
+    path: `/api/repos/${repoArg(a).api}/blob${qs({ path: pathOf(a) })}`,
   });
   const mayDecide: Step = (status, data, a) => {
     if (status !== 200 || data === null || typeof data !== "object")
@@ -1152,7 +1179,7 @@ function decidingTool(t: Deciding): Tool {
     if (viewer?.can_decide === true) return blobPlan(a);
     const reason =
       typeof viewer?.reason === "string" ? viewer.reason : "not_asked";
-    const msg = `you can't decide ${cleanPath(str(a, "path"))}: ${Object.hasOwn(NOT_DECIDER, reason) ? NOT_DECIDER[reason] : reason}`;
+    const msg = `you can't decide ${pathOf(a)}: ${Object.hasOwn(NOT_DECIDER, reason) ? NOT_DECIDER[reason] : reason}`;
     return toolResult(
       true,
       { status: 403, error: msg, reason },
@@ -1163,7 +1190,7 @@ function decidingTool(t: Deciding): Tool {
     if (status !== 200 || data === null || typeof data !== "object")
       return failed(status, data, t.name);
     const r = repoArg(a);
-    const path = cleanPath(str(a, "path"));
+    const path = pathOf(a);
     const d = data as { oid?: string; content?: unknown; binary?: boolean };
     if (
       d.binary === true ||
@@ -1215,7 +1242,10 @@ function decidingTool(t: Deciding): Tool {
       ...(t.reported ? ["reported: true"] : []),
     ];
     const content = `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
-    const message = str(a, "message") ?? t.message(answer);
+    const message =
+      t.via === undefined
+        ? (str(a, "message") ?? t.message(answer))
+        : `${t.message(answer)}\n\n${viaTrailers(t.via)}`;
     return {
       method: "POST",
       path: `/api/v3/repos/${r.owner}/${r.name}/files`,
@@ -1229,14 +1259,18 @@ function decidingTool(t: Deciding): Tool {
     inputSchema: object(
       {
         repo: S.repo,
-        path: DECISION_PATH,
+        [pathArg]: DECISION_PATH,
         [t.arg]: { type: "string", description: t.argDescription },
-        message: {
-          type: "string",
-          description: `The commit message. Default: "${t.message("<answer>")}".`,
-        },
+        ...(t.via === undefined
+          ? {
+              message: {
+                type: "string",
+                description: `The commit message. Default: "${t.message("<answer>")}".`,
+              },
+            }
+          : {}),
       },
-      ["repo", "path", t.arg],
+      ["repo", pathArg, t.arg],
     ),
     annotations: {
       title: t.title,
@@ -1249,7 +1283,7 @@ function decidingTool(t: Deciding): Tool {
     plan(a) {
       const r = repoOf(a);
       if (typeof r === "string") return r;
-      const path = cleanPath(str(a, "path"));
+      const path = pathOf(a);
       const bad = decisionPathError(path) ?? choiceError(a[t.arg], t.arg);
       if (bad !== null) return bad;
       return t.reported
@@ -1263,7 +1297,7 @@ function decidingTool(t: Deciding): Tool {
     shape(status, data, a, ctx) {
       if (status !== 201 || data === null || typeof data !== "object")
         return failed(status, data, t.name);
-      const path = cleanPath(str(a, "path"));
+      const path = pathOf(a);
       const d = data as { commit?: { sha?: string } };
       const page = decisionPage(ctx, repoArg(a), path);
       return toolResult(
@@ -1529,4 +1563,100 @@ export const AGENT_TOOLS: Tool[] = [
   watches,
   notifications,
   readNotification,
+];
+
+// ---- the owner's connector (mcp.md, "The owner's connector surface") ----
+// A person's own connection (a Claude chat, through githost's OAuth server) acts as that person.
+// The tool names and arguments are the note's, so the bootstrap's connector and githost's are
+// interchangeable; each still names its repository.
+
+const programStatus: Tool = {
+  ...record,
+  name: "program_status",
+  title: "Program status",
+  description:
+    "Where a program's repository stands, from its own files: the status document, its projects and their branches, what's asked of you, and open and decided decisions, with a link to its page. Only for repositories with a .githost/ folder.",
+  annotations: { title: "Program status", ...READ },
+};
+
+/** `record`'s kinds of read, each one of the agents' read tools (a Map: own keys only). */
+const READS = new Map<string, Tool>([
+  ["file", readFile],
+  ["tree", listTree],
+  ["history", log],
+  ["diff", compare],
+]);
+
+const readsOf = (a: Args): Tool | undefined => {
+  const kind = a.read;
+  return typeof kind === "string" ? READS.get(kind) : undefined;
+};
+
+const recordReads: Tool = {
+  name: "record",
+  title: "Read the record",
+  description:
+    "Reads a repository: `file` (a file's text at a ref), `tree` (a directory), `history` (commits, or one path's), or `diff` (base...head), with paging. Each answer has a link to its page.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      read: {
+        type: "string",
+        enum: [...READS.keys()],
+        description:
+          "file: path (and ref). tree: path, ref, recursive. history: ref, path, after or cursor. diff: base and head, page.",
+      },
+      path: S.path,
+      ref: S.ref,
+      base: S.ref,
+      head: S.ref,
+      recursive: { type: "boolean" },
+      limit: { type: "integer", minimum: 1, maximum: 1000 },
+      after: { type: "string" },
+      cursor: { type: "string" },
+      page: { type: "integer", minimum: 1, maximum: 1000 },
+      per_page: { type: "integer", minimum: 1, maximum: 100 },
+    },
+    ["repo", "read"],
+  ),
+  annotations: { title: "Read the record", ...READ },
+  write: false,
+  plan(a, ctx) {
+    const t = readsOf(a);
+    return t === undefined
+      ? `read must be one of: ${[...READS.keys()].join(", ")}`
+      : t.plan(a, ctx);
+  },
+  shape(status, data, a, ctx, headers) {
+    const t = readsOf(a);
+    return t === undefined
+      ? failed(400, { error: "unknown read" }, "record")
+      : t.shape(status, data, a, ctx, headers);
+  },
+};
+
+const ownerDecide = decidingTool({
+  name: "decide",
+  title: "Decide",
+  description:
+    "Decides a decision that asks you: sets `decided: <choice>` on the decision file `item`, on the default branch, as you, and keeps every other line. The commit is yours, labeled as made through this app. Refused, with the reason, when the decision doesn't ask you. Commits against the file as read, so a change made since is refused (409), never overwritten.",
+  pathArg: "item",
+  arg: "choice",
+  argDescription: "Your choice: one of the file's options, when it lists them.",
+  reported: false,
+  message: (o) => `Decided: ${o}`,
+  done: "decided",
+  via: "claude-chat",
+});
+
+/** What a person's own connection sees, in this order. */
+export const CONNECTOR_TOOLS: Tool[] = [
+  repos,
+  programStatus,
+  recordReads,
+  project,
+  board,
+  decision,
+  search,
+  ownerDecide,
 ];

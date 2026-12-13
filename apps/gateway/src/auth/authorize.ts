@@ -169,11 +169,13 @@ function start(env: Env, req: Request): Pending {
           scope === undefined
           ? Promise.resolve(null)
           : sha256Hex(claimed.token).then((h) =>
-              accountStub(env, claimed.login).verifyConnector(
-                h,
-                scope.resource,
-                meter?.meter,
-              ),
+              accountStub(env, claimed.login)
+                .verifyConnector(h, scope.resource, meter?.meter)
+                .then((v) => {
+                  if (v?.connector !== undefined)
+                    scope.client = v.connector.clientName;
+                  return v;
+                }),
             )
         : sha256Hex(claimed.token).then((h) =>
             accountStub(env, claimed.login).verify(h, meter?.meter),
