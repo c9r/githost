@@ -307,7 +307,7 @@ async function removeRepo(c: V3Ctx): Promise<Response> {
  */
 async function chainLimits(
   c: V3Ctx,
-  tenant: () => Promise<number | null>,
+  tenant: () => Promise<number | undefined>,
   accounts: { type: string; chain: { login: string }[] }[],
   merged: Map<string, { role: Role }>,
   all: { after: string; through: string | null } | null,
@@ -400,7 +400,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   // The owner's id is its tenant unless it's none (not kept, or 0) or the owner is a Bot.
   const ownerTenant = pol.ownerId ?? 0;
   const botOwned = pol.botOwner !== undefined;
-  let tid: Promise<number | null> | null = null;
+  let tid: Promise<number | undefined> | undefined;
   const tenant = () =>
     (tid ??=
       c.full!.owner.toLowerCase() === ACCEPTANCE_ORG

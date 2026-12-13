@@ -65,7 +65,7 @@ export interface Subject {
   /** A Bot's owner login. */
   owner: string | null;
   /** That owner's account id, when known (the author rule matches by it). */
-  ownerId?: number | null;
+  ownerId?: number | undefined;
   /** That owner's type, when known (`agent_owner.type`). */
   ownerType?: "User" | "Bot" | "Organization" | null;
   /** Memberships; only the repository owner's org needs to be loaded. Keyed by org login (any case). */
@@ -321,9 +321,9 @@ export function fineGrainedWrite(
   return 'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token';
 }
 
-/** A token's repository list as the Tenants name repositories (lowercased handles), or null: no limit. */
-export function tokenHandles(t: TokenLimits | null): string[] | null {
-  if (t === null || t.repositories === "all") return null;
+/** A token's repository list as the Tenants name repositories (lowercased handles); "all" without a limit. */
+export function tokenHandles(t: TokenLimits | null): string[] | "all" {
+  if (t === null || t.repositories === "all") return "all";
   return t.repositories.flatMap((x) => {
     const rn = parseRepo(x);
     return rn !== null ? [lc(rn.handle)] : [];

@@ -78,6 +78,7 @@ import {
 } from "./accounts/names";
 import { parseToken } from "./accounts/tokens";
 import { orgRoutes } from "./api/orgs";
+import { queryParam } from "./api/param";
 import * as BillingStripe from "./billing/billing-stripe";
 import {
   body,
@@ -830,6 +831,9 @@ async function events(
   const limit = intParam(q.get("limit"), 100, 1000);
   const last =
     param("last") !== undefined ? intParam(q.get("last"), 0, 1000) : 0;
+  const types = param("types")
+    ?.split(",")
+    .filter((t) => t !== "");
   const fq: EventQuery = {
     after:
       after !== undefined ? intParam(after, 0, Number.MAX_SAFE_INTEGER) : 0,
@@ -837,9 +841,7 @@ async function events(
     limit: limit > 0 ? limit : 100,
     repo: repo ?? filterRepo,
     agent: agent ?? undefined,
-    types: param("types")
-      ?.split(",")
-      .filter((t) => t !== ""),
+    types: types !== undefined && types.length > 0 ? types : undefined,
     wait: intParam(q.get("wait"), 0, 30),
     last: last > 0 ? last : undefined,
   };
@@ -1263,7 +1265,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         env,
         url.searchParams.get("after") ?? "",
         limit,
-        reader.repos ?? undefined,
+        reader.repos,
       ),
       limit,
     );
@@ -1537,7 +1539,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       const t = await TenantReads.homeTenant(env, reader);
       return namePage(
         url,
-        t === null
+        t === undefined
           ? []
           : await tenantStub(env, t).repoPage(reader, after, limit),
         limit,
@@ -1649,27 +1651,26 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
   // internal `reviews` key and refs/reviews `source`, renamed here).
   if (parts[0] === "pulls" && parts.length === 1 && m === "GET") {
     const q = url.searchParams;
-    // Empty and missing mean the same: every state.
-    const st = q.get("state") ?? "";
+    const st = queryParam(q, "state");
     const order = q.get("order") ?? "recent";
     if (order !== "recent" && order !== "waiting")
       fail(400, "order must be recent or waiting");
-    const repo = q.get("repo");
+    const repo = queryParam(q, "repo");
     // One repository's: its tenant's (public ones for anyone); otherwise the reader's home.
-    // `?repo=` (empty) asks the reader's home, then matches no repository there: kept as it was.
     const t =
-      repo !== null && repo !== ""
+      repo !== undefined
         ? await TenantReads.tenantOfRepo(env, repo)
         : await TenantReads.homeTenant(env, reader);
     const page = (
-      t === null
+      t === undefined
         ? { reviews: [], cursor: null }
         : await tenantStub(env, t).reviewPage(reader, {
-            kind: q.get("kind"),
-            states: st !== "" && st !== "all" ? st.split(",") : null,
+            kind: queryParam(q, "kind"),
+            states:
+              st !== undefined && st !== "all" ? st.split(",") : undefined,
             repo,
             order: order as "recent" | "waiting",
-            after: q.get("after"),
+            after: queryParam(q, "after"),
             limit: limitParam(url, 50, 100),
           })
     ) as { reviews: Record<string, unknown>[]; cursor: string | null };

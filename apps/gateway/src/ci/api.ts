@@ -12,7 +12,7 @@ import {
   paging as v3paging,
   type V3Ctx,
 } from "../api/v3";
-import { param } from "../api/param";
+import { param, queryParam } from "../api/param";
 import { type Annotation, apiAnnotations } from "./annotations";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
@@ -160,12 +160,6 @@ async function condPage(
   const res = render(body);
   for (const [k, val] of Object.entries(cond.headers)) res.headers.set(k, val);
   return res;
-}
-
-/** A query parameter; absent and empty mean the same, so both are undefined. */
-function queryParam(q: URLSearchParams, k: string): string | undefined {
-  const v = q.get(k);
-  return v === null || v === "" ? undefined : v;
 }
 
 function idParam(c: CiCtx, k: string): number {
