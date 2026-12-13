@@ -324,3 +324,32 @@ describe("mutes", () => {
     expect((await call(as, "GET", path)).status).toBe(404);
   });
 });
+
+describe("presence", () => {
+  it("reading an issue's page tells the reader's Inbox, once, that it's on screen", async () => {
+    const as = await person("pa-iris");
+    const made = await call(as, "POST", "/user/repos", { name: "seen" });
+    expect(made.status, await made.clone().text()).toBe(201);
+    expect(
+      (
+        await call(as, "POST", "/repos/pa-iris/seen/issues", {
+          title: "Look here",
+        })
+      ).status,
+    ).toBe(201);
+    const r = await call(as, "GET", "/repos/pa-iris/seen/issues/1/page");
+    expect(r.status).toBe(200);
+    const rows = await runInDurableObject(inbox("pa-iris"), (_: Inbox, state) =>
+      state.storage.sql
+        .exec<{ key: string; until: number }>(
+          "SELECT key, until FROM viewing ORDER BY key",
+        )
+        .toArray(),
+    );
+    expect(rows.map((x) => x.key)).toEqual([
+      "pa-iris/seen|issue|1",
+      "pa-iris/seen|pullrequest|1",
+    ]);
+    expect(rows.every((x) => x.until > Date.now())).toBe(true);
+  });
+});

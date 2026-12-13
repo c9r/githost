@@ -17,6 +17,7 @@ import {
   type Settled,
 } from "../src/events/channels";
 import { CHANNELS, type WirePush } from "../src/push/channel";
+import { VIEWING_MS } from "../src/push/presence";
 import { topicOf } from "../src/push/webpush";
 import { retainBy } from "../src/retention";
 
@@ -232,6 +233,41 @@ describe("Web Push from the Inbox alarm", () => {
     await runDurableObjectAlarm(inbox(who));
     expect(await messages(phone.sub)).toHaveLength(0);
     expect(await waiting(who)).toEqual([]);
+  });
+
+  it("looking at the subject: its thread is read, its pushes aren't sent; after a while they are again", async () => {
+    const who = "push-viewing";
+    const phone = await device(who, "Phone");
+    const t = await thread(who, 21, "On screen");
+    const unreadAgain = () =>
+      runInDurableObject(inbox(who), (_: Inbox, state) => {
+        state.storage.sql.exec("UPDATE threads SET unread = 1 WHERE id = ?", t);
+      });
+    // The page names the repository as typed: presence matches without regard to case.
+    await inbox(who).viewing("ACME/Atlas", 21);
+    expect((await inbox(who).get(t))?.unread).toBe(false);
+    // Something new while it's on screen: the thread updates, the push doesn't go.
+    await unreadAgain();
+    await settle(who, [settled(t, 21, "On screen")]);
+    await runDurableObjectAlarm(inbox(who));
+    expect(await messages(phone.sub)).toHaveLength(0);
+    expect(await waiting(who)).toEqual([]);
+    expect((await inbox(who).get(t))?.unread).toBe(true);
+    // Another subject isn't held by it.
+    const other = await thread(who, 22, "Elsewhere");
+    await settle(who, [settled(other, 22, "Elsewhere")]);
+    await runDurableObjectAlarm(inbox(who));
+    expect(await messages(phone.sub)).toHaveLength(1);
+    // The window passed: pushes for it go again.
+    await runInDurableObject(inbox(who), (_: Inbox, state) => {
+      state.storage.sql.exec(
+        "UPDATE viewing SET until = ?",
+        Date.now() - VIEWING_MS,
+      );
+    });
+    await settle(who, [settled(t, 21, "On screen")]);
+    await runDurableObjectAlarm(inbox(who));
+    expect(await messages(phone.sub)).toHaveLength(2);
   });
 
   it(`an alarm turn makes at most ${PUSH_PER_TURN} pushes; past ${PER_DEVICE} subjects a device gets one summary`, async () => {

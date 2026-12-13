@@ -29,6 +29,8 @@ import retention0001 from "../../migrations/retention/0001-due.sql";
 import { warnIfLarge } from "../storagewatch";
 import push0001 from "../../migrations/push/0001-devices.sql";
 import push0002 from "../../migrations/push/0002-mutes.sql";
+import push0003 from "../../migrations/push/0003-viewing.sql";
+import { markViewing } from "../push/presence";
 import { getMute, mute, mutes, unmute, type Mute } from "./mutes";
 import { drainPushes } from "./channels";
 import {
@@ -209,6 +211,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 8, name: "decisions", sql: inbox0008 },
   { aspect: "push", version: 1, name: "devices", sql: push0001 },
   { aspect: "push", version: 2, name: "mutes", sql: push0002 },
+  { aspect: "push", version: 3, name: "viewing", sql: push0003 },
 ];
 
 /** How long a decision's removal is remembered (events/inbox.ts feed): far past any queue's retries. */
@@ -786,6 +789,14 @@ export class Inbox extends DurableObject<Env> {
         )
         .one().n,
     };
+  }
+
+  /**
+   * Its owner has subject `n` of `repo` (`owner/name`) on screen (GET …/issues/:n/page): mark
+   * its thread read and hold its pushes for a few minutes (push/presence.ts).
+   */
+  viewing(repo: string, n: number): void {
+    if (markViewing(this.sql, repo, n, Date.now())) this.touch();
   }
 
   markRead(id: number): boolean {
