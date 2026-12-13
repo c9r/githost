@@ -462,7 +462,7 @@ try {
                 hide: p.hide,
               });
               if (given(PLANT))
-                await page.addStyleTag({ content: PLANTS[PLANT] });
+                await page.addStyleTag({ content: PLANTS[PLANT] ?? "" });
               if (RULE === "margins") {
                 // A probe, not a check: listed, never failed.
                 for (const v of await page.evaluate(marginsRule))
@@ -529,7 +529,7 @@ try {
                     hide: p.hide,
                   });
                   if (given(PLANT))
-                    await page.addStyleTag({ content: PLANTS[PLANT] });
+                    await page.addStyleTag({ content: PLANTS[PLANT] ?? "" });
                   const again = pack(await fullShot(page));
                   if (!(await normalized(page)))
                     throw new Error(
