@@ -1,4 +1,4 @@
-// Auto-merge (docs/API.md "Auto-merge"): "merge when green", said once. A pull request keeps who
+// Auto-merge (docs/api/pulls.md "Auto-merge"): "merge when green", said once. A pull request keeps who
 // enabled it and how (`reviews.auto_merge`); whenever something that can clear a blocker
 // happens (a review, a push, a check or status at the head, a resolved thread, a rule change, its
 // base moving), `autoMergeDue` runs the gate (pulls/gate.ts) for the enabler inside the Repo DO,

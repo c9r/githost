@@ -135,7 +135,7 @@ export async function pullAction(
           : "APPROVE"));
   switch (action) {
     case "review": {
-      // Delegate (docs/API.md "Delegation"): hand the decision you hold to someone (or back to the
+      // Delegate (docs/api/record.md "Delegation"): hand the decision you hold to someone (or back to the
       // asker), or, with none held (the author's row), ask someone to decide the merge.
       if (event === "DELEGATE") {
         const to =

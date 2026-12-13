@@ -1,4 +1,4 @@
-// CI's retention (docs/RETENTION.md, PRODUCT.md "How long githost keeps things"). Run records are
+// CI's retention (docs/selfhost/retention.md, PRODUCT.md "How long githost keeps things"). Run records are
 // kept forever; what helps debug a run expires:
 // - a job's full log (R2 `ci/{key}/logs/<job>`) and a check run's annotations, 90 days after its
 //   completed_at, or sooner if the repository shortens it (GitHub's artifact-and-log-retention);

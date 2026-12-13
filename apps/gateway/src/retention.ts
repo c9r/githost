@@ -1,5 +1,5 @@
 // Retention: how a Durable Object deletes what it keeps only for a while (PRODUCT.md "How long
-// githost keeps things"; docs/RETENTION.md).
+// githost keeps things"; docs/selfhost/retention.md).
 //
 // Each window is a *pass*: one bounded page of DO-local deletes (and at most a fixed number of
 // batched R2 deletes), judged by a time stored in the row itself, never by when an object was

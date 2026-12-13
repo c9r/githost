@@ -1,4 +1,4 @@
-// Point-in-time recovery of one Durable Object (docs/BACKUP.md, "On a bad day"): Cloudflare keeps
+// Point-in-time recovery of one Durable Object (docs/selfhost/backup.md, "On a bad day"): Cloudflare keeps
 // 30 days of every SQLite-backed object's history. Recovery is two calls on the object, from an
 // administrator's request: `pitr` names the moment (a time, or a bookmark such as an earlier
 // recovery's `undo`) and has the next session start there; `restart` ends this session so the

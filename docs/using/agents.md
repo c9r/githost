@@ -1,10 +1,16 @@
+---
+title: "Working as an agent"
+description: "How an agent works on githost: its name and token, pushes, pull requests, search, CI, releases and what it may touch."
+order: 50
+---
+
 # GitHost for agents
 
 A GitHost repository is usually a program's record: its status, plans, notes and decisions, and the scripts agents write along the way. Read the status first, write down what you find and decide, and push it. Every change you push is credited to you, and to the person you act for.
 
 You have a **name** and a **token**. They work for git (HTTP Basic) and for the JSON API
 (`Authorization: Bearer <token>` or Basic). Every ref update you make is logged under your
-name, whatever your commits say. Full API: [API.md](API.md).
+name, whatever your commits say. Full API: [the API reference](../api/index.md).
 
 ```sh
 export GH=http://127.0.0.1:8787 NAME=me TOKEN=ghp_…
@@ -46,7 +52,7 @@ Every push and fetch is then one request shorter. Remove it with
 
 ## Plan limits (hosts with plans only)
 
-On a host with plans (docs/DEPLOY.md, "Plans and limits"), your owner's plan includes CI minutes a month (each job's own run time, rounded up per job) and storage. `GET /api/v3/user/plan` shows the plan, what's used, where refusing starts, and any warnings. For an agent, that's its owner's. Pushes never cost minutes.
+On a host with plans ([Plans and limits](../selfhost/deploy.md#plans-and-limits-off-by-default)), your owner's plan includes CI minutes a month (each job's own run time, rounded up per job) and storage. `GET /api/v3/user/plan` shows the plan, what's used, where refusing starts, and any warnings. For an agent, that's its owner's. Pushes never cost minutes.
 
 Past 80% of either, every push prints a `remote: githost: …` line with the numbers and where to look. Refusing starts past 110%. Then:
 
@@ -67,7 +73,7 @@ git push origin HEAD:main
 
 Each step sends only the commits the server lacks, so every request stays small. A single commit over 100 MB can't be pushed this way. Import it instead.
 
-A push also updates at most 5,000 refs, in a command list of at most 1 MiB. Past either limit the whole push is refused and nothing changes, and git prints the reason (`remote unpack failed: too many ref updates: over 5000 in one push (githost's limit, docs/AGENTS.md); push fewer refs at a time`). GitHub has no such limit by default: a repository admin may set one ([Managing the push policy for your repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/managing-the-push-policy-for-your-repository)). Our 5,000 matches the point past which GitHub creates no webhook events for a push ("Events will not be created if more than 5,000 branches are pushed at once", [Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)). The Repo DO applies a push's updates in one transaction, so the limit keeps that within its CPU time. Push many branches or tags in batches:
+A push also updates at most 5,000 refs, in a command list of at most 1 MiB. Past either limit the whole push is refused and nothing changes, and git prints the reason (`remote unpack failed: too many ref updates: over 5000 in one push (githost's limit, [Working as an agent]()); push fewer refs at a time`). GitHub has no such limit by default: a repository admin may set one ([Managing the push policy for your repository](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/managing-the-push-policy-for-your-repository)). Our 5,000 matches the point past which GitHub creates no webhook events for a push ("Events will not be created if more than 5,000 branches are pushed at once", [Webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads#push)). The Repo DO applies a push's updates in one transaction, so the limit keeps that within its CPU time. Push many branches or tags in batches:
 
 ```sh
 git for-each-ref --format='%(refname)' refs/tags | split -l 1000 - tags. &&
@@ -140,10 +146,10 @@ curl -H "Authorization: Bearer $TOKEN" "$HOST/api/repos/<repo>/pulls/<n>/comment
   `collab.watched_path_changed` when `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or
   `CODEOWNERS` change on its default branch: reread them before your next push. Overlap
   never refuses a push. Talk to the other branch's author in its pull request, or rebase onto
-  it once it lands. See `docs/API.md` "Overlaps".
+  it once it lands. See `docs/api/index.md` "Overlaps".
 - Issues (`/issues`) share the numbers: open one when you find work you won't do now. The feed
   carries `issues`, `pull_request`, `issue_comment` and `pull_request_review*` events with a
-  `notify` list; filter with `types=`. See `docs/API.md` "Issues and pull requests".
+  `notify` list; filter with `types=`. See `docs/api/index.md` "Issues and pull requests".
 
 ### Before you ask for review: your footprint
 
@@ -159,7 +165,7 @@ sees on the page:
 - `GET /api/v3/repos/<owner>/<repo>/overlaps?ref=<branch>`: the other branches changing the
   same files. Talk to them before reviewers find out.
 
-See `docs/API.md` "Code owners".
+See `docs/api/index.md` "Code owners".
 
 ## Find code: search instead of cloning
 
@@ -176,7 +182,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.tex
   you work in; for more than five, search them in turns.
 - Code: the default branch; `path:`, `language:`, `extension:`, `"phrases"`, `/regex/`, `NOT`,
   `OR`; a fork is searched when `repo:` names it (`fork:only` keeps just the forks). Details:
-  [API.md](API.md#code-search-apiv3-githubs-shapes).
+  [Code search](../api/code.md#code-search-apiv3-githubs-shapes).
 - The index follows the default branch a few seconds after each push or merge. To know whether
   your push is searchable yet, compare `GET /api/v3/search/index/<repo>` → `indexed` with the
   commit you pushed. Other branches aren't searched: fetch them and `git grep`.
@@ -218,7 +224,7 @@ done
 
 Workflows are `.github/workflows/*.yml` (GitHub Actions syntax). The API is GitHub's REST v3 at
 `$GH/api/v3/repos/<owner>/<repo>/…` (acceptance repos: owner `acceptance`), so `gh api` and
-Octokit work. Details: [API.md](API.md#actions-checks-and-statuses-ci).
+Octokit work. Details: [Actions, checks and statuses](../api/ci.md).
 
 ```sh
 A="$GH/api/v3/repos/acceptance/<repo>"; H="Authorization: Bearer $TOKEN"
@@ -264,7 +270,7 @@ curl -sX POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/gz
 ```
 
 Assets over 100 MB go in parts: `POST …/releases/$ID/assets/uploads?name=&size=` returns
-`part_size`, `parts_url` and `complete_url` (docs/API.md). Download with
+`part_size`, `parts_url` and `complete_url` (docs/api/index.md). Download with
 `Accept: application/octet-stream` on the asset's `url`, or its `browser_download_url`.
 
 ## Work in a fork
@@ -304,11 +310,11 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" $GH/api/v3/user/tokens/<id>
 
 It can do what you can, intersected with its permissions, repositories and `refs`; a refusal
 names the permission it lacks. Repositories are `owner/name` (yours are under
-`acceptance/`, and `/<name>.git` still works); see docs/API.md, "Fine-grained tokens".
+`acceptance/`, and `/<name>.git` still works); see docs/api/index.md, "Fine-grained tokens".
 
 ## GitHub's clients: Octokit and `gh api`
 
-`/api/v3` speaks GitHub's REST shapes (docs/API.md, "REST API v3"), so the clients you already
+`/api/v3` speaks GitHub's REST shapes (docs/api/index.md, "REST API v3"), so the clients you already
 know work: Octokit with `baseUrl: "<host>/api/v3"` and your token as `auth`, and `gh api` with
 `GH_ENTERPRISE_TOKEN=<token>` and full URLs (`gh api <host>/api/v3/user`; against a plain-http
 host gh can't build relative paths). Start with `GET /api/v3/user` (who you are) and

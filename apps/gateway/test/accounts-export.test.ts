@@ -1,4 +1,4 @@
-// The accounts backup's server side (docs/BACKUP.md, docs/API.md): the admin listing and profile
+// The accounts backup's server side (docs/selfhost/backup.md, docs/API.md): the admin listing and profile
 // never carry a credential, and an account made for a restore has none.
 import { SELF } from "cloudflare:test";
 import { expect, it } from "vitest";

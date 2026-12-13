@@ -15,7 +15,7 @@ export interface Me {
   admin: boolean;
   /** Present on a host with plans: the Plan settings page exists. */
   plans?: boolean;
-  /** Present where Stripe billing is configured too: plans can be bought (docs/API.md "Billing"). */
+  /** Present where Stripe billing is configured too: plans can be bought (docs/api/billing.md "Billing"). */
   billing?: boolean;
 }
 export interface Session {
@@ -89,7 +89,7 @@ export interface Grant {
   role: Role;
   refs: string[] | null;
 }
-/** A decision put to someone (docs/API.md "Delegation"); only what the UI reads. */
+/** A decision put to someone (docs/api/record.md "Delegation"); only what the UI reads. */
 export type Decision = {
   id: number;
   kind: "review" | "merge" | "run_approval";
@@ -186,7 +186,7 @@ export interface Commit {
   committer: Signature;
   message: string;
   pushedBy: { agent: string; at: number } | null;
-  /** Who pushed it, for whom, and the sessions behind it (docs/API.md "Provenance"), where the API joins it. */
+  /** Who pushed it, for whom, and the sessions behind it (docs/api/record.md "Provenance"), where the API joins it. */
   provenance?: import("./collab").CommitProvenance;
 }
 export interface DiffFile {
@@ -204,7 +204,7 @@ export interface CommitDetail extends Commit {
   files: DiffFile[];
 }
 /** History by path: one page, and the cursor for the next (from the Link header). */
-/** A directory's README, rendered to sanitized HTML by the engine (docs/API.md, "README"). */
+/** A directory's README, rendered to sanitized HTML by the engine (docs/api/repositories.md, "README"). */
 export interface Readme {
   ref: string;
   commit: string;
@@ -241,7 +241,7 @@ export interface Blame {
     }
   >;
 }
-/** One page of branches (docs/API.md, "Branches"). */
+/** One page of branches (docs/api/repositories.md, "Branches"). */
 export interface BranchRow {
   name: string;
   oid: string;
@@ -562,7 +562,7 @@ export interface CodeSearch {
   }[];
 }
 
-// ---- CI: GitHub's actions / checks / statuses shapes (docs/API.md, "CI"), the fields the UI reads ----
+// ---- CI: GitHub's actions / checks / statuses shapes (docs/api/ci.md, "CI"), the fields the UI reads ----
 
 // The step and its states live in ci.ts, which imports nothing: joblog.ts needs them, and its
 // tests run under Node without this module's Workers graph.
@@ -939,7 +939,7 @@ export function api(
   }
 
   return {
-    // CI (docs/API.md, "CI"): one call each.
+    // CI (docs/api/ci.md, "CI"): one call each.
     ci: {
       workflows: (r: string) =>
         call<{ total_count: number; workflows: CiWorkflow[] }>(
@@ -1084,7 +1084,7 @@ export function api(
       call<void>("DELETE", `/admin/signin/invites/${seg(email)}`),
     /**
      * Who's signed in. The middleware calls it first on every page, marked as the page view: the
-     * gateway charges the person's page-view limit with it (docs/API.md "Rate limits"; 429 past it).
+     * gateway charges the person's page-view limit with it (docs/api/rate-limits.md "Rate limits"; 429 past it).
      */
     /** Who's signed in. `pageView`: charge this to the account's page-view limit (once per page
      * view the person browses to, GET or HEAD; never for a form post, so what they typed is kept). */
@@ -1097,7 +1097,7 @@ export function api(
         "application/json",
         pageView ? { "x-githost-page-view": "1" } : {},
       ),
-    /** An account's billing (docs/API.md "Billing"): its owner's view, and Stripe sessions to send them to. */
+    /** An account's billing (docs/api/billing.md "Billing"): its owner's view, and Stripe sessions to send them to. */
     billing: {
       view: (login: string) =>
         call<BillingView>("GET", `/billing/accounts/${seg(login)}`),
@@ -1137,7 +1137,7 @@ export function api(
       path: string,
       body?: unknown,
     ) => call<T>(method, `/v3${path}`, undefined, body),
-    /** Open decisions waiting on the viewer in one repository (docs/API.md "Delegation"): kind and
+    /** Open decisions waiting on the viewer in one repository (docs/api/record.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
     decisionsForMe: (r: string) =>
       call<
@@ -1151,7 +1151,7 @@ export function api(
         per_page: 100,
       }),
     /** The open review or merge decision on one pull request held by the viewer, with what the
-     *  viewer may do (`viewer`, docs/API.md "Delegation"). One call; [] if none. */
+     *  viewer may do (`viewer`, docs/api/record.md "Delegation"). One call; [] if none. */
     decisionsOn: (r: string, n: string | number) =>
       call<Decision[]>("GET", `${v3(r)}/decisions`, {
         state: "open",
@@ -1292,7 +1292,7 @@ export function api(
           return null;
         throw e;
       }),
-    /** The record summary (docs/API.md "The record summary"): one Repo DO read; 404 without `.githost/`. */
+    /** The record summary (docs/api/record.md "The record summary"): one Repo DO read; 404 without `.githost/`. */
     record: (r: string) =>
       call<import("./record").Record>("GET", `${repo(r)}/record`),
     blob: (r: string, q: { ref?: string; path: string }) =>

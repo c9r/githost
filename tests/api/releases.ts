@@ -1,4 +1,4 @@
-// Tags and releases (docs/API.md, "Tags and releases"), GitHub v3 shapes under /api/v3.
+// Tags and releases (docs/api/releases.md, "Tags and releases"), GitHub v3 shapes under /api/v3.
 // Called from run.ts with its helpers; real git makes the history.
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";

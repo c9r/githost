@@ -1,4 +1,4 @@
-// Provenance's own routes (docs/API.md "Provenance"), mounted under /api/v3 with the code reads:
+// Provenance's own routes (docs/api/record.md "Provenance"), mounted under /api/v3 with the code reads:
 //   GET  /repos/{o}/{r}/provenance/{sha}       one commit's provenance, without the commit (≤5 calls)
 //   POST /repos/{o}/{r}/provenance/sessions    attach a session to commits ({commits ≤100, session}; ≤4 calls)
 // Reading follows reading the commit (contents:read; outsiders 404). Attaching needs
@@ -79,7 +79,7 @@ async function attach(c: V3Ctx): Promise<Response> {
       {
         message: r.message,
         commits: r.commits,
-        documentation_url: "docs/API.md#provenance",
+        documentation_url: "docs/api/record.md#provenance",
       },
       r.status,
     );

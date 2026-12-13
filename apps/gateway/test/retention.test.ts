@@ -1,4 +1,4 @@
-// Retention (src/retention.ts, docs/RETENTION.md): what githost keeps only for a while goes in
+// Retention (src/retention.ts, docs/selfhost/retention.md): what githost keeps only for a while goes in
 // bounded alarm pages, judged by each row's own time.
 import {
   SELF,
@@ -723,7 +723,7 @@ describe("storage size warning", () => {
           1,
         );
         expect(msg).toMatch(
-          /^storage: Repo DO ret\/size holds \d+\.\d\d GB of SQLite \(warning at 2 GB; the cap is 10 GB; see docs\/RETENTION.md\)\. Largest tables by row count: repo_events ≈50/,
+          /^storage: Repo DO ret\/size holds \d+\.\d\d GB of SQLite \(warning at 2 GB; the cap is 10 GB; see docs\/selfhost\/retention.md\)\. Largest tables by row count: repo_events ≈50/,
         );
         expect(
           await warnIfLarge(

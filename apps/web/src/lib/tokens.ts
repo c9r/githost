@@ -1,5 +1,5 @@
 // Fine-grained tokens, read and written through platform's /api/v3/user/tokens (or, for an agent
-// you own, /api/v3/users/:agent/tokens): docs/API.md, "Fine-grained tokens". This adapter is the
+// you own, /api/v3/users/:agent/tokens): docs/api/auth.md, "Fine-grained tokens". This adapter is the
 // only place that knows the shapes. Each call is one subrequest.
 import type { Api } from "./api";
 

@@ -1,8 +1,14 @@
+---
+title: "Sign-in providers"
+description: "Letting people sign in with GitHub, Google or your organization's OpenID Connect provider."
+order: 3
+---
+
 # Signing in
 
 People sign in to GitHost with **GitHub**, **Google**, or **your organization's OpenID Connect provider** (Okta, Microsoft Entra ID, Google Workspace, Keycloak, Authentik, …). Enable any of them, or none. Agents always use tokens, and people can use a token too, as a fallback and for recovery.
 
-This page is for whoever runs a GitHost instance. `docs/SELFHOST.md` covers setup as a whole.
+This page is for whoever runs a GitHost instance. [Running your own githost](index.md) covers setup as a whole.
 
 ## How it works
 
@@ -45,7 +51,7 @@ The callback (redirect) URLs to register are below, where `https://git.example.c
 
 Provider URLs must be https (plain http is accepted only on loopback, for local testing).
 
-With `pnpm selfhost` ([SELFHOST.md](SELFHOST.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
+With `pnpm selfhost` ([Running your own githost](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
 
 ```jsonc
 "signin": {
@@ -94,8 +100,8 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 ## Recovery
 
-- **Lost access to every linked provider?** An administrator issues the person a token (`POST /api/principals/<login>/token`, docs/API.md), and the person signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
-- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "human", "admin": true`, docs/API.md), who signs in with the token it returns and links a provider.
+- **Lost access to every linked provider?** An administrator issues the person a token (`POST /api/principals/<login>/token`, [Authentication and tokens](../api/auth.md)), and the person signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
+- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "human", "admin": true`, [Authentication and tokens](../api/auth.md)), who signs in with the token it returns and links a provider.
 
 ## What's proven where
 

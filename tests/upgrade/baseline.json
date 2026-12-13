@@ -1,6 +1,6 @@
 {
   "commit": "8dd908ebe332f18321d48bf886e4292a9f59da6b",
-  "note": "v0.2.0 (2026-12-12), the second required stop: the release before the directory's grants and private search facts go (docs/UPGRADING.md, \"Required stops\"). Re-pin to each release tag's commit: tests/upgrade/run.ts.",
+  "note": "v0.2.0 (2026-12-12), the second required stop: the release before the directory's grants and private search facts go (docs/selfhost/upgrading.md, \"Required stops\"). Re-pin to each release tag's commit: tests/upgrade/run.ts.",
   "back": {
     "skip": "v0.3.0 drops tables v0.2.0 writes (Registry grants); rolling back isn't possible, so recover with point-in-time recovery or a backup instead",
     "for": "8dd908ebe332f18321d48bf886e4292a9f59da6b"

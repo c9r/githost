@@ -131,7 +131,7 @@ const kindToType = (k: Kind | string | undefined) =>
   k === "agent" ? "Bot" : "User";
 
 // Frozen: version 1 of the Repo DO's "decisions" migrations (repo/schema.ts), with DECISIONS_SCHEMA.
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 export function migrateDecisions(sql: SqlStorage): void {
   sql.exec(DECISIONS_SCHEMA);
   // A review submitted through a decision: who delegated it (JSON logins).

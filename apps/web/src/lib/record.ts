@@ -1,6 +1,6 @@
 /**
  * The record home's data: a repository with `.githost/` read as where things stand. The shape is
- * the record summary's, GET /api/repos/:repo/record (docs/API.md "The record summary"): computed
+ * the record summary's, GET /api/repos/:repo/record (docs/api/record.md "The record summary"): computed
  * by the engine after ref updates, read in one bounded request.
  */
 import { ApiError, type Api } from "./api";

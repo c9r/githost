@@ -1,4 +1,4 @@
-// How long an export snapshot takes on a large repository (docs/BACKUP.md, "The snapshot's
+// How long an export snapshot takes on a large repository (docs/selfhost/backup.md, "The snapshot's
 // limit"). Off by default: GITHOST_SCALE=<issues> npx vitest run test/export-scale.test.ts seeds
 // that many issues, ten comments each, and times exportStart (one transaction inside one request).
 import { env, runInDurableObject } from "cloudflare:test";

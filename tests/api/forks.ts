@@ -1,4 +1,4 @@
-// Forks (docs/API.md, "Forks"), with real git: a fork shares its parent's packs, clones and
+// Forks (docs/api/releases.md, "Forks"), with real git: a fork shares its parent's packs, clones and
 // pushes like any repository, syncs from its parent through the engine, and repacks safely.
 // Called from run.ts with its helpers.
 import { writeFileSync } from "node:fs";

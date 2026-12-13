@@ -1,6 +1,12 @@
+---
+title: "What a deployment is"
+description: "What runs where, the limits the design stays within, plans and billing, and what each operation costs."
+order: 2
+---
+
 # Deploying GitHost
 
-This is the reference for what a GitHost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [SELFHOST.md](SELFHOST.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
+This is the reference for what a GitHost deployment consists of, the limits it stays within, and what it costs. To deploy an instance, follow [Running your own githost](index.md). `pnpm selfhost` does every step this page describes, and `pnpm selfhost --dry-run` checks them all without an account.
 
 Nothing has been deployed yet. Deploying and spending on Cloudflare are the owner's calls (charter).
 
@@ -22,20 +28,20 @@ Instance type: `standard-2` (1 vCPU, 6 GiB memory, 12 GB disk), for delta resolu
 
 Secrets (`pnpm selfhost` generates each one that the Worker doesn't have yet, and uploads it with the deploy):
 
-- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token (`docs/CI.md`, *Isolation*). Rotating it rotates both (`pnpm selfhost --rotate INTERNAL_SECRET`).
+- `INTERNAL_SECRET`: gateway ↔ engine. A random 32 bytes. The CI runner never gets it: its containers get `GITHOST_RUNNER_SECRET`, derived from it, and each dispatch's own token ([CI and workflows](../using/ci.md), *Isolation*). Rotating it rotates both (`pnpm selfhost --rotate INTERNAL_SECRET`).
 - `ACCEPTANCE_TOKEN`: the administrator token for `/acceptance/*`. Set only with `pnpm selfhost --acceptance`. Without it, those three routes answer 404.
 - `SETUP_TOKEN`: new on every `pnpm selfhost` run, and good for 30 minutes from it (its value starts with its expiry time). It is good only for `/-/setup/*` (`src/setup/migrate.ts`), which the command calls after deploying to migrate every store. Without it, or with a wrong or expired token, that route answers 404.
-- `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in ([SIGNIN.md](SIGNIN.md)).
+- `ADMIN_CLAIM` and `AUTH_SECRET`, plus each sign-in provider's client secret: sign-in ([Sign-in providers](signin.md)).
 - `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`: billing, only if you run paid plans ("Billing with Stripe" below). These come from Stripe, so you put them yourself; `pnpm selfhost` leaves secrets the Worker already has alone. Without them there is no billing.
 - `JOB_TOKEN_KEYS`: keys that sign CI jobs' `GITHUB_TOKEN`s, as JSON `[{"kid": "k1", "key": "<base64 of 32 random bytes>"}]`. The first key signs and every key verifies, so to rotate: put the new key first, deploy, wait a day (tokens live at most 24 h), then drop the old one. Without it, jobs get no token.
 
 `wrangler.production.jsonc` is a template. Its route (`git.example.com`), `PUBLIC_ORIGIN`, resource names and D1 ids are placeholders. `pnpm selfhost` renders the instance's own config from it as `wrangler.selfhost.jsonc`, with its hostname, `<prefix>-*` names, D1 ids and digest-pinned images.
 
-`WEBHOOK_PRIVATE_TARGETS`: unset by default, so webhooks deliver only to public addresses (`docs/API.md`, *Webhooks*), on every instance: anyone who can create a repository can set a hook's URL, and the delivery log shows the response. Set it to `allow` only where hooks must reach a private network (an internal CI server) and everyone who can create repositories is trusted.
+`WEBHOOK_PRIVATE_TARGETS`: unset by default, so webhooks deliver only to public addresses ([Webhooks](../api/v3.md#webhooks-apiv3reposownerrepohooks)), on every instance: anyone who can create a repository can set a hook's URL, and the delivery log shows the response. Set it to `allow` only where hooks must reach a private network (an internal CI server) and everyone who can create repositories is trusted.
 
 Optional settings, as `vars` in `wrangler.production.jsonc`:
 
-- `CI_MAX_INFLIGHT_DISPATCHES`: at most this many CI dispatches of one repository in flight at once (default 20; `0` means no limit). The rest wait, queued (`docs/CI.md`, *Limits*).
+- `CI_MAX_INFLIGHT_DISPATCHES`: at most this many CI dispatches of one repository in flight at once (default 20; `0` means no limit). The rest wait, queued ([CI and workflows](../using/ci.md), *Limits*).
 
 Never set `DEV_CLOCK` in production (it isn't in `wrangler.production.jsonc`, and must stay out). It is the local demo switch: it turns on `/api/dev/clock`, which moves the clock of every timestamp the host records, and `/api/dev/r2`, which lists R2 object keys (storage keys, artifact and log names). Both are administrator-only, but neither belongs on a real host. Without it both answer 404, and test:api checks that.
 
@@ -51,7 +57,7 @@ Never set `DEV_CLOCK` in production (it isn't in `wrangler.production.jsonc`, an
 Production limits the design stays within:
 
 - Subrequests: Paid allows 10,000 per invocation. The gateway stays at 16 or fewer by construction (`src/budget.ts`).
-- Request bodies: 100 MB on Free and Pro zones. Larger pushes get 413; see `docs/AGENTS.md`, "Large pushes".
+- Request bodies: 100 MB on Free and Pro zones. Larger pushes get 413; see [Large pushes](../using/agents.md#large-pushes).
 - Container and DO outgoing bodies: 100 MiB. Packs move through R2, never in a response body.
 
 ### Request bodies: the edge, and `acceptance:serve`'s front
@@ -62,13 +68,13 @@ Why the front receives bodies whole: workerd reads a request body in 4 KB reads.
 
 What plays this part in production, per Cloudflare's documentation (read 2026-12-10):
 
-- **Body size.** The limit is the zone's plan, not the Workers plan: Free and Pro 100 MB, Business 200 MB, Enterprise up to 5 GB (self-serve, "Maximum Upload Size"). Over the limit, the edge answers `413 Request entity too large` ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). The proposed plan is Free or Pro, so a 283 MB `git push` is refused at the edge. Large repositories arrive through the import path in parts (`docs/AGENTS.md`, "Large pushes"). `STRICT=1` and the front model this.
+- **Body size.** The limit is the zone's plan, not the Workers plan: Free and Pro 100 MB, Business 200 MB, Enterprise up to 5 GB (self-serve, "Maximum Upload Size"). Over the limit, the edge answers `413 Request entity too large` ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). The proposed plan is Free or Pro, so a 283 MB `git push` is refused at the edge. Large repositories arrive through the import path in parts ([Large pushes](../using/agents.md#large-pushes)). `STRICT=1` and the front model this.
 - **Delivery.** Configuration Rules choose the request body buffering mode. Standard (the default) lets Cloudflare inspect a prefix of the body. Full "Buffers the entire request body before sending the request to your origin server". None streams it ([Configuration Rules settings](https://developers.cloudflare.com/rules/configuration-rules/settings/)). The documentation describes these modes for origins. It doesn't say how a Worker on the route receives the body, nor whether the deployed runtime pays the same per-read cost for a trickled body. **Unverified until a deploy:** measure a 90 MB push (under the cap) to the deployed gateway with Standard and with Full buffering.
 - **To the Container.** A Container is reached only through its Durable Object, from the Worker ([Containers architecture](https://developers.cloudflare.com/containers/concepts/architecture/)). The gateway streams the push body to the engine through that binding. The documentation sets no limit on that body beyond the zone's request limit. The Container's own outbound bodies are capped at 100 MiB ([Containers limits](https://developers.cloudflare.com/containers/platform/limits/)).
 
 ### Rate limits: anonymous callers
 
-`/api/v3` and `/api/graphql` count people, agents and jobs in their Durable Objects (docs/API.md, "Rate limits"); nothing to deploy for those. Anonymous callers are limited per IP by the Workers rate-limiting binding `ANON_LIMITER` (`ratelimits` in both wrangler configurations, `namespace_id` 1001, 60 requests per 60 s), which `wrangler dev` emulates locally. At deploy time:
+`/api/v3` and `/api/graphql` count people, agents and jobs in their Durable Objects ([Rate limits](../api/rate-limits.md#rate-limits)); nothing to deploy for those. Anonymous callers are limited per IP by the Workers rate-limiting binding `ANON_LIMITER` (`ratelimits` in both wrangler configurations, `namespace_id` 1001, 60 requests per 60 s), which `wrangler dev` emulates locally. At deploy time:
 
 - **The period.** The binding allows a period of 10 or 60 seconds only ([Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), read 2026-12-10). So the production setting is 60 a minute, not GitHub's 60 an hour. If GitHub's figure matters, add a WAF rate-limiting rule on `/api/v3/*` and `/api/graphql` for requests without an `Authorization` header (counting period 1 hour, 60 requests per IP). That is a zone setting the owner configures and may bill, and nothing in the Worker changes.
 - **Per location.** The binding counts per Cloudflare location, so an IP spread over locations gets more. That's the same caveat as GitHub's own anonymous limit being approximate.
@@ -78,7 +84,7 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 
 ## Plans and limits (off by default)
 
-GitHost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a person or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in `docs/API.md`, "Plan and usage".
+GitHost is one product. A host with no `PLANS` var has no plans, no limits and no metering: everything above, unchanged. An operator who wants quotas sets `PLANS`, whether that's a service for other people (githost.ai is one) or a self-hosted instance that wants fair shares and no billing. Each plan is a named set of limits, and every account (a person or an org) has one: the `default` until it's changed. Billing (Stripe) is a separate switch on top: plans with a `stripePrice`, plus Stripe's secrets. Plans without prices are quotas with no billing. The code is in `apps/gateway/src/plans/`. What is metered, and how warnings and refusals read, is in [Plan and usage](../api/billing.md#plan-and-usage-plans-a-githost-extension).
 
 `PLANS` is JSON, set as a var in `wrangler.production.jsonc` (selfhost's `pnpm setup` will render it from the `plans` block in `githost.config.jsonc`):
 
@@ -155,14 +161,14 @@ What would move it:
 
 ## What `pnpm selfhost` runs
 
-What [SELFHOST.md](SELFHOST.md)'s command does, as wrangler commands, for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`), and the generated configs are `apps/gateway/wrangler.selfhost.jsonc` and `apps/web/dist/server/wrangler.selfhost.json`.
+What [Running your own githost](index.md)'s command does, as wrangler commands, for anyone auditing it or doing a step by hand. `<p>` is the prefix (`githost`), and the generated configs are `apps/gateway/wrangler.selfhost.jsonc` and `apps/web/dist/server/wrangler.selfhost.json`.
 
 1. `wrangler whoami --json`: the account.
 2. For each `d1_databases` entry in the template: `wrangler d1 list --json`, then `wrangler d1 create <p>-<name>` if it's absent. Then `wrangler d1 info <p>-<name> --json`, and if read replication isn't on, `PUT /accounts/<account>/d1/database/<id>` with `{"read_replication": {"mode": "auto"}}` through Cloudflare's API, with wrangler's own credentials (`wrangler auth token`), because wrangler has no command for it. Without replication, every read goes to the primary: correct, only not spread out. There is no `wrangler d1 migrations apply`: the writer DOs apply their own D1 migrations (step 8).
 3. `wrangler r2 bucket info <p>-packs`, then `wrangler r2 bucket create <p>-packs` if it's absent. Then `wrangler r2 bucket lifecycle list <p>-packs`, adding what's missing:
    - `expire-fetch-tmp`: `tmp/`, 1 day. Temporary fetch packs a failed response left behind.
    - `expire-ci-live`: `ci/live/`, 7 days. Live CI log parts, which nothing deletes by request (whole logs stay).
-   - an abort-multipart rule (7 days), if the bucket's default one is gone. Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule (`docs/CI.md`, *Caches*). `lifecycle add` keeps it, but `lifecycle set` replaces every rule.
+   - an abort-multipart rule (7 days), if the bucket's default one is gone. Artifacts and caches upload in parts, and an upload a killed runner never finished is cleaned up only by that rule ([CI and workflows](../using/ci.md), *Caches*). `lifecycle add` keeps it, but `lifecycle set` replaces every rule.
 4. For every queue the template names (producers, consumers, dead-letter queues): `wrangler queues info`, then `wrangler queues create` if it's absent.
 5. `wrangler containers registries credentials registry.cloudflare.com --push --pull`, then copy `ghcr.io/c9r/githost-{engine,runner}:src-<hash>` into `registry.cloudflare.com/<account>/<p>-{engine,runner}` (scripts/selfhost/images.ts).
 6. `wrangler secret list` for both Workers, so it generates only what's missing.

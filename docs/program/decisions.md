@@ -23,7 +23,7 @@ events). There's no extra file to keep.
 Where GitHost asks someone for such a decision, they have three equal answers: approve, send
 feedback, or delegate it to someone whose judgment they trust. The decision is credited to
 whoever makes it, with the chain of delegations that led there. Delegating never lets anyone do
-what their own role doesn't allow. See [Delegation](../API.md#delegation-apiv3reposownerrepodecisions-a-githost-extension).
+what their own role doesn't allow. See [Delegation](../api/record.md#delegation-apiv3reposownerrepodecisions-a-githost-extension).
 
 **A decision in words** (a direction, a trade-off, a call between two designs) is a line in the
 program's files. GitHost has no decision object for these, and doesn't need one: a decision

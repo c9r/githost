@@ -378,7 +378,7 @@ export function baselineRule({
     const f = fs[0];
     // A name that wraps: the mark goes with the whole block, not one line of it.
     if (!f || fs.some((q) => Math.abs(q.rect.top - f.rect.top) > 1)) continue;
-    // A mark with a letter sits by its letter: the letter on the name's baseline (docs/UI.md
+    // A mark with a letter sits by its letter: the letter on the name's baseline (docs/contributing/ui.md
     // "Baselines"), within `tolerance`. A mark without one (a picture) centers on the cap height.
     const letter = [...mark.childNodes].length
       ? (() => {

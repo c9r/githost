@@ -1,4 +1,4 @@
-//! The record summary (docs/API.md "Record"): what a program's repository says about itself, in
+//! The record summary (docs/api/record.md "Record"): what a program's repository says about itself, in
 //! one answer the Repo DO stores and serves without calling the engine again. Computed after ref
 //! updates (the Repo DO's alarm, coalesced), never on a read.
 //!

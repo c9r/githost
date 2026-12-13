@@ -45,7 +45,7 @@ export const ANNOTATIONS_SCHEMA = `
 `;
 
 // Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 /** The columns ci_checks gained for annotations (store.ts ensureSchema adds them once). */
 export function migrateAnnotations(sql: SqlStorage): void {
   sql.exec(ANNOTATIONS_SCHEMA);

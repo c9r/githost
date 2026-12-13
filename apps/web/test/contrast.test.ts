@@ -131,7 +131,7 @@ for (const theme of ["light", "dark"] as const) {
       for (const k of names.filter((k) => k.startsWith("syntax-")))
         need(t(k), t(bg), 4.5, `${k} on ${bg}`);
     }
-    // Code sits on --bg-inset (docs/UI.md): its text and every highlighting color hold there too.
+    // Code sits on --bg-inset (docs/contributing/ui.md): its text and every highlighting color hold there too.
     for (const fg of ["fg-default", "fg-muted"])
       need(t(fg), t("bg-inset"), 4.5, `${fg} on bg-inset`);
     for (const k of names.filter((k) => k.startsWith("syntax-")))

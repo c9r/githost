@@ -1,4 +1,4 @@
-// The record summary (docs/API.md "Record"; apps/gateway/src/repo/record.ts, crates/engine/src/
+// The record summary (docs/api/record.md "Record"; apps/gateway/src/repo/record.ts, crates/engine/src/
 // record.rs), end to end through real git pushes on a real serve. One agent (the sync identity,
 // as on a mirror) pushes commits other people wrote to several branches, and the summary,
 // computed after the pushes and read in one Repo DO call, says who wrote what: the status
@@ -47,7 +47,7 @@ interface ForYou {
   text: string;
   last: Last;
 }
-/** GET /api/repos/:repo/record (docs/API.md "Record"). */
+/** GET /api/repos/:repo/record (docs/api/record.md "Record"). */
 interface Record_ {
   pending?: boolean;
   built_from: string;

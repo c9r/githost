@@ -1,4 +1,4 @@
-// Provenance (docs/API.md "Provenance"; program projects/platform/notebooks/provenance.md): who
+// Provenance (docs/api/record.md "Provenance"; program projects/platform/notebooks/provenance.md): who
 // pushed each commit (the authenticated principal, by id), for whom (its owner, by id), and why
 // (sessions: Agent-Session trailers, `git push -o session=`, or the API). The design's nine
 // invariants each have checks here, named "provenance <n>: …".

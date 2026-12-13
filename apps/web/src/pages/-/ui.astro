@@ -1,7 +1,7 @@
 ---
 // The component library, live: every component on main in every variant and state, rendered by
 // the real components with sample data (lib/ui-samples.ts; no API calls beyond the shell's), each in
-// light and dark side by side (components/Specimen.astro). Documented in docs/UI.md; shot by the
+// light and dark side by side (components/Specimen.astro). Documented in docs/contributing/ui.md; shot by the
 // UI gate (tests/ui id "ui") and ui-shots. It grows as components are factored out of pages
 // (program repo, projects/design/system/INVENTORY.md).
 import Blankslate from "../../components/Blankslate.astro";
@@ -136,7 +136,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z]+/g, "-");
 const iconNames = Object.keys(ICONS) as IconName[];
 ---
 <Layout title="Component library">
-  <PageHeader title="Component library" description="Every component on main, in every variant and state, light and dark side by side. What each is for and its props: docs/UI.md." />
+  <PageHeader title="Component library" description="Every component on main, in every variant and state, light and dark side by side. What each is for and its props: docs/contributing/ui.md." />
   <nav aria-label="Library sections" class="ui-toc">
     <ul>{sections.map((s) => <li><a href={`#${slug(s)}`}>{s}</a></li>)}</ul>
   </nav>

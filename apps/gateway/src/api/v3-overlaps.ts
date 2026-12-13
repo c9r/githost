@@ -1,5 +1,5 @@
 // Overlaps (V3, githost's own; GitHub has none): who else is changing these files right now.
-// docs/API.md "Overlaps". From the Repo DO's overlap index (overlap/store.ts): the paths each
+// docs/api/record.md "Overlaps". From the Repo DO's overlap index (overlap/store.ts): the paths each
 // active branch and pull request changes, from their pushes. One Repo DO call, ≤ 50 rows.
 import { repoHtmlUrl } from "../accounts/names";
 import type { Hit } from "../overlap/store";

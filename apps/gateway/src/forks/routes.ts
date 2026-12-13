@@ -1,4 +1,4 @@
-// Forks, GitHub v3-shaped (docs/API.md, "Forks"). code-releases.
+// Forks, GitHub v3-shaped (docs/api/releases.md, "Forks"). code-releases.
 //
 // A fork shares its parent's packs in R2: its pack list starts as the parent's, registered with
 // the network's ledger so neither side's repack deletes what the other still lists. The ledger

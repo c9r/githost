@@ -1,4 +1,4 @@
-// CI's part of the GitHub-shaped REST API (/api/v3; docs/API.md, "Actions, checks and
+// CI's part of the GitHub-shaped REST API (/api/v3; docs/api/ci.md, "Actions, checks and
 // statuses"). Exported as `routes`, the shape platform's router (api/v3.ts) dispatches: it
 // authorizes `action` with `can` before calling the handler.
 //
@@ -302,7 +302,7 @@ interface LogInfo {
   days: number;
 }
 
-/** 410 for a log past its retention: it's gone, and the answer says so (docs/RETENTION.md). */
+/** 410 for a log past its retention: it's gone, and the answer says so (docs/selfhost/retention.md). */
 const logExpired = (days: number): never =>
   fail(
     410,
@@ -448,7 +448,7 @@ async function runLogs(c: CiCtx): Promise<Response> {
   });
   const jobs = r.jobs.filter((j) => j.stored && !j.expired);
   if (!jobs.length && r.jobs.some((j) => j.expired))
-    fail(410, "This run's logs have expired (docs/RETENTION.md).");
+    fail(410, "This run's logs have expired (docs/selfhost/retention.md).");
   if (!jobs.length)
     fail(
       404,
@@ -1024,7 +1024,7 @@ const table: Route[] = [
   ...artifactRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
   // Caches (cache.ts)
   ...cacheRoutes({ op, idParam, paging, page, jsonRes, fail }, R),
-  // GitHub's artifact and log retention (ci/retention.ts, docs/RETENTION.md): 1..90 days.
+  // GitHub's artifact and log retention (ci/retention.ts, docs/selfhost/retention.md): 1..90 days.
   {
     method: "GET",
     pattern: `${R}/actions/permissions/artifact-and-log-retention`,

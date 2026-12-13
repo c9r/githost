@@ -1,4 +1,4 @@
-// Code owners (docs/API.md "Code owners"): the engine reads CODEOWNERS at the base tip and the
+// Code owners (docs/api/pulls.md "Code owners"): the engine reads CODEOWNERS at the base tip and the
 // whole change, and returns the distinct owner sets of the lines that decide a changed path
 // (crates/engine/src/owners.rs), on the mergeability call that already runs; the Repo DO keeps
 // them in `reviews.checked` beside mergeability, for that (head, tip). From there, in the DO and

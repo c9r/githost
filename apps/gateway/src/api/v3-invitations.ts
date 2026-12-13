@@ -1,4 +1,4 @@
-// Repository invitations (threat review H6; docs/API.md, "Repository invitations"). Adding
+// Repository invitations (threat review H6; docs/api/v3.md, "Repository invitations"). Adding
 // someone to a repository gives them its code and a say in it, so it is their own act: an admin's
 // PUT collaborator invites them, and they accept or decline. Added at once, with nothing to
 // accept: agents owned by the inviter or by the repository's owner (by account id), anyone who

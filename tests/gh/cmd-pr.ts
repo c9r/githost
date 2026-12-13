@@ -425,7 +425,7 @@ export default async function pr(t: GhCtx) {
     });
     expect(v.code !== 0, `outsider view: ${v.stdout}`);
   });
-  // Last: it puts main behind a merge queue (docs/API.md "Merge queue"). gh reads
+  // Last: it puts main behind a merge queue (docs/api/pulls.md "Merge queue"). gh reads
   // isMergeQueueEnabled and calls enablePullRequestAutoMerge; the queue builds the group on a
   // gh-readonly-queue branch, whose push runs the workflow there, and lands it once `test` passes.
   await check(
