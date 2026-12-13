@@ -2,6 +2,7 @@ import { defineMiddleware } from "astro:middleware";
 import { BUDGET, Budget } from "../../gateway/src/budget";
 import { ApiError, api } from "./lib/api";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
+import { TOP_LEVEL } from "./lib/nav";
 
 export const SESSION_COOKIE = "githost_session";
 /** Over https, the session cookie's name (gateway src/auth/credentials.ts): Secure, Path=/, no Domain. */
@@ -25,6 +26,30 @@ const PUBLIC = new Set([
   "/signin/refused",
   "/signin/claim",
 ]);
+
+/** First path segments that are pages of their own, never an owner (lib/nav.ts). */
+const TOP = new Set<string>(TOP_LEVEL);
+/** A repository's pages that stay behind sign-in: its people, its invitations, its settings, and search (a cost surface not sized for strangers). */
+const SIGNED_IN_REPO_PAGES = new Set([
+  "people",
+  "invitations",
+  "settings",
+  "search",
+]);
+
+/**
+ * Whether a signed-out request may go on to the page: a GET or HEAD of a repository's page,
+ * /<owner>/<repo>/…, but its people, invitations, settings and search. The page itself then asks
+ * the gateway, which serves a public repository to anyone and answers for a private one exactly
+ * as for one that doesn't exist (lib/page.ts renders the not-found page).
+ */
+export function repositoryRead(method: string, path: string): boolean {
+  if (method !== "GET" && method !== "HEAD") return false;
+  const [, owner, repo, page] =
+    /^\/([^/]+)\/([^/]+)(?:\/([^/]*))?/.exec(path) ?? [];
+  if (owner === undefined || repo === undefined || TOP.has(owner)) return false;
+  return page === undefined || !SIGNED_IN_REPO_PAGES.has(page);
+}
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const session =
@@ -87,12 +112,30 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     )
       ctx.locals.unread = unread.value.unread;
   }
+  // Signed out, a repository's page: the stranger's page-view limit, by the address Cloudflare saw
+  // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own).
+  const read =
+    !ctx.locals.me && !isPublic && repositoryRead(ctx.request.method, path);
+  if (read) {
+    try {
+      await ctx.locals.api.anonymousPageView(
+        ctx.request.headers.get("cf-connecting-ip"),
+      );
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 429)) throw e;
+      ctx.locals.retryAfter = Number(e.body.retry_after) || 60;
+      ctx.locals.retryPath = path + ctx.url.search;
+      const res = await next("/429");
+      res.headers.set("x-githost-web-subrequests", String(budget.used));
+      return res;
+    }
+  }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
   const front =
     !ctx.locals.me &&
     path === "/" &&
     (ctx.request.method === "GET" || ctx.request.method === "HEAD");
-  if (!ctx.locals.me && !isPublic && !front) {
+  if (!ctx.locals.me && !isPublic && !front && !read) {
     const back = path + ctx.url.search;
     const res = ctx.redirect(
       `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,

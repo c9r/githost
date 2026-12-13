@@ -1,3 +1,4 @@
+import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
 import { accountStub, type Env, json, publicOrigin, repoStub } from "./env";
 import { prewarm } from "./prewarm";
 import {
@@ -557,8 +558,47 @@ export default handler;
  * entrypoint is reachable only through a service binding, never from outside, so nothing a
  * client sends can claim it.
  */
+/**
+ * A signed-out page view of a public repository (apps/web's middleware, once per page): the client
+ * address's page-view limit, on the anonymous limiter under its own key (one call). 204 within it,
+ * 429 with Retry-After past it; no address (local development) or no binding isn't limited.
+ */
+async function anonymousPageView(
+  env: Env,
+  ip: string | null,
+): Promise<Response> {
+  const ok =
+    ip === null || ip === "" || !env.ANON_LIMITER
+      ? true
+      : await env.ANON_LIMITER.limit({ key: `page:${clientKey(ip)}` }).then(
+          (r) => r.success,
+          () => true,
+        );
+  if (ok) return new Response(null, { status: 204 });
+  return new Response(
+    JSON.stringify({
+      message:
+        "You have viewed too many pages in a short time. Please wait before you try again.",
+      retry_after: ANON_PAGE_RETRY_AFTER,
+    }),
+    {
+      status: 429,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "retry-after": String(ANON_PAGE_RETRY_AFTER),
+      },
+    },
+  );
+}
+/** The anonymous limiter's period (wrangler.jsonc ratelimits: 60 s): how long a refused stranger waits. */
+const ANON_PAGE_RETRY_AFTER = 60;
+
 export class UiApi extends WorkerEntrypoint<Env> {
   override fetch(req: Request): Promise<Response> {
+    // Only the web UI reaches this entrypoint (its service binding), so the client address it
+    // passes is the one Cloudflare saw.
+    if (req.method === "POST" && new URL(req.url).pathname === "/api/page-view")
+      return anonymousPageView(this.env, req.headers.get(CLIENT_IP_HEADER));
     const run = () =>
       handler.fetch(
         req as Parameters<typeof handler.fetch>[0],
