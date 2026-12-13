@@ -7,7 +7,7 @@ import {
   runInDurableObject,
   SELF,
 } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -28,7 +28,7 @@ async function call(
   const r = await SELF.fetch(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
   return {
@@ -73,12 +73,13 @@ describe("agent_owner", () => {
       { owner: "ao-ina", name: "site", visibility: "public" },
       ina,
     );
-    const inv = (await ok(
+    const inv = await ok(
       "PUT",
       "/api/v3/repos/ao-ina/site/collaborators/ao-triage",
       { permission: "triage" },
       ina,
-    )) as { id: number };
+    );
+    assert(typeof inv.id === "number", "the invitation has no id");
     await ok(
       "PATCH",
       `/api/v3/users/ao-triage/repository_invitations/${inv.id}`,
@@ -101,12 +102,13 @@ describe("agent_owner", () => {
       (await ok("GET", "/api/v3/user", undefined, bot)).agent_owner,
     ).toEqual(O);
 
-    const issue = (await ok(
+    const issue = await ok(
       "POST",
       "/api/v3/repos/ao-ina/site/issues",
       { title: "t" },
       ina,
-    )) as { number: number };
+    );
+    assert(typeof issue.number === "number", "the issue has no number");
     const c = await ok(
       "POST",
       `/api/v3/repos/ao-ina/site/issues/${issue.number}/comments`,
@@ -120,7 +122,9 @@ describe("agent_owner", () => {
       undefined,
       ina,
     )) as J[];
-    expect((listed[0].user as J).agent_owner).toEqual(O);
+    const [first] = listed;
+    assert(first, "no comments listed");
+    expect((first.user as J).agent_owner).toEqual(O);
 
     const people = (await ok(
       "GET",

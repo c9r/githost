@@ -249,7 +249,9 @@ describe("watchdog", () => {
       ["build", "completed", "failure"],
       ["test", "completed", "skipped"],
     ]);
-    expect(job.steps[1].completed_at).not.toBeNull();
+    const [, build] = job.steps;
+    if (build === undefined) throw new Error("no build step");
+    expect(build.completed_at).not.toBeNull();
   });
 
   it("ends a run whose cancel the runner never acted on as cancelled", async () => {
@@ -419,6 +421,8 @@ describe("requiredChecksState", () => {
       ["lint", "e2e"],
     ]);
     const [build, lint, e2e] = w.checks;
+    if (build === undefined || lint === undefined || e2e === undefined)
+      throw new Error(`fewer than 3 checks: ${JSON.stringify(w.checks)}`);
     expect([
       build.state,
       build.app_id,
@@ -642,10 +646,11 @@ describe("pending dispatches (no runner yet)", () => {
       offset: 0,
     })) as { jobs: { id: number; name: string }[] };
     expect(jobs.jobs.map((j) => j.name)).toEqual(["(runner)"]);
-    const why = (await stub.ci("getCheck", {
-      repo: R,
-      id: jobs.jobs[0].id,
-    })) as { output: { title: string; summary: string } };
+    const [runnerJob] = jobs.jobs;
+    if (runnerJob === undefined) throw new Error("no (runner) job");
+    const why = (await stub.ci("getCheck", { repo: R, id: runnerJob.id })) as {
+      output: { title: string; summary: string };
+    };
     expect(why.output.title).toBe("No runner took this run");
     expect(why.output.summary).toMatch(
       /1 try\) and none took it; the last answer: down/,
@@ -902,9 +907,11 @@ describe("fork pull requests and failure notifications", () => {
       );
     const done = async (
       stub: ReturnType<typeof fresh>,
-      id: number,
+      reg: { jobIds: Record<string, number> },
       conclusion: string,
     ) => {
+      const id = reg.jobIds.build;
+      if (id === undefined) throw new Error("no build job registered");
       await stub.ci("jobUpdate", {
         repo: "acceptance/x",
         id,
@@ -918,12 +925,12 @@ describe("fork pull requests and failure notifications", () => {
     };
     const ok = fresh();
     const r1 = await register(ok);
-    await done(ok, r1.jobIds.build, "success");
+    await done(ok, r1, "success");
     expect(await notes(ok)).toEqual([]);
 
     const bad = fresh();
     const r2 = await register(bad);
-    await done(bad, r2.jobIds.build, "failure");
+    await done(bad, r2, "failure");
     const [n] = await notes(bad);
     expect(n.action).toBe("completed");
     expect(n.subject).toMatchObject({
@@ -970,7 +977,7 @@ describe("approval for runs from forks", () => {
             name: string;
             type: string;
             notnull: number;
-            dflt_value: unknown;
+            dflt_value: SqlStorageValue;
             pk: number;
           }>("PRAGMA table_info(reviews)")
           .toArray()
@@ -1131,9 +1138,11 @@ describe("approval for runs from forks", () => {
     expect(jobs.jobs.map((j) => [j.name, j.conclusion])).toEqual([
       ["Approval required", "action_required"],
     ]);
+    const [approvalJob] = jobs.jobs;
+    if (approvalJob === undefined) throw new Error("no approval job");
     const why = (await stub.ci("getCheck", {
       repo: R7,
-      id: jobs.jobs[0].id,
+      id: approvalJob.id,
     })) as { output: { summary: string } };
     expect(why.output.summary).toMatch(
       /@mallory can't write to this repository/,
@@ -1208,7 +1217,9 @@ describe("approval for runs from forks", () => {
         .toArray(),
     );
     expect(approvals.length).toBe(1);
-    expect(approvals[0].actor).toMatch(/alice/);
+    const [approval] = approvals;
+    if (approval === undefined) throw new Error("no approved event");
+    expect(approval.actor).toMatch(/alice/);
   });
 });
 
@@ -1390,7 +1401,9 @@ describe("check-run annotations", () => {
       offset: 0,
     })) as { total_count: number; annotations: Record<string, unknown>[] };
     expect(page.total_count).toBe(MAX_PER_CHECK);
-    expect(page.annotations[0]).toMatchObject({
+    const [first] = page.annotations;
+    if (first === undefined) throw new Error("no annotation on the first page");
+    expect(first).toMatchObject({
       path: "src/a.ts",
       start_line: 3,
       start_column: 2,
@@ -1399,9 +1412,7 @@ describe("check-run annotations", () => {
       title: "t",
       message: "m3",
     });
-    expect(page.annotations[0].blob_href).toMatch(
-      new RegExp(`/blob/${SHA}/src/a\\.ts$`),
-    );
+    expect(first.blob_href).toMatch(new RegExp(`/blob/${SHA}/src/a\\.ts$`));
     // A finished job takes no more.
     await stub.ci("jobUpdate", {
       repo: r,

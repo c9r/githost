@@ -111,8 +111,11 @@ describe("outbox prune", () => {
         put(sql, REPO_EVENTS_MAX + 20, now - DAY, 1);
         const p1 = r.recentEvents(0, 100);
         expect(p1.events.length).toBe(100);
-        expect(p1.events[0].seq).toBe(p1.top!.seq);
-        expect(p1.events[0].seq).toBeGreaterThan(p1.events[1].seq);
+        const [newest, next] = p1.events;
+        if (newest === undefined || next === undefined)
+          throw new Error("fewer than 2 events on the first page");
+        expect(newest.seq).toBe(p1.top!.seq);
+        expect(newest.seq).toBeGreaterThan(next.seq);
         expect(r.recentEvents(REPO_EVENTS_MAX - 10, 100).events.length).toBe(
           10,
         );
@@ -126,7 +129,9 @@ describe("outbox prune", () => {
           );
         const shown = r.recentEvents(0, 2, ["status"]);
         expect(shown.events.map((e) => e.type)).toEqual(["push", "push"]);
-        expect(shown.top!.seq).toBe(shown.events[0].seq);
+        const [shownNewest] = shown.events;
+        if (shownNewest === undefined) throw new Error("no event shown");
+        expect(shown.top!.seq).toBe(shownNewest.seq);
         sql.exec("DELETE FROM repo_events WHERE at >= ?", now - REPO_EVENTS_MS);
         expect(r.recentEvents(0, 100)).toEqual({ top: null, events: [] });
       },
@@ -197,13 +202,15 @@ describe("CI events window", () => {
         .toArray()
         .map((r) => r.seq);
       expect(kept.length).toBe(1);
+      const [keptSeq] = kept;
+      if (keptSeq === undefined) throw new Error("no ci_events row kept");
       expect(
         await inst.ci("events", { repo: "ret/ci", after: 1, limit: 100 }),
       ).toMatchObject({ $error: 410 });
       expect(
         await inst.ci("events", {
           repo: "ret/ci",
-          after: kept[0] - 1,
+          after: keptSeq - 1,
           limit: 100,
         }),
       ).toHaveLength(1);
@@ -254,7 +261,10 @@ describe("webhook deliveries", () => {
       );
     await runInDurableObject(stub, async (inst: Repo, state) => {
       const sql = state.storage.sql;
-      const d = getDelivery(sql, 1, ids[2])!;
+      const recent = ids[2];
+      if (recent === undefined)
+        throw new Error("the recent delivery wasn't recorded");
+      const d = getDelivery(sql, 1, recent)!;
       expect(d.request.cut).toBe(big.length);
       expect(isCut(d)).toBe(true);
       expect(d.request.payload.startsWith(big.slice(0, MAX_STORED_BODY))).toBe(
@@ -266,7 +276,7 @@ describe("webhook deliveries", () => {
         ),
       ).toBe(true);
       // Its event (seq 999) isn't in the outbox: a redelivery can't send the original.
-      expect(inst.hookDelivery(1, ids[2])!.redeliverable).toBe(false);
+      expect(inst.hookDelivery(1, recent)!.redeliverable).toBe(false);
       // recordDelivery set when the oldest is due; the pass deletes the two past 30 days.
       expect(
         sql

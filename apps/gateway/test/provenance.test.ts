@@ -53,7 +53,7 @@ describe("blame provenance join", () => {
     const out = await withBlameProvenance(s.stub as never, blame(MAX_JOIN));
     expect(MAX_JOIN).toBe(2000);
     expect(s.calls.length).toBe(1);
-    expect(s.calls[0].length).toBe(2000);
+    expect(s.calls[0]?.length).toBe(2000);
     expect("provenance_truncated" in out).toBe(false);
     const first = out.commits[oid(0)] as Record<string, unknown>;
     expect(first.sessions).toBeUndefined();
@@ -68,7 +68,7 @@ describe("blame provenance join", () => {
     const s = stub();
     const out = await withBlameProvenance(s.stub as never, blame(MAX_JOIN + 1));
     expect(s.calls.length).toBe(1);
-    expect(s.calls[0].length).toBe(2000);
+    expect(s.calls[0]?.length).toBe(2000);
     expect(out.provenance_truncated).toBe(true);
     const past = out.commits[oid(MAX_JOIN)] as Record<string, unknown>;
     expect(past.provenance).toBeUndefined();

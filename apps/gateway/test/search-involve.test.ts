@@ -2,7 +2,7 @@
 // items' backfill; the notify consumer sending snapshots to the people involved and their agents'
 // owners; each Inbox DO's rows and queries; GET /search/issues without repo: for @me and own agents.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { type Env, repoStub, tenantStub } from "../src/env";
 import { actorOf, emit, type QueueBody } from "../src/events/emit";
 import { inboxStub, notifyConsumer } from "../src/events/notify";
@@ -102,6 +102,7 @@ describe("the Repo DO's snapshots", () => {
           "INSERT INTO pull_reviewers (pull, login, kind) VALUES (2, 'ann', 'human'), (2, 'acme/docs', 'team')",
         );
         const [one, two] = involvedOf(sql, [1, 2]);
+        assert(one, "issue 1 not involved");
         expect(one).toMatchObject({
           number: 1,
           author: "ann",
@@ -471,7 +472,7 @@ describe("the Tenant's readersOf", () => {
       { repo: "si-rd", logins: ["kim"] },
       { repo: "si-rd", logins: ["bot1"] },
     ])) as Record<string, string[]>;
-    expect(r["si-rd"].sort()).toEqual(["bot1", "kim"]);
+    expect(r["si-rd"]?.sort()).toEqual(["bot1", "kim"]);
   });
 });
 
@@ -599,11 +600,13 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
         agent_owner: { login: "si-u", type: "User" },
       },
     ]);
-    const mine = (
+    const [mineItem] = (
       (await (await get("involves:@me author:@me")).json()) as {
         items: { user: Record<string, unknown> }[];
       }
-    ).items[0].user;
+    ).items;
+    assert(mineItem, "involves:@me author:@me found nothing");
+    const mine = mineItem.user;
     expect([mine.type, "agent_owner" in mine]).toEqual(["User", false]);
     // Someone else's login, no person at all, or no credential.
     for (const q of ["author:si-other", "quokka"]) {
@@ -611,7 +614,7 @@ describe("the Inbox DO and GET /search/issues without repo:", () => {
       expect(r.status, q).toBe(422);
       expect(
         ((await r.json()) as { errors: { message: string }[] }).errors[0]
-          .message,
+          ?.message,
       ).toContain("involves:@me");
     }
     expect((await get("involves:@me", null)).status).toBe(401);

@@ -92,7 +92,7 @@ describe("GET /api/agents at scale (one Tenant call)", () => {
       member.r!.items.every((x) => x.repos.length <= PRINCIPAL_REPOS_LISTED),
     ).toBe(true);
     expect(one.r!.items.map((x) => x.login)).toEqual(["m0777"]);
-    expect(one.r!.items[0].repos.length).toBe(100);
+    expect(one.r!.items[0]?.repos.length).toBe(100);
     // The direct-only caller sees those sharing its 5 repositories (members, by the base role; the team).
     expect(direct.r!.items.length).toBeGreaterThan(0);
     for (const ms of [member.ms, direct.ms, one.ms, worst])
@@ -159,7 +159,7 @@ describe("GET /search/repositories at scale (one Tenant call)", () => {
     );
     expect(best1.r.total).toBe(5_000);
     expect(best10.r.rows.length).toBe(100);
-    expect(recent10.r.rows[0].pushed_at).toBe((10_000 - 2 * 900) * 1000);
+    expect(recent10.r.rows[0]?.pushed_at).toBe((10_000 - 2 * 900) * 1000);
     expect(all10.r.total).toBe(10_000);
     expect(outsider.r.total).toBe(0);
     for (const x of [best1, best10, recent10, all10, outsider])
@@ -214,7 +214,7 @@ describe("GET /repos/:o/:r/collaborators at scale (one Tenant call)", () => {
     expect(outside.r!.rows.length).toBeGreaterThan(0);
     expect(
       outside.r!.rows.every(
-        (x) => x.login.startsWith("x") && x.sources[0].kind === "direct",
+        (x) => x.login.startsWith("x") && x.sources[0]?.kind === "direct",
       ),
     ).toBe(true);
     for (const ms of [first.ms, deep.ms, outside.ms, worst])

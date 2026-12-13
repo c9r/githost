@@ -11,6 +11,13 @@ import type { EngineCommit } from "../src/search/meta";
 import type { SearchEnv } from "../src/search/seam";
 import { repoStub } from "../src/env";
 
+declare global {
+  /** Vite's `import.meta.env` (vite/client's, not a dependency here): the scale knob below. */
+  interface ImportMeta {
+    readonly env: { readonly VITE_WALK_N?: string };
+  }
+}
+
 interface Node {
   parents: string[];
   t: number;
@@ -62,12 +69,21 @@ function engine(g: Map<string, Node>, calls: number[]) {
     const heap = [...new Set(start)];
     const seen = new Set(heap);
     const out: EngineCommit[] = [];
+    const node = (id: string) => {
+      const c = g.get(id);
+      if (c === undefined) throw new Error(`no commit ${id} in the history`);
+      return c;
+    };
     while (heap.length && out.length < limit) {
       let bi = 0;
-      for (let i = 1; i < heap.length; i++)
-        if (g.get(heap[i])!.t > g.get(heap[bi])!.t) bi = i;
-      const id = heap.splice(bi, 1)[0];
-      const c = g.get(id)!;
+      let bt = -Infinity;
+      for (const [i, h] of heap.entries()) {
+        const t = node(h).t;
+        if (t > bt) ((bt = t), (bi = i));
+      }
+      const [id] = heap.splice(bi, 1);
+      if (id === undefined) throw new Error("empty heap");
+      const c = node(id);
       const sig = { name: "a", email: "a@x.invalid", at: c.t * 1000 };
       out.push({
         oid: id,
@@ -91,13 +107,12 @@ function harness(repo: string, g: Map<string, Node>) {
   let used = 0;
   const count = <T extends object>(o: T): T =>
     new Proxy(o, {
-      get: (t, k) =>
-        typeof Reflect.get(t, k) === "function" && k !== "then"
-          ? (...a: unknown[]) => (
-              used++,
-              (t as Record<PropertyKey, (...x: unknown[]) => unknown>)[k](...a)
-            )
-          : Reflect.get(t, k),
+      get: (t, k) => {
+        const v: unknown = Reflect.get(t, k);
+        return typeof v === "function" && k !== "then"
+          ? (...a: unknown[]) => (used++, Reflect.apply(v, t, a))
+          : v;
+      },
     });
   const real = env as unknown as SearchEnv;
   const stub = repoStub(real, `acceptance/${repo}`);
