@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.11 (2026-12-13, 655be174)
+
 - **Fix — queues:** notify sends at most 4 sendBatches an invocation, down from 7, so it makes at most 12 subrequests, not 15. Whatever doesn't fit goes on with `resume_after` as before. No action needed.
 - **Notifications:** opening an issue or pull request marks its notification read, as on GitHub, and for five minutes after, its pushes aren't sent to your devices: you're already looking at it. The Inbox thread still updates. The page tells your Inbox in one call ([docs/api/push.md](docs/api/push.md)). **Migrations:** Inbox migration push/3. No action needed.
 
