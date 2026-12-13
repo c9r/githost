@@ -1,11 +1,14 @@
-/* ---- Sheet: the surface everything sits on. A hairline, the canvas and the card's lift, square.
+/* ---- Sheet: the surface everything sits on: the canvas and the card's lift, rounded as every
+   container is, its edge transparent (forced colors still draws it).
    A sheet holds rows (.sheet-rows of ItemRows), groups of rows under a small head
    (.sheet-group), or a body. docs/contributing/ui.md "Sheet". */
 .sheet {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-surface);
+  border-radius: var(--radius-container);
+  overflow: clip;
   background: var(--bg-canvas);
   box-shadow: var(--shadow-card);
 }
