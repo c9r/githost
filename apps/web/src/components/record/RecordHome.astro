@@ -207,11 +207,11 @@ const moreBranches = record.branches_total - record.branches.length;
   .since.earlier { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); color: var(--fg-muted); }
   .project-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-4); }
   .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
-  .pad { padding: var(--space-3) var(--space-5) 0; margin: 0; }
-  .status-body { padding: var(--space-4) var(--space-5); overflow-wrap: anywhere; margin: 0; white-space: normal; }
+  .pad { padding: var(--space-3) var(--sheet-inset) 0; margin: 0; }
+  .status-body { padding: var(--space-4) var(--sheet-inset); overflow-wrap: anywhere; margin: 0; white-space: normal; }
   pre.status-body { white-space: pre-wrap; }
   .status-body.long { max-height: 30rem; overflow: hidden; mask-image: linear-gradient(to bottom, #000 80%, transparent); }
-  .status-more { margin: 0; padding: 0 var(--space-5) var(--space-4); }
+  .status-more { margin: 0; padding: 0 var(--sheet-inset) var(--space-4); }
   @media (max-width: 47.99rem) { .status-body.long { max-height: 24rem; } }
   .projects, .notes { list-style: none; margin: 0; padding: 0; }
   .project { display: block; }
@@ -238,7 +238,7 @@ const moreBranches = record.branches_total - record.branches.length;
   .p-status.clamp { -webkit-line-clamp: 2; line-clamp: 2; }
   .more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
   .more > .rec-list { margin-top: var(--space-3); }
-  .box-pad { padding: var(--space-4) var(--space-5); }
+  .box-pad { padding: var(--space-4) var(--sheet-inset); }
   .more-body { margin-top: var(--space-4); }
   .nothing { margin: 0; }
   /* One column (phones, narrow windows): For you leads when it has rows (it's what needs the reader); the sidebar's copy is for wider screens. */

@@ -367,6 +367,14 @@ the pattern statically (the gate runs it); a rule whose baseline never shows say
 a large avatar beside a block, an empty state), aligns by its own geometry; whoever designs it decides
 and writes why. The gate's baseline rule (below) catches regressions at 0.5px.
 
+**Heads over sheets.** A sheet's content starts at `--sheet-inset` (20px, 16px on phones): its head
+row, body, rows and foot. A head over a sheet (the SectionHead or h2, its description, its actions)
+is inset by the same amount plus the sheet's 1px border (`--head-inset`), so words line up with
+words, and the actions end where the sheet's content ends. The sheet isn't outdented: a phone has
+no gutter for it. `components/section-head.css` applies it to any head followed by a sheet, and the
+gate's inset rule (`insetRule` in `tests/ui/rule.ts`) checks it on every page at 0.5px: a head's
+first content (a lead icon or mark, else its words) against the sheet's.
+
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
 centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a
