@@ -475,6 +475,8 @@ export interface Principal {
   createdAt: number;
   /** Repositories shared with the viewer; absent from a site administrator's list (open one for theirs). */
   repos?: { name: string; role: Role }[];
+  /** On a site administrator's list: how many repositories it reaches; absent until its home has counted. */
+  reposCount?: number | undefined;
   revoked?: boolean;
   admin?: boolean;
 }

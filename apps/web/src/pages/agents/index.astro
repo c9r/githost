@@ -81,11 +81,12 @@ const access = (p: Principal) => VERB.map(([role, verb]) => ({ verb, repos: (p.r
                     {p.admin && <Label size="sm">administrator</Label>}
                     {p.revoked && <Label size="sm" variant="danger">revoked</Label>}
                   </p>
-                  {/* A site administrator's list carries no repositories (one bounded query for the whole
-                      directory); until it carries a count, the row says nothing rather than filler. */}
-                  {(p.admin === true || p.revoked === true || p.repos !== undefined) && <p class="ag-access">
+                  {/* A site administrator's list carries a count, not the repositories (one bounded query
+                      for the whole directory); absent until counted, and then the row says nothing. */}
+                  {(p.admin === true || p.revoked === true || p.repos !== undefined || p.reposCount !== undefined) && <p class="ag-access">
                     {p.admin ? <span>Can read and change every repository</span>
                       : p.revoked ? <span>No token works until it's restored</span>
+                      : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
                       : access(p).length === 0 ? <span>No repository you can see</span>
                       : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
                   </p>}
