@@ -112,9 +112,10 @@ export async function exportRoutes(
     const prefix = man.prefixes[i];
     if (!prefix) return err(400, "prefix must index the manifest's prefixes");
     const real = prefix.replace("{key}", man.repo.key);
+    const cursor = url.searchParams.get("cursor");
     const l = await env.PACKS.list({
       prefix: real,
-      cursor: url.searchParams.get("cursor") || undefined,
+      ...(cursor ? { cursor } : {}),
       limit: 1000,
     });
     const objects = l.objects

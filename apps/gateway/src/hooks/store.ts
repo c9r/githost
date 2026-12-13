@@ -347,7 +347,7 @@ export async function deliveryGuid(
   const h = [...d.slice(0, 16)]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h.slice(16, 17), 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
 /** The repository and sender objects GitHub adds to every payload. */
@@ -356,9 +356,11 @@ export function deliveryBody(
   origin: string,
   sql?: SqlStorage,
 ): Record<string, unknown> {
-  const [owner, name] = ev.repo.full_name.includes("/")
-    ? ev.repo.full_name.split("/", 2)
-    : ["acceptance", ev.repo.full_name];
+  // "owner/name", or a bare name in the acceptance namespace.
+  const [first, second] = ev.repo.full_name.split("/", 2);
+  const owner =
+    first !== undefined && second !== undefined ? first : "acceptance";
+  const name = second ?? ev.repo.full_name;
   // Comments: GitHub's `comment` and `issue` / `pull_request` objects (hooks/conversation.ts).
   const shaped =
     sql && CONVERSATION_EVENTS.has(ev.type)

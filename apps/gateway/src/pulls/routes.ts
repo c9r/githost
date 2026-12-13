@@ -47,7 +47,7 @@ import { viewer } from "./viewer";
 import type { Owners } from "./owners";
 import { mergePullNow } from "./merge";
 import type { pullOverlaps } from "../overlap/store";
-import type { LineComment, MergeMethod, PullData, ReviewEvent } from "./store";
+import type { LineComment, PullData, ReviewEvent } from "./store";
 
 const write = (c: CollabCtx, op: CollabOp) => c.stub.collab(c.actor, op);
 
@@ -360,16 +360,18 @@ function withViewer(
       target: p.target,
       headRef: p.headRef,
       blockers: l.blockers ?? [],
-      queue: cur.queueRequired
+      ...(cur.queueRequired
         ? {
-            draft: !!p.draft,
-            conflict: l.mergeable === false,
-            entry: cur.queue ?? null,
-            autoMergeBy: p.autoMerge
-              ? (JSON.parse(p.autoMerge) as { by: string }).by
-              : null,
+            queue: {
+              draft: !!p.draft,
+              conflict: l.mergeable === false,
+              entry: cur.queue ?? null,
+              autoMergeBy: p.autoMerge
+                ? (JSON.parse(p.autoMerge) as { by: string }).by
+                : null,
+            },
           }
-        : undefined,
+        : {}),
     },
   });
   return { ...pullJson(c, cur, l, rq), viewer: v };
@@ -698,11 +700,12 @@ export function suggestionOf(body: string): string | null {
     /^\s*(`{3,}|~{3,})suggestion\s*$/.test(l),
   );
   if (open < 0) return null;
-  const fence = lines[open].trim().match(/^(`{3,}|~{3,})/)![1];
+  const fence = lines[open]?.trim().match(/^(`{3,}|~{3,})/)?.[1];
+  if (fence === undefined) return null;
   const close = lines.findIndex(
     (l, i) =>
       i > open &&
-      l.trim().startsWith(fence[0]) &&
+      l.trim().startsWith(fence.charAt(0)) &&
       l.trim().length >= fence.length &&
       /^[`~]+$/.test(l.trim()),
   );
@@ -1661,6 +1664,8 @@ export const pullRoutes: Route[] = [
               comment.commitId,
             )
           : [comment];
+      if (withHunk === undefined)
+        throw new Error("withHunks answers one comment per comment");
       const id = unwrap<number>(
         await write(c, { op: "lineComment", n, comment: withHunk }),
       );

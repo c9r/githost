@@ -16,6 +16,7 @@ import {
   type Route,
   type V3Ctx,
 } from "../api/v3";
+import { param } from "../api/param";
 import { pushCheck } from "../policy";
 import { ZERO_ID } from "../wire";
 
@@ -55,7 +56,7 @@ async function listBranches(c: V3Ctx): Promise<Response> {
 
 /** `GET /repos/{o}/{r}/branches/{branch}` (the branch may hold slashes). */
 async function getBranch(c: V3Ctx): Promise<Response> {
-  const name = c.params.branch;
+  const name = param(c, "branch");
   const s = await c.repo.state();
   const ref = s.refs.find((r) => r.name === `refs/heads/${name}`);
   if (!ref) return ghError(404, "Branch not found");
@@ -76,7 +77,7 @@ async function getBranch(c: V3Ctx): Promise<Response> {
  * 422 "Cannot delete this protected branch"; 403 for a ref the caller may not push.
  */
 async function deleteRef(c: V3Ctx): Promise<Response> {
-  const rest = c.params.ref.replace(/^refs\//, "");
+  const rest = param(c, "ref").replace(/^refs\//, "");
   if (!/^(heads|tags)\/./.test(rest))
     return ghError(422, "Reference does not exist");
   const ref = `refs/${rest}`;

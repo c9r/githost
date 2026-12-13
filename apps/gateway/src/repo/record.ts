@@ -191,8 +191,8 @@ export function claimedLogin(
   origin: string | null,
 ): string | null {
   const e = email.trim().toLowerCase();
-  const agent = /^([a-z0-9](?:[a-z0-9-]{0,38}))@agents\.invalid$/.exec(e);
-  if (agent) return agent[1];
+  const agent = /^([a-z0-9](?:[a-z0-9-]{0,38}))@agents\.invalid$/.exec(e)?.[1];
+  if (agent !== undefined) return agent;
   // Without the instance's public origin, a noreply address can't be told from another host's.
   if (!origin) return /^([^@+\s]+)@githost$/.exec(e)?.[1] ?? null;
   return emailLogin(e, origin)?.login ?? null;

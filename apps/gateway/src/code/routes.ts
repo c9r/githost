@@ -237,7 +237,11 @@ export async function codeApi(
   rest: string[],
 ): Promise<Response | null> {
   const [a, b, ...more] = rest;
-  if (!CODE_AREAS.has(a) || (req.method !== "GET" && req.method !== "HEAD"))
+  if (
+    a === undefined ||
+    !CODE_AREAS.has(a) ||
+    (req.method !== "GET" && req.method !== "HEAD")
+  )
     return null;
   try {
     return await route(req, c, url, a, b, more);
@@ -530,7 +534,8 @@ async function route(
       page,
       perPage,
     });
-    const names = out.branches.map((x) => x.name.slice("refs/tags/".length));
+    const tagOf = (x: { name: string }) => x.name.slice("refs/tags/".length);
+    const names = out.branches.map(tagOf);
     const rel = new Map(
       (await c.stub.releasesForTags(names)).map((r) => [r.tag, r]),
     );
@@ -539,10 +544,11 @@ async function route(
       total: out.total,
       page,
       perPage,
-      tags: out.branches.map((x, i) => {
-        const r = rel.get(names[i]);
+      tags: out.branches.map((x) => {
+        const name = tagOf(x);
+        const r = rel.get(name);
         return {
-          name: names[i],
+          name,
           oid: x.oid,
           author: x.author,
           committedAt: x.committedAt,
@@ -562,17 +568,18 @@ async function route(
 
   if (a === "archive" && b && !more.length) {
     // /archive/<ref>.tar.gz | /archive/<ref>.zip (a ref with slashes: encode them as %2F)
-    const m =
-      /^(.+)\.(tar\.gz|zip)$/.exec(b) ??
-      fail(404, "use archive/<ref>.tar.gz or archive/<ref>.zip");
-    const s = await c.state([m![1]]);
-    const r = resolve(s, m![1]);
+    const [, ref, ext] = /^(.+)\.(tar\.gz|zip)$/.exec(b) ?? [];
+    if (ref === undefined || ext === undefined)
+      return fail(404, "use archive/<ref>.tar.gz or archive/<ref>.zip");
+    const format: ArchiveFormat = ext === "zip" ? "zip" : "tar.gz";
+    const s = await c.state([ref]);
+    const r = resolve(s, ref);
     return archiveResponse(
       env,
       key,
       s.packs,
       r.oid,
-      m![2] as ArchiveFormat,
+      format,
       `${repo.replace("/", "-")}-${shortRef(r.ref, r.oid)}`,
       req.method,
     );

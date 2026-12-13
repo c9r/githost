@@ -6,6 +6,7 @@
 import { publicOrigin } from "../env";
 import { repoHtmlUrl } from "../accounts/names";
 import { conditional, ghFail as v3fail } from "../api/v3";
+import { param } from "../api/param";
 import { type Route, type V3Ctx, v3json } from "../v3mount";
 
 const V3_BASE = "/api/v3";
@@ -163,13 +164,16 @@ async function commitsOut(c: V3Ctx, commits: EngineCommit[]) {
       commits.flatMap((x) => [x.author.email, x.committer.email]),
     ),
   ]);
-  return commits.map((x, i) =>
-    commitOut(
+  return commits.map((x, i) => {
+    const b = by[i];
+    if (b === undefined)
+      throw new Error("withPushedBy answers one row per commit");
+    return commitOut(
       c,
-      { ...x, pushedBy: by[i].pushedBy, provenance: by[i].provenance },
+      { ...x, pushedBy: b.pushedBy, provenance: b.provenance },
       people,
-    ),
-  );
+    );
+  });
 }
 
 function fileOut(c: V3Ctx, head: string, f: EngineFile) {
@@ -200,7 +204,7 @@ function contentEntry(
     type: string;
     oid: string;
     size: number | null;
-    mode?: string;
+    mode?: string | undefined;
   },
 ) {
   const l = links(c);
@@ -259,7 +263,7 @@ function paging(url: URL) {
 async function contents(c: V3Ctx): Promise<Response> {
   const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
-  const path = c.params.path.replace(/^\/+|\/+$/g, "");
+  const path = param(c, "path").replace(/^\/+|\/+$/g, "");
   return cached(c, `contents ${r.oid} ${path}`, () =>
     contentsAt(c, s, r, path),
   );
@@ -388,7 +392,7 @@ async function readmeAt(
 }
 
 async function gitTree(c: V3Ctx): Promise<Response> {
-  const sha = c.params.sha;
+  const sha = param(c, "sha");
   const rec = c.url.searchParams.get("recursive");
   // A tree named by its sha is the same tree forever: answer 304 before even reading state.
   if (HEX40.test(sha))
@@ -431,7 +435,7 @@ async function treeAt(
 }
 
 async function gitBlob(c: V3Ctx): Promise<Response> {
-  const sha = c.params.sha;
+  const sha = param(c, "sha");
   if (!HEX40.test(sha)) v3fail(404, "Not Found");
   return cached(c, `blob ${sha}`, () => blobAt(c, sha));
 }
@@ -539,8 +543,9 @@ async function listCommits(c: V3Ctx): Promise<Response> {
 }
 
 async function oneCommit(c: V3Ctx): Promise<Response> {
-  const s = await c.stub.stateFor([c.params.ref]);
-  const r = resolve(s, c.params.ref);
+  const ref = param(c, "ref");
+  const s = await c.stub.stateFor([ref]);
+  const r = resolve(s, ref);
   return cached(c, `commit ${r.oid}`, async () => {
     const x = await engineCall<
       EngineCommit & { files: EngineFile[]; stats: unknown }
@@ -555,26 +560,36 @@ async function oneCommit(c: V3Ctx): Promise<Response> {
 }
 
 async function compare(c: V3Ctx): Promise<Response> {
-  const m =
-    /^(.+?)(\.\.\.?)(.+)$/.exec(c.params.basehead) ?? v3fail(404, "Not Found");
+  const [, baseName, , headName] =
+    /^(.+?)(\.\.\.?)(.+)$/.exec(param(c, "basehead")) ?? [];
+  if (baseName === undefined || headName === undefined)
+    return v3fail(404, "Not Found");
   // `owner:branch` names the branch in a fork on GitHub; repositories are flat here.
   const strip = (x: string) => x.replace(/^[^:]+:/, "");
-  const s = await c.stub.stateFor([strip(m![1]), strip(m![3])]);
-  const base = resolve(s, strip(m![1]));
-  const head = resolve(s, strip(m![3]));
+  const s = await c.stub.stateFor([strip(baseName), strip(headName)]);
+  const base = resolve(s, strip(baseName));
+  const head = resolve(s, strip(headName));
   const { perPage, page } = {
     perPage: Math.min(Number(c.url.searchParams.get("per_page")) || 250, 250),
     page: Number(c.url.searchParams.get("page")) || 1,
   };
   return cached(c, `compare ${base.oid} ${head.oid} ${page} ${perPage}`, () =>
-    compareAt(c, s, m!, base, head, page, perPage),
+    compareAt(
+      c,
+      s,
+      { base: baseName, head: headName },
+      base,
+      head,
+      page,
+      perPage,
+    ),
   );
 }
 
 async function compareAt(
   c: V3Ctx,
   s: RepoState,
-  m: RegExpExecArray,
+  names: { base: string; head: string },
   base: { ref: string; oid: string },
   head: { ref: string; oid: string },
   page: number,
@@ -590,7 +605,7 @@ async function compareAt(
     files: EngineFile[] | null;
   }>(c, s, "compare", { base: base.oid, head: head.oid, page, perPage });
   if (!v.mergeBase && base.oid !== head.oid)
-    v3fail(404, `No common ancestor between ${m![1]} and ${m![3]}.`);
+    v3fail(404, `No common ancestor between ${names.base} and ${names.head}.`);
   const l = links(c);
   // One more engine call would fetch the base commits; the list carries the merge base, so
   // base_commit and merge_base_commit are given as {sha, url} only when not in the page.
@@ -654,7 +669,8 @@ async function blame(c: V3Ctx): Promise<Response> {
   const s = await c.stub.stateFor([c.url.searchParams.get("ref")]);
   const r = resolve(s, c.url.searchParams.get("ref"));
   const path =
-    c.params.path.replace(/^\/+|\/+$/g, "") || v3fail(422, "path is required");
+    param(c, "path").replace(/^\/+|\/+$/g, "") ||
+    v3fail(422, "path is required");
   let ranges: [number, number][] | null;
   try {
     ranges = parseRanges(c.url.searchParams.get("ranges"));

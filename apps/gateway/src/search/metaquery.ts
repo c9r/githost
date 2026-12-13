@@ -54,13 +54,17 @@ export function dateRange(v: string): Range {
   let m: RegExpExecArray | null;
   if ((m = /^(>=|<=|>|<)(.+)$/.exec(v))) {
     const [, op, d] = m;
+    if (d === undefined) throw new Error(v);
     if (op === ">") return { lo: instant(d, true), hi: null };
     if (op === ">=") return { lo: instant(d, false), hi: null };
     if (op === "<") return { lo: null, hi: instant(d, false) };
     return { lo: null, hi: instant(d, true) };
   }
-  if ((m = /^(.+)\.\.(.+)$/.exec(v)))
-    return { lo: instant(m[1], false), hi: instant(m[2], true) };
+  if ((m = /^(.+)\.\.(.+)$/.exec(v))) {
+    const [, a, b] = m;
+    if (a === undefined || b === undefined) throw new Error(v);
+    return { lo: instant(a, false), hi: instant(b, true) };
+  }
   return { lo: instant(v, false), hi: instant(v, true) };
 }
 
@@ -71,18 +75,22 @@ export function numRange(v: string): Range | null {
   let m: RegExpExecArray | null;
   let r: Range;
   if ((m = /^(>=|<=|>|<)(\d+)$/.exec(v))) {
-    const x = Number(m[2]);
+    const [, op, digits] = m;
+    if (digits === undefined) return null;
+    const x = Number(digits);
     r =
-      m[1] === ">"
+      op === ">"
         ? { lo: x + 1, hi: null }
-        : m[1] === ">="
+        : op === ">="
           ? { lo: x, hi: null }
-          : m[1] === "<"
+          : op === "<"
             ? { lo: null, hi: x }
             : { lo: null, hi: x + 1 };
   } else if ((m = /^(.+)\.\.(.+)$/.exec(v))) {
-    const hi = n(m[2]);
-    r = { lo: n(m[1]), hi: hi === null ? null : hi + 1 };
+    const [, a, b] = m;
+    if (a === undefined || b === undefined) return null;
+    const hi = n(b);
+    r = { lo: n(a), hi: hi === null ? null : hi + 1 };
   } else {
     const x = n(v);
     r = { lo: x, hi: x === null ? null : x + 1 };
@@ -123,11 +131,12 @@ export function parseMeta(
   let cols: string[] | null = null;
   for (const raw of terms(q)) {
     const m = /^([a-z-]+):(.+)$/i.exec(raw);
-    const key = m?.[1].toLowerCase();
-    const val = m ? m[2].replace(/^"(.*)"$/, "$1") : "";
+    const key = m?.[1]?.toLowerCase();
+    const val = m?.[2]?.replace(/^"(.*)"$/, "$1") ?? "";
+    const spec = key === undefined ? undefined : fields[key];
     if (
-      !m ||
-      (!fields[key!] && !["repo", "org", "user", "in", "merge"].includes(key!))
+      key === undefined ||
+      (!spec && !["repo", "org", "user", "in", "merge"].includes(key))
     ) {
       const w = raw.replace(/^"(.*)"$/, "$1");
       if (w && w !== "AND") words.push(w);
@@ -148,7 +157,13 @@ export function parseMeta(
       if (val !== "true" && val !== "false") out.invalid.push(raw);
       else out[key] = val === "true";
     } else {
-      const [kind, col] = fields[key!].split(":");
+      if (spec === undefined) {
+        out.invalid.push(raw);
+        continue;
+      }
+      const [kind, col] = spec.split(":");
+      if (col === undefined)
+        throw new Error(`search field ${key} has no column: ${spec}`);
       if (kind === "people")
         out.people.push({
           roles: col === "*" ? null : [col],
@@ -157,7 +172,7 @@ export function parseMeta(
       else if (kind === "label") out.labels.push(val.toLowerCase());
       else if (kind === "is") {
         const v = val.toLowerCase();
-        if (!IS_VALUES[col].includes(v)) out.invalid.push(raw);
+        if (!IS_VALUES[col]?.includes(v)) out.invalid.push(raw);
         else out[col === "no" ? "no" : "is"].push(v);
       } else if (kind === "num") {
         const r = numRange(val);

@@ -255,9 +255,12 @@ export async function ciConsumer(
     else byRepo.set(doName, [item]);
   }
   for (const [doName, items] of byRepo) {
+    // Each list starts with its first item, so this never skips.
+    const [first] = items;
+    if (!first) continue;
     try {
       await repoStub(env, doName).ci("triggerDispatches", {
-        repo: items[0].repo,
+        repo: first.repo,
         items: items.map((it) =>
           "dispatch" in it
             ? { eventId: it.eventId, dispatch: it.dispatch }

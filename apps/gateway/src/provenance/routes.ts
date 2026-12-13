@@ -6,6 +6,7 @@
 import { codeJson, EngineError } from "../code/engine";
 import { publicOrigin } from "../env";
 import { ghFail as v3fail } from "../api/v3";
+import { param } from "../api/param";
 import { type Route, v3json } from "../v3mount";
 import type { V3Ctx } from "../v3mount";
 import { provenanceJson } from "./shape";
@@ -15,7 +16,7 @@ import { sessionError, validateSession } from "./session";
 const HEX40 = /^[0-9a-f]{40}$/;
 
 async function one(c: V3Ctx): Promise<Response> {
-  const ref = c.params.sha.replace(/^\/+|\/+$/g, "");
+  const ref = param(c, "sha").replace(/^\/+|\/+$/g, "");
   if (!ref) return v3fail(404, "Not Found");
   // One Repo DO call: resolve the ref and read the stored record together.
   const p = await c.stub.provenanceAt(ref);

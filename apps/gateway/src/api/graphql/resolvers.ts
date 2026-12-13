@@ -9,7 +9,6 @@ import type { Authenticated } from "../../auth/authorize";
 import type { Env } from "../../env";
 import { type Dispatcher, GqlFail, type RepoScope } from "./dispatch";
 import { nodeId, parseNodeId, type NodeType } from "./ids";
-import { isForkPull } from "./plan";
 import type { Plan } from "./plan";
 
 export interface GqlCtx {
@@ -251,10 +250,11 @@ export class RepositoryNode {
     return pr;
   }
   async issues(a: Args) {
-    const states: string[] = a.states ?? [];
+    const [state, ...others]: string[] = a.states ?? [];
     const q = new URLSearchParams({
       pulls: "false",
-      state: states.length === 1 ? states[0].toLowerCase() : "all",
+      state:
+        state !== undefined && !others.length ? state.toLowerCase() : "all",
     });
     order(q, a.orderBy);
     const f = a.filterBy ?? {};
@@ -1320,9 +1320,7 @@ export class CommitNode {
         ...fromView.check_runs.map(
           (c) => new CheckRunNode(this.ctx, this.scope, c, this.pr),
         ),
-        ...latest.map(
-          (s) => new StatusContextNode(this.ctx, this.scope, s, this.pr),
-        ),
+        ...latest.map((s) => new StatusContextNode(this.scope, s, this.pr)),
       ];
       return new RollupNode(
         this.scope,
@@ -1351,7 +1349,7 @@ export class CommitNode {
     const contexts = [
       ...checks.map((c) => new CheckRunNode(this.ctx, this.scope, c, this.pr)),
       ...[...latest.values()].map(
-        (s) => new StatusContextNode(this.ctx, this.scope, s, this.pr),
+        (s) => new StatusContextNode(this.scope, s, this.pr),
       ),
     ];
     return new RollupNode(this.scope, this.sha, contexts, checks, [
@@ -1521,7 +1519,6 @@ class CheckRunNode {
 class StatusContextNode {
   readonly __typename = "StatusContext";
   constructor(
-    private ctx: GqlCtx,
     private scope: RepoScope,
     private j: any,
     private pr: PullRequestNode | null,

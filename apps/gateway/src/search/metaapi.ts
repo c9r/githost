@@ -9,7 +9,7 @@ import { engineFetch } from "../budget";
 import { json, publicOrigin } from "../env";
 import { invalid, intParam, links } from "./api";
 import { authorUser, user } from "../issues/http";
-import type { EngineCommit, Search as MetaSearch } from "./meta";
+import type { EngineCommit } from "./meta";
 import { searchRepos } from "./repos";
 import {
   COMMIT_FIELDS,
@@ -182,8 +182,9 @@ export async function metaApi(
     const lists = rs.map((r) =>
       (r.issues ?? []).map((x) => ({ ...x, repo: handleOf(r.repo) })),
     );
+    // One repository paged itself; none answered: no rows.
     const rows = one
-      ? lists[0]
+      ? (lists[0] ?? [])
       : mergePage(
           lists,
           (a, b) =>
@@ -210,7 +211,7 @@ export async function metaApi(
       })),
     );
     const rows = one
-      ? lists[0]
+      ? (lists[0] ?? [])
       : mergePage(
           lists,
           (a, b) =>
@@ -298,7 +299,8 @@ async function commitDetails(
   rows: { oid: string; key: string; packs: string[] }[],
 ): Promise<Map<string, EngineCommit> | Response> {
   const out = new Map<string, EngineCommit>();
-  if (!rows.length) return out;
+  const [first] = rows;
+  if (!first) return out;
   const byKey = new Map<
     string,
     { repo: string; packs: string[]; oids: string[] }
@@ -310,7 +312,7 @@ async function commitDetails(
   }
   const res = await engineFetch(
     env,
-    `${env.ENGINE_URL}/repos/${encodeURIComponent(rows[0].key)}/search/commits`,
+    `${env.ENGINE_URL}/repos/${encodeURIComponent(first.key)}/search/commits`,
     {
       method: "POST",
       headers: {
@@ -532,14 +534,16 @@ async function involvement(
         ? "comments"
         : "updated_at";
   const dir = o.order === "asc" ? 1 : -1;
-  const rows = same
-    ? parts[0].rows
-    : mergePage(
-        parts.map((r) => r.rows),
-        (a, b) => dir * (a[col] - b[col]),
-        o.offset,
-        o.per,
-      );
+  const [only] = parts;
+  const rows =
+    same && only
+      ? only.rows
+      : mergePage(
+          parts.map((r) => r.rows),
+          (a, b) => dir * (a[col] - b[col]),
+          o.offset,
+          o.per,
+        );
   const origin = publicOrigin(env, url);
   const items = rows.map((x) =>
     issueItem(origin, { ...x, body: "", score: 1 }, repoObject(origin, x.repo)),

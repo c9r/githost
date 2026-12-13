@@ -7,8 +7,7 @@ import { repoNow } from "./v3-repos";
 import { csrf, HttpError } from "./http";
 import { agentRoutes } from "./agents";
 import { tokenRoutes } from "./tokens";
-import { fullUser, repoShape } from "./shapes";
-import { registry } from "../env";
+import { fullUser } from "./shapes";
 import { ghFail, ghJson, type Route, type V3Ctx } from "./v3";
 
 /** `GET /user`: the caller. No calls beyond authentication. */
@@ -29,10 +28,6 @@ async function getUser(c: V3Ctx): Promise<Response> {
     }),
   );
 }
-
-/** Clone URL: acceptance repositories keep `/<name>.git` (the acceptance interface's URLs). */
-const cloneUrl = (c: V3Ctx) =>
-  `${c.origin}${c.full!.handle === c.full!.name ? `/${c.full!.name}` : `/${c.full!.owner}/${c.full!.name}`}.git`;
 
 /** `GET /repos/:owner/:repo` (api/v3-repos.ts repoNow: the Repo DO, 2 calls). */
 async function getRepo(c: V3Ctx): Promise<Response> {

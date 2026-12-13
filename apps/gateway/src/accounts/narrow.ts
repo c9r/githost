@@ -33,7 +33,8 @@ export async function narrowPage(
   a: NarrowAgent,
   after: string,
 ): Promise<{ rows: NarrowRow[]; next: string | null }> {
-  if (!a.ownerId || !a.chain.length) return { rows: [], next: null };
+  const lastLink = a.chain.at(-1);
+  if (!a.ownerId || !lastLink) return { rows: [], next: null };
   const page = await tenantStub(env, a.ownerId).repoPage(
     { name: a.login, admin: false, home: a.ownerId },
     after,
@@ -72,12 +73,13 @@ export async function narrowPage(
         (_, i) =>
           rank(roleOf({ ...me, chain: a.chain.slice(0, i + 1) }, policy)) ===
           rank(now),
-      )?.login ?? a.chain[a.chain.length - 1].login;
+      )?.login ?? lastLink.login;
     rows.push({ repo: r.name, was, now, by });
   }
+  const lastMine = mine.at(-1);
   return {
     rows,
-    next: page.length > NARROW_PAGE ? mine[mine.length - 1].name : null,
+    next: page.length > NARROW_PAGE && lastMine ? lastMine.name : null,
   };
 }
 

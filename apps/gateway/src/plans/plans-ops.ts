@@ -78,8 +78,13 @@ function currentPlan(
 ): { name: string; plan: Plan; grace: number } {
   const plans = plansOf(env)!;
   const own = PlansSql.selectAccount(sql, lc(account))?.plan;
-  const name = own && plans.plans[own] ? own : plans.default;
-  return { name, plan: plans.plans[name], grace: plans.grace };
+  const mine = own ? plans.plans[own] : undefined;
+  if (own && mine) return { name: own, plan: mine, grace: plans.grace };
+  // plansOf checked that the default names one of the plans.
+  const plan = plans.plans[plans.default];
+  if (!plan)
+    throw new Error(`PLANS: default plan ${plans.default} is not defined`);
+  return { name: plans.default, plan, grace: plans.grace };
 }
 
 /** Set the account's plan (billing, administrators). Setting the current plan changes nothing. */
@@ -517,6 +522,8 @@ function usageView(
   const m = PlansSql.selectMinutes(sql, lc(account), period);
   const row = PlansSql.selectAccount(sql, lc(account));
   const [y, mo] = period.split("-").map(Number);
+  if (y === undefined || mo === undefined)
+    throw new Error(`not a period: ${period}`);
   const l = plan.limits;
   return {
     account,

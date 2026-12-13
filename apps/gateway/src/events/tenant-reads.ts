@@ -142,7 +142,7 @@ const principalItem = (
   admin: !!a.admin,
   revoked: !!a.revoked,
   createdAt: a.created_at,
-  ...(repos ? { repos: repos as PrincipalItem["repos"] } : {}),
+  ...(repos ? { repos: repos as NonNullable<PrincipalItem["repos"]> } : {}),
 });
 
 /**
@@ -170,10 +170,10 @@ export async function principalsPage(
       sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) > ? ORDER BY lower(a.name) LIMIT ?`,
       params: [cursor, lim],
     });
+    const last = rows.at(-1);
     return {
       items: rows.map((a) => principalItem(a)),
-      next:
-        rows.length === lim ? rows[rows.length - 1].name.toLowerCase() : null,
+      next: rows.length === lim && last ? last.name.toLowerCase() : null,
     };
   }
   if (p.admin && org === null && only !== null) {
@@ -227,10 +227,8 @@ export async function principalsPage(
   const items = rows
     .map((a) => principalItem(a, byLogin.get(a.name.toLowerCase()) ?? []))
     .sort((x, y) => (x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1));
-  if (items.length > lim)
-    return {
-      items: items.slice(0, lim),
-      next: items[lim - 1].name.toLowerCase(),
-    };
+  const lastShown = items[lim - 1];
+  if (items.length > lim && lastShown)
+    return { items: items.slice(0, lim), next: lastShown.name.toLowerCase() };
   return { items, next: res.next };
 }

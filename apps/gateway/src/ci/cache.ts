@@ -617,19 +617,20 @@ export async function cacheInternal(
   const m = /^\/internal\/ci\/caches\/([^/]+)\/([^/]+)\/(\d+)(?:\/(.+))?$/.exec(
     url.pathname,
   );
-  if (!m) return bad(404, "not found");
-  const owner = decodeURIComponent(m[1]);
-  const name = decodeURIComponent(m[2]);
+  const [, o, n, job, tail] = m ?? [];
+  if (o === undefined || n === undefined) return bad(404, "not found");
+  const owner = decodeURIComponent(o);
+  const name = decodeURIComponent(n);
   const doName = repoDoName(owner, name);
   if (!doName || !scopeCovers(scope, doName))
     return bad(404, "repository not found");
   const full = fullName(owner, name);
-  const jobId = Number(m[3]);
+  const jobId = Number(job);
   // A runner's request: the job must be its dispatch's (scopeArgs).
   const scoped = scopedCi(env, doName, scope);
   const ci = (op: string, args: Record<string, unknown>) =>
     scoped(op, { repo: full, ...args }, { job: jobId });
-  const rest = m[4] ? m[4].split("/") : [];
+  const rest = tail ? tail.split("/") : [];
   const method = req.method;
 
   if (rest.length === 0 && method === "POST") {

@@ -149,9 +149,12 @@ export async function ciInternal(
       path,
     );
   if (g) {
+    const [, owner, name, op] = g;
+    if (owner === undefined || name === undefined)
+      return bad(404, "repository not found");
     const doName = repoDoName(
-      decodeURIComponent(g[1]),
-      decodeURIComponent(g[2]),
+      decodeURIComponent(owner),
+      decodeURIComponent(name),
     );
     if (!doName || !scopeCovers(scope, doName))
       return bad(404, "repository not found");
@@ -160,12 +163,12 @@ export async function ciInternal(
     if (!part) return bad(404, "repository not found");
     const ref = repoRef(parseRepo(doName)!, part.id);
     // Read-only: the runner checks out; it never pushes through this door.
-    if (g[3] === "info/refs" && m === "GET") {
+    if (op === "info/refs" && m === "GET") {
       if (url.searchParams.get("service") !== "git-upload-pack")
         return new Response("read-only: upload-pack only\n", { status: 403 });
       return infoRefs(env, ref, "git-upload-pack", wantsV2(req));
     }
-    if (g[3] === "git-upload-pack" && m === "POST")
+    if (op === "git-upload-pack" && m === "POST")
       return uploadPack(env, ref, req);
     return bad(404, "not found");
   }
@@ -175,9 +178,12 @@ export async function ciInternal(
   const w =
     /^\/internal\/ci\/workflows\/([^/]+)\/([^/]+)\/([0-9a-f]{40})$/.exec(path);
   if (w && m === "GET") {
+    const [, owner, name, commit] = w;
+    if (owner === undefined || name === undefined || commit === undefined)
+      return bad(404, "repository not found");
     const doName = repoDoName(
-      decodeURIComponent(w[1]),
-      decodeURIComponent(w[2]),
+      decodeURIComponent(owner),
+      decodeURIComponent(name),
     );
     if (!doName || !scopeCovers(scope, doName))
       return bad(404, "repository not found");
@@ -187,9 +193,7 @@ export async function ciInternal(
     const ref = repoRef(parseRepo(doName)!, part.id);
     // The pack list, not state(): state() reads every ref (code-lead; as receivePack, #98).
     const packs = (await stub.packList()).map((p) => p.key);
-    const res = await codeEngine(env, ref.key, "workflows", packs, {
-      commit: w[3],
-    });
+    const res = await codeEngine(env, ref.key, "workflows", packs, { commit });
     if (!res.ok)
       return bad(res.status === 404 ? 404 : 502, `engine: ${res.status}`);
     return new Response(res.body, {
@@ -304,6 +308,8 @@ export async function ciInternal(
     );
   if (j) {
     const [, kind, owner, name, idStr, seqStr] = j;
+    if (owner === undefined || name === undefined)
+      return bad(404, "repository not found");
     const doName = repoDoName(
       decodeURIComponent(owner),
       decodeURIComponent(name),

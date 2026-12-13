@@ -139,6 +139,15 @@ export function issueEventJson(
   live?: Map<number, IssueData>,
 ) {
   const d = JSON.parse(e.data) as Record<string, unknown>;
+  // A rename's `changes: {title: {from}}`.
+  const renamed =
+    typeof d.changes === "object" && d.changes !== null && "title" in d.changes
+      ? d.changes.title
+      : undefined;
+  const renamedFrom =
+    typeof renamed === "object" && renamed !== null && "from" in renamed
+      ? renamed.from
+      : undefined;
   return {
     id: e.id,
     node_id: btoa(`IE_${e.id}`),
@@ -176,13 +185,7 @@ export function issueEventJson(
           ),
         }
       : {}),
-    ...(d.changes && (d.changes as Record<string, unknown>).title
-      ? {
-          rename: {
-            from: (d.changes as Record<string, { from: string }>).title.from,
-          },
-        }
-      : {}),
+    ...(renamed ? { rename: { from: renamedFrom } } : {}),
     ...(d.milestone !== undefined
       ? { milestone: { number: d.milestone } }
       : {}),
@@ -270,6 +273,8 @@ function crossSource(c: C, s: CrossSource, live?: Map<number, IssueData>) {
   const enc = s.repo.split("/").map(encodeURIComponent).join("/");
   const api = `${c.origin}/api/v3/repos/${enc}`;
   const [owner, name] = s.repo.split("/");
+  if (owner === undefined || name === undefined)
+    throw new Error(`cross-reference source ${s.repo} is not owner/name`);
   // From this repository: GitHub's whole issue as it is now (state, state_reason, closed_at, and
   // a pull request's merged_at), so a reader can tell the reference has since merged or closed.
   const now = live?.get(s.number);

@@ -7,14 +7,7 @@ import type * as SignIn from "./signin/signin";
 import { settingsFrom } from "./signin/signin-ops";
 import { MAX_IDENTITIES } from "./signin/signin-sql";
 import { registry } from "./env";
-import type {
-  AccountItem,
-  AccountRef,
-  Principal,
-  PrincipalItem,
-  Role,
-  Written,
-} from "./registry";
+import type { AccountItem, AccountRef, Written } from "./registry";
 import type { RepoListItem } from "./events/feed";
 
 /** At most this many logins per lookup (callers page above it). */
@@ -297,6 +290,10 @@ export async function ownersAndAdmins(
         : []),
     ]);
     const [t, a] = res;
+    if (!t || !a)
+      throw new Error(
+        "ownersAndAdmins: the batch answered fewer than its two queries",
+      );
     const w = g.length ? res[2] : undefined;
     const h = m.length ? res[heirsAt] : undefined;
     const heirs = new Map<string, string>();
