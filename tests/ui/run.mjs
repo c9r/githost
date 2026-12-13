@@ -160,7 +160,7 @@ try {
   const st = RULE || flag("--no-selftest") ? [] : await selfTest(browser);
   for (const f of st) console.log(`FAIL self-test: ${f}`);
   failures += st.length;
-  if (!RULE && !flag("--no-selftest")) say(st.length ? "self-test FAILED" : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark 3px below its name's middle, a count 3px low, an icon 3px low, a label centered on a chip in a row, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
+  if (!RULE && !flag("--no-selftest")) say(st.length ? "self-test FAILED" : "self-test passed: a name 3px low, an ellipsis ref off its baseline, a mark's letter 3px below its name's baseline, a count 3px low, an icon 3px low, a label centered on a chip in a row, a page wider than its viewport, a 1px shift and a faint fill each fail; a planted late raster is retaken, a page that never settles fails capture; clean controls pass");
 
   // 2. A seeded host.
   if (!BASE) {

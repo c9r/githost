@@ -211,6 +211,16 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
     const f = fs[0];
     // A name that wraps: the mark goes with the whole block, not one line of it.
     if (!f || fs.some((q) => Math.abs(q.rect.top - f.rect.top) > 1)) continue;
+    // A mark with a letter sits by its letter: the letter on the name's baseline (docs/UI.md
+    // "Baselines"), within `tolerance`. A mark without one (a picture) centers on the cap height.
+    const letter = [...mark.childNodes].length ? (() => { const w = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT); for (let x = w.nextNode(); x; x = w.nextNode()) if (x.nodeValue.trim()) return x; return null; })() : null;
+    const lf = letter && measured.has(letter) ? fragment(letter) : null;
+    if (lf) {
+      const offset = Math.round((lf.baseline - f.baseline) * 100) / 100;
+      if (debug || Math.abs(offset) > tolerance)
+        out.push({ selector: describe(mark), text: `mark's letter beside "${t.nodeValue.trim().slice(0, 30)}"`, offset, ok: Math.abs(offset) <= tolerance });
+      continue;
+    }
     const m = mark.getBoundingClientRect();
     const offset = Math.round(((m.top + m.bottom) / 2 - (f.baseline - capHeight(t.parentElement) / 2)) * 100) / 100;
     if (debug || Math.abs(offset) > markTolerance)
