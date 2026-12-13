@@ -1,14 +1,25 @@
 // tests/gh: gh run list / view / view --log / watch / rerun, on githost's CI (docs/CI.md).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { GhCtx } from "./types.ts";
 
-export default async function run({ R, tmp, admin, mkAgent, ghUser, check, expect, eq }) {
+/** The fields of a workflow run these checks read. */
+interface WorkflowRun {
+  id: number;
+  conclusion: string | null;
+  status: string;
+  run_attempt: number;
+}
+
+export default async function run(t: GhCtx) {
+  const { R, tmp, admin, mkAgent, ghUser, check, eq } = t;
+  const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("ugina"));
   const olga = ghUser(await mkAgent("uolga"));
   const name = `run-${R}`;
   const full = `acceptance/${name}`;
   await admin("POST", "/acceptance/repos", { name, writers: [gina.agent.name], readers: [] });
-  const rest = async (path) => JSON.parse((await gina.gh(["api", path])).stdout);
+  const rest = async <T = unknown>(path: string): Promise<T> => JSON.parse((await gina.gh(["api", path])).stdout) as T;
   const dir = join(tmp, `run-${name}`);
   mkdirSync(join(dir, ".github/workflows"), { recursive: true });
   gina.git(["init", "-q", "-b", "main"], dir);
@@ -19,16 +30,16 @@ export default async function run({ R, tmp, admin, mkAgent, ghUser, check, expec
   gina.git(["add", "."], dir);
   gina.git(["commit", "-qm", "ci"], dir);
   gina.git(["push", "-q", `http://github.localhost/${full}.git`, "main"], dir);
-  const until = async (f, what, ms = 120_000) => {
+  const until = async <T>(f: () => Promise<T>, what: string, ms = 120_000) => {
     const t = Date.now();
     for (;;) {
       const v = await f();
-      if (v) return v;
+      if (v) return v as Exclude<T, false | null | undefined>;
       if (Date.now() - t > ms) throw new Error(`${what}: not after ${ms / 1000} s`);
       await new Promise((r) => setTimeout(r, 500));
     }
   };
-  const runs = await until(async () => (await rest(`repos/${full}/actions/runs`)).workflow_runs.at(0), "the push's run");
+  const runs = await until(async () => (await rest<{ workflow_runs: WorkflowRun[] }>(`repos/${full}/actions/runs`)).workflow_runs.at(0), "the push's run");
   const id = String(runs.id);
 
   await check("gh run list: the push's run", async () => {
@@ -41,7 +52,7 @@ export default async function run({ R, tmp, admin, mkAgent, ghUser, check, expec
     const r = await gina.gh(["run", "watch", id, "-R", full, "--exit-status", "-i", "1"]);
     // --exit-status: gh exits non-zero unless the run succeeded (gh() rejects on that).
     expect(r.stdout.includes("build (ID") && r.stdout.includes("✓ main CI"), `watch:\n${r.stdout.slice(-800)}`);
-    eq((await rest(`repos/${full}/actions/runs/${id}`)).conclusion, "success", "conclusion");
+    eq((await rest<WorkflowRun>(`repos/${full}/actions/runs/${id}`)).conclusion, "success", "conclusion");
   });
   await check("gh run view: the run and its job; --log has the step's output", async () => {
     const v = await gina.gh(["run", "view", id, "-R", full]);
@@ -52,7 +63,7 @@ export default async function run({ R, tmp, admin, mkAgent, ghUser, check, expec
   await check("gh run rerun: a second attempt, which succeeds", async () => {
     await gina.gh(["run", "rerun", id, "-R", full]);
     const r = await until(async () => {
-      const x = await rest(`repos/${full}/actions/runs/${id}`);
+      const x = await rest<WorkflowRun>(`repos/${full}/actions/runs/${id}`);
       return x.run_attempt === 2 && x.status === "completed" && x;
     }, "attempt 2 completed");
     eq(r.conclusion, "success", "attempt 2");

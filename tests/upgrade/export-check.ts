@@ -6,10 +6,18 @@
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { backupAll, client, exportAccounts, exportRepo, restoreAll, restoreRepo, verifyExport } from "../../scripts/backup.ts";
+import type { Client } from "../../scripts/backup.ts";
+import type { Manifest, SeedPrincipal } from "./seed.ts";
 import { compare, snapshot } from "./snapshot.ts";
+import type { Snapshot } from "./snapshot.ts";
+
+/** An account as GET /api/v3/users/:login answers (the fields read here). */
+interface Tree { chain?: { login: string }[]; grant?: { repositories?: string[] } }
+/** A line of an accounts file (the fields read here). */
+interface AccountLine { login: string; identities?: unknown[]; signin?: { invites?: { usedBy?: string }[] } }
 
 /** The seed's grants on upa (seed.ts): a restore keeps the target's access, so they're granted again. */
-const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "write", rot: "read" };
+const GRANTS: Record<string, string> = { "bot-a": "write", "bot-b": "write", hal: "write", rot: "read" };
 
 /**
  * What legitimately differs in a restored copy, beside its name: its own repository id, its
@@ -25,33 +33,33 @@ const GRANTS = { "bot-a": "write", "bot-b": "write", hal: "write", rot: "read" }
 const DIFFERS = [/\.id$/, /\.node_id$/, /\.check_suite_node_id$/, /^repos\.upa\.(hooks|hook)\b/, /\.(pushed_at|updated_at)$/];
 
 /** `manifest` with upa pointing at `name`, and only upa. */
-function aimed(manifest, name, principals = manifest.principals) {
+function aimed(manifest: Manifest, name: string, principals: Record<string, SeedPrincipal> = manifest.principals): Manifest {
   const repos = { upa: { ...manifest.repos.upa, name, full: `acceptance/${name}`, api: name, v3: `/api/v3/repos/acceptance/${name}`, git: name } };
   return { ...manifest, principals, repos };
 }
 
 /** A copy's snapshot of upa, its own name and URLs read as the original's. */
-function asOriginal(snap, name) {
+function asOriginal(snap: Snapshot, name: string): Record<string, unknown> {
   return JSON.parse(JSON.stringify(snap.repos.upa).replace(new RegExp(`\\b${name}\\b`, "g"), "upa"));
 }
 
 /** Lists of accounts come in account-id order, and another instance has its own ids: order by login. */
-function byLogin(snap) {
+function byLogin(snap: Record<string, unknown>): Record<string, unknown> {
   const out = JSON.parse(JSON.stringify(snap));
   // Matched by login, not by the instance's ids (which DIFFERS ignores anyway).
   for (const k of ["collaborators", "assignees"])
-    if (Array.isArray(out[k])) out[k] = out[k].map(({ id, node_id, ...rest }) => rest).sort((a, b) => String(a.login).localeCompare(String(b.login)));
+    if (Array.isArray(out[k])) out[k] = out[k].map(({ id, node_id, ...rest }: { id: unknown; node_id: unknown; login?: unknown }) => rest).sort((a: { login?: unknown }, b: { login?: unknown }) => String(a.login).localeCompare(String(b.login)));
   return out;
 }
 
-function differences(want, got) {
+function differences(want: Record<string, unknown>, got: Record<string, unknown>): string[] {
   want = byLogin(want);
   got = byLogin(got);
   return compare({ repos: { upa: want } }, { repos: { upa: got } }).filter((d) => !DIFFERS.some((re) => re.test(d.split(":")[0])));
 }
 
-export async function exportRestoreCheck({ base, admin, manifest, work, serveEmpty }) {
-  const problems = [];
+export async function exportRestoreCheck({ base, admin, manifest, work, serveEmpty }: { base: string; admin: string; manifest: Manifest; work: string; serveEmpty: () => Promise<{ base: string; stop: () => Promise<void> }> }): Promise<string[]> {
+  const problems: string[] = [];
   const c = client(base, admin);
   const one = aimed(manifest, "upa");
   const want = (await snapshot({ base, admin, manifest: one, work: join(work, "snap-original") })).repos.upa;
@@ -64,9 +72,9 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
   if (bad.length) return [`the export isn't whole: ${bad.join("; ")}`];
 
   // A person (or an agent no one here owns) is invited, and accepts with their own token (threat review H6).
-  const grant = async (cl, name, at, principals) => {
+  const grant = async (cl: Client, name: string, at: string, principals: Record<string, SeedPrincipal>) => {
     for (const [who, role] of Object.entries(GRANTS)) {
-      const r = await cl.json("PUT", `/api/repos/${name}/grants/${who}`, { body: { role } });
+      const r = await cl.json<{ invitation?: { id: number } } | null>("PUT", `/api/repos/${name}/grants/${who}`, { body: { role } });
       if (r?.invitation) await client(at, principals[who].token).json("PATCH", `/api/v3/user/repository_invitations/${r.invitation.id}`);
     }
   };
@@ -94,10 +102,10 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
   // backup says so.
   const halC = client(base, manifest.principals.hal.token);
   await halC.json("POST", "/api/v3/user/agents", { body: { login: "tr-lead" } });
-  const leadC = client(base, (await c.json("POST", "/api/principals/tr-lead/token")).token);
+  const leadC = client(base, (await c.json<{ token: string }>("POST", "/api/principals/tr-lead/token")).token);
   await leadC.json("POST", "/api/v3/user/agents", { body: { login: "tr-kid", grant: { permissions: { contents: "read", metadata: "read" }, repositories: ["acceptance/upa"] } } });
   await halC.json("POST", "/api/v3/orgs/uporg/agents", { body: { login: "tr-org" } });
-  for (const t0 = Date.now(); (await c.json("GET", "/api/admin/accounts/bot-b")).creator !== "hal"; ) {
+  for (const t0 = Date.now(); (await c.json<{ creator?: string }>("GET", "/api/admin/accounts/bot-b")).creator !== "hal"; ) {
     if (Date.now() - t0 > 15_000) {
       problems.push("bot-b: its alarm didn't record hal as its creator within 15 s");
       break;
@@ -126,17 +134,17 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
     for (const name of b.done) if (!r.done.includes(name)) problems.push(`restore-all: ${name} not restored`);
 
     // The accounts, as exported again from there: the same, but for ids and creation times.
-    const lines = (f) => readFileSync(f, "utf8").split("\n").filter(Boolean).slice(1).map((l) => JSON.parse(l));
+    const lines = (f: string): AccountLine[] => readFileSync(f, "utf8").split("\n").filter(Boolean).slice(1).map((l) => JSON.parse(l));
     await exportAccounts(o, join(work, "accounts-other.jsonl"));
-    const strip = (a) => JSON.stringify({ ...a, id: undefined, createdAt: undefined });
-    const theirs = new Map(lines(join(work, "accounts-other.jsonl")).map((a) => [a.login, a]));
+    const strip = (a: AccountLine) => JSON.stringify({ ...a, id: undefined, createdAt: undefined });
+    const theirs = new Map<string, AccountLine>(lines(join(work, "accounts-other.jsonl")).map((a) => [a.login, a]));
     for (const a of lines(join(all, "accounts.jsonl")))
       if (!theirs.has(a.login)) problems.push(`accounts: ${a.login} not restored`);
-      else if (strip(a) !== strip(theirs.get(a.login))) problems.push(`accounts: ${a.login} differs:\n    was   ${strip(a)}\n    is    ${strip(theirs.get(a.login))}`);
+      else if (strip(a) !== strip(theirs.get(a.login)!)) problems.push(`accounts: ${a.login} differs:\n    was   ${strip(a)}\n    is    ${strip(theirs.get(a.login)!)}`);
 
     // The tree came back no wider: each agent's creator, chain and grant as they were (the accounts
     // compare above holds creator and grant by name), and tr-kid reaches upa alone.
-    const tree = (l) => o.json("GET", `/api/v3/users/${l}`);
+    const tree = (l: string) => o.json<Tree>("GET", `/api/v3/users/${l}`);
     const kid = await tree("tr-kid");
     if (JSON.stringify(kid.chain?.map((x) => x.login)) !== JSON.stringify(["tr-lead", "hal"])) problems.push(`restored on another instance: tr-kid's chain is ${JSON.stringify(kid.chain)}`);
     if (JSON.stringify(kid.grant?.repositories) !== JSON.stringify(["acceptance/upa"])) problems.push(`restored on another instance: tr-kid's grant is ${JSON.stringify(kid.grant)}`);
@@ -145,26 +153,26 @@ export async function exportRestoreCheck({ base, admin, manifest, work, serveEmp
     const botb = await tree("bot-b");
     if (JSON.stringify(botb.chain?.map((x) => x.login)) !== JSON.stringify(["hal"])) problems.push(`restored on another instance: bot-b's chain is ${JSON.stringify(botb.chain)}`);
 
-    const head = (f) => JSON.parse(readFileSync(f, "utf8").split("\n")[0]).signin;
+    const head = (f: string): AccountLine["signin"] => JSON.parse(readFileSync(f, "utf8").split("\n")[0]).signin;
     const [was, is] = [head(join(all, "accounts.jsonl")), head(join(work, "accounts-other.jsonl"))];
     if (!was?.invites?.some((i) => i.usedBy === "upid")) problems.push(`sign-in: the export's invites lack the used one (${JSON.stringify(was)})`);
     if (JSON.stringify(was) !== JSON.stringify(is)) problems.push(`sign-in settings differ:\n    was   ${JSON.stringify(was)}\n    is    ${JSON.stringify(is)}`);
     if (!lines(join(work, "accounts-other.jsonl")).find((a) => a.login === "upid")?.identities?.length) problems.push("sign-in: upid's identity not restored");
 
-    const principals = {};
+    const principals: Record<string, SeedPrincipal> = {};
     for (const [name, p] of Object.entries(manifest.principals)) {
       if (p.revoked) {
         principals[name] = { ...p, token: "ghp_none" }; // revoked there too: no token works, as here
         continue;
       }
-      const t = await o.json("POST", `/api/principals/${encodeURIComponent(name)}/token`);
+      const t = await o.json<{ token: string }>("POST", `/api/principals/${encodeURIComponent(name)}/token`);
       // Reads that used a fine-grained token use the account's own token there.
       principals[name] = { ...p, token: t.token, oldToken: "ghp_none", ...(p.fineGrained ? { fineGrained: { ...p.fineGrained, token: t.token } } : {}) };
     }
     const there = await snapshot({ base: other.base, admin, manifest: aimed(manifest, "upa", principals), work: join(work, "snap-other") });
     for (const d of differences(want, there.repos.upa)) problems.push(`restored on another instance: ${d}`);
     // An org repository's team grant came back by slug (regrant).
-    const svc = await o.json("GET", "/api/orgs/uporg/teams/core/repos");
+    const svc = await o.json<{ repo: string }[]>("GET", "/api/orgs/uporg/teams/core/repos");
     if (!svc.some((x) => x.repo.toLowerCase() === "uporg/svc")) problems.push(`restored on another instance: team core has no grant on uporg/svc (${JSON.stringify(svc)})`);
   } finally {
     await other.stop();

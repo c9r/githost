@@ -5,8 +5,8 @@ import { branchTitle, proposalDefaults, recentPushes, RECENT_MS } from "../src/l
 
 const now = 1_800_000_000_000;
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), Z = "0".repeat(40);
-const push = (ref, agent, nw, ago, on_behalf_of = null, kind = "agent") => ({ agent, kind, ref: `refs/heads/${ref}`, old: Z, new: nw, at: now - ago, on_behalf_of });
-const refs = (m) => Object.entries(m).map(([n, oid]) => ({ name: `refs/heads/${n}`, oid }));
+const push = (ref: string, agent: string, nw: string, ago: number, on_behalf_of: { login: string } | null = null, kind = "agent") => ({ agent, kind, ref: `refs/heads/${ref}`, old: Z, new: nw, at: now - ago, on_behalf_of });
+const refs = (m: Record<string, string>) => Object.entries(m).map(([n, oid]) => ({ name: `refs/heads/${n}`, oid }));
 
 test("the viewer's own push and their agent's push on their behalf are offered, newest first", () => {
   const log = [push("mine", "rhea", A, 60_000, null, "human"), push("scouted", "rhea-scout", B, 120_000, { login: "rhea" }), push("theirs", "other", C, 1000)];

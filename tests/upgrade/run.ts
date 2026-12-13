@@ -27,6 +27,9 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes } from "node:crypto";
+import type { ChildProcess } from "node:child_process";
+import type { Manifest } from "./seed.ts";
+import type { Snapshot } from "./snapshot.ts";
 import { servePort } from "../port.ts";
 import { seed } from "./seed.ts";
 import { snapshot, compare } from "./snapshot.ts";
@@ -36,7 +39,7 @@ import { exportRestoreCheck } from "./export-check.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
-const { commit, back } = JSON.parse(readFileSync(join(here, "baseline.json"), "utf8"));
+const { commit, back } = JSON.parse(readFileSync(join(here, "baseline.json"), "utf8")) as { commit: string; back?: { for?: string; skip?: string } };
 // A contract release's pin may skip the rollback check (step 3), with its reason, for exactly that
 // baseline: a re-pin that forgets to remove it fails rather than skipping for ever.
 if (back !== undefined && back?.for !== commit) {
@@ -48,17 +51,17 @@ const cache = resolve(process.env.GITHOST_UPGRADE_CACHE || join(targetDir, "upgr
 const old = join(cache, commit);
 const work = mkdtempSync(join(tmpdir(), "githost-upgrade-"));
 const TOKEN = randomBytes(16).toString("hex");
-const log = (s) => process.stderr.write(`[upgrade] ${s}\n`);
-const since = (t0) => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
-const serves = new Set();
+const log = (s: string) => process.stderr.write(`[upgrade] ${s}\n`);
+const since = (t0: number) => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+const serves = new Set<ChildProcess>();
 
-function sh(cmd, args, opts = {}) {
+function sh(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
   log(`${opts.cwd ?? root}$ ${cmd} ${args.join(" ")}`);
   execFileSync(cmd, args, { stdio: ["ignore", "inherit", "inherit"], ...opts });
 }
 
 /** A directory lock beside `dir` (mkdir is atomic); a lock whose owner died is taken over. */
-async function locked(dir, fn) {
+async function locked(dir: string, fn: () => Promise<void>) {
   const lock = `${dir}.lock`;
   mkdirSync(dirname(lock), { recursive: true });
   for (let said = false; ; ) {
@@ -67,7 +70,7 @@ async function locked(dir, fn) {
       writeFileSync(join(lock, "pid"), String(process.pid));
       break;
     } catch (e) {
-      if (e.code !== "EEXIST") throw e;
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       let pid = 0;
       try {
         pid = Number(readFileSync(join(lock, "pid"), "utf8"));
@@ -76,7 +79,7 @@ async function locked(dir, fn) {
       try {
         if (pid) process.kill(pid, 0), (alive = true);
       } catch (k) {
-        alive = k.code === "EPERM";
+        alive = (k as NodeJS.ErrnoException).code === "EPERM";
       }
       if (!alive) rmSync(lock, { recursive: true, force: true });
       else {
@@ -93,7 +96,7 @@ async function locked(dir, fn) {
 }
 
 /** A script of the githost at `tree`: .ts since step 1 of the TypeScript change, .mjs before it (the baseline). */
-const script = (tree, name) => (existsSync(join(tree, `scripts/${name}.ts`)) ? `scripts/${name}.ts` : `scripts/${name}.mjs`);
+const script = (tree: string, name: string) => (existsSync(join(tree, `scripts/${name}.ts`)) ? `scripts/${name}.ts` : `scripts/${name}.mjs`);
 
 /** The baseline checked out, installed and built (once per machine per baseline). */
 async function prepareBaseline() {
@@ -106,7 +109,7 @@ async function prepareBaseline() {
     log(`building baseline ${commit} in ${old} (once per machine; minutes)`);
     execFileSync("sh", ["-c", `git archive --format=tar ${commit} | tar -x -C "${old}"`], { cwd: root, stdio: "inherit" });
     // Its own cargo target, shared by every baseline, so dependencies build once.
-    const env = { ...process.env, CARGO_TARGET_DIR: join(cache, "target"), GITHOST_SKIP_PREBUILD: "1" };
+    const env: NodeJS.ProcessEnv = { ...process.env, CARGO_TARGET_DIR: join(cache, "target"), GITHOST_SKIP_PREBUILD: "1" };
     delete env.GITHOST_PREBUILT;
     sh("pnpm", ["install", "--frozen-lockfile", "--offline"], { cwd: old, env });
     sh(process.execPath, [script(old, "build")], { cwd: old, env });
@@ -116,9 +119,9 @@ async function prepareBaseline() {
 }
 
 /** Serve `checkout` on `state`; resolves to {base, stop} once it prints "ready". */
-async function serve(checkout, state, label) {
+async function serve(checkout: string, state: string, label: string): Promise<{ base: string; stop: () => Promise<void> }> {
   const port = await servePort();
-  const env = { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_STATE_DIR: state };
+  const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_STATE_DIR: state };
   if (checkout !== root) {
     delete env.GITHOST_PREBUILT;
     env.CARGO_TARGET_DIR = join(cache, "target");
@@ -127,7 +130,7 @@ async function serve(checkout, state, label) {
   const child = spawn(process.execPath, [script(checkout, "serve")], { cwd: checkout, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   serves.add(child);
   const t0 = performance.now();
-  await new Promise((ok, fail) => {
+  await new Promise<void>((ok, fail) => {
     const timer = setTimeout(() => fail(new Error(`${label}: no "ready" in 15 min (log ${logPath})`)), 15 * 60_000);
     for (const s of [child.stdout, child.stderr])
       createInterface({ input: s }).on("line", (l) => {
@@ -138,7 +141,7 @@ async function serve(checkout, state, label) {
   });
   log(`${label}: serving on ${port} after ${since(t0)}`);
   const stop = () =>
-    new Promise((done) => {
+    new Promise<void>((done) => {
       serves.delete(child);
       if (child.exitCode !== null || child.signalCode !== null) return done();
       child.removeAllListeners("exit");
@@ -148,9 +151,9 @@ async function serve(checkout, state, label) {
     });
   return { base: `http://127.0.0.1:${port}`, stop };
 }
-function killGroup(c, sig) {
+function killGroup(c: ChildProcess, sig: NodeJS.Signals) {
   try {
-    process.kill(-c.pid, sig);
+    process.kill(-c.pid!, sig);
   } catch {}
 }
 
@@ -166,8 +169,8 @@ async function seeded() {
   // A seed taken while its workflow run was still moving would differ from every later snapshot
   // (its waiting_for_runner tries, its check run's status): never trust one, seed again.
   const unfinished = () => {
-    const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
-    return m.incomplete || m.notes?.some((n) => /^workflow run not completed/.test(n));
+    const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
+    return m.incomplete || m.notes?.some((n: string) => /^workflow run not completed/.test(n));
   };
   const good = () => existsSync(join(dir, "snapshot.json")) && !unfinished();
   if (good()) return dir;
@@ -180,7 +183,7 @@ async function seeded() {
     const state = join(tmp, "state");
     mkdirSync(state, { recursive: true });
     const host = await serve(old, state, "baseline-seed");
-    let manifest, snap;
+    let manifest: Manifest, snap: Snapshot;
     try {
       manifest = await seed({ base: host.base, admin: TOKEN, work: join(tmp, "git") });
       if (manifest.incomplete) throw new Error(`the baseline's seed didn't finish its workflow run (${manifest.incomplete}); nothing cached, run again when the machine is less loaded`);
@@ -201,8 +204,8 @@ async function seeded() {
   return dir;
 }
 
-const failures = [];
-function check(what, diffs) {
+const failures: string[] = [];
+function check(what: string, diffs: string[]) {
   if (diffs.length) {
     failures.push(`${what}:\n  ${diffs.slice(0, 40).join("\n  ")}${diffs.length > 40 ? `\n  … and ${diffs.length - 40} more` : ""}`);
     log(`FAIL ${what} (${diffs.length})`);
@@ -214,8 +217,8 @@ async function main() {
   log(`baseline ${commit}; cache ${cache}`);
   await prepareBaseline();
   const dir = await seeded();
-  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
-  const before = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
+  const before = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")) as Snapshot;
   const state = join(work, "state");
   cpSync(join(dir, "state"), state, { recursive: true });
 
@@ -259,7 +262,7 @@ async function main() {
 }
 
 async function cleanup() {
-  await Promise.all([...serves].map((c) => new Promise((done) => (c.once("exit", done), killGroup(c, "SIGTERM"), setTimeout(done, 30_000)))));
+  await Promise.all([...serves].map((c) => new Promise<void>((done) => (c.once("exit", () => done()), killGroup(c, "SIGTERM"), setTimeout(done, 30_000)))));
 }
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"])
   process.on(sig, async () => {
@@ -271,7 +274,7 @@ for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"])
 try {
   await main();
 } catch (e) {
-  failures.push(`error: ${e.stack ?? e}`);
+  failures.push(`error: ${(e as Error).stack ?? e}`);
 }
 await cleanup();
 if (failures.length) {

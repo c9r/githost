@@ -1,5 +1,9 @@
 // tests/gh: `gh api`, REST and GraphQL, as an agent; readers and outsiders see what they should.
-export default async function api({ R, admin, mkAgent, ghUser, check, checkUnlessPending, expect, eq }) {
+import type { GhCtx } from "./types.ts";
+
+export default async function api(t: GhCtx) {
+  const { R, admin, mkAgent, ghUser, check, checkUnlessPending, eq } = t;
+  const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("gina"));
   const olga = ghUser(await mkAgent("olga"));
   const name = `api-${R}`;
@@ -24,7 +28,7 @@ export default async function api({ R, admin, mkAgent, ghUser, check, checkUnles
   });
   await check("gh api: POST with -f fields (a repository of the agent's own), then PATCH it", async () => {
     const own = `own-${R}`;
-    const made = JSON.parse((await gina.gh(["api", "user/repos", "-f", `name=${own}`, "-F", "private=true"])).stdout);
+    const made = JSON.parse((await gina.gh(["api", "user/repos", "-f", `name=${own}`, "-F", "private=true"])).stdout) as { full_name: string; private: boolean };
     eq([made.full_name, made.private], [`${gina.agent.name}/${own}`, true], "created");
     await gina.gh(["api", "-X", "PATCH", `repos/${made.full_name}`, "-f", "description=made by gh"]);
     const r = await gina.gh(["api", `repos/${made.full_name}`, "--jq", ".description"]);

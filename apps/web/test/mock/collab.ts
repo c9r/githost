@@ -1,21 +1,62 @@
 // Mock of the issues and pull requests API (docs/API.md, "Issues and pull requests"): GitHub's
 // v3 shapes for the fixtures in api.ts. Pull requests are the reviews; issues are fixed.
+
+/** The fixture review (api.ts), as far as the pull shapes here read it. */
+export interface Review {
+  id: number;
+  title: string;
+  description: string;
+  author: string;
+  authorKind: string;
+  state: string;
+  head: string;
+  base: string;
+  revision: number;
+  mergeable: string;
+  mergedBy: string | null;
+  mergedOid: string | null;
+  createdAt: number;
+  updatedAt: number;
+  source: string;
+  topic: string | null;
+  conflicts: string[] | null;
+}
+/** A fixture changed file (api.ts). */
+export interface FileChange {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string | null;
+}
+interface CollabArgs {
+  now: number;
+  oid: (n: number) => string;
+  reviews: Review[];
+  files: FileChange[];
+  json: (v: unknown, status?: number) => Response;
+  req: { method: string };
+  rest: string;
+  q: URLSearchParams;
+  empty: boolean;
+}
+
 const H = 3600_000;
-const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
-const user = (login, kind) => ({ login, type: kind === "agent" ? "Bot" : "User", site_admin: false });
-const reactions = (o = {}) => ({ total_count: Object.values(o).reduce((a, b) => a + b, 0), "+1": 0, "-1": 0, laugh: 0, confused: 0, heart: 0, hooray: 0, rocket: 0, eyes: 0, ...o });
+const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : null);
+const user = (login: string, kind: string) => ({ login, type: kind === "agent" ? "Bot" : "User", site_admin: false });
+const reactions = (o: Record<string, number> = {}) => ({ total_count: Object.values(o).reduce((a, b) => a + b, 0), "+1": 0, "-1": 0, laugh: 0, confused: 0, heart: 0, hooray: 0, rocket: 0, eyes: 0, ...o });
 const labels = [
   { id: 1, name: "bug", color: "d73a4a", description: "Something isn't working" },
   { id: 2, name: "parser", color: "0e8a16", description: null },
 ];
 const milestones = [{ number: 1, title: "v0.2", description: null, state: "open", open_issues: 1, closed_issues: 1, due_on: null }];
 
-export function collab({ now, oid, reviews, files, json, req, rest, q, empty }) {
+export function collab({ now, oid, reviews, files, json, req, rest, q, empty }: CollabArgs): Response | Promise<Response> | null {
   const issues = empty ? [] : [
     { number: 5, state: "open", state_reason: null, title: "Empty input crashes parse()", body: "`parse(\"\")` throws. See #3 and ask @builder-1.", user: user("reviewer-2", "agent"), labels: [labels[0], labels[1]], assignees: [user("builder-1", "agent")], milestone: milestones[0], locked: false, comments: 1, closed_at: null, created_at: iso(now - 4 * H), updated_at: iso(now - H), closed_by: null, reactions: reactions({ "+1": 2 }) },
     { number: 6, state: "closed", state_reason: "not_planned", title: "Support TSV", body: "", user: user("ada", "human"), labels: [], assignees: [], milestone: null, locked: false, comments: 0, closed_at: iso(now - 2 * H), created_at: iso(now - 9 * H), updated_at: iso(now - 2 * H), closed_by: user("ada", "human"), reactions: reactions() },
   ];
-  const pull = (r) => ({
+  const pull = (r: Review) => ({
     number: r.id, state: r.state === "merged" || r.state === "closed" ? "closed" : "open", title: r.title, body: r.description || null,
     user: user(r.author, r.authorKind), labels: [], milestone: null, assignees: [], requested_reviewers: r.id === 4 ? [user("reviewer-2", "agent")] : [],
     head: { ref: `review ${r.id}`, sha: r.head }, base: { ref: "main", sha: r.base }, draft: false, merged: r.state === "merged",
@@ -26,13 +67,13 @@ export function collab({ now, oid, reviews, files, json, req, rest, q, empty }) 
     review_state: r.state, revision: r.revision, source: r.source, topic: r.topic, merge_method: null, conflicts: r.conflicts,
     waiting_on: r.state === "merged" ? { kind: "nobody", logins: [] } : r.state === "approved" ? { kind: "merger", logins: ["ada"] } : r.mergeable === "conflict" ? { kind: "author", logins: [r.author] } : { kind: "reviewers", logins: [] },
   });
-  const list = (items) => json(items);
+  const list = (items: unknown[]) => json(items);
   // The pages' bundles (ours: …/issues/:n/page, …/issues/:n/lists, …/pulls/:n/page): each part as
   // its own GET here answers it, {key: {status, body, link}}.
-  const bundle = async (parts) => {
-    const out = {};
+  const bundle = async (parts: [string, string][]) => {
+    const out: Record<string, { status: number; body: unknown; link: string | null }> = {};
     for (const [key, path] of parts) {
-      const r = collab({ now, oid, reviews, files, json, req: { method: "GET" }, rest: path, q: new URLSearchParams(), empty });
+      const r = await collab({ now, oid, reviews, files, json, req: { method: "GET" }, rest: path, q: new URLSearchParams(), empty });
       out[key] = { status: r ? r.status : 404, body: r ? await r.json() : { message: "Not Found" }, link: r?.headers.get("link") ?? null };
     }
     return json(out);
@@ -41,7 +82,7 @@ export function collab({ now, oid, reviews, files, json, req, rest, q, empty }) 
   if (b && b[1] === "issues" && b[3] === "page") return bundle([["issue", `/issues/${b[2]}`], ["comments", `/issues/${b[2]}/comments`], ["events", `/issues/${b[2]}/events`]]);
   if (b && b[1] === "issues" && b[3] === "lists") return bundle([["labels", "/labels"], ["milestones", "/milestones"], ["assignees", "/assignees"]]);
   if (b && b[1] === "pulls" && b[3] === "page") return bundle([["pull", `/pulls/${b[2]}`], ["reviews", `/pulls/${b[2]}/reviews`], ["review_comments", `/pulls/${b[2]}/comments`]]);
-  let m;
+  let m: RegExpExecArray | null;
   if (rest === "/labels") return list(labels);
   if (rest === "/milestones") return list(milestones);
   if (rest === "/assignees") return list([user("ada", "human"), user("builder-1", "agent"), user("writer-bot", "agent")]);
@@ -59,8 +100,8 @@ export function collab({ now, oid, reviews, files, json, req, rest, q, empty }) 
     if (!i && !r) return json({ message: "Not Found" }, 404);
     const sub = m[2] ?? "";
     if (sub === "") {
-      if (req.method === "PATCH") return json(i ?? { ...pull(r), reactions: reactions() });
-      return json(i ?? { ...pull(r), pull_request: { merged_at: null }, reactions: reactions({ rocket: 1 }), user: user(r.author, r.authorKind), state_reason: null, closed_by: null });
+      if (req.method === "PATCH") return json(i ?? { ...pull(r!), reactions: reactions() });
+      return json(i ?? { ...pull(r!), pull_request: { merged_at: null }, reactions: reactions({ rocket: 1 }), user: user(r!.author, r!.authorKind), state_reason: null, closed_by: null });
     }
     if (sub === "/comments") {
       if (req.method === "POST") return json({ id: 99, body: "x", user: user("ada", "human"), created_at: iso(now), updated_at: iso(now), reactions: reactions() }, 201);
@@ -78,7 +119,8 @@ export function collab({ now, oid, reviews, files, json, req, rest, q, empty }) 
     return list(reviews.map(pull).filter((p) => state === "all" || p.state === state).slice(0, Number(q.get("per_page")) || 30));
   }
   if ((m = /^\/pulls\/(\d+)(\/[\w/]+)?$/.exec(rest))) {
-    const r = reviews.find((x) => String(x.id) === m[1]);
+    const num = m[1];
+    const r = reviews.find((x) => String(x.id) === num);
     if (!r) return json({ message: "Not Found" }, 404);
     const sub = m[2] ?? "";
     if (sub === "") return json(pull(r));

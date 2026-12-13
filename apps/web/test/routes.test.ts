@@ -15,7 +15,7 @@ const reserved = new Set(
   names
     .split("export const RESERVED")[1]
     .split(");")[0]
-    .match(/"[^"]*"/g)
+    .match(/"[^"]*"/g)!
     .flatMap((q) => q.slice(1, -1).split(" "))
     .filter(Boolean),
 );

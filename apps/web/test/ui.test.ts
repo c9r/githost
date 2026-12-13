@@ -7,18 +7,49 @@
 // browser ($PROGRAM_BROWSER) when set, else a local Chrome ($CHROME_PATH or the usual install
 // locations); without either they skip. UI_TEST_AXE_OFF=rule,rule turns named axe rules off.
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import type { Browser, BrowserContext } from "playwright-core";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
 const require = createRequire(import.meta.url);
+const playwright = () => require("playwright-core") as typeof import("playwright-core");
+
+// What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
+interface PageElement { open: boolean }
+interface AxeNode { target: string[]; failureSummary: string }
+interface AxeViolation { id: string; impact: string; help: string; nodes: AxeNode[] }
+interface AxeResult { violations: AxeViolation[] }
+declare const document: {
+  activeElement: { id: string } | null;
+  querySelectorAll(selector: string): { forEach(cb: (el: PageElement) => void): void };
+};
+declare const getComputedStyle: (el: unknown) => { outlineStyle: string };
+declare const axe: { run(context: unknown, options: object): Promise<AxeResult> };
+
+// The slice of jsdom the audit below uses (the package ships no types here).
+interface JsdomWindow {
+  document: {
+    querySelector(selector: string): { textContent: string | null } | null;
+    querySelectorAll(selector: string): { forEach(cb: (el: PageElement) => void): void };
+  };
+  axe: { run(context: unknown, options: object): Promise<AxeResult> };
+  eval(source: string): void;
+  close(): void;
+}
+interface Jsdom {
+  JSDOM: new (html: string, options: object) => { window: JsdomWindow };
+  VirtualConsole: new () => object;
+}
 
 function findChrome() {
   const candidates = [
@@ -34,9 +65,9 @@ function findChrome() {
 }
 
 const freePort = () =>
-  new Promise((resolve) => {
+  new Promise<number>((resolve) => {
     const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address();
+      const { port } = s.address() as AddressInfo;
       s.close(() => resolve(port));
     });
   });
@@ -76,9 +107,9 @@ const PAGES = [
 ];
 
 const chromePath = findChrome();
-let server;
-let base;
-let browser;
+let server: ChildProcess | undefined;
+let base: string;
+let browser: Browser | undefined;
 let browserError = "no Chrome found (set CHROME_PATH)";
 
 const state = join(tmpdir(), `githost-web-test-${process.pid}`);
@@ -112,8 +143,8 @@ before(async () => {
     },
   );
   let out = "";
-  server.stdout.on("data", (d) => (out += d));
-  server.stderr.on("data", (d) => (out += d));
+  server.stdout!.on("data", (d) => (out += d));
+  server.stderr!.on("data", (d) => (out += d));
   const deadline = Date.now() + 60_000;
   for (;;) {
     try {
@@ -129,22 +160,22 @@ before(async () => {
     browserError = "in-browser checks off (UI_TEST_BROWSER=1 runs them)";
   } else if (process.env.PROGRAM_BROWSER) {
     // The platform browser, a DevTools endpoint that reaches loopback: no local Chrome launch.
-    const { chromium } = require("playwright-core");
+    const { chromium } = playwright();
     try {
       browser = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER);
     } catch (e) {
       if (process.env.REQUIRE_BROWSER) throw e;
-      browserError = `PROGRAM_BROWSER: ${String(e.message).split("\n")[0]}`;
+      browserError = `PROGRAM_BROWSER: ${String((e as Error).message).split("\n")[0]}`;
     }
   } else if (chromePath) {
-    const { chromium } = require("playwright-core");
+    const { chromium } = playwright();
     try {
       browser = await chromium.launch({ executablePath: chromePath, headless: true });
     } catch (e) {
       // Some sandboxes (macOS Seatbelt) forbid Chromium's mach-port rendezvous. Say so; the
       // jsdom audit below still runs. Set REQUIRE_BROWSER=1 to make this fatal.
       if (process.env.REQUIRE_BROWSER) throw e;
-      browserError = String(e.message).split("\n")[0];
+      browserError = String((e as Error).message).split("\n")[0];
       console.warn(`warning: Chrome would not start, skipping in-browser checks: ${browserError}`);
     }
   }
@@ -153,7 +184,7 @@ before(async () => {
 after(async () => {
   await browser?.close();
   if (server && server.exitCode === null) {
-    const exited = new Promise((r) => server.once("exit", r));
+    const exited = new Promise((r) => server!.once("exit", r));
     server.kill("SIGTERM");
     await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
   }
@@ -164,7 +195,7 @@ after(async () => {
 describe("server rendering", () => {
   test("the front page sorts pull requests into yours to merge, your view wanted and in motion, each with its act", async () => {
     const html = await (await fetch(`${base}/`, { headers: { cookie: "githost_session=s-ada" } })).text();
-    const section = (id) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
+    const section = (id: string) => html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
     assert.match(section("ready-h"), /Document the parse API[\s\S]*Merge<span class="sr-only"[^>]*> Document the parse API/);
     assert.match(section("await-h"), /Speed up quoting[\s\S]*Weigh in<span class="sr-only"[^>]*> on Speed up quoting/);
     assert.match(section("blocked-h"), /Quote-aware CSV parsing[\s\S]*src\/parse\.ts[\s\S]*Ask to rebase/);
@@ -172,16 +203,16 @@ describe("server rendering", () => {
   });
 
   test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async () => {
-    const get = (path) => fetch(`${base}${path}`, { headers: { cookie: "githost_session=s-ada" } }).then((r) => r.text());
+    const get = (path: string) => fetch(`${base}${path}`, { headers: { cookie: "githost_session=s-ada" } }).then((r) => r.text());
     assert.doesNotMatch(await get("/agents/builder-1"), /name="action" value="(rotate|revoke)"/);
     assert.match(await get("/agents/builder-1?confirm=revoke"), /Yes, revoke access/);
-    const post = (action) => fetch(`${base}/agents/builder-1`, { method: "POST", body: new URLSearchParams({ action }), headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" }, redirect: "manual" });
+    const post = (action: string) => fetch(`${base}/agents/builder-1`, { method: "POST", body: new URLSearchParams({ action }), headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" }, redirect: "manual" });
     const rotated = await post("rotate");
     assert.equal(rotated.status, 200);
     assert.match(await rotated.text(), /value="ghat_rotated_token"/);
     const revoked = await post("revoke");
     assert.equal(revoked.status, 303);
-    assert.match(new URL(revoked.headers.get("location"), base).searchParams.get("done"), /revoked/);
+    assert.match(new URL(revoked.headers.get("location")!, base).searchParams.get("done")!, /revoked/);
     assert.match(await get("/agents/old-bot"), /Issue a new token/);
   });
 
@@ -192,7 +223,7 @@ describe("server rendering", () => {
   });
 
   test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
-    const form = (token) => new URLSearchParams({ name: "ada", token });
+    const form = (token: string) => new URLSearchParams({ name: "ada", token });
     const headers = { origin: base, "content-type": "application/x-www-form-urlencoded" };
     const bad = await fetch(`${base}/signin`, { method: "POST", body: form("nope"), headers, redirect: "manual" });
     assert.equal(bad.status, 401);
@@ -220,27 +251,27 @@ describe("server rendering", () => {
   });
 
   test("review actions post, then redirect with the outcome", async () => {
-    const post = (id, body) =>
+    const post = (id: number, body: Record<string, string>) =>
       fetch(`${base}/acceptance/atlas/pull/${id}`, {
         method: "POST",
         body: new URLSearchParams(body),
         headers: { origin: base, "content-type": "application/x-www-form-urlencoded", cookie: "githost_session=s-ada" },
         redirect: "manual",
       });
-    const outcome = (res) => new URL(res.headers.get("location"), base).searchParams;
+    const outcome = (res: Response) => new URL(res.headers.get("location")!, base).searchParams;
     const c = await post(3, { action: "comment", body: "Please add a test." });
     assert.equal(c.status, 303);
-    assert.match(outcome(c).get("done"), /^Comment posted/);
+    assert.match(outcome(c).get("done")!, /^Comment posted/);
     const m = await post(3, { action: "merge" });
-    assert.match(outcome(m).get("failed"), /conflicts in src\/parse\.ts/);
+    assert.match(outcome(m).get("failed")!, /conflicts in src\/parse\.ts/);
     const ok = await post(2, { action: "merge" });
-    assert.match(outcome(ok).get("done"), /^Merged into main as [0-9a-f]{8}\./);
+    assert.match(outcome(ok).get("done")!, /^Merged into main as [0-9a-f]{8}\./);
     const inline = await post(4, { action: "verdict", verdict: "approve", return: "/", title: "Speed up quoting" });
-    assert.equal(inline.headers.get("location").split("?")[0], "/");
-    assert.match(outcome(inline).get("done"), /^“Speed up quoting”: Approved/);
+    assert.equal(inline.headers.get("location")!.split("?")[0], "/");
+    assert.match(outcome(inline).get("done")!, /^“Speed up quoting”: Approved/);
     const offsite = await post(4, { action: "verdict", verdict: "approve", return: "//evil.example/" });
-    assert.match(offsite.headers.get("location"), /^\/acceptance\/atlas\/pull\/4\?/);
-    const page = await fetch(`${base}${ok.headers.get("location")}`, { headers: { cookie: "githost_session=s-ada" } });
+    assert.match(offsite.headers.get("location")!, /^\/acceptance\/atlas\/pull\/4\?/);
+    const page = await fetch(`${base}${ok.headers.get("location")!}`, { headers: { cookie: "githost_session=s-ada" } });
     const html = await page.text();
     assert.match(html, /role="status"/);
     assert.match(html, /Merged into main as cccccccc\./);
@@ -250,8 +281,8 @@ describe("server rendering", () => {
 describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is checked in contrast.test.ts)", () => {
   const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
   test("every page is axe-clean", async () => {
-    const { JSDOM, VirtualConsole } = require("jsdom");
-    const failures = [];
+    const { JSDOM, VirtualConsole } = require("jsdom") as Jsdom;
+    const failures: string[] = [];
     for (const [path, heading] of PAGES) {
       const res = await fetch(base + path, { headers: { cookie: "githost_session=s-ada" } });
       const html = await res.text();
@@ -277,19 +308,19 @@ describe("in a browser", () => {
   const AXE_OFF = (process.env.UI_TEST_AXE_OFF ?? "").split(",").filter(Boolean);
   const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 
-  async function signedIn(colorScheme) {
-    const ctx = await browser.newContext({ colorScheme, viewport: { width: 1280, height: 900 } });
+  async function signedIn(colorScheme: "light" | "dark"): Promise<BrowserContext> {
+    const ctx = await browser!.newContext({ colorScheme, viewport: { width: 1280, height: 900 } });
     const url = new URL(base);
     await ctx.addCookies([{ name: "githost_session", value: "s-ada", domain: url.hostname, path: "/", httpOnly: true }]);
     return ctx;
   }
 
-  for (const scheme of ["light", "dark"]) {
+  for (const scheme of ["light", "dark"] as const) {
     test(`every page is axe-clean (${scheme})`, async (t) => {
       if (!browser) return t.skip(browserError);
       const ctx = await signedIn(scheme);
       const page = await ctx.newPage();
-      const failures = [];
+      const failures: string[] = [];
       for (const [path, heading] of PAGES) {
         // "load", not "networkidle": the activity island long-polls, so the network is never idle.
         await page.goto(base + path, { waitUntil: "load" });
@@ -299,7 +330,7 @@ describe("in a browser", () => {
         await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
         await page.addScriptTag({ content: axeSource });
         const result = await page.evaluate(
-          (off) =>
+          (off: string[]) =>
             // eslint-disable-next-line no-undef
             axe.run(document, {
               runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
