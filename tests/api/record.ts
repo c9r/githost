@@ -270,10 +270,10 @@ export async function run(t: Helpers) {
     expect(!r1.notes.some((n) => n.path.includes("decisions/")), "decisions aren't notes");
     eq((await ok("GET", `${path}/board`)).columns.flatMap((c) => c.cards).some((k) => k.path.includes("decisions/")), false, "nor cards");
     const page = (await one("projects/beta/decisions/name.md", bearer(sync))).json;
-    eq([page.title, page.options, page.recommend, page.for, page.decided, page.viewer], ["Name the part", ["gauge", "meter"], null, [sync.name], null, { can_decide: true }], "its page, for whom it asks");
+    eq([page.title, page.options, page.recommend, page.for, page.decided, page.viewer], ["Name the part", ["gauge", "meter"], null, [sync.name], null, { can_decide: true, reason: null }], "its page, for whom it asks");
     eq([page.oid.length, page.body], [40, "# Name the part\n"], "its blob and body");
-    eq((await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer.can_decide, false, "a reader can't decide it");
-    eq((await one("decisions/ship.md", bearer(ana))).json.viewer.can_decide, false, "nor one asking them: they can't write");
+    eq((await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer, { can_decide: false, reason: "not_asked" }, "a reader can't decide it");
+    eq((await one("decisions/ship.md", bearer(ana))).json.viewer, { can_decide: false, reason: "no_write" }, "nor one asking them: they can't write");
     eq((await one("decisions/nope.md")).status, 404, "no such decision");
     eq((await one("decisions/ship.md", bearer(out))).status, 404, "an outsider sees none");
     // The answer: a commit by the one asked, setting `decided`, which they push. (The page's tap
