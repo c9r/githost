@@ -44,14 +44,24 @@ const REFUSED_TEXT: readonly (readonly [RegExp, string])[] = [
   ],
 ];
 
-/** Each refused line of `text` (a code file's): `line: why`, 1-based. */
+/**
+ * Each refusal in `text` (a code file's): `line: why`, 1-based, by line. The whole text is searched,
+ * not line by line, so a cast the formatter wraps (`as unknown` at one line's end, `as T` on the
+ * next) is found too; it is reported at the line where it starts.
+ */
 export function textRefusals(text: string): string[] {
-  const out: string[] = [];
-  text.split("\n").forEach((line, i) => {
-    for (const [re, why] of REFUSED_TEXT)
-      if (re.test(line)) out.push(`${i + 1}: ${why}`);
+  const found: { line: number; order: number; why: string }[] = [];
+  REFUSED_TEXT.forEach(([re, why], order) => {
+    for (const m of text.matchAll(new RegExp(re.source, "g")))
+      found.push({
+        line: text.slice(0, m.index).split("\n").length,
+        order,
+        why,
+      });
   });
-  return out;
+  return found
+    .sort((a, b) => a.line - b.line || a.order - b.order)
+    .map((f) => `${f.line}: ${f.why}`);
 }
 
 /** Every tracked file at `root` that must be TypeScript and isn't, or says what TypeScript here may not: `path: why` or `path:line: why`. Empty: clean. */
