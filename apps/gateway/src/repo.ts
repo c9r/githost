@@ -2026,6 +2026,11 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
+  /** GET …/conversations?similar=<title> (conversations/read.ts similarIssues): DO SQL only. */
+  similarTo(title: string): convRead.Similar[] {
+    return convRead.similarIssues(this.sql, [title])[0] ?? [];
+  }
+
   /**
    * A conversation's commit (conversations/routes.ts): commitFiles, then the files it wrote noted
    * in the issue index in this same call (record.ts noteCommitted), so the writer's next read sees

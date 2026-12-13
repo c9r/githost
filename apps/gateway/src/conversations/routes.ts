@@ -290,7 +290,16 @@ export const conversationRoutes: Route[] = [
     method: "GET",
     pattern: "/conversations",
     action: "issues:read",
-    handler: async (c) => reply(await c.stub.subjects(filterOf(c.url))),
+    async handler(c) {
+      // `similar=<title>`: the open issue files like a title being typed (the New issue form's
+      // hint), in place of the list. The same one Repo DO read.
+      const like = query(c.url, "similar");
+      if (like !== undefined) {
+        if (!c.can("contents:read")) return reply({ similar: [] });
+        return reply({ similar: await c.stub.similarTo(like.slice(0, 256)) });
+      }
+      return reply(await c.stub.subjects(filterOf(c.url)));
+    },
   },
   {
     // One conversation page: its subject, its entries (the opening first) and its events.
