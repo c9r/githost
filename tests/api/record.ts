@@ -4,7 +4,7 @@
 // computed after the pushes and read in one Repo DO call, says who wrote what: the status
 // document, projects with their branch's ahead/behind, notes, every branch, activity across
 // branches (the merge queue's left out), and "for you" lines filtered for each viewer. A later
-// push shows within seconds. Only a repository with .githost/ has a record; its places come from
+// push shows within seconds. Only a repository with .githost/ has a record; what it reads comes from
 // .githost/config: every directory holding a status file is a project, nested, the root
 // included, and `?project=` reads one project's page.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -105,7 +105,7 @@ interface Record_ {
   built_from: string;
   branches_total: number;
   ref: string;
-  places: {
+  config: {
     status: string[];
     plan: string[];
     include: string[];
@@ -253,7 +253,7 @@ export async function run(t: Helpers) {
       );
       eq(r.ref, "refs/heads/main", "ref");
       eq(
-        [r.places, r.config_error, r.config_warnings],
+        [r.config, r.config_error, r.config_warnings],
         [
           {
             status: ["STATUS.md"],
@@ -267,7 +267,7 @@ export async function run(t: Helpers) {
           null,
           [],
         ],
-        "places from .githost/config",
+        "the config as githost read it",
       );
       eq(
         [r.plan, must(r.projects[0], "the first project").plan],
@@ -668,7 +668,11 @@ export async function run(t: Helpers) {
         "and on beta's page",
       );
       eq((await assigned())?.for_you, [], "not in the administrator's");
-      eq((await rec()).places.issues, "issues", "places name the issue folder");
+      eq(
+        (await rec()).config.issues,
+        "issues",
+        "the config names the issue folder",
+      );
       const cols = (x: Board) =>
         x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
       eq(
