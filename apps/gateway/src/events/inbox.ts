@@ -109,13 +109,14 @@ type Raw = {
 // The row's own spellings of absence (repo_name '' for an account notice, SQL nulls) end here.
 const threadOf = (r: Raw): Thread => ({
   id: r.id,
-  repo: r.repo_name !== "" ? JSON.parse(r.repo) : undefined,
-  subject: JSON.parse(r.subject),
+  repo: r.repo_name !== "" ? (JSON.parse(r.repo) as RepoRef) : undefined,
+  subject: JSON.parse(r.subject) as Thread["subject"],
   reason: r.reason,
   unread: r.unread !== 0,
   updated_at: r.updated_at,
   last_read_at: r.last_read_at ?? undefined,
-  actor: r.actor !== null ? JSON.parse(r.actor) : undefined,
+  actor:
+    r.actor !== null ? (JSON.parse(r.actor) as Thread["actor"]) : undefined,
   retired_mention: r.retired_mention ?? undefined,
   watch: r.watch !== null ? (JSON.parse(r.watch) as WatchMatch) : undefined,
 });

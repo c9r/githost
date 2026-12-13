@@ -121,7 +121,16 @@ impl Rec<'_> {
                     Some(id) => self.file(&path, &project, kind, id)?,
                     None => json!({"path": path, "project": project, "kind": kind.name(), "deleted": true}),
                 };
-                f["changed_keys"] = json!(changed_keys(f["front"].as_object(), old_front.as_ref().map(|f| &f.1)));
+                let mut keys = changed_keys(f["front"].as_object(), old_front.as_ref().map(|f| &f.1));
+                // `#body` (no front-matter key starts with `#`): the text after the front matter
+                // changed too, so a watch can tell a reorder (only the order key) from an edit.
+                if let (Some(n), Some(o)) = (new, old)
+                    && n != o
+                    && self.body_differs(n, o)?
+                {
+                    keys.insert(0, BODY_KEY.to_string());
+                }
+                f["changed_keys"] = json!(keys);
                 if old.is_none() {
                     f["new"] = json!(true);
                 }
@@ -454,6 +463,13 @@ impl Rec<'_> {
     }
 
     /// A file's first heading and front matter.
+    /// Whether two blobs' text after their front matter differs, read whole (not FRONT_BYTES).
+    fn body_differs(&self, a: ObjectId, b: ObjectId) -> Res<bool> {
+        let (Some(x), Some(y)) = (self.blob(a)?, self.blob(b)?) else { return Ok(true) };
+        let (x, y) = (String::from_utf8_lossy(&x), String::from_utf8_lossy(&y));
+        Ok(front_matter(&x).1 != front_matter(&y).1)
+    }
+
     fn front(&self, id: ObjectId) -> Res<(Option<String>, Map<String, Value>)> {
         let Some(b) = self.blob(id)? else { return Ok((None, Map::new())) };
         let text = String::from_utf8_lossy(&b[..b.len().min(FRONT_BYTES)]);
@@ -507,6 +523,9 @@ fn title(front: &Map<String, Value>, heading: Option<String>, path: &str) -> Str
     let t = front.get("title").and_then(Value::as_str).map(str::to_string).or(heading).unwrap_or_else(name);
     truncate(&t, VALUE_CHARS)
 }
+
+/// In `changed_keys`, before the sorted keys: the body changed as well as (or instead of) the front matter.
+pub const BODY_KEY: &str = "#body";
 
 /// The keys whose values differ (a file added or deleted: all of its keys), sorted.
 fn changed_keys(new: Option<&Map<String, Value>>, old: Option<&Map<String, Value>>) -> Vec<String> {
