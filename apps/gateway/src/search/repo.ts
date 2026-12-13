@@ -3,6 +3,7 @@
 // each, and the code index's manifest. A query is one Repo DO call per repository, and the
 // access check runs in that call (Repo.search), so a search costs the caller's verify, ≤5 Repo
 // DO calls and at most one engine call.
+import { ownValue } from "../own";
 import type { RateState } from "../accounts/ratelimit";
 import type { EngineCommit } from "./meta";
 import type { MetaQuery, Range } from "./metaquery";
@@ -332,7 +333,7 @@ export function searchIssues(
     updated: UPDATED,
     comments: COMMENTS,
   };
-  const sorted = p.sort !== undefined ? SORT[p.sort] : undefined;
+  const sorted = p.sort !== undefined ? ownValue(SORT, p.sort) : undefined;
   const ranked = inMain !== undefined;
   const order =
     sorted !== undefined
@@ -441,7 +442,7 @@ export function searchCommits(
     "author-date": "t.author_date",
     "committer-date": "t.committer_date",
   };
-  const sorted = p.sort !== undefined ? SORT[p.sort] : undefined;
+  const sorted = p.sort !== undefined ? ownValue(SORT, p.sort) : undefined;
   const order =
     sorted !== undefined
       ? `${sorted} ${dir}`

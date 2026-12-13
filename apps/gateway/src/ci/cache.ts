@@ -30,6 +30,7 @@ import type { Json } from "../json";
 //   POST /internal/ci/caches/<o>/<n>/<jobId>/<id>/abort        R2 1 + Repo 1
 // The API (after authorization): one Repo DO call, plus one R2 batch delete for DELETE.
 
+import { ownValue } from "../own";
 import type { Env } from "../env";
 import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
@@ -357,7 +358,7 @@ function list(
     args.push(a.key, `${a.key}\u{10ffff}`);
   }
   const sort =
-    SORTS[typeof a.sort === "string" ? a.sort : "last_accessed_at"] ??
+    ownValue(SORTS, typeof a.sort === "string" ? a.sort : "last_accessed_at") ??
     "accessed_at";
   const dir = a.direction === "asc" ? "ASC" : "DESC";
   const w = where.join(" AND ");
