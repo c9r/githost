@@ -364,11 +364,12 @@ type Card = { path: string; project: string; title: string;
               column: string | null;       // its state when the schema lists it; null: "No state"
               state: string | null;        // its state as written, listed or not; null without one
               rank: string | null;         // as written; ordered as a number
-              assignees: string[]; labels: string[]; updated: string /* when the index last saw it change */;
+              assignees: string[]; labels: string[];
+              updated: string | null;      // when the file last changed (Times, below); null: unknown
               branch: string | null /* read from its project's branch; null: the default branch */;
               comments: number;            // its comments (Conversations, below)
               last_comment: Asker | null;  // the newest comment's author and time; null without one, or unknown
-              activity: string;            // the later of `updated` and the newest comment's time
+              activity: string | null;     // the later of `updated` and the newest comment's time; null when neither is known
               parent: { path: string; title: string | null } | null;   // its parent: (Parents and children); title null when no issue is there
               children: { total: number; closed: number } | null };    // direct children; closed: by the page's schema (one schema per page), even for a child in a subproject with its own. Null without any
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
@@ -404,6 +405,18 @@ branch's last tip. Issue files aren't notes. Front matter is read leniently, as 
 `key: value` strings and lists (`[a, b]` or `- item` lines); nested maps and block scalars are
 skipped. What it holds is kept whole, empty values included: `assignees: []`, and a bare
 `assignees:` with no items, are both an empty list.
+
+**Times.** An issue's or comment's `updated` is the author time of the newest commit that
+changed its file, so two issues changed in different pushes keep different times. It isn't the
+time of the push, or of the branch's tip.
+- **A push** dates each file it changed by the walk of the push's commits.
+- **A rebuild** walks history from the tip, at most 2,000 commits within the index's read
+  budget. A file the walk doesn't reach keeps the time stored for it when its content (title,
+  front matter, body) is unchanged.
+- **Otherwise** the time is `null`: unknown, never guessed, and never the tip's. A reader shows
+  no time, and the file's git log has it.
+
+A decision's `updated` is still the time of the pass that last read it.
 
 ### Value counts: `GET /api/repos/:repo/record/counts[?project=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
@@ -455,7 +468,7 @@ type Entry = { path: string; author: Asker | null; markdown: string /* ≤ 16 Ki
 type Conversation = {
   path: string; project: string; title: string;
   front: Record<string, string | string[]>;   // the issue's front matter, whole
-  branch: string | null; updated: string;
+  branch: string | null; updated: string | null;   // when the file last changed (Times); null: unknown
   opening: Entry;            // the issue's own text, and who filed it
   count: number;             // all its comments
   comments: Entry[];         // after `cursor`, in conversation order (below), ≤ 50
@@ -525,7 +538,7 @@ type Subject = {
   rank: number | null;           // the schema's rank key's value: a number, lower first; null when absent or not a number
   assignees: string[]; labels: string[];
   author: Who | null;            // a file's: the commit that added it; null when the index didn't find it
-  created: string | null; updated: string;        // updated: the later of the last change and the newest comment
+  created: string | null; updated: string | null; // updated: the later of the last change and the newest comment; null when neither is known
   comments: number;
   path: string | null; project: string | null; branch: string | null;  // file subjects
   number: number | null;                                                // database subjects

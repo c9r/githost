@@ -59,7 +59,8 @@ interface Card {
   branch: string | null;
   comments: number;
   last_comment: Asker | null;
-  activity: string;
+  updated: string | null;
+  activity: string | null;
 }
 /** GET …/record/counts (docs/api/record.md "Value counts"). */
 interface Counts {
@@ -1158,6 +1159,25 @@ export async function run(t: Helpers) {
         () => call<Board>("GET", `${path}/board`),
         (x) => x.status === 200 && x.json.built_from === s1,
         "the push indexed",
+      );
+      // Each card is dated by its own last change, not the push's tip: root-2 by this commit,
+      // root-1 by its own earlier one.
+      const dated = (await call<Board>("GET", `${path}/board`)).json.columns
+        .flatMap((c) => c.cards)
+        .filter(
+          (k) => k.path === "issues/root-1.md" || k.path === "issues/root-2.md",
+        )
+        .map((k) => [k.path, k.updated]);
+      const s1At = new Date(
+        Number(await git(work, "log", "-1", "--format=%at", s1)) * 1000,
+      ).toISOString();
+      eq(
+        [
+          dated.find((d) => d[0] === "issues/root-2.md")?.[1],
+          new Set(dated.map((d) => d[1])).size,
+        ],
+        [s1At, 2],
+        "root-2 is dated by its commit, and root-1 keeps its own time",
       );
       const h = (
         await call<Conversation>(

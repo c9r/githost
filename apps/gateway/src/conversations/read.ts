@@ -18,6 +18,8 @@ import {
 } from "./model";
 
 const iso = (ms: number) => new Date(ms).toISOString();
+/** A time that may be unknown (0: a file whose last change the index couldn't date). */
+const whenKnown = (ms: number): string | null => (ms > 0 ? iso(ms) : null);
 
 /** A rank as a number (lower first); null when absent or not a number. */
 const rankOf = (v: string | null): number | null => {
@@ -133,7 +135,9 @@ function fileConversation(
       labels: list(c.front["labels"]),
       author: opening.author,
       created: opening.at,
-      updated: iso(Math.max(Date.parse(c.updated), lastAt ?? 0)),
+      updated: whenKnown(
+        Math.max(c.updated === null ? 0 : Date.parse(c.updated), lastAt ?? 0),
+      ),
       comments: c.count,
       path: c.path,
       project: c.project,
@@ -398,7 +402,7 @@ function subjectOf(r: Row): Subject {
     ),
     author,
     created: r.created === null ? null : iso(r.created),
-    updated: iso(r.updated),
+    updated: whenKnown(r.updated),
     comments: r.comments,
     path: r.path,
     project: r.project,

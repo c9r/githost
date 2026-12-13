@@ -46,7 +46,7 @@ const branch = card.branch !== null ? shortRef(card.branch) : null;
 const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").toLowerCase() === me.toLowerCase());
 // The project as the page names it: relative to the board's, and nothing when it's the board's own.
 const from = card.project !== page ? (page !== "" && card.project.startsWith(`${page}/`) ? card.project.slice(page.length + 1) : card.project) : "";
-const at = Date.parse(card.updated);
+const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
 ---
 <li class:list={["board-card", { mine, steer: steer !== undefined, next }]}>
   {next && <p class="board-next"><span class="board-next-t">Next</span></p>}

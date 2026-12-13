@@ -1498,6 +1498,11 @@ mod tests {
         );
         let e = &h["entries"][0];
         assert_eq!((e["author"]["email"].is_string(), e["at"].as_i64().unwrap() > 0), (true, true));
+        // A rebuild dates each issue by its own last change, not the tip: a.md by its edit, b.md
+        // by the commit that filed it, and a comment by the one that added it.
+        let i = ask(Value::Null);
+        let by: Vec<(String, String)> = i["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().to_string(), f["changed_by"]["sha"].as_str().unwrap_or("none").to_string())).collect();
+        assert_eq!(by, vec![("issues/a.md".into(), sha("HEAD~1")), ("issues/a/note.md".into(), sha("HEAD~2")), ("issues/b.md".into(), sha("HEAD"))]);
     }
 
     #[test]
@@ -1536,7 +1541,11 @@ mod tests {
         r.commit("issues/a.md", "---\nstate: todo\nrank: a1\n---\n# Fix the header\n", "reorder");
         let i = ask(json!({"from": from, "sig": sig}));
         assert_eq!(i["mode"], "diff");
-        assert_eq!(i["files"], json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "body": "# Fix the header\n", "body_truncated": false, "changed_keys": ["rank"]}]));
+        // Its time is its last change's: the reorder commit, not the push's tip as such.
+        let mut files = i["files"].clone();
+        let by = files[0].as_object_mut().unwrap().remove("changed_by").unwrap();
+        assert_eq!((by["sha"].as_str().unwrap(), by["subject"].as_str().unwrap()), (r.git(&["rev-parse", "HEAD"]).trim(), "reorder"));
+        assert_eq!(files, json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "body": "# Fix the header\n", "body_truncated": false, "changed_keys": ["rank"]}]));
         // A reorder with an edit: the body changed too (`#body`), so it isn't only a reorder.
         let from = i["built_from"].as_str().unwrap().to_string();
         r.commit("issues/a.md", "---\nstate: todo\nrank: a2\n---\n# Fix the header\n\nAnd the footer.\n", "reorder and edit");
