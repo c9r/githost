@@ -1654,9 +1654,12 @@ export class Repo extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(Date.now());
       return;
     }
-    await ciAlarm(this.ctx.storage, this.env).catch((e) =>
-      console.error(`ci watchdog: ${(e as Error).message}`),
-    );
+    // CI's step names the repository; a DO not yet created has no name and no CI.
+    const named = repoIdentity(this.sql)?.full_name;
+    if (named !== undefined)
+      await ciAlarm(this.ctx.storage, this.env, named).catch((e) =>
+        console.error(`ci watchdog: ${(e as Error).message}`),
+      );
     await this.queueAlarm().catch((e) =>
       console.error(`merge queue: ${(e as Error).message}`),
     );

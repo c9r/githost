@@ -4,8 +4,9 @@ import {
   env,
   runDurableObjectAlarm,
   runInDurableObject,
+  SELF,
 } from "cloudflare:test";
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { verifyJobToken } from "../src/auth/jobtoken";
@@ -54,6 +55,36 @@ async function register(
   })) as { runId: number; jobIds: Record<string, number> };
 }
 
+describe("a freshly created repository's alarm", () => {
+  it("runs CI's step under the repository's own name: nothing logged, nothing thrown", async () => {
+    const name = `ci-fresh-${Date.now()}`;
+    const made = await SELF.fetch("http://h/api/repos", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer test-admin",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name, writers: [] }),
+    });
+    expect(made.status).toBeLessThan(300);
+    const stub = repoStub(env, `acceptance/${name}`);
+    const errors = vi.spyOn(console, "error");
+    try {
+      // The turn the creation armed, and one more with CI's tables in place.
+      await runDurableObjectAlarm(stub);
+      await runInDurableObject(stub, (_: Repo, state) => {
+        new CiStore(state.storage, env, `acceptance/${name}`);
+        return state.storage.setAlarm(Date.now());
+      });
+      await runDurableObjectAlarm(stub);
+      const said = errors.mock.calls.map((c) => c.map(String).join(" "));
+      expect(said.filter((l) => l.includes("ci watchdog"))).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+});
+
 describe("alarm turns and CI's version (the ETags' change counter)", () => {
   const version = (stub: ReturnType<typeof fresh>) =>
     runInDurableObject(
@@ -75,16 +106,16 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
     // The first turn has work: it sweeps this registration, which has no dispatch (registered directly).
     const v = await version(stub);
     await runInDurableObject(stub, (_: Repo, state) =>
-      ciAlarm(state.storage, env),
+      ciAlarm(state.storage, env, "acceptance/x"),
     );
     const v0 = await version(stub);
     expect(Number(v0)).toBeGreaterThan(Number(v));
     // Any alarm turn runs ciAlarm (a record pass's, retention's): with nothing due, nothing moves.
     await runInDurableObject(stub, (_: Repo, state) =>
-      ciAlarm(state.storage, env),
+      ciAlarm(state.storage, env, "acceptance/x"),
     );
     await runInDurableObject(stub, (_: Repo, state) =>
-      ciAlarm(state.storage, env),
+      ciAlarm(state.storage, env, "acceptance/x"),
     );
     expect(await version(stub)).toBe(v0);
     // A run whose runner went quiet: the turn fails it, and the version moves.
@@ -95,7 +126,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
       ),
     );
     await runInDurableObject(stub, (_: Repo, state) =>
-      ciAlarm(state.storage, env),
+      ciAlarm(state.storage, env, "acceptance/x"),
     );
     expect(Number(await version(stub))).toBeGreaterThan(Number(v0));
     const run = (await stub.ci("getRun", {
@@ -114,7 +145,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
       update: { status: "in_progress", steps: [] },
     });
     await runInDurableObject(stub, (_: Repo, state) =>
-      ciAlarm(state.storage, env),
+      ciAlarm(state.storage, env, "acceptance/x"),
     ); // settles the registration
     const url = `/repos/acceptance/x/actions/runs/${reg.runId}`;
     const read = (inm: string | null) =>
@@ -128,7 +159,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
     const v0 = (await read(null)).$version;
     // An idle turn; a read while it runs sees the number it bumped to, and caches that ETag.
     const during = await runInDurableObject(stub, async (_: Repo, state) => {
-      const turn = ciAlarm(state.storage, env);
+      const turn = ciAlarm(state.storage, env, "acceptance/x");
       const seen = state.storage.sql
         .exec<{ v: string }>("SELECT v FROM ci_meta WHERE k = 'version'")
         .one().v;

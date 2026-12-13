@@ -3764,10 +3764,15 @@ async function ciOpRaw(
   }
 }
 
-/** The Repo DO's alarm: the watchdog (and nothing at all for a repository without CI). */
+/**
+ * The Repo DO's alarm: the watchdog (and nothing at all for a repository without CI). `repo` is the
+ * repository's full name, from the Repo DO's own identity: the alarm has no request to name it,
+ * and the store names the repository in everything it builds (URLs, node ids, dispatches).
+ */
 export async function ciAlarm(
   storage: DurableObjectStorage,
   env: Env,
+  repo: string,
 ): Promise<void> {
   const sql = storage.sql;
   const has = sql
@@ -3785,7 +3790,7 @@ export async function ciAlarm(
   const before = ciCounter(sql);
   bumpCiVersion(sql);
   const changes = totalChanges(sql);
-  const s = new CiStore(storage, env, "");
+  const s = new CiStore(storage, env, repo);
   // Dispatches no runner has taken yet, a few per alarm; then the watchdog (which re-arms).
   const { trySend } = await import("./runner");
   await s.retryDispatches((d) => trySend(env, d));
