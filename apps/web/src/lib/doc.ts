@@ -18,18 +18,20 @@ export function frontMatter(src: string | null): Fact[] | null {
   if (!src) return null;
   const m =
     /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(src);
-  if (!m) return null;
+  const body = m?.[1];
+  if (body === undefined) return null;
   const facts: Fact[] = [];
   let open: Fact | null = null;
   let block = false; // a `>` or `|` scalar: its lines are one text
-  for (const line of m[1].split(/\r?\n/)) {
+  for (const line of body.split(/\r?\n/)) {
     if (!line.trim() || /^\s*#/.test(line)) continue;
     const top = /^([^\s:#-][^:]*?)\s*:(?:\s+(.*))?$/.exec(line);
-    if (top) {
-      const v = unquote(top[2] ?? "");
+    const key = top?.[1];
+    if (key !== undefined) {
+      const v = unquote(top?.[2] ?? "");
       block = /^[|>][-+]?$/.test(v);
       open = {
-        key: top[1].trim(),
+        key: key.trim(),
         value: v && !block ? inlineList(v) : block ? "" : [],
       };
       facts.push(open);
@@ -37,18 +39,21 @@ export function frontMatter(src: string | null): Fact[] | null {
     }
     if (!open) continue;
     if (block) {
-      open.value = `${open.value as string} ${line.trim()}`.trim();
+      open.value =
+        `${typeof open.value === "string" ? open.value : ""} ${line.trim()}`.trim();
       continue;
     }
     const item = /^\s+-\s+(.*)$/.exec(line) ?? /^-\s+(.*)$/.exec(line);
-    const text = item ? unquote(item[1]) : unquote(line.trim());
+    const text = unquote(item?.[1] ?? line.trim());
     if (!text) continue;
     if (typeof open.value === "string")
       open.value = open.value ? [open.value, text] : [text];
     else open.value.push(text);
   }
-  for (const f of facts)
-    if (Array.isArray(f.value) && f.value.length === 1) f.value = f.value[0];
+  for (const f of facts) {
+    const [only, ...more] = Array.isArray(f.value) ? f.value : [];
+    if (only !== undefined && more.length === 0) f.value = only;
+  }
   return facts.filter((f) =>
     Array.isArray(f.value) ? f.value.length : f.value !== "",
   );
@@ -57,8 +62,10 @@ export function frontMatter(src: string | null): Fact[] | null {
 const unquote = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
 /** `[a, b]` → ["a", "b"]; anything else stays a string. */
 const inlineList = (v: string): string | string[] => {
-  const m = /^\[(.*)\]$/.exec(v);
-  return m ? m[1].split(",").map(unquote).filter(Boolean) : v;
+  const inner = /^\[(.*)\]$/.exec(v)?.[1];
+  return inner === undefined
+    ? v
+    : inner.split(",").map(unquote).filter(Boolean);
 };
 
 /** A key as a label: words, not identifiers (`last_reviewed` → "Last reviewed"). */
@@ -79,8 +86,10 @@ export function outline(html: string): Heading[] {
   for (const m of html.matchAll(
     /<h([23])\s+id="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g,
   )) {
-    const text = decode(m[3].replace(/<[^>]+>/g, "")).trim();
-    if (text) out.push({ level: Number(m[1]) as 2 | 3, id: m[2], text });
+    const [, level, id, inner] = m;
+    if (id === undefined || inner === undefined) continue;
+    const text = decode(inner.replace(/<[^>]+>/g, "")).trim();
+    if (text) out.push({ level: level === "2" ? 2 : 3, id, text });
   }
   return out;
 }
@@ -88,10 +97,9 @@ export function outline(html: string): Heading[] {
 const decode = (s: string) =>
   s.replace(
     /&(amp|lt|gt|quot|#39|#x27);/g,
-    (_, e) =>
-      ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'" })[
-        e as string
-      ]!,
+    (_, e: string) =>
+      ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'" })[e] ??
+      "",
   );
 
 /**
@@ -111,7 +119,8 @@ export function splitTitle(html: string): {
     )
     .replace(/<\/table>/g, "</table></div>");
   const m = /^\s*(<h1[\s>][\s\S]*?<\/h1>)/.exec(wrapped);
-  return m
-    ? { title: m[1], rest: wrapped.slice(m[0].length) }
+  const [whole, title] = m ?? [];
+  return whole !== undefined && title !== undefined
+    ? { title, rest: wrapped.slice(whole.length) }
     : { title: null, rest: wrapped };
 }
