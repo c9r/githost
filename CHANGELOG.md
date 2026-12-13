@@ -11,6 +11,10 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.6.1 (2026-12-13, 9de2f3a8)
+
+- **UI:** githost's mark is the curl-G, beside the name in the header, leading the phone drawer, and as the favicon, app icons, social card and README header; the stones are gone, and the front page is set in type for now. The name reads "githost", lowercase, wherever a person reads it. Panels sit on their own surface rather than inside borders, links are softer, and focus is a ring with a halo, buttons included. No action needed.
+- **Development:** main passes oxlint's correctness rules. A webhook whose `config.secret` is an object is refused with 422 instead of being stored as text. No action needed.
 - **Docs:** the documentation is organized by reader in `docs/`: `index.md`, `start/`, `program/`, `using/`, `api/`, `selfhost/` and `contributing/`. `docs/API.md` is split by its sections into `docs/api/` (headings unchanged, so anchors hold), and `docs/API.md` now lists where each section went. `docs/SELFHOST.md` is `docs/selfhost/index.md`; DEPLOY, SIGNIN, UPGRADING, BACKUP and RETENTION moved beside it; `docs/UI.md` is `docs/contributing/ui.md`. The operator's guide reads as a path: `selfhost/index.md` (what you need, install, run), then sign-in, upgrading (with the upgrade steps, required stops and the way back), backup, retention, and a new `troubleshooting.md`. No action needed.
 
 ## v0.6.0 (2026-12-13, db989b89)
