@@ -18,6 +18,7 @@ import {
   oneOf,
   optStr,
   page,
+  query,
   paging,
   part,
   reply,
@@ -60,21 +61,24 @@ function forkHead(
   c: CollabCtx,
   spec: string,
   headRepo: unknown,
-): { repo: RepoName; ref: string } | null {
+): { repo: RepoName; ref: string } | undefined {
   const base = parseRepo(c.repo)!;
   const colon = spec.indexOf(":");
-  const owner = colon > 0 ? spec.slice(0, colon) : null;
   const ref = branch(colon > 0 ? spec.slice(colon + 1) : spec);
-  const named =
+  // Missing, null and empty head_repo name no fork; then `owner:` in head may.
+  const given =
     headRepo === undefined || headRepo === null
-      ? null
+      ? ""
       : str(headRepo, "head_repo", 200);
-  if (!named && (!owner || owner.toLowerCase() === base.owner.toLowerCase()))
-    return null;
-  const repo =
-    parseRepo(named ?? `${owner}/${base.name}`) ??
-    fail(422, `head_repo: no repository ${named ?? `${owner}/${base.name}`}`);
-  if (repo.full.toLowerCase() === base.full.toLowerCase()) return null;
+  let full = given;
+  if (given === "") {
+    const owner = colon > 0 ? spec.slice(0, colon) : undefined;
+    if (owner === undefined || owner.toLowerCase() === base.owner.toLowerCase())
+      return undefined;
+    full = `${owner}/${base.name}`;
+  }
+  const repo = parseRepo(full) ?? fail(422, `head_repo: no repository ${full}`);
+  if (repo.full.toLowerCase() === base.full.toLowerCase()) return undefined;
   return { repo, ref };
 }
 
@@ -89,18 +93,23 @@ async function openFromFork(
   p: { title: string; body: string; target: string; draft: boolean },
 ) {
   const fa = await authorize(c.env, c.req, f.repo);
-  if (!fa.policy || !fa.can("contents:read").ok)
-    fail(422, `head: no repository ${f.repo.full} that you can read`);
+  if (fa.policy === null || !fa.can("contents:read").ok)
+    return fail(422, `head: no repository ${f.repo.full} that you can read`);
+  const key = storageKey(fa.policy.id);
   const fork = repoStub(c.env, f.repo.full);
   const src = await fork.pullSource(f.ref);
   const short = f.ref.replace(/^refs\/heads\//, "");
-  if (!src.head)
-    fail(422, `head: ${f.repo.full} has no branch ${short}; push it first`);
+  const head = src.head;
+  if (head === null)
+    return fail(
+      422,
+      `head: ${f.repo.full} has no branch ${short}; push it first`,
+    );
   const s = await c.stub.state();
   const tip =
     s.refs.find((r) => r.name === p.target)?.oid ??
     fail(422, `base: no branch ${p.target.replace(/^refs\/heads\//, "")}`);
-  if (tip === src.head)
+  if (tip === head)
     fail(
       422,
       `No commits between ${p.target.replace(/^refs\/heads\//, "")} and ${f.repo.owner}:${short}`,
@@ -108,9 +117,9 @@ async function openFromFork(
   const a = await adopt(c.env, {
     target: c.key,
     targetPacks: s.packs,
-    source: src.key ?? storageKey(fa.policy!.id),
+    source: src.key ?? key,
     sourcePacks: src.packs,
-    head: src.head!,
+    head,
     have: s.refs
       .filter((r) => !r.name.startsWith("refs/reviews/"))
       .map((r) => r.oid),
@@ -126,10 +135,10 @@ async function openFromFork(
         target: p.target,
         topic: "",
         headRef: f.ref,
-        head: src.head!,
+        head,
         draft: p.draft,
         headRepo: f.repo.handle,
-        headKey: src.key ?? storageKey(fa.policy!.id),
+        headKey: src.key ?? key,
         association: c.association(),
       },
       src.network,
@@ -152,9 +161,9 @@ function blocked(bs: Blocker[]): never {
   const first = bs[0];
   return fail(
     405,
-    first
-      ? `protected branch: ${first.reason}: ${first.hint}`
-      : "protected branch",
+    first === undefined
+      ? "protected branch"
+      : `protected branch: ${first.reason}: ${first.hint}`,
     { merge_blockers: bs },
   );
 }
@@ -190,11 +199,11 @@ async function engine<T>(
 }
 
 /** GitHub's media types for a pull request as text: `application/vnd.github[.v3].diff` or `.patch`. */
-function textFormat(req: Request): "diff" | "patch" | null {
+function textFormat(req: Request): "diff" | "patch" | undefined {
   const m = /application\/vnd\.github(?:\.v3)?\.(diff|patch)\b/.exec(
     req.headers.get("accept") ?? "",
   );
-  return m ? (m[1] as "diff" | "patch") : null;
+  return m === null ? undefined : (m[1] as "diff" | "patch");
 }
 
 /** GitHub's caps on a pull request's diff: past them, 406 and the files API instead. */
@@ -268,7 +277,7 @@ type Commit = {
 };
 /** The engine diff's sums (`stats`, `perPage: 0`): no files, whatever the pull request's size. */
 type DiffStats = { totalFiles: number; additions: number; deletions: number };
-/** `hl` (engine diff with hl): per patch line `[[class, text], …]` or null, as compare's files[] carry it. */
+/** `hl` (engine diff with hl, when a line is highlighted): per patch line `[[class, text], …]` or null, as compare's files[] carry it. */
 type DiffFile = {
   path: string;
   oldPath: string | null;
@@ -277,7 +286,7 @@ type DiffFile = {
   deletions: number;
   binary: boolean;
   patch: string | null;
-  hl?: unknown[] | null;
+  hl?: unknown[] | undefined;
 };
 
 type MethodState = {
@@ -291,15 +300,15 @@ type Mergeability = {
   rebase: MethodState;
 };
 /** The engine's mergeability answer when asked for code owners too. */
-type WithOwners = Mergeability & { owners?: Owners };
+type WithOwners = Mergeability & { owners?: Owners | undefined };
 /** Split the code owners off an engine answer (pulls/owners.ts). */
-const ownersOf = (
-  m: WithOwners | null,
-): { methods: Mergeability | null; owners: Owners | null } => {
-  if (!m) return { methods: null, owners: null };
-  const { owners, ...methods } = m;
-  return { methods, owners: owners ?? null };
-};
+const ownersOf = ({
+  owners,
+  ...methods
+}: WithOwners): { methods: Mergeability; owners: Owners | undefined } => ({
+  methods,
+  owners,
+});
 
 /**
  * Mergeability per method (merge, squash, rebase: one engine dry run for all three) and size
@@ -323,16 +332,27 @@ async function forkCheck(
   n: number,
   settled: Settled,
 ): Promise<Settled> {
-  const cur = settled.pull;
-  if (!cur.pull.headRepo || !cur.pull.headKey || cur.pull.headGone)
-    return settled;
-  const rn = parseRepo(cur.pull.headRepo);
-  const now = rn ? await repoStub(c.env, rn.full).storageKeyHere() : null;
-  if (now === cur.pull.headKey) return settled;
-  return {
-    ...settled,
-    pull: (await c.stub.forkHeadGone(n, cur.pull.headKey)) ?? cur,
-  };
+  const gone = await forkGone(c, n, settled.pull);
+  return gone === undefined ? settled : { ...settled, pull: gone };
+}
+
+/**
+ * The pull as it now is if it comes from a fork that's gone (by storage key; marked gone here),
+ * else undefined. 1 subrequest for a pull from a fork, 1 more the first time it's found gone.
+ */
+async function forkGone(
+  c: CollabCtx,
+  n: number,
+  cur: PullData,
+): Promise<PullData | undefined> {
+  const p = cur.pull;
+  if (p.headRepo === null || p.headKey === null || p.headGone !== null)
+    return undefined;
+  const rn = parseRepo(p.headRepo);
+  const now =
+    rn === null ? null : await repoStub(c.env, rn.full).storageKeyHere();
+  if (now === p.headKey) return undefined;
+  return (await c.stub.forkHeadGone(n, p.headKey)) ?? cur;
 }
 
 /** GET pull's body: the pull with its live state and what the viewer may do. */
@@ -347,24 +367,22 @@ function withViewer(
     issue: {
       author: cur.issue.author,
       state: cur.issue.state,
-      locked: !!cur.issue.locked,
+      locked: cur.issue.locked === 1,
       pull: true,
       merged: p.state === "merged",
     },
     pull: {
       reviewState: p.state,
       target: p.target,
-      headRef: p.headRef,
+      headRef: p.headRef ?? undefined,
       blockers: l.blockers ?? [],
       ...(cur.queueRequired
         ? {
             queue: {
-              draft: !!p.draft,
+              draft: p.draft === 1,
               conflict: l.mergeable === false,
-              entry: cur.queue ?? null,
-              autoMergeBy: p.autoMerge
-                ? (JSON.parse(p.autoMerge) as { by: string }).by
-                : null,
+              entry: cur.queue ?? undefined,
+              autoMergeBy: autoMergeBy(p.autoMerge),
             },
           }
         : {}),
@@ -372,6 +390,10 @@ function withViewer(
   });
   return { ...pullJson(c, cur, l, rq), viewer: v };
 }
+
+/** Who turned auto-merge on, from the row's JSON (pulls/automerge.ts AutoMerge), while it's on. */
+const autoMergeBy = (json: string | null): string | undefined =>
+  json === null ? undefined : (JSON.parse(json) as { by: string }).by;
 
 async function live(c: CollabCtx, v: View): Promise<Settled> {
   const d = v.pull;
@@ -387,25 +409,27 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
   const tip = v.tip;
   // Owners cost the engine a CODEOWNERS read and a diff: only when the rule needs them, or when
   // they aren't known for this (head, tip) yet (then they're also requested; pulls/owners.ts).
-  const prev = d.checked
-    ? (JSON.parse(d.checked) as {
-        head?: string;
-        tip?: string;
-        owners?: Owners;
-      })
-    : null;
-  const known = !!prev?.owners && prev.head === p.head && prev.tip === tip;
-  const wantOwners = !!d.codeOwnersRequired || !known;
+  const prev =
+    d.checked === null
+      ? undefined
+      : (JSON.parse(d.checked) as {
+          head?: string | undefined;
+          tip?: string | undefined;
+          owners?: Owners | undefined;
+        });
+  const knownOwners =
+    prev?.head === p.head && prev.tip === tip ? prev.owners : undefined;
+  const wantOwners = d.codeOwnersRequired === true || knownOwners === undefined;
   const [m, diff, log] = await Promise.all([
-    tip
-      ? engine<WithOwners>(c, "mergeability", s.packs, {
+    tip === null
+      ? undefined
+      : engine<WithOwners>(c, "mergeability", s.packs, {
           ours: tip,
           theirs: p.head,
           owners: wantOwners,
         })
           .then(ownersOf)
-          .catch(() => null)
-      : null,
+          .catch(() => undefined),
     // Only the sums (stats, no files): the engine's answer doesn't grow with the pull request.
     engine<DiffStats>(c, "diff", s.packs, {
       base: tip,
@@ -415,22 +439,24 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
     }),
     engine<Commit[]>(c, "log", s.packs, {
       start: [p.head],
-      hide: tip ? [tip] : [],
+      hide: tip === null ? [] : [tip],
       limit: 250,
     }),
   ]);
   const ff: MethodState = { state: "fast-forward", conflicts: [] };
-  const methods: Mergeability | null = !tip
-    ? { merge: ff, squash: { state: "clean", conflicts: [] }, rebase: ff }
-    : (m?.methods ?? null);
-  const owners = m?.owners ?? (known ? prev.owners! : null);
-  const mergeable = !methods
-    ? "unknown"
-    : methods.merge.state === "conflict"
-      ? "conflict"
-      : methods.merge.state === "clean"
-        ? "clean"
-        : "fast-forward";
+  const methods: Mergeability | null =
+    tip === null
+      ? { merge: ff, squash: { state: "clean", conflicts: [] }, rebase: ff }
+      : (m?.methods ?? null);
+  const owners = m?.owners ?? knownOwners;
+  const mergeable =
+    methods === null
+      ? "unknown"
+      : methods.merge.state === "conflict"
+        ? "conflict"
+        : methods.merge.state === "clean"
+          ? "clean"
+          : "fast-forward";
   const conflicts =
     methods?.merge.state === "conflict" ? methods.merge.conflicts : null;
   const size = {
@@ -441,18 +467,19 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
   // Note the check, then GitHub's mergeable_state and what blocks the merge, from the base's
   // protection rule (pulls/gate.ts, in the Repo DO): draft, dirty, blocked, behind, unstable,
   // clean; and the pull read back, in one Repo DO call.
-  const check = methods
-    ? {
-        head: p.head,
-        tip: tip ?? ZERO,
-        mergeable,
-        conflicts,
-        size,
-        commits: log.length,
-        methods,
-        ...(owners ? { owners } : {}),
-      }
-    : null;
+  const check =
+    methods === null
+      ? null
+      : {
+          head: p.head,
+          tip: tip ?? ZERO,
+          mergeable,
+          conflicts,
+          size,
+          commits: log.length,
+          methods,
+          ...(owners === undefined ? {} : { owners }),
+        };
   const st =
     (await c.stub.settlePull(p.id, check, who(c), methods)) ??
     fail(404, "pull request not found");
@@ -462,8 +489,8 @@ async function live(c: CollabCtx, v: View): Promise<Settled> {
     requested: st.requested,
     version: st.version,
     live: {
-      mergeable: methods ? mergeable !== "conflict" : null,
-      rebaseable: methods ? methods.rebase.state !== "conflict" : null,
+      mergeable: methods === null ? null : mergeable !== "conflict",
+      rebaseable: methods === null ? null : methods.rebase.state !== "conflict",
       mergeableState: g?.mergeableState ?? "unknown",
       blockers: g?.blockers ?? [],
       delegated: g?.delegated ?? {},
@@ -519,10 +546,12 @@ function fileJson(c: CollabCtx, head: string, f: DiffFile) {
     raw_url: `${c.apiBase}/raw?ref=${head}&path=${encodeURIComponent(f.path)}`,
     contents_url: `${c.apiBase}/blob?ref=${head}&path=${encodeURIComponent(f.path)}`,
     ...(f.patch !== null && !f.binary ? { patch: f.patch } : {}),
-    ...(f.oldPath && f.oldPath !== f.path
+    ...(f.oldPath !== null && f.oldPath !== f.path
       ? { previous_filename: f.oldPath }
       : {}),
-    ...(f.hl && f.patch !== null && !f.binary ? { hl: f.hl } : {}),
+    ...(f.hl !== undefined && f.patch !== null && !f.binary
+      ? { hl: f.hl }
+      : {}),
   };
 }
 
@@ -546,7 +575,7 @@ function lineComment(
       ? null
       : oneOf(x as string, ["LEFT", "RIGHT"] as const, "RIGHT", f);
   const text = str(v.body, "body");
-  if (!text.trim()) fail(422, "body cannot be blank");
+  if (text.trim() === "") fail(422, "body cannot be blank");
   if (inReplyTo !== null)
     return {
       body: text,
@@ -585,7 +614,7 @@ async function withHunks(
   commitId: string | null,
 ): Promise<LineComment[]> {
   const ask = comments.filter((x) => x.inReplyTo === null && x.line !== null);
-  if (!ask.length) return comments;
+  if (ask.length === 0) return comments;
   const s = await c.stub.stateFor([]); // packs only
   const hunks = await engine<({ diffHunk: string; position: number } | null)[]>(
     c,
@@ -598,7 +627,7 @@ async function withHunks(
       comments: ask.map((x) => ({ path: x.path, line: x.line, side: x.side })),
     },
   ).catch(() => null);
-  if (!hunks) return comments;
+  if (hunks === null) return comments;
   return comments.map((x) => {
     const i = ask.indexOf(x);
     return i < 0 ? x : { ...x, diffHunk: hunks[i]?.diffHunk ?? null };
@@ -619,7 +648,7 @@ async function patchFrom(
   const p: IssuePatch = {};
   const title = optStr(v.title, "title", 1024);
   if (title !== undefined)
-    p.title = title.trim() ? title : fail(422, "title cannot be blank");
+    p.title = title.trim() === "" ? fail(422, "title cannot be blank") : title;
   const b = nullStr(v.body, "body");
   if (b !== undefined) p.body = b ?? "";
   if (v.state !== undefined)
@@ -647,7 +676,7 @@ async function merge(
     fail(403, "not permitted to merge into this branch");
   if (p.state === "merged") fail(405, "Pull Request is already merged");
   if (d.issue.state === "closed") fail(405, "Pull Request is closed");
-  if (p.draft) fail(405, "Pull Request is still a draft");
+  if (p.draft === 1) fail(405, "Pull Request is still a draft");
   const method = oneOf(
     (v.merge_method as string) ?? null,
     ["merge", "squash", "rebase"] as const,
@@ -655,7 +684,8 @@ async function merge(
     "merge_method",
   );
   const sha = optStr(v.sha, "sha", 40);
-  if (sha && sha !== p.head)
+  // An empty sha asks for no check, as a missing one.
+  if (sha !== undefined && sha !== "" && sha !== p.head)
     fail(409, "Head branch was modified. Review and try the merge again.");
   // The one merge path (pulls/merge.ts), shared with auto-merge: the protection rule first
   // (every blocker and its hint), then the engine's merge, then the Repo DO moves the base.
@@ -678,11 +708,11 @@ async function merge(
       message: "Pull Request successfully merged",
       merge_method: out.method,
     });
-  if (out.blockers) blocked(out.blockers);
+  if (out.blockers !== undefined) blocked(out.blockers);
   return fail(
     out.status,
     out.message,
-    out.conflicts ? { conflicts: out.conflicts } : undefined,
+    out.conflicts === undefined ? undefined : { conflicts: out.conflicts },
   );
 }
 
@@ -731,15 +761,16 @@ async function applySuggestions(
   const p = d.pull;
   if (p.state === "merged" || d.issue.state === "closed")
     fail(422, "pull request is closed");
-  const may = p.headRef
-    ? c.can("contents:write", p.headRef)
-    : p.author === c.actor.name || c.can("pulls:review", p.target);
+  const may =
+    p.headRef === null
+      ? p.author === c.actor.name || c.can("pulls:review", p.target)
+      : c.can("contents:write", p.headRef);
   if (!may)
     fail(
       403,
-      p.headRef
-        ? "not permitted to push to the head branch"
-        : "only the author or a reviewer of the target can apply suggestions",
+      p.headRef === null
+        ? "only the author or a reviewer of the target can apply suggestions"
+        : "not permitted to push to the head branch",
     );
   const comments = await c.stub.lineCommentsById(n, ids);
   const edits = ids.map((id) => {
@@ -783,7 +814,7 @@ async function applySuggestions(
     email: `${c.actor.name}@githost`,
     coAuthors: authors.map((a) => ({ name: a, email: `${a}@githost` })),
   });
-  if (out.pack.objects)
+  if (out.pack.objects > 0)
     await c.stub.addPack(
       out.pack.key,
       out.pack.objects,
@@ -832,8 +863,9 @@ export const pullRoutes: Route[] = [
     action: "pulls:read",
     async handler(c) {
       const m = await c.stub.commentById(int(c.params.id, "comment"));
-      if (!m || m.path === null) fail(404, "comment not found");
-      return reply(reviewCommentJson(c, m!));
+      if (m === undefined || m.path === null)
+        return fail(404, "comment not found");
+      return reply(reviewCommentJson(c, m));
     },
   },
   ...(["PATCH", "DELETE"] as const).map((method): Route => ({
@@ -843,8 +875,9 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
-      if (!m || m.path === null) fail(404, "comment not found");
-      if (m!.author !== c.actor.name && !c.can("pulls:triage"))
+      if (m === undefined || m.path === null)
+        return fail(404, "comment not found");
+      if (m.author !== c.actor.name && !c.can("pulls:triage"))
         fail(403, "only the comment's author or someone with triage access");
       if (method === "DELETE") {
         unwrap(await write(c, { op: "deleteComment", id }));
@@ -867,7 +900,8 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
-      if (!m || m.path === null) fail(404, "comment not found");
+      if (m === undefined || m.path === null)
+        return fail(404, "comment not found");
       const r = issueRoutes.find(
         (x) =>
           x.pattern === "/issues/comments/:id/reactions" && x.method === method,
@@ -884,6 +918,8 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const q = c.url.searchParams;
       const pg = paging(c.url);
+      const head = query(c.url, "head");
+      const base = query(c.url, "base");
       const r = await c.stub.pulls({
         state: oneOf(
           q.get("state"),
@@ -891,8 +927,8 @@ export const pullRoutes: Route[] = [
           "open",
           "state",
         ),
-        head: q.get("head") ? branch(q.get("head")!) : null,
-        base: q.get("base") ? branch(q.get("base")!) : null,
+        head: head === undefined ? undefined : branch(head),
+        base: base === undefined ? undefined : branch(base),
         sort: oneOf(
           q.get("sort"),
           ["created", "updated", "popularity", "long-running"] as const,
@@ -908,7 +944,7 @@ export const pullRoutes: Route[] = [
         ...pg,
       });
       const cond = await c.conditional(r.version);
-      if (cond.notModified) return cond.notModified;
+      if (cond.notModified !== null) return cond.notModified;
       return withHeaders(
         page(
           c.url,
@@ -932,10 +968,10 @@ export const pullRoutes: Route[] = [
           "converting an issue to a pull request is not supported; open one with title",
         );
       const title = str(v.title, "title", 1024);
-      if (!title.trim()) fail(422, "title cannot be blank");
+      if (title.trim() === "") fail(422, "title cannot be blank");
       const spec = str(v.head, "head", 1000);
       const fork = forkHead(c, spec, v.head_repo);
-      if (fork)
+      if (fork !== undefined)
         return openFromFork(c, fork, {
           title,
           body: nullStr(v.body, "body") ?? "",
@@ -987,30 +1023,17 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "pull request");
       const as = textFormat(c.req);
-      if (as) return pullText(c, n, as);
+      if (as !== undefined) return pullText(c, n, as);
       let view =
         (await c.stub.pullView(n)) ?? fail(404, "pull request not found");
       // A fork's head can go without this repository changing, so look before any 304 (1
       // subrequest; found gone: marked here, the answer changed, no 304).
-      const p = view.pull.pull;
-      let fresh = true;
-      if (p.headRepo && p.headKey && !p.headGone) {
-        const rn = parseRepo(p.headRepo);
-        if (
-          (rn ? await repoStub(c.env, rn.full).storageKeyHere() : null) !==
-          p.headKey
-        ) {
-          view = {
-            ...view,
-            pull: (await c.stub.forkHeadGone(n, p.headKey)) ?? view.pull,
-          };
-          fresh = false;
-        }
-      }
+      const gone = await forkGone(c, n, view.pull);
+      if (gone !== undefined) view = { ...view, pull: gone };
       // Unchanged since the caller's copy: 304 before the engine (api/v3.ts conditional).
-      if (fresh) {
+      else {
         const cond = await c.conditional(view.version);
-        if (cond.notModified) return cond.notModified;
+        if (cond.notModified !== null) return cond.notModified;
       }
       const settled = await live(c, view);
       // The validator is for what was read after settling (settlePull may have noted a check).
@@ -1112,33 +1135,21 @@ export const pullRoutes: Route[] = [
             ? {
                 checks: {
                   perPage: 100,
-                  repo: c.params.owner
-                    ? `${c.params.owner}/${c.params.repo}`
-                    : (parseRepo(c.repo)?.full ?? ""),
+                  repo:
+                    c.params.owner === undefined
+                      ? (parseRepo(c.repo)?.full ?? "")
+                      : `${c.params.owner}/${c.params.repo}`,
                 },
                 required: true,
               }
             : {}),
         })) ?? fail(404, "pull request not found");
       // As GET pull: a fork's head can go without this repository changing, so look before any 304.
-      const p = view.pull.pull;
-      let fresh = true;
-      if (p.headRepo && p.headKey && !p.headGone) {
-        const rn = parseRepo(p.headRepo);
-        if (
-          (rn ? await repoStub(c.env, rn.full).storageKeyHere() : null) !==
-          p.headKey
-        ) {
-          view = {
-            ...view,
-            pull: (await c.stub.forkHeadGone(n, p.headKey)) ?? view.pull,
-          };
-          fresh = false;
-        }
-      }
-      if (fresh) {
+      const gone = await forkGone(c, n, view.pull);
+      if (gone !== undefined) view = { ...view, pull: gone };
+      else {
         const cond = await c.conditional(view.version);
-        if (cond.notModified) return cond.notModified;
+        if (cond.notModified !== null) return cond.notModified;
       }
       const settled = await live(c, view);
       const at = (path: string) => new URL(`${c.apiBase}${path}`);
@@ -1147,7 +1158,7 @@ export const pullRoutes: Route[] = [
       const cm = view.comments;
       const cl = view.commentsLast;
       const ok = <T>(v: T) =>
-        v && typeof v === "object" && "$error" in v ? null : v;
+        typeof v === "object" && v !== null && "$error" in v ? null : v;
       return withHeaders(
         reply({
           pull: await part(reply(withViewer(c, settled))),
@@ -1167,23 +1178,25 @@ export const pullRoutes: Route[] = [
               first,
             ),
           ),
-          comments: cm
-            ? await part(
-                page(
-                  at(`/issues/${n}/comments`),
-                  cm.items.map((m) => commentJson(c, m)),
-                  cm.total,
-                  first,
+          comments:
+            cm === undefined
+              ? null
+              : await part(
+                  page(
+                    at(`/issues/${n}/comments`),
+                    cm.items.map((m) => commentJson(c, m)),
+                    cm.total,
+                    first,
+                  ),
                 ),
-              )
-            : null,
           // The last 100 or more (to the end), from `offset`: for a reader that wants the newest.
-          comments_last: cl
-            ? {
-                offset: cl.offset,
-                body: cl.items.map((m) => commentJson(c, m)),
-              }
-            : null,
+          comments_last:
+            cl === undefined
+              ? null
+              : {
+                  offset: cl.offset,
+                  body: cl.items.map((m) => commentJson(c, m)),
+                },
           check_runs: checks ? ok(view.checkRuns) : null,
           status: checks ? ok(view.status) : null,
           required_checks: checks ? (view.required ?? []) : null,
@@ -1222,7 +1235,7 @@ export const pullRoutes: Route[] = [
           : (s.refs.find((r) => r.name === d.pull.target)?.oid ?? null);
       const log = await engine<Commit[]>(c, "log", s.packs, {
         start: [d.pull.head],
-        hide: tip ? [tip] : [],
+        hide: tip === null ? [] : [tip],
         limit: 250,
       });
       const pg = paging(c.url);
@@ -1238,7 +1251,7 @@ export const pullRoutes: Route[] = [
           c.origin,
           shown.flatMap((x) => [x.author.email, x.committer.email]),
         ),
-        shown.length
+        shown.length > 0
           ? c.stub.provenance(shown.map((x) => x.oid))
           : Promise.resolve({} as Record<string, ProvRow>),
       ]);
@@ -1357,14 +1370,12 @@ export const pullRoutes: Route[] = [
     async handler(c) {
       const n = int(c.params.number, "pull request");
       const d = await pullOr404(c, n);
-      const am = d.pull.autoMerge
-        ? (JSON.parse(d.pull.autoMerge) as { by: string })
-        : null;
+      const by = autoMergeBy(d.pull.autoMerge);
       const mine =
-        !!am &&
-        (am.by.toLowerCase() === c.actor.name.toLowerCase() ||
+        by !== undefined &&
+        (by.toLowerCase() === c.actor.name.toLowerCase() ||
           d.pull.author.toLowerCase() === c.actor.name.toLowerCase());
-      if (am && !mine && !c.can("pulls:merge", d.pull.target))
+      if (by !== undefined && !mine && !c.can("pulls:merge", d.pull.target))
         fail(
           403,
           "only who enabled auto-merge, the author, or someone who may merge turns it off",
@@ -1432,22 +1443,21 @@ export const pullRoutes: Route[] = [
     pattern: "/merge-queue",
     action: "pulls:read",
     async handler(c) {
-      const b = c.url.searchParams.get("branch");
+      const b = query(c.url, "branch");
       const q = await c.stub.mergeQueue(
-        b ? (b.startsWith("refs/") ? b : `refs/heads/${b}`) : null,
+        b === undefined ? null : b.startsWith("refs/") ? b : `refs/heads/${b}`,
       );
-      if (!q.base || !q.config)
-        fail(
-          404,
-          `${q.base ? q.base.replace(/^refs\/heads\//, "") : "the default branch"} has no merge queue`,
-        );
-      const branchName = q.base!.replace(/^refs\/heads\//, "");
+      if (q.base === null)
+        return fail(404, "the default branch has no merge queue");
+      const branchName = q.base.replace(/^refs\/heads\//, "");
+      if (q.config === null)
+        return fail(404, `${branchName} has no merge queue`);
       return reply({
         branch: branchName,
         url: `${c.htmlBase}/queue/${encodeURIComponent(branchName)}`,
         configuration: {
-          ...queueParams(q.config!.config),
-          required_checks: q.config!.contexts,
+          ...queueParams(q.config.config),
+          required_checks: q.config.contexts,
         },
         entries: q.entries.map((e) => queueEntryJson(c, e)),
       });
@@ -1466,7 +1476,7 @@ export const pullRoutes: Route[] = [
         (await c.stub.pullReviews(n, pg.page, pg.perPage)) ??
         fail(404, "pull request not found");
       const cond = await c.conditional(r.version);
-      if (cond.notModified) return cond.notModified;
+      if (cond.notModified !== null) return cond.notModified;
       return withHeaders(
         page(
           c.url,
@@ -1506,8 +1516,8 @@ export const pullRoutes: Route[] = [
       }
       if (
         event !== "APPROVE" &&
-        !text.trim() &&
-        !(Array.isArray(v.comments) && v.comments.length)
+        text.trim() === "" &&
+        !(Array.isArray(v.comments) && v.comments.length > 0)
       )
         fail(422, "body is required for REQUEST_CHANGES and COMMENT");
       const comments = (
@@ -1518,7 +1528,7 @@ export const pullRoutes: Route[] = [
             : fail(422, "comments must be a list")
       ).map((x: unknown) =>
         lineComment(
-          x && typeof x === "object"
+          typeof x === "object" && x !== null
             ? (x as Record<string, unknown>)
             : fail(422, "bad comment"),
           null,
@@ -1625,7 +1635,7 @@ export const pullRoutes: Route[] = [
         (await c.stub.reviewComments(n, null, pg.page, pg.perPage)) ??
         fail(404, "pull request not found");
       const cond = await c.conditional(r.version);
-      if (cond.notModified) return cond.notModified;
+      if (cond.notModified !== null) return cond.notModified;
       return withHeaders(
         page(
           c.url,
@@ -1699,7 +1709,7 @@ export const pullRoutes: Route[] = [
         (await c.stub.reviewThreads(n, pg.page, pg.perPage)) ??
         fail(404, "pull request not found");
       const cond = await c.conditional(r.version);
-      if (cond.notModified) return cond.notModified;
+      if (cond.notModified !== null) return cond.notModified;
       return withHeaders(
         page(
           c.url,

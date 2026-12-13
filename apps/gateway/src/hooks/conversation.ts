@@ -62,13 +62,13 @@ export function conversationPayload(
   };
   if (ev.type === "pull_request_review_comment") {
     const pull = getPull(sql, p.number);
-    return pull
-      ? {
+    return pull === undefined
+      ? null
+      : {
           ...head,
           comment: reviewCommentJson(c, comment),
           pull_request: pullJson(c, pull),
-        }
-      : null;
+        };
   }
   const issue = getIssue(sql, p.number);
   return issue === undefined
