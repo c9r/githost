@@ -6,12 +6,9 @@ order: 10
 
 # Actions, checks and statuses (CI)
 
-GitHub's REST v3 shapes, at **`/api/v3/repos/:owner/:repo/…`** (the GitHub Enterprise base
-path, so `gh` with `GH_HOST` and Octokit with `baseUrl: "<host>/api/v3"` work). Acceptance
-repositories are `acceptance/<name>`. Unlike `/api/*` above: snake_case fields, ISO 8601 times
-(`2026-12-09T14:28:00Z`), errors `{"message", "documentation_url"}`, and lists take `per_page`
-(default 30, at most 100) and `page`, with a `Link` header (`next`, `last`, `first`, `prev`);
-a page may start at most 10,000 results deep. Same credentials as `/api/*`. Reads need read
+GitHub's REST v3 shapes, at **`/api/v3/repos/:owner/:repo/…`**, with GitHub's fields, errors
+and paging ([conventions](index.md#conventions)). A page may start at most 10,000 results deep.
+Reads need read
 access; everything that changes state (and every secrets endpoint) needs write access.
 Unknown or invisible repositories are 404. Every request makes a fixed, small number of
 subrequests (`x-githost-subrequests`; at most 10 here).
@@ -98,8 +95,8 @@ What `actions/cache` saved ([CI and workflows](../using/ci.md), *Caches*). A cac
 ### CI events (ours, for now)
 - `GET …/actions/events?after=<seq>` → `[{seq, type, action, actor, at, payload}]`, oldest first, 100 at most: `workflow_run` (`requested`, `in_progress`, `completed`), `workflow_job` (`queued`, `in_progress`, `completed`), `check_run` (`created`, `completed`), `check_suite` (`completed`), `status`, with GitHub's webhook payloads. They move to the repository event feed and webhooks when those carry them. Events are kept 90 days ([How long things are kept](../selfhost/retention.md)). An `after` older than that gets `410` `{message, documentation_url, status}`: some events after it have expired. Read the current state (`GET …/actions/runs`), then start again without `after`.
 
-### The runner's door (internal)
-`/internal/ci/*`, behind `x-githost-secret`, is the runner's side of the contract in the program repository (`projects/ci/PLAN.md`): read-only upload-pack for checkout (`/internal/ci/git/:owner/:repo`), run registration, job updates and log parts (each answered `{"cancel"}`), and whole logs. Live parts are stored at `ci/live/<key>/<job>/<n>` in R2 (expired after 7 days by a lifecycle rule), whole logs at `ci/<key>/logs/<job>` (`<key>` is the repository's storage key, `r<id>`). A run whose runner reports nothing for 10 minutes is ended by the repository's alarm: its unfinished jobs fail (or end `cancelled` if a cancel was asked for).
+### The runner's endpoints (internal)
+`/internal/ci/*`, behind `x-githost-secret`, is the side of the contract that githost's own runner calls; nothing else can call it. It covers read-only upload-pack for checkout (`/internal/ci/git/:owner/:repo`), run registration, job updates and log parts (each answered `{"cancel"}`), and whole logs. Live parts are stored at `ci/live/<key>/<job>/<n>` in R2 (expired after 7 days by a lifecycle rule), whole logs at `ci/<key>/logs/<job>` (`<key>` is the repository's storage key, `r<id>`). A run whose runner reports nothing for 10 minutes is ended by the repository's alarm: its unfinished jobs fail (or end `cancelled` if a cancel was asked for).
 
 Artifacts and summaries, each call at most 3 subrequests whatever the size:
 - `POST /internal/ci/artifacts/:owner/:repo/:job_id` `{"name", "size", "digest", "retentionDays", "overwrite"}` → 201 `{"artifactId", "uploadId", "partSize", "url", "expiresAt"}`, starting an R2 multipart upload at `ci/r<id>/artifacts/<id>.zip` (the repository's storage key). `uploadId` is opaque: it carries the R2 key and upload id with a MAC binding them to this repository, artifact and job, so parts, complete and abort make no Repo DO call; echo it unchanged. 409 `{"error"}` if the name is taken in this attempt (without `overwrite`), the run holds 500 artifacts, or the job isn't in the run's current attempt; 400 for a bad name or size.
@@ -109,5 +106,3 @@ Artifacts and summaries, each call at most 3 subrequests whatever the size:
 - `GET /internal/ci/artifacts/:owner/:repo/runs/:run_id` → `{"artifacts": [{"id", "name", "size", "digest"}]}`: per name, the newest of any attempt, for download-artifact.
 - `GET /internal/ci/artifacts/:owner/:repo/zip/:id` → the zip, streamed.
 - `PUT /internal/ci/summaries/:owner/:repo/:job_id` (markdown, at most 1 MiB, content-length required) → 201; stored at `ci/r<id>/summaries/<job>`.
-
-**Next:** [GitHub's REST API (v3)](v3.md)

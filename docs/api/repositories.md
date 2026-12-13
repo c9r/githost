@@ -353,5 +353,3 @@ Each of these requests makes at most 7 subrequests: authorize() (three Durable O
 parallel: the caller's account, the Repo DO's policy, the owner's account), the Repo DO's state,
 one engine call, the Repo DO again for `pushedBy` where commits are listed, and one R2 get for
 archives (two engine calls and two gets if a stored archive expired: 9).
-
-**Next:** [Code and search](code.md)

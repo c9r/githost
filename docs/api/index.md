@@ -82,8 +82,15 @@ credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not 
 (`can()`, in [Repositories](repositories.md)) add `"hint"`: what to do instead
 (`"git push origin HEAD:refs/for/main"`).
 
-**GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors
-(`{"message", "documentation_url"}`) and paging, so existing clients work unchanged.
+**GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors and paging, so
+existing clients work unchanged. `/api/v3` is GitHub Enterprise Server's base path, so `gh` works
+with `GH_HOST` and Octokit with `baseUrl: "<host>/api/v3"`. Paths are
+`/api/v3/repos/:owner/:repo/…`. Fields are snake_case, times are ISO 8601
+(`2026-12-09T14:28:00Z`), and errors are `{"message", "documentation_url"}` (a 422 adds
+`errors: [{resource, field, code}]`). Lists take `per_page` (default 30, at most 100) and `page`,
+with a `Link` header. Credentials are the same as everywhere: `Authorization: Bearer <token>`,
+`Authorization: token <token>` (gh's form), HTTP Basic, or the session cookie. A repository you
+can't read is 404, as on GitHub.
 
 **The acceptance interface.** Repositories in the built-in `acceptance` org are also at
 `/<name>.git` and `/acceptance/<name>.git`. The acceptance interface is exactly three endpoints,
@@ -92,6 +99,19 @@ by the program's charter and pinned by githost's tests. Every other `/acceptance
 belongs to the acceptance org's repositories (git, or the UI's pages). One shadow follows from
 that: for an acceptance repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the
 log endpoint, not a page.
+
+## Development only: the demo seed's clock
+
+### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
+
+Exists only when the host is served with `GITHOST_DEV_CLOCK=1`, as the demo seed and the UI
+screenshots are; `acceptance:serve` and production leave it off, and then it is a 404.
+Administrator token. From then on the host's clock reads
+`at`, advancing in real time; `null` restores the real clock. The demo seed uses it so
+seeded events, ref updates, reviews and comments carry times spread over the past week in story
+order instead of all reading "just now". Process-wide and meant for a serial seed, never for
+concurrent use. Under the same switch, `GET /api/dev/r2?prefix=`
+lists up to 100 R2 keys under a prefix, with their `sizes`.
 
 ## The API, page by page
 
@@ -113,18 +133,3 @@ log endpoint, not a page.
 
 For how to *use* these as a person or an agent, rather than their full reference, start from
 the [docs home](../index.md).
-
-## Development only: the demo seed's clock
-
-### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
-
-Exists only when the host is served with `GITHOST_DEV_CLOCK=1`, as the demo seed and the UI
-screenshots are; `acceptance:serve` and production leave it off, and then it is a 404.
-Administrator token. From then on the host's clock reads
-`at`, advancing in real time; `null` restores the real clock. The demo seed uses it so
-seeded events, ref updates, reviews and comments carry times spread over the past week in story
-order instead of all reading "just now". Process-wide and meant for a serial seed, never for
-concurrent use. Under the same switch, `GET /api/dev/r2?prefix=`
-lists up to 100 R2 keys under a prefix, with their `sizes`.
-
-**Next:** [Authentication and tokens](auth.md)

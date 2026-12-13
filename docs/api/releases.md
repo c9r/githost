@@ -8,14 +8,8 @@ order: 9
 
 ## GitHub v3: tags and releases
 
-GitHub's REST v3 shapes, at `/api/v3` (GHES's base path, so `gh` with `GH_HOST` and Octokit
-with `baseUrl: "<host>/api/v3"` work). Unlike the rest of this file: snake_case fields, ISO 8601
-times, errors as `{"message", "documentation_url", "errors"?}` (422 for validation, with
-`errors: [{resource, field, code}]`), pagination by `per_page` (≤ 100, default 30) and `page`
-with `Link` headers. Credentials as above (Bearer, `token <t>`, Basic, or the session cookie).
-`{owner}` is accepted and ignored until namespaces land (repositories are flat names; use
-`acceptance`). Reads need read access; writes need write access. A repository you can't read is
-404.
+GitHub's REST v3 shapes, at `/api/v3`, with GitHub's fields, errors and paging
+([conventions](index.md#conventions)). Reads need read access; writes need write access.
 
 ### Tags
 - `GET /api/v3/repos/{owner}/{repo}/tags` → `[{name, commit: {sha, url}, zipball_url, tarball_url, node_id}]`,
@@ -88,8 +82,7 @@ Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); 
 A fork **shares its parent's packs** in R2: nothing is copied when it is made, its own pushes
 add packs under its own storage key, and a per-network ledger keeps shared packs alive while any
 repository of the network lists them. The ledger knows repositories by storage key (`r<id>`),
-so renames don't disturb it (design: program repository,
-`projects/code/notebooks/releases-forks.md`). Clone, fetch and push work as on any repository,
+so renames don't disturb it. Clone, fetch and push work as on any repository,
 at `/<owner>/<name>.git`.
 
 - `POST /api/v3/repos/{owner}/{repo}/forks` `{organization?, name?, default_branch_only?}` (read
@@ -120,5 +113,3 @@ write shows up there typically within tens of milliseconds locally (median 26 ms
 in githost's tests), never before the write itself returned. A client that must see its own
 write polls, or long-polls the feed with `wait`. Per-repository reads (`refs`, `log`,
 `reviews`, `commits`, …) read the repository itself and are immediate.
-
-**Next:** [Actions, checks and statuses](ci.md)

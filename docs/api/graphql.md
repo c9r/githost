@@ -57,5 +57,3 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 GitHub's REST API covers `gh run …`.
 
 **Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
-
-**Next:** [gh, the GitHub CLI](gh.md)
