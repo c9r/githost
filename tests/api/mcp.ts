@@ -2,10 +2,11 @@
 // projects/platform/notebooks/mcp.md). What an agent relies on:
 // - the official MCP client (@modelcontextprotocol/client) works against it, as a 2026-07-28
 //   client and as a 2025 client with the handshake, with nothing but its githost token;
+// - every `page` a tool returns opens on the web (Claude Code draws no views: the link is what a person gets);
 // - each tool is its route: the same answers, refusals and limits, acting as the calling agent,
 //   and the same subrequests (an MCP call costs exactly the route it wraps);
 // - commit_files commits as the agent, refuses readers, and reports a stale base with what's there;
-// - project, board and decision are their record routes; ask_decision and record_reported_decision
+// - project, board and decision are their record routes; ask_decision, decide and record_reported_decision
 //   write decision files as the agent, and the record says who decided (the agent) and that it was reported;
 // - the transport refuses what the spec says to: no token (401 with WWW-Authenticate), a foreign
 //   Origin, batches, GET, mismatched headers, unsupported versions, unknown tools.
@@ -52,9 +53,15 @@ const TOOLS = [
   "search",
   "commit_files",
   "ask_decision",
+  "decide",
   "record_reported_decision",
 ];
-const WRITES = ["commit_files", "ask_decision", "record_reported_decision"];
+const WRITES = [
+  "commit_files",
+  "ask_decision",
+  "decide",
+  "record_reported_decision",
+];
 
 export async function run(t: Helpers): Promise<void> {
   const {
@@ -80,6 +87,17 @@ export async function run(t: Helpers): Promise<void> {
   await ok("POST", "/api/repos", {
     body: { name, writers: [w.name], readers: [rd.name] },
   });
+
+  /** Every `page` a tool returned, with whom it was returned to: each must open (the last check). */
+  const pages = new Map<string, Principal>();
+  const collectPages = (a: Principal, v: unknown): void => {
+    if (Array.isArray(v)) for (const x of v) collectPages(a, x);
+    else if (typeof v === "object" && v !== null)
+      for (const [k, x] of Object.entries(v))
+        if (k === "page" && typeof x === "string") {
+          if (!pages.has(x)) pages.set(x, a);
+        } else collectPages(a, x);
+  };
 
   /** One JSON-RPC request, raw: the status, the body and the subrequests it cost. */
   let seq = 0;
@@ -131,6 +149,7 @@ export async function run(t: Helpers): Promise<void> {
       arguments: args,
     });
     const out = r.json?.result;
+    collectPages(a, out?.structuredContent);
     expect(
       r.status === 200 && out,
       `tools/call ${toolName} → ${r.status} ${r.text.slice(0, 300)}`,
@@ -449,7 +468,7 @@ export async function run(t: Helpers): Promise<void> {
       const askSha = asked.structuredContent.commit;
       expect(
         asked.structuredContent.page.endsWith(
-          `/acceptance/${name}/decisions/decisions/ship.md`,
+          `/acceptance/${name}/blob?path=decisions%2Fship.md`,
         ),
         `page ${asked.structuredContent.page}`,
       );
@@ -649,6 +668,50 @@ export async function run(t: Helpers): Promise<void> {
         [same2.isError ?? false, same2.structuredContent.unchanged],
         [false, true],
         "recording it again changes nothing",
+      );
+
+      // Decided by the caller: only `decided:` changes, `reported` goes, every other line stays.
+      const { out: notOpt } = await tool<Refused>(w, "decide", {
+        repo,
+        path: "decisions/ship.md",
+        option: "tuesday",
+      });
+      eq(
+        [notOpt.isError, notOpt.structuredContent.options],
+        [true, ["friday", "monday: after review"]],
+        "decide: not an option",
+      );
+      const { out: dec, cost: decCost } = await tool<Asked>(w, "decide", {
+        repo,
+        path: "decisions/ship.md",
+        option: "friday",
+      });
+      expect(dec.isError !== true, `decide: ${dec.content[0]?.text}`);
+      expect(decCost > 0, "decide: a read and a write");
+      const decSha = dec.structuredContent.commit;
+      const mine = must(
+        (
+          await poll(
+            () =>
+              call<Decision | null>("GET", `${R}/decisions/decisions/ship.md`, {
+                auth: bearer(rd),
+              }),
+            (r) => r.json?.decided === "friday",
+            "decided by the caller",
+          )
+        ).json ?? undefined,
+        "the decision",
+      );
+      eq(
+        [mine.reported, mine.decided_by?.sha, mine.decided_by?.pusher?.login],
+        [false, decSha, w.name],
+        "decided, not reported, by the caller's commit",
+      );
+      eq(
+        (await tool<Read>(w, "read_file", { repo, path: "decisions/ship.md" }))
+          .out.structuredContent.content,
+        `---\noptions:\n  - friday\n  - monday: after review\nrecommend: friday\nfor:\n  - ${rd.name}\ndecided: friday\n---\n# Ship on Friday?\n\nThe MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.\n\n## friday\n\nSooner.\n`,
+        "decide keeps every other line",
       );
     },
   );
@@ -1160,5 +1223,31 @@ export async function run(t: Helpers): Promise<void> {
       [200, MODERN, 0],
       "discover costs nothing",
     );
+  });
+  // Claude Code draws no views, so a result's link is what a person gets: each must open.
+  await check("mcp: every page a tool linked to opens on the web", async () => {
+    expect(pages.size > 10, `pages collected: ${pages.size}`);
+    const sessions = new Map<string, string>();
+    const bad: string[] = [];
+    for (const [page, a] of pages) {
+      const u = new URL(page);
+      expect(u.origin === new URL(BASE).origin, `a link off githost: ${page}`);
+      let session = sessions.get(a.name);
+      if (session === undefined) {
+        session = (
+          await ok<{ session: string }>("POST", "/api/session", {
+            auth: null,
+            body: { name: a.name, token: a.token },
+          })
+        ).session;
+        sessions.set(a.name, session);
+      }
+      const r = await call("GET", `${u.pathname}${u.search}`, {
+        auth: null,
+        headers: { cookie: `githost_session=${session}` },
+      });
+      if (r.status !== 200) bad.push(`${r.status} ${u.pathname}${u.search}`);
+    }
+    eq(bad, [], "every linked page answers 200");
   });
 }

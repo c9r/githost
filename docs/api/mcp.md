@@ -7,12 +7,13 @@ order: 14
 # MCP server (`POST /mcp`)
 
 githost is an MCP server for agents: Claude Code, the Agents SDK, or any MCP client, with the
-agent's own token as `Authorization: Bearer <token>`. Each tool is one route of this API (one,
-`record_reported_decision`, is a read and then a write), called inside the same request, so it answers, refuses and costs exactly as that route does (its
+agent's own token as `Authorization: Bearer <token>`. Each tool is one route of this API (two,
+`decide` and `record_reported_decision`, are a read and then a write), called inside the same request, so it answers, refuses and costs exactly as that route does (its
 `x-githost-subrequests` is the route's), and it acts as the calling agent: a commit through
 `commit_files` is the agent's, in the log, the push event and provenance. Tools never draw a
 view. They return the route's data, plus `page`, a link to githost's page for it where a person
-would want one.
+would want one: a decision's links to the decision file's page on the default branch, and a
+board's to its project's page, until those have pages of their own.
 
 - **Transport.** Streamable HTTP, stateless: one JSON-RPC message per `POST /mcp`, answered as
   `application/json`. Batches are refused (400), and so are `GET` and `DELETE` (405). No
@@ -26,7 +27,7 @@ would want one.
 - **Errors.** A route's refusal is a tool result with `isError: true` and `{"status", "error"}`
   (a stale `/files` base adds `details` with the conflicts). An unknown tool is JSON-RPC `-32602`.
 - **Costs.** `initialize`, `server/discover` and `ping`: 0 subrequests. `tools/list`: 1 (the
-  token is verified). `tools/call`: its route's (`record_reported_decision`: its two routes').
+  token is verified). `tools/call`: its route's (`decide` and `record_reported_decision`: their two routes').
 
 | Tool | Route |
 |---|---|
@@ -45,23 +46,27 @@ would want one.
 | `search` (`repo`, `query`, `page`, `per_page`) | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result, fragments cut at 300 characters |
 | `commit_files` (`repo`, `branch`, `expect`, `from`, `message`, `edits`) | `POST /api/v3/repos/{owner}/{repo}/files` |
 | `ask_decision` (`repo`, `path`, `title`, `question`, `options`, `recommend`, `for`, `means`, `message`) | `POST …/files`: a new decision file on the default branch (below) |
+| `decide` (`repo`, `path`, `option`, `message`) | `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` set, `reported` removed |
 | `record_reported_decision` (`repo`, `path`, `decided`, `message`) | `GET /api/repos/:repo/blob`, then `POST …/files` against the blob read: `decided` and `reported: true` set |
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
-and plan files' paths, `for_you` and `decisions`; no status document, notes, branches or
+and plan files' paths, `for_you`, `issues` and `decisions`; no status document, notes, branches or
 activity. It's cut from the route's answer, so it costs the same.
 
 **Decision files through MCP.** `ask_decision` writes, as the agent, a file the record reads as a
-decision ("Decisions" in [the record](record.md)): `options` (2 to 20, one line each), `recommend` and `for` in its
-front matter as block lists, then `# <title>`, the question, and a `## <option>` section for each
+decision ("Decisions" in [the record](record.md)): `options` (2 to 20, one line each) and `for` in its
+front matter as block lists, `recommend` as one value, then `# <title>`, the question, and a `## <option>` section for each
 option `means` explains. The path is the agent's to give, in the folder `decisions:` names (the
 record's `config.decisions`); the tool doesn't read the config, and a file elsewhere simply isn't a decision.
-A file already at the path is a 409. `record_reported_decision` is for an answer given in words:
+A file already at the path is a 409. `decide` is for the person deciding: it sets `decided` to one
+of the file's `options` and keeps every other line, so the question and the options' sections
+stay as asked; a `reported` left from an earlier answer goes, since the commit is the decider's
+own. `record_reported_decision` is for an answer given in words:
 it sets `decided` and `reported: true` and keeps every other line, refuses an answer that isn't
 one of the file's `options`, and changes nothing when the file already says so. Its commit is the
 agent's, so the record's `decided_by` names the agent, with `reported` saying the answer came from
-someone else. Both return the decision's page, the link to send whoever decides.
+someone else. All three return the decision's link, the one to send whoever decides.
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for
 less. A Claude Code session reaches it with `.mcp.json`:

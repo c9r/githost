@@ -212,6 +212,7 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call board": 4, // GET /api/repos/{r}/record/board
   "MCP tools/call decision": 4, // GET /api/repos/{r}/decisions/{path}
   "MCP tools/call ask_decision": 5, // POST …/files, one new file
+  "MCP tools/call decide": 9, // the same two routes as record_reported_decision
   "MCP tools/call record_reported_decision": 9, // GET /api/repos/{r}/blob, then POST …/files: the two routes' sum
   "PUT /api/orgs/{org}/teams/{t}/members/{u}": 3,
   "PUT /api/repos/{r}/protected": 2,
