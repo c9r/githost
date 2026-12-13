@@ -1407,7 +1407,7 @@ try {
         expect(Date.now() - t < 60_000, "atlas never indexed");
       }
       // The fork (an earlier check) holds the same README.md: wait for its index too. Named by repo:,
-      // a fork is searched (each result labelled by its repository; landmark-unique); fork:only keeps
+      // a fork is searched (each result labeled by its repository; landmark-unique); fork:only keeps
       // just the forks. Without repo:, code search answers with the hint to add one.
       for (let t = Date.now(); ; await new Promise((r) => setTimeout(r, 250))) {
         if (
@@ -1443,7 +1443,7 @@ try {
           expect(
             /<mark[^>]*>toolkit<\/mark>/i.test(r.html) &&
               r.html.includes('aria-label="Matches in README.md"'),
-            `${path}: README.md with highlight, labelled by its path`,
+            `${path}: README.md with highlight, labeled by its path`,
           );
         if (path === both)
           expect(
@@ -1453,7 +1453,7 @@ try {
               r.html.includes(
                 'aria-label="Matches in critic/atlas-fork/README.md"',
               ),
-            `${path}: both README.md results, labelled by repository`,
+            `${path}: both README.md results, labeled by repository`,
           );
         if (path === forks)
           expect(
@@ -1601,7 +1601,7 @@ try {
 
   // In a real browser (the platform's Chrome at $PROGRAM_BROWSER, or none: skipped): every page
   // fits a 390px phone without scrolling sideways, and axe-core finds nothing jsdom can't see
-  // (colour contrast, link-in-text-block), in light at 390 and dark at 1440.
+  // (color contrast, link-in-text-block), in light at 390 and dark at 1440.
   await check(
     "in a real browser: every page fits 390px and is axe-clean in light and dark",
     async () => {
@@ -1844,7 +1844,7 @@ try {
       );
       expect(
         h.includes('name="q"') && h.includes('id="global-search"'),
-        "no labelled q input",
+        "no labeled q input",
       );
       expect(h.includes('href="/notifications"'), "no notifications entry");
       expect(
