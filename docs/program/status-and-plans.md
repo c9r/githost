@@ -32,7 +32,8 @@ lists those changed recently.
 **How githost reads them.** The Record tab shows the root status in full and, for each project,
 its **status line**: the first line of its status file that isn't empty, a heading or a byline
 (a line in `*…*` or `(…)`). So the first sentence of a project's status is the one most people
-will read. Write it for them. When a project has a branch named `project/<name>`, githost also
+will read. Write it for them. When a project has its own branch (`project/<name>` unless the config's `branch:` says
+otherwise), githost also
 shows the status line as that branch has it, since that's often where it's fresh, and how much of the
 branch isn't on the default branch yet.
 
