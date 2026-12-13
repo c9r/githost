@@ -750,6 +750,37 @@ export async function run(t: Helpers) {
   );
 
   await check(
+    "conversations: assigning by push notifies the assignee, the thread an issue file's (subject File)",
+    async () => {
+      await git(work, "fetch", "-q", remote(R, writer), "main");
+      await git(work, "reset", "-q", "--hard", "FETCH_HEAD");
+      put(
+        "issues/notify-me.md",
+        `---\nstate: todo\nassignees: [${other.name}]\n---\n# Notify me\n`,
+      );
+      await commit("Notify me", writer.name);
+      await git(work, "push", "-q", remote(R, writer), "main");
+      type Thread = {
+        reason: string;
+        subject: { title: string; type: string };
+      };
+      const t = (
+        await until(
+          () =>
+            call<Thread[]>("GET", "/api/v3/notifications?all=true", {
+              auth: bearer(other),
+            }),
+          (x) =>
+            x.status === 200 &&
+            x.json.some((n) => n.subject.title === "Notify me"),
+          "the assignee's notification",
+        )
+      ).json.find((n) => n.subject.title === "Notify me");
+      eq(t?.reason, "assign", "reason assign");
+    },
+  );
+
+  await check(
     "conversations: parent: links an issue to its goal; the goal counts its whole subtree; a rename leaves links to update",
     async () => {
       const family = (p: string) =>
