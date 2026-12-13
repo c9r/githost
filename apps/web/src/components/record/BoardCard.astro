@@ -8,6 +8,7 @@
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
  */
+import Icon from "../Icon.astro";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
@@ -23,15 +24,36 @@ interface Props {
   page: string;
   /** The viewer's login, signed in. */
   me?: string | undefined;
+  /**
+   * Steering, for someone who may reorder: where the card stands in its column and where else it
+   * can go. Without it the card is read-only. (Proposal: the Move form's route isn't built yet.)
+   */
+  steer?: {
+    /** The column's top card: what its assignees work on next. */
+    next: boolean;
+    first: boolean;
+    last: boolean;
+    /** The board's other columns, by value, for "Move to". */
+    others: string[];
+    /** Changed since the viewer last looked (moved, or edited). */
+    changed: boolean;
+    /** Where the Move menu posts. */
+    action: string;
+    /** For frames: the menu drawn open, or the card drawn mid-drag. */
+    open?: boolean;
+    dragging?: boolean;
+  };
 }
-const { repo, card, base, page, me } = Astro.props;
+const { repo, card, base, page, me, steer } = Astro.props;
 const branch = card.branch !== null ? shortRef(card.branch) : null;
 const mine = me !== undefined && card.assignees.some((a) => a.replace(/^@/, "").toLowerCase() === me.toLowerCase());
 // The project as the page names it: relative to the board's, and nothing when it's the board's own.
 const from = card.project !== page ? (page !== "" && card.project.startsWith(`${page}/`) ? card.project.slice(page.length + 1) : card.project) : "";
 const at = Date.parse(card.updated);
 ---
-<li class:list={["board-card", { mine }]}>
+<li class:list={["board-card", { mine, steer: steer !== undefined, next: steer?.next === true, dragging: steer?.dragging === true }]} draggable={steer !== undefined ? "true" : undefined}>
+  {steer !== undefined && <span class="board-grip" aria-hidden="true" title="Drag to reorder"><Icon name="grabber" /></span>}
+  {steer?.next === true && <p class="board-next"><span class="board-next-t">Next</span></p>}
   <a class="board-card-t" href={blobPath(repo, branch ?? base, card.path)}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   <p class="board-card-m small muted">
@@ -39,8 +61,24 @@ const at = Date.parse(card.updated);
     {from !== "" && <span>· {from}</span>}
     {branch !== null && <span>· on <code>{branch}</code></span>}
     {Number.isFinite(at) && <span>· <Time at={at} /></span>}
+    {steer?.changed === true && <span class="board-changed">· changed since you looked</span>}
   </p>
   {card.labels.length > 0 && <p class="board-card-l">{card.labels.map((l) => <Label size="sm">{l}</Label>)}</p>}
+  {steer !== undefined && (
+    <details class="board-move" open={steer.open === true ? true : undefined}>
+      <summary class="btn btn-sm board-move-b" aria-label={`Move “${card.title}”`}><Icon name="kebab-horizontal" /></summary>
+      <form method="post" action={steer.action} class="board-move-menu">
+        <input type="hidden" name="path" value={card.path} />
+        <button type="submit" name="to" value="top" disabled={steer.first}>Move to top</button>
+        <button type="submit" name="to" value="up" disabled={steer.first}>Move up</button>
+        <button type="submit" name="to" value="down" disabled={steer.last}>Move down</button>
+        <button type="submit" name="to" value="bottom" disabled={steer.last}>Move to bottom</button>
+        {steer.others.length > 0 && <p class="board-move-h small muted">Move to</p>}
+        {steer.others.map((v) => <button type="submit" name="column" value={v}>{v.charAt(0).toUpperCase() + v.slice(1)}</button>)}
+        <p class="board-move-note small muted">Commits <code>rank:</code> as you. Reaching the top tells its assignees.</p>
+      </form>
+    </details>
+  )}
 </li>
 <style>
   .board-card { position: relative; display: grid; gap: var(--space-1); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); }
@@ -54,4 +92,29 @@ const at = Date.parse(card.updated);
   .board-card-m { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-1); row-gap: 2px; margin: 0; }
   .board-card-m code { font-size: inherit; }
   .board-card-l { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
+  /* Steering: a grip in the left gutter for dragging (a pointer's way), and a Move menu at the top
+     right (the keyboard's and a phone's way). Both stand above the stretched link. */
+  .board-card.steer { padding-inline: calc(var(--space-3) + 14px) calc(var(--space-3) + 2rem); }
+  .board-grip { position: absolute; left: 4px; top: var(--space-3); z-index: 1; color: var(--fg-subtle); cursor: grab; line-height: 0; opacity: 0.6; }
+  .board-card:hover .board-grip, .board-card:focus-within .board-grip { opacity: 1; }
+  .board-move { position: absolute; top: calc(var(--space-2)); right: var(--space-2); z-index: 2; }
+  .board-move-b { list-style: none; padding-inline: var(--space-1); color: var(--fg-muted); }
+  .board-move-b::-webkit-details-marker { display: none; }
+  .board-move-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 3; display: grid; min-width: 13rem; padding: var(--space-1); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-container); box-shadow: var(--shadow-overlay, var(--shadow-card)); }
+  .board-move-menu button { all: unset; box-sizing: border-box; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); font-size: var(--text-sm); cursor: pointer; }
+  .board-move-menu button:hover, .board-move-menu button:focus-visible { background: var(--bg-hover); }
+  .board-move-menu button:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
+  .board-move-menu button:disabled { color: var(--fg-subtle); cursor: default; background: none; }
+  .board-move-h { margin: var(--space-1) var(--space-3) 0; padding-top: var(--space-2); border-top: 1px solid var(--border-muted); }
+  .board-move-note { margin: var(--space-1) var(--space-3) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 13rem; }
+  /* Next: the column's top card, said in words above its title. */
+  .board-next { margin: 0; }
+  .board-next-t { font-weight: var(--fw-semibold); color: var(--fg-accent); text-transform: uppercase; letter-spacing: 0.04em; font-size: var(--text-xs, 0.75rem); }
+  .board-card.next { border-color: var(--border-control); }
+  .board-changed { color: var(--fg-accent); }
+  /* Mid-drag (frames): the card lifted, its place marked by a line where it would land. */
+  .board-card.dragging { opacity: 0.85; transform: rotate(-1deg); box-shadow: var(--shadow-overlay, var(--shadow-card)); cursor: grabbing; }
+  .board-card.dragging::before { content: ""; position: absolute; left: -2px; right: -2px; top: -7px; height: 3px; background: var(--fg-accent); border-radius: 2px; transform: rotate(1deg); }
+  /* A phone has no pointer to drag with: the Move menu is the way. */
+  @media (pointer: coarse) { .board-grip { display: none; } .board-card.steer { padding-left: var(--space-3); } }
 </style>

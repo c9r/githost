@@ -9,7 +9,7 @@
  */
 import Layout from "../../../../layouts/Layout.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
-import BoardCard from "../../../../components/record/BoardCard.astro";
+import BoardColumns from "../../../../components/record/BoardColumns.astro";
 import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
 import Unset from "../../../../components/record/Unset.astro";
 import { ApiError, type Readme } from "../../../../lib/api";
@@ -47,8 +47,10 @@ const about: Readme | null =
 const columns = board?.columns ?? [];
 const total = columns.reduce((n, c) => n + c.count, 0);
 // A column's value as a title ("todo" → "Todo"); the files keep their values.
-const label = (v: string | null) => (v === null ? "No state" : v.charAt(0).toUpperCase() + v.slice(1));
-const folded = (v: string | null) => v === "done";
+// Steering (proposal): someone signed in reorders here; ?mock=menu|drag draws those states for frames.
+const mock = Astro.url.searchParams.get("mock");
+const top = board?.columns.find((c) => c.cards.length > 1)?.cards ?? [];
+const steer = me !== undefined ? { action: `${Astro.url.pathname}/move`, seenAt: null, open: mock === "menu" ? top[0]?.path : undefined, dragging: mock === "drag" ? top[1]?.path : undefined } : undefined;
 const crumbs = [
   { label: "Record", href: recordPath(name) },
   ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
@@ -82,28 +84,7 @@ const crumbs = [
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, base, project)}>Browse {project !== "" ? project : "the files"}</a>
           </Blankslate>
         ) : (
-          <div class="board-cols">
-            {columns.map((c, i) => {
-              const id = `col-${i}`;
-              const cards = (
-                <>
-                  <ol class="board-list" aria-labelledby={id}>{c.cards.map((card) => <BoardCard repo={name} card={card} base={base} page={project} me={me} />)}</ol>
-                  {c.count > c.cards.length && <p class="small muted">and {c.count - c.cards.length} more</p>}
-                </>
-              );
-              return folded(c.value) && c.count > 0 ? (
-                <details class="board-col">
-                  <summary><h2 id={id} class="board-col-h">{label(c.value)} <span class="count">{c.count}</span></h2></summary>
-                  {cards}
-                </details>
-              ) : (
-                <section class="board-col" aria-labelledby={id}>
-                  <h2 id={id} class="board-col-h">{label(c.value)} <span class="count">{c.count}</span></h2>
-                  {c.count === 0 ? <p class="small muted">None</p> : cards}
-                </section>
-              );
-            })}
-          </div>
+          <BoardColumns repo={name} board={board} base={base} me={me} steer={steer} />
         )}
       </>
     )}
@@ -118,17 +99,4 @@ const crumbs = [
   .board-about :global(.markdown > h1:first-child) { display: none; }
   .board-about :global(.markdown > :first-child), .board-about :global(.markdown > h1:first-child + *) { margin-top: 0; }
   .board-about :global(.markdown > :last-child) { margin-bottom: 0; }
-  /* Side by side where there's room, each column its own height; stacked on a phone. */
-  .board-cols { display: grid; gap: var(--space-4); align-items: start; }
-  @media (min-width: 720px) {
-    .board-cols { grid-auto-flow: column; grid-auto-columns: minmax(16rem, 1fr); overflow-x: auto; padding-bottom: var(--space-2); }
-  }
-  .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
-  .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
-  .board-col-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
-  details.board-col > summary { cursor: pointer; }
-  details.board-col > summary .board-col-h { display: inline; }
-  details.board-col[open] > summary { margin-bottom: var(--space-2); }
-  .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-  .board-col > p { margin: 0; }
 </style>
