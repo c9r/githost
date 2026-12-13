@@ -977,6 +977,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       kind === "agent"
         ? (optStr(v.owner, "owner", 100) ?? ACCEPTANCE_ORG)
         : null;
+    // An empty owner names no one: refused here, so "no owner" has one form (null) downstream.
+    if (owner === "") fail(422, "owner must be a user or organization");
     const ownerAccount =
       owner && owner.toLowerCase() !== ACCEPTANCE_ORG
         ? (await accountsForWrite(env, [owner])).find((x) => x.type !== "Bot")
@@ -994,7 +996,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // accounts: PUT /api/admin/accounts/:name/grant), or "empty" leaves it no access until set.
     const restore =
       kind === "agent" && v.restore !== undefined
-        ? await restoreTree(env, v.restore, owner!, ownerAccount ?? null)
+        ? await restoreTree(env, v.restore, owner!, ownerAccount)
         : null;
     const fullName =
       optStr(v.fullName ?? v.display_name, "fullName", 200) ?? "";
@@ -1012,7 +1014,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const id = await createAccount(env, {
       login: name,
       type: kind === "human" ? "User" : "Bot",
-      owner,
+      owner: owner ?? undefined,
       siteAdmin: kind === "human" && v.admin === true,
       name: fullName,
       bio: optStr(v.bio, "bio", 160) ?? "",
@@ -1026,7 +1028,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
           ? { creator: person, chain: [{ ...person, type: "User" as const }] }
           : {}),
     });
-    if (id === null) {
+    if (id === undefined) {
       await list?.dropAgent(name);
       fail(409, "name taken");
     }
@@ -1202,7 +1204,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         env,
         url.searchParams.get("after") ?? "",
         limit,
-        reader.repos ?? null,
+        reader.repos ?? undefined,
       ),
       limit,
     );

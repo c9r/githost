@@ -115,7 +115,7 @@ async function acceptance(req: Request, env: Env, url: URL): Promise<Response> {
         login: name,
         type: "Bot",
         owner: ACCEPTANCE_ORG,
-      })) === null
+      })) === undefined
     )
       return json({ error: "agent exists" }, 409);
     const t = await accountStub(env, name).createToken({

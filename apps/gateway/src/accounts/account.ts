@@ -90,7 +90,7 @@ export const tenantOf = (a: {
   id: number;
   type: string;
   ownerId: number | null;
-}): number => (a.type === "Bot" && a.ownerId ? a.ownerId : a.id);
+}): number => (a.type === "Bot" && a.ownerId !== null ? a.ownerId : a.id);
 
 export interface AccountInfo {
   id: number;
@@ -121,7 +121,7 @@ export interface AccountInfo {
   /** V2-3: when the agent was retired (it's revoked too, for good), or null. */
   retiredAt: number | null;
   /** V2-2: an org's agent whose creator left the org, until it's adopted or they come back. */
-  stopped?: { reason: "creator_left"; org: string } | null;
+  stopped?: { reason: "creator_left"; org: string } | undefined;
 }
 
 /**
@@ -213,7 +213,9 @@ export const MAX_AGENTS = 10_000;
  * wake, and the one COUNT only when the row is missing.
  */
 export function initAgentsCount(sql: SqlStorage): void {
-  if (sql.exec("SELECT 1 FROM counters WHERE k = 'agents'").toArray().length)
+  if (
+    sql.exec("SELECT 1 FROM counters WHERE k = 'agents'").toArray().length > 0
+  )
     return;
   sql.exec(
     "INSERT OR IGNORE INTO counters (k, v) SELECT 'agents', COUNT(*) FROM agents",
@@ -266,7 +268,86 @@ export interface OwnerView {
 /** The most chain links ownerView answers for (an agent's chain is at most 8). */
 export const MAX_CHAIN = 8;
 
-type Row = Record<string, SqlStorageValue>;
+/** The `tokens` table's rows. */
+type TokenDbRow = {
+  id: string;
+  kind: TokenKind;
+  name: string;
+  hash: string;
+  full: number;
+  permissions: string;
+  repositories: string;
+  refs: string | null;
+  expires_at: number | null;
+  last_used_at: number | null;
+  revoked_at: number | null;
+  created_at: number;
+};
+
+/** `org_invitations`, and the invitee's copy `org_invitations_in` (which names the org and its id). */
+type OrgInvitationDbRow = {
+  id: number;
+  login: string;
+  type: string;
+  account_id: number;
+  owner: string | null;
+  role: "member" | "owner";
+  inviter: string;
+  inviter_id: number | null;
+  created_at: number;
+  expires_at: number;
+};
+type OrgInvitationInRow = {
+  id: number;
+  org: string;
+  org_id: number;
+  invitee: string;
+  invitee_id: number;
+  invitee_type: string;
+  owner: string | null;
+  role: "member" | "owner";
+  inviter: string;
+  inviter_id: number | null;
+  created_at: number;
+  expires_at: number;
+};
+type RepoInvitationInRow = {
+  id: number;
+  repo: string;
+  repo_id: number;
+  invitee: string;
+  invitee_id: number;
+  invitee_type: string;
+  owner: string | null;
+  role: Role;
+  inviter: string;
+  inviter_id: number | null;
+  created_at: number;
+  expires_at: number;
+};
+
+/** The `account` table's one row: every column present, a nullable one `T | null`. */
+type AccountRow = {
+  id: number;
+  login: string;
+  type: AccountType;
+  name: string;
+  owner: string | null;
+  owner_id: number | null;
+  /** '' is "looked, and the owner wasn't there" (backfillOwner). */
+  owner_type: string | null;
+  creator_id: number | null;
+  creator_login: string | null;
+  grant_json: string | null;
+  chain: string | null;
+  site_admin: number;
+  base_role: Role | null;
+  created_at: number;
+  bio: string;
+  revoked_at: number | null;
+  retired_at: number | null;
+  stopped: string | null;
+};
 
 /** Changes the system makes (org creation by an administrator, the acceptance org). */
 const SYSTEM: EventActor = actorOf("admin", "admin");
@@ -475,42 +556,50 @@ export class Account extends DurableObject<Env> {
     // Bots from before owner ids were kept: the alarm fills theirs, off every request path.
     // V2: a person's agent from before gets its creator and chain, then walks what that narrowed.
     // Brought forward when a later alarm is already set (a retention pass's, say), or the fill waits for it.
-    if (this.needsOwner() || this.treeWork())
+    if (this.needsOwner() !== undefined || this.treeWork() !== undefined)
       void ctx.blockConcurrencyWhile(() =>
         alarmBy(ctx.storage, Date.now() + 1000),
       );
   }
 
-  private info(): AccountInfo | null {
-    const r = this.sql.exec<Row>("SELECT * FROM account LIMIT 1").toArray()[0];
-    if (!r) return null;
+  private info(): AccountInfo | undefined {
+    const r = this.sql
+      .exec<AccountRow>("SELECT * FROM account LIMIT 1")
+      .toArray()[0];
+    if (r === undefined) return undefined;
     return {
-      id: r.id as number,
-      login: r.login as string,
-      type: r.type as AccountType,
-      name: r.name as string,
-      owner: (r.owner as string | null) ?? null,
-      ownerId: (r.owner_id as number | null | undefined) ?? null,
+      id: r.id,
+      login: r.login,
+      type: r.type,
+      name: r.name,
+      owner: r.owner,
+      ownerId: r.owner_id,
       // '' is "looked, and the owner wasn't there" (backfillOwner): not known, so null.
-      ownerType: r.owner && r.owner_type ? (r.owner_type as AccountType) : null,
-      creator:
-        r.creator_id != null
-          ? {
-              id: r.creator_id as number,
-              login: (r.creator_login as string) ?? "",
-            }
+      ownerType:
+        r.owner !== null && r.owner_type !== null && r.owner_type !== ""
+          ? (r.owner_type as AccountType)
           : null,
-      grant: r.grant_json
-        ? (JSON.parse(r.grant_json as string) as AgentGrant)
-        : null,
-      chain: r.chain ? (JSON.parse(r.chain as string) as ChainLink[]) : [],
-      siteAdmin: !!r.site_admin,
-      createdAt: r.created_at as number,
-      baseRole: (r.base_role as Role | null) ?? null,
-      bio: (r.bio as string | undefined) ?? "",
-      revokedAt: (r.revoked_at as number | null | undefined) ?? null,
-      retiredAt: (r.retired_at as number | null | undefined) ?? null,
-      ...(r.stopped ? { stopped: JSON.parse(r.stopped as string) } : {}),
+      creator:
+        r.creator_id !== null
+          ? { id: r.creator_id, login: r.creator_login ?? "" }
+          : null,
+      grant:
+        r.grant_json !== null ? (JSON.parse(r.grant_json) as AgentGrant) : null,
+      chain: r.chain !== null ? (JSON.parse(r.chain) as ChainLink[]) : [],
+      siteAdmin: r.site_admin !== 0,
+      createdAt: r.created_at,
+      baseRole: r.base_role,
+      bio: r.bio,
+      revokedAt: r.revoked_at,
+      retiredAt: r.retired_at,
+      ...(r.stopped !== null
+        ? {
+            stopped: JSON.parse(r.stopped) as {
+              reason: "creator_left";
+              org: string;
+            },
+          }
+        : {}),
     };
   }
 
@@ -524,19 +613,19 @@ export class Account extends DurableObject<Env> {
     id: number;
     login: string;
     type: AccountType;
-    name?: string;
-    bio?: string;
-    owner?: string | null;
-    ownerId?: number | null;
-    ownerType?: AccountType | null;
-    siteAdmin?: boolean;
-    baseRole?: Role | null;
-    tenant?: number;
-    creator?: { id: number; login: string } | null;
-    grant?: AgentGrant | null;
-    chain?: ChainLink[];
+    name?: string | undefined;
+    bio?: string | undefined;
+    owner?: string | undefined;
+    ownerId?: number | undefined;
+    ownerType?: AccountType | undefined;
+    siteAdmin?: boolean | undefined;
+    baseRole?: Role | null | undefined;
+    tenant?: number | undefined;
+    creator?: { id: number; login: string } | undefined;
+    grant?: AgentGrant | undefined;
+    chain?: ChainLink[] | undefined;
   }): Promise<boolean> {
-    if (this.info()) return false;
+    if (this.info() !== undefined) return false;
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
         "INSERT INTO account (id, login, type, name, bio, owner, owner_id, owner_type, creator_id, creator_login, grant_json, chain, narrow_state, site_admin, base_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -546,15 +635,17 @@ export class Account extends DurableObject<Env> {
         a.name ?? "",
         a.bio ?? "",
         a.owner ?? null,
-        a.owner ? (a.ownerId ?? null) : null,
-        a.owner ? (a.ownerType ?? null) : null,
+        a.owner !== undefined ? (a.ownerId ?? null) : null,
+        a.owner !== undefined ? (a.ownerType ?? null) : null,
         a.creator?.id ?? null,
         a.creator?.login ?? null,
-        a.grant ? JSON.stringify(a.grant) : null,
-        a.chain?.length ? JSON.stringify(a.chain) : null,
+        a.grant !== undefined ? JSON.stringify(a.grant) : null,
+        a.chain !== undefined && a.chain.length > 0
+          ? JSON.stringify(a.chain)
+          : null,
         // Made under V2: nothing to walk (its grant was checked at creation); only older agents narrow.
         a.type === "Bot" ? "done" : null,
-        a.siteAdmin ? 1 : 0,
+        a.siteAdmin === true ? 1 : 0,
         a.type === "Organization" ? (a.baseRole ?? "read") : null,
         Date.now(),
       );
@@ -568,7 +659,7 @@ export class Account extends DurableObject<Env> {
           tenantOf({
             id: a.id,
             type: a.type,
-            ownerId: a.owner ? (a.ownerId ?? null) : null,
+            ownerId: a.owner !== undefined ? (a.ownerId ?? null) : null,
           }),
       });
       emit(this.sql, {
@@ -582,7 +673,7 @@ export class Account extends DurableObject<Env> {
             type: a.type,
             ...(a.type === "Bot" ? { owner: a.owner ?? null } : {}),
           },
-          site_admin: !!a.siteAdmin,
+          site_admin: a.siteAdmin === true,
         },
       });
     });
@@ -598,15 +689,15 @@ export class Account extends DurableObject<Env> {
    */
   setGrant(grant: AgentGrant): "set" | "not agent" | "set already" {
     const a = this.info();
-    if (!a || a.type !== "Bot") return "not agent";
+    if (a === undefined || a.type !== "Bot") return "not agent";
     const g = a.grant;
     const empty =
-      !!g &&
+      g !== null &&
       Object.keys(g.permissions).length === 0 &&
       Array.isArray(g.repositories) &&
       g.repositories.length === 0 &&
       g.expiresAt === null &&
-      !g.refs?.length;
+      (g.refs?.length ?? 0) === 0;
     if (!empty) return "set already";
     this.sql.exec("UPDATE account SET grant_json = ?", JSON.stringify(grant));
     return "set";
@@ -622,7 +713,8 @@ export class Account extends DurableObject<Env> {
       })
     | null {
     const a = this.info();
-    if (!a || a.type !== "Bot") return a;
+    if (a === undefined) return null;
+    if (a.type !== "Bot") return a;
     const narrowed = this.sql
       .exec<{
         repo: string;
@@ -647,7 +739,7 @@ export class Account extends DurableObject<Env> {
       narrowed,
       ...(a.retiredAt !== null
         ? { cascade: cascadeOf(this.retireState()) }
-        : revoking
+        : revoking !== null
           ? { cascade: revoking }
           : {}),
     };
@@ -694,27 +786,23 @@ export class Account extends DurableObject<Env> {
   /** The invitations held, its own and its agents', newest first (≤ 100), or just invitation `id`. Expired ones are left out. */
   repoInvitations(id?: number): RepoInvitationHeld[] {
     const rows = this.sql
-      .exec<Row>(
+      .exec<RepoInvitationInRow>(
         `SELECT * FROM repo_invitations_in WHERE expires_at > ?${id === undefined ? "" : " AND id = ?"} ORDER BY created_at DESC, id DESC LIMIT 100`,
         Date.now(),
         ...(id === undefined ? [] : [id]),
       )
       .toArray();
     return rows.map((r) => ({
-      id: r.id as number,
-      repo: r.repo as string,
-      repoId: r.repo_id as number,
-      invitee: {
-        id: r.invitee_id as number,
-        login: r.invitee as string,
-        type: r.invitee_type as string,
-      },
-      owner: (r.owner as string | null) ?? null,
-      role: r.role as Role,
-      inviter: r.inviter as string,
-      inviterId: (r.inviter_id as number | null) ?? null,
-      createdAt: r.created_at as number,
-      expiresAt: r.expires_at as number,
+      id: r.id,
+      repo: r.repo,
+      repoId: r.repo_id,
+      invitee: { id: r.invitee_id, login: r.invitee, type: r.invitee_type },
+      owner: r.owner,
+      role: r.role,
+      inviter: r.inviter,
+      inviterId: r.inviter_id,
+      createdAt: r.created_at,
+      expiresAt: r.expires_at,
     }));
   }
 
@@ -774,7 +862,7 @@ export class Account extends DurableObject<Env> {
           lc,
         )
         .toArray()[0]?.role;
-      if (was)
+      if (was !== undefined)
         return {
           out: { added: was },
           events: this.upsertMembers([{ login: c.login, role: c.role }]),
@@ -786,7 +874,7 @@ export class Account extends DurableObject<Env> {
         )
         .toArray()[0];
       if (
-        !prev &&
+        prev === undefined &&
         this.sql
           .exec<{ n: number }>("SELECT count(*) AS n FROM org_invitations_made")
           .one().n >= INVITATIONS_PER_DAY
@@ -803,46 +891,52 @@ export class Account extends DurableObject<Env> {
         c.owner,
         c.role,
         by.login,
-        by.id ?? null,
+        by.id,
         now,
         now + INVITATION_TTL_MS,
       );
-      if (!prev)
+      if (prev === undefined)
         this.sql.exec("INSERT INTO org_invitations_made (at) VALUES (?)", now);
       return {
-        out: { invitation: this.orgInvitationRow(id)!, renewed: !!prev },
+        out: {
+          invitation: this.orgInvitationRow(id)!,
+          renewed: prev !== undefined,
+        },
         events: [],
       };
     });
   }
 
-  private orgInvitationRow(id: number): OrgInvitation | null {
+  private orgInvitationRow(id: number): OrgInvitation | undefined {
     const r = this.sql
-      .exec<Row>("SELECT * FROM org_invitations WHERE id = ?", id)
+      .exec<OrgInvitationDbRow>(
+        "SELECT * FROM org_invitations WHERE id = ?",
+        id,
+      )
       .toArray()[0];
-    return r
-      ? {
-          id: r.id as number,
-          login: r.login as string,
-          type: r.type as string,
-          accountId: r.account_id as number,
-          owner: (r.owner as string | null) ?? null,
-          role: r.role as "member" | "owner",
-          inviter: r.inviter as string,
-          inviterId: (r.inviter_id as number | null) ?? null,
-          createdAt: r.created_at as number,
-          expiresAt: r.expires_at as number,
-        }
-      : null;
+    return r === undefined
+      ? undefined
+      : {
+          id: r.id,
+          login: r.login,
+          type: r.type,
+          accountId: r.account_id,
+          owner: r.owner,
+          role: r.role,
+          inviter: r.inviter,
+          inviterId: r.inviter_id,
+          createdAt: r.created_at,
+          expiresAt: r.expires_at,
+        };
   }
 
   /** The org's pending invitations, oldest first (≤ 350: 50 a day for 7 days), or `login`'s. */
   orgInvitations(login?: string): OrgInvitation[] {
     const ids = this.sql
       .exec<{ id: number }>(
-        `SELECT id FROM org_invitations WHERE expires_at > ?${login ? " AND login_lc = ?" : ""} ORDER BY created_at, id LIMIT 500`,
+        `SELECT id FROM org_invitations WHERE expires_at > ?${login !== undefined ? " AND login_lc = ?" : ""} ORDER BY created_at, id LIMIT 500`,
         Date.now(),
-        ...(login ? [login.toLowerCase()] : []),
+        ...(login !== undefined ? [login.toLowerCase()] : []),
       )
       .toArray();
     return ids.map((r) => this.orgInvitationRow(r.id)!);
@@ -851,7 +945,10 @@ export class Account extends DurableObject<Env> {
   /** Drop an org invitation (cancelled or declined; `accountId`: only that invitee's). The dropped one, or null. */
   removeOrgInvitation(id: number, accountId?: number): OrgInvitation | null {
     const inv = this.orgInvitationRow(id);
-    if (!inv || (accountId !== undefined && inv.accountId !== accountId))
+    if (
+      inv === undefined ||
+      (accountId !== undefined && inv.accountId !== accountId)
+    )
       return null;
     this.sql.exec("DELETE FROM org_invitations WHERE id = ?", id);
     return inv;
@@ -865,7 +962,8 @@ export class Account extends DurableObject<Env> {
   ): Promise<OrgInvitation | null> {
     return this.change(by, () => {
       const inv = this.removeOrgInvitation(id, accountId);
-      if (!inv || inv.expiresAt <= Date.now()) return { out: null, events: [] };
+      if (inv === null || inv.expiresAt <= Date.now())
+        return { out: null, events: [] };
       // The joiner is the actor (accepting is theirs); the payload keeps who invited them.
       const inviter = { login: inv.inviter, id: inv.inviterId };
       return {
@@ -915,27 +1013,23 @@ export class Account extends DurableObject<Env> {
   /** Org invitations held, its own and its agents', newest first (≤ 100); or those to `org`. */
   heldOrgInvitations(org?: string): OrgInvitationHeld[] {
     return this.sql
-      .exec<Row>(
-        `SELECT * FROM org_invitations_in WHERE expires_at > ?${org ? " AND org_lc = ?" : ""} ORDER BY created_at DESC, id DESC LIMIT 100`,
+      .exec<OrgInvitationInRow>(
+        `SELECT * FROM org_invitations_in WHERE expires_at > ?${org !== undefined ? " AND org_lc = ?" : ""} ORDER BY created_at DESC, id DESC LIMIT 100`,
         Date.now(),
-        ...(org ? [org.toLowerCase()] : []),
+        ...(org !== undefined ? [org.toLowerCase()] : []),
       )
       .toArray()
       .map((r) => ({
-        id: r.id as number,
-        org: r.org as string,
-        orgId: r.org_id as number,
-        invitee: {
-          id: r.invitee_id as number,
-          login: r.invitee as string,
-          type: r.invitee_type as string,
-        },
-        owner: (r.owner as string | null) ?? null,
-        role: r.role as "member" | "owner",
-        inviter: r.inviter as string,
-        inviterId: (r.inviter_id as number | null) ?? null,
-        createdAt: r.created_at as number,
-        expiresAt: r.expires_at as number,
+        id: r.id,
+        org: r.org,
+        orgId: r.org_id,
+        invitee: { id: r.invitee_id, login: r.invitee, type: r.invitee_type },
+        owner: r.owner,
+        role: r.role,
+        inviter: r.inviter,
+        inviterId: r.inviter_id,
+        createdAt: r.created_at,
+        expiresAt: r.expires_at,
       }));
   }
 
@@ -946,7 +1040,7 @@ export class Account extends DurableObject<Env> {
   ): void {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("DELETE FROM org_invitations_in WHERE id = ?", id);
-      if (joined) this.recordMembership(joined.org, joined.role);
+      if (joined !== undefined) this.recordMembership(joined.org, joined.role);
     });
   }
 
@@ -957,47 +1051,41 @@ export class Account extends DurableObject<Env> {
    * request is /api/v3 or /api/graphql), also charges the rate limits (accounts/ratelimit.ts) in
    * this same call: the caller reads `rate` and refuses when it says so.
    */
-  verify(hash: string, meter?: Meter | null): Verified | null {
+  verify(hash: string, meter?: Meter): Verified | null {
     const account = this.info();
     if (
-      !account ||
+      account === undefined ||
       account.type === "Organization" ||
       account.revokedAt !== null
     )
       return null;
     const t = this.sql
-      .exec<Row>("SELECT * FROM tokens WHERE hash = ?", hash)
+      .exec<TokenDbRow>("SELECT * FROM tokens WHERE hash = ?", hash)
       .toArray()[0];
     const now = Date.now();
-    if (
-      !t ||
-      !tokenLive(
-        t as { revoked_at: number | null; expires_at: number | null },
-        now,
-      )
-    )
-      return null;
-    if (t.last_used_at === null || now - (t.last_used_at as number) > TOUCH_MS)
+    if (t === undefined || !tokenLive(t, now)) return null;
+    if (t.last_used_at === null || now - t.last_used_at > TOUCH_MS)
       this.sql.exec(
         "UPDATE tokens SET last_used_at = ? WHERE id = ?",
         now,
         t.id,
       );
-    const kind = t.kind as TokenKind;
-    const tokenId = t.id as string;
+    const kind = t.kind;
+    const tokenId = t.id;
     // Without a meter, no rate key.
-    const rated = meter
-      ? {
-          rate: charge(this.sql, {
-            limits: limitsOf(this.env),
-            caps: this.caps(),
-            tokenId,
-            meter,
-            now,
-          }),
-        }
-      : {};
-    if (kind === "s" || t.full)
+    const rated =
+      meter !== undefined
+        ? {
+            rate: charge(this.sql, {
+              limits: limitsOf(this.env),
+              caps: this.caps(),
+              tokenId,
+              meter,
+              now,
+            }),
+          }
+        : {};
+    if (kind === "s" || t.full !== 0)
       return { account, kind, token: null, tokenId, ...rated };
     return {
       account,
@@ -1005,11 +1093,11 @@ export class Account extends DurableObject<Env> {
       tokenId,
       ...rated,
       token: {
-        id: t.id as string,
-        permissions: JSON.parse(t.permissions as string),
-        repositories: JSON.parse(t.repositories as string),
-        expiresAt: (t.expires_at as number | null) ?? null,
-        refs: t.refs ? JSON.parse(t.refs as string) : null,
+        id: t.id,
+        permissions: JSON.parse(t.permissions) as TokenRow["permissions"],
+        repositories: JSON.parse(t.repositories) as TokenRow["repositories"],
+        expiresAt: t.expires_at,
+        refs: t.refs !== null ? (JSON.parse(t.refs) as string[]) : null,
       },
     };
   }
@@ -1020,7 +1108,9 @@ export class Account extends DurableObject<Env> {
         "SELECT rate_limit FROM account LIMIT 1",
       )
       .toArray()[0];
-    return r?.rate_limit ? (JSON.parse(r.rate_limit) as Caps) : null;
+    return r?.rate_limit !== null && r?.rate_limit !== undefined
+      ? (JSON.parse(r.rate_limit) as Caps)
+      : null;
   }
 
   /** A conditional request that answered 200 after all (charged 0 at verify): its 1, afterwards. */
@@ -1048,7 +1138,7 @@ export class Account extends DurableObject<Env> {
     const a = this.info();
     // An owner's form: its own agent. A site administrator's (owner null): any person or agent.
     if (
-      !a ||
+      a === undefined ||
       a.type === "Organization" ||
       (owner !== null &&
         (a.type !== "Bot" ||
@@ -1057,7 +1147,7 @@ export class Account extends DurableObject<Env> {
       return { ok: false, status: 404 };
     this.sql.exec(
       "UPDATE account SET rate_limit = ?",
-      caps ? JSON.stringify(caps) : null,
+      caps !== null ? JSON.stringify(caps) : null,
     );
     return { ok: true, caps, login: a.login };
   }
@@ -1066,18 +1156,18 @@ export class Account extends DurableObject<Env> {
     return this.caps();
   }
 
-  private row(t: Row): TokenRow {
+  private row(t: TokenDbRow): TokenRow {
     return {
-      id: t.id as string,
-      name: t.name as string,
-      full: !!t.full,
-      permissions: JSON.parse(t.permissions as string),
-      repositories: JSON.parse(t.repositories as string),
-      refs: t.refs ? JSON.parse(t.refs as string) : null,
-      expiresAt: (t.expires_at as number | null) ?? null,
-      lastUsedAt: (t.last_used_at as number | null) ?? null,
-      revokedAt: (t.revoked_at as number | null) ?? null,
-      createdAt: t.created_at as number,
+      id: t.id,
+      name: t.name,
+      full: t.full !== 0,
+      permissions: JSON.parse(t.permissions) as TokenRow["permissions"],
+      repositories: JSON.parse(t.repositories) as TokenRow["repositories"],
+      refs: t.refs !== null ? (JSON.parse(t.refs) as string[]) : null,
+      expiresAt: t.expires_at,
+      lastUsedAt: t.last_used_at,
+      revokedAt: t.revoked_at,
+      createdAt: t.created_at,
     };
   }
 
@@ -1093,8 +1183,11 @@ export class Account extends DurableObject<Env> {
   }): Promise<{ token: string; row: TokenRow } | null> {
     const a = this.info();
     // A revoked account gets no new credential: only restore() undoes a revocation.
-    if (!a || a.type === "Organization" || a.revokedAt !== null) return null;
+    if (a === undefined || a.type === "Organization" || a.revokedAt !== null)
+      return null;
     const kind = o.kind ?? "p";
+    const refs = o.refs ?? null;
+    const expiresAt = o.expiresAt ?? null;
     const token = mintToken(kind, a.login);
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -1107,8 +1200,8 @@ export class Account extends DurableObject<Env> {
       o.full ? 1 : 0,
       JSON.stringify(o.permissions ?? {}),
       JSON.stringify(o.repositories ?? "all"),
-      o.refs ? JSON.stringify(o.refs) : null,
-      o.expiresAt ?? null,
+      refs !== null ? JSON.stringify(refs) : null,
+      expiresAt,
       now,
     );
     // Sessions are short-lived: drop the expired ones as new ones come.
@@ -1117,16 +1210,18 @@ export class Account extends DurableObject<Env> {
         "DELETE FROM tokens WHERE kind = 's' AND expires_at < ?",
         now,
       );
-    else if (o.expiresAt)
+    else if (expiresAt !== null && expiresAt > 0)
       await retainBy(
         this.ctx.storage,
         "tokens",
-        o.expiresAt + ENDED_TOKEN_KEEP_MS,
+        expiresAt + ENDED_TOKEN_KEEP_MS,
       );
     return {
       token,
       row: this.row(
-        this.sql.exec<Row>("SELECT * FROM tokens WHERE id = ?", id).one(),
+        this.sql
+          .exec<TokenDbRow>("SELECT * FROM tokens WHERE id = ?", id)
+          .one(),
       ),
     };
   }
@@ -1141,10 +1236,12 @@ export class Account extends DurableObject<Env> {
     account: AccountInfo;
   } | null> {
     const v = this.verify(hash);
-    if (!v || v.kind !== "p" || v.token) return null;
+    if (v === null || v.kind !== "p" || v.token !== null) return null;
     const expiresAt = Date.now() + SESSION_MS;
     const out = await this.createToken({ kind: "s", full: true, expiresAt });
-    return out && { session: out.token, expiresAt, account: v.account };
+    return out === null
+      ? null
+      : { session: out.token, expiresAt, account: v.account };
   }
 
   /**
@@ -1158,8 +1255,9 @@ export class Account extends DurableObject<Env> {
     account: AccountInfo;
   } | null> {
     const a = this.info();
-    if (!a || a.type !== "User" || a.revokedAt !== null) return null;
-    if (o.admin && !a.siteAdmin) {
+    if (a === undefined || a.type !== "User" || a.revokedAt !== null)
+      return null;
+    if (o.admin === true && !a.siteAdmin) {
       this.ctx.storage.transactionSync(() => {
         this.sql.exec("UPDATE account SET site_admin = 1");
         emit(this.sql, {
@@ -1176,7 +1274,9 @@ export class Account extends DurableObject<Env> {
     }
     const expiresAt = Date.now() + SESSION_MS;
     const out = await this.createToken({ kind: "s", full: true, expiresAt });
-    return out && { session: out.token, expiresAt, account: this.info()! };
+    return out === null
+      ? null
+      : { session: out.token, expiresAt, account: this.info()! };
   }
 
   endSession(hash: string): void {
@@ -1185,7 +1285,7 @@ export class Account extends DurableObject<Env> {
 
   listTokens(): TokenRow[] {
     return this.sql
-      .exec<Row>(
+      .exec<TokenDbRow>(
         "SELECT * FROM tokens WHERE kind = 'p' ORDER BY created_at, id LIMIT 500",
       )
       .toArray()
@@ -1214,7 +1314,7 @@ export class Account extends DurableObject<Env> {
     by: EventActor = SYSTEM,
   ): Promise<{ owner: string | null } | false> {
     const a = this.info();
-    if (!a) return false;
+    if (a === undefined) return false;
     const now = Date.now();
     this.ctx.storage.transactionSync(() => {
       this.sql.exec(
@@ -1235,7 +1335,7 @@ export class Account extends DurableObject<Env> {
   /** Undo revokeAll(): the account may hold credentials again (its old ones stay ended). */
   async restore(by: EventActor = SYSTEM): Promise<AccountInfo | null> {
     const a = this.info();
-    if (!a) return null;
+    if (a === undefined) return null;
     // A retired agent stays retired: its work and its agents have moved up.
     if (a.retiredAt !== null) return null;
     if (a.revokedAt !== null) {
@@ -1245,7 +1345,7 @@ export class Account extends DurableObject<Env> {
       });
       await this.outbox.flush();
     }
-    return this.info();
+    return this.info() ?? null;
   }
 
   // ---- revocation's cascade (V2-2; accounts/cascade.ts) ----
@@ -1264,9 +1364,10 @@ export class Account extends DurableObject<Env> {
     );
     if (this.info()?.revokedAt == null) return;
     const s = this.cascadeState();
-    const next: CascadeState = s
-      ? { ...s, after: Math.min(s.after, id - 1) }
-      : { by: SYSTEM, started_at: Date.now(), after: id - 1 };
+    const next: CascadeState =
+      s !== undefined
+        ? { ...s, after: Math.min(s.after, id - 1) }
+        : { by: SYSTEM, started_at: Date.now(), after: id - 1 };
     this.sql.exec("UPDATE account SET cascade = ?", JSON.stringify(next));
     await alarmBy(this.ctx.storage, Date.now() + 50);
   }
@@ -1276,17 +1377,19 @@ export class Account extends DurableObject<Env> {
     this.sql.exec("DELETE FROM children WHERE id = ?", id);
   }
 
-  private cascadeState(): CascadeState | null {
+  private cascadeState(): CascadeState | undefined {
     const r = this.sql
       .exec<{ cascade: string | null }>("SELECT cascade FROM account LIMIT 1")
       .toArray()[0];
-    return r?.cascade ? (JSON.parse(r.cascade) as CascadeState) : null;
+    return r === undefined || r.cascade === null
+      ? undefined
+      : (JSON.parse(r.cascade) as CascadeState);
   }
 
   /** A revoke's cascade through this account's children while it runs: `remaining`, children not yet reached here. */
   revokeCascade(): ReturnType<typeof cascadeShape> | null {
     const s = this.cascadeState();
-    if (!s) return null;
+    if (s === undefined) return null;
     const n = this.sql
       .exec<{ n: number }>(
         "SELECT count(*) AS n FROM children WHERE id > ?",
@@ -1309,9 +1412,9 @@ export class Account extends DurableObject<Env> {
     listed = false,
   ): Promise<{ owner: string | null; reached: number } | false> {
     const r = await this.revokeAll(by);
-    if (!r) return false;
+    if (r === false) return false;
     const a = this.info()!;
-    if (!this.cascadeState())
+    if (this.cascadeState() === undefined)
       this.sql.exec(
         "UPDATE account SET cascade = ?",
         JSON.stringify({
@@ -1326,7 +1429,8 @@ export class Account extends DurableObject<Env> {
         ? null
         : listRevoked(this.env, { login: a.login, owner: a.owner ?? null }),
     ]);
-    if (this.cascadeState()) await alarmBy(this.ctx.storage, Date.now() + 50);
+    if (this.cascadeState() !== undefined)
+      await alarmBy(this.ctx.storage, Date.now() + 50);
     return { owner: r.owner, reached };
   }
 
@@ -1337,7 +1441,7 @@ export class Account extends DurableObject<Env> {
    */
   private async cascadePage(budget: number): Promise<number> {
     const take = Math.min(CASCADE_PAGE, budget);
-    if (take <= 0 || !this.cascadeState()) return 0;
+    if (take <= 0 || this.cascadeState() === undefined) return 0;
     if (!(await this.fillChildren())) return 0;
     const s = this.cascadeState()!;
     const rows = this.sql
@@ -1347,7 +1451,7 @@ export class Account extends DurableObject<Env> {
         take,
       )
       .toArray();
-    if (!rows.length) {
+    if (rows.length === 0) {
       this.sql.exec("UPDATE account SET cascade = NULL");
       return 0;
     }
@@ -1375,7 +1479,7 @@ export class Account extends DurableObject<Env> {
         break;
       }
       after = c.id;
-      reached += 1 + (o.value ? o.value.reached : 0);
+      reached += 1 + (o.value !== false ? o.value.reached : 0);
     }
     const more =
       this.sql
@@ -1395,8 +1499,8 @@ export class Account extends DurableObject<Env> {
         "SELECT id, children_filled FROM account LIMIT 1",
       )
       .toArray()[0];
-    if (!r || r.children_filled === "done") return true;
-    const after = r.children_filled ? Number(r.children_filled) : 0;
+    if (r === undefined || r.children_filled === "done") return true;
+    const after = r.children_filled !== null ? Number(r.children_filled) : 0;
     const rows = await childrenFromDirectory(this.env, r.id, after);
     for (const c of rows)
       this.sql.exec(
@@ -1408,7 +1512,7 @@ export class Account extends DurableObject<Env> {
     const last = rows.at(-1);
     this.sql.exec(
       "UPDATE account SET children_filled = ?",
-      done || !last ? "done" : String(last.id),
+      done || last === undefined ? "done" : String(last.id),
     );
     return done;
   }
@@ -1429,7 +1533,10 @@ export class Account extends DurableObject<Env> {
     const last = page.at(-1);
     return {
       logins: page.map((r) => r.login),
-      next: rows.length > RETIRE_PAGE && last ? last.login.toLowerCase() : null,
+      next:
+        rows.length > RETIRE_PAGE && last !== undefined
+          ? last.login.toLowerCase()
+          : null,
     };
   }
 
@@ -1443,7 +1550,8 @@ export class Account extends DurableObject<Env> {
   /** Its creator `member` left `org`, which owns it (V2-2): marked stopped, and true; else false (not this one's case). */
   creatorLeft(org: string, member: string): boolean {
     const a = this.info();
-    if (!a || a.type !== "Bot" || a.retiredAt !== null) return false;
+    if (a === undefined || a.type !== "Bot" || a.retiredAt !== null)
+      return false;
     if (
       (a.owner ?? "").toLowerCase() !== org.toLowerCase() ||
       (a.creator?.login ?? "").toLowerCase() !== member.toLowerCase()
@@ -1460,7 +1568,7 @@ export class Account extends DurableObject<Env> {
   creatorBack(org: string, member: string): void {
     const a = this.info();
     if (
-      !a?.stopped ||
+      a?.stopped === undefined ||
       a.stopped.org.toLowerCase() !== org.toLowerCase() ||
       (a.creator?.login ?? "").toLowerCase() !== member.toLowerCase()
     )
@@ -1470,7 +1578,7 @@ export class Account extends DurableObject<Env> {
 
   /** The alarm's cascade step: a page, then again soon while any is left. */
   private async cascadeWork(): Promise<void> {
-    if (!this.cascadeState()) return;
+    if (this.cascadeState() === undefined) return;
     try {
       await this.cascadePage(CASCADE_PAGE);
     } catch (e) {
@@ -1478,17 +1586,20 @@ export class Account extends DurableObject<Env> {
         `revoke cascade ${this.info()?.login}: ${(e as Error).message}`,
       );
     }
-    if (this.cascadeState()) await alarmBy(this.ctx.storage, Date.now() + 1000);
+    if (this.cascadeState() !== undefined)
+      await alarmBy(this.ctx.storage, Date.now() + 1000);
   }
 
   // ---- retiring (V2-3; accounts/retire.ts) ----
 
   /** The retirement's progress, or null. */
-  private retireState(): RetireState | null {
+  private retireState(): RetireState | undefined {
     const r = this.sql
       .exec<{ retire: string | null }>("SELECT retire FROM account LIMIT 1")
       .toArray()[0];
-    return r?.retire ? (JSON.parse(r.retire) as RetireState) : null;
+    return r === undefined || r.retire === null
+      ? undefined
+      : (JSON.parse(r.retire) as RetireState);
   }
 
   /** What GET /users/:agent shows of a retirement: when, and the cascade while it runs. */
@@ -1497,7 +1608,7 @@ export class Account extends DurableObject<Env> {
     cascade: ReturnType<typeof cascadeOf>;
   } | null {
     const a = this.info();
-    return a?.retiredAt
+    return a !== undefined && a.retiredAt !== null
       ? { retiredAt: a.retiredAt, cascade: cascadeOf(this.retireState()) }
       : null;
   }
@@ -1523,14 +1634,14 @@ export class Account extends DurableObject<Env> {
       }
   > {
     const a = this.info();
-    if (!a || a.type !== "Bot") return { missing: true };
+    if (a === undefined || a.type !== "Bot") return { missing: true };
     const near =
       who.id !== null &&
       (a.creator?.id === who.id ||
         a.chain.some((l) => l.id === who.id) ||
         a.ownerId === who.id);
     if (!near && !who.siteAdmin && !who.orgOwner) {
-      if (a.ownerType === "Organization" && a.owner && who.id !== null)
+      if (a.ownerType === "Organization" && a.owner !== null && who.id !== null)
         return { check: a.owner };
       return { denied: true };
     }
@@ -1552,7 +1663,7 @@ export class Account extends DurableObject<Env> {
       by,
       to,
       started_at: now,
-      phase: to ? "children" : "done",
+      phase: to !== null ? "children" : "done",
       after: "",
       children: 0,
       handed: 0,
@@ -1586,7 +1697,7 @@ export class Account extends DurableObject<Env> {
    */
   async reparent(to: ChainLink, toChain: ChainLink[]): Promise<boolean> {
     const a = this.info();
-    if (!a || a.type !== "Bot") return false;
+    if (a === undefined || a.type !== "Bot") return false;
     const chain = [to, ...toChain].slice(0, MAX_CHAIN);
     // A new creator: an orphaned agent (its creator left its org) isn't one any more.
     this.sql.exec(
@@ -1596,12 +1707,13 @@ export class Account extends DurableObject<Env> {
       JSON.stringify(chain),
     );
     // V2-2: its new creator's list has it, so a revoke there reaches it, and its old one's doesn't.
-    const was = a.creator && a.creator.id !== to.id ? a.creator.login : null;
+    const was =
+      a.creator !== null && a.creator.id !== to.id ? a.creator.login : null;
     await Promise.all([
       this.env.ACCOUNT.get(
         this.env.ACCOUNT.idFromName(to.login.toLowerCase()),
       ).addChild(a.id, a.login),
-      was
+      was !== null
         ? this.env.ACCOUNT.get(
             this.env.ACCOUNT.idFromName(was.toLowerCase()),
           ).dropChild(a.id)
@@ -1614,7 +1726,7 @@ export class Account extends DurableObject<Env> {
   /** One above this agent moved (V2-3): its chain is now `chain` (its creator first); its own agents' follow. */
   async restoreChain(chain: ChainLink[]): Promise<boolean> {
     const a = this.info();
-    if (!a || a.type !== "Bot") return false;
+    if (a === undefined || a.type !== "Bot") return false;
     if (JSON.stringify(a.chain) === JSON.stringify(chain.slice(0, MAX_CHAIN)))
       return true;
     this.sql.exec(
@@ -1632,7 +1744,7 @@ export class Account extends DurableObject<Env> {
         "SELECT rechain_after FROM account LIMIT 1",
       )
       .toArray()[0];
-    if (!r || r.rechain_after === null) return;
+    if (r === undefined || r.rechain_after === null) return;
     const a = this.info()!;
     try {
       const next = await rechainPage(this.env, a, r.rechain_after, (after) =>
@@ -1652,11 +1764,16 @@ export class Account extends DurableObject<Env> {
    */
   private async retireWork(): Promise<void> {
     const s = this.retireState();
-    if (!s || s.phase === "done") return;
+    if (s === undefined || s.phase === "done") return;
     const a = this.info()!;
     const now = Date.now();
     try {
-      if (s.phase === "children" && s.after === "" && a.owner && !s.listed) {
+      if (
+        s.phase === "children" &&
+        s.after === "" &&
+        a.owner !== null &&
+        s.listed !== true
+      ) {
         // Its owner's list shows it revoked (one call, once; the Registry already does).
         await this.env.ACCOUNT.get(
           this.env.ACCOUNT.idFromName(a.owner.toLowerCase()),
@@ -1668,7 +1785,7 @@ export class Account extends DurableObject<Env> {
           this.childPage(after),
         );
         // Moved up: they're `to`'s children now (each told it, in reparent), not this one's.
-        if (page.logins.length)
+        if (page.logins.length > 0)
           this.sql.exec(
             "DELETE FROM children WHERE lower(login) IN (SELECT lower(value) FROM json_each(?))",
             JSON.stringify(page.logins),
@@ -1678,11 +1795,11 @@ export class Account extends DurableObject<Env> {
         else s.after = page.next;
       } else {
         // `to`'s grant and chain, once: each Repo DO resolves its reach from them.
-        if (s.to && !s.toSubject) {
+        if (s.to !== null && s.toSubject === undefined) {
           const info = await this.env.ACCOUNT.get(
             this.env.ACCOUNT.idFromName(s.to.login.toLowerCase()),
           ).profile();
-          if (info) s.toSubject = subjectOf(info);
+          if (info !== null) s.toSubject = subjectOf(info);
           else s.to = null; // its creator is gone: nobody to hand to
           this.sql.exec("UPDATE account SET retire = ?", JSON.stringify(s));
         }
@@ -1704,7 +1821,7 @@ export class Account extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(now + 1000);
       return;
     }
-    if (!s.to) return;
+    if (s.to === null) return;
     try {
       await notifyAccount(
         this.env,
@@ -1720,17 +1837,17 @@ export class Account extends DurableObject<Env> {
 
   /** PATCH /user: the profile's name and bio. */
   setProfile(p: { name?: string; bio?: string }): AccountInfo | null {
-    if (!this.info()) return null;
+    if (this.info() === undefined) return null;
     if (p.name !== undefined)
       this.sql.exec("UPDATE account SET name = ?", p.name);
     if (p.bio !== undefined) this.sql.exec("UPDATE account SET bio = ?", p.bio);
-    return this.info();
+    return this.info() ?? null;
   }
 
   /** Where this account's events come from, with its tenant (DOs from before tenants get theirs here). */
   private identify(a: AccountInfo): void {
     const o = orgIdentity(this.sql);
-    if (!o || !o.tenant)
+    if (o === null || o.tenant === undefined)
       setOrgIdentity(this.sql, {
         id: a.id,
         login: a.login,
@@ -1757,31 +1874,35 @@ export class Account extends DurableObject<Env> {
   /** The page that shows this (paying) account's plan. */
   private planPage(): string | undefined {
     const a = this.info();
-    return a ? planPage(a.login, a.type === "Organization") : undefined;
+    return a !== undefined
+      ? planPage(a.login, a.type === "Organization")
+      : undefined;
   }
 
   /** `r` with the page that shows this (paying) account's plan. */
   private paged<T extends Refusal | null>(r: T): T {
     const page = this.planPage();
-    return r && page ? { ...r, page } : r;
+    return r !== null && page !== undefined ? { ...r, page } : r;
   }
 
   /**
    * This account, when plans apply to it: PLANS is set, the account exists, and it isn't the
    * built-in acceptance org (the administrator's, which no plan limits).
    */
-  private planned(): AccountInfo | null {
-    if (!plansOn(this.env)) return null;
+  private planned(): AccountInfo | undefined {
+    if (!plansOn(this.env)) return undefined;
     const a = this.info();
-    return a && a.login.toLowerCase() !== ACCEPTANCE_ORG ? a : null;
+    return a !== undefined && a.login.toLowerCase() !== ACCEPTANCE_ORG
+      ? a
+      : undefined;
   }
 
-  /** The paying account's stub when this is an agent with an owner; null when this account pays. */
-  private payer(): DurableObjectStub<Account> | null {
+  /** The paying account's stub when this is an agent with an owner; undefined when this account pays. */
+  private payer(): DurableObjectStub<Account> | undefined {
     const a = this.info();
-    return a?.type === "Bot" && a.owner
+    return a?.type === "Bot" && a.owner !== null
       ? this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(a.owner.toLowerCase()))
-      : null;
+      : undefined;
   }
 
   /**
@@ -1795,7 +1916,7 @@ export class Account extends DurableObject<Env> {
     url?: string,
   ): Promise<void> {
     const a = this.info();
-    if (!a) return;
+    if (a === undefined) return;
     const to =
       a.type === "Organization"
         ? this.sql
@@ -1837,10 +1958,10 @@ export class Account extends DurableObject<Env> {
    */
   async planUsage(viewer: string): Promise<UsageView | null> {
     const a = this.planned();
-    if (!a) return null;
+    if (a === undefined) return null;
     const v = viewer.toLowerCase();
     const p = this.payer();
-    if (p)
+    if (p !== undefined)
       return v === a.login.toLowerCase() || v === "admin"
         ? p.planUsage(v === "admin" ? "admin" : a.owner!)
         : null;
@@ -1866,16 +1987,16 @@ export class Account extends DurableObject<Env> {
   /** Set this account's plan (billing, administrators). */
   setPlan(change: PlanChange): PlanChangeResult {
     const a = this.planned();
-    if (!a) return { ok: false, error: "unknown plan" };
+    if (a === undefined) return { ok: false, error: "unknown plan" };
     return PlansOps.applyPlan(this.env, this.sql, a.login, change);
   }
 
   /** A push to repository `repo` (storage key) is starting: admit it (storage), record its engine time. null: plans off. */
   async admitPush(repo: string): Promise<PushAdmission | null> {
     const a = this.planned();
-    if (!a) return null;
+    if (a === undefined) return null;
     const p = this.payer();
-    if (p) return p.admitPush(repo);
+    if (p !== undefined) return p.admitPush(repo);
     const r = PlansOps.admitPush(this.env, this.sql, a.login, repo, Date.now());
     if (!r.ok) return { ok: false, refusal: this.paged(r.refusal) };
     const page = this.planPage();
@@ -1885,18 +2006,18 @@ export class Account extends DurableObject<Env> {
   /** Would a push be refused now? Records nothing (a push's discovery, git.ts infoRefs). */
   async pushCheck(): Promise<Refusal | null> {
     const a = this.planned();
-    if (!a) return null;
+    if (a === undefined) return null;
     const p = this.payer();
-    if (p) return p.pushCheck();
+    if (p !== undefined) return p.pushCheck();
     return this.paged(PlansOps.pushCheck(this.env, this.sql, a.login));
   }
 
   /** The refusal for a pushed pack of `bytes` that didn't fit what admitPush left. */
   async pushTooLarge(bytes: number): Promise<Refusal | null> {
     const a = this.planned();
-    if (!a) return null;
+    if (a === undefined) return null;
     const p = this.payer();
-    if (p) return p.pushTooLarge(bytes);
+    if (p !== undefined) return p.pushTooLarge(bytes);
     return this.paged(
       PlansOps.storageRefusal(this.env, this.sql, a.login, bytes),
     );
@@ -1905,9 +2026,9 @@ export class Account extends DurableObject<Env> {
   /** May an upload of `bytes` (release asset, CI artifact or cache entry) be stored? null when it may (or plans are off). */
   async storageRoom(bytes: number, use: StorageUse): Promise<Refusal | null> {
     const a = this.planned();
-    if (!a) return null;
+    if (a === undefined) return null;
     const p = this.payer();
-    if (p) return p.storageRoom(bytes, use);
+    if (p !== undefined) return p.storageRoom(bytes, use);
     return this.paged(
       PlansOps.storageRoom(this.env, this.sql, a.login, bytes, use),
     );
@@ -1916,9 +2037,9 @@ export class Account extends DurableObject<Env> {
   /** May a CI dispatch start? null when it may (or plans are off). */
   async admitCompute(): Promise<Refusal | null> {
     const a = this.planned();
-    if (!a) return null;
+    if (a === undefined) return null;
     const p = this.payer();
-    if (p) return p.admitCompute();
+    if (p !== undefined) return p.admitCompute();
     return this.paged(
       PlansOps.admitCompute(this.env, this.sql, a.login, Date.now()),
     );
@@ -1927,9 +2048,9 @@ export class Account extends DurableObject<Env> {
   /** CI minutes, each charge once by key; returns the account's warnings after them. */
   async chargeCompute(charges: ComputeCharge[]): Promise<Warning[]> {
     const a = this.planned();
-    if (!a) return [];
+    if (a === undefined) return [];
     const p = this.payer();
-    if (p) return p.chargeCompute(charges);
+    if (p !== undefined) return p.chargeCompute(charges);
     const now = Date.now();
     const { notices } = PlansOps.chargeCompute(
       this.env,
@@ -1953,9 +2074,9 @@ export class Account extends DurableObject<Env> {
     seq: number,
   ): Promise<Warning[]> {
     const a = this.planned();
-    if (!a) return [];
+    if (a === undefined) return [];
     const p = this.payer();
-    if (p) return p.setRepoStorage(repo, name, bytes, seq);
+    if (p !== undefined) return p.setRepoStorage(repo, name, bytes, seq);
     const now = Date.now();
     const { notices } = PlansOps.setRepoStorage(
       this.env,
@@ -1974,9 +2095,9 @@ export class Account extends DurableObject<Env> {
   /** The most repositories this account's plan allows, with the refusal to give at it; null: no limit. */
   async repoLimit(): Promise<{ max: number; refusal: Refusal } | null> {
     const a = this.planned();
-    if (!a) return null;
+    if (a === undefined) return null;
     const p = this.payer();
-    if (p) return p.repoLimit();
+    if (p !== undefined) return p.repoLimit();
     const max = PlansOps.limitOf(this.env, this.sql, a.login, "repositories");
     return max === undefined
       ? null
@@ -2004,14 +2125,15 @@ export class Account extends DurableObject<Env> {
     const lc = login.toLowerCase();
     if (
       this.sql.exec("SELECT 1 FROM agents WHERE login_lc = ?", lc).toArray()
-        .length
+        .length > 0
     )
       return "exists";
     if (this.agentCount() >= MAX_AGENTS) return "full";
     // Plans (src/plans): the owner's plan may allow fewer.
-    const planMax = this.planned()
-      ? PlansOps.limitOf(this.env, this.sql, this.info()!.login, "agents")
-      : undefined;
+    const planMax =
+      this.planned() !== undefined
+        ? PlansOps.limitOf(this.env, this.sql, this.info()!.login, "agents")
+        : undefined;
     if (planMax !== undefined && this.agentCount() >= planMax)
       return this.paged(
         PlansOps.countRefusal(
@@ -2055,7 +2177,7 @@ export class Account extends DurableObject<Env> {
       creator,
       login.toLowerCase(),
     );
-    if (!creator) return;
+    if (creator === null) return;
     // V2-2: its creator's children list, for a revoke's cascade: this one's own when the owner
     // made it, else the creator's (an agent, or an org's member), told from here so the request
     // that made it makes no further call.
@@ -2130,7 +2252,7 @@ export class Account extends DurableObject<Env> {
         id: r.id,
         name: r.name,
         createdAt: r.created_at,
-        revoked: !!r.revoked,
+        revoked: r.revoked !== 0,
         creator: r.creator_login ?? null,
       }));
   }
@@ -2144,16 +2266,16 @@ export class Account extends DurableObject<Env> {
    */
   ownerView(login: string | null, chain: string[] = []): OwnerView | null {
     const a = this.info();
-    if (!a) return null;
+    if (a === undefined) return null;
     const view: OwnerView = {
       type: a.type,
       login: a.login,
       id: a.id,
       baseRole: a.baseRole,
       botOwner: a.type === "Bot" ? a.owner : null,
-      membership: login ? this.membershipOf(a, login) : null,
+      membership: login !== null ? this.membershipOf(a, login) : null,
     };
-    if (chain.length)
+    if (chain.length > 0)
       view.chain = Object.fromEntries(
         chain
           .slice(0, MAX_CHAIN)
@@ -2171,7 +2293,7 @@ export class Account extends DurableObject<Env> {
         lc,
       )
       .toArray()[0];
-    if (!m) return null;
+    if (m === undefined) return null;
     // By team id (can() matches grants by id, not slug).
     const rows = this.sql
       .exec<{ tid: number; slug: string }>(
@@ -2188,7 +2310,8 @@ export class Account extends DurableObject<Env> {
 
   private org(): AccountInfo {
     const a = this.info();
-    if (!a || a.type !== "Organization") throw new Error("not an organization");
+    if (a === undefined || a.type !== "Organization")
+      throw new Error("not an organization");
     return a;
   }
 
@@ -2210,7 +2333,7 @@ export class Account extends DurableObject<Env> {
     const out = this.ctx.storage.transactionSync(() => {
       const org = this.org();
       const r = fn(org);
-      if (r.events.length) this.identify(org);
+      if (r.events.length > 0) this.identify(org);
       for (const e of r.events)
         emit(this.sql, {
           type: e.type,
@@ -2222,7 +2345,7 @@ export class Account extends DurableObject<Env> {
     });
     await this.outbox.flush();
     // V2-2: a member who left or came back has agents to mark or clear, on the alarm.
-    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length)
+    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length > 0)
       await alarmBy(this.ctx.storage, Date.now() + 50);
     return out;
   }
@@ -2239,9 +2362,9 @@ export class Account extends DurableObject<Env> {
     await this.orphanWork();
     // One page of work per alarm: a retirement waits while the walk above still has pages.
     // A chain re-stored waits for a retirement's page, so one alarm never runs both.
-    if (!this.needsOwner() && !this.treeWork()) {
+    if (this.needsOwner() === undefined && this.treeWork() === undefined) {
       const s = this.retireState();
-      if (s && s.phase !== "done") await this.retireWork();
+      if (s !== undefined && s.phase !== "done") await this.retireWork();
       else await this.rechainWork();
     }
     await this.outbox.flush();
@@ -2257,7 +2380,7 @@ export class Account extends DurableObject<Env> {
     );
     // The actor queue (accounts/queue): aspects' serialized work, a bounded batch per alarm. It
     // exists only with billing on; queued work waits while billing is switched off.
-    if (BillingStripe.stripeConfig(this.env))
+    if (BillingStripe.stripeConfig(this.env) !== null)
       await QueueOps.drain(
         { sql: this.sql, storage: this.ctx.storage },
         (message, row) =>
@@ -2270,7 +2393,7 @@ export class Account extends DurableObject<Env> {
   }
 
   /** A Bot with an owner login and no owner id (made before provenance) or type (before v0.3.1). */
-  private needsOwner(): string | null {
+  private needsOwner(): string | undefined {
     const r = this.sql
       .exec<{
         owner: string | null;
@@ -2280,9 +2403,11 @@ export class Account extends DurableObject<Env> {
         "SELECT owner, owner_id, owner_type FROM account WHERE type = 'Bot' LIMIT 1",
       )
       .toArray()[0];
-    return r?.owner && (r.owner_id === null || r.owner_type === null)
+    return r !== undefined &&
+      r.owner !== null &&
+      (r.owner_id === null || r.owner_type === null)
       ? r.owner
-      : null;
+      : undefined;
   }
 
   /**
@@ -2290,7 +2415,7 @@ export class Account extends DurableObject<Env> {
    * owner as creator and chain (no call: the owner's id is here), then 'walking'. An org's agent
    * from before stays a root. 'walking' or this: the alarm has V2 work.
    */
-  private treeWork(): "fill" | "walk" | null {
+  private treeWork(): "fill" | "walk" | undefined {
     const r = this.sql
       .exec<{
         owner: string | null;
@@ -2302,21 +2427,21 @@ export class Account extends DurableObject<Env> {
         "SELECT owner, owner_id, owner_type, chain, narrow_state FROM account WHERE type = 'Bot' LIMIT 1",
       )
       .toArray()[0];
-    if (!r) return null;
+    if (r === undefined) return undefined;
     if (r.narrow_state === "walking") return "walk";
     return r.narrow_state === null &&
       r.chain === null &&
-      r.owner &&
+      r.owner !== null &&
       r.owner_id !== null &&
       r.owner_type === "User"
       ? "fill"
-      : null;
+      : undefined;
   }
 
   /** The fill, then a page of the narrowing walk per alarm (≤ NARROW_PAGE Repo calls), then one notice to the person. */
   private async backfillTree(): Promise<void> {
     let work = this.treeWork();
-    if (!work) return;
+    if (work === undefined) return;
     if (work === "fill") {
       const a = this.info()!;
       const chain: ChainLink[] = [
@@ -2345,9 +2470,9 @@ export class Account extends DurableObject<Env> {
           id: a.id,
           login: a.login,
           owner: a.owner,
-          ownerId: a.ownerId ?? null,
-          ownerType: a.ownerType ?? null,
-          chain: a.chain ?? [],
+          ownerId: a.ownerId,
+          ownerType: a.ownerType,
+          chain: a.chain,
         },
         after,
       );
@@ -2378,7 +2503,7 @@ export class Account extends DurableObject<Env> {
     const total = this.sql
       .exec<{ n: number }>("SELECT COUNT(*) AS n FROM narrowed")
       .one().n;
-    if (!total) return;
+    if (total === 0) return;
     const rows = this.sql
       .exec<{ repo: string; was: Role; now: Role | null }>(
         "SELECT repo, was, now FROM narrowed ORDER BY repo LIMIT 3",
@@ -2406,9 +2531,9 @@ export class Account extends DurableObject<Env> {
 
   private async backfillOwner(): Promise<void> {
     const owner = this.needsOwner();
-    if (!owner) return;
+    if (owner === undefined) return;
     const [o] = await lookupAccounts(this.env, [owner]);
-    if (o)
+    if (o !== undefined)
       this.sql.exec(
         "UPDATE account SET owner_id = COALESCE(owner_id, ?), owner_type = COALESCE(owner_type, ?)",
         o.id,
@@ -2528,29 +2653,30 @@ export class Account extends DurableObject<Env> {
         .toArray()[0];
       this.sql.exec("DELETE FROM team_members WHERE login_lc = ?", lc);
       this.sql.exec("DELETE FROM members WHERE login_lc = ?", lc);
-      if (m)
+      if (m !== undefined)
         this.sql.exec(
           "INSERT OR REPLACE INTO orphan_jobs (member_lc, member, kind, after) VALUES (?, ?, 'left', '')",
           lc,
           m.login,
         );
       return {
-        out: !!m,
-        events: m
-          ? [
-              {
-                type: "organization",
-                action: "member_removed",
-                payload: {
-                  membership: {
-                    user: { login: m.login },
-                    role: ghRole(m.role),
-                    state: "active",
+        out: m !== undefined,
+        events:
+          m !== undefined
+            ? [
+                {
+                  type: "organization",
+                  action: "member_removed",
+                  payload: {
+                    membership: {
+                      user: { login: m.login },
+                      role: ghRole(m.role),
+                      state: "active",
+                    },
                   },
                 },
-              },
-            ]
-          : [],
+              ]
+            : [],
       };
     });
     return removed;
@@ -2564,9 +2690,9 @@ export class Account extends DurableObject<Env> {
       lc,
     );
     if (
-      !this.sql
+      this.sql
         .exec("SELECT 1 FROM orphaned WHERE member_lc = ? LIMIT 1", lc)
-        .toArray().length
+        .toArray().length === 0
     )
       return false;
     this.sql.exec(
@@ -2591,7 +2717,7 @@ export class Account extends DurableObject<Env> {
         after: string;
       }>("SELECT member_lc, member, kind, after FROM orphan_jobs LIMIT 1")
       .toArray()[0];
-    if (!j) return;
+    if (j === undefined) return;
     const org = this.info()!.login;
     const stub = (l: string) =>
       this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(l.toLowerCase()));
@@ -2620,13 +2746,13 @@ export class Account extends DurableObject<Env> {
           );
       } else {
         const page = await stub(j.member).children(j.after);
-        if (page) {
+        if (page !== null) {
           const marked = await Promise.all(
             page.logins.map((l) => stub(l).creatorLeft(org, j.member)),
           );
           page.logins.forEach(
             (l, i) =>
-              marked[i] &&
+              marked[i] === true &&
               this.sql.exec(
                 "INSERT OR IGNORE INTO orphaned (member_lc, agent) VALUES (?, ?)",
                 j.member_lc,
@@ -2651,7 +2777,7 @@ export class Account extends DurableObject<Env> {
     } catch (e) {
       console.error(`orphans ${org} ${j.member}: ${(e as Error).message}`);
     }
-    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length)
+    if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length > 0)
       await alarmBy(this.ctx.storage, Date.now() + 1000);
   }
 
@@ -2663,7 +2789,7 @@ export class Account extends DurableObject<Env> {
         memberLc,
       )
       .one().n;
-    if (!n) return;
+    if (n === 0) return;
     const org = this.info()!.login;
     const shown = this.sql
       .exec<{ agent: string }>(
@@ -2683,15 +2809,13 @@ export class Account extends DurableObject<Env> {
 
   private team(
     slug: string,
-  ): { id: number; slug: string; name: string } | null {
-    return (
-      this.sql
-        .exec<{ id: number; slug: string; name: string }>(
-          "SELECT tid AS id, slug, name FROM teams WHERE slug = ?",
-          slug,
-        )
-        .toArray()[0] ?? null
-    );
+  ): { id: number; slug: string; name: string } | undefined {
+    return this.sql
+      .exec<{ id: number; slug: string; name: string }>(
+        "SELECT tid AS id, slug, name FROM teams WHERE slug = ?",
+        slug,
+      )
+      .toArray()[0];
   }
 
   private nextTeamId(): number {
@@ -2723,7 +2847,7 @@ export class Account extends DurableObject<Env> {
   ): Promise<boolean> {
     return this.change(by, () => {
       const made =
-        !this.team(slug) &&
+        this.team(slug) === undefined &&
         this.sql.exec(
           "INSERT INTO teams (slug, name, created_at, tid) VALUES (?, ?, ?, ?)",
           slug,
@@ -2756,10 +2880,11 @@ export class Account extends DurableObject<Env> {
       this.sql.exec("DELETE FROM team_repos WHERE slug = ?", slug);
       this.sql.exec("DELETE FROM teams WHERE slug = ?", slug);
       return {
-        out: !!t,
-        events: t
-          ? [{ type: "team", action: "deleted", payload: { team: t } }]
-          : [],
+        out: t !== undefined,
+        events:
+          t !== undefined
+            ? [{ type: "team", action: "deleted", payload: { team: t } }]
+            : [],
       };
     });
   }
@@ -2782,14 +2907,14 @@ export class Account extends DurableObject<Env> {
     return this.change(by, () => {
       const lc = login.toLowerCase();
       const t = this.team(slug);
-      if (!t) return { out: "no team" as const, events: [] };
+      if (t === undefined) return { out: "no team" as const, events: [] };
       const m = this.sql
         .exec<{ login: string }>(
           "SELECT login FROM members WHERE login_lc = ?",
           lc,
         )
         .toArray()[0];
-      if (!m) return { out: "not a member" as const, events: [] };
+      if (m === undefined) return { out: "not a member" as const, events: [] };
       const added =
         this.sql.exec(
           "INSERT OR IGNORE INTO team_members (slug, login_lc) VALUES (?, ?)",
@@ -2827,7 +2952,7 @@ export class Account extends DurableObject<Env> {
       return {
         out: gone,
         events:
-          gone && t
+          gone && t !== undefined
             ? [
                 {
                   type: "membership",
@@ -2845,8 +2970,8 @@ export class Account extends DurableObject<Env> {
   ): { login: string; role: "member" | "owner" }[] | null {
     this.org();
     if (
-      !this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray()
-        .length
+      this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray()
+        .length === 0
     )
       return null;
     return this.sql
@@ -2861,7 +2986,7 @@ export class Account extends DurableObject<Env> {
 
   /** Record (or, with null, forget) membership of `org`; the org's members row is the truth. */
   recordMembership(org: string, role: "member" | "owner" | null): void {
-    if (role)
+    if (role !== null)
       this.sql.exec(
         "INSERT OR REPLACE INTO memberships (org_lc, org, role) VALUES (?, ?, ?)",
         org.toLowerCase(),
@@ -2896,7 +3021,7 @@ export class Account extends DurableObject<Env> {
   ): { id: number | null } | "no team" {
     this.org();
     const t = this.team(slug);
-    if (!role) {
+    if (role === null) {
       this.sql.exec(
         "DELETE FROM team_repos WHERE slug = ? AND repo_lc = ?",
         slug,
@@ -2904,7 +3029,7 @@ export class Account extends DurableObject<Env> {
       );
       return { id: t?.id ?? null };
     }
-    if (!t) return "no team";
+    if (t === undefined) return "no team";
     this.sql.exec(
       "INSERT OR REPLACE INTO team_repos (slug, repo_lc, repo, role) VALUES (?, ?, ?, ?)",
       slug,
@@ -2922,8 +3047,8 @@ export class Account extends DurableObject<Env> {
   ): { repo: string; role: Role }[] | null {
     this.org();
     if (
-      !this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray()
-        .length
+      this.sql.exec("SELECT 1 FROM teams WHERE slug = ?", slug).toArray()
+        .length === 0
     )
       return null;
     return this.sql
@@ -2950,7 +3075,8 @@ export class Account extends DurableObject<Env> {
   private billingAccess(): Billing.Access | null {
     const stripe = BillingStripe.stripeConfig(this.env);
     const account = this.info();
-    if (!stripe || !account || account.type === "Bot") return null;
+    if (stripe === null || account === undefined || account.type === "Bot")
+      return null;
     return {
       env: this.env,
       sql: this.sql,
@@ -2964,7 +3090,7 @@ export class Account extends DurableObject<Env> {
   /** The billing page's state; null when billing is off or the account doesn't exist. */
   billingView(): Billing.View | null {
     const access = this.billingAccess();
-    return access ? BillingOps.view(access) : null;
+    return access !== null ? BillingOps.view(access) : null;
   }
 
   /** Start Checkout for a plan (people and orgs; the gateway checked who may). */
@@ -3003,7 +3129,7 @@ export class Account extends DurableObject<Env> {
    * With billing off there is nothing to cancel.
    */
   billingCancelForDeletion(): Promise<Billing.Result<{ canceled: string[] }>> {
-    if (!BillingStripe.stripeConfig(this.env))
+    if (BillingStripe.stripeConfig(this.env) === null)
       return Promise.resolve({ ok: true, value: { canceled: [] } });
     return this.billing((access) => BillingOps.cancelForDeletion(access));
   }
@@ -3011,10 +3137,11 @@ export class Account extends DurableObject<Env> {
   private async billing<T>(
     fn: (access: Billing.Access) => Promise<T>,
   ): Promise<Billing.Result<T>> {
-    if (!BillingStripe.stripeConfig(this.env))
+    if (BillingStripe.stripeConfig(this.env) === null)
       return { ok: false, status: 404, error: "billing is not configured" };
     const access = this.billingAccess();
-    if (!access) return { ok: false, status: 404, error: "no such account" };
+    if (access === null)
+      return { ok: false, status: 404, error: "no such account" };
     try {
       return { ok: true, value: await fn(access) };
     } catch (e) {

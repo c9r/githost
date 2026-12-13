@@ -23,27 +23,27 @@ export async function createAccount(
   a: {
     login: string;
     type: AccountType;
-    name?: string;
-    bio?: string;
-    owner?: string | null;
-    siteAdmin?: boolean;
-    baseRole?: Role | null;
+    name?: string | undefined;
+    bio?: string | undefined;
+    owner?: string | undefined;
+    siteAdmin?: boolean | undefined;
+    baseRole?: Role | null | undefined;
     /** V2: an agent's creator, grant and chain (creator first); none for a root. */
-    creator?: { id: number; login: string } | null;
-    grant?: AgentGrant | null;
-    chain?: ChainLink[];
+    creator?: { id: number; login: string } | undefined;
+    grant?: AgentGrant | undefined;
+    chain?: ChainLink[] | undefined;
   },
-): Promise<number | null> {
+): Promise<number | undefined> {
   const made = await registryWrite(env, (r) =>
     r.createAccountWithOwner({
       login: a.login,
       type: a.type,
-      owner: a.owner ?? null,
-      ...(a.siteAdmin !== undefined ? { siteAdmin: a.siteAdmin } : {}),
-      creatorId: a.creator?.id ?? null,
+      owner: a.owner,
+      siteAdmin: a.siteAdmin,
+      creatorId: a.creator?.id,
     }),
   );
-  if (made === null) return null;
+  if (made === undefined) return undefined;
   await accountStub(env, a.login).create({
     ...a,
     id: made.id,

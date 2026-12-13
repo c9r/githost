@@ -33,7 +33,7 @@ export async function lookupAccountsWithChain(
     chain: { id: number; login: string; type: "User" | "Bot" }[];
   })[]
 > {
-  if (!logins.length) return [];
+  if (logins.length === 0) return [];
   const rows = await query<AccountRef & { chain: string | null }>(
     env,
     "accounts",
@@ -50,13 +50,14 @@ export async function lookupAccountsWithChain(
   );
   return rows.map((r) => ({
     ...r,
-    chain: r.chain
-      ? (JSON.parse(r.chain) as {
-          id: number;
-          login: string;
-          type: "User" | "Bot";
-        }[])
-      : [],
+    chain:
+      r.chain !== null
+        ? (JSON.parse(r.chain) as {
+            id: number;
+            login: string;
+            type: "User" | "Bot";
+          }[])
+        : [],
   }));
 }
 
@@ -65,7 +66,7 @@ export async function lookupAccounts(
   env: object,
   logins: string[],
 ): Promise<AccountRef[]> {
-  if (!logins.length) return [];
+  if (logins.length === 0) return [];
   return query(env, "accounts", accountsQuery(logins));
 }
 
@@ -79,7 +80,7 @@ export async function directoryRepoPage(
   env: object,
   after: string,
   limit: number,
-  only: string[] | null,
+  only: string[] | undefined,
 ): Promise<RepoListItem[]> {
   const rows = await query<{
     handle: string;
@@ -90,10 +91,10 @@ export async function directoryRepoPage(
     description: string | null;
   }>(env, "accounts", {
     sql: `SELECT r.handle, r.id, r.created_at, f.default_branch, f.pushed_at, f.description FROM repos r LEFT JOIN repo_facts f ON f.id = r.id
-          WHERE r.handle > ?${only ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`,
+          WHERE r.handle > ?${only !== undefined ? " AND lower(r.handle) IN (SELECT value FROM json_each(?))" : ""} ORDER BY r.handle LIMIT ?`,
     params: [
       after,
-      ...(only ? [JSON.stringify(only)] : []),
+      ...(only !== undefined ? [JSON.stringify(only)] : []),
       Math.min(limit, 1000),
     ],
   });
@@ -120,7 +121,7 @@ export async function accountsForWrite(
   env: Parameters<typeof registry>[0],
   logins: string[],
 ): Promise<AccountRef[]> {
-  if (!logins.length) return [];
+  if (logins.length === 0) return [];
   return registry(env).accountsForWrite(logins);
 }
 
@@ -144,27 +145,25 @@ export async function accountPage(
   after = "",
   limit = 500,
 ): Promise<AccountItem[]> {
-  const rows = await query(env, "accounts", {
+  const rows = await query<{
+    name: string;
+    id: number;
+    type: AccountRef["type"];
+    owner: string | null;
+    site_admin: number;
+    revoked: number;
+    created_at: number;
+  }>(env, "accounts", {
     sql: "SELECT login AS name, id, type, owner, site_admin, revoked, created_at FROM accounts WHERE login_lc > lower(?) ORDER BY login_lc LIMIT ?",
     params: [after, Math.max(1, Math.min(limit, 500))],
-  } as Query<
-    {
-      name: string;
-      id: number;
-      type: AccountRef["type"];
-      owner: string | null;
-      site_admin: number;
-      revoked: number;
-      created_at: number;
-    }[]
-  >);
+  });
   return rows.map((a) => ({
     name: a.name,
     id: a.id,
     type: a.type,
     owner: a.owner,
-    siteAdmin: !!a.site_admin,
-    revoked: !!a.revoked,
+    siteAdmin: a.site_admin !== 0,
+    revoked: a.revoked !== 0,
     createdAt: a.created_at,
   }));
 }
@@ -187,7 +186,7 @@ export async function tenantsOfLogins(
     0,
     MAX_TENANT_LOGINS,
   );
-  if (!want.length) return new Map();
+  if (want.length === 0) return new Map();
   try {
     const rows = await db
       .withSession("first-primary")
@@ -242,10 +241,11 @@ export async function ownersAndAdmins(
     agentOwners: new Map<string, string>(),
     heirs: new Map<string, string>(),
   });
-  if (!o.length && !p.length && !g.length && !m.length) return none();
+  if (o.length === 0 && p.length === 0 && g.length === 0 && m.length === 0)
+    return none();
   const s = db.withSession("first-primary");
   try {
-    const heirsAt = g.length ? 3 : 2;
+    const heirsAt = g.length > 0 ? 3 : 2;
     const res = await s.batch([
       s
         .prepare(
@@ -259,7 +259,7 @@ export async function ownersAndAdmins(
         .bind(JSON.stringify(p)),
       // The owners of the agents among `agents` (involvement search: an agent's items reach its
       // owner), in the same batch, only when there are any.
-      ...(g.length
+      ...(g.length > 0
         ? [
             s
               .prepare(
@@ -270,7 +270,7 @@ export async function ownersAndAdmins(
         : []),
       // V2-3: each mentioned agent that is retired, and its nearest active ancestor (up its
       // creators, ≤ 8: neither retired nor revoked), in the same batch, only when any is mentioned.
-      ...(m.length
+      ...(m.length > 0
         ? [
             s
               .prepare(
@@ -288,12 +288,12 @@ export async function ownersAndAdmins(
         : []),
     ]);
     const [t, a] = res;
-    if (!t || !a)
+    if (t === undefined || a === undefined)
       throw new Error(
         "ownersAndAdmins: the batch answered fewer than its two queries",
       );
-    const w = g.length ? res[2] : undefined;
-    const h = m.length ? res[heirsAt] : undefined;
+    const w = g.length > 0 ? res[2] : undefined;
+    const h = m.length > 0 ? res[heirsAt] : undefined;
     const heirs = new Map<string, string>();
     for (const r of (h?.results ?? []) as { start: string; login: string }[])
       if (!heirs.has(r.start)) heirs.set(r.start, r.login);
@@ -317,7 +317,10 @@ export async function ownersAndAdmins(
     if (/no such table/i.test(String((e as Error)?.message ?? e)))
       return none();
     // D1 without accounts 0007 yet (just after an upgrade): mentions resolve once it has it.
-    if (m.length && /no such column/i.test(String((e as Error)?.message ?? e)))
+    if (
+      m.length > 0 &&
+      /no such column/i.test(String((e as Error)?.message ?? e))
+    )
       return ownersAndAdmins(db, owners, people, agents);
     throw e;
   }
@@ -350,15 +353,17 @@ export async function signinIdentities(
   env: Parameters<typeof registry>[0],
   login: string,
 ): Promise<SignIn.IdentityVal[]> {
+  const markedQuery: Query<{ m: number }[]> = {
+    sql: "SELECT 1 AS m FROM SignInSetting WHERE key = 'mirrored'",
+    params: [],
+  };
+  const identitiesQuery: Query<SignIn.IdentityVal[]> = {
+    sql: `SELECT provider, issuer, subject, login, email, createdAt, lastUsedAt FROM SignInIdentity WHERE loginLc = ? ORDER BY createdAt LIMIT ${MAX_IDENTITIES}`,
+    params: [login.toLowerCase()],
+  };
   const [marked, rows] = await batch(env, "accounts", [
-    {
-      sql: "SELECT 1 AS m FROM SignInSetting WHERE key = 'mirrored'",
-      params: [],
-    } as Query<{ m: number }[]>,
-    {
-      sql: `SELECT provider, issuer, subject, login, email, createdAt, lastUsedAt FROM SignInIdentity WHERE loginLc = ? ORDER BY createdAt LIMIT ${MAX_IDENTITIES}`,
-      params: [login.toLowerCase()],
-    } as Query<SignIn.IdentityVal[]>,
+    markedQuery,
+    identitiesQuery,
   ] as const);
-  return marked.length ? rows : registry(env).signinIdentities(login);
+  return marked.length > 0 ? rows : registry(env).signinIdentities(login);
 }

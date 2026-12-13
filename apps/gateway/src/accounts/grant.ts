@@ -21,11 +21,11 @@ export type GrantInput = {
 };
 
 export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
-  if (!v || typeof v !== "object" || Array.isArray(v))
+  if (v === null || typeof v !== "object" || Array.isArray(v))
     return 'grant must be an object: {"permissions", "repositories", "refs"?, "expires_at"?}';
   const g = v as Record<string, unknown>;
   const p = g.permissions;
-  if (!p || typeof p !== "object" || Array.isArray(p))
+  if (p === null || typeof p !== "object" || Array.isArray(p))
     return 'grant.permissions must be an object, e.g. {"contents": "write"}';
   const permissions: Record<string, "read" | "write"> = {};
   for (const [k, lvl] of Object.entries(p as Record<string, unknown>)) {
@@ -50,7 +50,7 @@ export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
   if (g.refs !== undefined && g.refs !== null) {
     if (
       !Array.isArray(g.refs) ||
-      !g.refs.length ||
+      g.refs.length === 0 ||
       g.refs.length > MAX_GRANT_REFS ||
       !g.refs.every(
         (x) => typeof x === "string" && x.length > 0 && x.length <= 200,
@@ -77,7 +77,7 @@ export async function repoIds(
   env: object,
   names: string[],
 ): Promise<Map<string, number>> {
-  if (!names.length) return new Map();
+  if (names.length === 0) return new Map();
   const rows = await query<{ id: number; full_name_lc: string }>(
     env,
     "accounts",
@@ -94,7 +94,7 @@ export async function repoNames(
   env: object,
   ids: number[],
 ): Promise<Map<number, string>> {
-  if (!ids.length) return new Map();
+  if (ids.length === 0) return new Map();
   const rows = await query<{ id: number; owner: string; name: string }>(
     env,
     "accounts",
@@ -119,11 +119,11 @@ export function exceeds(
   parent: AgentGrant | null,
   names: (id: number) => string = (id) => `repository ${id}`,
 ): string | null {
-  if (!parent) return null;
+  if (parent === null) return null;
   for (const [k, lvl] of Object.entries(child.permissions)) {
     const have = parent.permissions[k];
-    if (!have || LEVEL[lvl] > LEVEL[have])
-      return `permission ${k}: ${lvl} exceeds the creator's grant (${have ? `${k}: ${have}` : `no ${k}`})`;
+    if (have === undefined || LEVEL[lvl] > LEVEL[have])
+      return `permission ${k}: ${lvl} exceeds the creator's grant (${have !== undefined ? `${k}: ${have}` : `no ${k}`})`;
   }
   if (parent.repositories !== "all") {
     if (child.repositories === "all")
@@ -134,12 +134,14 @@ export function exceeds(
     if (extra !== undefined)
       return `${names(extra)} is outside the creator's grant`;
   }
-  if (parent.refs?.length) {
-    if (!child.refs?.length)
-      return `refs: the creator's grant is limited to ${parent.refs.join(", ")}`;
-    const extra = child.refs.find((p) => !parent.refs!.includes(p));
-    if (extra)
-      return `ref pattern ${extra} is outside the creator's grant (${parent.refs.join(", ")})`;
+  const parentRefs = parent.refs ?? [];
+  if (parentRefs.length > 0) {
+    const childRefs = child.refs ?? [];
+    if (childRefs.length === 0)
+      return `refs: the creator's grant is limited to ${parentRefs.join(", ")}`;
+    const extra = childRefs.find((p) => !parentRefs.includes(p));
+    if (extra !== undefined)
+      return `ref pattern ${extra} is outside the creator's grant (${parentRefs.join(", ")})`;
   }
   if (
     parent.expiresAt !== null &&
@@ -151,7 +153,7 @@ export function exceeds(
 
 /** An agent's grant as the API shows it: repositories by owner/name (null: everything its roles allow). */
 export function grantJson(g: AgentGrant | null, names: Map<number, string>) {
-  if (!g) return null;
+  if (g === null) return null;
   return {
     permissions: g.permissions,
     repositories:
