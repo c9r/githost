@@ -762,6 +762,22 @@ main:focus {
   color: var(--fg-default);
   font-weight: var(--fw-medium);
 }
+/* Overflowing (phones), the views are one row that scrolls sideways, as the repository tabs are:
+   SubNav's script centers the current one and marks the side with more, which fades the same way. */
+.subnav.code-nav {
+  overflow-x: auto;
+  scrollbar-width: none;
+  position: relative;
+}
+.page > .subnav.code-nav ul:has(> li) {
+  flex-wrap: nowrap;
+}
+.subnav.code-nav li {
+  flex-shrink: 0;
+}
+.subnav.code-nav[data-more="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
+.subnav.code-nav[data-more="start"] { mask-image: linear-gradient(to left, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
+.subnav.code-nav[data-more="both"] { mask-image: linear-gradient(to right, transparent 1.5rem, #000 5rem, #000 calc(100% - 5rem), transparent calc(100% - 1.5rem)); }
 
 .breadcrumbs ol {
   list-style: none;
