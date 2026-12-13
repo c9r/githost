@@ -670,33 +670,94 @@ export async function run(t: Helpers): Promise<void> {
         "recording it again changes nothing",
       );
 
-      // Decided by the caller: only `decided:` changes, `reported` goes, every other line stays.
+      // Decided by the caller: refused unless the decision asks them and they can write, as
+      // `decision`'s can_decide says; then only `decided:` changes, `reported` goes, the rest stays.
+      const { out: notAsked } = await tool<Refused & { reason: string }>(
+        w,
+        "decide",
+        { repo, path: "decisions/ship.md", option: "friday" },
+      );
+      eq(
+        [
+          notAsked.isError,
+          notAsked.structuredContent.status,
+          notAsked.structuredContent.reason,
+        ],
+        [true, 403, "not_asked"],
+        "decide: a writer the decision doesn't ask",
+      );
+      const { out: noWrite } = await tool<Refused & { reason: string }>(
+        rd,
+        "decide",
+        { repo, path: "decisions/ship.md", option: "friday" },
+      );
+      eq(
+        [
+          noWrite.isError,
+          noWrite.structuredContent.status,
+          noWrite.structuredContent.reason,
+        ],
+        [true, 403, "no_write"],
+        "decide: the asked reader, who can't write",
+      );
+      const { out: pick } = await tool<Asked>(w, "ask_decision", {
+        repo,
+        path: "decisions/pick.md",
+        title: "Which?",
+        question: "Pick one.",
+        options: ["a", "b"],
+        for: [w.name],
+        means: { a: "The first." },
+      });
+      expect(pick.isError !== true, `ask pick: ${pick.content[0]?.text}`);
+      await poll(
+        () =>
+          call<Decision | null>("GET", `${R}/decisions/decisions/pick.md`, {
+            auth: bearer(w),
+          }),
+        (r) => r.status === 200,
+        "the record holds pick",
+      );
+      const { out: told } = await tool<Asked>(w, "record_reported_decision", {
+        repo,
+        path: "decisions/pick.md",
+        decided: "b",
+      });
+      expect(told.isError !== true, `reported pick: ${told.content[0]?.text}`);
+      await poll(
+        () =>
+          call<Decision | null>("GET", `${R}/decisions/decisions/pick.md`, {
+            auth: bearer(w),
+          }),
+        (r) => r.json?.decided === "b",
+        "pick reported",
+      );
       const { out: notOpt } = await tool<Refused>(w, "decide", {
         repo,
-        path: "decisions/ship.md",
-        option: "tuesday",
+        path: "decisions/pick.md",
+        option: "c",
       });
       eq(
         [notOpt.isError, notOpt.structuredContent.options],
-        [true, ["friday", "monday: after review"]],
+        [true, ["a", "b"]],
         "decide: not an option",
       );
       const { out: dec, cost: decCost } = await tool<Asked>(w, "decide", {
         repo,
-        path: "decisions/ship.md",
-        option: "friday",
+        path: "decisions/pick.md",
+        option: "a",
       });
       expect(dec.isError !== true, `decide: ${dec.content[0]?.text}`);
-      expect(decCost > 0, "decide: a read and a write");
+      expect(decCost > 0, "decide: two reads and a write");
       const decSha = dec.structuredContent.commit;
       const mine = must(
         (
           await poll(
             () =>
-              call<Decision | null>("GET", `${R}/decisions/decisions/ship.md`, {
-                auth: bearer(rd),
+              call<Decision | null>("GET", `${R}/decisions/decisions/pick.md`, {
+                auth: bearer(w),
               }),
-            (r) => r.json?.decided === "friday",
+            (r) => r.json?.decided === "a",
             "decided by the caller",
           )
         ).json ?? undefined,
@@ -708,9 +769,9 @@ export async function run(t: Helpers): Promise<void> {
         "decided, not reported, by the caller's commit",
       );
       eq(
-        (await tool<Read>(w, "read_file", { repo, path: "decisions/ship.md" }))
+        (await tool<Read>(w, "read_file", { repo, path: "decisions/pick.md" }))
           .out.structuredContent.content,
-        `---\noptions:\n  - friday\n  - monday: after review\nrecommend: friday\nfor:\n  - ${rd.name}\ndecided: friday\n---\n# Ship on Friday?\n\nThe MCP tools are ready. Friday gives a weekend of use; Monday gives a review first.\n\n## friday\n\nSooner.\n`,
+        `---\noptions:\n  - a\n  - b\nfor:\n  - ${w.name}\ndecided: a\n---\n# Which?\n\nPick one.\n\n## a\n\nThe first.\n`,
         "decide keeps every other line",
       );
     },
