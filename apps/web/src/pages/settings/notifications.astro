@@ -109,7 +109,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
 <SettingsLayout title="Notifications" current="notifications">
   <PageHeader title="Notifications">
     <Fragment slot="description">
-      Where your notifications reach you. githost pushes once a subject settles, one notification per subject, only for reasons that are yours, and never in a device's quiet hours. Reading it anywhere clears it everywhere.
+      Choose which devices get notifications, and when.
     </Fragment>
   </PageHeader>
 
@@ -134,7 +134,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
     <section aria-labelledby="devices-h" class="set-sec">
       <div class="set-head">
         <h2 id="devices-h">Devices</h2>
-        {devices.length > 0 && <p class="set-count">{devices.length} of {max}</p>}
+        {devices.length > 0 && <p class="set-count">{devices.length} of {max} allowed</p>}
       </div>
       <div class="set-sheet">
         {devices.length === 0 ? (
@@ -185,7 +185,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
                         <input id="dev-end" name="end" type="time" value={d.quiet_hours?.end ?? "07:00"} />
                       </div>
                       <input type="hidden" name="zone" value={d.quiet_hours?.time_zone ?? ""} data-browser-zone />
-                      <span class="hint">In the device's time zone{d.quiet_hours !== null ? <>, {d.quiet_hours.time_zone}</> : ", this browser's"}. What settles meanwhile arrives when they end, one notification per subject.</span>
+                      <span class="hint">In the device's time zone{d.quiet_hours !== null ? <>, {d.quiet_hours.time_zone}</> : ", this browser's"}. Notifications that come in meanwhile arrive when quiet hours end.</span>
                     </fieldset>
                     <div class="dev-foot">
                       <Button href={here}>Cancel</Button>
