@@ -399,7 +399,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   // The owner's tenant: its id, as events() takes it; the built-in org's, and a Bot owner's (its person's) by name.
   // The owner's id is its tenant unless it's none (not kept, or 0) or the owner is a Bot.
   const ownerTenant = pol.ownerId ?? 0;
-  const botOwned = (pol.botOwner ?? "") !== "";
+  const botOwned = pol.botOwner !== undefined;
   let tid: Promise<number | null> | null = null;
   const tenant = () =>
     (tid ??=
