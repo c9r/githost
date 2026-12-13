@@ -337,7 +337,9 @@ async function chainLimits(
   if (ask.length > 0) {
     const t = await tenant();
     const got: Record<string, string | null> | null =
-      t === null ? null : await tenantStub(c.env, t).roles(c.policy!.id, ask);
+      t === undefined
+        ? null
+        : await tenantStub(c.env, t).roles(c.policy!.id, ask);
     if (got !== null)
       for (const l of ask)
         out.set(l, (got[l] as Role | null | undefined) ?? null);
@@ -415,7 +417,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     aff === "direct" || trimmed
       ? null
       : tenant().then((t) =>
-          t === null
+          t === undefined
             ? null
             : tenantStub(c.env, t).people(
                 pol.id,
