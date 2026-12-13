@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { STALL_MS } from "../src/ci/store";
+import { setRepoIdentity } from "../src/events/emit";
 
 const DAY = 86_400_000;
 let n = 0;
@@ -18,6 +19,10 @@ const alarmAt = (stub: ReturnType<typeof fresh>) =>
   runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
 
 async function register(stub: ReturnType<typeof fresh>) {
+  // A repository CI runs in has its identity (initRepo sets it): the alarm names it from there.
+  await runInDurableObject(stub, (_: Repo, state) =>
+    setRepoIdentity(state.storage.sql, { full_name: "acceptance/x" }),
+  );
   const reg = (await stub.ci("register", {
     repo: "acceptance/x",
     dispatchId: crypto.randomUUID(),
