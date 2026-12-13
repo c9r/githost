@@ -33,6 +33,11 @@
   background: var(--bg-active);
   box-shadow: none;
 }
+/* Focus keeps its halo: a button's own shadow (raised, or none for the quiet kinds) would otherwise
+   win over :focus-visible's. */
+.btn:focus-visible {
+  box-shadow: var(--focus-halo);
+}
 .btn .octicon {
   color: var(--fg-muted);
   flex-shrink: 0;
