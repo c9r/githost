@@ -13,11 +13,11 @@
     "typescript/strict-boolean-expressions": [
       "error",
       {
-        "allowString": true,
-        "allowNumber": true,
-        "allowNullableObject": true,
-        "allowNullableBoolean": true,
-        "allowNullableString": true,
+        "allowString": false,
+        "allowNumber": false,
+        "allowNullableObject": false,
+        "allowNullableBoolean": false,
+        "allowNullableString": false,
         "allowNullableNumber": false,
         "allowAny": false
       }
@@ -26,7 +26,17 @@
     "typescript/no-misused-promises": "error",
     "typescript/await-thenable": "error",
     "typescript/consistent-type-imports": "error",
-    "typescript/no-unnecessary-type-assertion": "error"
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-unnecessary-condition": "error"
   },
+  "overrides": [
+    {
+      // A global declaration file can't import, so it names a module's types with import().
+      "files": ["**/*.d.ts"],
+      "rules": {
+        "typescript/consistent-type-imports": ["error", { "disallowTypeAnnotations": false }]
+      }
+    }
+  ],
   "ignorePatterns": ["**/dist/**", "**/.astro/**", "apps/gateway/build/**", "target/**", "**/.wrangler/**"]
 }

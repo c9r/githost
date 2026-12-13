@@ -110,10 +110,8 @@ const SUITES: Suite[] = [
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
   { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
-  // oxlint, type-aware: its correctness rules and each of .oxlintrc.json's rules that main passes
-  // (package.json lint:gate, one -D each, added as each reaches 0: program strict-ts.md, piece 6).
-  // When every rule is on, this becomes `pnpm lint`, the whole config.
-  { name: "lint", cmd: ["pnpm", "lint:gate"], build: false },
+  // oxlint, type-aware: the whole of .oxlintrc.json.
+  { name: "lint", cmd: ["pnpm", "lint"], build: false },
   // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
   {
