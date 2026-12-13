@@ -2749,7 +2749,7 @@ export class Repo extends DurableObject<Env> {
         recorded = true;
         const o =
           kind === "index" && u.paths.paths
-            ? ov.lookup(this.sql, u.ref, u.paths.paths)
+            ? ov.lookup(this.sql, u.ref, u.paths.paths, a.name)
             : null;
         if (o) overlaps.push(o);
       });
@@ -3319,7 +3319,7 @@ export class Repo extends DurableObject<Env> {
         // Against the target's tip (the engine's answer for refs/for/<default>), so no `before`.
         ov.record(this.sql, a, ref, ZERO_ID, p.head, p.paths, false, now);
         const o = p.paths.paths
-          ? ov.lookup(this.sql, ref, p.paths.paths)
+          ? ov.lookup(this.sql, ref, p.paths.paths, a.name)
           : null;
         return o ? { ...r, overlap: o } : r;
       }),

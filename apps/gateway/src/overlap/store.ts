@@ -159,21 +159,25 @@ function lineOf(sql: SqlStorage, ref: string): (other: string) => boolean {
 
 /**
  * At push, inside the ref update's transaction: the other refs that change any of `paths`. At
- * most LOOKUP_ROWS indexed reads, newest push first; null for none.
+ * most LOOKUP_ROWS indexed reads, newest push first; null for none. The pusher's own other
+ * branches are left out: they know their own work, and a mirror's sync identity pushes every
+ * branch, so it would hear about all of them.
  */
 export function lookup(
   sql: SqlStorage,
   ref: string,
   paths: readonly string[],
+  pusher: string,
 ): PushOverlap | null {
   if (!paths.length) return null;
   const sameLine = lineOf(sql, ref);
   const rows = sql
     .exec<Hit>(
       `SELECT path, ref, agent, agent_kind, author, pr, last_push_at FROM branch_paths
-       WHERE path IN (SELECT value FROM json_each(?)) AND ref != ? LIMIT ?`,
+       WHERE path IN (SELECT value FROM json_each(?)) AND ref != ? AND agent != ? LIMIT ?`,
       JSON.stringify(paths.slice(0, OVERLAP_PATHS)),
       ref,
+      pusher,
       LOOKUP_ROWS,
     )
     .toArray()

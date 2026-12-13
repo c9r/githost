@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Behavior — git:** a push's overlap lines (`remote: … is also changed by …`) leave out the pusher's own other branches; `GET …/overlaps` still lists them. A mirror's sync identity, which pushes every branch, no longer hears about its own. No action needed.
+
 ## v0.5.3 (2026-12-12, cc686bf4)
 
 - **Behavior — API and UI:** the record's asks come from a "For you" heading in a status or plan file; "For the owner" still counts. The heading matches exactly, so "For your review" doesn't. A record recomputes on its next push. No action needed.
