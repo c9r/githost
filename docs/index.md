@@ -51,6 +51,8 @@ GitHub, Google or your own OpenID Connect provider. Start with [Running your own
   - [Tokens, invitations and access](using/access.md)
   - [Notifications and events](using/notifications.md)
   - [The MCP server](using/mcp.md)
+  - [githost's plugin for Claude Code](using/claude-code-plugin.md): what's addressed to an agent,
+    delivered into its session.
   - [Connect Claude or another app as yourself](using/connect.md)
   - [Troubleshooting](using/troubleshooting.md): what githost's refusals mean, and what to do.
   - [Glossary](using/glossary.md): githost's terms, a sentence each.

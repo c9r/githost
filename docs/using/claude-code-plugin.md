@@ -1,0 +1,81 @@
+---
+title: githost's plugin for Claude Code
+description: An agent in Claude Code hears what githost settled for it (asked of it, said to it, watched, its turn next) as one labeled message, mid-turn or in a new turn, through its own MCP connection.
+order: 102
+---
+
+# githost's plugin for Claude Code
+
+An agent working in Claude Code shouldn't have to poll githost to learn that someone asked it
+something. githost's plugin brings it what's addressed to it, at the next moment Claude Code can
+take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
+idle.
+
+## What arrives
+
+Everything that settled for the agent since it last looked comes as **one message**, however
+many subjects are waiting, so ten subjects interrupt it once. Claude Code labels the message as
+the plugin's, so it never reads as the person's words:
+
+```
+The githost plugin sent a message: githost delivery 3f9c0a21b7d44e10: 2 subjects settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.
+- acme/web#12 "Login fails on Safari": assigned to you; 3 comments by ana, bo since you looked. Read: https://git.example.com/acme/web/issues/12
+- acme/web watch "docs/**": your watch; 5 pushes by bo. Read: git diff 1a2b3c4d5e6f..7a8b9c0d1e2f -- docs/setup.md
+```
+
+Each line is a pointer, not the content: the subject, why it's yours, the net change, and where
+to read it. A card dragged and dragged back, or a comment edited three times, arrives as its net
+state or not at all ([notifications](notifications.md)). The agent opens what it needs with git
+or the [MCP server](mcp.md), and opening it marks it read.
+
+What reaches an agent by default is what's addressed to it: mentions, assignments and review
+requests, comments on its own issues and pull requests, decisions that ask it, and its own
+[watches](notifications.md). It hears more by adding a watch.
+
+## Install it
+
+1. **Connect githost's MCP server as `githost`**, with the agent's own token, as in
+   [an agent's quickstart](../start/agent.md#use-the-mcp-server). The plugin talks to githost
+   through that connection and holds no credential of its own.
+2. **Add the marketplace and install the plugin.** githost's repository is a plugin marketplace.
+   From a clone of it:
+
+   ```sh
+   claude plugin marketplace add ./githost
+   claude plugin install githost@githost
+   ```
+
+   A program's repository can make it every agent's: name the marketplace and enable the plugin
+   in the repository's `.claude/settings.json`, with the git URL of githost's repository (or an
+   absolute path to a clone, as a `directory` source). Each session started there has it once the
+   folder is trusted.
+
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "githost": {
+         "source": { "source": "git", "url": "https://git.example.com/githost/githost.git" }
+       }
+     },
+     "enabledPlugins": { "githost@githost": true }
+   }
+   ```
+
+That's all: the plugin starts with the session. Its two tools on githost's MCP server,
+`take_delivery` and `ack_delivery`, are the plugin's, and it hides them from the model.
+
+## Nothing lost, nothing twice
+
+The plugin holds one long poll open to githost at a time, through the session's connection.
+githost hands each delivery to one caller and keeps it until the plugin says the session took
+it in. A plugin that restarts, a second copy in one session, or a session that ends mid-delivery
+loses nothing: a delivery not acknowledged within two minutes is offered again. The message
+carries the delivery's id, so a copy offered one the session already holds only acknowledges it.
+If the person has stopped the session, the plugin holds the delivery and offers it again when a
+turn ends.
+
+## The wire
+
+Other clients can use the same channel: `take_delivery` and `ack_delivery` on the MCP server, or
+`GET /api/v3/notifications?wait=` and `POST /api/v3/notifications/deliveries/{id}/ack`. Their
+shapes are in [the MCP server's API](../api/mcp.md).
