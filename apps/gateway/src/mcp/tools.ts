@@ -168,6 +168,7 @@ function briefOf(d: Record<string, unknown>): Record<string, unknown> {
       : [],
     projects_total: d.projects_total,
     for_you: d.for_you,
+    issues: d.issues,
     decisions: d.decisions,
   };
 }
@@ -862,7 +863,8 @@ const board: Tool = {
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
       ...(data as object),
-      page: `${ctx.links}${under(`${r.page}/board`, cleanPath(str(a, "path")))}`,
+      // There's no board page yet: the project's record page is the nearest. A board page moves this link.
+      page: `${ctx.links}${under(`${r.page}/record`, cleanPath(str(a, "path")))}`,
     });
   },
 };
@@ -872,8 +874,13 @@ const DECISION_PATH = {
   description:
     "The decision file's path, a .md file in a folder `decisions:` names in .githost/config (e.g. decisions/ship-friday.md).",
 };
+/**
+ * The decision file's own page on the default branch (no ref: the blob page reads the default
+ * branch). It shows the question, the options and any answer. When design's decision page lands
+ * (/<o>/<r>/decisions/<path>), this link moves to it in the same landing; tests/api/mcp.ts GETs it.
+ */
 const decisionPage = (ctx: ToolCtx, r: { page: string }, path: string) =>
-  `${ctx.links}${r.page}/decisions/${segments(path)}`;
+  `${ctx.links}${r.page}/blob${qs({ path })}`;
 
 const decision: Tool = {
   name: "decision",
@@ -1160,124 +1167,162 @@ function withoutKeys(lines: string[], keys: string[]): string[] {
   return out;
 }
 
-const recordReportedDecision: Tool = {
+/** How a decision-writing tool differs: its name, words, argument and whether the answer was reported. */
+interface Deciding {
+  name: string;
+  title: string;
+  description: string;
+  /** The argument that carries the answer. */
+  arg: string;
+  argDescription: string;
+  /** True: the caller passes on an answer given in words (`reported: true`). False: the caller decides. */
+  reported: boolean;
+  /** The default commit message. */
+  message: (answer: string) => string;
+  /** The result's text before the link. */
+  done: string;
+}
+
+/**
+ * A tool that sets `decided:` on a decision file and keeps every other line: it reads the file,
+ * then commits against the blob it read, so a concurrent change is refused (409), never overwritten.
+ */
+function decidingTool(t: Deciding): Tool {
+  const answerOf = (a: Args): string => (a[t.arg] as string).trim();
+  return {
+    name: t.name,
+    title: t.title,
+    description: t.description,
+    inputSchema: object(
+      {
+        repo: S.repo,
+        path: DECISION_PATH,
+        [t.arg]: { type: "string", description: t.argDescription },
+        message: {
+          type: "string",
+          description: `The commit message. Default: "${t.message("<answer>")}".`,
+        },
+      },
+      ["repo", "path", t.arg],
+    ),
+    annotations: {
+      title: t.title,
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    write: true,
+    plan(a) {
+      const r = repoOf(a);
+      if (typeof r === "string") return r;
+      const path = cleanPath(str(a, "path"));
+      const bad = decisionPathError(path) ?? choiceError(a[t.arg], t.arg);
+      if (bad !== null) return bad;
+      return { method: "GET", path: `/api/repos/${r.api}/blob${qs({ path })}` };
+    },
+    next(status, data, a) {
+      if (status !== 200 || data === null || typeof data !== "object")
+        return failed(status, data, t.name);
+      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+      const path = cleanPath(str(a, "path"));
+      const d = data as { oid?: string; content?: unknown; binary?: boolean };
+      if (
+        d.binary === true ||
+        typeof d.content !== "string" ||
+        typeof d.oid !== "string"
+      )
+        return toolResult(
+          true,
+          { error: `${path} isn't a text file` },
+          `${t.name}: ${path} isn't a text file`,
+        );
+      const text = d.content;
+      const front = frontOf(text);
+      if (front === null) {
+        const msg = `${path} has no front matter, so it isn't a decision file`;
+        return toolResult(true, { error: msg }, `${t.name}: ${msg}`);
+      }
+      const answer = answerOf(a);
+      const options = frontValue(front.lines, "options");
+      const list =
+        options === undefined
+          ? []
+          : typeof options === "string"
+            ? [options]
+            : options;
+      if (list.length > 0 && !list.includes(answer)) {
+        const msg = `${t.arg} must be one of the options: ${list.join(", ")}`;
+        return toolResult(
+          true,
+          { error: msg, options: list },
+          `${t.name}: ${msg}`,
+        );
+      }
+      const was = frontValue(front.lines, "decided");
+      const wasReported = frontValue(front.lines, "reported") === "true";
+      if (
+        (typeof was === "string" ? was : was?.[0]) === answer &&
+        wasReported === t.reported
+      )
+        return toolResult(
+          false,
+          { path, decided: answer, unchanged: true, sha: d.oid },
+          `already decided: ${answer}`,
+        );
+      // A decision the caller makes is theirs: a `reported` left from an earlier answer goes.
+      const lines = [
+        ...withoutKeys(front.lines, ["decided", "reported"]),
+        `decided: ${yamlValue(answer)}`,
+        ...(t.reported ? ["reported: true"] : []),
+      ];
+      const content = `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
+      const message = str(a, "message") ?? t.message(answer);
+      return {
+        method: "POST",
+        path: `/api/v3/repos/${r.owner}/${r.name}/files`,
+        body: { message, edits: [{ path, content, base: d.oid }] },
+      };
+    },
+    shape(status, data, a, ctx) {
+      if (status !== 201 || data === null || typeof data !== "object")
+        return failed(status, data, t.name);
+      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+      const path = cleanPath(str(a, "path"));
+      const d = data as { commit?: { sha?: string } };
+      const page = decisionPage(ctx, r, path);
+      return toolResult(
+        false,
+        { path, decided: answerOf(a), commit: d.commit?.sha ?? null, page },
+        `${t.done}: ${page}`,
+      );
+    },
+  };
+}
+
+const decide = decidingTool({
+  name: "decide",
+  title: "Decide",
+  description:
+    "For the person a decision asks, deciding it: sets `decided: <option>` on the decision file, on the default branch, as you, and keeps every other line (the question, the options and their sections). The commit is yours, so the record says you decided. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten. For an answer someone else gave you in words, use record_reported_decision.",
+  arg: "option",
+  argDescription: "Your answer: one of the file's options, when it lists them.",
+  reported: false,
+  message: (o) => `Decided: ${o}`,
+  done: "decided",
+});
+
+const recordReportedDecision = decidingTool({
   name: "record_reported_decision",
   title: "Record a reported decision",
   description:
-    "For an answer the person deciding gave in words (in a chat or a message) rather than on the decision's page: sets `decided: <answer>` and `reported: true` on the decision file, on the default branch, as you. The commit is yours, so the record says you recorded it, not that they decided on githost. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten.",
-  inputSchema: object(
-    {
-      repo: S.repo,
-      path: DECISION_PATH,
-      decided: {
-        type: "string",
-        description:
-          "The answer: one of the file's options, when it lists them.",
-      },
-      message: {
-        type: "string",
-        description:
-          'The commit message. Default: "Decided (reported): <answer>".',
-      },
-    },
-    ["repo", "path", "decided"],
-  ),
-  annotations: {
-    title: "Record a reported decision",
-    readOnlyHint: false,
-    destructiveHint: false,
-    idempotentHint: true,
-    openWorldHint: false,
-  },
-  write: true,
-  plan(a) {
-    const r = repoOf(a);
-    if (typeof r === "string") return r;
-    const path = cleanPath(str(a, "path"));
-    const bad = decisionPathError(path) ?? choiceError(a.decided, "decided");
-    if (bad) return bad;
-    return { method: "GET", path: `/api/repos/${r.api}/blob${qs({ path })}` };
-  },
-  next(status, data, a) {
-    if (status !== 200 || !data || typeof data !== "object")
-      return failed(status, data, "record_reported_decision");
-    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    const path = cleanPath(str(a, "path"));
-    const d = data as { oid?: string; content?: unknown; binary?: boolean };
-    if (d.binary || typeof d.content !== "string" || typeof d.oid !== "string")
-      return toolResult(
-        true,
-        { error: `${path} isn't a text file` },
-        `record_reported_decision: ${path} isn't a text file`,
-      );
-    const text = d.content;
-    const front = frontOf(text);
-    if (!front) {
-      const msg = `${path} has no front matter, so it isn't a decision file`;
-      return toolResult(
-        true,
-        { error: msg },
-        `record_reported_decision: ${msg}`,
-      );
-    }
-    const decided = (a.decided as string).trim();
-    const options = frontValue(front.lines, "options");
-    const list =
-      options === undefined
-        ? []
-        : typeof options === "string"
-          ? [options]
-          : options;
-    if (list.length && !list.includes(decided)) {
-      const msg = `decided must be one of the options: ${list.join(", ")}`;
-      return toolResult(
-        true,
-        { error: msg, options: list },
-        `record_reported_decision: ${msg}`,
-      );
-    }
-    const was = frontValue(front.lines, "decided");
-    if (
-      (typeof was === "string" ? was : was?.[0]) === decided &&
-      frontValue(front.lines, "reported") === "true"
-    )
-      return toolResult(
-        false,
-        { path, decided, unchanged: true, sha: d.oid },
-        `already recorded: ${decided}`,
-      );
-    const lines = [
-      ...withoutKeys(front.lines, ["decided", "reported"]),
-      `decided: ${yamlValue(decided)}`,
-      "reported: true",
-    ];
-    const content = `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
-    const message = str(a, "message") ?? `Decided (reported): ${decided}`;
-    return {
-      method: "POST",
-      path: `/api/v3/repos/${r.owner}/${r.name}/files`,
-      body: { message, edits: [{ path, content, base: d.oid }] },
-    };
-  },
-  shape(status, data, a, ctx) {
-    if (status !== 201 || !data || typeof data !== "object")
-      return failed(status, data, "record_reported_decision");
-    const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    const path = cleanPath(str(a, "path"));
-    const d = data as { commit?: { sha?: string } };
-    const page = decisionPage(ctx, r, path);
-    return toolResult(
-      false,
-      {
-        path,
-        decided: (a.decided as string).trim(),
-        commit: d.commit?.sha ?? null,
-        page,
-      },
-      `recorded: ${page}`,
-    );
-  },
-};
+    "For an answer the person deciding gave in words (in a chat or a message) rather than on the decision's page: sets `decided: <answer>` and `reported: true` on the decision file, on the default branch, as you, and keeps every other line. The commit is yours, so the record says you recorded it, not that they decided on githost. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten.",
+  arg: "decided",
+  argDescription: "The answer: one of the file's options, when it lists them.",
+  reported: true,
+  message: (o) => `Decided (reported): ${o}`,
+  done: "recorded",
+});
 
 /** What an agent's token sees, in this order (tools/list is deterministic). */
 export const AGENT_TOOLS: Tool[] = [
@@ -1296,5 +1341,6 @@ export const AGENT_TOOLS: Tool[] = [
   search,
   commitFiles,
   askDecision,
+  decide,
   recordReportedDecision,
 ];
