@@ -44,6 +44,22 @@ interface Project {
   authors: Author[];
   branch: ProjectBranch | null;
 }
+/** GET /api/repos/:repo/record/board (docs/API.md "The board"). */
+interface Card {
+  path: string;
+  project: string;
+  title: string;
+  rank: string | null;
+  assignees: string[];
+  labels: string[];
+}
+interface Board {
+  column: string;
+  order: string;
+  pending: boolean;
+  built_from: string | null;
+  columns: { value: string | null; count: number; cards: Card[] }[];
+}
 interface ForYou {
   path: string;
   branch: string;
@@ -538,8 +554,8 @@ export async function run(t: Helpers) {
   await check(
     "record: a board reads the issue index, by column and rank, rolled up from the projects below",
     async () => {
-      const board = (p, auth) =>
-        call(
+      const board = (p?: string, auth?: string) =>
+        call<Board>(
           "GET",
           `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
           auth ? { auth } : undefined,
@@ -554,7 +570,7 @@ export async function run(t: Helpers) {
         ".githost/config",
         "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, review, done]\n",
       );
-      const issue = (p, front, body = "") =>
+      const issue = (p: string, front: string, body = "") =>
         put(p, `---\n${front}\n---\n${body}`);
       issue(
         "issues/root-1.md",
@@ -582,12 +598,12 @@ export async function run(t: Helpers) {
       const b = (
         await poll(
           () => board(),
-          (x) => x.status === 200 && x.json.built_from === i1,
+          (x) => x.status === 200 && x.json!.built_from === i1,
           "the board",
         )
-      ).json;
+      ).json!;
       eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
-      const cols = (x) =>
+      const cols = (x: Board) =>
         x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
       eq(
         cols(b),
@@ -607,7 +623,7 @@ export async function run(t: Helpers) {
         ["issues/root-2.md", "", "a0", ["ana"], ["ui"]],
         "a card",
       );
-      const beta = (await board("projects/beta")).json;
+      const beta = (await board("projects/beta")).json!;
       eq(
         cols(beta)
           .filter((c) => c[1])
@@ -633,17 +649,17 @@ export async function run(t: Helpers) {
       const b2 = (
         await poll(
           () => board(),
-          (x) => x.status === 200 && x.json.built_from === i2,
+          (x) => x.status === 200 && x.json!.built_from === i2,
           "after the drag",
         )
-      ).json;
+      ).json!;
       eq(
-        b2.columns.find((c) => c.value === "doing").cards.map((k) => k.title),
+        b2.columns.find((c) => c.value === "doing")!.cards.map((k) => k.title),
         ["Name the host", "Measure the gauge"],
         "moved, and ranked first (Zz < a0)",
       );
       eq(
-        b2.columns.find((c) => c.value === "todo").cards.map((k) => k.title),
+        b2.columns.find((c) => c.value === "todo")!.cards.map((k) => k.title),
         ["Pick the palette"],
         "gone from todo",
       );
