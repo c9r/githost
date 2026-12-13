@@ -350,7 +350,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },
-        "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "rawdiff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" | "dirs" | "tree-delta" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
+        "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "rawdiff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" | "dirs" | "tree-delta" | "push-hooks" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
 }
@@ -920,7 +920,7 @@ const WORKFLOW_TIPS: usize = 64;
 /// The default branch's update among `commands`, if the push moves it: the repository's HEAD
 /// (`head`), or, in a repository with no branch yet, the one HEAD will name (repo.ts headRef: main,
 /// else master, else the first branch).
-fn default_update(commands: &[(String, String, String)], head: Option<&str>) -> Option<(String, Option<ObjectId>, Option<ObjectId>)> {
+pub(crate) fn default_update(commands: &[(String, String, String)], head: Option<&str>) -> Option<(String, Option<ObjectId>, Option<ObjectId>)> {
     let id = |s: &str| if s.bytes().all(|b| b == b'0') { None } else { ObjectId::from_hex(s.as_bytes()).ok() };
     let branches = || commands.iter().filter(|c| c.0.starts_with("refs/heads/") && !c.0.starts_with("refs/heads/gh-readonly-queue/"));
     let name = match head {

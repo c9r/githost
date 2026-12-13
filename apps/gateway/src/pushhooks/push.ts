@@ -37,7 +37,7 @@ export const SKIP_OPTION = "githost.hooks";
 const MODULE = "register.ts";
 /** githost itself, for its own refusals (who may change the hooks). */
 const HOST = "githost";
-const BUILTIN = "keep-comments";
+export const BUILTIN = "keep-comments";
 
 // ---- the matchers sent to the engine ----
 

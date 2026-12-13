@@ -6,7 +6,8 @@
  */
 export const CEILINGS = {
   // Alarm: a normal turn ≤ 27; the record's and the check archive's turns ≤ 2 and ≤ 20.
-  // RPC: commitFiles ≤ 28 (COMMIT_TRIES); everything else ≤ 8.
+  // RPC: commitFiles ≤ 28 (COMMIT_TRIES 4 × 7, or JUDGED_TRIES 3 × 9 when push hooks judge it);
+  // everything else ≤ 8.
   Repo: 32,
   // Alarm ≤ 26: one page of paged work (≤ 12), the outbox (≤ 3), billing's drain (≤ 10).
   // RPC: revokeTree ≤ 14.
