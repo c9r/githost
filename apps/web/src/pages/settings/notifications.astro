@@ -216,7 +216,7 @@ const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test
       </div>
       <div class="set-sheet">
         {muted.length === 0 ? (
-          <p class="set-empty"><Icon name="bell-slash" /> Nothing muted. Mute a notification from your <a href="/notifications">inbox</a> to stop hearing about that subject.</p>
+          <p class="set-empty"><Icon name="bell-slash" /> <span>Nothing muted. Mute a notification from your <a href="/notifications">inbox</a> to stop hearing about that subject.</span></p>
         ) : (
           <ul class="set-rows" aria-labelledby="muted-h">
             {[...mutedSubjects, ...mutedRepos].map((m) => (
