@@ -423,7 +423,7 @@ async function rowShots(dir: string, sessionId: string, sha: string, all: Shot[]
   return bad;
 }
 
-/** The README's five images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
+/** The README's seven images, as WebP (Chrome's canvas encodes them; no image library needed), and their captions' SHAs. */
 async function readmeImages(dir: string, sha: string) {
   const page = await browser!.newPage();
   const webp = async (from: string, to: string, maxHeight?: number) => {
@@ -440,9 +440,11 @@ async function readmeImages(dir: string, sha: string) {
     }, { b64, maxHeight });
     writeFileSync(join(root, "docs/screenshots", to), Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
   };
-  // The Overview and the pull request page, light and dark, and the pull request page on a phone.
+  // The Overview, a Record home and the pull request page, light and dark, and the pull request page on a phone.
   await webp("needs-you.light.1440.png", "overview.light.1440.webp");
   await webp("needs-you.dark.1440.png", "overview.dark.1440.webp");
+  await webp("record.light.1440.png", "record.light.1440.webp");
+  await webp("record.dark.1440.png", "record.dark.1440.webp");
   await webp("pull-branch.light.1440.png", "pull.light.1440.webp");
   await webp("pull-branch.dark.1440.png", "pull.dark.1440.webp");
   await webp("pull-branch.dark.390.png", "pull.dark.390.webp", 3200);
