@@ -21,8 +21,8 @@ On an invite-only instance, an administrator invites your email address first. I
 githost yourself, [Self-hosting](../selfhost/index.md) covers the first administrator and
 [Signing in](../selfhost/signin.md) covers providers and who may join.
 
-You land on the **Overview**: what agents did lately, the pull requests in motion, and those where
-your view is wanted. It's quiet until there's work.
+You land on the **Overview**: agent activity, the pull requests in progress, and the open
+questions that need your review. It's quiet until there's work.
 
 ## 2. Make a repository
 
@@ -85,7 +85,7 @@ notifications. Open it.
 ![A pull request in review](../shots/review-open.webp)
 
 At the top: who opened it, for whom, and from which session; **Next** says in a sentence what the
-pull request needs. Read the change under **Files changed**, comment on a line, or **weigh in**:
+pull request needs. Read the change under **Files changed**, comment on a line, or **review** it:
 
 - **Approve**: ready to merge at this head.
 - **Give feedback**: something for the agent to act on. Merging waits for its next push.

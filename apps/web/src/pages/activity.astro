@@ -34,7 +34,7 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     </section>
     {people.length > 0 && (
       <aside class="act-side" aria-labelledby="who-h">
-        <h2 id="who-h" class="act-h">Who acted</h2>
+        <h2 id="who-h" class="act-h">People and agents</h2>
         <p class="act-sub">In the latest {plural(page.events.length, "event")}</p>
         <ul class="act-who">
           {people.map(([name, w]) => (
@@ -48,7 +48,7 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
             </li>
           ))}
         </ul>
-        <h2 class="act-h act-h2">Where</h2>
+        <h2 class="act-h act-h2">Repositories</h2>
         <ul class="act-where">
           {repos.map(([r, n]) => <li><a href={repoPath(r)}>{r}</a><span class="act-n">{n}</span></li>)}
         </ul>

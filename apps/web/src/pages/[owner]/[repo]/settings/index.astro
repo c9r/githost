@@ -79,7 +79,7 @@ const note = flash(Astro.url);
 const url = cloneUrl(repo.url, Astro.url.origin);
 ---
 <SettingsLayout title="General" repo={{ name, detail: repo }} current="general">
-  <PageHeader title="General" description="The repository itself: what it's called, who can see it, and where clones start." />
+  <PageHeader title="General" description="Name, visibility and default branch." />
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus={confirm !== "delete"} class="settings-flash">{note.text}</Flash>}
   <div class="stack-lg">
     <section class="set-sec" aria-labelledby="repo-h">

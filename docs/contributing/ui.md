@@ -324,10 +324,10 @@ being faked, so `--fw-*` are 400/500/600. Ligatures are off in code. The scale i
 controls · `--text-meta` 13 meta and sidebar · `--text-xs` 12 counters and labels.
 
 **Weight by role matters more than the face.** Semibold (600) is only for page and section heads:
-a title, a panel's headline ("Review required"), "Weigh in", a sheet's head, table column heads.
+a title, a panel's headline ("Review required"), "Review", a sheet's head, table column heads.
 Medium (500) is for names (every person and agent: `.who a`, a feed's names, the sidebar's
 people), the current tab and section, row titles (pull requests, issues, runs in lists; the merge
-panel's and Weigh in's rows), "Next" and its sentence, labels and controls. Regular (400) is for
+panel's and Review's rows), "Next" and its sentence, labels and controls. Regular (400) is for
 everything read. Bold everywhere was what made pages heavy; hierarchy comes from size and position.
 A serif title was tried and dropped: most titles here are written by agents, and a serif reads as
 "written by a person, to be read".
@@ -337,7 +337,7 @@ into the interface (program `projects/design/PLAN.md`, "Curvature"). Things you 
 `--radius-control` (8px): buttons, inputs, selects, refs, code spans, kbd,
 nav items; labels, state, counters and the agent tag are full pills. Things that hold take
 `--radius-container` (12px): sheets and cards, boxes, the merge box,
-menus and popovers, dialogs, code-block frames, flashes, the Weigh in choices. The ground and the
+menus and popovers, dialogs, code-block frames, flashes, the Review choices. The ground and the
 parts of a whole stay square: full-bleed bars, rules, tab underlines, the rail, rows and cells inside
 a container, the inner segments of a joined control. A container clips what lies flush inside it
 (`overflow: clip` on boxes and lists), so first and last rows need no corner rules. A nested corner is
@@ -470,7 +470,7 @@ panel; then the viewer's own review. Each piece and why it is the way it is:
 | `Comment`, `EventRow`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. Reply has its icon and a gap, and darkens on hover |
 | `Reactions` | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown |
 | `MergeBox` | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail |
-| `ReviewForm` | **Weigh in**, the page's signature, below the merge panel: "Weigh in on ‹sha›", then three equal answers, Approve, Give feedback, Ask ‹who› (for their view, answered in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Bring someone in" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
+| `ReviewForm` | **Review**, the page's signature, below the merge panel: "Review ‹sha›", then three equal answers, Approve, Give feedback, Ask ‹who› (for their view, answered in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Bring someone in" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
 | `Composer` | the comment box at the end. `quiet` makes Comment secondary when another act leads the view |
 | `Sidebar` | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (agents and people side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right |
 

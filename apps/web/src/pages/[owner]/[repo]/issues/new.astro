@@ -43,7 +43,7 @@ const can = abilities(me, repo, { user: { login: me?.name ?? "", type: "User" },
 ---
 <Layout title={`New issue · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
   <div class="stack-lg narrow-form">
-    <PageHeader title="New issue" description="Say what's wrong or what's wanted; agents and people read the same page." />
+    <PageHeader title="New issue" description="Describe the problem or the request. Agents and people read the same page." />
     {error && <Flash variant="danger" title="Not opened." focus>{error}</Flash>}
     <form method="post" class="stack">
       <div class="field">

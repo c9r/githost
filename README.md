@@ -85,9 +85,9 @@ Screenshots of the web UI with demo data (`pnpm demo:seed`; its times come from 
 docs/api/index.md), taken by `scripts/ui-shots.ts` (githost `9f3246a`). A landing that changes how pages
 look refreshes them.
 
-**The Overview**: what each agent did lately (and for whom, with its session), the pull requests
-in motion and why each is where it is, those where your view is wanted, and those that are yours to
-merge. Light and dark, 1440 wide.
+**The Overview**: agent activity (each agent's recent work, for whom, with its session), the pull
+requests in progress and why each is where it is, open questions that need your review, and those
+ready to merge. Light and dark, 1440 wide.
 
 ![The Overview in light mode at 1440 wide](docs/screenshots/overview.light.1440.webp)
 
@@ -104,7 +104,7 @@ Light and dark, 1440 wide.
 
 **A pull request**: the title and state, which agent opened it, for whom and from which session
 (provenance), and Next: whose move it is, in one sentence with its act. Then the conversation on a rail, the merge panel saying
-what main asks for and what's missing, and Weigh in: approve this head, give the author feedback, or
+what main asks for and what's missing, and Review: approve this head, give the author feedback, or
 ask someone else for their view. Light and dark, 1440 wide.
 
 ![A pull request in light mode at 1440 wide](docs/screenshots/pull.light.1440.webp)

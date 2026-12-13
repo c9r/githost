@@ -33,7 +33,7 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
 {open && (full || delegate || me) && (
   <section class:list={["review-form", { "rf-full": full }]} aria-labelledby={`${id}-h`} id={id}>
     <header class="rf-head">
-      <h2 id={`${id}-h`} class="rf-title">{full ? "Weigh in" : delegate ? "Bring someone in" : "Weigh in"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
+      <h2 id={`${id}-h`} class="rf-title">{delegate && !full ? "Request a review" : "Review"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
       <p class="rf-lede">{full ? `Approve this head for merge, tell ${pull.user.login} what you see, or bring in someone who knows. Each is recorded in the conversation.` : !delegate ? "Only writers approve or ask someone here. You can still comment below." : "You opened this, so someone else approves it. Ask someone who knows the area for their view."}</p>
     </header>
     {(full || delegate) && (
@@ -43,7 +43,7 @@ const who = v?.delegate.asker?.login ?? (!author ? pull.user.login : v?.delegate
         {decision && <input type="hidden" name="decision" value={decision.id} />}
         {who && <input type="hidden" name="delegate_default" value={who} />}
         <fieldset class="rf-choices">
-          <legend class="sr-only">{full ? "How you weigh in" : "Who to ask"}</legend>
+          <legend class="sr-only">{full ? "Your review" : "Who to ask"}</legend>
           {approve && (
             <label class="rf-choice rf-approve">
               <input type="radio" name="event" value="APPROVE" aria-keyshortcuts="A" />
