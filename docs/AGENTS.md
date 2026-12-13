@@ -130,8 +130,8 @@ curl -H "Authorization: Bearer $TOKEN" "$HOST/api/repos/<repo>/pulls/<n>/comment
   `POST /pulls/<n>/suggestions {"comments": [id, …]}` (one commit, suggesters as co-authors).
 - `GET /pulls/<n>` has `mergeability` per method (`merge`, `squash`, `rebase`): check
   `rebase.state` before asking for a rebase merge.
-- **Someone else may be changing the same files.** A push that touches files another open
-  branch also changes prints up to three lines such as
+- **Someone else may be changing the same files.** A push that touches files another
+  agent's open branch also changes (your own branches are left out) prints up to three lines such as
   `remote: src/geo.ts is also changed by ovb for ana on feat/geo, pushed 4 min ago`, and a
   link. The link is a page for people. Read the same facts, with every shared path of your
   branch (the lines cover only what that push changed), from
