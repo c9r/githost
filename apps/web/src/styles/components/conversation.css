@@ -13,6 +13,12 @@
 .gutter-item:last-child { position: relative; }
 .gutter-item:last-child::before { content: ""; position: absolute; left: 0; top: calc(-1 * var(--space-6)); bottom: 0; width: 2rem; background: var(--bg-page); }
 .gutter-mark { padding-top: var(--space-3); }
+/* A critter on the rail sits on the page, not over the line: its ground is the wash over an opaque
+   page, ringed in the page, so the rail stops at its edge as it does at an event's icon. */
+.comment-avatar .mark.critter, .gutter-mark .mark.critter {
+  background: linear-gradient(var(--critter-ground), var(--critter-ground)), var(--bg-page);
+  box-shadow: 0 0 0 4px var(--bg-page);
+}
 @media (max-width: 47.99rem) {
   .conv-col::before, .gutter-item:last-child::before { display: none; }
   .gutter-item { grid-template-columns: minmax(0, 1fr); }
