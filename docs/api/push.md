@@ -1,0 +1,82 @@
+---
+title: "Push devices"
+description: "The devices that take your notifications as Web Push: subscribing a browser, naming it, quiet hours, a test, and what a push carries."
+order: 17
+---
+
+# Push devices (ours)
+
+githost pushes a notification to your devices once its subject settles, as the net change since
+you last looked: one push per subject, which replaces the one before it on each device. It's the
+same thread your [notifications](events.md) list shows. Reading it anywhere clears it for every
+device, and a push that's still waiting is dropped.
+
+People manage devices at **Settings › Notifications**. These endpoints are what that page uses.
+Each is one call to your Inbox, so it costs one subrequest after authentication.
+
+## The instance's key: `GET /api/v3/user/push`
+
+```json
+{ "enabled": true, "application_server_key": "BFhbxeFF…", "max_devices": 10 }
+```
+
+`application_server_key` is what a browser subscribes with
+(`pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })`). When `enabled` is
+false, the instance has no VAPID key and nothing is pushed.
+
+## Devices
+
+- `GET /api/v3/user/push/devices`: your devices, oldest first.
+- `POST /api/v3/user/push/devices` with `{"subscription": <PushSubscription.toJSON()>, "name": "Ana's phone", "quiet_hours": …}`
+  subscribes a device (201). Subscribing the same browser again updates its row. A subscription
+  must name a browser vendor's push service (Google, Mozilla, Apple, Microsoft). You can have at
+  most `max_devices` devices; past that, 422.
+- `PATCH /api/v3/user/push/devices/:id` with `name` and/or `quiet_hours` (`null` clears them).
+- `DELETE /api/v3/user/push/devices/:id`: 204.
+- `POST /api/v3/user/push/devices/:id/test`: one push to that device now, quiet hours or not.
+  Answers `{"result": "sent"}` (202), or `gone` (the browser unsubscribed, and the device is
+  removed), `retry` or `refused`.
+
+A device:
+
+```json
+{
+  "id": "6f1c…",
+  "name": "Ana's phone",
+  "channel": "webpush",
+  "push_service": "web.push.apple.com",
+  "quiet_hours": { "start": "22:00", "end": "07:00", "time_zone": "Europe/Berlin" },
+  "created_at": "2026-12-13T08:00:00Z",
+  "last_used_at": "2026-12-13T09:12:44Z"
+}
+```
+
+The subscription's endpoint and keys are never returned: they let anyone push to the device.
+
+## Quiet hours
+
+`start` and `end` are local times (`HH:MM`) in the device's `time_zone`. `start` may be later than
+`end`, for overnight hours. Nothing is pushed to the device inside them. What settles meanwhile
+waits, one push per subject, and goes when they end.
+
+## What a push carries
+
+Each push is encrypted for the device (RFC 8291), signed for the push service (VAPID, RFC 8292),
+and sent with a `Topic` (a hash of the subject), so a device that's offline gets only the newest
+one per subject. Its push service keeps it for a day (`TTL: 86400`). The service worker receives:
+
+```json
+{ "v": 1, "title": "atlas #12 Cache lookups for an hour",
+  "body": "You were mentioned · 3 new comments from ana, bo",
+  "url": "/acme/atlas/issues/12", "tag": "<topic>", "thread": 41 }
+```
+
+When one Inbox turn has more than three subjects for a device, that device gets one summary
+instead ("7 more updates", linking to `/notifications`).
+
+## Limits
+
+An Inbox alarm turn sends at most 8 pushes, one subrequest each, whatever the number of devices
+or subjects; a backlog drains over the following turns. A device whose push service answers 404
+or 410 is removed. A push refused with 429 or 5xx is tried again after the service's
+`Retry-After` (or a minute), up to five times.
