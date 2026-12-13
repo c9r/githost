@@ -697,7 +697,7 @@
   top: calc((16px - 1cap) / 2);
 }
 /* A one-line row's lead (an icon, a mark, a disc) centers on the row; its texts, main and side, share
-   the row's baseline (the owner's rule, tests/ui/rule.mjs). */
+   the row's baseline (the owner's rule, tests/ui/rule.ts). */
 .box-row:not(:has(> .box-row-main > .box-row-meta)) > :is(.octicon, .mark, .disc):first-child {
   align-self: center;
 }

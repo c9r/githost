@@ -1,6 +1,6 @@
 // No screenshots in the web suites: tests/web (axe in the platform's Chrome) and these unit tests
 // read styles and the DOM only. A capture keeps the owner's display awake, so screenshots live in
-// one place, tests/ui/shoot.mjs capture(): a screencast frame (no display-sleep assertion), counted,
+// one place, tests/ui/shoot.ts capture(): a screencast frame (no display-sleep assertion), counted,
 // which the UI gate and scripts/ui-shots.ts both use.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -45,6 +45,6 @@ void test("tests/web, apps/web/test and scripts take no screenshots", () => {
   assert.deepEqual(
     hits,
     [],
-    `screenshots in ${hits.join(", ")}: use capture() from tests/ui/shoot.mjs (a screencast frame, counted)`,
+    `screenshots in ${hits.join(", ")}: use capture() from tests/ui/shoot.ts (a screencast frame, counted)`,
   );
 });

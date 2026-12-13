@@ -1,12 +1,13 @@
-// The gate's proof that it catches what it is for, run before every check (tests/ui/run.mjs):
+// The gate's proof that it catches what it is for, run before every check (tests/ui/run.ts):
 // a name 3px low, a ref whose ellipsis box drops its baseline, a mark, count and icon 3px off
 // their text's middle, and a row's label centered on the chip beside it must fail the baseline
 // rule while a clean line passes; a page wider than its
 // viewport must fail the overflow check while clean controls (tabs, pills, buttons, a card) pass;
 // and a 1px shift must fail the visual diff while an unchanged reshoot passes. No host needed:
 // fixtures in a blank page. Returns a list of failures (empty = ok).
-import { baselineRule, overflowRule } from "./rule.mjs";
-import { AGREE_FRAMES, capture, captures, compare, settle } from "./shoot.mjs";
+import type { Browser } from "playwright-core";
+import { baselineRule, overflowRule } from "./rule.ts";
+import { AGREE_FRAMES, capture, captures, compare, settle } from "./shoot.ts";
 
 const CSS = `
   body { margin: 0; padding: 24px; font: 14px/20px system-ui, sans-serif; background: #fff; color: #111; }
@@ -46,7 +47,7 @@ const CSS = `
   .sunk .who > .mark { position: relative; top: 3px; }
 `;
 
-const page = (body) =>
+const page = (body: string): string =>
   `<!doctype html><html><head><style>${CSS}</style></head><body>${body}</body></html>`;
 const CLEAN = `
   <nav aria-label="clean tabs"><a class="tab" href="#a" aria-current="page">Code</a><a class="tab" href="#b">Issues</a></nav>
@@ -54,11 +55,11 @@ const CLEAN = `
   <p><button class="btn">Save</button> <button class="btn" aria-pressed="true">Watch</button></p>
   <div class="card"><a href="#e">A link in a card</a></div>`;
 /** Captures the self-test takes: base, unchanged reshoot, 1px shift, faint fill, late raster and its
- * reference, a page that never settles (tests/ui/run.mjs --dry-run). */
+ * reference, a page that never settles (tests/ui/run.ts --dry-run). */
 export const SELFTEST_CAPTURES = 7;
 
-export async function selfTest(browser) {
-  const fails = [];
+export async function selfTest(browser: Browser): Promise<string[]> {
+  const fails: string[] = [];
   const ctx = await browser.newContext({
     viewport: { width: 640, height: 400 },
     deviceScaleFactor: 1,
@@ -87,7 +88,7 @@ export async function selfTest(browser) {
       );
     // The baseline rule: names and refs on the line's baseline pass; 3px low, or an ellipsis box
     // that puts its baseline at its bottom edge, fails.
-    const line = (cls) =>
+    const line = (cls: string): string =>
       `<p class="${cls}">Merged by <span class="who"><span class="mark">A</span><a href="#n">ada-lovelace</a></span> into <code class="ref">main</code> today.</p><p class="${cls}">Open <span class="count">3</span></p><p class="${cls}"><svg class="ico" aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg> 2 comments</p><div class="${cls}"><div class="row-t"><span>Pushed by</span><span class="chip"><span class="av"></span><span>builder-7</span></span></div></div>`;
     await p.setContent(page(line("")));
     const ok = await p.evaluate(baselineRule, {});
@@ -109,7 +110,7 @@ export async function selfTest(browser) {
         );
     }
     // The visual diff: an unchanged reshoot passes, a box moved 1px down fails.
-    const shot = async (shift) => {
+    const shot = async (shift: number): Promise<Buffer> => {
       await p.setContent(
         page(
           `<div class="card" style="position: relative; top: ${shift}px; width: 200px">A card</div>`,
@@ -138,7 +139,9 @@ export async function selfTest(browser) {
     const card = () => `<div class="card" style="width: 200px">A card</div>`;
     const lateText = () =>
       p.evaluate(() => {
-        document.querySelector(".card").append(" and its late text");
+        const c = document.querySelector(".card");
+        if (!c) throw new Error("no .card");
+        c.append(" and its late text");
       });
     await p.setContent(page(card()));
     await lateText();
@@ -158,16 +161,18 @@ export async function selfTest(browser) {
         `planted late raster: capture() returned the incomplete frame (${lateDiff.why})`,
       );
     let n = 0;
-    const unsettled = await capture(p, {
+    const refused = await capture(p, {
       onFrame: () =>
         p.evaluate((k) => {
-          document.querySelector(".card").style.width = `${200 + k}px`;
+          const c = document.querySelector<HTMLElement>(".card");
+          if (!c) throw new Error("no .card");
+          c.style.width = `${200 + k}px`;
         }, ++n),
     }).then(
-      () => null,
-      (e) => e,
+      () => false,
+      () => true,
     );
-    if (!unsettled)
+    if (!refused)
       fails.push(
         `planted unsettled page: capture() accepted a frame though no two of ${AGREE_FRAMES} agreed`,
       );

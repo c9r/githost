@@ -167,13 +167,13 @@ const SUITES: Suite[] = [
     cmd: [node, "tests/billing/run.ts", "--serve"],
     prebuilt: true,
   },
-  // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the
+  // The UI gate (tests/ui/run.ts): /-/ui and the key pages against tests/ui/baselines, and the
   // layout checks (overflow, things on their line) there, and every page scripts/ui-pages.ts lists loads and fits. Diff images go
   // beside the logs (the suite's TMPDIR is removed). It runs only when the change touches what it
   // checks (UI_PATHS), else it passes as skipped.
   {
     name: "ui",
-    cmd: [node, "tests/ui/run.mjs", "--serve", "--all-pages"],
+    cmd: [node, "tests/ui/run.ts", "--serve", "--all-pages"],
     prebuilt: true,
     env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }),
     skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes"),
