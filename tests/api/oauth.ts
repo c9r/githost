@@ -17,6 +17,8 @@
 // - views: show_decision and view_decide are listed only to a client that draws views (2026 `_meta`,
 //   or a 2025 client's signed session id); show_decision's binding lets its view decide, once, the
 //   file as shown, as the owner labeled `Via: view`; a forged, foreign, stale or replayed one can't;
+// - in Chromium and WebKit, pr-type's decision view, drawn by ext-apps' own host (AppBridge) from a
+//   live show_decision, decides with a real tap as the owner;
 // - Settings → Connections lists it, and ending it stops its tokens at once.
 // The time rules (code and token lifetimes, the grace window, the idle and one-year limits) are unit
 // tests over the same functions (apps/gateway/test/connector.test.ts).
@@ -93,6 +95,65 @@ function directoryFailures(t: ListedTool): string[] {
 
 /** The test client's name as githost shows it: one line, no controls or format characters. */
 const SHOWN = "Test chat Co-authored-by: Mallory <m@example.com> evil";
+
+/**
+ * A minimal MCP Apps host for the decision view, run in the browser: ext-apps' AppBridge over
+ * postMessage to a sandboxed iframe holding the view's page. It calls show_decision and reads the page
+ * through its own server's /mcp relay, hands the view the result, and passes the view's tools/call on.
+ */
+const HOST_SCRIPT = `
+import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
+const w = window as unknown as { hostState: string; opened: string[]; calls: string[] };
+w.hostState = "starting";
+w.opened = [];
+w.calls = [];
+const q = new URLSearchParams(location.search);
+const repo = q.get("repo") ?? "";
+const item = q.get("item") ?? "";
+let n = 0;
+async function rpc(method: string, params: Record<string, unknown>): Promise<any> {
+  const r = await fetch("/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }),
+  });
+  const j = await r.json();
+  if (j.error !== undefined) throw new Error(JSON.stringify(j.error));
+  return j.result;
+}
+try {
+  const shown = await rpc("tools/call", { name: "show_decision", arguments: { repo, item } });
+  const page = await rpc("resources/read", { uri: "ui://githost/decision" });
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("sandbox", "allow-scripts");
+  iframe.style.cssText = "width:420px;height:240px;border:0;display:block";
+  document.body.append(iframe);
+  const view = iframe.contentWindow as Window;
+  const bridge = new AppBridge(
+    null,
+    { name: "githost-test-host", version: "1" },
+    { openLinks: {}, serverTools: {} },
+  );
+  bridge.oncalltool = async (params) => {
+    const out = await rpc("tools/call", params);
+    w.calls.push(params.name + ": " + JSON.stringify(out).slice(0, 300));
+    return out;
+  };
+  bridge.onopenlink = async ({ url }) => {
+    w.opened.push(url);
+    return {};
+  };
+  bridge.oninitialized = () => {
+    void bridge.sendToolInput({ arguments: { repo, item } });
+    void bridge.sendToolResult(shown);
+    w.hostState = "ready";
+  };
+  await bridge.connect(new PostMessageTransport(view, view));
+  iframe.srcdoc = page.contents[0].text;
+} catch (e) {
+  w.hostState = "failed: " + String(e);
+}
+`;
 
 const b64url = (b: Buffer) =>
   b
@@ -1148,6 +1209,240 @@ export async function run(t: Helpers): Promise<void> {
       const page = await raw("/settings/connections", { headers: { cookie } });
       eq(page.status, 200, "the Connections page");
       await page.body?.cancel();
+    },
+  );
+
+  // The decision view in a real MCP Apps host: ext-apps' own AppBridge (the host side of the
+  // protocol pr-type's view speaks), on a loopback page in Chromium and WebKit. The page's server
+  // relays /mcp to githost with the connection's token, as a chat's backend does; the host draws
+  // show_decision's result and passes the view's tools/call through. A tap decides as the owner.
+  await check(
+    "oauth: in Chromium and WebKit, the decision view in an MCP Apps host decides as the owner",
+    async () => {
+      const engines = [
+        ["Chromium", process.env.PROGRAM_BROWSER],
+        ["WebKit", process.env.PROGRAM_WEBKIT],
+      ] as const;
+      if (engines.every(([, e]) => e === undefined || e === "")) {
+        console.log("SKIP the decision view in a host: no browser endpoint");
+        return;
+      }
+      const c = await connect();
+      const t = await exchange(c.code, c.verifier);
+      eq(t.status, 200, "a connection for the host");
+      const as = `Bearer ${t.json.access_token}`;
+      const mcpHeaders = {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      };
+      const init = await raw("/mcp", {
+        method: "POST",
+        headers: { ...mcpHeaders, authorization: as },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            capabilities: { extensions: { "io.modelcontextprotocol/ui": {} } },
+            clientInfo: { name: "githost-test-host", version: "1" },
+          },
+        }),
+      });
+      await init.body?.cancel();
+      const sid = init.headers.get("mcp-session-id") ?? "";
+      expect(sid !== "", "the host's session id");
+
+      // The host page's script, bundled from apps/gateway (where ext-apps and esbuild live). It
+      // runs in the browser; a string here, since the tests' TypeScript has no DOM.
+      const gateway = new URL(
+        "../../apps/gateway/package.json",
+        import.meta.url,
+      );
+      const esbuild = createRequire(gateway)("esbuild") as {
+        build(o: Record<string, unknown>): Promise<{
+          outputFiles: { text: string }[];
+        }>;
+      };
+      const built = await esbuild.build({
+        stdin: {
+          contents: HOST_SCRIPT,
+          loader: "ts",
+          resolveDir: new URL(".", gateway).pathname,
+        },
+        bundle: true,
+        format: "esm",
+        platform: "browser",
+        write: false,
+        logLevel: "silent",
+      });
+      const hostJs = built.outputFiles[0]?.text ?? "";
+      const host = createServer((req, res) => {
+        if (req.url === "/host.js") {
+          res.writeHead(200, { "content-type": "text/javascript" }).end(hostJs);
+          return;
+        }
+        if (req.url === "/mcp" && req.method === "POST") {
+          const chunks: Buffer[] = [];
+          req.on("data", (b: Buffer) => chunks.push(b));
+          req.on("end", () => {
+            void fetch(`${BASE}/mcp`, {
+              method: "POST",
+              headers: {
+                ...mcpHeaders,
+                authorization: as,
+                "mcp-session-id": sid,
+              },
+              body: Buffer.concat(chunks).toString(),
+            })
+              .then(async (r) => {
+                res
+                  .writeHead(r.status, { "content-type": "application/json" })
+                  .end(await r.text());
+              })
+              .catch(() => res.writeHead(502).end());
+          });
+          return;
+        }
+        res
+          .writeHead(200, { "content-type": "text/html" })
+          .end(
+            '<!doctype html><meta charset="utf-8"><title>Host</title><body style="margin:0"><script type="module" src="/host.js"></script></body>',
+          );
+      });
+      await new Promise<void>((r) => host.listen(0, "127.0.0.1", r));
+      const hostUrl = `http://127.0.0.1:${(host.address() as AddressInfo).port}`;
+      const repo = `acceptance/surface-${owner.name}`;
+      const R = `/api/repos/${encodeURIComponent(repo)}`;
+      const pw = createRequire(import.meta.url)(
+        "playwright-core",
+      ) as typeof import("playwright-core");
+      try {
+        for (const [name, endpoint] of engines) {
+          if (endpoint === undefined || endpoint === "") {
+            console.log(
+              `SKIP the decision view in ${name}: no browser endpoint`,
+            );
+            continue;
+          }
+          const item = `decisions/host-${name.toLowerCase()}.md`;
+          const asked = await toolCall(bearer(agent), "ask_decision", {
+            repo,
+            path: item,
+            title: `Ship from ${name}?`,
+            question: "Ship it now, or hold it?",
+            options: ["ship", "hold"],
+            for: [owner.name],
+          });
+          expect(asked?.result?.isError !== true, `ask ${item}`);
+          await until(
+            () =>
+              call("GET", `${R}/decisions/${item}`, { auth: bearer(agent) }),
+            (r) => r.status === 200,
+            `the record holds ${item}`,
+          );
+          const browser =
+            name === "Chromium"
+              ? await pw.chromium.connectOverCDP(endpoint)
+              : await pw.webkit.connect(endpoint);
+          try {
+            const context = await browser.newContext({ hasTouch: true });
+            const page = await context.newPage();
+            await page.goto(
+              `${hostUrl}/?${new URLSearchParams({ repo, item }).toString()}`,
+            );
+            await page.waitForFunction(
+              () =>
+                (globalThis as unknown as { hostState?: string }).hostState ===
+                "ready",
+              undefined,
+              { timeout: 15_000 },
+            );
+            const hold = page
+              .frameLocator("iframe")
+              .locator("button", { hasText: "hold" })
+              .first();
+            await hold.waitFor({ timeout: 15_000 });
+            // Pressed once the view has settled: the same place twice, 250 ms apart.
+            let bb = await hold.boundingBox();
+            for (let i = 0; i < 20; i++) {
+              await new Promise((r) => setTimeout(r, 250));
+              const again = await hold.boundingBox();
+              const same =
+                bb !== null &&
+                again !== null &&
+                again.x === bb.x &&
+                again.y === bb.y;
+              bb = again;
+              if (same) break;
+            }
+            expect(bb !== null, `${name}: the view draws "hold" as a button`);
+            const [x, y] = [bb.x + bb.width / 2, bb.y + bb.height / 2];
+            // A real press, as in the consent check (mcp.md, step 4a: why not click()).
+            if (name === "Chromium") {
+              const cdp = await context.newCDPSession(page);
+              for (const type of [
+                "mouseMoved",
+                "mousePressed",
+                "mouseReleased",
+              ] as const)
+                await cdp.send("Input.dispatchMouseEvent", {
+                  type,
+                  x,
+                  y,
+                  button: "left",
+                  clickCount: 1,
+                });
+            } else await page.touchscreen.tap(x, y);
+            // What the view did, said if the tap didn't decide.
+            const seen = async () =>
+              JSON.stringify({
+                calls: await page.evaluate(
+                  () => (globalThis as unknown as { calls: string[] }).calls,
+                ),
+                view: (
+                  await page.frameLocator("iframe").locator("body").innerText()
+                ).slice(0, 400),
+              });
+            const decided = await until(
+              () =>
+                call<{ decided?: unknown; decided_by?: { commit?: unknown } }>(
+                  "GET",
+                  `${R}/decisions/${item}`,
+                  { auth: bearer(agent) },
+                ),
+              (r) => r.json.decided === "hold",
+              `${name}: the tap decided ${item}`,
+            ).catch(async (e: unknown) => {
+              throw new Error(`${String(e)}; the host saw ${await seen()}`);
+            });
+            expect(decided.json.decided === "hold", `${name}: decided hold`);
+            const log = await ok<{ agent: string; new: string }[]>(
+              "GET",
+              `${R}/log?limit=1`,
+            );
+            const sha = log[0]?.new ?? "";
+            eq(
+              log[0]?.agent,
+              owner.name,
+              `${name}: the tap is the owner's commit`,
+            );
+            const commit = await ok<{ commit: { message: string } }>(
+              "GET",
+              `/api/v3/repos/${repo}/commits/${sha}`,
+            );
+            eq(
+              commit.commit.message,
+              `Decided: hold\n\nVia: view\nVia-Client: ${SHOWN}`,
+              `${name}: labeled as made in the view`,
+            );
+          } finally {
+            await browser.close();
+          }
+        }
+      } finally {
+        host.close();
+      }
     },
   );
 
