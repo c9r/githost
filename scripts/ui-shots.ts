@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// `node scripts/ui-shots.ts --shoot [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
+// `node scripts/ui-shots.ts --shoot [--views light.1440,dark.390] [--states | --rows [ids] [--scales 1,2]] [--executable PATH] [--out DIR] [--only id,id] [--base URL --seed FILE]`
 // `node scripts/ui-shots.ts --readme [--base URL --seed FILE]`
 // `node scripts/ui-shots.ts --check [...]`
 //
 // --shoot: every page of the web UI, in light and dark, at 1440 and 390 wide, full page, into
-// <program>/ui-review/<githost-sha>/ with a README index. Each image is one screencast frame
+// <program>/ui-review/<githost-sha>/ with an index.md. Each image is one screencast frame
 // (tests/ui/capture.ts) with a caption band on top: the page, the githost commit, day or night, and
 // the width, so an image read on its own says what it is.
 // --readme: just the README's seven images (docs/screenshots/*.webp), with no caption band (they
@@ -25,6 +25,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -399,11 +400,14 @@ const README_SHOTS: {
     maxHeight: 3200,
   },
 ];
+// --views light.1440,dark.390: only those theme and width pairs (all four when absent).
+const VIEWS = opt("--views")?.split(",");
 const wanted = (id: string, theme: string, width: number) =>
-  !README ||
-  README_SHOTS.some(
-    (r) => r.id === id && r.theme === theme && r.width === width,
-  );
+  README
+    ? README_SHOTS.some(
+        (r) => r.id === id && r.theme === theme && r.width === width,
+      )
+    : VIEWS === undefined || VIEWS.includes(`${theme}.${width}`);
 
 if (!CHECK && !SHOOT && !README) {
   console.log(
@@ -1122,14 +1126,23 @@ async function captionBand(w: number, lines: string[]): Promise<Buffer> {
   return Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
 }
 
+/** index.md beside the shots: each page, its URL, and the shots taken of it (a skipped or failed view is left out). */
 function writeReadme(dir: string, list: Shot[], sha: string, dirty: boolean) {
-  const rows = list.map(
-    (s) =>
-      `| ${s.title} | \`${s.path.replace(/\|/g, "%7C")}\` | ${THEMES.flatMap((t) => WIDTHS.map((w) => `[${t} ${w}](${s.id}.${t}.${w}.png)`)).join(" · ")} |`,
+  const views = THEMES.flatMap((t) =>
+    WIDTHS.filter(
+      (w) => VIEWS === undefined || VIEWS.includes(`${t}.${w}`),
+    ).map((w) => ({ t, w })),
   );
+  const rows = list.map((s) => {
+    const files = views
+      .map(({ t, w }) => ({ t, w, f: `${s.id}.${t}.${w}.png` }))
+      .filter(({ f }) => existsSync(join(dir, f)))
+      .map(({ t, w, f }) => `[${t === "dark" ? "night" : "day"} ${w}](${f})`);
+    return `| ${s.title} | \`${s.path.replace(/\|/g, "%7C")}\` | ${files.join(" · ")} |`;
+  });
   writeFileSync(
-    join(dir, "README.md"),
-    `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\`: seeded with \`scripts/seed-demo.ts\`, signed in as the seeded human administrator, full page, light and dark, 1440 and 390 wide. Critique: [CRITIQUE.md](CRITIQUE.md); checklist: [../CHECKLIST.md](../CHECKLIST.md).\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`,
+    join(dir, "index.md"),
+    `# UI screenshots at githost ${sha.slice(0, 12)}${dirty ? " (with uncommitted apps/web changes)" : ""}\n\nTaken ${new Date().toISOString().slice(0, 16)}Z by \`scripts/ui-shots.ts\`: seeded with \`scripts/seed-demo.ts\`, signed in as the seeded human administrator, each page whole, ${views.map(({ t, w }) => `${t === "dark" ? "night" : "day"} at ${w}`).join(", ")}. Each image says in its caption band what it is.\n\n| Page | URL | Shots |\n|---|---|---|\n${rows.join("\n")}\n`,
   );
 }
 
