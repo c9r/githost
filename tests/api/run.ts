@@ -1847,7 +1847,7 @@ async function main() {
           body: { login: `uma-${R}` },
         });
         const mo = await ok<Account>("POST", "/api/users", {
-          body: { login: `mo-${R}` },
+          body: { login: `orgmo-${R}` },
         });
         const org = `org-${R}`;
         await ok("POST", "/api/orgs", {
@@ -2988,6 +2988,57 @@ async function main() {
         expect(
           !/agent_owner|on_behalf_of|delegated_by|"chain"/.test(anon.text),
           `scrubbed: ${anon.text}`,
+        );
+      },
+    );
+    await check(
+      "code reads: a stranger's read of a commit comes from the engine cache the second time; made private, the next is refused",
+      async () => {
+        const pub = await ok<Account>("POST", "/api/users", {
+          body: { login: `ec-${R}` },
+        });
+        await ok("POST", "/api/repos", {
+          auth: bearer(pub),
+          body: { owner: pub.name, name: "seen", visibility: "public" },
+        });
+        await git(
+          sw,
+          "push",
+          "-q",
+          `http://${pub.name}:${encodeURIComponent(pub.token)}@127.0.0.1:${PORT}/${pub.name}/seen.git`,
+          "HEAD:refs/heads/main",
+        );
+        const P = `${pub.name}/seen`;
+        const read = () =>
+          call("GET", `/api/v3/repos/${P}/contents/`, { auth: null });
+        const cost = (r: { headers: Headers }) =>
+          Number(r.headers.get("x-githost-subrequests"));
+        const first = await read();
+        eq(first.status, 200, `first: ${first.text}`);
+        // The miss stores its answer after it's sent: a hit costs the cache's match, not the
+        // engine, the match and the put (two fewer).
+        let again = await read();
+        for (let i = 0; i < 20 && cost(again) !== cost(first) - 2; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          again = await read();
+        }
+        eq(again.status, 200, "again");
+        eq(cost(again), cost(first) - 2, "a hit's subrequests");
+        eq(again.text, first.text, "the same answer");
+        // A member's read never touches it: what the read costs without a cache.
+        const member = await call("GET", `/api/v3/repos/${P}/contents/`, {
+          auth: bearer(pub),
+        });
+        eq(member.status, 200, "member");
+        await ok("PATCH", `/api/repos/${encodeURIComponent(P)}`, {
+          auth: bearer(pub),
+          body: { visibility: "private" },
+        });
+        // Refused on the very next read (v3 answers a stranger 401 here), never the cached copy.
+        const gone = await read();
+        expect(
+          gone.status === 401 || gone.status === 404,
+          `made private, at once: ${gone.status} ${gone.text}`,
         );
       },
     );

@@ -61,6 +61,11 @@ const als = new AsyncLocalStorage<Budget>();
 const AMBIENT: Spender = { spend: (what) => als.getStore()?.spend(what) };
 const budgets = new WeakMap<object, Budget>();
 
+/** Charge one subrequest to the request running now (a Cache API call, which is one). */
+export function chargeAmbient(what: string): void {
+  als.getStore()?.spend(what);
+}
+
 /** Run `fn` with `budget` as the current request's budget (for stray global fetches). */
 export function runWith<T>(budget: Budget, fn: () => T): T {
   return als.run(budget, fn);

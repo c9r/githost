@@ -31,6 +31,7 @@ import type { Route as CodeRoute } from "../v3mount";
 import { routes as releasesRoutes } from "../releases/routes";
 import { routes as forksRoutes } from "../forks/routes";
 import { codeRoutes as codeReadRoutes } from "../code/v3";
+import { strangerReads } from "../code/engine";
 import { provenanceRoutes } from "../provenance/routes";
 import {
   type ChainLink,
@@ -263,18 +264,21 @@ function codeRoutes(table: CodeRoute[]): Route[] {
         kind: auth.actor.kind,
         admin: auth.subject.siteAdmin,
       };
-      return r.handler({
-        env: c.env,
-        req: c.req,
-        url: c.url,
-        params: c.params,
-        principal,
-        auth,
-        repo,
-        stub: c.repo,
-        can: (action: string, ref?: string) =>
-          auth.can(action as Action, ref).ok,
-      });
+      // A stranger's by-commit code reads come from the engine cache (code/engine.ts).
+      return strangerReads(auth.subject.type === "Anonymous", () =>
+        r.handler({
+          env: c.env,
+          req: c.req,
+          url: c.url,
+          params: c.params,
+          principal,
+          auth,
+          repo,
+          stub: c.repo,
+          can: (action: string, ref?: string) =>
+            auth.can(action as Action, ref).ok,
+        }),
+      );
     },
   }));
 }
