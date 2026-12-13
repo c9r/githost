@@ -1039,10 +1039,14 @@ const askDecision: Tool = {
     const means = a.means === undefined ? {} : a.means;
     if (!means || typeof means !== "object" || Array.isArray(means))
       return "means must be an object: {option: text}";
+    // A Map, not the object: an option named `constructor` or `toString` that `means` leaves out
+    // must find nothing, not Object.prototype's function.
+    const said = new Map<string, string>();
     for (const [k, v] of Object.entries(means)) {
       if (!options.includes(k))
         return `means names ${k}, which isn't an option`;
       if (typeof v !== "string") return "means' values must be strings";
+      said.set(k, v);
     }
     const front = [
       "---",
@@ -1057,7 +1061,7 @@ const askDecision: Tool = {
       "---",
     ];
     const sections = options.flatMap((o) => {
-      const text = (means as Record<string, string>)[o]?.trim();
+      const text = said.get(o)?.trim();
       return text ? [`## ${o}`, "", text, ""] : [];
     });
     const content = `${[...front, `# ${title.trim()}`, "", question, "", ...sections].join("\n").replace(/\n+$/, "")}\n`;
@@ -1148,7 +1152,7 @@ function decidingTool(t: Deciding): Tool {
     if (viewer?.can_decide === true) return blobPlan(a);
     const reason =
       typeof viewer?.reason === "string" ? viewer.reason : "not_asked";
-    const msg = `you can't decide ${cleanPath(str(a, "path"))}: ${NOT_DECIDER[reason] ?? reason}`;
+    const msg = `you can't decide ${cleanPath(str(a, "path"))}: ${Object.hasOwn(NOT_DECIDER, reason) ? NOT_DECIDER[reason] : reason}`;
     return toolResult(
       true,
       { status: 403, error: msg, reason },
