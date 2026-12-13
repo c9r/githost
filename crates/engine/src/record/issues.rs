@@ -288,7 +288,9 @@ impl Rec<'_> {
             let hidden: Vec<ObjectId> = [old].into_iter().chain(prev_sources.values().copied()).collect();
             self.setters(&tips, &hidden, &mut out, &Seek { added, grew, changed, ids })?;
             let history = self.history(head, old, sources, prev_sources, &out)?;
-            return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "history": history}));
+            // Last, with what's left of the budget: the index's own reads come first.
+            let notes = self.notes(head, old, places, projects)?;
+            return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "history": history, "notes": notes}));
         }
         // A page of a rebuild: every issue file at its source's tip (the default branch, or its
         // project's branch), in path order.
@@ -544,6 +546,26 @@ impl Rec<'_> {
         }
         let (Some(o), Some(b), Some(m)) = (lists.pop(), lists.pop(), lists.pop()) else { return Ok(None) };
         Ok(Some((union(&m, &b, &o), ids)))
+    }
+
+    /// Markdown written outside the issue and decision folders between the index's tip and this
+    /// one, on the default branch, for a push's tallies: how many files were added or changed, the
+    /// first NOTE_PATHS by path, and `truncated` when the walk stopped early (DIFF_FILES, or the
+    /// budget the index's own reads left). `.githost/` is configuration, never a note.
+    fn notes(&mut self, head: ObjectId, old: ObjectId, places: &[(Kind, String)], projects: &[String]) -> Res<Value> {
+        let (n, o) = (self.tree_of(head)?, self.tree_of(old)?);
+        let changed = self.diff(Some(n), Some(o))?;
+        let truncated = changed.len() >= super::DIFF_FILES || self.budget == 0 || self.entry_budget == 0;
+        let folders: Vec<String> = projects.iter().flat_map(|p| places.iter().map(move |(_, d)| format!("{}/", folder(p, d)))).collect();
+        let mut paths: Vec<String> = changed
+            .into_iter()
+            .filter(|(p, new, _)| new.is_some() && p.to_ascii_lowercase().ends_with(".md") && !p.starts_with(".githost/") && !folders.iter().any(|f| p.starts_with(f.as_str())))
+            .map(|(p, _, _)| p)
+            .collect();
+        paths.sort();
+        let count = paths.len();
+        paths.truncate(NOTE_PATHS);
+        Ok(json!({"count": count, "paths": paths, "truncated": truncated}))
     }
 
     /// Every `*.md` under a tree, recursively, as (path, project placeholder, blob). False when the
@@ -943,6 +965,9 @@ impl Rec<'_> {
 }
 
 /// Whether an index file is its folder's README (`README.md`, any case).
+/// Paths a push's notes name at most (the rest are counted).
+const NOTE_PATHS: usize = 5;
+
 fn is_readme(path: &str) -> bool {
     path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("readme.md"))
 }
