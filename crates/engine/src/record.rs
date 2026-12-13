@@ -28,6 +28,8 @@ use super::{Res, config};
 const MAX_BRANCHES: usize = 100;
 /// Tips read at all; more are left out of everything.
 const MAX_TIPS: usize = 10_000;
+/// A project's branch when `.githost/config` names none.
+const DEFAULT_BRANCH: &str = "project/{name}";
 /// Ahead and behind stop counting here, per side: lower bounds past it (`capped`).
 const MAX_COUNT: usize = 1_000;
 /// Commits the default branch's walk reads (status, projects, notes).
@@ -128,7 +130,13 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let status_names = names("status");
     let plan_names = names("plan");
     let globs = (names("projects.include"), names("projects.exclude"));
-    let branch_pattern = config::list(&parsed, "branch").and_then(|l| l.into_iter().next()).filter(|b| b.contains("{name}"));
+    // A project's branch: `project/{name}` unless `branch:` says otherwise ({name} is the project's
+    // own directory name, at any depth). A value without `{name}` turns it off; a branch that
+    // doesn't exist just leaves the project's `branch` null.
+    let branch_pattern = match config::list(&parsed, "branch") {
+        None => Some(DEFAULT_BRANCH.to_string()),
+        Some(l) => l.into_iter().next().filter(|b| b.contains("{name}")),
+    };
     let markers: Vec<String> = status_names.iter().chain(plan_names.iter()).cloned().collect();
     let default_name = head_name.as_deref().unwrap_or("").trim_start_matches("refs/heads/").to_string();
     r.limits(DETECT_TREES, DETECT_ENTRIES);
@@ -187,14 +195,14 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         let branch_name = branch_pattern.as_ref().filter(|_| !p.path.is_empty()).map(|b| b.replace("{name}", &name));
         let branch = match branch_name.as_ref().and_then(|b| tip_of.get(format!("refs/heads/{b}").as_str()).map(|t| (b, *t))) {
             Some((bname, tip)) => {
-                let (ahead, behind, capped) = r.ahead_behind(tip, head)?;
+                let (ahead, behind, ac, bc) = r.ahead_behind(tip, head)?;
                 let blast = r.commit(r.own_last(tip, head)?.unwrap_or(tip))?;
                 let line = match r.first_file(tip, &p.path, &status_names)? {
                     Some(f) => r.status_line(tip, &f)?,
                     None => None,
                 };
                 at = (tip, bname.clone(), blast.clone());
-                json!({"name": bname, "sha": tip.to_string(), "ahead": ahead, "behind": behind, "capped": capped, "last": blast, "status_line": line})
+                json!({"name": bname, "sha": tip.to_string(), "ahead": ahead, "behind": behind, "capped": ac || bc, "ahead_capped": ac, "behind_capped": bc, "last": blast, "status_line": line})
             }
             None => Value::Null,
         };
@@ -230,9 +238,9 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     }
     let mut branches = Vec::new();
     for (name, tip, _) in tips.iter().take(MAX_BRANCHES) {
-        let (ahead, behind, capped) = r.ahead_behind(*tip, head)?;
+        let (ahead, behind, ac, bc) = r.ahead_behind(*tip, head)?;
         branches.push(json!({"name": name.trim_start_matches("refs/heads/"), "sha": tip.to_string(), "ahead": ahead, "behind": behind,
-            "capped": capped, "last": r.commit(*tip)?}));
+            "capped": ac || bc, "ahead_capped": ac, "behind_capped": bc, "last": r.commit(*tip)?}));
     }
     let activity = r.activity(&tips, head_name.as_deref(), &walk.on_default)?;
     let mut notes = Vec::new();
@@ -508,9 +516,10 @@ impl Rec<'_> {
 
     /// Ahead and behind `base` in non-merge commits (a merge of main into a branch is no work of
     /// the branch's), each counted to MAX_COUNT commits walked.
-    fn ahead_behind(&self, tip: ObjectId, base: ObjectId) -> Res<(usize, usize, bool)> {
+    /// `(ahead, behind, ahead_capped, behind_capped)`: each side says whether its own walk stopped.
+    fn ahead_behind(&self, tip: ObjectId, base: ObjectId) -> Res<(usize, usize, bool, bool)> {
         if tip == base {
-            return Ok((0, 0, false));
+            return Ok((0, 0, false, false));
         }
         let count = |from: ObjectId, hide: ObjectId| -> Res<(usize, bool)> {
             let (mut n, mut walked) = (0, 0);
@@ -528,7 +537,7 @@ impl Rec<'_> {
         };
         let (a, ac) = count(tip, base)?;
         let (b, bc) = count(base, tip)?;
-        Ok((a, b, ac || bc))
+        Ok((a, b, ac, bc))
     }
 
     /// A branch's newest non-merge commit of its own (not in `base`; ≤ MAX_COUNT walked).
@@ -988,6 +997,56 @@ mod tests {
         assert_eq!(api["status"]["markdown"], "# API\n\nOn the branch.\n", "its status document, from its branch");
         assert_eq!((api["status"]["branch"].clone(), api["status"]["path"].clone()), (json!("project/api"), json!("projects/api/STATUS.md")));
         assert_eq!(v["status"], Value::Null, "no root status file");
+    }
+
+    #[test]
+    fn a_project_branch_defaults_to_project_name() {
+        let r = Repo::new("record-default-branch");
+        r.write(".githost/config", "status: STATUS.md\n");
+        r.write("projects/web/ui/STATUS.md", "# UI\n");
+        r.write("projects/docs/STATUS.md", "# Docs\n");
+        r.commit("projects/api/STATUS.md", "# API\n\nOn main.\n", "start");
+        r.git(&["checkout", "-q", "-b", "project/api"]);
+        r.commit("projects/api/STATUS.md", "# API\n\nOn the branch.\n", "api status");
+        r.git(&["checkout", "-q", "-b", "project/ui", "main"]);
+        r.commit("projects/web/ui/notes.md", "x\n", "ui work");
+        r.git(&["checkout", "-q", "main"]);
+        let v = run(&r, "refs/heads/main", &[]);
+        let api = project(&v, "projects/api");
+        assert_eq!((api["branch"]["name"].clone(), api["branch"]["ahead"].clone()), (json!("project/api"), json!(1)), "{api}");
+        assert_eq!(api["status"]["markdown"], "# API\n\nOn the branch.\n");
+        assert_eq!(project(&v, "projects/web/ui")["branch"]["name"], "project/ui", "{{name}} is the folder's own name, nested too");
+        assert_eq!(project(&v, "projects/docs")["branch"], Value::Null, "no project/docs branch: no ahead or behind, no error");
+        assert!(v["config_warnings"].as_array().map_or(true, |w| w.is_empty()), "{v}");
+    }
+
+    #[test]
+    fn far_behind_a_branch_still_counts_its_own_work() {
+        let r = Repo::new("record-far-behind");
+        r.write(".githost/config", "status: STATUS.md\n");
+        r.commit("projects/web/STATUS.md", "# Web\n", "start");
+        r.git(&["checkout", "-q", "-b", "project/web"]);
+        r.commit("projects/web/a.md", "a\n", "web a");
+        r.commit("projects/web/b.md", "b\n", "web b");
+        r.git(&["checkout", "-q", "main"]);
+        // MAX_COUNT + 1 commits on main, in one fast-import.
+        let tip = r.git(&["rev-parse", "HEAD"]).trim().to_string();
+        // Dated after the branch's commits: a date-ordered walk with history hidden trusts dates.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 10;
+        let mut stream = String::new();
+        for i in 0..=MAX_COUNT {
+            let from = if i == 0 { format!("from {tip}\n") } else { String::new() };
+            stream += &format!("commit refs/heads/main\ncommitter a <a@example> {} +0000\ndata 0\n{from}\n", now + i as u64);
+        }
+        let mut child = std::process::Command::new("git").args(["fast-import", "--quiet"]).current_dir(&r.dir).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), stream.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+        r.git(&["reset", "-q", "--hard", "main"]);
+        let v = run(&r, "refs/heads/main", &[]);
+        let b = &project(&v, "projects/web")["branch"];
+        assert_eq!((b["ahead"].clone(), b["ahead_capped"].clone(), b["behind_capped"].clone(), b["capped"].clone()), (json!(2), json!(false), json!(true), json!(true)), "{b}");
+        let listed = v["branches"].as_array().unwrap().iter().find(|x| x["name"] == "project/web").unwrap().clone();
+        assert_eq!((listed["ahead"].clone(), listed["ahead_capped"].clone()), (json!(2), json!(false)));
     }
 
     #[test]
