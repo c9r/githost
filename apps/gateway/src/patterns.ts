@@ -18,7 +18,7 @@ const cache = new Map<string, RegExp>();
 
 function compile(pattern: string): RegExp {
   let re = cache.get(pattern);
-  if (!re) {
+  if (re === undefined) {
     const src = normalizePattern(pattern)
       .split(/(\*\*|\*)/)
       .map((part) =>
@@ -44,7 +44,7 @@ export function matchesAny(ref: string, patterns: readonly string[]): boolean {
 function specificity(p: string): [number, number, number] {
   const n = normalizePattern(p);
   const wild = (n.match(/\*/g) ?? []).length;
-  return [wild ? 0 : 1, n.replace(/\*/g, "").length, -wild];
+  return [wild > 0 ? 0 : 1, n.replace(/\*/g, "").length, -wild];
 }
 
 /**
@@ -62,7 +62,7 @@ export function mostSpecific<T extends { pattern: string }>(
     if (!compile(it.pattern).test(ref)) continue;
     const s = specificity(it.pattern);
     if (
-      !bs ||
+      bs === null ||
       s[0] > bs[0] ||
       (s[0] === bs[0] && (s[1] > bs[1] || (s[1] === bs[1] && s[2] > bs[2])))
     ) {

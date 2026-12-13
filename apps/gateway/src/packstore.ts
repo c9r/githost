@@ -40,17 +40,17 @@ export function readPack(
   offset: number,
   length: number,
 ): ReadableStream<Uint8Array> {
-  let reader: ReadableStreamBYOBReader | null = null;
+  let reader: ReadableStreamBYOBReader | undefined;
   let left = length;
   return new ReadableStream<Uint8Array>(
     {
       async pull(c) {
         if (left <= 0) return c.close();
-        if (!reader) {
+        if (reader === undefined) {
           const obj = await env.PACKS.get(packKey(key), {
             range: { offset, length },
           });
-          if (!obj) return c.error(new Error(`missing pack ${key}`));
+          if (obj === null) return c.error(new Error(`missing pack ${key}`));
           reader = obj.body.getReader({ mode: "byob" });
         }
         const want = Math.min(SLICE, left);
@@ -58,7 +58,7 @@ export function readPack(
           want,
           new Uint8Array(want),
         );
-        if (done || !value?.byteLength)
+        if (done || value.byteLength === 0)
           return c.error(new Error(`short pack ${key}`));
         left -= value.byteLength;
         c.enqueue(value);
@@ -95,7 +95,7 @@ export function sliced(
           SLICE,
           new Uint8Array(SLICE),
         );
-        if (value?.byteLength) c.enqueue(value);
+        if (value !== undefined && value.byteLength > 0) c.enqueue(value);
         if (done) c.close();
       },
       async cancel(reason) {
@@ -108,7 +108,7 @@ export function sliced(
 
 /** Delete packs in one batched call (R2 takes up to 1000 keys). */
 export async function deletePacks(env: Env, keys: string[]): Promise<void> {
-  if (keys.length) await env.PACKS.delete(keys.map(packKey));
+  if (keys.length > 0) await env.PACKS.delete(keys.map(packKey));
 }
 
 /**

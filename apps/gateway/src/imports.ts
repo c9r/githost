@@ -16,6 +16,7 @@
 
 import { engineFetch } from "./budget";
 import { type Env, json } from "./env";
+import { isJsonObject, type Json } from "./json";
 import { deletePacks, PART } from "./packstore";
 import { pushPolicy, reviewTarget } from "./policy";
 import type { Authorized } from "./auth/authorize";
@@ -56,31 +57,86 @@ function parseId(id: string): { uuid: string; uploadId: string } | null {
 const b64url = (s: string) =>
   btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
+/** An update as asked; `old` undefined: the ref's current value. */
+type Asked = { ref: string; old: string | undefined; new: string };
+
+/** `parts` as R2 completes them: [{partNumber, etag}], at least one; undefined when it isn't. */
+function uploadedParts(v: Json | undefined): R2UploadedPart[] | undefined {
+  if (!Array.isArray(v) || v.length === 0) return undefined;
+  const out: R2UploadedPart[] = [];
+  for (const p of v) {
+    if (!isJsonObject(p)) return undefined;
+    const { partNumber, etag } = p;
+    if (
+      typeof partNumber !== "number" ||
+      !Number.isInteger(partNumber) ||
+      typeof etag !== "string"
+    )
+      return undefined;
+    out.push({ partNumber, etag });
+  }
+  return out;
+}
+
+/** `updates`: [{ref, old?, new}] with 40-hex ids (a null `old` is an absent one); undefined when it isn't. */
+function askedUpdates(v: Json): Asked[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: Asked[] = [];
+  for (const u of v) {
+    if (!isJsonObject(u)) return undefined;
+    const { ref, old } = u;
+    const to = u.new;
+    if (typeof ref !== "string" || typeof to !== "string" || !HEX40.test(to))
+      return undefined;
+    if (old === undefined || old === null)
+      out.push({ ref, old: undefined, new: to });
+    else if (typeof old === "string" && HEX40.test(old))
+      out.push({ ref, old, new: to });
+    else return undefined;
+  }
+  return out;
+}
+
+/** The engine's answer to an import: an error alone (it refused, or failed), or the checked pack. */
+type Checked =
+  | { error: string }
+  | {
+      error: null;
+      stored: boolean;
+      objects: number;
+      bytes: number;
+      duplicates: number;
+      tips: { oid: string; kind: string; peeled: string | null }[];
+      commits: string[];
+      refs: { ref: string; oid: string }[];
+    };
+
 export async function importRoutes(
   req: Request,
   env: Env,
   who: Who,
   rest: string[],
 ): Promise<Response> {
-  const [id, what, n] = rest;
-  if (!id && req.method === "POST") {
+  // A trailing slash leaves an empty segment: the same as none.
+  const [id, what, n] = rest.map((x) => (x === "" ? undefined : x));
+  if (id === undefined && req.method === "POST") {
     const uuid = crypto.randomUUID();
     const up = await env.PACKS.createMultipartUpload(
       importKey(`${who.repo}/${uuid}`),
     );
     return json({ id: `${uuid}.${b64url(up.uploadId)}`, partSize: PART }, 201);
   }
-  const s = id ? parseId(id) : null;
-  if (!s) return err(404, "unknown import");
+  const s = id === undefined ? null : parseId(id);
+  if (s === null) return err(404, "unknown import");
   const key = importKey(`${who.repo}/${s.uuid}`);
   const upload = env.PACKS.resumeMultipartUpload(key, s.uploadId);
 
-  if (what === "parts" && n && req.method === "PUT") {
+  if (what === "parts" && n !== undefined && req.method === "PUT") {
     const part = Number(n);
     const len = Number(req.headers.get("content-length"));
     if (!Number.isInteger(part) || part < 1 || part > 10000)
       return err(400, "part number must be 1..10000");
-    if (!req.body || !(len > 0 && len <= PART))
+    if (req.body === null || !(len > 0 && len <= PART))
       return err(
         411,
         `a part of 1..${PART} bytes with a Content-Length is required`,
@@ -89,34 +145,24 @@ export async function importRoutes(
     return json({ partNumber: p.partNumber, etag: p.etag });
   }
 
-  if (what === "complete" && !n && req.method === "POST") {
-    let body: { parts?: unknown; updates?: unknown };
+  if (what === "complete" && n === undefined && req.method === "POST") {
+    let body: Json;
     try {
-      body = await req.json();
+      body = await req.json<Json>();
     } catch {
       return err(400, "JSON body required");
     }
-    const parts = body.parts;
-    if (
-      !Array.isArray(parts) ||
-      !parts.length ||
-      !parts.every(
-        (p) => Number.isInteger(p?.partNumber) && typeof p?.etag === "string",
-      )
-    )
+    const fields = isJsonObject(body) ? body : {};
+    const parts = uploadedParts(fields.parts);
+    if (parts === undefined)
       return err(400, "parts must be [{partNumber, etag}]");
-    const asked = body.updates;
-    if (
-      asked !== undefined &&
-      !(
-        Array.isArray(asked) &&
-        asked.every(
-          (u) => typeof u?.ref === "string" && HEX40.test(u?.new ?? ""),
-        )
-      )
-    )
-      return err(400, "updates must be [{ref, old?, new}] with 40-hex ids");
-    await upload.complete(parts as R2UploadedPart[]);
+    let asked: Asked[] | undefined;
+    if (fields.updates !== undefined) {
+      asked = askedUpdates(fields.updates);
+      if (asked === undefined)
+        return err(400, "updates must be [{ref, old?, new}] with 40-hex ids");
+    }
+    await upload.complete(parts);
 
     const state = await who.stub.state();
     const packKey = `${who.repo}/${Date.now()}-${crypto.randomUUID()}.pack`;
@@ -133,34 +179,22 @@ export async function importRoutes(
           object: `${who.repo}/${s.uuid}`,
           key: packKey,
           packs: state.packs,
-          tips: ((asked as { new: string }[] | undefined) ?? []).map(
-            (u) => u.new,
-          ),
+          tips: (asked ?? []).map((u) => u.new),
         }),
       },
     );
-    const checked = (await res.json()) as {
-      error: string | null;
-      stored: boolean;
-      objects: number;
-      bytes: number;
-      duplicates?: number;
-      tips: { oid: string; kind: string; peeled: string | null }[];
-      commits?: string[];
-      refs: { ref: string; oid: string }[];
-    };
+    const checked = await res.json<Checked>();
     const dropUpload = () => env.PACKS.delete(key).catch(() => {});
-    if (checked.error) {
+    if (checked.error !== null) {
       await dropUpload();
       return err(422, `import rejected: ${checked.error}`);
     }
 
     const current = new Map(state.refs.map((r) => [r.name, r.oid]));
     const tipInfo = new Map(checked.tips.map((t) => [t.oid, t]));
-    type Asked = { ref: string; old?: string; new: string };
     const requested: Asked[] =
-      (asked as Asked[] | undefined) ??
-      checked.refs.map((r) => ({ ref: r.ref, new: r.oid }));
+      asked ??
+      checked.refs.map((r) => ({ ref: r.ref, old: undefined, new: r.oid }));
     const wanted = requested.map((u) => ({
       ref: u.ref,
       old: u.old ?? current.get(u.ref) ?? ZERO_ID,
@@ -171,7 +205,7 @@ export async function importRoutes(
     for (const u of wanted) {
       let e: string | null = null;
       if (!validRefName(u.ref)) e = "funny refname";
-      else if (reviewTarget(u.ref))
+      else if (reviewTarget(u.ref) !== null)
         e = "imports update refs directly; push to refs/for/* for review";
       else if (
         u.ref.startsWith("refs/heads/") &&
@@ -181,9 +215,9 @@ export async function importRoutes(
       else if (seen.has(u.ref)) e = "duplicate ref";
       else e = pushPolicy(u, who.auth, tipInfo.get(u.new)?.kind);
       seen.add(u.ref);
-      if (e) errors.set(u.ref, e);
+      if (e !== null) errors.set(u.ref, e);
     }
-    if (!wanted.length)
+    if (wanted.length === 0)
       errors.set(
         "",
         "nothing to update: give updates, or upload a bundle with refs",
@@ -194,14 +228,14 @@ export async function importRoutes(
           key: packKey,
           objects: checked.objects,
           bytes: checked.bytes,
-          duplicates: checked.duplicates ?? 1,
+          duplicates: checked.duplicates,
           agent: who.auth.actor.name,
           known: state.packs,
-          commits: checked.commits ?? [],
+          commits: checked.commits,
         }
       : undefined;
     let results: { ref: string; error: string | null }[];
-    if (errors.size) {
+    if (errors.size > 0) {
       results = wanted.map((u) => ({
         ref: u.ref,
         error: errors.get(u.ref) ?? "import refused",
@@ -214,9 +248,10 @@ export async function importRoutes(
       const actor = { repo: who.handle, ...who.auth.actor };
       results = await who.stub.update(actor, updates, true, pack);
     }
-    const kept = !!pack && results.some((r) => !r.error);
+    const kept = pack !== undefined && results.some((r) => r.error === null);
     // The engine adopts its staged pack once a live pack list names it (or sweeps it by age).
-    if (pack && !kept) await deletePacks(env, [packKey]).catch(() => {});
+    if (pack !== undefined && !kept)
+      await deletePacks(env, [packKey]).catch(() => {});
     await dropUpload();
     const out = wanted.map((u, i) => ({
       ref: u.ref,
@@ -224,7 +259,10 @@ export async function importRoutes(
       new: u.new,
       error: results[i]?.error ?? null,
     }));
-    return json({ results: out }, out.every((r) => !r.error) ? 200 : 409);
+    return json(
+      { results: out },
+      out.every((r) => r.error === null) ? 200 : 409,
+    );
   }
   return err(404, "not found");
 }

@@ -379,6 +379,34 @@ export async function pullsEngine(t: Helpers, c: CollabRepo) {
   );
 
   await check(
+    "pulls: an empty -o title= is no title: the commit's subject names the pull request",
+    async () => {
+      await git(work, "checkout", "-q", "-B", "emptytitle", pr.head.sha);
+      writeFileSync(join(work, "g.txt"), "g\n");
+      await git(work, "add", ".");
+      await git(work, "commit", "-qm", "Add g, titled by its subject");
+      await git(
+        work,
+        "push",
+        "-q",
+        "-o",
+        "topic=empty-title",
+        "-o",
+        "title=",
+        remote(R, alice),
+        "HEAD:refs/for/main",
+      );
+      const open = await ok<Pull[]>("GET", api("/pulls?state=open"), {
+        auth: bearer(rita),
+      });
+      expect(
+        open.some((x) => x.title === "Add g, titled by its subject"),
+        `titles: ${open.map((x) => x.title).join(" | ")}`,
+      );
+    },
+  );
+
+  await check(
     "pulls: suggestions on a refs/for pull request make a new revision",
     async () => {
       await git(work, "checkout", "-q", "-B", "forpr", pr.head.sha);

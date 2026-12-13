@@ -168,6 +168,9 @@ export async function accountPage(
   }));
 }
 
+/** A caught error's message (what D1's errors say), or the thrown value as text. */
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 /** At most this many logins per tenant lookup. */
 export const MAX_TENANT_LOGINS = 500;
 
@@ -198,7 +201,7 @@ export async function tenantsOfLogins(
     return new Map(rows.results.map((r) => [r.login, r.tenant]));
   } catch (e) {
     // The Registry hasn't made DB_ACCOUNTS's tables yet: nothing is known.
-    if (/no such table/i.test(String((e as Error)?.message ?? e))) return null;
+    if (/no such table/i.test(errorText(e))) return null;
     throw e;
   }
 }
@@ -314,13 +317,9 @@ export async function ownersAndAdmins(
       heirs,
     };
   } catch (e) {
-    if (/no such table/i.test(String((e as Error)?.message ?? e)))
-      return none();
+    if (/no such table/i.test(errorText(e))) return none();
     // D1 without accounts 0007 yet (just after an upgrade): mentions resolve once it has it.
-    if (
-      m.length > 0 &&
-      /no such column/i.test(String((e as Error)?.message ?? e))
-    )
+    if (m.length > 0 && /no such column/i.test(errorText(e)))
       return ownersAndAdmins(db, owners, people, agents);
     throw e;
   }

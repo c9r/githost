@@ -95,7 +95,7 @@ export function read(
         d,
       )
       .toArray()[0];
-    if (b) {
+    if (b !== undefined) {
       raw[d] = new Uint8Array(b.data);
       continue;
     }
@@ -105,7 +105,7 @@ export function read(
         d,
       )
       .toArray();
-    if (!rows.length) continue;
+    if (rows.length === 0) continue;
     out[d] = rows.map((r) => [r.name, r.mode, r.oid]);
     if (rows.length >= BYTES_FROM) cache.push(d);
   }
@@ -135,7 +135,10 @@ export function advance(
   for (const [d, n] of removes) {
     sql.exec("DELETE FROM tree_rows WHERE dir = ? AND name = ?", d, n);
     // A removed directory (emptied by the commit) loses its cached bytes too.
-    sql.exec("DELETE FROM tree_bytes WHERE dir = ?", d ? `${d}/${n}` : n);
+    sql.exec(
+      "DELETE FROM tree_bytes WHERE dir = ?",
+      d === "" ? n : `${d}/${n}`,
+    );
   }
   for (const [d, n, m, o] of upserts)
     sql.exec(
@@ -162,12 +165,12 @@ export function due(
     sql.exec("DELETE FROM tree_rows");
     sql.exec("DELETE FROM tree_bytes");
     sql.exec("DELETE FROM tree_state");
-    if (ref) set(sql, "ref", ref);
+    if (ref !== null) set(sql, "ref", ref);
   }
-  if (!ref || !tip) return null;
+  if (ref === null || tip === null) return null;
   const built = get(sql, "built_from");
   let target = get(sql, "target");
-  if (!target) {
+  if (target === null) {
     if (built === tip) return null;
     target = tip;
     set(sql, "target", target);

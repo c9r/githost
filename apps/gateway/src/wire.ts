@@ -59,7 +59,7 @@ function call(
   const outPtr = Number(ret >> 32n);
   const outLen = Number(ret & 0xffffffffn);
   // An empty result is an empty Vec, whose pointer was never allocated: nothing to free.
-  if (!outLen) return new Uint8Array(0);
+  if (outLen === 0) return new Uint8Array(0);
   const out = new Uint8Array(wasm.memory.buffer, outPtr, outLen).slice();
   wasm.wire_free(outPtr, outLen);
   return out;
@@ -76,18 +76,20 @@ export interface Command {
 export interface Commands {
   commands: Command[];
   capabilities: string[];
-  /** Push options (`git push -o`). */
-  options?: string[];
+  /** Push options (`git push -o`); empty without any. */
+  options: string[];
   consumed: number;
 }
 
+/** What crates/wire's parsers return: `{ok}` or `{error}`. */
+type WireResult<T> = { ok: T } | { error: string };
+
 /** Parse the command list of a receive-pack request; `null` means more bytes are needed. */
 export function receiveCommands(buf: Uint8Array): Commands | null {
-  const res = JSON.parse(dec.decode(call(wasm.wire_receive_commands, buf))) as {
-    ok?: Commands;
-    error?: string;
-  };
-  if (res.ok) return res.ok;
+  const res = JSON.parse(
+    dec.decode(call(wasm.wire_receive_commands, buf)),
+  ) as WireResult<Commands>;
+  if ("ok" in res) return res.ok;
   if (res.error === "incomplete") return null;
   throw new Error(res.error);
 }
@@ -95,7 +97,7 @@ export function receiveCommands(buf: Uint8Array): Commands | null {
 export interface AdvertisedRef {
   name: string;
   oid: string;
-  peeled?: string | null;
+  peeled?: string | null | undefined;
 }
 
 export function advertise(a: {
@@ -163,11 +165,10 @@ export interface UploadRequest {
 /** Parse an upload-pack request: v0/v1, or the arguments of a v2 `fetch`. */
 export function uploadRequest(buf: Uint8Array, v2 = false): UploadRequest {
   const fn = v2 ? wasm.wire_upload_request_v2 : wasm.wire_upload_request;
-  const res = JSON.parse(dec.decode(call(fn, buf))) as {
-    ok?: UploadRequest;
-    error?: string;
-  };
-  if (!res.ok) throw new Error(res.error);
+  const res = JSON.parse(
+    dec.decode(call(fn, buf)),
+  ) as WireResult<UploadRequest>;
+  if (!("ok" in res)) throw new Error(res.error);
   return res.ok;
 }
 
@@ -178,11 +179,10 @@ export interface V2Request {
 }
 
 export function v2Request(buf: Uint8Array): V2Request {
-  const res = JSON.parse(dec.decode(call(wasm.wire_v2_request, buf))) as {
-    ok?: V2Request;
-    error?: string;
-  };
-  if (!res.ok) throw new Error(res.error);
+  const res = JSON.parse(
+    dec.decode(call(wasm.wire_v2_request, buf)),
+  ) as WireResult<V2Request>;
+  if (!("ok" in res)) throw new Error(res.error);
   return res.ok;
 }
 
@@ -237,7 +237,7 @@ export function pkt(text: string): Uint8Array {
 
 /** Frame data as side-band packets on band 1 (`max` 0: no framing). */
 export function sideband(data: Uint8Array, max: number): Uint8Array {
-  if (!max) return data;
+  if (max === 0) return data;
   const n = Math.ceil(data.length / max);
   const out = new Uint8Array(data.length + n * 5);
   let o = 0;
