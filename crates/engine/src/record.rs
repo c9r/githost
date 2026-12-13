@@ -68,7 +68,7 @@ const TREE_BUDGET: usize = 20_000;
 const ENTRY_BUDGET: usize = 400_000;
 /// Files a commit's diff lists, at most.
 const DIFF_FILES: usize = 300;
-/// for_you: lines read under one file's "For the owner" heading, and in all.
+/// for_you: lines read under one file's "For you" heading, and in all.
 const FOR_OWNER_PER_FILE: usize = 20;
 const FOR_OWNER: usize = 50;
 /// Blobs larger than this aren't read for headings, status lines or matches.
@@ -76,7 +76,8 @@ const BLOB_MAX: u64 = 1 << 20;
 /// Branches the record leaves out, as the Activity feed does (the merge queue's working refs).
 const QUEUE: &str = "refs/heads/gh-readonly-queue/";
 /// The heading whose lines are the owner's (lead's convention; any level, any case).
-const FOR_OWNER_HEADING: &str = "for the owner";
+/// The heading whose lines are asks: "For you", and "For the owner" as files from before say.
+const FOR_YOU_HEADINGS: [&str; 2] = ["for you", "for the owner"];
 
 pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let pairs = |k: &str| -> Vec<(String, ObjectId)> {
@@ -581,7 +582,7 @@ impl Rec<'_> {
         Ok(hits)
     }
 
-    /// The lines under a "For the owner" heading in `path` at `commit`, appended to `out` (each
+    /// The lines under a "For you" heading in `path` at `commit`, appended to `out` (each
     /// once by path and text, ≤ FOR_OWNER in all).
     fn for_owner(&mut self, out: &mut Vec<Value>, commit: ObjectId, path: &str, branch: &str, project: Option<&str>, last: &Value) -> Res<()> {
         let Some(b) = self.blob_at(commit, path)? else {
@@ -821,14 +822,14 @@ impl Rec<'_> {
     }
 }
 
-/// A heading's text (lowercased, a closing colon dropped) is "For the owner" when it is that, or
-/// starts with it followed by a colon or whitespace: "For the owner (deploy is the owner's call)"
-/// does, "For the owners" doesn't.
+/// A heading's text (lowercased, a closing colon dropped) is "For you" (or "For the owner") when
+/// it is that, or starts with it followed by a colon or whitespace: "For you (deploy is your
+/// call)" does, "For your review" and "For the owners" don't.
 fn owner_heading(title: &str) -> bool {
-    title.strip_prefix(FOR_OWNER_HEADING).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with(char::is_whitespace))
+    FOR_YOU_HEADINGS.iter().any(|h| title.strip_prefix(h).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with(char::is_whitespace)))
 }
 
-/// The lines under a heading "For the owner" (see owner_heading; any level), up to the
+/// The lines under a heading "For you" (see owner_heading; any level), up to the
 /// next heading of the same or a higher level: (1-based line, text), list markers dropped, blank
 /// lines and fenced code skipped, ≤ FOR_OWNER_PER_FILE, each ≤ LINE_CHARS.
 fn for_owner_lines(text: &str) -> Vec<(usize, String)> {
@@ -900,6 +901,7 @@ mod tests {
         let t = "# S\n\nintro\n\n## For the owner\n\n- Pick a name. @x\n1. Approve spend.\n```\ncode\n```\n### Detail\nstill under\n## Next\nnot this\n# For The Owner:\nlast\n";
         assert_eq!(for_owner_lines(t), vec![(7, "Pick a name. @x".to_string()), (8, "Approve spend.".to_string()), (13, "still under".to_string()), (17, "last".to_string())]);
         assert_eq!(for_owner_lines("# For the owners\nno\n"), vec![]);
+        assert_eq!(for_owner_lines("## For you\n- Pick.\n## For your review\nno\n# For you: spend\nApprove.\n"), vec![(2, "Pick.".to_string()), (6, "Approve.".to_string())]);
         assert_eq!(for_owner_lines("## For the owner (deploy is the owner's call)\n- Deploy.\n"), vec![(2, "Deploy.".to_string())]);
         assert_eq!(for_owner_lines("## For the owner: spend\nApprove.\n## For the ownership\nno\n"), vec![(2, "Approve.".to_string())]);
     }
@@ -908,7 +910,7 @@ mod tests {
     fn summarizes_status_projects_notes_branches_and_activity() {
         let r = Repo::new("record-summary");
         r.write(".githost/config", "status: STATUS.md\nbranch: project/{name}\n");
-        r.write("STATUS.md", "# Program\n\nAll green.\n\n## For the owner\n\n- Name the host.\n");
+        r.write("STATUS.md", "# Program\n\nAll green.\n\n## For you\n\n- Name the host.\n");
         r.write("projects/web/STATUS.md", "# Web\n\nShipping the page.\n");
         r.commit("projects/api/STATUS.md", "# API\n\nRoutes done.\n", "start");
         r.git(&["checkout", "-q", "-b", "project/web"]);
@@ -922,7 +924,7 @@ mod tests {
         assert_eq!(v["githost"], true);
         assert_eq!(v["config"]["status"], json!(["STATUS.md"]));
         assert_eq!(v["status"]["path"], "STATUS.md");
-        assert_eq!(v["status"]["markdown"], "# Program\n\nAll green.\n\n## For the owner\n\n- Name the host.\n");
+        assert_eq!(v["status"]["markdown"], "# Program\n\nAll green.\n\n## For you\n\n- Name the host.\n");
         assert_eq!(v["status"]["last"]["subject"], "start");
         let mut paths: Vec<&str> = v["projects"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
         paths.sort();

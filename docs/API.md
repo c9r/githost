@@ -1080,8 +1080,9 @@ before it merges. Every walk is bounded in trees and in entries read, so a repos
 million files costs no more than a smaller one; detection that stops early sets
 `projects_truncated`.
 
-**For you.** The owner's list is written, not guessed: the lines under a heading "For the owner"
-(any level, any case), up to the next heading of the same or a higher level, in the status and
+**For you.** The owner's list is written, not guessed: the lines under a heading "For you" (any
+level, any case; "For the owner", as older files say, too; the text exactly, or followed by a
+colon or a space, so "For your review" isn't one), up to the next heading of the same or a higher level, in the status and
 plan files of every project, the root included. A project's files are read from its branch when
 that branch exists, since that's where its status is fresh. List markers are dropped, and blank
 lines and fenced code are skipped. An answered ask leaves when its line does. `last` is the
