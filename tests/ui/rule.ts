@@ -589,7 +589,8 @@ export function marginsRule(): Margin[] {
 }
 
 // The inset rule (the owner's, 2026-12-12): a head over a sheet starts where the sheet's content
-// starts. A sheet is a box with the container radius on the canvas; its heads are the SectionHead,
+// starts, and inside a sheet a prose body (rendered Markdown, a document, a status) starts where
+// its head row does (a first child ruled off below it: a box header, a file's name). A sheet is a box with the container radius on the canvas; its heads are the SectionHead,
 // description, h2 or h3 run right before it. Each side's start is its first content: a lead box (an
 // icon, a mark, a control) if one comes before the first words, else the words. `tolerance` px.
 export interface Inset {
@@ -658,20 +659,46 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
     }
     return first;
   };
+  // A sheet: a surface on the canvas with an edge or a lift (whatever its class or corners). Not an
+  // overlay (a menu, a picker), an empty state (centered), a diff (its gutter) or a file tree (its
+  // indents): those have geometry of their own.
   const sheets = [...document.querySelectorAll("main *")].filter((e) => {
     const s = getComputedStyle(e);
     return (
       s.display !== "inline" &&
       s.backgroundColor === canvas &&
-      parseFloat(s.borderTopLeftRadius) >= 11.5 &&
+      (parseFloat(s.borderTopWidth) > 0 || s.boxShadow !== "none") &&
+      !["absolute", "fixed"].includes(s.position) &&
       e.getBoundingClientRect().width > 120 &&
-      !e.matches(".blankslate")
+      !e.matches(".blankslate, .menu-panel, .file, .ftree, .ftree *, .file *")
     );
   });
   for (const s of sheets) {
     if (sheets.some((o) => o !== s && o.contains(s))) continue;
     const inner = start(s);
     if (inner === undefined) continue;
+    const head = s.firstElementChild;
+    const body = head?.nextElementSibling;
+    if (
+      head instanceof HTMLElement &&
+      body instanceof HTMLElement &&
+      parseFloat(getComputedStyle(head).borderBottomWidth) > 0 &&
+      body.matches(
+        ".markdown, .doc-text, .status-body, :has(> .markdown, > .doc-text, > .status-body)",
+      )
+    ) {
+      const h = start(head),
+        bd = start(body);
+      if (h !== undefined && bd !== undefined) {
+        const offset = Math.round((bd.left - h.left) * 100) / 100;
+        if (Math.abs(offset) > tolerance)
+          out.push({
+            selector: `${describe(body)} under ${describe(head)}`,
+            text: `"${bd.text.slice(0, 24)}" under "${h.text.slice(0, 24)}"`,
+            offset,
+          });
+      }
+    }
     for (
       let p = s.previousElementSibling;
       p !== null;
