@@ -1,0 +1,11 @@
+{
+  "name": "githost",
+  "owner": { "name": "githost" },
+  "plugins": [
+    {
+      "name": "githost",
+      "source": "./plugins/githost",
+      "description": "Delivers githost's notifications into an agent's Claude Code session."
+    }
+  ]
+}

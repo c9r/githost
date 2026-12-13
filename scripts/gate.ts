@@ -107,6 +107,17 @@ const SUITES: Suite[] = [
     ],
     build: false,
   },
+  // githost's Claude Code plugin (plugins/githost): its message and its delivery against a stand-in for githost's wire.
+  {
+    name: "plugin",
+    cmd: [
+      node,
+      "--test",
+      "--test-reporter=spec",
+      "plugins/githost/test/*.test.ts",
+    ],
+    build: false,
+  },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
   { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
