@@ -14,6 +14,7 @@ import {
   MAX_REPOS,
 } from "../src/ci/trigger";
 import type { Repo } from "../src/repo";
+import { repoCi } from "../src/ci/dispatchtoken";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -334,8 +335,8 @@ describe("merge_group", () => {
       QREF,
       { baseRef: "refs/heads/main", baseSha: A },
     ]);
-    const one = (await stub.ci("register", reg(r, d.dispatchId))) as Reg;
-    const run = (await stub.ci("getRun", { id: one.runId })) as Run;
+    const one = (await repoCi(stub, "register", reg(r, d.dispatchId))) as Reg;
+    const run = (await repoCi(stub, "getRun", { id: one.runId })) as Run;
     expect([run.event, run.display_title, run.head_branch]).toEqual([
       "merge_group",
       "Merge pull request #7 from feature",
@@ -362,7 +363,7 @@ describe("merge_group", () => {
     await ciConsumer(b, env);
     expect(log.acked).toEqual([0]);
     // The runner learns from its next callback, as with the API's cancel.
-    const upd = (await stub.ci("jobUpdate", {
+    const upd = (await repoCi(stub, "jobUpdate", {
       repo: r,
       id: one.jobIds.gate,
       update: { status: "in_progress", steps: [] },
@@ -385,9 +386,9 @@ describe("merge_group", () => {
       batch([group(r, `${r}:g2`, "destroyed", "dequeued")]).b,
       env,
     );
-    const late = (await stub.ci("register", reg(r, d.dispatchId))) as Reg;
+    const late = (await repoCi(stub, "register", reg(r, d.dispatchId))) as Reg;
     expect(late.cancelled).toBe(true);
-    const run = (await stub.ci("getRun", { id: late.runId })) as Run;
+    const run = (await repoCi(stub, "getRun", { id: late.runId })) as Run;
     expect([run.status, run.conclusion]).toEqual(["completed", "cancelled"]);
   });
 });
@@ -402,7 +403,7 @@ describe("ciConsumer", () => {
       { type: "githost.state" },
     ]);
     await ciConsumer(b, env);
-    expect(log.acked.sort()).toEqual([0, 1, 2, 3]);
+    expect(log.acked.sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
     expect(log.retried).toEqual([]);
     const alarm = await runInDurableObject(repoStub(env, r), (_: Repo, state) =>
       state.storage.getAlarm(),
@@ -492,23 +493,23 @@ describe("ciConsumer", () => {
       attempt: number;
       jobIds: Record<string, number>;
     };
-    const one = (await stub.ci("register", reg)) as Reg;
-    const two = (await stub.ci("register", reg)) as Reg;
+    const one = (await repoCi(stub, "register", reg)) as Reg;
+    const two = (await repoCi(stub, "register", reg)) as Reg;
     expect(two.runId).toBe(one.runId);
     expect(two.jobIds).toEqual(one.jobIds);
-    const other = (await stub.ci("register", {
+    const other = (await repoCi(stub, "register", {
       ...reg,
       workflowPath: ".github/workflows/lint.yml",
       workflowName: "Lint",
     })) as Reg;
     expect(other.runId).not.toBe(one.runId);
     // Finish it, re-run it: the re-run's dispatch registers attempt 2, and again gets attempt 2.
-    await stub.ci("jobUpdate", {
+    await repoCi(stub, "jobUpdate", {
       repo: r,
       id: one.jobIds.build,
       update: { status: "completed", conclusion: "success", steps: [] },
     });
-    const rr = (await stub.ci("rerun", {
+    const rr = (await repoCi(stub, "rerun", {
       repo: r,
       id: one.runId,
       failedOnly: false,
@@ -519,10 +520,10 @@ describe("ciConsumer", () => {
       dispatchId: rr.dispatch.dispatchId,
       runId: one.runId,
     };
-    const a2 = (await stub.ci("register", next)) as Reg;
+    const a2 = (await repoCi(stub, "register", next)) as Reg;
     expect([a2.runId, a2.attempt]).toEqual([one.runId, 2]);
     expect(a2.jobIds.build).not.toBe(one.jobIds.build);
-    const a2again = (await stub.ci("register", next)) as Reg;
+    const a2again = (await repoCi(stub, "register", next)) as Reg;
     expect([a2again.attempt, a2again.jobIds]).toEqual([2, a2.jobIds]);
   });
 });

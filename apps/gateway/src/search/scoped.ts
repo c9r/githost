@@ -50,7 +50,8 @@ export async function askRepos(
   const names = [...new Set(handles)];
   if (names.length > MAX_REPO_QUALIFIERS)
     return invalid(`at most ${MAX_REPO_QUALIFIERS} repo: qualifiers`);
-  const { auth, asker, charged } = await askerOf(env, req);
+  const asked = await askerOf(env, req);
+  const { auth, asker } = asked;
   if (auth.badCredentials) return json({ message: "Bad credentials" }, 401);
   const cannot = () =>
     auth.subject.type === "Anonymous"
@@ -70,7 +71,7 @@ export async function askRepos(
         ) as Promise<RepoSearchRes>,
     ),
   );
-  for (const r of results) charged(r.rate, r.ok ? r.repo : "");
+  for (const r of results) asked.charged(r.rate, r.ok ? r.repo : "");
   if (results.some((r) => !r.ok)) return cannot();
   return { auth, results: results as Answered[] };
 }

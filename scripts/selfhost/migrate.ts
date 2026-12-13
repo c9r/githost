@@ -72,7 +72,7 @@ export async function migrate(
         headers: { authorization: `Bearer ${token}` },
       });
     } catch (e) {
-      const err = e as Error & { cause?: { code?: unknown } };
+      const err = e as Error & { cause?: { code?: string } };
       r = {
         ok: false,
         status: 0,

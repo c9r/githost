@@ -52,12 +52,13 @@ const needMember = (v: View) => {
 };
 /** Owners only: members get 403 with why, everyone else 404. */
 const needOwner = (v: View) => {
-  if (v.role !== "owner")
-    v.member
-      ? ghFail(403, "You must be an organization owner", {
-          hint: "ask an owner of the organization",
-        })
-      : ghFail(404, "Not Found");
+  if (v.role !== "owner") {
+    if (v.member)
+      ghFail(403, "You must be an organization owner", {
+        hint: "ask an owner of the organization",
+      });
+    else ghFail(404, "Not Found");
+  }
 };
 
 /** GitHub's permission names ↔ our roles (`pull` … `admin`; ours accepted too). */

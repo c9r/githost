@@ -373,8 +373,10 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
         let line = lines[i];
         line !== undefined && (rows.length === 0 || bytes + line.length < PAGE);
         line = lines[++i]
-      )
-        ((bytes += line.length), rows.push(JSON.parse(line)));
+      ) {
+        bytes += line.length;
+        rows.push(JSON.parse(line));
+      }
       await c.json(
         "POST",
         `${api}/restore/${id}/tables/${encodeURIComponent(t.name)}`,

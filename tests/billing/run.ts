@@ -176,7 +176,10 @@ const mockHttpsPort = await servePort();
     );
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
-      if (l.includes("Listening for HTTP")) (clearTimeout(t), resolve());
+      if (l.includes("Listening for HTTP")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
     child.on("exit", (c) => reject(new Error(`stripe-mock exited ${c}`)));
   });
@@ -345,7 +348,10 @@ const BASE = `http://127.0.0.1:${PORT}`;
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
-      if (l.includes("ready")) (clearTimeout(t), resolve());
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
     child.on("exit", (c) =>
       log.end(() =>

@@ -21,7 +21,10 @@ async function read(
   for await (const c of s) parts.push(c);
   const bytes = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
   let o = 0;
-  for (const p of parts) (bytes.set(p, o), (o += p.length));
+  for (const p of parts) {
+    bytes.set(p, o);
+    o += p.length;
+  }
   return {
     bytes,
     chunks: parts.length,

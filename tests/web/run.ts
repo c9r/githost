@@ -248,7 +248,10 @@ async function serve() {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
-      if (l.includes("ready")) (clearTimeout(t), resolve());
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
     child.on("exit", (c) =>
       reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
@@ -913,7 +916,7 @@ try {
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
       for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
       expect(
-        !/\x1b|\[1;31m/.test(r.html),
+        !new RegExp(`${String.fromCharCode(27)}|\\[1;31m`).test(r.html),
         "a terminal escape reached the page",
       );
       const v = await audit(path, r.html);
@@ -1151,7 +1154,7 @@ try {
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
       for (const t of texts) expect(r.html.includes(t), `missing "${t}"`);
       expect(
-        !/\x1b|\[1;31m/.test(r.html),
+        !new RegExp(`${String.fromCharCode(27)}|\\[1;31m`).test(r.html),
         "a terminal escape reached the page",
       );
       const v = await audit(path, r.html);
@@ -2271,7 +2274,7 @@ try {
       expect(
         col.some((c) => c.login === "ada") &&
           !col.some((c) => c.login === "ada-bot"),
-        `collaborators after answering: ${col.map((c) => c.login)}`,
+        `collaborators after answering: ${col.map((c) => c.login).join(",")}`,
       );
       const gone = await b.get("/rhea/invited/invitations");
       expect(

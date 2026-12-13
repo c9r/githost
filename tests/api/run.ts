@@ -47,6 +47,7 @@ import {
   type Principal,
   type Resp,
 } from "./types.ts";
+import { defaultOrder } from "./order.ts";
 import type { AddressInfo } from "node:net";
 import type { IncomingHttpHeaders } from "node:http";
 
@@ -533,7 +534,10 @@ async function serve() {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
-      if (l.includes("ready")) (clearTimeout(t), resolve());
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
     // The scratch directory goes when the run ends, so the log's tail travels in the error.
     child.on("exit", (c) =>
@@ -1282,7 +1286,7 @@ async function main() {
       // ref.updated for a pull request's internal head ref.
       expect(
         ![...types].some((t) => t.startsWith("review.")),
-        `review.* unasked: ${[...types]}`,
+        `review.* unasked: ${[...types].join(",")}`,
       );
       expect(
         !all.events.some(
@@ -4159,7 +4163,7 @@ async function codeReads({
       const lsTree = (await git(w, "ls-tree", "-r", "-t", "main"))
         .split("\n")
         .map((l) => l.split("\t")[1])
-        .sort();
+        .sort(defaultOrder);
       eq(
         t.tree.map((e) => e.path),
         lsTree,

@@ -211,13 +211,9 @@ function countedStatement(
       ),
     );
   }
-  const bind = st.bind;
+  const bind = st.bind.bind(st);
   Reflect.set(st, "bind", (...a: unknown[]) =>
-    countedStatement(
-      Reflect.apply(bind, st, a) as D1PreparedStatement,
-      budget,
-      label,
-    ),
+    countedStatement(bind(...a), budget, label),
   );
   return st;
 }

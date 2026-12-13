@@ -48,8 +48,15 @@ const tenant = (t: number) => {
       if (list === undefined) throw new Error(`readersOf left out ${repo}`);
       return list.sort();
     },
-    events: async (p: Reader, repo: string) =>
-      eventPage(await s().events(t, p, { after: 0, limit: 500, repo })),
+    events: async (p: Reader, repo: string) => {
+      // The stub's type for events() is never (its payloads are unknown); it is the page eventPage reads.
+      const page: Promise<Parameters<typeof eventPage>[0]> = s().events(t, p, {
+        after: 0,
+        limit: 500,
+        repo,
+      });
+      return eventPage(await page);
+    },
     reviews: (p: Reader, repo: string) =>
       s().reviewPage(p, {
         states: null,

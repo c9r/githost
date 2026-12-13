@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { queueRef } from "../src/lib/queueref.ts";
 
-test("a merge queue's branch, with or without refs/heads/", () => {
+void test("a merge queue's branch, with or without refs/heads/", () => {
   assert.equal(
     queueRef("refs/heads/gh-readonly-queue/main/pr-4-" + "a".repeat(40)),
     true,
@@ -15,7 +15,7 @@ test("a merge queue's branch, with or without refs/heads/", () => {
   );
 });
 
-test("not a queue branch: the base, look-alikes, tags, nothing", () => {
+void test("not a queue branch: the base, look-alikes, tags, nothing", () => {
   for (const r of [
     "refs/heads/main",
     "refs/heads/gh-readonly-queued",

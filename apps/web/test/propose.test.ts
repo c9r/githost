@@ -32,7 +32,7 @@ const push = (
 const refs = (m: Record<string, string>) =>
   Object.entries(m).map(([n, oid]) => ({ name: `refs/heads/${n}`, oid }));
 
-test("the viewer's own push and their agent's push on their behalf are offered, newest first", () => {
+void test("the viewer's own push and their agent's push on their behalf are offered, newest first", () => {
   const log = [
     push("mine", "rhea", A, 60_000, null, "human"),
     push("scouted", "rhea-scout", B, 120_000, { login: "rhea" }),
@@ -56,7 +56,7 @@ test("the viewer's own push and their agent's push on their behalf are offered, 
   assert.equal(r.more, 0);
 });
 
-test("not offered: older than a day, the default branch, deleted, moved since, already proposed, or someone else's later push", () => {
+void test("not offered: older than a day, the default branch, deleted, moved since, already proposed, or someone else's later push", () => {
   const log = [
     push("taken", "other", B, 1000), // someone else pushed last
     push("taken", "rhea", A, 2000),
@@ -77,7 +77,7 @@ test("not offered: older than a day, the default branch, deleted, moved since, a
   assert.deepEqual(r.shown, []);
 });
 
-test("not offered: a branch whose tip is already a pull request's head, merged or open", () => {
+void test("not offered: a branch whose tip is already a pull request's head, merged or open", () => {
   const log = [push("a1", "qa1", A, 1000), push("fresh", "qa1", B, 2000)];
   const r = recentPushes(
     "qa1",
@@ -96,7 +96,7 @@ test("not offered: a branch whose tip is already a pull request's head, merged o
   );
 });
 
-test("three shown, the rest counted; nobody signed in sees none", () => {
+void test("three shown, the rest counted; nobody signed in sees none", () => {
   const log = ["a", "b", "c", "d", "e"].map((b, i) =>
     push(b, "rhea", A, 1000 * (i + 1)),
   );
@@ -119,7 +119,7 @@ test("three shown, the rest counted; nobody signed in sees none", () => {
   });
 });
 
-test("titles: one commit's subject and body, else the branch's last segment as words", () => {
+void test("titles: one commit's subject and body, else the branch's last segment as words", () => {
   assert.equal(
     branchTitle("agents/migration/billing-regions"),
     "Billing regions",

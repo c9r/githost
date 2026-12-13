@@ -194,7 +194,7 @@ export function issueEventJson(
       ? {
           pull_request: {
             number: d.pull_request,
-            url: `${c.apiBase}/pulls/${d.pull_request}`,
+            url: `${c.apiBase}/pulls/${d.pull_request as number}`,
           },
         }
       : {}),

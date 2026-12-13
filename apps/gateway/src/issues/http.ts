@@ -33,7 +33,7 @@ export interface CollabCtx {
   /** May the caller do `action` (on `ref`, for pulls:merge and pulls:review)? */
   can(action: Action, ref?: string): boolean;
   /** can()'s full decision, with its reason and hint (for the `viewer` block). */
-  decide(action: Action, ref?: string): Decision;
+  decide: (action: Action, ref?: string) => Decision;
   /** The caller's teams in the repository owner's org (`org/team`): code owners (pulls/owners.ts). */
   teams: string[];
   /** Is `ref` protected (changes only by merging a reviewed pull request)? */
@@ -294,7 +294,7 @@ export function page(
     const u = new URL(url);
     u.searchParams.set("page", String(n));
     u.searchParams.set("per_page", String(p.perPage));
-    return `<${u}>`;
+    return `<${u.toString()}>`;
   };
   const links: string[] = [];
   if (p.page < last)
@@ -327,7 +327,7 @@ export function loginId(login: string): number {
 export function user(
   c: Pick<CollabCtx, "origin">,
   login: string | null,
-  kind: Kind | string | null,
+  kind: string | null,
 ) {
   if (login === null) return null;
   const id = loginId(login);
@@ -351,7 +351,7 @@ export function user(
 export function authorUser(
   c: Pick<CollabCtx, "origin">,
   login: string,
-  kind: Kind | string | null,
+  kind: string | null,
   kept: {
     id: number | null | undefined;
     owner: string | null | undefined;

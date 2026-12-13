@@ -17,7 +17,7 @@ function normalizeName(n: string): string | null {
   // No control, zero-width or direction-changing characters (they'd make the name read as something else).
   return s.length >= 1 &&
     s.length <= MAX_NAME &&
-    !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/.test(s)
+    !/[\p{Cc}\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(s)
     ? s
     : null;
 }
