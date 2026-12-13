@@ -51,7 +51,7 @@ async function hmac(secret: string, label: string): Promise<Uint8Array> {
 
 function tokenKey(secret: string): Promise<CryptoKey> {
   let p = derived.get(secret);
-  if (!p) {
+  if (p === undefined) {
     p = hmac(secret, TOKEN_LABEL).then((raw) =>
       crypto.subtle.importKey(
         "raw",
@@ -75,10 +75,11 @@ export async function runnerSecret(
   env: Pick<Env, "INTERNAL_SECRET">,
   dispatchId?: string,
 ): Promise<string> {
-  if (!env.INTERNAL_SECRET) return "";
+  const secret = internalSecret(env);
+  if (secret === undefined) return "";
   return b64url(
     await hmac(
-      env.INTERNAL_SECRET,
+      secret,
       dispatchId === undefined ? RUNNER_LABEL : `${RUNNER_LABEL}/${dispatchId}`,
     ),
   );
@@ -87,14 +88,21 @@ export async function runnerSecret(
 export const isDispatchToken = (s: string | null | undefined): s is string =>
   typeof s === "string" && s.startsWith(DISPATCH_TOKEN_PREFIX);
 
-/** Sign a token for dispatch `d` of repository `repo` (its Repo DO name); null without INTERNAL_SECRET. */
+/** INTERNAL_SECRET, read once: unset and empty both mean there is none (no tokens to sign or check). */
+function internalSecret(env: Pick<Env, "INTERNAL_SECRET">): string | undefined {
+  const s = env.INTERNAL_SECRET;
+  return s === undefined || s === "" ? undefined : s;
+}
+
+/** Sign a token for dispatch `d` of repository `repo` (its Repo DO name); undefined without INTERNAL_SECRET. */
 export async function mintDispatchToken(
   env: Pick<Env, "INTERNAL_SECRET">,
   repo: string,
   d: string,
   now = Date.now(),
-): Promise<string | null> {
-  if (!env.INTERNAL_SECRET) return null;
+): Promise<string | undefined> {
+  const secret = internalSecret(env);
+  if (secret === undefined) return undefined;
   const claims: DispatchClaims = {
     v: 1,
     repo: repo.toLowerCase(),
@@ -104,74 +112,77 @@ export async function mintDispatchToken(
   const body =
     DISPATCH_TOKEN_PREFIX + b64url(enc.encode(JSON.stringify(claims)));
   const mac = new Uint8Array(
-    await crypto.subtle.sign(
-      "HMAC",
-      await tokenKey(env.INTERNAL_SECRET),
-      enc.encode(body),
-    ),
+    await crypto.subtle.sign("HMAC", await tokenKey(secret), enc.encode(body)),
   );
   return `${body}.${b64url(mac)}`;
 }
 
-/** The claims of a valid, unexpired token, else null. Pure: no calls. Liveness is the Repo DO's. */
+/** The claims of a valid, unexpired token, else undefined. Pure: no calls. Liveness is the Repo DO's. */
 export async function verifyDispatchToken(
   env: Pick<Env, "INTERNAL_SECRET">,
   token: string,
   now = Date.now(),
-): Promise<DispatchClaims | null> {
-  if (!env.INTERNAL_SECRET || !isDispatchToken(token) || token.length > 2048)
-    return null;
+): Promise<DispatchClaims | undefined> {
+  const secret = internalSecret(env);
+  if (secret === undefined || !isDispatchToken(token) || token.length > 2048)
+    return undefined;
   const dot = token.lastIndexOf(".");
-  if (dot < 0) return null;
+  if (dot < 0) return undefined;
   const body = token.slice(0, dot);
   const mac = unb64url(token.slice(dot + 1));
   const raw = unb64url(body.slice(DISPATCH_TOKEN_PREFIX.length));
-  if (!mac || !raw) return null;
+  if (mac === null || raw === null) return undefined;
   if (
     !(await crypto.subtle.verify(
       "HMAC",
-      await tokenKey(env.INTERNAL_SECRET),
+      await tokenKey(secret),
       mac,
       enc.encode(body),
     ))
   )
-    return null;
+    return undefined;
   let c: DispatchClaims;
   try {
-    c = JSON.parse(new TextDecoder().decode(raw));
+    c = JSON.parse(new TextDecoder().decode(raw)) as DispatchClaims;
   } catch {
-    return null;
+    return undefined;
   }
   if (
-    !c ||
+    typeof c !== "object" ||
+    c === null ||
     c.v !== 1 ||
     typeof c.repo !== "string" ||
     typeof c.d !== "string" ||
-    !c.d
+    c.d === ""
   )
-    return null;
-  if (!Number.isSafeInteger(c.exp) || c.exp <= now) return null;
+    return undefined;
+  if (!Number.isSafeInteger(c.exp) || c.exp <= now) return undefined;
   return c;
 }
 
 /**
- * What a runner's request may reach: null for the gateway's own callers (INTERNAL_SECRET: the
+ * What a runner's request may reach: undefined for the gateway's own callers (INTERNAL_SECRET: the
  * engine, tests), else the dispatch. Every /internal/ci handler passes it to scopeArgs.
  */
-export type DispatchScope = DispatchClaims | null;
+export type DispatchScope = DispatchClaims | undefined;
 
 /** The fields a Repo DO ci() call carries for a scoped request: the dispatch and what it names. */
 export function scopeArgs(
   scope: DispatchScope,
-  names: { job?: number; run?: number; artifact?: number; register?: true },
+  names: {
+    job?: number | undefined;
+    run?: number | undefined;
+    artifact?: number | undefined;
+    register?: true | undefined;
+  },
 ): Record<string, unknown> {
-  if (!scope) return {};
+  if (scope === undefined) return {};
   return {
     $dispatch: scope.d,
     ...(names.job !== undefined ? { $job: names.job } : {}),
     ...(names.run !== undefined ? { $run: names.run } : {}),
     ...(names.artifact !== undefined ? { $artifact: names.artifact } : {}),
-    ...(names.register ? { $register: true } : {}),
+    ...(names.register === true ? { $register: true } : {}),
   };
 }
 
@@ -191,4 +202,4 @@ export function scopedCi(env: Env, doName: string, scope: DispatchScope) {
 
 /** Is `doName` (the path's repository) the one the scope names? Always, for the gateway's own callers. */
 export const scopeCovers = (scope: DispatchScope, doName: string) =>
-  !scope || scope.repo === doName.toLowerCase();
+  scope === undefined || scope.repo === doName.toLowerCase();

@@ -99,7 +99,7 @@ function batch(bodies: unknown[]) {
 /** What the repository's alarm would send now: its due dispatches, through `send` (null: taken). */
 async function due(
   full: string,
-  send: (d: Dispatch) => Promise<string | null> = async () => null,
+  send: (d: Dispatch) => Promise<string | undefined> = async () => undefined,
   now = Date.now() + 1000,
 ) {
   const sent: Dispatch[] = [];
@@ -115,7 +115,7 @@ async function due(
 /** The first dispatch `due` sends, failing the test when none is due. */
 async function firstDue(
   full: string,
-  send?: (d: Dispatch) => Promise<string | null>,
+  send?: (d: Dispatch) => Promise<string | undefined>,
   now?: number,
 ) {
   const [d] = await due(full, send, now);
@@ -195,29 +195,29 @@ describe("dispatchFor", () => {
     });
     expect(
       dispatchFor(push("acceptance/x", "e1", { after: Z, deleted: true })),
-    ).toBeNull();
+    ).toBeUndefined();
     // What a job's GITHUB_TOKEN pushes or opens starts nothing (no loops), as on GitHub.
     expect(
       dispatchFor({
         ...push("acceptance/x", "e1"),
         actor: { login: "github-actions" },
       }),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       dispatchFor({
         ...pr("acceptance/x", "e1", "opened"),
         actor: { login: "github-actions" },
       }),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       dispatchFor(push("acceptance/x", "e1", { ref: "refs/reviews/3" })),
-    ).toBeNull();
+    ).toBeUndefined();
   });
 
   it("a push whose tip the engine found without workflow files starts no runner; unknown still does", () => {
     expect(
       dispatchFor(push("acceptance/x", "e1", { has_workflows: false })),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       dispatchFor(push("acceptance/x", "e1", { has_workflows: true }))?.sha,
     ).toBe(B);
@@ -257,10 +257,10 @@ describe("dispatchFor", () => {
       action: "opened",
     });
     for (const action of ["closed", "edited", "labeled"])
-      expect(dispatchFor(pr("acceptance/x", "e", action))).toBeNull();
+      expect(dispatchFor(pr("acceptance/x", "e", action))).toBeUndefined();
     expect(
       dispatchFor({ ...push("acceptance/x", "e"), type: "issues" }),
-    ).toBeNull();
+    ).toBeUndefined();
   });
 });
 
@@ -278,14 +278,14 @@ describe("merge_group", () => {
     );
     expect(
       dispatchFor(group("acceptance/x", "g", "destroyed", "merged")),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       cancelFor(group("acceptance/x", "g", "destroyed", "dequeued")),
     ).toEqual({ ref: QREF });
     expect(
       cancelFor(group("acceptance/x", "g", "checks_requested")),
-    ).toBeNull();
-    expect(cancelFor(push("acceptance/x", "p"))).toBeNull();
+    ).toBeUndefined();
+    expect(cancelFor(push("acceptance/x", "p"))).toBeUndefined();
   });
 
   const reg = (
@@ -438,7 +438,7 @@ describe("ciConsumer", () => {
       async () => "the runner answered 503: starting",
     );
     expect(await due(r)).toEqual([]); // backing off
-    const later = await firstDue(r, async () => null, Date.now() + 60_000);
+    const later = await firstDue(r, async () => undefined, Date.now() + 60_000);
     expect(later.dispatchId).toBe(tried.dispatchId);
   });
 

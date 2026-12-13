@@ -58,25 +58,25 @@ const err = (status: number, message: string): CiError => ({
   message,
 });
 
-function rowOf(s: CiStore, kind: Kind, id: number): Row | null {
-  return (
-    s.sql
-      .exec<Row>(
-        "SELECT * FROM ci_concurrency WHERE kind = ? AND id = ?",
-        kind,
-        id,
-      )
-      .toArray()[0] ?? null
-  );
+function rowOf(s: CiStore, kind: Kind, id: number): Row | undefined {
+  return s.sql
+    .exec<Row>(
+      "SELECT * FROM ci_concurrency WHERE kind = ? AND id = ?",
+      kind,
+      id,
+    )
+    .toArray()[0];
 }
 
 /** Has this row's run or job finished (or gone)? */
 function finished(s: CiStore, r: Row): boolean {
   const run = s.runRow(r.run_id);
-  if (!run || run.status === "completed") return true;
+  if (run === undefined || run.status === "completed") return true;
   if (r.kind === "run") return false;
   const j = s.checkRow(r.id);
-  return !j || j.status === "completed" || j.attempt !== run.attempt;
+  return (
+    j === undefined || j.status === "completed" || j.attempt !== run.attempt
+  );
 }
 
 /** The group's live rows, dropping those whose run or job finished. */
@@ -112,7 +112,7 @@ export function acquire(
 ): Held {
   const label = group.trim();
   const grp = label.toLowerCase();
-  if (rowOf(s, kind, id)) return poll(s, kind, id, now);
+  if (rowOf(s, kind, id) !== undefined) return poll(s, kind, id, now);
   const rows = live(s, grp);
   if (
     kind === "job" &&
@@ -137,14 +137,14 @@ export function acquire(
     );
     s.cancelQueued(
       p.run_id,
-      p.kind === "job" ? p.id : null,
+      p.kind === "job" ? p.id : undefined,
       replacedWhy(p.label),
       now,
     );
   }
   const holder = rows.find((r) => r.state === "running");
   const cancelRuns: Notify[] = [];
-  if (holder && cancelInProgress && !holder.cancel) {
+  if (holder !== undefined && cancelInProgress && holder.cancel === 0) {
     s.sql.exec(
       "UPDATE ci_concurrency SET cancel = 1 WHERE kind = ? AND id = ?",
       holder.kind,
@@ -160,7 +160,7 @@ export function acquire(
       cancelRuns.push({ dispatchId: r.dispatch_id, runId: r.id });
     }
   }
-  const state = holder ? "pending" : "running";
+  const state = holder !== undefined ? "pending" : "running";
   s.sql.exec(
     "INSERT INTO ci_concurrency (kind, id, run_id, grp, label, state, cancel, at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
     kind,
@@ -177,9 +177,9 @@ export function acquire(
 /** Ask again: still pending, running now (the holder finished), or cancelled. */
 export function poll(s: CiStore, kind: Kind, id: number, now: number): Held {
   const row = rowOf(s, kind, id);
-  if (!row) return { state: "cancelled", cancelRuns: [] };
+  if (row === undefined) return { state: "cancelled", cancelRuns: [] };
   const run = s.runRow(row.run_id);
-  if (!run) return { state: "cancelled", cancelRuns: [] };
+  if (run === undefined) return { state: "cancelled", cancelRuns: [] };
   s.sql.exec("UPDATE ci_runs SET last_seen = ? WHERE id = ?", now, run.id);
   if (run.cancel_requested === 1 && row.state === "pending") {
     // Cancelled while waiting: nothing ran; end what was queued.
@@ -188,7 +188,7 @@ export function poll(s: CiStore, kind: Kind, id: number, now: number): Held {
       kind,
       id,
     );
-    s.cancelQueued(run.id, kind === "job" ? id : null, null, now);
+    s.cancelQueued(run.id, kind === "job" ? id : undefined, undefined, now);
     return { state: "cancelled", cancelRuns: [] };
   }
   if (finished(s, row)) {
@@ -251,7 +251,7 @@ export function registeredAgain(
   runId: number,
   now: number,
 ): { concurrency: Held["state"]; cancelRuns: Notify[] } {
-  if (rowOf(s, "run", runId))
+  if (rowOf(s, "run", runId) !== undefined)
     return { concurrency: poll(s, "run", runId, now).state, cancelRuns: [] };
   return {
     concurrency:
@@ -268,15 +268,15 @@ export function concurrencyOp(
   const now = Date.now();
   const id = Number(args.id);
   if (args.kind === "runs") {
-    if (!s.runRow(id)) return err(404, "workflow run not found");
+    if (s.runRow(id) === undefined) return err(404, "workflow run not found");
     return s.storage.transactionSync(() => poll(s, "run", id, now));
   }
   const j = s.checkRow(id);
-  if (!j || j.kind !== "job") return err(404, "job not found");
+  if (j === undefined || j.kind !== "job") return err(404, "job not found");
   const run = s.runRow(j.run_id!)!;
   if (j.attempt !== run.attempt) return { state: "cancelled", cancelRuns: [] };
   return s.storage.transactionSync(() =>
-    typeof args.group === "string" && !rowOf(s, "job", id)
+    typeof args.group === "string" && rowOf(s, "job", id) === undefined
       ? acquire(
           s,
           "job",
@@ -290,17 +290,17 @@ export function concurrencyOp(
   );
 }
 
-/** Validate a `{group, cancelInProgress}` from the runner; null if absent, a string if bad. */
+/** Validate a `{group, cancelInProgress}` from the runner; undefined if absent, a string if bad. */
 export function parseGroup(
   v: unknown,
-): { group: string; cancelInProgress: boolean } | null | string {
-  if (v === undefined || v === null) return null;
+): { group: string; cancelInProgress: boolean } | undefined | string {
+  if (v === undefined || v === null) return undefined;
   if (typeof v !== "object" || Array.isArray(v))
     return "concurrency must be {group, cancelInProgress}";
   const c = v as Record<string, unknown>;
   if (
     typeof c.group !== "string" ||
-    !c.group.trim() ||
+    c.group.trim() === "" ||
     c.group.length > MAX_GROUP
   )
     return `concurrency.group must be a string of 1..${MAX_GROUP} characters`;
@@ -314,8 +314,9 @@ export function parseGroup(
 
 /** Tell the runner about runs cancel-in-progress replaced (best effort; ≤ 1 per group). */
 export async function notifyCancels(env: Env, v: unknown): Promise<void> {
-  const runs = (v as { cancelRuns?: Notify[] } | null)?.cancelRuns ?? [];
-  if (!runs.length) return;
+  const runs =
+    (v as { cancelRuns?: Notify[] | undefined } | null)?.cancelRuns ?? [];
+  if (runs.length === 0) return;
   const { cancelRun } = await import("./runner");
   for (const r of runs.slice(0, 1)) await cancelRun(env, r.dispatchId, r.runId);
 }
@@ -333,23 +334,24 @@ export async function concurrencyInternal(
     /^\/internal\/ci\/concurrency\/([^/]+)\/([^/]+)\/(runs|jobs)\/(\d+)$/.exec(
       url.pathname,
     );
-  if (!m || req.method !== "POST") return bad(404, "not found");
+  if (m === null || req.method !== "POST") return bad(404, "not found");
   const [, o, n] = m;
   if (o === undefined || n === undefined) return bad(404, "not found");
   const owner = decodeURIComponent(o);
   const name = decodeURIComponent(n);
   const doName = repoDoName(owner, name);
-  if (!doName || !scopeCovers(scope, doName))
+  if (doName === undefined || !scopeCovers(scope, doName))
     return bad(404, "repository not found");
-  const text = (await req.text()) || "{}";
+  const sent = await req.text();
+  const text = sent === "" ? "{}" : sent;
   if (text.length > 4096) return bad(413, "body too large");
   let body: Record<string, unknown>;
   try {
-    body = JSON.parse(text);
+    body = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return bad(400, "body must be JSON");
   }
-  const c = parseGroup(Object.keys(body).length ? body : null);
+  const c = parseGroup(Object.keys(body).length > 0 ? body : undefined);
   if (typeof c === "string") return bad(400, c);
   const res = (await scopedCi(env, doName, scope)(
     "concurrency",

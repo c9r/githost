@@ -42,7 +42,10 @@ export async function runnerFetch(
   body: unknown,
 ): Promise<Response> {
   // A container serves one dispatch and takes that dispatch's own secret; a native runner, the one.
-  const secret = await runnerSecret(env, env.RUNNER ? dispatchId : undefined);
+  const secret = await runnerSecret(
+    env,
+    env.RUNNER !== undefined ? dispatchId : undefined,
+  );
   const init: RequestInit = {
     method: "POST",
     headers: {
@@ -52,14 +55,15 @@ export async function runnerFetch(
     },
     body: JSON.stringify(body),
   };
-  if (env.RUNNER)
+  if (env.RUNNER !== undefined)
     return env.RUNNER.get(env.RUNNER.idFromName(dispatchId)).fetch(
       new Request(`http://runner${path}`, init),
     );
-  if (!env.RUNNER_URL)
+  const runnerUrl = env.RUNNER_URL;
+  if (runnerUrl === undefined || runnerUrl === "")
     throw new RunnerUnavailable("no runner is configured (RUNNER_URL)");
   try {
-    return await fetch(`${env.RUNNER_URL.replace(/\/+$/, "")}${path}`, init);
+    return await fetch(`${runnerUrl.replace(/\/+$/, "")}${path}`, init);
   } catch (e) {
     throw new RunnerUnavailable(`runner unreachable: ${(e as Error).message}`);
   }
@@ -80,8 +84,8 @@ export async function dispatch(env: Env, d: Dispatch): Promise<boolean> {
 /** A final refusal (never retried): what it says, the check run's title, and its context. */
 export interface Refusal {
   refused: string;
-  title?: string;
-  context?: string;
+  title?: string | undefined;
+  context?: string | undefined;
 }
 
 /**
@@ -92,7 +96,7 @@ export interface Refusal {
 const FINAL_STATUSES = new Set([400, 404, 405, 413, 415, 422]);
 
 /**
- * Send a dispatch: null when the runner took it, else why not (unreachable, a passing refusal),
+ * Send a dispatch: undefined when the runner took it, else why not (unreachable, a passing refusal),
  * or a `Refusal` that is final, not retried: the owner's plan refuses it (CI minutes used
  * up; src/plans), or the runner answered one of FINAL_STATUSES. The plan check is one call to
  * the owner's Account DO, only with PLANS set.
@@ -100,19 +104,19 @@ const FINAL_STATUSES = new Set([400, 404, 405, 413, 415, 422]);
 export async function trySend(
   env: Env,
   d: Dispatch,
-  origin = "",
-): Promise<string | null | Refusal> {
+  origin?: string,
+): Promise<string | undefined | Refusal> {
   if (plansOn(env)) {
     const slash = d.repo.indexOf("/");
     const r = await accountStub(
       env,
       slash < 0 ? d.repo : d.repo.slice(0, slash),
     ).admitCompute();
-    if (r)
+    if (r !== null)
       return {
         refused: gitLine(
           r,
-          origin || (env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? ""),
+          origin ?? env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "",
         ),
       };
   }
@@ -125,8 +129,8 @@ export async function trySend(
     );
     const text = res.ok ? "" : (await res.text()).slice(0, 200);
     if (res.ok) await res.body?.cancel();
-    if (res.ok) return null;
-    const why = `the runner answered ${res.status}${text ? `: ${text}` : ""}`;
+    if (res.ok) return undefined;
+    const why = `the runner answered ${res.status}${text !== "" ? `: ${text}` : ""}`;
     return FINAL_STATUSES.has(res.status)
       ? {
           refused: `The runner refused this ${d.event} run, so it will not start: ${why}. Nothing retries it; re-run it once the runner is fixed.`,
@@ -145,12 +149,12 @@ async function withToken(
   d: Dispatch,
 ): Promise<Dispatch & { token: string }> {
   const r = splitRepo(d.repo);
-  const doName = r && repoDoName(r.owner, r.name);
-  return {
-    ...d,
-    token:
-      (doName && (await mintDispatchToken(env, doName, d.dispatchId))) || "",
-  };
+  const doName = r !== undefined ? repoDoName(r.owner, r.name) : undefined;
+  const token =
+    doName !== undefined
+      ? await mintDispatchToken(env, doName, d.dispatchId)
+      : undefined;
+  return { ...d, token: token ?? "" };
 }
 
 /** Best effort: the runner also learns of a cancel from its next callback's reply. */
@@ -168,11 +172,11 @@ export async function cancelRun(
 }
 
 export class Runner extends DurableObject<Env> {
-  private starting: Promise<void> | null = null;
+  private starting: Promise<void> | undefined;
 
   private container(): Container {
     const c = this.ctx.container;
-    if (!c)
+    if (c === undefined)
       throw new Error(
         "Runner: no container (this class only runs with a containers config)",
       );
@@ -224,11 +228,11 @@ export class Runner extends DurableObject<Env> {
     const named = this.ctx.id.name;
     const said = req.headers.get("x-githost-dispatch");
     const d = named ?? said;
-    if (!d)
+    if (d === null || d === "")
       throw new Error(
         "Runner: no dispatch id (neither the object's name nor x-githost-dispatch)",
       );
-    if (named && said && named !== said)
+    if (named !== undefined && said !== null && named !== said)
       throw new Error(
         "Runner: x-githost-dispatch isn't this container's dispatch",
       );
@@ -236,9 +240,9 @@ export class Runner extends DurableObject<Env> {
   }
 
   override async fetch(req: Request): Promise<Response> {
-    if (!this.container().running) this.starting = null;
+    if (!this.container().running) this.starting = undefined;
     this.starting ??= this.start(this.dispatchOf(req)).catch((e) => {
-      this.starting = null;
+      this.starting = undefined;
       throw e;
     });
     await this.starting;
