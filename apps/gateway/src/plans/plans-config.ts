@@ -169,10 +169,10 @@ export function anyLimits(env: object, k: keyof Limits): boolean {
   );
 }
 
-/** The git engine's idle time in ms before its container sleeps (ENGINE_IDLE_MS; default 30 minutes, which prewarming relies on). */
+/** The git engine's idle time in ms before its container sleeps (ENGINE_IDLE_MS; default 2 minutes: push discovery prewarms, ARCHITECTURE.md "Engine sizing and the awake set"). */
 export function engineIdleMs(env: object): number {
   const v = Number((env as { ENGINE_IDLE_MS?: string }).ENGINE_IDLE_MS);
-  return Number.isFinite(v) && v >= 10_000 ? v : 30 * 60_000;
+  return Number.isFinite(v) && v >= 10_000 ? v : 2 * 60_000;
 }
 
 /** The CI runner's idle tail in ms after a dispatch's last job (RUNNER_IDLE_MS; default 5 minutes). Never charged. */

@@ -25,7 +25,7 @@ const PORT = 8080;
 export const EGRESS_HOST = "gateway.internal";
 /** 1 vCPU, 6 GiB memory, 12 GB disk. */
 const INSTANCE = "standard-2";
-// Idle time before the container sleeps (ENGINE_IDLE_MS; default 30 minutes); its disk cache
+// Idle time before the container sleeps (ENGINE_IDLE_MS; default 2 minutes); its disk cache
 // refills from R2 on the next start. Prewarming (prewarm.ts) starts it before a person waits.
 
 export class Engine extends CountedDurableObject<Env> {
