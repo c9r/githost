@@ -585,10 +585,10 @@ export function withDelegators(d: DecisionRecord) {
 /** A list's filters; null: not filtered by it. */
 export interface ListFilter {
   state: "open" | "closed" | "all";
-  /** The holder: by id (0: match by login only). */
-  holder: PrincipalRef | null;
-  kind: DecisionKind | null;
-  subject: number | null;
+  /** The holder: by id (0: match by login only). Each filter: undefined filters nothing. */
+  holder: PrincipalRef | undefined;
+  kind: DecisionKind | undefined;
+  subject: number | undefined;
   page: number;
   perPage: number;
 }
@@ -601,17 +601,17 @@ export function listDecisions(
   const args: SqlStorageValue[] = [];
   if (f.state === "open") where.push("state = 'open'");
   else if (f.state === "closed") where.push("state != 'open'");
-  if (f.holder !== null) {
+  if (f.holder !== undefined) {
     where.push(
       "(holder_id = ? OR (holder_id = 0 AND lower(holder_login) = ?))",
     );
     args.push(f.holder.id, f.holder.login.toLowerCase());
   }
-  if (f.kind !== null) {
+  if (f.kind !== undefined) {
     where.push("kind = ?");
     args.push(f.kind);
   }
-  if (f.subject !== null) {
+  if (f.subject !== undefined) {
     where.push("subject = ?");
     args.push(f.subject);
   }
