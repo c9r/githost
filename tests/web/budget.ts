@@ -66,7 +66,7 @@ export const CEILINGS: Record<string, number> = {
   "activity.astro": 3,
   "agents/[name].astro": 5,
   "agents/index.astro": 5, // +1 your organizations, for the Yours · <org> switcher (4b)
-  "index.astro": 6,
+  "index.astro": 7, // +1: the feed marker (PUT /user/marks), in parallel with the feed
   "new.astro": 4,
   "notifications/index.astro": 5, // 4, +1 the account notices (GET /api/v3/user/notices) only on hosts with plans
   "orgs/[org]/agents.astro": 4, // the org (who you are in it) and its agents, plus the shell's fixed calls

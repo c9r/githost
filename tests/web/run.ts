@@ -2672,36 +2672,29 @@ try {
     },
   );
 
-  await check("mark as seen empties 'since you last looked'", async () => {
-    const home = await b.get("/");
-    const cursor = /name="cursor" value="([^"]*)"/.exec(home.html)?.[1];
-    expect(cursor, "no mark-as-seen form");
-    await fetch(BASE + "/seen", {
-      method: "POST",
-      body: new URLSearchParams({ cursor }),
-      headers: {
-        origin: BASE,
-        "content-type": "application/x-www-form-urlencoded",
-        cookie: `${b.cookie}`,
-      },
-      redirect: "manual",
-    })
-      .then((r) => {
-        const c = /githost_seen=([^;]*)/.exec(
-          r.headers.get("set-cookie") ?? "",
-        )?.[1];
-        expect(r.status === 303 && c, `got ${r.status}`);
-        return fetch(BASE + "/", {
-          headers: { cookie: `${b.cookie}; githost_seen=${c}` },
-        });
-      })
-      .then(async (r) =>
-        expect(
-          (await r.text()).includes("Nothing new since your last visit"),
-          "still shows old activity",
-        ),
+  await check(
+    "mark as seen empties 'since you last looked', on every device: the marker is the person's, not a cookie",
+    async () => {
+      const home = await b.get("/");
+      const at = /name="at" value="(\d+)"/.exec(home.html)?.[1];
+      expect(at !== undefined, "no mark-as-seen form");
+      const r = await b.post("/seen", { at: at ?? "" });
+      expect(r.status === 303, `mark as seen: ${r.status}`);
+      expect(
+        (await b.get("/")).html.includes("Nothing new since your last visit"),
+        "still shows old activity",
       );
-  });
+      // A second session for the same person (another device) has caught up too.
+      const other = browser();
+      await other.post("/signin", { name: "ada", token: ada.token });
+      expect(
+        (await other.get("/")).html.includes(
+          "Nothing new since your last visit",
+        ),
+        "another session still shows old activity",
+      );
+    },
+  );
 
   await check(
     "a review whose author owes an answer is 'waiting on the author', not 'awaiting a verdict', until the author pushes again",
@@ -5405,7 +5398,7 @@ try {
       // The routes no other check requests: the check-run redirect, "mark all as seen", your
       // agents (a 404 while its flag is off), and sign-out (in a second session).
       await b.get("/acceptance/atlas/runs/1");
-      await b.post("/seen", { cursor: "0" });
+      await b.post("/seen", { at: "1" });
       await b.get("/settings/agents");
       await b.get("/-/front");
       const b2 = browser();
