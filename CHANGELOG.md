@@ -11,8 +11,15 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.6.3 (2026-12-13, 4f46b100)
+
+- **UI:** night is a moonlit blue-gray, a warm blue leaning toward violet, in place of the warm charcoal; the dark theme color, the night app icon and the dark lockups follow it. Headings and labels say plainly what's there: Agent activity, In progress, Open questions, Ready to merge, Review, Status, Recent activity, and the rest of the product with them. Headings above a panel start where the panel's text starts. On a record, the changes since this browser last looked come first, and a plan with a generic heading is named by its path. No action needed.
+- **API — MCP:** tools for a record's projects, boards and decisions (`project`, `board`, `decision`, `ask_decision`, `record_reported_decision`). `repos` gives each repository's `full_name`; `commit_files` can start a branch `from` a commit (refused for a blob, a tree, or a commit only a fork has), and needs no `expect` when every edit gives its base; `search` returns the matching lines; `record` and `project` have a brief form. No action needed.
+- **Behavior — API:** `POST /files` to a branch that doesn't exist, without `from`, is a 404 that says to name `from`, before any 409 for a moved tip. No action needed.
 - **API:** boards: `GET /api/repos/:repo/record/board[?project=<path>]` reads each project's issue files (Markdown with front matter) into a board, in columns by state and ordered by rank, rolled up from the projects below (50 cards a column, with each column's total). The issue folder, column and order come from `.githost/config` (`issues:` and `board:`); without them there is no board (404). The engine keeps the index current on each push. **Migrations:** Repo migration record/3. No action needed.
 - **API:** decisions: a Markdown file in a folder `.githost/config` names (`decisions:`) asks a question with `options`, and is answered by a commit that sets `decided`. The record summary lists open and decided ones on each page, with the open ones asking the viewer, and `GET /api/repos/:repo/decisions/<path>` reads one: its options, its body, the commit that decided and who pushed it as githost witnessed it, and whether the viewer may decide it. **Migrations:** Repo migration record/4. No action needed.
+- **Development:** githost is TypeScript only: a check refuses any `.js`, `.mjs`, `.cjs`, `.jsx`, `.mts` or `.cts` file, the UI tests included. No `any` and no `as unknown as` anywhere in its TypeScript, oxlint's correctness rules are one of the checks, and `CLAUDE.md` at the root holds the coding standards. No action needed.
+- **Docs:** plain words throughout, and the record's projects documented as directories, with `branch:` and `projects` include and exclude. No action needed.
 
 ## v0.6.2 (2026-12-13, 81564cd2)
 
