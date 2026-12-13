@@ -1,50 +1,15 @@
 {
-  "needs-you": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
-  "new-repo": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
-  "settings-agents": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
-  "review-open": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
-  "repo-settings-access": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
-  "org-people": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
-  "settings-tokens-new": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
-  "repo-settings-branches": {
-    "width": 1440,
-    "height": 900,
-    "phone": true
-  },
   "agent-activity": {
     "width": 1440,
     "height": 900,
     "phone": true
   },
-  "run-failed": {
+  "commit": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "decision": {
     "width": 1440,
     "height": 900,
     "phone": true
@@ -59,7 +24,22 @@
     "height": 900,
     "phone": true
   },
+  "needs-you": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "new-repo": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
   "notifications": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "org-people": {
     "width": 1440,
     "height": 900,
     "phone": true
@@ -79,7 +59,7 @@
     "height": 900,
     "phone": true
   },
-  "commit": {
+  "release": {
     "width": 1440,
     "height": 900,
     "phone": true
@@ -89,12 +69,37 @@
     "height": 900,
     "phone": true
   },
-  "release": {
+  "repo-settings-access": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "repo-settings-branches": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "review-open": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "run-failed": {
     "width": 1440,
     "height": 900,
     "phone": true
   },
   "search-code": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "settings-agents": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "settings-tokens-new": {
     "width": 1440,
     "height": 900,
     "phone": true

@@ -80,6 +80,8 @@ file's path in the repository. It says whether the decision is open or decided, 
 who asked, then the question and its options, with the recommended one marked, and below them
 the rest of the file: the reasons, and what each option means.
 
+![A decision's page: the question, its two options as buttons with the recommended one marked, and the reasons below](../shots/decision.webp)
+
 If the decision asks you and you can write to the repository, each option is a button. One tap
 commits `decided` to the file as you, and the page comes back with **Undo**. Two other answers
 sit under the options:
