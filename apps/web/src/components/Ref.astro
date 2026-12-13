@@ -19,4 +19,4 @@ const short = refName(name);
 const shown = max > 0 ? middleRef(short, max) : short;
 const El = href ? "a" : "span";
 ---
-<El class="ref" href={href} title={shown !== name ? name : undefined}>{shown}</El>
+<El class="ref" href={href} title={shown !== name ? name : undefined}><span class="ref-t">{shown}</span></El>

@@ -1,0 +1,27 @@
+---
+/**
+ * A repository read as a record (Record tab): the root project's Record home. Only a repository
+ * with `.githost/` has one; any other keeps its code home.
+ */
+import Layout from "../../../layouts/Layout.astro";
+import RecordHome from "../../../components/record/RecordHome.astro";
+import type { Readme } from "../../../lib/api";
+import { repoPath, repoParam } from "../../../lib/format";
+import { load } from "../../../lib/page";
+import { loadRecord, shortRef, type Record } from "../../../lib/record";
+
+const name = repoParam(Astro.params);
+const { api } = Astro.locals;
+const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name)]));
+if (data instanceof Response) return data;
+const [repo, record] = data as [Awaited<ReturnType<typeof api.repo>>, Record | null];
+if (!record) return Astro.redirect(repoPath(name), 302);
+const ref = shortRef(record.ref ?? repo.defaultBranch ?? "main");
+// The status as the engine renders it (the web app renders no Markdown of its own).
+const statusHtml: Readme | null = record.status
+  ? await api.readme(name, { ref, path: record.status.path }).catch((e) => (console.warn("record status readme:", e instanceof Error ? e.message : e), null))
+  : null;
+---
+<Layout title={`Record · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
+  <RecordHome repo={name} record={record} statusHtml={statusHtml} />
+</Layout>

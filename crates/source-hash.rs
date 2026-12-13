@@ -34,7 +34,16 @@ fn source_hash(inputs: &[&str]) {
     let mut files = Vec::new();
     for i in inputs {
         walk(&root, i, &mut files);
-        println!("cargo:rerun-if-changed={}", root.join(i).display());
+        // Only for inputs that exist: cargo treats a missing rerun-if-changed path as changed on
+        // every build, so a missing one (`.cargo`, in most checkouts) made the build script, and
+        // with it the binary, rebuild on every `cargo build`, after the install's prebuild too.
+        // Watching the root instead would be no better: cargo scans a directory recursively, and
+        // the root holds target/ and node_modules/. An input that appears later does change the
+        // hash, but cargo won't rerun for it, so serve's source-hash check refuses the binary
+        // until another input changes (or `cargo clean -p` the crate).
+        if std::fs::symlink_metadata(root.join(i)).is_ok() {
+            println!("cargo:rerun-if-changed={}", root.join(i).display());
+        }
     }
     files.sort();
     let mut h = Sha256::new();

@@ -121,6 +121,6 @@ async function graphqlRun(req: Request, env: Env, url: URL, meter: Meter): Promi
   const out: Record<string, unknown> = {};
   if (result.data !== undefined) out.data = result.data;
   if (result.errors?.length) out.errors = result.errors.map(ghErrorJson);
-  // The plan's worst case, beside the gateway's measured x-githost-subrequests (tests/api/graphql.mjs holds measured ≤ planned).
+  // The plan's worst case, beside the gateway's measured x-githost-subrequests (tests/api/graphql.ts holds measured ≤ planned).
   return json(out, 200, { "x-githost-graphql-plan": String(plan.subrequests) });
 }

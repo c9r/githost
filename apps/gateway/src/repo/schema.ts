@@ -30,6 +30,7 @@ import provenance0002 from "../../migrations/provenance/0002-chain.sql";
 import core0003 from "../../migrations/core/0003-author-chain.sql";
 import decisions0002 from "../../migrations/decisions/0002-by-chain.sql";
 import record0001 from "../../migrations/record/0001-summary.sql";
+import tree0001 from "../../migrations/tree/0001-mirror.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -191,4 +192,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "decisions", version: 2, name: "by-chain", sql: decisions0002 },
   { aspect: "core", version: 3, name: "author-chain", sql: core0003 },
   { aspect: "record", version: 1, name: "summary", sql: record0001 },
+  { aspect: "tree", version: 1, name: "mirror", sql: tree0001 },
 ];

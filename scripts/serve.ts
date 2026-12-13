@@ -206,7 +206,7 @@ const since = () => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 // UI is <dir>/web (a copy of apps/web/dist), and the gateway uses apps/gateway/build/wire.wasm as
 // last built. scripts/gate.ts builds once and starts every suite's serves this way, so parallel
 // serves in one checkout neither queue on the build lock nor see another suite rebuild the web UI
-// (apps/web's ui.test.mjs runs `astro build` into apps/web/dist).
+// (apps/web's ui.test.ts runs `astro build` into apps/web/dist).
 const prebuilt = process.env.GITHOST_PREBUILT;
 const webDist = prebuilt ? join(prebuilt, "web") : join(root, "apps/web/dist");
 let binary: Record<string, Promise<string>>, native: Promise<void>, workers: Promise<void>;
@@ -289,7 +289,7 @@ const wrangler = spawn(
     ...(process.env.CI_MAX_INFLIGHT_DISPATCHES ? ["--var", `CI_MAX_INFLIGHT_DISPATCHES:${process.env.CI_MAX_INFLIGHT_DISPATCHES}`] : []),
     // The repack merge cap in bytes (apps/gateway/src/packstore.ts; default 4 GiB); the engine reads the same variable.
     ...(process.env.GITHOST_REPACK_MAX_BYTES ? ["--var", `REPACK_MAX_BYTES:${process.env.GITHOST_REPACK_MAX_BYTES}`] : []),
-    // Rate limits, tests only (tests/api/limits.mjs): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
+    // Rate limits, tests only (tests/api/limits.ts): JSON overrides of the defaults (apps/gateway/src/accounts/ratelimit.ts). Never in production.
     ...(process.env.GITHOST_RATE_LIMITS ? ["--var", `RATE_LIMITS:${process.env.GITHOST_RATE_LIMITS}`] : []),
     // Sign-in providers (docs/SIGNIN.md): AUTH_* and ADMIN_CLAIM pass through as given (tests/signin
     // points them at its mock IdP). AUTH_SECRET signs the flow's cookies: fresh each start unless given.

@@ -12,7 +12,9 @@ import * as dec from "./repo/decisions";
 import type { Decider, DecisionAct, DecisionKind, PrincipalRef } from "./auth/can";
 import type { Kind } from "./registry";
 import type { IndexedReview, RepoSummaryRow } from "./events/feed";
-import { advertisePage, lsRefsPage, ZERO_ID } from "./wire";
+import { advertisePage, lsRefsPage, validRefName, ZERO_ID } from "./wire";
+import * as cg from "./commitwasm";
+import * as tm from "./treemirror";
 import { deletePacks, packKey, repackMax, repackPlan } from "./packstore";
 import { engineFetch } from "./budget";
 import { pruneCiEvents } from "./ci/events";
@@ -101,7 +103,37 @@ export interface Update {
   workflows?: boolean;
   /** From the engine at receive: the paths this update changes (overlap/store.ts). Absent: not asked. */
   paths?: ov.PushPaths;
+  /** A commit githost made (commitFiles): its author, for the push event's head_commit. */
+  author?: { name: string; email: string; username: string };
 }
+
+/** At most this many files, and this many bytes of content, per server-side commit (commitFiles). */
+export const COMMIT_MAX_EDITS = 100;
+export const COMMIT_MAX_BYTES = 1 << 20;
+/** Builds per commit before giving up on a branch that keeps moving under it. */
+const COMMIT_TRIES = 5;
+
+/** One file of a server-side commit: new content (null deletes), its mode, and the blob last read. */
+export interface FileEdit {
+  path: string;
+  content: Uint8Array | null;
+  /** 0o100644 or 0o100755; absent keeps the existing file's mode (new files: 0o100644). */
+  mode?: number;
+  /** The blob the caller last read at `path`: null if it didn't exist. Absent: the branch must be at `expect`. */
+  base?: string | null;
+}
+
+export interface CommitRequest {
+  ref: string;
+  /** The tip the caller read; null for a new branch. */
+  expect: string | null;
+  edits: FileEdit[];
+  message: string;
+}
+
+export type CommitResult =
+  | { ok: { commit: string; tree: string; old: string; blobs: Record<string, string>; tries: number } }
+  | { conflict?: { tip: string; paths: { path: string; blob: string | null }[] }; error: string; status: number };
 
 /** A pushed pack waiting to be recorded with the ref updates that need it. */
 export type NewPack = {
@@ -968,6 +1000,8 @@ export class Repo extends DurableObject<Env> {
     // Overlap's index step (overlap/store.ts): local SQL, its events leave with this flush.
     await retain(this.ctx.storage, "overlap", Date.now(), (t) => this.ctx.storage.transactionSync(() => ov.step(this.sql, this.overlapEmit, repoIdentity(this.sql)?.full_name ?? this.meta("name") ?? "", t)));
     await this.flush();
+    // The tree mirror (treemirror.ts): one engine page when the default branch moved.
+    await retain(this.ctx.storage, "tree_mirror", Date.now(), (t) => this.mirrorPass(t));
     await this.repack();
     await this.collectPacks();
     await this.sweep();
@@ -1564,7 +1598,7 @@ export class Repo extends DurableObject<Env> {
         base_ref: null,
         compare: "",
         commits: [],
-        head_commit: deleted ? null : { id: u.new },
+        head_commit: deleted ? null : { id: u.new, ...(u.author ? { author: u.author } : {}) },
         pusher: { name: a.name, email: null },
         reason,
         // Ours: provenance (docs/API.md "Provenance"): who pushed (by id), for whom, the push's
@@ -1614,10 +1648,11 @@ export class Repo extends DurableObject<Env> {
     atomic: boolean,
     pack?: NewPack,
     pushed?: prov.PushProvenance,
+    within?: () => void,
   ): Promise<{ results: { ref: string; error: string | null }[]; overlaps: ov.PushOverlap[] }> {
     this.pushing = pushed ?? null;
     try {
-      return await this.updateNow(actor, updates, atomic, pack, pushed);
+      return await this.updateNow(actor, updates, atomic, pack, pushed, within);
     } finally {
       this.pushing = null;
     }
@@ -1637,6 +1672,8 @@ export class Repo extends DurableObject<Env> {
     atomic: boolean,
     pack?: NewPack,
     pushed?: prov.PushProvenance,
+    /** Runs in the same transaction once every update has applied (commitFiles: the mirror). */
+    within?: () => void,
   ): Promise<{ results: { ref: string; error: string | null }[]; overlaps: ov.PushOverlap[] }> {
     const a: Actor = typeof actor === "string" ? { repo: this.meta("name") ?? "", name: actor, kind: "agent" } : actor;
     const overlaps: ov.PushOverlap[] = [];
@@ -1662,6 +1699,7 @@ export class Repo extends DurableObject<Env> {
       updates.forEach((u, i) => {
         if (!results[i].error) this.apply(a, u, u.reason ?? "push", now, quiet.has(u.ref));
       });
+      if (within && results.every((r) => !r.error)) within();
       if (pack?.commits?.length && results.some((r) => !r.error)) {
         const seq = this.sql.exec<{ seq: number }>("SELECT max(seq) AS seq FROM ref_log").one().seq;
         prov.recordCommits(this.sql, pack.commits, a, seq, now, a.session ?? null);
@@ -1683,9 +1721,155 @@ export class Repo extends DurableObject<Env> {
       return results;
     });
     if (recorded) await retainBy(this.ctx.storage, "overlap", Date.now());
+    await this.mirrorDue();
     await this.flush();
     if (pack) await this.scheduleRepack();
     return { results: out, overlaps };
+  }
+
+  // ---- server-side commits (program projects/platform/notebooks/conversations.md, "W as a product") ----
+
+  private committer: cg.Committer | null = null;
+  private commits: Promise<unknown> = Promise.resolve();
+
+  /**
+   * One commit of file edits on `ref`, made here: the caller is its author, committer and pusher.
+   * The trees on the edited paths come from the tree mirror (DO SQL) when it describes the tip,
+   * else from the engine (one `dirs` call). The objects are built in wasm (crates/commit
+   * commit.rs) and put to R2 as one pack. Then one transaction does the compare-and-swap, the pack
+   * row, the ref with its log row and events, provenance, and the mirror. Commits are serialized
+   * per repository.
+   *
+   * The compare-and-swap is per file: if the branch has moved past `expect`, the commit is rebuilt
+   * on the new tip as long as each edited file is still the blob its `base` names. An edit with no
+   * `base` needs the branch at `expect`. A conflict changes nothing and returns what's there now.
+   * Permission, protection and rate limits are the caller's (code/files.ts), as for a push.
+   */
+  async commitFiles(a: Actor, req: CommitRequest): Promise<CommitResult> {
+    const run = this.commits.then(() => this.commitNow(a, req));
+    this.commits = run.catch(() => {});
+    return run;
+  }
+
+  private async commitNow(a: Actor, req: CommitRequest): Promise<CommitResult> {
+    if (!validRefName(req.ref) || !req.ref.startsWith("refs/heads/")) return { error: "a commit goes on a branch: refs/heads/<name>", status: 422 };
+    if (!req.edits.length) return { error: "no edits", status: 422 };
+    if (req.edits.length > COMMIT_MAX_EDITS) return { error: `at most ${COMMIT_MAX_EDITS} files per commit; push larger changes with git`, status: 422 };
+    const size = req.edits.reduce((n, e) => n + (e.content?.length ?? 0), 0);
+    if (size > COMMIT_MAX_BYTES) return { error: `at most ${COMMIT_MAX_BYTES} bytes of content per commit; push larger changes with git`, status: 413 };
+    const storageKey = this.meta("key");
+    if (!storageKey) return { error: "repository not found", status: 404 };
+    this.committer ??= new cg.Committer();
+    const paths = req.edits.map((e) => e.path);
+    const head = this.headRef();
+    if (req.ref === head && tm.enable(this.sql, head)) await retainBy(this.ctx.storage, "tree_mirror", Date.now());
+    for (let attempt = 0; attempt < COMMIT_TRIES; attempt++) {
+      const tip = this.cur(req.ref);
+      const expect = req.expect ?? ZERO_ID;
+      if (tip !== expect && req.edits.some((e) => e.base === undefined))
+        return { conflict: { tip, paths: [] }, error: `${req.ref} has moved to ${tip}; read it again`, status: 409 };
+      // A new branch only as the first commit of an empty repository: other branches start from
+      // an existing commit, with git.
+      if (tip === ZERO_ID && (expect !== ZERO_ID || (head !== null && this.cur(head) !== ZERO_ID) || this.sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length))
+        return { error: `no branch ${req.ref}`, status: 404 };
+      const parent = tip === ZERO_ID ? null : tip;
+      // The directories on the edited paths at the tip: the mirror's rows, or the engine's.
+      let dirs: Record<string, cg.Row[]> = {};
+      let raw: Record<string, Uint8Array> = {};
+      const onMirror = parent !== null && req.ref === head && tm.current(this.sql, head, parent);
+      if (onMirror) {
+        const r = tm.read(this.sql, tm.dirsOn(paths));
+        dirs = r.dirs;
+        raw = r.raw;
+        // A large directory read as rows is spliced from now on: encode it once, and its new
+        // bytes are stored with the commit.
+        for (const d of r.cache) {
+          raw[d] = this.committer.encode(dirs[d]);
+          delete dirs[d];
+        }
+      } else if (parent !== null) {
+        const res = await engineFetch(this.env, `${this.env.ENGINE_URL}/repos/${storageKey}/dirs`, {
+          method: "POST",
+          headers: { "x-githost-secret": this.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+          body: JSON.stringify({ packs: this.packList().map((p) => p.key), commit: parent, dirs: tm.dirsOn(paths) }),
+        });
+        const j = (await res.json()) as { dirs?: Record<string, cg.Row[] | null>; error?: string };
+        if (!res.ok || !j.dirs) return { error: `engine: ${j.error ?? res.status}`, status: 502 };
+        for (const [d, rows] of Object.entries(j.dirs)) if (rows) dirs[d] = rows;
+      }
+      const now = Date.now();
+      const who = { name: a.name, email: `${a.name}@githost`, time: Math.floor(now / 1000) };
+      const built = this.committer.files(
+        { parent, dirs, edits: req.edits.map((e) => ({ path: e.path, ...(e.mode ? { mode: e.mode } : {}), ...(e.base !== undefined ? { base: e.base } : {}) })), author: who, committer: who, message: req.message },
+        req.edits.map((e) => e.content),
+        raw,
+      );
+      if ("conflicts" in built) return { conflict: { tip, paths: built.conflicts }, error: `changed since you read it: ${built.conflicts.map((c) => c.path).join(", ")}`, status: 409 };
+      if ("refused" in built) return { error: built.refused, status: 422 };
+      const { out, pack, trees } = built;
+      // The seam for pre-receive hooks (when they exist): they see the edits and the commit before
+      // anything is stored, as they would a push.
+      const refused = this.preReceive(a, req.ref, tip, out);
+      if (refused) return { error: refused, status: 422 };
+      const key = `${storageKey}/${now}-${crypto.randomUUID()}.pack`;
+      await this.env.PACKS.put(packKey(key), pack);
+      const known = this.packList().map((p) => p.key);
+      const [r] = (
+        await this.push(
+          a,
+          [{ ref: req.ref, old: tip, new: out.commit, author: { name: a.name, email: who.email, username: a.name } }],
+          true,
+          { key, objects: out.objects, bytes: out.pack_bytes, duplicates: 0, agent: a.name, known, commits: [out.commit] },
+          undefined,
+          () => {
+            if (onMirror) tm.advance(this.sql, out.commit, out.upserts, out.removes, trees);
+          },
+        )
+      ).results;
+      if (!r.error) {
+        return { ok: { commit: out.commit, tree: out.tree, old: tip, blobs: Object.fromEntries(out.blobs), tries: attempt + 1 } };
+      }
+      // Nothing was recorded: the pack goes. Lost the race to a push that landed during the put:
+      // build again on the new tip (the bases decide whether that's allowed).
+      await deletePacks(this.env, [key]).catch(() => {});
+      if (!r.error.startsWith("stale info")) return { error: r.error, status: 422 };
+    }
+    return { error: `${req.ref} is busy; try again`, status: 409 };
+  }
+
+  /** Pre-receive hooks' seam for server-side commits: null to go ahead, or the refusal. None yet. */
+  private preReceive(_a: Actor, _ref: string, _old: string, _built: cg.FilesOutput): string | null {
+    return null;
+  }
+
+  /** Schedule the mirror's alarm pass when the default branch moved under it. */
+  private async mirrorDue(): Promise<void> {
+    const head = this.headRef();
+    if (tm.stale(this.sql, head, head ? this.cur(head) : null)) await retainBy(this.ctx.storage, "tree_mirror", Date.now());
+  }
+
+  /** One page of the mirror's rebuild (an engine `tree-delta` call). Returns when it's next due. */
+  private async mirrorPass(now: number): Promise<number | null> {
+    const head = this.headRef();
+    const tip = head ? this.cur(head) : null;
+    const want = this.ctx.storage.transactionSync(() => tm.due(this.sql, head, tip === ZERO_ID ? null : tip));
+    if (!want) return null;
+    const res = await engineFetch(this.env, `${this.env.ENGINE_URL}/repos/${this.meta("key")}/tree-delta`, {
+      method: "POST",
+      headers: { "x-githost-secret": this.env.INTERNAL_SECRET ?? "", "content-type": "application/json" },
+      body: JSON.stringify({ packs: this.packList().map((p) => p.key), from: want.from, to: want.to, after: want.after, limit: tm.PAGE_ROWS }),
+    });
+    const j = (await res.json()) as { dirs?: [string, cg.Row[] | null][]; next?: string | null; error?: string };
+    if (!res.ok || !j.dirs) throw new Error(`tree-delta: ${j.error ?? res.status}`);
+    const done = this.ctx.storage.transactionSync(() => tm.applyPage(this.sql, j.dirs!, j.next ?? null));
+    // Another page, or the tip moved again while this rebuild ran: due now. Else nothing to do.
+    if (!done) return now;
+    return tm.stale(this.sql, head, tip) ? now : null;
+  }
+
+  /** The tree mirror's state (GET /api/admin/repos/{r}/tree-mirror: tests and measurements). */
+  treeMirror(): ReturnType<typeof tm.stats> {
+    return tm.stats(this.sql);
   }
 
   /** The acceptance log: every ref update, in order. */
@@ -2015,7 +2199,7 @@ export class Repo extends DurableObject<Env> {
   /**
    * GET pull's reads in one call: the pull, its base's tip, the packs the engine needs, its
    * requested reviewers and, when asked, a page of its reviews. With settlePull after the engine,
-   * an open pull costs two Repo DO calls (audit: tests/api/audit.mjs).
+   * an open pull costs two Repo DO calls (audit: tests/api/audit.ts).
    */
   pullView(
     n: number,
@@ -2475,7 +2659,7 @@ export class Repo extends DurableObject<Env> {
     const r = await this.tx((db, now) => pulls.openPull(db, a, pull, now));
     if ("error" in r) return r;
     // The fork's outgoing link, from here: this call's subrequest, not the Worker's, so POST
-    // /pulls from a fork stays within its fixed count (tests/api/audit.mjs).
+    // /pulls from a fork stays within its fixed count (tests/api/audit.ts).
     await repoStub(this.env, link.fork).linkPull(pull.headRef!, link.base, link.baseKey, r.ok);
     return { ok: { n: r.ok, pull: pulls.getPull(this.sql, r.ok)! } };
   }

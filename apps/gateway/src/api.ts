@@ -219,6 +219,7 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
         if (c.p.name && !out.some((x) => x.login.toLowerCase() === c.p.name.toLowerCase())) out.push({ login: c.p.name, kind: c.p.kind });
         return out;
       })),
+    node: { id: c.auth.policy?.id ?? c.ref.id, owner: c.auth.policy?.owner ?? c.ref.owner, name: c.auth.policy?.name ?? c.ref.name },
     apiBase: `${origin}/api/repos/${encodeURIComponent(c.repo)}`,
     htmlBase: repoHtmlUrl(origin, c.ref),
     origin,
@@ -686,7 +687,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
 
   // Restore an org's member or a repository's collaborator from a backup (scripts/backup.ts):
   // added as they were, not invited (threat review H6 invites everyone else), since a restore puts
-  // back what existed. Administrators only; each add's event carries restore: true. 3 calls (tests/api/budget.mjs).
+  // back what existed. Administrators only; each add's event carries restore: true. 3 calls (tests/api/budget.ts).
   if (parts[0] === "admin" && parts[1] === "orgs" && parts[3] === "members" && parts.length === 5 && m === "PUT") {
     if (!p.admin) fail(403, "administrators only");
     const v = await body(req);
@@ -709,6 +710,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!acct || acct.type === "Organization") fail(404, "no such user or agent");
     await c.stub.setCollaborator({ login: acct!.login, type: acct!.type, role, refs, id: acct!.id }, actor(c), true);
     return json({ name: acct!.login, role: legacyRole(role), permission: role, refs, restore: true });
+  }
+  // The tree mirror's state (src/treemirror.ts): which commit it describes, and its size. For the
+  // API tests and measurements; administrators only.
+  if (parts[0] === "admin" && parts[1] === "repos" && parts[3] === "tree-mirror" && parts.length === 4 && m === "GET") {
+    if (!p.admin) fail(403, "administrators only");
+    const c = await repoCtx(env, req, url, parts[2]);
+    return json(await c.stub.treeMirror());
   }
 
   // Point-in-time recovery of one repository's or account's Durable Object, or the Registry's

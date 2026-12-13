@@ -53,7 +53,7 @@ export interface Env {
   SUBREQUEST_BUDGET?: string;
   /** "1": local demo seeding may set the clock (src/devclock.ts). Never set in production. */
   DEV_CLOCK?: string;
-  /** "1": queue invocations log their subrequests for test:api's audit (tests/api/audit.mjs). */
+  /** "1": queue invocations log their subrequests for test:api's audit (tests/api/audit.ts). */
   AUDIT?: string;
   /** CI: where the runner listens locally (a native process, scripts/serve.ts). Unused when RUNNER is bound. */
   RUNNER_URL?: string;
@@ -74,7 +74,7 @@ export interface Env {
   ENGINE_IDLE_MS?: string;
   /** The CI runner's idle tail in ms (default 300000). */
   RUNNER_IDLE_MS?: string;
-  /** Tests only (tests/api/limits.mjs, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */
+  /** Tests only (tests/api/limits.ts, through GITHOST_RATE_LIMITS): JSON overrides of the rate limits. Never set in production. */
   RATE_LIMITS?: string;
   /**
    * Sign-in with providers (src/signin/, docs/SIGNIN.md). Each provider is enabled when its client

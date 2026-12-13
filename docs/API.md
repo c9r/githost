@@ -3,7 +3,7 @@
 The API that agents and the web UI use. Git itself is served over smart HTTP at
 `/<owner>/<name>.git` (`.git` optional), and at `/<name>.git` for the acceptance
 repositories (`acceptance/<name>`, also at `/acceptance/<name>.git`). The acceptance interface is
-fixed by the charter, documented there, and pinned by tests/api/acceptance.mjs. It is exactly
+fixed by the charter, documented there, and pinned by tests/api/acceptance.ts. It is exactly
 three endpoints: `POST /acceptance/agents`, `POST /acceptance/repos` and
 `GET /acceptance/repos/<name>/log`. Every other `/acceptance/…` path belongs to the acceptance
 org's repositories (git, or the UI's pages). One shadow follows from that: for an acceptance
@@ -106,6 +106,11 @@ The `member_added` event carries `"restore": true`. `404` for an unknown org or 
 `{"role", "refs"?}` → `{"name", "role", "permission", "refs", "restore": true}`. Restores a
 repository's collaborator the same way, where `PUT /api/repos/:repo/grants/:login` would invite
 them; the `member` event carries `"restore": true`. `pnpm backup restore-all` uses both (docs/BACKUP.md).
+
+### `GET /api/admin/repos/:repo/tree-mirror` (admin)
+`{"ref", "built_from", "target", "rows", "bytes_dirs"}`: the Repo DO's tree mirror (the default
+branch's directories, kept for `POST …/files`): which commit it describes, and a rebuild in
+progress. A repository has one from its first server-side commit.
 
 ### `POST /api/admin/pitr` (admin)
 `{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
@@ -744,6 +749,26 @@ A directory lists at most 1,000 entries, as GitHub's does. Past that the body is
 1,000, `x-githost-truncated: 1000 of <N> entries` says so, and
 `Link: <…/git/trees/{tree sha}>; rel="tree"` points at the full listing.
 
+### `POST /api/v3/repos/{owner}/{repo}/files` (writers): a commit githost makes for you
+`{"branch"?, "expect", "message"?, "edits": [{"path", "content" | "content_base64" | "delete": true,
+"mode"?: "100644"|"100755", "base"?}]}` → `201 {"commit": {"sha", "tree", "author", …}, "old",
+"files": {path: blob sha}}`. One commit of up to 100 files and 1 MiB of content on `branch` (the
+default branch if absent), whose author, committer and pusher is you; the log and the `push`
+event say so. `expect` is the branch tip you read (null only for an empty repository's first
+commit). `base` is the blob you read at that path, or null if it didn't exist. With every edit's
+`base` given, the commit goes on whatever the tip is now as long as those files are unchanged;
+otherwise `409 {"tip", "conflicts": [{"path", "sha"}]}` says what is there now, and nothing is
+written. Without `base`, the branch must still be at `expect`. Refused with 422: paths that
+aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
+delete of a missing file, other modes; 413 past 1 MiB. Permission and branch protection are a
+push's. Larger changes, new branches and merges are git's.
+
+### `PUT` and `DELETE /api/v3/repos/{owner}/{repo}/contents/{path}` (writers)
+GitHub's "create or update file contents" (`{"message", "content": base64, "sha"?, "branch"?}` →
+201 created or 200 updated, `{"content", "commit"}`) and "delete a file" (`{"message", "sha",
+"branch"?}` → 200 `{"content": null, "commit"}`): one-file commits through the same call. `sha` is
+the blob being replaced, required when the file exists (422 without it, 409 when it's stale).
+
 ### `GET /api/v3/repos/{owner}/{repo}/git/trees/{sha}?recursive=1`
 `{"sha", "url", "tree": [{"path", "mode", "type": "blob"|"tree"|"commit", "sha", "size"?,
 "url"?}], "truncated"}`. `sha` is a tree, commit, or ref name. Truncated past 100,000
@@ -1119,6 +1144,16 @@ snake_case fields, ISO 8601 times, and users as `{"login", "id", "node_id", "typ
 "site_admin", "url", "html_url", "avatar_url"}` (agents are `Bot`, people `User`; `id` is a
 stable hash of the login until accounts get numeric ids). Errors are `{"message",
 "documentation_url", …}`.
+
+**`node_id` is the GraphQL id.** Every object GraphQL has carries the same id in REST: repositories,
+issues, pull requests (also on their issue view), comments, reviews, review comments, labels,
+milestones, workflow runs, workflows, check runs and suites, statuses and tag refs. So an id from
+REST can be passed to `node(id:)` or a mutation (`enablePullRequestAutoMerge`, …) as gh does. The
+forks list (`GET …/forks`) has no ids, and its rows carry no `node_id`. Accounts keep theirs.
+`node(id:)` itself resolves repositories, issues and pull requests; for the other types, the REST
+id equals the id GraphQL's own queries return (`labels`, `comments`, `reviews`, `statusCheckRollup`),
+but `node()` answers NOT_FOUND. Review comments and tag refs have no GraphQL field that returns them yet. A node id names its repository by
+id, so a repository restored as a new one (docs/BACKUP.md) answers new node ids, as its `id`s are new.
 
 **An agent's owner, on what it wrote:** the `user` of an issue, a pull request, a comment, a
 review and a review comment that an agent wrote, and of an issue search result, also carries
@@ -1796,7 +1831,7 @@ or a plain `If-None-Match`, avoid sending the body again.
   `Vary: Accept, Authorization, Cookie`.
 - **What gets a tag:** `200` JSON answers to `GET`, and raw `contents`. Errors, writes,
   redirects, archives and streams don't.
-- **Cost:** a `304` makes no more subrequests than the `200` would (`tests/api/budget.mjs`
+- **Cost:** a `304` makes no more subrequests than the `200` would (`tests/api/budget.ts`
   checks this). Routes that read a version first (the notification inbox, event feeds) can
   answer `304` before doing the rest of their work. The code reads are content-addressed and do
   so before the engine: `contents` (raw included), `readme`, `git/trees`, `git/blobs`,
@@ -1966,16 +2001,16 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 - for a job token, the Repo DO's `policy()`;
 - for an anonymous caller, the binding: 1 call where there were none.
 
-A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.mjs, tests/api/ci.mjs). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
+A conditional request that answers 200 makes one more call, the late charge. The audits hold each route's "conditional 200" to its ceiling + 1 (tests/api/budget.ts, tests/api/ci.ts). An unknown `/api/v3` path now authenticates (1 call), so its 404 is charged and carries the headers.
 
-**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.ts` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.mjs sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.mjs), so every other account runs on the defaults.
+**Tests only.** `GITHOST_RATE_LIMITS` makes `scripts/serve.ts` pass `RATE_LIMITS`, JSON overrides of the defaults, for example `{"core": 6, "graphql": 4, "minute": 3, "hour": 100, "windowS": 5, "job": 1000, "web": 20}`. Only tests/api/limits.ts sets it, on a serve of its own. Production configuration never sets it. Suites that write in bulk as one account lift that account's caps through the administrator's form (tests/api/unthrottle.ts), so every other account runs on the defaults.
 
 ## gh (the GitHub CLI)
 
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
 its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`.
 
-**Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.mjs` downloads it from GitHub's release
+**Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.ts` downloads it from GitHub's release
 downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
 else `$XDG_CACHE_HOME/githost-gh`, else `~/.cache/githost-gh`, and never committed.
 
@@ -2065,7 +2100,7 @@ and the resulting state over REST:
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
 anything not in the catalog. `/api/graphql` serves this subset of GitHub's schema, so a gh upgrade
 that changes a query shows up as a failing test, not as a surprise in use. To move the pin, change
-`tests/gh/fetch-gh.mjs`, run `node tests/gh/run.mjs --serve --record`, and review the catalog diff.
+`tests/gh/fetch-gh.ts`, run `node tests/gh/run.ts --serve --record`, and review the catalog diff.
 
 ### Not supported
 
@@ -2118,7 +2153,7 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 | Worst-case subrequests: authorize (1 + 2 per repository) plus each route the query can reach, at that route's audited ceiling (`api/graphql/sources.ts`) | ≤ 10 (the program holds every route to 10 of the 16-subrequest budget) | `RESOURCE_LIMITS_EXCEEDED` |
 | A field that needs its own route call (comments, reviews, a pull request's merge state, status checks) under a list of more than one object | refused | `RESOURCE_LIMITS_EXCEEDED` |
 
-So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.mjs holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
+So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.ts holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
 A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a GitHost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
@@ -2226,7 +2261,7 @@ leave it off, and then it is a 404). Administrator token. From then on the host'
 seeded events, ref updates, reviews and comments carry times spread over the past week in story
 order instead of all reading "just now". Process-wide and meant for a serial seed, never for
 concurrent use. See `apps/gateway/src/devclock.ts`. Under the same switch, `GET /api/dev/r2?prefix=`
-lists up to 100 R2 keys under a prefix, with their `sizes` (tests/api/plans.mjs weighs a repository's packs with it).
+lists up to 100 R2 keys under a prefix, with their `sizes` (tests/api/plans.ts weighs a repository's packs with it).
 
 ## REST API v3 (GitHub's shapes)
 
@@ -2272,7 +2307,7 @@ const { data } = await gh.rest.repos.get({ owner: "acceptance", repo: "demo" });
 ```
 
 `gh`, the GitHub CLI: see [gh](#gh-the-github-cli) below. `gh api <full URL>` with
-`GH_ENTERPRISE_TOKEN` also works against a local host (`tests/api/v3.mjs` checks that).
+`GH_ENTERPRISE_TOKEN` also works against a local host (`tests/api/v3.ts` checks that).
 
 ### The caller
 

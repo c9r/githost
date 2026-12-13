@@ -28,11 +28,11 @@ const file = parts.at(-1)!;
   <div class="fh-title">
     <nav aria-label="Path" class="fh-path mono">
       <a href={treePath(repo, ref)}>{repo.split("/").at(-1)}</a>
-      {parts.slice(0, -1).map((p, i) => <><span class="sep" aria-hidden="true">/</span><a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a></>)}
-      <span class="sep" aria-hidden="true">/</span>
+      {parts.slice(0, -1).map((p, i) => <><span class="sep" aria-hidden="true">/</span><wbr /><a href={treePath(repo, ref, parts.slice(0, i + 1).join("/"))}>{p}</a></>)}
+      <span class="sep" aria-hidden="true">/</span><wbr />
     </nav>
     <h1 class="mono">{file}</h1>
-    <p class="fh-meta"><span class="ref">{refName(ref)}</span>{meta && <> · {meta}</>}</p>
+    <p class="fh-meta">{refName(ref) && <span class="ref"><span class="ref-t">{refName(ref)}</span></span>}{refName(ref) && meta && " · "}{meta}</p>
   </div>
   <div class="fh-actions">
     <nav class="subnav fh-views" aria-label="View">
@@ -55,13 +55,16 @@ const file = parts.at(-1)!;
     gap: var(--space-3) var(--space-5);
     margin-bottom: var(--space-4);
   }
-  .fh-title { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 0; min-width: 0; }
-  .fh-path { display: inline-flex; flex-wrap: wrap; align-items: baseline; font-size: var(--text-lg); color: var(--fg-muted); }
+  /* The path and the file's name are one line of text: it wraps between words like a sentence, so a
+     deep path on a phone never squeezes the name into a column. The segments touch, so each
+     separator is followed by a break opportunity (<wbr>): a deep path wraps after a "/". */
+  .fh-title { min-width: 0; font-size: var(--text-lg); }
+  .fh-path { display: inline; color: var(--fg-muted); }
   .fh-path a { color: var(--fg-muted); }
   .fh-path a:hover { color: var(--fg-accent); }
   .sep { padding: 0 0.35em; color: var(--fg-subtle); }
-  h1 { margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
-  .fh-meta { grid-column: 1 / -1; margin: var(--space-1) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  h1 { display: inline; margin: 0; font-size: var(--text-lg); font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
+  .fh-meta { margin: var(--space-1) 0 0; font-size: var(--text-meta); color: var(--fg-muted); }
   .fh-actions { display: flex; align-items: center; gap: var(--space-2); }
   .fh-actions .btn { font-size: var(--text-sm); }
 </style>

@@ -19,6 +19,7 @@
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
+// 0. tests/ui/inline-baseline.ts: no inline box with overflow (Safari lifts its text off the line).
 // 1. Self-test (tests/ui/selftest.mjs): a planted 1px shift, faint fill, misaligned name, ref,
 //    mark, count and icon, and a page wider than its viewport must each fail; clean controls pass.
 // 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
@@ -37,12 +38,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { startFakeRunner } from "../api/fake-runner.mjs";
+import { startFakeRunner } from "../api/fake-runner.ts";
 import { seedCi } from "../../scripts/seed-ci.ts";
 import { servePort } from "../port.ts";
 import { baselineRule, marginsRule, overflowRule } from "./rule.mjs";
 import { captures, compare, fullShot, normalize, normalized, openDetails, pack } from "./shoot.mjs";
 import { SELFTEST_CAPTURES, selfTest } from "./selftest.mjs";
+import { scan as inlineBaseline } from "./inline-baseline.ts";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
 
 const args = process.argv.slice(2);
@@ -50,6 +52,8 @@ const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : un
 const flag = (k) => args.includes(k);
 // The tree served and seeded: this one, or $UI_ROOT (ui-same serves an older tree with this harness).
 const root = process.env.UI_ROOT ? resolve(process.env.UI_ROOT) : join(dirname(fileURLToPath(import.meta.url)), "../..");
+// Its scripts: .ts since step 1 of the TypeScript change, .mjs in an older tree.
+const script = (name) => join(root, existsSync(join(root, `scripts/${name}.ts`)) ? `scripts/${name}.ts` : `scripts/${name}.mjs`);
 const BASELINES = opt("--baselines") ? resolve(opt("--baselines")) : join(root, "tests/ui/baselines");
 const EVERY_PAGE = flag("--every-page");
 const BASE_NAME = opt("--baselines") ? BASELINES : "tests/ui/baselines";
@@ -80,6 +84,9 @@ const PAGES = (s) => [
   // A required gate githost ran itself (app_id 15368) beside a reported check: ready to merge.
   { id: "pull-satisfied", path: `/acceptance/atlas/pull/${s.pulls.satisfied}` },
   { id: "code", path: "/acceptance/atlas" },
+  // A record repository's home (.githost/config), and a long notebook read as a document.
+  { id: "record", path: "/acceptance/orbit/record" },
+  { id: "notebook", path: "/acceptance/orbit/blob?ref=main&path=projects%2Fgeocoding%2Fnotebooks%2Flatency.md" },
   // Who works here, and for whom: every source, grouped (the code page's "Access" → Everyone with access).
   { id: "people", path: "/acceptance/atlas/people" },
   // A list with a labeled row (target sizes: a label in a title line).
@@ -143,6 +150,8 @@ for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]])
   process.once(sig, () => { closeBrowser().finally(() => process.exit(code)); });
 
 let failures = 0;
+// 0. Safari's baseline, read from the source (Chromium can't see it): no inline box clips its own text.
+for (const f of inlineBaseline()) { console.log(`FAIL inline-baseline: ${f.file}:${f.line} ${f.selector}: an inline box with overflow has its baseline at its bottom edge in Safari (docs/UI.md "Baselines")`); failures++; }
 try {
   const { chromium } = await import("playwright-core");
   browser = process.env.PROGRAM_BROWSER
@@ -161,7 +170,7 @@ try {
     const port = await servePort();
     BASE = `http://127.0.0.1:${port}`;
     runner = await startFakeRunner();
-    server = spawn(process.execPath, [join(root, "scripts/serve.ts")], {
+    server = spawn(process.execPath, [script("serve")], {
       cwd: root,
       env: { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_DEV_CLOCK: "1", RUNNER_URL: runner.url, INTERNAL_SECRET: runner.secret },
       stdio: ["ignore", "pipe", "pipe"],
@@ -180,7 +189,7 @@ try {
   if (!seedFile) {
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
     const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
-    const r = spawnSync(process.execPath, [join(root, "scripts/seed-demo.ts"), work], { env, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [script("seed-demo"), work], { env, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`seed failed:\n${r.stdout.split("\n").slice(-6).join("\n")}\n${r.stderr}`);
     seedFile = join(work, "seed.json");
     const demo = JSON.parse(readFileSync(seedFile, "utf8"));

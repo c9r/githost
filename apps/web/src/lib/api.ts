@@ -58,6 +58,8 @@ export type Decision = {
 /** GitHub's repository permissions for the viewer (platform; optional until it ships). */
 export interface RepoPermissions { admin: boolean; maintain: boolean; push: boolean; triage: boolean; pull: boolean }
 export interface RepoDetail {
+  /** Has `.githost/config` on the default branch, so a record (the Record tab). Absent until the platform sends it. */
+  record?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
   name: string;
@@ -375,8 +377,10 @@ export interface CodeSearch {
 
 // ---- CI: GitHub's actions / checks / statuses shapes (docs/API.md, "CI"), the fields the UI reads ----
 
-export type CiStatus = "queued" | "in_progress" | "waiting" | "pending" | "requested" | "completed";
-export type CiConclusion = "success" | "failure" | "cancelled" | "skipped" | "neutral" | "timed_out" | "action_required" | "stale" | null;
+// The step and its states live in ci.ts, which imports nothing: joblog.ts needs them, and its
+// tests run under Node without this module's Workers graph.
+import type { CiConclusion, CiStatus, CiStep } from "./ci";
+export type { CiConclusion, CiStatus, CiStep } from "./ci";
 export interface CiUser { login: string; type: "Bot" | "User" | string }
 export interface CiWorkflow { id: number; name: string; path: string }
 export interface CiRun {
@@ -406,7 +410,6 @@ export interface CiRun {
   /** Ours: no runner has taken this run yet; githost keeps trying. */
   waiting_for_runner?: { tries: number; next_try_at: string | null; last_error: string | null } | null;
 }
-export interface CiStep { number: number; name: string; status: CiStatus; conclusion: CiConclusion; started_at: string | null; completed_at: string | null }
 export interface CiJob {
   id: number;
   run_id: number;
@@ -728,6 +731,8 @@ export function api(session?: string | null, budget?: Budget, bookmarks?: Bookma
         if (e instanceof ApiError && e.status === 404 && /README/.test(e.message)) return null;
         throw e;
       }),
+    /** The record summary (docs/API.md "The record summary"): one Repo DO read; 404 without `.githost/`. */
+    record: (r: string) => call<import("./record").Record>("GET", `${repo(r)}/record`),
     blob: (r: string, q: { ref?: string; path: string }) => call<Blob>("GET", `${repo(r)}/blob`, q),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
     highlight: (r: string, q: { ref?: string; path: string }) => call<Highlight>("GET", `${repo(r)}/highlight`, q),

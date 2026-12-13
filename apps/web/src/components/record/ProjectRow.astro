@@ -1,0 +1,65 @@
+---
+/**
+ * A project on the Record home: its name and people, where it stands (the branch's status line
+ * while it has work not yet on the default branch; bylines aren't status), its plan, then its branch and latest change. On phones the people
+ * show 2, then "+n" (all of them are in the name's title and on wider screens).
+ */
+import Icon from "../Icon.astro";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+import { blobPath, commitPath, comparePath, treePath } from "../../lib/format";
+import { isByline, plain, shortRef, whoName, type RecordProject } from "../../lib/record";
+
+interface Props {
+  repo: string;
+  /** The default branch's short name. */
+  base: string;
+  project: RecordProject;
+}
+const { repo, base, project: p } = Astro.props;
+const last = p.last ?? p.branch?.last ?? null;
+// The branch's own status while it has work not yet on the default branch, else the default branch's.
+const lines = p.branch && (p.branch.ahead > 0 || p.branch.capped) ? [p.branch.status_line, p.status_line] : [p.status_line];
+const line = lines.find((l) => l && !isByline(l)) ?? null;
+const ahead = (n: number, capped: boolean) => (capped ? "1000+" : String(n));
+const extra = Math.max(0, p.authors.length - 2);
+---
+<li class="box-row project">
+  <div class="p-head">
+    <a class="p-name" href={treePath(repo, base, p.path)}><Icon name="file-directory-fill" class="dir-icon" />{p.name}</a>
+    <span class="people" title={p.authors.map(whoName).join(", ")}>
+      {p.authors.map((a, i) => <span class:list={["person", { later: i >= 2 }]}><Who name={whoName(a)} kind={a.kind === "unknown" ? null : a.kind} forWhom={a.owner} link={false} /></span>)}
+      {extra > 0 && <span class="small muted extra" aria-hidden="true">+{extra}</span>}
+    </span>
+  </div>
+  {line && <p class="p-status clamp">{plain(line)}</p>}
+  {p.plan && <p class="p-plan small"><span class="muted">Plan:</span> <a href={blobPath(repo, base, p.plan.path)}>{plain(p.plan.heading)}</a></p>}
+  <p class="small muted p-last">
+    {p.branch ? (
+      <>
+        <a href={comparePath(repo, base, shortRef(p.branch.name))}>{shortRef(p.branch.name).replace(/^project\//, "")}</a>{(p.branch.ahead > 0 || p.branch.capped) && `, ${ahead(p.branch.ahead, p.branch.capped)} not yet on ${base}`}
+        {" · "}
+      </>
+    ) : null}
+    {last?.subject && <a class="subject" href={commitPath(repo, last.sha)}>{last.subject}</a>}
+    {last && <>{last.subject && " · "}<Time at={Date.parse(last.date)} /></>}
+  </p>
+</li>
+<style>
+  .project { display: block; }
+  .p-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .p-name { font-weight: 600; }
+  /* The icon's middle on the name's cap-height middle, as the system's leading icons (components.css). */
+  .p-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); }
+  .p-name :global(.dir-icon) { color: var(--fg-muted); }
+  .people { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
+  .extra { display: none; }
+  .p-status { margin: var(--space-1) 0 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .p-plan { margin: var(--space-1) 0 0; }
+  .p-last { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+  .subject { color: inherit; }
+  @media (max-width: 47.99rem) {
+    .person.later { display: none; }
+    .extra { display: inline; }
+  }
+</style>

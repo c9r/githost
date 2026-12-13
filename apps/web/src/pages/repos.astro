@@ -29,19 +29,22 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
       {sorted.length === 0 ? (
-        <p class="rp-empty">No repositories yet. An administrator creates them through the API.</p>
+        <div class="rp-empty">
+          <p>No repositories yet. <a href="/new">New repository</a></p>
+          <p class="small muted">Agents create them through the API: <code>POST /user/repos</code>.</p>
+        </div>
       ) : (
         <ul class="rp-sheet">
           {sorted.map((r) => (
             <li class="rp-row">
               <span class="rp-icon"><Icon name="repo" /></span>
               <div class="rp-body">
-                <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm">you: {ROLE[r.role] ?? r.role}</Label></p>
+                <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> <Label size="sm" title="Your role in this repository"><span class="sr-only">Your role: </span>{ROLE[r.role] ?? r.role}</Label></p>
                 <p class="rp-meta">
                   {r.lastPush ? (
-                    <><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}>{refName(r.lastPush.ref)}</span></span> <Time at={r.lastPush.at} /></>
+                    <><Who name={r.lastPush.agent} kind={kinds.get(r.lastPush.agent) ?? "agent"} size={16} /> <span>pushed to <span class="ref" title={r.lastPush.ref}><span class="ref-t">{refName(r.lastPush.ref)}</span></span></span> <Time at={r.lastPush.at} /></>
                   ) : <span>Nothing pushed yet</span>}
-                  {r.defaultBranch && r.lastPush && refName(r.defaultBranch) !== refName(r.lastPush.ref) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}>{refName(r.defaultBranch)}</span></span>}
+                  {r.defaultBranch && r.lastPush && refName(r.defaultBranch) !== refName(r.lastPush.ref) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{refName(r.defaultBranch)}</span></span></span>}
                   {r.refs > 1 && <span class="rp-dot">{plural(r.refs, "ref")}</span>}
                 </p>
               </div>
@@ -159,6 +162,8 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
   .rp-none {
     color: var(--fg-subtle);
   }
+  .rp-empty p { margin: 0; }
+  .rp-empty p + p { margin-top: var(--space-2); }
   .rp-empty {
     margin: 0;
     padding: var(--space-6) var(--card-pad);

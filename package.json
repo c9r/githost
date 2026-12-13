@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=26"
+    "node": "^24.15.0 || >=26.0.0"
   },
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "postinstall": "cargo fetch --locked && node scripts/build.ts --prebuild",
     "build": "node scripts/build.ts",
@@ -13,23 +14,29 @@
     "deploy:dry-run": "node scripts/deploy-dry-run.ts",
     "backup": "node scripts/backup.ts",
     "selfhost": "node scripts/selfhost.ts",
-    "test:selfhost": "node tests/selfhost/run.mjs",
-    "test:api": "node tests/api/run.mjs --serve",
+    "test:selfhost": "node tests/selfhost/run.ts",
+    "test:api": "node tests/api/run.ts --serve",
     "typecheck": "tsc -p . && pnpm -r typecheck",
     "test": "cargo test --workspace && pnpm -r test",
-    "test:web": "node tests/web/run.mjs --serve",
-    "test:serve": "node tests/serve/run.mjs",
+    "test:web": "node tests/web/run.ts --serve",
+    "test:serve": "node tests/serve/run.ts",
     "demo:seed": "node scripts/seed-demo.ts",
     "ui:shots": "node scripts/ui-shots.ts --shoot",
     "test:ui": "node tests/ui/run.mjs --serve --all-pages",
     "ui:rule": "node tests/ui/run.mjs --serve --rule all",
     "ui:baselines": "node tests/ui/run.mjs --serve --update",
-    "ui:same": "node scripts/ui-same.ts"
+    "ui:same": "node scripts/ui-same.ts",
+    "lint": "oxlint",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
   },
   "devDependencies": {
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
-    "@types/node": "26.6.12",
+    "@types/node": "24.19.5",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
     "pixelmatch": "^7.2.0",
     "playwright-core": "^1.65.2",
     "pngjs": "^7.0.0",

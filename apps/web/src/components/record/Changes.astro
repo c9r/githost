@@ -1,0 +1,47 @@
+---
+/**
+ * Latest changes on the Record home: the record summary's activity, grouped by project (else the
+ * branch), newest project first. Each project shows its 3 newest changes, and the rest behind
+ * "n more in <project>", so every active project gets a line. Who is the commit author.
+ */
+import ChangePeople from "./ChangePeople.astro";
+import { shortRef, type RecordActivity } from "../../lib/record";
+
+interface Props {
+  repo: string;
+  rows: RecordActivity[];
+  /** The default branch's short name; its changes belong to the root project, `root`. */
+  base: string;
+  root: string;
+}
+const { repo, rows, base, root } = Astro.props;
+const PER_PROJECT = 3;
+const place = (branch: string) => {
+  const b = shortRef(branch);
+  if (b === base) return root;
+  return b.startsWith("project/") ? b.slice("project/".length) : b;
+};
+const groups = new Map<string, RecordActivity[]>();
+for (const r of rows) groups.set(place(r.branch), [...(groups.get(place(r.branch)) ?? []), r]);
+---
+<ul class="changes">
+  {[...groups].map(([where, mine]) => (
+    <li class="change-group">
+      <h3 class="change-where">{where}</h3>
+      <ChangePeople repo={repo} rows={mine.slice(0, PER_PROJECT)} />
+      {mine.length > PER_PROJECT && (
+        <details class="change-more">
+          <summary class="small">{mine.length - PER_PROJECT} more in {where}</summary>
+          <ChangePeople repo={repo} rows={mine.slice(PER_PROJECT)} />
+        </details>
+      )}
+    </li>
+  ))}
+</ul>
+<style>
+  .changes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); }
+  .change-where { font-size: var(--text-body, 1rem); margin: 0 0 var(--space-2); }
+  .change-more { margin-top: var(--space-2); }
+  .change-more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-1); }
+  .change-more > :global(.change-people) { margin-top: var(--space-2); }
+</style>
