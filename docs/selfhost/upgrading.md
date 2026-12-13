@@ -10,13 +10,13 @@ This page is for whoever runs an instance: how to move it to a new release, what
 
 ## Upgrades
 
-GitHost will be released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [the changelog](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
+GitHost is released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [CHANGELOG.md](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
 
-There are no tags yet. Until the first one, deploy `main` and upgrade with `git pull` instead of checking out a tag. With tags, an upgrade is:
+An upgrade is:
 
 ```sh
 git fetch --tags
-git checkout v0.4.0
+git checkout <tag>        # the release you're moving to; git tag --sort=-v:refname | head -1 names the newest
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
 pnpm selfhost
 ```
@@ -26,6 +26,8 @@ That's the whole upgrade. `pnpm selfhost` creates whatever the new release needs
 **Required stops.** Some releases must run before you go past them, because a later release can no longer read what they migrate. The first is **v0.1.0**: v0.2.0 deletes a Durable Object class whose data v0.1.0 moves. The second is **v0.2.0**: v0.3.0 drops the directory's copies that v0.2.0 stops reading. To go from before a stop to past it, run `pnpm selfhost` at the stop first, then check out the release you want and run it again. CHANGELOG.md marks each stop, and `scripts/selfhost/stops.ts` lists them.
 
 You don't need to keep track yourself. After each deploy, `pnpm selfhost` records the version it deployed in the instance's own R2 bucket (`selfhost/deployed.json`): the release tag if your checkout is exactly on one, or else the commit. Before it deploys anything, it reads that record and refuses to skip a stop, telling you which release to run first. A new instance has nothing to skip. An instance last deployed before versions were recorded has no record. If it already runs the stop or later, say so once with `--deployed v0.1.0`. Otherwise, run the stop first.
+
+**Logins a release reserves.** A release can reserve a new top-level path for githost's own pages, and with it a login no account may take. If an account on your instance already has it, githost treats that login as no account's after the upgrade: the account and its repositories answer 404 in the browser, the API and git, and it can't sign in. Its data stays stored. Before it deploys anything, `pnpm selfhost` looks for such accounts (one query on the accounts database) and refuses, naming each one. githost has no rename yet, so tell their owners and move what they need to an account with another login (clone the repositories and push them there), then rerun with `--accept-reserved`. CHANGELOG.md flags each newly reserved login as an **Action**.
 
 **Resources a release stops using** (the first: the `githost-index` D1 database after v0.2.0) aren't deleted for you. After each run, `pnpm selfhost` lists any D1 database or queue the instance used before and this release doesn't: "No longer used by this release: githost-index (D1)". Back up what you want to keep (`pnpm exec wrangler d1 export githost-index --remote --output githost-index.sql` in `apps/gateway`; with a prefix, the name is `<prefix>-index`, as listed), then run `pnpm selfhost --prune`. It deletes exactly the listed ones after you confirm, or with `--yes`. It only ever considers what this instance used, never other names with the same prefix.
 
