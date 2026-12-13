@@ -17,7 +17,7 @@ import type { EventPage, GitEvent, IndexedReview, Kind } from "../lib/api";
 import type { Pull } from "../lib/collab";
 import { agentPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
-import { SEEN_COOKIE, flash } from "../lib/page";
+import { FEED_MARK, flash } from "../lib/page";
 
 const { api, me } = Astro.locals;
 const note = flash(Astro.url);
@@ -71,10 +71,23 @@ const motion = blocked.length + onAuthor.length;
 // becomes one muted line after them. With nothing open at all it stays, with how to open one.
 const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor.length === 0);
 
-// Since you last looked: the feed after the cursor remembered in a cookie.
-const seen = Astro.cookies.get(SEEN_COOKIE)?.value;
+// Since you last looked: the person's own read marker (FEED_MARK), kept server-side so a phone and a
+// laptop share one place. PUT with at 0 reads it without moving it (markers only move forward); a
+// marker at 0 is one never set. The feed is the newest 500, those after the marker shown; with no
+// marker, the newest 200.
 const empty: EventPage = { events: [], cursor: "" };
-const feed = await (seen ? api.events({ after: seen, limit: 500 }) : api.events({ last: 200 })).catch(() => empty);
+const [recent, seen] = await Promise.all([
+  api.events({ last: 500 }).catch(() => empty),
+  me !== null
+    ? api
+        .mark(FEED_MARK, 0)
+        .then((p) => (p === null ? undefined : Date.parse(p)))
+        .then((at) => (at !== undefined && at > 0 ? at : undefined))
+        .catch((e): undefined => (console.warn("feed mark:", e instanceof Error ? e.message : e), undefined))
+    : Promise.resolve(undefined),
+]);
+const feed: EventPage = { ...recent, events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events.slice(-200) };
+const newest = Math.max(0, ...recent.events.map((e) => e.at));
 const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
 for (const e of feed.events) {
   // The merge queue's temporary branches move on the enqueuer's behalf, not as their pushes;
@@ -145,15 +158,15 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
           <h2 id="since-h">Agent activity</h2>
           <div class="sec-acts">
             <a class="see-all" href="/activity">All activity</a>
-            {feed.cursor && byAgent.size > 0 && (
+            {newest > 0 && byAgent.size > 0 && (
               <form method="post" action="/seen">
-                <input type="hidden" name="cursor" value={feed.cursor} />
+                <input type="hidden" name="at" value={String(newest)} />
                 <button class="btn btn-sm" type="submit">Mark all as read</button>
               </form>
             )}
           </div>
         </div>
-        {summary.length === 0 ? <p class="blankslate inline">{seen ? "Nothing new since your last visit." : "No activity yet."}</p> : (
+        {summary.length === 0 ? <p class="blankslate inline">{seen !== undefined ? "Nothing new since your last visit." : "No activity yet."}</p> : (
           <ul class="sheet">
             {summary.map((a) => (
               <li class="event item-row roomy ov-agent">
