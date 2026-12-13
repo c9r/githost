@@ -659,7 +659,12 @@ try {
     async () => {
       const f = await toCallback("google", "bob");
       const u = new URL(f.callback);
-      u.searchParams.set("state", "x" + u.searchParams.get("state")!.slice(1));
+      // A different first character: "x" over a state that starts with "x" would change nothing.
+      const st = u.searchParams.get("state") ?? "";
+      u.searchParams.set(
+        "state",
+        (st.startsWith("x") ? "y" : "x") + st.slice(1),
+      );
       let r = await req("GET", u.toString(), { jar: f.jar });
       expect(loc(r) === "/signin?error=state", `tampered: ${loc(r)}`);
       const g = await toCallback("google", "bob");
