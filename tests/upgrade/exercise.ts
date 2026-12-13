@@ -1,7 +1,7 @@
-// After an upgrade, the host still takes writes on the state it upgraded (tests/upgrade/run.mjs):
+// After an upgrade, the host still takes writes on the state it upgraded (tests/upgrade/run.ts):
 // a push to a seeded repository, attributed in its log; a comment on a seeded issue; a new pull
 // request whose number follows the seeded ones; and a new agent and repository, whose Durable
-// Objects this code makes fresh (schema.mjs compares them with the upgraded ones).
+// Objects this code makes fresh (schema.ts compares them with the upgraded ones).
 // Returns problems as readable lines ([] when all is well).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";

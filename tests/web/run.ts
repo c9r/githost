@@ -2,8 +2,8 @@
 // End to end through the web UI against the real host: seed with the API and real git, then
 // sign in, read every page, and comment, reject, approve and merge through the UI's own forms,
 // checking the results through the API. Every page must be axe-clean (jsdom; WCAG 2.2 A/AA).
-//   [PORT=<port>] node tests/web/run.mjs --serve   (starts the host on PORT, or a free port)
-//   PORT=8795 ACCEPTANCE_TOKEN=t node tests/web/run.mjs   (against a host already running)
+//   [PORT=<port>] node tests/web/run.ts --serve   (starts the host on PORT, or a free port)
+//   PORT=8795 ACCEPTANCE_TOKEN=t node tests/web/run.ts   (against a host already running)
 import { execFile, spawn } from "node:child_process";
 import { createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { startFakeRunner } from "../api/fake-runner.ts";
 import { servePort } from "../port.ts";
-import { budgetRecorder } from "./budget.mjs";
+import { budgetRecorder } from "./budget.ts";
 
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8795);

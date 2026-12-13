@@ -1,4 +1,4 @@
-// Schema drift (tests/upgrade/run.mjs): in a state this code has served, every Durable Object of a
+// Schema drift (tests/upgrade/run.ts): in a state this code has served, every Durable Object of a
 // class that has applied the same migrations must have the same tables, columns and indexes,
 // whether the object was made by this code or upgraded from the baseline's. A difference means a
 // migration that has shipped was edited (a fresh object runs the new text, an old one never will),
