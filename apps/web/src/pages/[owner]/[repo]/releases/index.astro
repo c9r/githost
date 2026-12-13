@@ -45,7 +45,7 @@ const latest = pageNo === 1 ? items.find((r) => !r.draft && !r.prerelease)?.id :
                 {r.published_at ? <>released <Time at={Date.parse(r.published_at)} /></> : <>drafted <Time at={Date.parse(r.created_at)} /></>}
               </p>
             </header>
-            {r.body_html ? <div class="markdown panel-pad rel-body" set:html={nested(r.body_html)} /> : <p class="panel-pad muted small">No release notes.</p>}
+            {r.body_html ? <div class="markdown panel-pad rel-body" set:html={nested(r.body_html, 2)} /> : <p class="panel-pad muted small">No release notes.</p>}
             <footer class="panel-pad small rel-foot">
               <a href={`${releasePath(name, r.tag_name)}#assets`}>{plural(r.assets.length + (r.draft ? 0 : 2), "asset")}</a>
               {!r.draft && <span class="muted"> (including the source code archives)</span>}
