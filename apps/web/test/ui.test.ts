@@ -190,6 +190,10 @@ before(async () => {
         WRANGLER_SEND_METRICS: "false",
         WRANGLER_LOG_PATH: join(state, "logs"),
         XDG_CONFIG_HOME: join(state, "config"),
+        // No network, as scripts/serve.ts: no banner update check, and no fetch of the `Request.cf`
+        // object from workers.cloudflare.com, which waits up to 3 s on each start where it's refused.
+        WRANGLER_HIDE_BANNER: "true",
+        CLOUDFLARE_CF_FETCH_ENABLED: "false",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
