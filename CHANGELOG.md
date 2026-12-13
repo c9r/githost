@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** the record's `issues.for_you` lists the viewer's open issues assigned to them (`assignees`, and the board's column, or `state`, not `done`), on the root's page and a project's; `places` names the `issues` and `decisions` folders. No action needed.
 - **Action — accounts:** `docs` is now a reserved login, because every instance serves its documentation at `/docs`. If an account on your instance holds it, it answers 404 in the browser, the API and git after the upgrade and can't sign in; its data stays stored. `pnpm selfhost` names such an account and refuses until you've moved what it needs and rerun with `--accept-reserved` (see docs/selfhost/upgrading.md, "Logins a release reserves").
 - **UI:** the documentation is served at `/docs`, readable signed out: each page from `docs/` with a sidebar by section, an on-page contents column, previous and next, and screenshots in the reader's light or dark theme. Search is at `/docs/search` and works without JavaScript. A docs page makes no API call. Error messages and empty states link to their page. `documentation_url` in API errors points at this instance's `/docs`. No action needed.
 

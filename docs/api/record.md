@@ -192,7 +192,8 @@ type Project = {
   below: number;                                  // projects below it, at any depth
 };
 type Record = {
-  places: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null };  // as .githost/config gives them
+  places: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null;
+            issues: string | null; decisions: string | null };  // as .githost/config gives them (issues, decisions: the folder, slashes trimmed)
   config_error: string | null;
   config_warnings: string[];
   pending: boolean;            // true until the first compute: everything else is empty
@@ -218,6 +219,7 @@ type Record = {
   for_you: { path: string; branch: string; project: string | null; line: number; text: string;
              last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
   decisions: Decisions | null;   // the page's project and below; null without `decisions:` (see "Decisions")
+  issues: { for_you: Card[] } | null;   // open issues assigned to this viewer, the page's project and below; null without `issues:` (see the board)
 };
 ```
 
@@ -260,6 +262,12 @@ An issue's project is the project whose issue folder holds the file, so a board 
 rolls up its issues and those of every project below it. Card fields have fixed front-matter
 names: `title` (else the file's first heading, else its name), `assignees` and `labels` (a string
 or a list). 404 without `issues:` and `board: {column, order}`, or when `project` names no project.
+
+**Assigned to you.** The record's `issues.for_you` lists the viewer's open issues in the page's
+project and below: `assignees` names them (case aside, and a leading `@` allowed), and the
+board's column key (`state` without a board) isn't `done`. At most 20, newest first, as cards.
+Any viewer who can read the repository gets their own; an anonymous one gets none. An issue
+leaves the list when its column becomes `done` or it's reassigned, on the next push's diff.
 
 ```ts
 type Card = { path: string; project: string; title: string; column: string | null; rank: string | null;

@@ -51,6 +51,7 @@ interface Card {
   path: string;
   project: string;
   title: string;
+  column: string | null;
   rank: string | null;
   assignees: string[];
   labels: string[];
@@ -100,6 +101,7 @@ interface ForYou {
 /** GET /api/repos/:repo/record (docs/api/record.md "Record"). */
 interface Record_ {
   pending?: boolean;
+  issues: { for_you: Card[] } | null;
   built_from: string;
   branches_total: number;
   ref: string;
@@ -109,6 +111,8 @@ interface Record_ {
     include: string[];
     exclude: string[];
     branch: string | null;
+    issues: string | null;
+    decisions: string | null;
   };
   config_error: string | null;
   config_warnings: string[];
@@ -257,6 +261,8 @@ export async function run(t: Helpers) {
             include: [],
             exclude: [],
             branch: "project/{name}",
+            issues: null,
+            decisions: null,
           },
           null,
           [],
@@ -624,7 +630,7 @@ export async function run(t: Helpers) {
       );
       issue(
         "projects/beta/issues/b-1.md",
-        "state: doing\nrank: a0",
+        `state: doing\nrank: a0\nassignees: ["@${kim.name.toUpperCase()}"]`,
         "# Measure the gauge\n",
       );
       issue(
@@ -643,6 +649,26 @@ export async function run(t: Helpers) {
         )
       ).json!;
       eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
+      const assigned = async (auth?: string, p?: string) =>
+        (
+          await ok<Record_>(
+            "GET",
+            `${path}${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+            auth === undefined ? undefined : { auth },
+          )
+        ).issues;
+      eq(
+        (await assigned(bearer(kim)))?.for_you.map((c) => [c.path, c.column]),
+        [["projects/beta/issues/b-1.md", "doing"]],
+        "kim's open issue is in kim's For you (the @ and the case aside)",
+      );
+      eq(
+        (await assigned(bearer(kim), "projects/beta"))?.for_you.length,
+        1,
+        "and on beta's page",
+      );
+      eq((await assigned())?.for_you, [], "not in the administrator's");
+      eq((await rec()).places.issues, "issues", "places name the issue folder");
       const cols = (x: Board) =>
         x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
       eq(
@@ -682,8 +708,13 @@ export async function run(t: Helpers) {
         404,
         "an outsider doesn't",
       );
-      // A drag: one issue's rank and column change; the next push's diff moves it.
+      // A drag: one issue's rank and column change; the next push's diff moves it. Kim's is done.
       issue("issues/root-1.md", "title: Name the host\nstate: doing\nrank: Zz");
+      issue(
+        "projects/beta/issues/b-1.md",
+        `state: done\nrank: a0\nassignees: ["@${kim.name.toUpperCase()}"]`,
+        "# Measure the gauge\n",
+      );
       const i2 = await commit("move: name the host", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
       const b2 = (
@@ -694,8 +725,13 @@ export async function run(t: Helpers) {
         )
       ).json!;
       eq(
+        (await assigned(bearer(kim)))?.for_you,
+        [],
+        "done, it leaves kim's For you",
+      );
+      eq(
         b2.columns.find((c) => c.value === "doing")!.cards.map((k) => k.title),
-        ["Name the host", "Measure the gauge"],
+        ["Name the host"],
         "moved, and ranked first (Zz < a0)",
       );
       eq(
