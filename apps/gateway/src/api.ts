@@ -10,7 +10,7 @@ import {
   inRepository,
 } from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
-import { codeEngine } from "./code/engine";
+import { codeEngine, strangerReads } from "./code/engine";
 import { teamsOf } from "./pulls/owners";
 import { importRoutes } from "./imports";
 // The JSON API for people and agents: docs/API.md.
@@ -822,19 +822,22 @@ async function repoRoutes(
     const d = c.auth.can("contents:read");
     if (!d.ok) fail(d.status, d.reason);
   }
-  const code = await codeApi(
-    req,
-    {
-      env,
-      repo: c.repo,
-      key: c.key,
-      stub: c.stub,
-      state: (names) =>
-        names !== undefined ? c.stub.stateFor(names) : state(c),
-      isProtected: (ref) => matchesAny(ref, c.auth.policy?.protected ?? []),
-    },
-    url,
-    rest,
+  // A stranger's by-commit code reads come from the engine cache (code/engine.ts).
+  const code = await strangerReads(c.auth.subject.type === "Anonymous", () =>
+    codeApi(
+      req,
+      {
+        env,
+        repo: c.repo,
+        key: c.key,
+        stub: c.stub,
+        state: (names) =>
+          names !== undefined ? c.stub.stateFor(names) : state(c),
+        isProtected: (ref) => matchesAny(ref, c.auth.policy?.protected ?? []),
+      },
+      url,
+      rest,
+    ),
   );
   if (code !== null) return code;
   if (a === "events" && b === undefined && m === "GET")
