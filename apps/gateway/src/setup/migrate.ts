@@ -23,12 +23,14 @@ export async function setupRoute(
   url: URL,
 ): Promise<Response> {
   const notFound = () => json({ error: "not found" }, 404);
-  if (!env.SETUP_TOKEN) return notFound();
+  // No token, or an empty one, is no door (as ACCEPTANCE_TOKEN): never a token that matches "".
+  const token = env.SETUP_TOKEN ?? "";
+  if (token === "") return notFound();
   const bearer =
     /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? "";
-  if (!timingSafeEqual(bearer, env.SETUP_TOKEN)) return notFound();
+  if (!timingSafeEqual(bearer, token)) return notFound();
   // After the compare, so the expiry check can't tell anyone anything about the token.
-  const expires = Number(/^(\d+)\./.exec(env.SETUP_TOKEN)?.[1]);
+  const expires = Number(/^(\d+)\./.exec(token)?.[1]);
   if (!Number.isFinite(expires) || Date.now() > expires) return notFound();
   if (url.pathname !== "/-/setup/migrate" || req.method !== "POST")
     return notFound();
