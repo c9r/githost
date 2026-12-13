@@ -63,13 +63,14 @@ async function branchOf(
   c: V3Ctx,
   branch: unknown,
 ): Promise<{ ref: string; tip: string }> {
-  if (branch !== undefined && (typeof branch !== "string" || !branch))
+  if (branch !== undefined && (typeof branch !== "string" || branch === ""))
     ghFail(422, "branch must be a branch name");
   const name =
-    typeof branch === "string" ? branch.replace(/^refs\/heads\//, "") : null;
-  const s = await c.repo.stateFor([name ? `refs/heads/${name}` : null]);
-  const ref = name ? `refs/heads/${name}` : s.head;
-  if (!ref) return ghFail(404, "Branch not found");
+    typeof branch === "string" ? branch.replace(/^refs\/heads\//, "") : "";
+  const named = name !== "" ? `refs/heads/${name}` : null;
+  const s = await c.repo.stateFor([named]);
+  const ref = named ?? s.head;
+  if (ref === null) return ghFail(404, "Branch not found");
   return { ref, tip: s.refs.find((r) => r.name === ref)?.oid ?? ZERO_ID };
 }
 
@@ -79,12 +80,12 @@ async function newBranchOf(
   branch: unknown,
   from: unknown,
 ): Promise<{ ref: string; tip: string; from: string }> {
-  if (typeof from !== "string" || !from)
-    ghFail(422, "from must be a branch name or a commit id");
-  if (typeof branch !== "string" || !branch)
-    ghFail(422, "from needs branch: the new branch's name");
-  const name = (branch as string).replace(/^refs\/heads\//, "");
-  const src = (from as string).replace(/^refs\/heads\//, "");
+  if (typeof from !== "string" || from === "")
+    return ghFail(422, "from must be a branch name or a commit id");
+  if (typeof branch !== "string" || branch === "")
+    return ghFail(422, "from needs branch: the new branch's name");
+  const name = branch.replace(/^refs\/heads\//, "");
+  const src = from.replace(/^refs\/heads\//, "");
   const ref = `refs/heads/${name}`;
   const isSha = SHA.test(src);
   const s = await c.repo.stateFor([
@@ -99,7 +100,7 @@ async function newBranchOf(
   const at = isSha
     ? src
     : s.refs.find((r) => r.name === `refs/heads/${src}`)?.oid;
-  if (!at) return ghFail(404, `from: no branch ${src}`);
+  if (at === undefined) return ghFail(404, `from: no branch ${src}`);
   return { ref, tip: ZERO_ID, from: at };
 }
 
@@ -111,16 +112,17 @@ function mayCommit(c: V3Ctx, ref: string, tip: string): void {
     c.auth as Authorized,
     "commit",
   );
-  if (d.error) ghFail(403, d.error);
-  const rule = c.policy ? protectionOf(c.policy, ref) : null;
-  const refused = rule
-    ? protectedPush({ ref, old: tip, new: "1".repeat(40) }, rule, {
-        ref,
-        forced: false,
-        merges: false,
-      })
-    : null;
-  if (refused) ghFail(422, refused);
+  if (d.error !== null) ghFail(403, d.error);
+  const rule = c.policy !== null ? protectionOf(c.policy, ref) : null;
+  const refused =
+    rule !== null
+      ? protectedPush({ ref, old: tip, new: "1".repeat(40) }, rule, {
+          ref,
+          forced: false,
+          merges: false,
+        })
+      : null;
+  if (refused !== null) ghFail(422, refused);
 }
 
 const actorOf = (c: V3Ctx): Actor => ({ repo: c.full!.handle, ...c.actor });
@@ -132,7 +134,7 @@ async function commit(c: V3Ctx, req: CommitRequest): Promise<CommitResult> {
 
 const message = (v: unknown, fallback: string): string => {
   if (v === undefined) return fallback;
-  if (typeof v !== "string" || !v.trim())
+  if (typeof v !== "string" || v.trim() === "")
     return ghFail(422, "message must be a non-empty string");
   return v.endsWith("\n") ? v : `${v}\n`;
 };
@@ -157,20 +159,21 @@ const commitOut = (c: V3Ctx, oid: string, tree: string, msg: string) => ({
  */
 async function postFiles(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
-  if (!Array.isArray(b.edits) || !b.edits.length)
+  const listed = b.edits;
+  if (!Array.isArray(listed) || listed.length === 0)
     return ghError(422, "edits must be a non-empty list");
-  const edits: FileEdit[] = b.edits.map((e: unknown, i: number) => {
-    if (!e || typeof e !== "object")
+  const edits: FileEdit[] = listed.map((e: unknown, i: number) => {
+    if (typeof e !== "object" || e === null)
       return ghFail(422, `edits[${i}] must be an object`);
     const o = e as Record<string, unknown>;
     if (typeof o.path !== "string")
       return ghFail(422, `edits[${i}].path must be a string`);
-    const given = [
+    const supplied = [
       o.content !== undefined,
       o.content_base64 !== undefined,
       o.delete === true,
     ].filter(Boolean).length;
-    if (given !== 1)
+    if (supplied !== 1)
       return ghFail(
         422,
         `edits[${i}] needs exactly one of content, content_base64 or delete: true`,
@@ -190,26 +193,27 @@ async function postFiles(c: V3Ctx): Promise<Response> {
     return {
       path: o.path,
       content,
-      ...(m ? { mode: m } : {}),
+      ...(m !== undefined ? { mode: m } : {}),
       ...(base !== undefined ? { base } : {}),
     };
   });
   // `from`: a new branch, `branch`, starting at a branch's tip or a commit, made by this commit.
   const start =
-    b.from === undefined ? null : await newBranchOf(c, b.branch, b.from);
+    b.from === undefined ? undefined : await newBranchOf(c, b.branch, b.from);
   const { ref, tip } = start ?? (await branchOf(c, b.branch));
   // With every edit's base given, the tip doesn't matter, so `expect` may be left out: the commit
   // goes on the tip now (the bases are checked against it).
   const based = edits.every((e) => e.base !== undefined);
-  const expect = start
-    ? b.expect === undefined || b.expect === null
-      ? null
-      : ghFail(422, "a new branch has no tip: leave expect out (or null)")
-    : b.expect === undefined && based
-      ? tip === ZERO_ID
+  const expect =
+    start !== undefined
+      ? b.expect === undefined || b.expect === null
         ? null
-        : tip
-      : sha(b.expect, "expect");
+        : ghFail(422, "a new branch has no tip: leave expect out (or null)")
+      : b.expect === undefined && based
+        ? tip === ZERO_ID
+          ? null
+          : tip
+        : sha(b.expect, "expect");
   if (expect === undefined)
     return ghError(
       422,
@@ -218,14 +222,14 @@ async function postFiles(c: V3Ctx): Promise<Response> {
   const [only] = edits;
   const msg = message(
     b.message,
-    `Edit ${edits.length === 1 && only ? only.path : `${edits.length} files`}\n`,
+    `Edit ${edits.length === 1 && only !== undefined ? only.path : `${edits.length} files`}\n`,
   );
   const r = await commit(c, {
     ref,
     expect,
     edits,
     message: msg,
-    ...(start ? { from: start.from } : {}),
+    ...(start !== undefined ? { from: start.from } : {}),
   });
   if ("ok" in r)
     return ghJson(
@@ -239,7 +243,7 @@ async function postFiles(c: V3Ctx): Promise<Response> {
   return ghError(
     r.status,
     r.error,
-    r.conflict
+    r.conflict !== undefined
       ? {
           tip: r.conflict.tip,
           conflicts: r.conflict.paths.map((p) => ({
@@ -282,7 +286,7 @@ const contentOut = (
 async function putContents(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   const path = param(c, "path");
-  if (typeof b.message !== "string" || !b.message.trim())
+  if (typeof b.message !== "string" || b.message.trim() === "")
     return ghError(422, 'Invalid request.\n\n"message" wasn\'t supplied.');
   if (typeof b.content !== "string")
     return ghError(422, 'Invalid request.\n\n"content" wasn\'t supplied.');
@@ -304,13 +308,13 @@ async function putContents(c: V3Ctx): Promise<Response> {
         content: contentOut(c, path, blob, ref, content.length),
         commit: commitOut(c, r.ok.commit, r.ok.tree, msg),
       },
-      base ? 200 : 201,
+      base !== null ? 200 : 201,
     );
   }
-  if (r.conflict?.paths.length && base === null)
+  const conflicted = (r.conflict?.paths.length ?? 0) > 0;
+  if (conflicted && base === null)
     return ghError(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
-  if (r.conflict?.paths.length)
-    return ghError(409, `${path} does not match ${base}`);
+  if (conflicted) return ghError(409, `${path} does not match ${base}`);
   return ghError(r.status, r.error);
 }
 
@@ -318,10 +322,11 @@ async function putContents(c: V3Ctx): Promise<Response> {
 async function deleteContents(c: V3Ctx): Promise<Response> {
   const b = await ghBody(c.req);
   const path = param(c, "path");
-  if (typeof b.message !== "string" || !b.message.trim())
+  if (typeof b.message !== "string" || b.message.trim() === "")
     return ghError(422, 'Invalid request.\n\n"message" wasn\'t supplied.');
   const base = sha(b.sha, "sha");
-  if (!base) return ghError(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
+  if (base === undefined || base === null)
+    return ghError(422, 'Invalid request.\n\n"sha" wasn\'t supplied.');
   const { ref, tip } = await branchOf(c, b.branch);
   if (tip === ZERO_ID) return ghError(404, "Branch not found");
   const msg = message(b.message, "");
@@ -336,9 +341,9 @@ async function deleteContents(c: V3Ctx): Promise<Response> {
       content: null,
       commit: commitOut(c, r.ok.commit, r.ok.tree, msg),
     });
-  if (r.conflict?.paths.some((p) => p.blob === null))
+  if (r.conflict?.paths.some((p) => p.blob === null) === true)
     return ghError(404, "Not Found");
-  if (r.conflict?.paths.length)
+  if ((r.conflict?.paths.length ?? 0) > 0)
     return ghError(409, `${path} does not match ${base}`);
   return ghError(
     r.status === 422 && /no file/.test(r.error) ? 404 : r.status,

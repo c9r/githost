@@ -25,7 +25,7 @@ const R = "/repos/:owner/:repo";
 const apiBase = (c: V3Ctx) =>
   `${c.origin}/api/v3/repos/${encodeURIComponent(c.full!.owner)}/${encodeURIComponent(c.full!.name)}`;
 const isProtected = (c: V3Ctx, ref: string) =>
-  Boolean(c.policy && protectionOf(c.policy, ref));
+  c.policy !== null && protectionOf(c.policy, ref) !== null;
 const branchOut = (c: V3Ctx, name: string, oid: string) => ({
   name,
   commit: { sha: oid, url: `${apiBase(c)}/commits/${oid}` },
@@ -59,7 +59,7 @@ async function getBranch(c: V3Ctx): Promise<Response> {
   const name = param(c, "branch");
   const s = await c.repo.state();
   const ref = s.refs.find((r) => r.name === `refs/heads/${name}`);
-  if (!ref) return ghError(404, "Branch not found");
+  if (ref === undefined) return ghError(404, "Branch not found");
   const self = `${apiBase(c)}/branches/${encodeURIComponent(name)}`;
   return ghJson({
     ...branchOut(c, name, ref.oid),
@@ -83,11 +83,11 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
   const ref = `refs/${rest}`;
   const s = await c.repo.state();
   const cur = s.refs.find((r) => r.name === ref);
-  if (!cur) return ghError(422, "Reference does not exist");
+  if (cur === undefined) return ghError(422, "Reference does not exist");
   const d = pushCheck({ ref, new: ZERO_ID }, c.auth as Authorized, undefined);
   // GitHub's message for a protected branch; our reason (which rule, what to do) as the hint.
   // A ref outside the caller's reach (a writer scoped to other refs) is a permission refusal: 403.
-  if (d.error)
+  if (d.error !== null)
     return isProtected(c, ref)
       ? ghError(422, "Cannot delete this protected branch", { hint: d.error })
       : ghError(403, d.error);
@@ -105,12 +105,12 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
         old: cur.oid,
         new: ZERO_ID,
         peeled: null,
-        ...(d.bypass ? { reason: "bypass" as const } : {}),
+        ...(d.bypass !== null ? { reason: "bypass" as const } : {}),
       },
     ],
     true,
   );
-  if (r?.error) return ghError(422, r.error);
+  if (r !== undefined && r.error !== null) return ghError(422, r.error);
   return new Response(null, { status: 204 });
 }
 

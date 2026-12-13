@@ -44,7 +44,7 @@ export async function codeJson<T>(
   payload: Record<string, unknown>,
 ): Promise<T> {
   const res = await codeEngine(env, repo, action, packs, payload);
-  const v = (await res.json()) as T & { error?: string };
+  const v = await res.json<T & { error?: string | undefined }>();
   if (res.status >= 400 && res.status < 500)
     throw new EngineError(res.status, v.error ?? "not found");
   if (!res.ok) throw new EngineError(502, `engine: ${v.error ?? res.status}`);
@@ -52,6 +52,14 @@ export async function codeJson<T>(
 }
 
 const HEX40 = /^[0-9a-f]{40}$/;
+
+/** A ref parameter that names nothing: absent or empty (both mean the default branch). */
+export const noRef = (ref: string | null): ref is "" | null =>
+  ref === null || ref === "";
+
+/** A response or R2 body is bytes; workers-types leaves the chunk type `any`. */
+export const bytesOf = (body: ReadableStream): ReadableStream<Uint8Array> =>
+  body as ReadableStream<Uint8Array>;
 
 /**
  * A ref name, short branch or tag name, or full commit id → the commit id (tags peeled).
@@ -61,20 +69,20 @@ export function resolveRef(
   s: RepoState,
   ref: string | null,
 ): { ref: string; oid: string } | null {
-  ref ??= s.head;
-  if (!ref) return null;
-  for (const name of [ref, `refs/heads/${ref}`, `refs/tags/${ref}`]) {
+  const want = ref ?? s.head;
+  if (noRef(want)) return null;
+  for (const name of [want, `refs/heads/${want}`, `refs/tags/${want}`]) {
     const r = s.refs.find((x) => x.name === name);
-    if (r) return { ref: name, oid: r.peeled ?? r.oid };
+    if (r !== undefined) return { ref: name, oid: r.peeled ?? r.oid };
   }
-  if (HEX40.test(ref)) return { ref, oid: ref };
+  if (HEX40.test(want)) return { ref: want, oid: want };
   // Abbreviated commit ids that a ref points at (refs only: no object lookup here).
-  if (/^[0-9a-f]{7,39}$/.test(ref)) {
+  if (/^[0-9a-f]{7,39}$/.test(want)) {
     const hits = new Set(
-      s.refs.map((x) => x.peeled ?? x.oid).filter((o) => o.startsWith(ref)),
+      s.refs.map((x) => x.peeled ?? x.oid).filter((o) => o.startsWith(want)),
     );
     const [oid] = hits;
-    if (hits.size === 1 && oid !== undefined) return { ref, oid };
+    if (hits.size === 1 && oid !== undefined) return { ref: want, oid };
   }
   return null;
 }
