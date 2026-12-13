@@ -153,9 +153,10 @@
   align-items: center;
   gap: var(--space-2);
 }
-/* Signed out: Sign in, then Get started, their words on one baseline. */
-.app-header-tools.signed-out,
-.header-account.signed-out {
+/* Signed out: Sign in, then Get started, their words on one baseline (a scoped search's icon, beside
+   them, centers with the group). */
+.app-header-tools > .signed-out {
+  display: flex;
   align-items: baseline;
   gap: var(--space-4);
 }
@@ -578,7 +579,7 @@ summary::-webkit-details-marker {
   .drawer {
     display: block;
   }
-  .sections {
+  .sections:not(.sections-out) {
     display: none;
   }
   .section-title {
@@ -598,6 +599,11 @@ summary::-webkit-details-marker {
   }
   .app-header-inner {
     padding-block: var(--space-2);
+  }
+  /* Signed out, Docs is a section link the bar's full height (its bar on the bottom border): no
+     padding around it, so the bar is as tall as the signed-in one and the docs' swap moves nothing. */
+  .app-header-inner:has(> .sections-out) {
+    padding-block: 0;
   }
 }
 @media (max-width: 23rem) {

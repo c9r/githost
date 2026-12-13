@@ -1296,6 +1296,30 @@ commit(
   ago(30),
 );
 git(S, "push", "-q", url("scout-notes", scout), "main");
+// A public repository of Rhea's, so a signed-out visitor has something to read (and search, scoped).
+await api(
+  "POST",
+  "/api/v3/user/repos",
+  {
+    name: "field-guide",
+    private: false,
+    description: "How the fleet's agents work, for anyone.",
+  },
+  human.token,
+);
+const FG = join(WORK, "field-guide");
+git(WORK, "init", "-q", "-b", "main", FG);
+commit(
+  FG,
+  human,
+  "Write the field guide",
+  {
+    "README.md":
+      "# field-guide\n\nHow the fleet's agents work: who does what, where the record lives, and how to ask them for something.\n",
+  },
+  ago(40),
+);
+git(FG, "push", "-q", url("rhea/field-guide", human), "main");
 await api(
   "POST",
   "/api/v3/user/agents",

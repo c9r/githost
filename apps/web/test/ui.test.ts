@@ -469,6 +469,13 @@ void describe("docs", () => {
       outHtml,
       /href="\/signin\?join=1&(amp;)?next=%2Fdocs"[^>]*>[\s\S]*?Get started/,
     );
+    // Signed out, only what works: the brand, Docs (current here), Sign in and Get started; no
+    // sections, which would each ask to sign in, and no search, which finds nothing signed out.
+    assert.match(outHtml, /href="\/docs" aria-current="page"/);
+    assert.doesNotMatch(
+      outHtml,
+      />Overview<|>Repositories<|>Activity<|Search or jump to/,
+    );
     const signedIn = await fetch(base + island, {
       headers: { cookie: "githost_session=s-ada" },
     });
