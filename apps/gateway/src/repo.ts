@@ -192,6 +192,9 @@ export interface Update {
 }
 
 /** At most this many files, and this many bytes of content, per server-side commit (commitFiles). */
+/** A full object id (SHA-1, or SHA-256): what GET …/commits/:sha/pulls looks up as is. */
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
 export const COMMIT_MAX_EDITS = 100;
 export const COMMIT_MAX_BYTES = 1 << 20;
 /** Builds per commit before giving up on a branch that keeps moving under it. */
@@ -3662,6 +3665,28 @@ export class Repo extends DurableObject<Env> {
   pulls(q: pulls.PullQuery) {
     return {
       ...pulls.listPulls(this.sql, q, (rows) =>
+        issues.issueData(
+          this.sql,
+          rows.map((r) => issues.issueRow(this.sql, r.number)!),
+        ),
+      ),
+      version: this.version(),
+    };
+  }
+  /**
+   * GET …/commits/:sha/pulls in one call: `commit` is a full object id, or a branch name resolved
+   * here to its tip (as GitHub accepts). Undefined: no such branch.
+   */
+  commitPulls(commit: string, p: { page: number; perPage: number }) {
+    const hex = commit.toLowerCase();
+    const sha = OID.test(hex)
+      ? hex
+      : this.stateFor([`refs/heads/${commit}`]).refs.find(
+          (r) => r.name === `refs/heads/${commit}`,
+        )?.oid;
+    if (sha === undefined) return undefined;
+    return {
+      ...pulls.commitPulls(this.sql, sha, p, (rows) =>
         issues.issueData(
           this.sql,
           rows.map((r) => issues.issueRow(this.sql, r.number)!),

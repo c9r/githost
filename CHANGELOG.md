@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** `GET /api/v3/repos/{owner}/{repo}/commits/{commit_sha}/pulls` lists the pull requests associated with a commit, as GitHub does: those that landed as it (`merge_commit_sha`, so a merge, a squash or a rebase) and the open ones whose head it is; a branch name stands for its tip. **Migrations:** Repo migration core/4 (an index on the merged commit). No action needed.
+
 ## v0.7.2 (2026-12-13, 8ac1cb41)
 
 - **UI:** a decision has its own page, `/<owner>/<repo>/decisions/<path>`, made for a phone first: the question, each option to choose, the recommendation, who asked and any feedback. Docs pages carry githost's own header, signed in or out, and stay prerendered. Signed out, an issue list offers no New issue button. No action needed.
