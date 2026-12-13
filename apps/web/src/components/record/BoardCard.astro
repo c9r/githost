@@ -3,7 +3,8 @@
  * One issue file on a board: its title, linking to the file where it was read (its project's
  * branch, or the default branch), then what a person scans for: whose it is, its labels, the
  * project below the page's it comes from, the branch when it isn't the default, and when it last
- * changed. Yours are marked, so a person finds their own in a column at a glance.
+ * changed. Yours are marked, so a person finds their own in a column at a glance. The whole card
+ * is the link (its title stretched over it), so the names on it are text, not links of their own.
  *
  * @example <BoardCard repo="acme/plans" card={card} base="main" page="" me="ada" />
  */
@@ -34,7 +35,7 @@ const at = Date.parse(card.updated);
   <a class="board-card-t" href={blobPath(repo, branch ?? base, card.path)}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
   <p class="board-card-m small muted">
-    {card.assignees.length > 0 ? card.assignees.map((a) => <Who name={a.replace(/^@/, "")} size={16} />) : <span>No one assigned</span>}
+    {card.assignees.length > 0 ? card.assignees.map((a) => <Who name={a.replace(/^@/, "")} size={16} link={false} />) : <span>No one assigned</span>}
     {from !== "" && <span>· {from}</span>}
     {branch !== null && <span>· on <code>{branch}</code></span>}
     {Number.isFinite(at) && <span>· <Time at={at} /></span>}
@@ -42,9 +43,14 @@ const at = Date.parse(card.updated);
   {card.labels.length > 0 && <p class="board-card-l">{card.labels.map((l) => <Label size="sm">{l}</Label>)}</p>}
 </li>
 <style>
-  .board-card { display: grid; gap: var(--space-1); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); }
+  .board-card { position: relative; display: grid; gap: var(--space-1); padding: var(--space-3); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); }
   .board-card.mine { box-shadow: inset 3px 0 0 var(--fg-accent); }
-  .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); }
+  .board-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; }
+  .board-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+  .board-card:hover { border-color: var(--border-control); }
+  .board-card:hover .board-card-t, .board-card-t:focus-visible { text-decoration: underline; }
+  .board-card:has(.board-card-t:focus-visible) { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+  .board-card-t:focus-visible { outline: none; }
   .board-card-m { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-1); row-gap: 2px; margin: 0; }
   .board-card-m code { font-size: inherit; }
   .board-card-l { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
