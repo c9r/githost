@@ -52,6 +52,7 @@ import {
 import { applyAspectMigrations } from "./migrate";
 import { REPO_MIGRATIONS } from "./repo/schema";
 import * as record from "./repo/record";
+import { feedDrop, feedPage, feedSent } from "./repo/record-feed";
 import * as exp from "./repo/export";
 import {
   charge,
@@ -1819,6 +1820,11 @@ export class Repo extends DurableObject<Env> {
       }),
     );
     await this.flush();
+    // The record feed (repo/record-feed.ts): one page of what the record found for particular logins (decisions asked of them), to the
+    // Inboxes of the logins they name: one sendBatch.
+    await retain(this.ctx.storage, "record_feed", Date.now(), (t) =>
+      this.recordFeedPass(t),
+    );
     // The tree mirror (treemirror.ts): one engine page when the default branch moved.
     await retain(this.ctx.storage, "tree_mirror", Date.now(), (t) =>
       this.mirrorPass(t),
@@ -1984,6 +1990,24 @@ export class Repo extends DurableObject<Env> {
     await retain(this.ctx.storage, "search_involve", now, (t) =>
       this.involveBackfill(t),
     );
+  }
+
+  /** One page of the record feed (repo/record-feed.ts): sent, then forgotten. Null when none are left. */
+  private async recordFeedPass(now: number): Promise<number | null> {
+    const id = repoIdentity(this.sql)?.id;
+    const q = this.env.NOTIFY_DELIVER;
+    // A repository without an id has no key in any Inbox; a host without the queue has no Inboxes to feed.
+    if (id === undefined || q === undefined) {
+      feedDrop(this.sql);
+      return null;
+    }
+    const page = feedPage(this.sql, id);
+    if (page.messages.length > 0)
+      await q.sendBatch(
+        page.messages.map((body) => ({ body, contentType: "json" as const })),
+      );
+    feedSent(this.sql, page.sent);
+    return page.more ? now : null;
   }
 
   /** One involvement backfill page (search/involve.ts): sent, then the cursor moves. Null when done. */

@@ -8,7 +8,8 @@
 // tenant, ≤ NOTIFY_TENANTS; events of other tenants come back), → one `notify-deliver` message
 // each (notification, snapshot or both), in sendBatches of ≤ 100 and ≤ 240 KB, at most
 // DELIVER_BYTES an invocation: at most 1 + 6 + 7 = 14 subrequests.
-// `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message.
+// `notify-deliver` consumer (batch ≤ 10): one Inbox DO call per message, a delivery or one
+// repository's record feed entries for one login: decisions asked of them (repo/record-feed.ts).
 // Watches (watches/store.ts) arrive as events of ≤ 50 participants, each with its own thread;
 // the Repo DO pages them, so a watch adds no call here.
 
@@ -26,7 +27,8 @@ import {
   type RepoEvent,
 } from "./emit";
 import type { Readers } from "./feed";
-import type { Delivery } from "./inbox";
+import { type Delivery, isDelivery } from "./inbox";
+import { type FeedMessageIn, isFeedMessage } from "../repo/record-feed";
 
 type Participant = NotifySpec["participants"][number];
 
@@ -276,12 +278,22 @@ export function inboxStub(env: Env, login: string) {
   return env.INBOX.get(env.INBOX.idFromName(login.toLowerCase()));
 }
 
+/** A notify-deliver body: a delivery, or one repository's record feed entries for one login. */
+export type DeliverBody = Delivery | FeedMessageIn;
+
+export const isDeliverBody = (b: unknown): b is DeliverBody =>
+  isFeedMessage(b) || isDelivery(b);
+
 export async function notifyDeliverConsumer(
-  batch: MessageBatch<Delivery>,
+  batch: MessageBatch<DeliverBody>,
   env: Env,
 ): Promise<void> {
-  for (const m of batch.messages.slice(0, 10))
-    await inboxStub(env, m.body.login).deliver(m.body);
+  for (const m of batch.messages.slice(0, 10)) {
+    const b = m.body;
+    const inbox = inboxStub(env, b.login);
+    if (isFeedMessage(b)) await inbox.feed(b);
+    else await inbox.deliver(b);
+  }
   for (const m of batch.messages.slice(10)) m.retry();
 }
 

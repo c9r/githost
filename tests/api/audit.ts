@@ -30,6 +30,8 @@ export function routeOf(method: string, path: string): string | null {
     base = "api";
     p = m[1] ?? "";
   } else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
+  else if (/^\/api\/user\/decisions\/?$/.test(p))
+    return `${method} /api/user/decisions`;
   else return null;
   if (
     !/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps|commits\/[^/]+\/pulls$|watches)(\/|$)/.test(
@@ -131,6 +133,9 @@ export const CEILINGS: Record<string, number> = {
   "DELETE {v3}/watches/{id}": 5,
   "GET {v3}/watches": 4,
   "GET {v3}/watches/{id}": 4,
+  // Decisions asked of you (api/user-decisions.ts): authenticate, the home Tenant's readable page
+  // (readableEach), then one Inbox DO read, whatever the decisions or repositories.
+  "GET /api/user/decisions": 3,
   // Overlap (V3; api/v3-overlaps.ts): authorize ≤ 3 + one Repo DO read (≤ 50 rows). The pull page
   // bundle's "Other branches changing these files" comes with its pullView read: +0.
   "GET {v3}/overlaps": 4,

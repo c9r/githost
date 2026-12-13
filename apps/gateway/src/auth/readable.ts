@@ -26,8 +26,8 @@ export const MAX_READABLE_PAGE = 500;
 
 export interface ReadablePage {
   subject: Subject;
-  /** `owner/name`, by name, with the caller's role on each. */
-  repos: { full_name: string; role: Role }[];
+  /** `owner/name`, by name, with the caller's role on each, and its id (undefined until an event carrying it reached the index). */
+  repos: { full_name: string; role: Role; id: number | undefined }[];
   /** Pass as `after` for the next page; null when this page wasn't full. */
   next: string | null;
 }
@@ -112,7 +112,12 @@ export async function readableEach(
     };
     for (const a of actions) {
       const d = can(subject, policy, a);
-      if (d.ok) repos[a]!.push({ full_name: repo.full, role: d.role });
+      if (d.ok)
+        repos[a]!.push({
+          full_name: repo.full,
+          role: d.role,
+          id: r.id ?? undefined,
+        });
     }
   }
   const last = rows.at(-1);

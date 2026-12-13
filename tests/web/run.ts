@@ -4115,6 +4115,23 @@ try {
           ),
         "For you lists the open decision asking ada",
       );
+      // The Overview's Open questions lists it too, from every repository (GET /api/user/decisions),
+      // once the record's feed reaches ada's Inbox through the queue.
+      let ov = "";
+      for (let i = 0; i < 120; i++) {
+        ov = (await b.get("/")).html;
+        if (ov.includes('aria-label="Decisions asked of you"')) break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      expect(
+        /aria-label="Decisions asked of you"[\s\S]{0,400}href="\/acceptance\/dec\/decisions\/decisions\/ship\.md"[^>]*>Ship on Friday\?</.test(
+          ov,
+        ) &&
+          ov.includes("friday or monday") &&
+          ov.includes("recommends friday") &&
+          !ov.includes("Which face?"),
+        "the Overview's Open questions: the decision asking ada, and not the one asking critic",
+      );
       const bare = await fetch(BASE + page, {
         method: "POST",
         body: "action=decide",

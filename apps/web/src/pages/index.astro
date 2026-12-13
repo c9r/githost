@@ -1,8 +1,8 @@
 ---
 // The Overview: the front page for someone steering many agents. In the order they need it: what
 // the agents did and why (since the person last looked, each agent with whom it acts for and the
-// session behind its latest push), where the person's view is wanted (pull requests ready for
-// review), and decisions only where they hold one (what they approved and may now merge). The
+// session behind its latest push), where the person's view is wanted (decision files whose `for:`
+// names them, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
 // agents' work in motion (conflicts, revisions) follows what they did.
 import { viewerCan } from "../lib/can";
 import Icon from "../components/Icon.astro";
@@ -13,11 +13,12 @@ import Who from "../components/Who.astro";
 import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
-import type { EventPage, GitEvent, IndexedReview, Kind } from "../lib/api";
+import type { AskedDecisions, EventPage, GitEvent, IndexedReview, Kind } from "../lib/api";
 import type { Pull } from "../lib/collab";
 import { agentPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { FEED_MARK, flash } from "../lib/page";
+import { decisionPath } from "../lib/record";
 
 const { api, me } = Astro.locals;
 const note = flash(Astro.url);
@@ -27,8 +28,10 @@ const CAP = 30;
 const page = await api.reviewIndex({ state: "open,approved", order: "waiting", limit: CAP });
 const pending = page.pulls;
 // Mergeability and size are indexed once a review page computed them. Check a few unknown
-// ones here (a fixed number, so the page's cost doesn't grow with the backlog).
-const CHECK = 3;
+// ones here (a fixed number, so the page's cost doesn't grow with the backlog). Two, not three,
+// since the decisions asked of the viewer joined the page (ceiling 8, tests/web/budget.ts): a third
+// unchecked card shows "unchecked" until its own page or a later visit computes it.
+const CHECK = 2;
 const checked = new Map(
   (
     await Promise.all(
@@ -76,7 +79,11 @@ const awaitingInPlace = awaiting.length > 0 || (blocked.length === 0 && onAuthor
 // marker at 0 is one never set. The feed is the newest 500, those after the marker shown; with no
 // marker, the newest 200.
 const empty: EventPage = { events: [], cursor: "" };
-const [recent, seen] = await Promise.all([
+// Decisions asked of the viewer, in every repository they read, oldest asked first (docs/api/record.md
+// "Decisions asked of you"): one call, beside the feed's.
+const ASKED = 10;
+const noAsks: AskedDecisions = { items: [], total: 0 };
+const [recent, seen, asked] = await Promise.all([
   api.events({ last: 500 }).catch(() => empty),
   me !== null
     ? api
@@ -85,6 +92,9 @@ const [recent, seen] = await Promise.all([
         .then((at) => (at !== undefined && at > 0 ? at : undefined))
         .catch((e): undefined => (console.warn("feed mark:", e instanceof Error ? e.message : e), undefined))
     : Promise.resolve(undefined),
+  me !== null
+    ? api.decisionsAsked({ per_page: ASKED }).catch((e): AskedDecisions => (console.warn("decisions asked:", e instanceof Error ? e.message : e), noAsks))
+    : Promise.resolve(noAsks),
 ]);
 const feed: EventPage = { ...recent, events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events.slice(-200) };
 const newest = Math.max(0, ...recent.events.map((e) => e.at));
@@ -142,7 +152,9 @@ const activity =
     : seen !== undefined
       ? "Nothing new since your last visit"
       : "No activity yet";
-const asks = [awaiting.length > 0 ? plural(awaiting.length, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
+// Open questions: the decisions asked of the viewer, then the pull requests waiting on their view.
+const questions = asked.total + awaiting.length;
+const asks = [questions > 0 ? plural(questions, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
 ---
 <Layout title="Overview" section="home">
@@ -244,8 +256,22 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
     <aside class="ov-side" aria-label="For you">
       <section aria-labelledby="await-h" class="ov-sec">
         <div class="sec-head"><h2 id="await-h">Open questions</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
+        {asked.items.length > 0 && (
+          <ul class="sheet-stack" aria-label="Decisions asked of you">
+            {asked.items.map((d) => (
+              <li class="sheet padded ov-card">
+                <a class="item-title" href={decisionPath(d.repo, d.path)}>{d.title}</a>
+                <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
+                <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a>{d.project !== "" && <> · <span class="mono">{d.project}</span></>}</p>
+                {d.options.length > 0 && <p class="ov-why">{d.options.join(" or ")}{d.recommend !== null && <span class="muted"> · recommends {d.recommend}</span>}</p>}
+                <a class="btn btn-sm ov-card-act" href={decisionPath(d.repo, d.path)}>Decide<span class="sr-only"> {d.title}</span></a>
+              </li>
+            ))}
+          </ul>
+        )}
+        {asked.total > asked.items.length && <p class="hint">Showing the {asked.items.length} decisions asked longest ago, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
-          <p class="blankslate inline">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "None right now."}</p>
+          asked.items.length === 0 && <p class="blankslate inline">{rows.length === 0 ? <>No open pull requests. Agents open them with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code>.</> : "None right now."}</p>
         ) : (
           <ul class="sheet-stack">
             {awaiting.map((r) => { const sz = size(r); return (

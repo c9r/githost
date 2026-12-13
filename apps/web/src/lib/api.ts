@@ -125,6 +125,26 @@ export type Decision = {
   };
 };
 
+/** A decision file whose `for:` names the viewer (GET /api/user/decisions); `page` is its page's URL. */
+export type AskedDecision = {
+  repo: string;
+  path: string;
+  page: string;
+  project: string;
+  title: string;
+  for: string[];
+  asked_by: {
+    login: string | null;
+    name: string;
+    at: string;
+    pushed_by: string | null;
+  } | null;
+  recommend: string | null;
+  options: string[];
+  updated: string;
+};
+export type AskedDecisions = { items: AskedDecision[]; total: number };
+
 /** GitHub's repository permissions for the viewer (platform; optional until it ships). */
 export interface RepoPermissions {
   admin: boolean;
@@ -1217,6 +1237,10 @@ export function api(
     /** End a connection and its tokens at once. One call. */
     revokeConnection: (id: string) =>
       call<void>("DELETE", `/user/connections/${encodeURIComponent(id)}`),
+    /** Decision files asked of the viewer in every repository they read, oldest asked first
+     *  (docs/api/record.md "Decisions asked of you"). One call. */
+    decisionsAsked: (q: { per_page?: number; page?: number } = {}) =>
+      call<AskedDecisions>("GET", "/user/decisions", { state: "open", ...q }),
     /** Open decisions waiting on the viewer in one repository (docs/api/record.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
     decisionsForMe: (r: string) =>
