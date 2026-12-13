@@ -32,7 +32,13 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { binCacheDir, cachedBuild, install, toolchainId } from "./bin-cache.ts";
+import {
+  binCacheDir,
+  cachedBuild,
+  install,
+  openCache,
+  toolchainId,
+} from "./bin-cache.ts";
 import { buildView, VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
 import { fileURLToPath } from "node:url";
 import { env } from "./env.ts";
@@ -105,8 +111,9 @@ const cargo = (
 /**
  * <targetDir>/release/githost-engine and <targetDir>/release/githost-runner. `onBinary(name, path)` is
  * called as soon as each binary is linked (or found up to date), while the other may still be
- * building: serve starts the engine then and doesn't wait for the runner. With GITHOST_BIN_CACHE (scripts/bin-cache.ts),
- * binaries another checkout built from the same sources are copied there instead, and cargo doesn't run.
+ * building: serve starts the engine then and doesn't wait for the runner. From the bin cache
+ * (scripts/bin-cache.ts; on unless GITHOST_BIN_CACHE=off), binaries another of this user's
+ * checkouts built from the same sources are copied there instead, and cargo doesn't run.
  *
  * One invocation for both, always: the engine and the runner enable different features of shared
  * dependencies (serde_json's preserve_order, for one), so building them one at a time rebuilds
@@ -127,16 +134,20 @@ export async function buildNative({
   onBinary,
 }: { onBinary?: (name: string, path: string) => void } = {}): Promise<void> {
   const t0 = performance.now();
-  // GITHOST_BIN_CACHE (scripts/bin-cache.ts): binaries another checkout built from these sources.
-  const { dir, why } = binCacheDir();
-  if (why !== undefined)
-    log(
-      `GITHOST_BIN_CACHE not used: ${why} (the source hash doesn't cover it)`,
-    );
-  if (dir === null) return cargoNative(t0, onBinary);
+  // The bin cache (scripts/bin-cache.ts): binaries another checkout built from these sources.
+  const cache = binCacheDir();
+  if (cache.why !== undefined)
+    log(`bin cache not used: ${cache.why} (the source hash doesn't cover it)`);
+  if (cache.dir === undefined) return cargoNative(t0, onBinary);
+  const opened = openCache(cache.dir);
+  if ("why" in opened) {
+    log(`bin cache not used: ${opened.why}`);
+    return cargoNative(t0, onBinary);
+  }
   const { paths, built } = await cachedBuild(
     {
-      dir,
+      dir: opened.dir,
+      keep: cache.keep,
       names: NATIVE,
       hash: sourceHash,
       toolchain: toolchainId(),

@@ -1,7 +1,11 @@
-// A cache of built native binaries (githost-engine, githost-runner) shared between checkouts,
-// opt-in: GITHOST_BIN_CACHE=<dir>. Unset, nothing here runs and building is as it always was.
+// A cache of built native binaries (githost-engine, githost-runner) shared between one user's
+// checkouts. On by default, in the platform's per-user cache directory (userCacheDir):
+// GITHOST_BIN_CACHE=<dir> puts it elsewhere, and GITHOST_BIN_CACHE=off (or empty) turns it off.
 //
-// Many checkouts of the same commit (agents, worktrees) otherwise each compile the same engine.
+// A fresh clone otherwise compiles the same engine again (about 3–4 minutes), though most commits
+// don't touch the Rust sources. Only this user's own builds fill it: what cargo built here is
+// published, nothing is ever downloaded, and a directory or binary owned by another user, or
+// writable by group or others, is never used (trusted).
 // A binary is cached under the source hash it reports (`--source-hash`, crates/source-hash.rs),
 // plus the host triple and the compiler, so a checkout whose sources, target or rustc differ
 // never gets it; serve checks the hash again before starting a binary (scripts/build.ts
@@ -21,6 +25,7 @@ import {
   copyFileSync,
   existsSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -31,8 +36,8 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
-import { join } from "node:path";
+import { homedir, hostname } from "node:os";
+import { isAbsolute, join } from "node:path";
 
 /** Environment that changes what cargo builds without changing the source hash. */
 const UNCOVERED =
@@ -40,18 +45,90 @@ const UNCOVERED =
 export const STALE_MS = 30 * 60_000;
 export const KEEP_DAYS = 7;
 export const KEEP = 40;
+/** The default directory's KEEP: a person's few branches, not a program's many agents. */
+export const KEEP_DEFAULT = 4;
 
-/** The cache directory, or null: unset, or set beside a flag the source hash doesn't cover. */
-export function binCacheDir(env: NodeJS.ProcessEnv = process.env): {
-  dir: string | null;
-  why?: string;
-} {
-  const dir = env.GITHOST_BIN_CACHE;
-  if (dir === undefined || dir === "") return { dir: null };
+/** Values of GITHOST_BIN_CACHE that turn the cache off. */
+const OFF = new Set(["", "off", "0", "false"]);
+
+/**
+ * The platform's per-user cache directory: $XDG_CACHE_HOME when it is an absolute path, else
+ * ~/Library/Caches (macOS), %LOCALAPPDATA% (Windows) or ~/.cache.
+ */
+export function userCacheDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const xdg = env.XDG_CACHE_HOME ?? "";
+  if (isAbsolute(xdg)) return xdg;
+  if (platform === "darwin") return join(home, "Library", "Caches");
+  if (platform === "win32")
+    return env.LOCALAPPDATA ?? join(home, "AppData", "Local");
+  return join(home, ".cache");
+}
+
+/** Where the cache is, and how many entries of each binary it keeps; dir undefined: off. */
+export interface BinCache {
+  dir: string | undefined;
+  keep: number;
+  /** Why it is off for this build, when a flag turns it off. */
+  why?: string | undefined;
+}
+
+/**
+ * The cache: GITHOST_BIN_CACHE's directory, else the per-user default; off when it says so, or
+ * beside a flag the source hash doesn't cover.
+ */
+export function binCacheDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home?: string,
+): BinCache {
+  const set = env.GITHOST_BIN_CACHE;
+  if (set !== undefined && OFF.has(set.trim().toLowerCase()))
+    return { dir: undefined, keep: 0 };
   const flag = Object.keys(env).find(
     (k) => UNCOVERED.test(k) && (env[k] ?? "") !== "",
   );
-  return flag !== undefined ? { dir: null, why: `${flag} is set` } : { dir };
+  if (flag !== undefined)
+    return { dir: undefined, keep: 0, why: `${flag} is set` };
+  return set !== undefined
+    ? { dir: set, keep: KEEP }
+    : {
+        dir: join(userCacheDir(env, platform, home), "githost", "bin"),
+        keep: KEEP_DEFAULT,
+      };
+}
+
+/**
+ * Why `path` must not be used for the cache, or undefined: owned by another user, or writable by
+ * group or others (then someone else could plant a binary this user's checkouts would run).
+ * Without POSIX ownership (Windows), the per-user directory's own ACLs stand in.
+ */
+export function untrusted(path: string): string | undefined {
+  const uid = process.getuid?.();
+  if (uid === undefined) return undefined;
+  const st = lstatSync(path);
+  if (st.isSymbolicLink()) return `${path} is a symbolic link`;
+  if (st.uid !== uid) return `${path} is owned by uid ${st.uid}, not ${uid}`;
+  if ((st.mode & 0o022) !== 0)
+    return `${path} is writable by group or others (mode ${(st.mode & 0o777).toString(8)})`;
+  return undefined;
+}
+
+/**
+ * Make the cache directory (private to this user when new) and check it: its path, or why it
+ * can't be used (it can't be made, or isn't this user's alone).
+ */
+export function openCache(dir: string): { dir: string } | { why: string } {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const why = untrusted(dir);
+    return why === undefined ? { dir } : { why };
+  } catch (e) {
+    return { why: `${dir}: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }
 
 /** `<host triple>-<rustc commit, 12 hex>` for the compiler cargo would run (RUSTC, else rustc). */
@@ -79,6 +156,8 @@ export interface CacheOptions {
   /** How long to wait for another builder before building alongside it (without publishing). */
   waitMs?: number;
   pollMs?: number;
+  /** How many entries of each binary to keep (KEEP by default). */
+  keep?: number;
   /** Why a built binary must not be published (its --source-hash isn't the key's), or null. */
   verify?: (name: string, path: string) => string | null;
 }
@@ -105,7 +184,8 @@ function lookup(o: CacheOptions): Record<string, string> | null {
   const paths: Record<string, string> = {};
   for (const n of o.names) {
     const p = join(entry(o, n), n);
-    if (!existsSync(p)) return null;
+    // A binary this user didn't put there (or that others could rewrite) is a miss: rebuilt and replaced.
+    if (!existsSync(p) || untrusted(p) !== undefined) return null;
     paths[n] = p;
   }
   const now = new Date();
@@ -178,7 +258,12 @@ function publish(o: CacheOptions, name: string, from: string): string {
 }
 
 /** Remove entries unused for KEEP_DAYS, and all but the newest KEEP of each binary. */
-export function evict(dir: string, names: string[], now = Date.now()): void {
+export function evict(
+  dir: string,
+  names: string[],
+  now = Date.now(),
+  keep = KEEP,
+): void {
   for (const n of names) {
     const base = join(dir, n);
     let entries: { path: string; mtime: number }[];
@@ -192,7 +277,7 @@ export function evict(dir: string, names: string[], now = Date.now()): void {
     }
     entries.sort((a, b) => b.mtime - a.mtime);
     entries.forEach((e, i) => {
-      if (i >= KEEP || now - e.mtime > KEEP_DAYS * 86_400_000)
+      if (i >= keep || now - e.mtime > KEEP_DAYS * 86_400_000)
         rmSync(e.path, { recursive: true, force: true });
     });
   }
@@ -260,7 +345,7 @@ export async function cachedBuild(
     }
     const paths: Record<string, string> = {};
     for (const [n, p] of each) paths[n] = publish(o, n, p);
-    evict(o.dir, o.names);
+    evict(o.dir, o.names, Date.now(), o.keep ?? KEEP);
     return { paths, built: true };
   } finally {
     rmSync(lock, { recursive: true, force: true });
