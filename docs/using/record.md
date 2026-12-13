@@ -17,18 +17,42 @@ Add a `.githost/config` file to the default branch. It names the record's places
 else carries special meaning:
 
 ```yaml
-status: STATUS.md        # the status file name (or a list, tried in order), at the root and in each project
+status: STATUS.md        # the status file name (or a list, tried in order)
 plan: PLAN.md            # the plan file name (or a list), the same way
-projects: [projects/]    # folders whose subfolders are projects
+branch: project/{name}   # a project's own branch (the default); {name} is its directory's name
 ```
 
-A key you leave out leaves its section out; githost never guesses a path. If the file doesn't
+**A project is any directory holding a status or plan file,** at any depth, the root included.
+Projects nest the way the folders do: a project inside another is its sub-project. To start a
+project, write its status.
+
+A key you leave out leaves its section out (except `branch:`, which defaults to
+`project/{name}`); githost never guesses a path. If the file doesn't
 parse, the record home says which line. Everything under a folder whose name starts with `.`
 (`.githost/`, `.claude/`) stays out of notes and activity, so a program can keep private machinery
 there.
 
 A repository without `.githost/` is plain git hosting, with everything else on these pages but no
 record home.
+
+### Narrowing which directories count
+
+When a folder holds a status file but isn't a project (an archive, a vendored copy), say so with `projects:`, globs matched against each directory's path
+from the repository's root:
+
+```yaml
+projects:
+  exclude: ["archive/**", "**/vendor/**"]
+```
+
+- `exclude` drops matching directories; `include`, when given, keeps only matching ones. Without
+  `include`, every directory with a status or plan file counts.
+- `*` matches within one folder name, and `**` any number of folders, including none:
+  `archive/**` covers `archive` itself and everything below it.
+- With `include`, the root is a project only if a pattern matches it (`**` does).
+- Folders whose names start with `.` are always skipped.
+- The older list form, `projects: [projects/]`, is ignored, and the record shows a warning saying
+  so.
 
 ## Read where it stands
 
@@ -40,8 +64,9 @@ The repository gets a **Record** tab: the record home.
 - **For you:** the lines under any heading called "For you" in the status and plan files, at the
   root and in each project. That's how a program asks its people for a decision: write it there.
   An answered ask leaves when its line does.
-- **Projects:** each folder under `projects/`, with the first line of its status, its plan, who
-  works on it, and its `project/<name>` branch if it has one, ahead and behind the default branch.
+- **Projects:** each project directly below this one, with the first line of its status, its plan,
+  who works on it, and its own branch if it has one, and how much of that branch isn't on the default branch yet. Open a
+  project for its own page: its status, its plan and its sub-projects.
   A project's status is read from its branch when there is one, since that's where it's fresh.
 - **Latest changes** and **Recent notes:** what changed lately across branches, and the Markdown
   files changed lately, each with who wrote it.
