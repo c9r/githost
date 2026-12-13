@@ -560,7 +560,7 @@ const CHANGELOG_SHOTS: {
   },
   {
     id: "pull-branch",
-    width: 1024,
+    width: 1440,
     // What it opened with, then the timeline to its first review (a suggestion and its reply).
     el: "#issue-body, .conv-list > li:nth-child(-n+3)",
     to: "pull",
