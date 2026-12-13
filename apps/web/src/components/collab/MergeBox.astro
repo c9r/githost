@@ -187,8 +187,9 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
         <div class="mb-row">
           <span class="mb-row-t">{changes.length ? "Changes requested" : approved.length > 0 && reviewsOk ? "Approved" : needMore ? "Approval needed" : "No approval yet"}</span>
           <span class="mb-row-d">
-            {changes.length > 0 && <>Changes requested by {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
-            {approved.length > 0 && <>Approved by {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
+            {/* The row's title says the state; its detail says by whom, without saying the state again. */}
+            {changes.length > 0 && <>By {changes.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)}. </>}
+            {approved.length > 0 && <>{changes.length > 0 || !reviewsOk ? "Approved by" : "By"} {approved.map((r, i) => <>{i > 0 && ", "}<Who name={r.user.login} kind={kindOf(r.user)} size={16} /></>)} at the current head.</>}
             {approved.length === 0 && changes.length === 0 && !needMore && <>No approval at the current head{reviewBlock.length ? <>; <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> needs one</> : ""}.</>}
             {needMore && <>{needMore.hint}.</>}
           </span>

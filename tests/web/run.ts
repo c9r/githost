@@ -1952,7 +1952,7 @@ try {
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "empty"],
         ["/acceptance/blank/log", "No ref updates"],
-        ["/acceptance/blank/pulls", "No open pull requests"],
+        ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
       ];
       for (const [path, text] of blanks) {
@@ -3318,7 +3318,7 @@ try {
       );
       c = await b.get(cmpPath);
       expect(
-        c.html.includes("Already open for") &&
+        c.html.includes("Already open for this branch") &&
           c.html.includes(`href="/acceptance/propose/pull/${n}"`) &&
           !c.html.includes('id="propose-h"'),
         "compare doesn't point to the open pull request",
@@ -3335,7 +3335,7 @@ try {
       // Nothing to propose, and not between branches: one line, no form.
       c = await b.get("/acceptance/propose/compare?base=main&head=main");
       expect(
-        c.html.includes("Choose a branch to compare with main.") &&
+        c.html.includes("choose another branch to compare with main.") &&
           !c.html.includes('id="propose-h"'),
         "identical branches offer a form",
       );

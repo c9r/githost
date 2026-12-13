@@ -78,7 +78,7 @@ if (base && head) {
   else if (!(open.reason instanceof ApiError) || open.reason.status >= 500) throw open.reason;
 }
 const say = cmp && {
-  identical: refName(head) === refName(base) ? `Choose a branch to compare with ${refName(base)}.` : `${refName(head)} and ${refName(base)} are identical.`,
+  identical: refName(head) === refName(base) ? `There isn't anything to compare: choose another branch to compare with ${refName(base)}.` : `${refName(head)} and ${refName(base)} are identical.`,
   ahead: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of ${refName(base)}.`,
   behind: `${refName(head)} is ${plural(cmp.behindBy, "commit")} behind ${refName(base)}: nothing to compare.`,
   diverged: `${refName(head)} is ${plural(cmp.aheadBy, "commit")} ahead of and ${plural(cmp.behindBy, "commit")} behind ${refName(base)}.`,
@@ -132,15 +132,13 @@ const picker = (id: string, label: string, value: string) => ({
     {!cmp && !error && !tooFar && <p class="muted">Choose a base and a ref to compare: a branch, a tag, or a commit id.</p>}
     {cmp && (
       <section class="where panel" aria-labelledby="sum-h">
-        <h2 id="sum-h" class:list={["where-say", `where-${cmp.status}`]}><span class="where-ic" aria-hidden="true"><Icon name={cmp.status === "identical" ? "check" : cmp.status === "behind" ? "arrow-left" : "git-compare"} /></span>{say}</h2>
+        <h2 id="sum-h" class:list={["where-say", `where-${cmp.status}`]}><span class="where-ic" aria-hidden="true"><Icon name={cmp.status === "behind" ? "arrow-left" : "git-compare"} /></span>{say}</h2>
         {propose === "nothing" && cmp.status !== "identical" && <p class="where-more">Nothing to propose: a pull request needs commits on <Ref name={head} /> that <Ref name={base} /> doesn't have.</p>}
         {propose === "not-branches" && <p class="where-more">Pull requests are between branches: choose a branch on each side to propose one.</p>}
         {propose === "no-access" && <p class="where-more">Opening a pull request takes write access to {name}.</p>}
         {cmp.status !== "identical" && <dl class="sum">
-          <div><dt>Ahead</dt><dd class="num">{plural(cmp.aheadBy, "commit")}</dd></div>
-          <div><dt>Behind</dt><dd class="num">{plural(cmp.behindBy, "commit")}</dd></div>
           <div><dt>Merge base</dt><dd class="ink-links">{cmp.mergeBase ? <Oid oid={cmp.mergeBase} href={commitPath(name, cmp.mergeBase)} /> : <span class="muted">none: no common history</span>}</dd></div>
-          <div><dt>Download {refName(head)}</dt><dd class="ink-links"><a href={archivePath(name, head, "tar.gz")}>tar.gz</a> <a href={archivePath(name, head, "zip")}>zip</a></dd></div>
+          <div><dt>Download</dt><dd class="ink-links"><a href={archivePath(name, head, "tar.gz")}>tar.gz</a> <a href={archivePath(name, head, "zip")}>zip</a></dd></div>
         </dl>}
       </section>
     )}
@@ -148,7 +146,7 @@ const picker = (id: string, label: string, value: string) => ({
       <section class="box propose" aria-labelledby="propose-h">
         <div class="propose-head">
           <h2 id="propose-h">Open a pull request</h2>
-          <p class="propose-what"><Icon name="git-pull-request" /><span>Merge <Ref name={head} /> into <Ref name={base} />{counts && <span class="muted"> · {counts}</span>}</span></p>
+          <p class="propose-what"><Icon name="git-pull-request" /><span>Merge <Ref name={head} /> into <Ref name={base} />{counts && <span class="muted">{"\u00a0·\u00a0"}{counts}</span>}</span></p>
         </div>
         <form method="post" class="propose-body stack" action={comparePath(name, base, head)}>
           {refused && <Flash variant="danger" title="Not opened." focus>{refused}</Flash>}
@@ -175,10 +173,10 @@ const picker = (id: string, label: string, value: string) => ({
       <section class="box open-already" aria-labelledby="open-h">
         <span class="oa-ic" aria-hidden="true"><Icon name="git-pull-request" /></span>
         <div class="oa-main">
-          <h2 id="open-h" class="oa-t">Already open for <Ref name={head} /></h2>
-          <p class="oa-what"><a href={pullPath(name, existing.number)}>{existing.title}</a> <span class="muted">#{existing.number}</span></p>
+          <p class="oa-t">Already open for this branch</p>
+          <h2 id="open-h" class="oa-what"><a href={pullPath(name, existing.number)}>{existing.title}</a> <span class="muted">#{existing.number}</span></h2>
         </div>
-        <Button size="sm" href={pullPath(name, existing.number)}>View pull request</Button>
+        <Button href={pullPath(name, existing.number)}>View pull request</Button>
       </section>
     )}
     {cmp && proposes && (
@@ -208,6 +206,7 @@ const picker = (id: string, label: string, value: string) => ({
     .pick :global(.pick-icon), .pick :global(.pick-arrow) { display: none; }
     .pick-one { flex-direction: column; align-items: stretch; gap: var(--space-1); }
     .pick select { max-width: none; width: 100%; min-height: 36px; }
+    .pick > :global(.btn) { min-height: 36px; }
   }
   /* Where they stand: one sentence that leads, then the facts in a row (as on a run's page). */
   .where { padding: var(--space-4) var(--card-pad, var(--space-4)); display: flex; flex-direction: column; gap: var(--space-3); }
@@ -238,6 +237,8 @@ const picker = (id: string, label: string, value: string) => ({
   .oa-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-full); background: var(--bg-success-subtle); color: var(--fg-success); }
   .oa-main { flex: 1 1 16rem; min-width: 0; }
   .oa-t { margin: 0; font-size: var(--text-meta); font-weight: var(--fw-normal); color: var(--fg-muted); }
+  /* On a phone the button drops under the words, on their edge, not the icon's. */
+  @media (max-width: 33.99rem) { .open-already > :global(.btn) { margin-left: calc(2rem + var(--space-3)); } }
   .oa-what { margin: 0; font-size: var(--text-md); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .oa-what a { color: var(--fg-default); text-decoration: none; }
   .oa-what a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }

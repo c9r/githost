@@ -401,6 +401,29 @@ export function shots(s: Seed): Shot[] {
       path: "/acceptance/atlas/pulls",
     },
     {
+      id: "queue-empty",
+      title: "A branch with no merge queue (not found)",
+      path: "/acceptance/atlas/queue/main",
+      status: 404,
+    },
+    {
+      id: "pulls-none",
+      title: "Pull requests, a repository that has none",
+      path: "/rhea/field-guide/pulls",
+    },
+    {
+      id: "pulls-none-out",
+      title: "Pull requests of a public repository, signed out",
+      path: "/rhea/field-guide/pulls",
+      auth: false,
+    },
+    {
+      id: "actions-none-out",
+      title: "Actions of a public repository with no runs, signed out",
+      path: "/rhea/field-guide/actions",
+      auth: false,
+    },
+    {
       id: "queue",
       title:
         "A branch's merge queue: three pull requests in line, merge groups built",

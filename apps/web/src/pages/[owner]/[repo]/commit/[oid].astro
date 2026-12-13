@@ -38,9 +38,11 @@ const pushedByOther = pusher !== undefined && pusher !== c.author.name;
       {mergedIn !== undefined && <p class="ch-merged"><Icon name="git-merge" size={16} />Merged in <a href={pullPath(name, mergedIn)}>#{mergedIn}</a></p>}
       <div class="ch-card">
         <div class="ch-who">
-          <p class="ch-k">{pushedByOther ? "Author and pusher" : "Pushed by"} <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span></p>
+          <p class="ch-k">{pushedByOther ? "Author" : "Pushed by"} <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span></p>
           <CommitWho commit={c} />
-          <p class="ch-claim">Authored by {c.author.name} <span class="muted">&lt;{c.author.email}&gt;</span>, <Time at={c.author.at} />{(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <>; committed by {c.committer.name}</>} <span class="ch-note">as the commit claims</span></p>
+          {/* The line above names the author: this one adds only what the commit itself claims (the
+             address, when it was written, a different committer), each once. */}
+          <p class="ch-claim"><span class="ch-note">As the commit claims:</span> {c.author.email} · written <Time at={c.author.at} />{(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <> · committed by {c.committer.name}</>}</p>
         </div>
         <dl class="ch-ids">
           <div><dt>Commit</dt><dd class="mono">{c.oid}</dd></div>
@@ -53,7 +55,9 @@ const pushedByOther = pusher !== undefined && pusher !== c.author.name;
     <ChecksSummary repo={name} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} />
     <section aria-labelledby="changes-h" class="stack">
       <h2 id="changes-h" class="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
-      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} />}
+      {/* Beside a file tree, as Files changed and compare show theirs: one summary, in the tree's card,
+          rather than a loose line and list of its own. */}
+      {c.files.length === 0 ? <p class="empty">No file changes.</p> : <Diff files={c.files} tree />}
     </section>
   </div>
 </Layout>

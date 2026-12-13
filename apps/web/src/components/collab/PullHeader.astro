@@ -85,7 +85,9 @@ const queued = open ? (pull.merge_queue_entry ?? null) : null;
     ) : waitLine && w && w.kind !== "nobody" && (
       <NextBand tone={w.kind} mine={mine} icon={w.kind === "author" ? (conflict || failing ? "x-circle" : "pencil") : w.kind === "reviewers" ? "eye" : "git-merge"}>
         {wanted ? <span>{waitLine}. <strong>Your review is requested.</strong></span> : named ? <span>{mineKind === "merger" ? <strong>Ready for you to merge.</strong> : mineKind === "reviewers" ? <><strong>Your review is requested.</strong>{others.length > 0 && ` Also requested from ${names(others)}.`}</> : mineKind === "checks" ? <><strong>Required checks are failing.</strong> Over to you.</> : mineKind === "conflict" ? <><strong>Update your branch with {pull.base.ref}:</strong> it has conflicts.</> : <><strong>New review comments</strong> to address.</>}</span> : <span>{waitLine}.</span>}
-        {mine && <a slot="action" class="btn btn-sm" href={w.kind === "merger" ? "#merge" : "#review"}>{w.kind === "merger" ? "Merge" : "Review"}</a>}
+        {/* The merge box and review form are on the Conversation tab: there the band needs no second
+            button for them; on Commits and Files changed it leads to them. */}
+        {mine && tab !== "conversation" && <a slot="action" class="btn btn-sm" href={`${pullPath(repo, n)}${w.kind === "merger" ? "#merge" : "#review"}`}>{w.kind === "merger" ? "Merge" : "Review"}</a>}
       </NextBand>
     )}
     {editHref && <div class="item-head-acts"><Button size="sm" href={editHref}>Edit</Button></div>}

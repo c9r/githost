@@ -54,14 +54,16 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
               {(!e.user || e.enqueuer.login !== e.user.login) && <><span aria-hidden="true">·</span><span>queued by <Who name={e.enqueuer.login} kind={kindOf(e.enqueuer)} size={16} /></span></>}
               <span aria-hidden="true">·</span><span><Time at={ms(e.enqueued_at)} /></span>
             </Fragment>
-            <Fragment slot="why"><span class="ink-links">{w.text}{g && <> · <a href={commitPath(name, g.head_sha)} class="mono">{short(g.head_sha)}</a></>}</span></Fragment>
+            <Fragment slot="why"><span class="ink-links">{w.text}{g && <>{"\u00a0·\u00a0"}<a href={commitPath(name, g.head_sha)} class="mono">{short(g.head_sha)}</a></>}</span></Fragment>
           </ListRow>
         );
       })}
     </ListSheet>
-    <p class="small muted">Each pull request is tested on top of those ahead of it, on a <code>gh-readonly-queue/{q.branch}/…</code> branch, then {q.branch} moves to it, in order. One that fails leaves, and those behind it are rebuilt without it.</p>
+    <p class="muted mq-how">Each pull request is tested on top of those ahead of it, on a <code>gh-readonly-queue/{q.branch}/…</code> branch, then {q.branch} moves to it, in order. One that fails leaves, and those behind it are rebuilt without it.</p>
   </div>
 </Layout>
 <style>
+  /* How the queue works: the page's one explanation, at the size of the description above. */
+  .mq-how { margin: 0; font-size: var(--text-sm); }
   .mq-count { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-default); min-height: 2rem; display: flex; align-items: center; }
 </style>
