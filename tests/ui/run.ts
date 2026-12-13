@@ -1,36 +1,40 @@
 #!/usr/bin/env node
-// The UI gate: visual regressions and measured layout defects, on /-/ui and the key pages.
+// The UI gate: measured layout defects on every page, in the DOM; no pixels, no images.
 //
-//   node tests/ui/run.ts --serve [--all-pages]   check against tests/ui/baselines; --all-pages also checks
-//                                             that every page scripts/ui-pages.ts lists loads and fits its
-//                                             width (gate.ts suite "ui")
-//   node tests/ui/run.ts --serve --update     shoot new baselines (pnpm ui:baselines), then commit them
+//   node tests/ui/run.ts --serve --rule all --every-page
+//                                             the gate (gate.ts suite "ui", pnpm test:ui): every page
+//                                             scripts/ui-pages.ts lists answers its status, fits its width,
+//                                             keeps its lines on their baseline and its heads on their
+//                                             sheet's inset, light and dark, 1440 and 390
+//   node tests/ui/run.ts --serve --baselines DIR [--update]
+//                                             shoot into DIR, or compare with it: scripts/ui-same.ts's
+//                                             proof that a refactor changes no pixel (nothing is committed)
 //   node tests/ui/run.ts --dry-run            the plan and its capture count, with no browser, serve or seed
 //   node tests/ui/run.ts --serve --rule baseline|overflow|all|margins [--paths /a,/b]
 //                                             the DOM checks alone (pnpm ui:rule): no captures, no self-test;
 //                                             --debug lists every component measured, passing or not;
 //                                             margins lists outer margins that add to a parent's gap
 //   [--only ui,needs-you] [--plant shift|baseline|overflow] [--base URL --seed FILE] [--keep]
-//   --every-page                              shoot every page scripts/ui-pages.ts lists (not only the
-//                                             gate's nine), with its expected status, signed out where it says
-//   --baselines DIR                           compare with (or, with --update, shoot into) DIR instead of
-//                                             tests/ui/baselines; scripts/ui-same.ts uses both
+//   --every-page                              every page scripts/ui-pages.ts lists (not only the nine key
+//                                             pages), with its expected status, signed out where it says
 //   --visual-only                             pixels alone: skip the overflow and line checks
 //   --no-selftest                             skip step 1 (ui-same runs it once, not per tree)
 //   $UI_ROOT                                  serve and seed the githost at this path (default: this file's tree)
 //
 // 0. tests/ui/inline-baseline.ts: no inline box with overflow (Safari lifts its text off the line).
-// 1. Self-test (tests/ui/selftest.ts): a planted 1px shift, faint fill, misaligned name, ref,
-//    mark, count and icon, and a page wider than its viewport must each fail; clean controls pass.
+// 1. Self-test (tests/ui/selftest.ts), when comparing pixels (ui-same): a planted 1px shift, faint
+//    fill, misaligned name, ref, mark, count and icon, and a page wider than its viewport must each
+//    fail; clean controls pass. The gate (--rule) skips it.
 // 2. Serve githost (scripts/serve.ts, GITHOST_PREBUILT honored) with the dev clock, seed it with
 //    scripts/seed-demo.ts and seed-ci.ts at a fixed SEED_NOW, so commit ids and recorded times repeat.
-// 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, freeze
+// 3. For every page, light and dark, 1440 and 390: load it signed in as the seeded admin, then
+//    measure, in the DOM, horizontal overflow, inline components off their line and heads off their
+//    sheet's inset (rule.ts), with every <details> open. With --baselines (ui-same), also freeze
 //    relative times at SEED_NOW (shoot.ts normalize), shoot the full page at 1x and compare it with
-//    tests/ui/baselines/<page>.<theme>.<width>.png (pixelmatch); then measure, in the DOM, horizontal
-//    overflow and inline components off their line (rule.ts), with every <details> open.
-// Fails (exit 1) on any differing page, with the diff, actual and baseline images written to
-// $UI_DIFF_DIR (gate.ts sets it beside its logs; else a temp dir) and their paths printed, and on
-// any page wider than its viewport or component off its line, with page, theme, width and selector.
+//    DIR/<page>.<theme>.<width>.png (pixelmatch).
+// Fails (exit 1) on any page wider than its viewport, component off its line or head off its inset,
+// with page, theme, width and selector; with --baselines, on any differing page, its diff, actual
+// and baseline images written to $UI_DIFF_DIR (else a temp dir) and their paths printed.
 // --plant injects a known violation into every page, to see a failing run (docs/contributing/ui.md).
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -112,11 +116,11 @@ const script = (name: string): string =>
       : `scripts/${name}.mjs`,
   );
 const BASELINES_DIR = opt("--baselines");
-const BASELINES = given(BASELINES_DIR)
-  ? resolve(BASELINES_DIR)
-  : join(root, "tests/ui/baselines");
+// No baselines are committed: the gate compares no pixels. Shooting and comparing is ui-same's
+// (scripts/ui-same.ts), which shoots both trees into a folder of its own and passes it here.
+const BASELINES = given(BASELINES_DIR) ? resolve(BASELINES_DIR) : "";
 const EVERY_PAGE = flag("--every-page");
-const BASE_NAME = given(BASELINES_DIR) ? BASELINES : "tests/ui/baselines";
+const BASE_NAME = BASELINES;
 const UPDATE = flag("--update");
 const ONLY = opt("--only")?.split(",");
 const PLANT = opt("--plant");
@@ -125,6 +129,12 @@ const PLANT = opt("--plant");
 const RULE = opt("--rule");
 if (given(RULE) && !["baseline", "overflow", "all", "margins"].includes(RULE)) {
   console.error("--rule: one of baseline, overflow, all, margins");
+  process.exit(2);
+}
+if (!given(RULE) && BASELINES === "" && !flag("--dry-run")) {
+  console.error(
+    "tests/ui/run.ts: the gate is --rule all (pnpm test:ui); comparing pixels needs --baselines DIR (scripts/ui-same.ts)",
+  );
   process.exit(2);
 }
 const PATHS = opt("--paths")?.split(",").filter(Boolean);
@@ -420,7 +430,7 @@ try {
     : null;
   if (!UPDATE && manifest && manifest.browser !== version)
     console.log(
-      `WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (pnpm ui:baselines to reshoot)`,
+      `WARN baselines were shot with ${manifest.browser}, this browser is ${version}: anti-aliasing may differ (shoot both trees in one run, as ui-same does)`,
     );
   const visual: string[] = [],
     overflows: string[] = [],
@@ -518,7 +528,7 @@ try {
               } else if (!existsSync(join(BASELINES, file))) {
                 writeFileSync(join(diffDir, `${name}.actual.png`), png);
                 visual.push(
-                  `${name}: no baseline ${join(BASE_NAME, file)}${given(BASELINES_DIR) ? "" : " (pnpm ui:baselines makes it)"}\n    actual   ${join(diffDir, `${name}.actual.png`)}`,
+                  `${name}: no baseline ${join(BASE_NAME, file)}\n    actual   ${join(diffDir, `${name}.actual.png`)}`,
                 );
               } else {
                 let r = compare(png, readFileSync(join(BASELINES, file)));
@@ -653,7 +663,7 @@ try {
     if (visual.length) for (const v of visual) console.log(`FAIL ${v}`);
   } else if (visual.length) {
     console.log(
-      `\nFAIL visual: ${visual.length} of ${shots} shots differ from ${BASE_NAME}. If the change is intended, \`pnpm ui:baselines\` and commit the new PNGs with it.`,
+      `\nFAIL visual: ${visual.length} of ${shots} shots differ from ${BASE_NAME}. If the change was meant to move pixels, it isn't a refactor: nothing is retaken.`,
     );
     for (const v of visual) console.log(`  ${v}`);
   } else say(`visual: ${shots} shots match their baselines`);

@@ -170,15 +170,16 @@ const SUITES: Suite[] = [
     cmd: [node, "tests/billing/run.ts", "--serve"],
     prebuilt: true,
   },
-  // The UI gate (tests/ui/run.ts): /-/ui and the key pages against tests/ui/baselines, and the
-  // layout checks (overflow, things on their line) there, and every page scripts/ui-pages.ts lists loads and fits. Diff images go
-  // beside the logs (the suite's TMPDIR is removed). It runs only when the change touches what it
-  // checks (UI_PATHS), else it passes as skipped.
+  // The UI gate (tests/ui/run.ts): every page scripts/ui-pages.ts lists, light and dark, at 1440
+  // and 390, answers its expected status and passes the layout checks in the DOM (overflow, things
+  // on their line, heads on their sheet's inset). No pixels are compared and no images are taken:
+  // a visual change costs no retake (pnpm ui:shots is for looking; scripts/ui-same.ts proves a
+  // refactor changes nothing). It runs only when the change touches what it checks (UI_PATHS),
+  // else it passes as skipped.
   {
     name: "ui",
-    cmd: [node, "tests/ui/run.ts", "--serve", "--all-pages"],
+    cmd: [node, "tests/ui/run.ts", "--serve", "--rule", "all", "--every-page"],
     prebuilt: true,
-    env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }),
     skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes"),
   },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
