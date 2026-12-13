@@ -58,6 +58,7 @@ export async function seal(
   value: Record<string, unknown>,
   ttlMs: number,
 ): Promise<string> {
+  if (secret === "") throw new Error("seal: no secret (AUTH_SECRET)");
   const body = b64url(
     new TextEncoder().encode(
       JSON.stringify({ ...value, use, exp: Date.now() + ttlMs }),
@@ -79,6 +80,8 @@ export async function unseal<T extends Record<string, unknown>>(
   use: string,
   sealed: string | undefined,
 ): Promise<T | undefined> {
+  // No secret, no seal: an HMAC under the empty key is one anyone can make.
+  if (secret === "") return undefined;
   if (sealed === undefined || sealed === "" || sealed.length > 4096)
     return undefined;
   const [body, sig, extra] = sealed.split(".");
