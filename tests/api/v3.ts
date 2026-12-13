@@ -173,11 +173,8 @@ export async function v3Checks(t: Helpers) {
       const r = await call<GhError>("GET", "/api/v3/user", {
         auth: "Bearer nope",
       });
-      eq([r.status, r.json?.message], [401, "Bad credentials"], "bad token");
-      expect(
-        typeof r.json?.documentation_url === "string",
-        "documentation_url",
-      );
+      eq([r.status, r.json.message], [401, "Bad credentials"], "bad token");
+      expect(typeof r.json.documentation_url === "string", "documentation_url");
     },
   );
 
@@ -254,7 +251,7 @@ export async function v3Checks(t: Helpers) {
       const r = await call<GhError>("GET", `/api/v3/repos/acceptance/${R}`, {
         auth: `Bearer ${olga.token}`,
       });
-      eq(r.json?.message, "Not Found", "message");
+      eq(r.json.message, "Not Found", "message");
     },
   );
 
@@ -281,8 +278,8 @@ export async function v3Checks(t: Helpers) {
       );
       eq(w.status, 403, "reader can't write a status");
       expect(
-        (w.json?.message ?? "") !== "" &&
-          (w.json?.documentation_url ?? "") !== "",
+        (w.json.message ?? "") !== "" &&
+          (w.json.documentation_url ?? "") !== "",
         `shape ${w.text}`,
       );
       eq(
@@ -320,7 +317,7 @@ export async function v3Checks(t: Helpers) {
       const r = await call<GhError>("GET", "/api/v3/no/such/thing", {
         auth: `Bearer ${alice.token}`,
       });
-      eq([r.status, r.json?.message], [404, "Not Found"], "404");
+      eq([r.status, r.json.message], [404, "Not Found"], "404");
       const m = await call("DELETE", "/api/v3/user", {
         auth: `Bearer ${alice.token}`,
       });
@@ -1569,7 +1566,7 @@ export async function v3Checks(t: Helpers) {
         (
           await asMo.rest.repos
             .listTeams(own)
-            .catch((e) => ({ data: e.status }))
+            .catch((e: { status: number }) => ({ data: e.status }))
         ).data,
         404,
         "not readable: 404",
@@ -2007,9 +2004,9 @@ export async function v3Checks(t: Helpers) {
       });
       const all = await t.until(
         async () =>
-          (await asUma.paginate("GET /user/agents", {
+          await asUma.paginate<AgentRow>("GET /user/agents", {
             per_page: 1,
-          })) as AgentRow[],
+          }),
         (l) => l.find((a) => a.login === b1)?.repos_count === 1,
         "index: agent grants",
       );
@@ -2075,7 +2072,12 @@ export async function v3Checks(t: Helpers) {
         "listed for the repository",
       );
       const count = async () =>
-        (await asMo.request("GET /notifications/count")).data.unread;
+        // The route isn't in Octokit's catalog: its data is `any`, typed here once.
+        (
+          (await asMo.request("GET /notifications/count")).data as {
+            unread: number;
+          }
+        ).unread;
       const before = await count();
       eq(
         (await asMo.rest.activity.markThreadAsRead({ thread_id: Number(n.id) }))
@@ -2090,15 +2092,18 @@ export async function v3Checks(t: Helpers) {
         false,
         "read",
       );
-      const rr = await asMo.rest.activity.markRepoNotificationsAsRead({
-        owner: org,
-        repo: "a1",
-      });
+      // Either answer is right: the types say 202 or 205 as a whole, and the check says which.
+      const rr: { status: number } =
+        await asMo.rest.activity.markRepoNotificationsAsRead({
+          owner: org,
+          repo: "a1",
+        });
       expect(
         rr.status === 202 || rr.status === 205,
         `markRepoNotificationsAsRead ${rr.status}`,
       );
-      const ra = await asMo.rest.activity.markNotificationsAsRead();
+      const ra: { status: number } =
+        await asMo.rest.activity.markNotificationsAsRead();
       expect(
         ra.status === 202 || ra.status === 205,
         `markNotificationsAsRead ${ra.status}`,
@@ -2410,10 +2415,11 @@ export async function v3Checks(t: Helpers) {
         ...own,
         description: `etag ${Date.now()}`,
       });
-      const after = await asUma.rest.repos.get({
-        ...own,
-        headers: { "if-none-match": before.headers.etag },
-      });
+      const after: { status: number; headers: { etag?: string | undefined } } =
+        await asUma.rest.repos.get({
+          ...own,
+          headers: { "if-none-match": before.headers.etag },
+        });
       expect(
         after.status === 200 && after.headers.etag !== before.headers.etag,
         `after a change: ${after.status} ${after.headers.etag}`,

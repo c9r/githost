@@ -275,7 +275,7 @@ export async function run(t: Helpers): Promise<void> {
       meta !== undefined && /scope="mcp"/.test(wa),
       `WWW-Authenticate: ${wa}`,
     );
-    const pr = await ok<ResourceMeta>("GET", new URL(meta ?? "").pathname, {
+    const pr = await ok<ResourceMeta>("GET", new URL(meta).pathname, {
       auth: null,
     });
     resource = pr.resource;
@@ -682,7 +682,7 @@ export async function run(t: Helpers): Promise<void> {
           { path: "STATUS.md", content: "# Status\n\nAll well.\n" },
         ],
       });
-      expect(seeded?.result?.isError !== true, "the agent seeds the record");
+      expect(seeded.result?.isError !== true, "the agent seeds the record");
       const asked = await toolCall(bearer(agent), "ask_decision", {
         repo,
         path: "decisions/pick.md",
@@ -691,7 +691,7 @@ export async function run(t: Helpers): Promise<void> {
         options: ["a", "b"],
         for: [owner.name],
       });
-      expect(asked?.result?.isError !== true, "the agent asks the owner");
+      expect(asked.result?.isError !== true, "the agent asks the owner");
       // The record's index catches up with the push.
       await until(
         () =>
@@ -706,9 +706,9 @@ export async function run(t: Helpers): Promise<void> {
 
       const status = await toolCall(as, "program_status", { repo });
       expect(
-        status?.result?.isError !== true &&
-          typeof status?.result?.structuredContent.page === "string",
-        `program_status: ${status?.result?.content[0]?.text}`,
+        status.result?.isError !== true &&
+          typeof status.result?.structuredContent.page === "string",
+        `program_status: ${status.result?.content[0]?.text}`,
       );
       const file = await toolCall(as, "record", {
         repo,
@@ -716,13 +716,13 @@ export async function run(t: Helpers): Promise<void> {
         path: "STATUS.md",
       });
       expect(
-        String(file?.result?.structuredContent.content).includes("All well."),
-        `record file: ${file?.result?.content[0]?.text}`,
+        String(file.result?.structuredContent.content).includes("All well."),
+        `record file: ${file.result?.content[0]?.text}`,
       );
       const history = await toolCall(as, "record", { repo, read: "history" });
-      expect(history?.result?.isError !== true, "record history");
+      expect(history.result?.isError !== true, "record history");
       const bad = await toolCall(as, "record", { repo, read: "constructor" });
-      eq(bad?.result?.isError, true, "record with an unknown read");
+      eq(bad.result?.isError, true, "record with an unknown read");
       const write = await toolCall(as, "commit_files", {
         repo,
         branch: "main",
@@ -730,7 +730,7 @@ export async function run(t: Helpers): Promise<void> {
         edits: [],
       });
       eq(
-        write?.error?.code,
+        write.error?.code,
         -32602,
         "an agent's tool is unknown to the connector",
       );
@@ -741,10 +741,10 @@ export async function run(t: Helpers): Promise<void> {
         choice: "a",
       });
       expect(
-        decided?.result?.isError !== true,
-        `decide: ${decided?.result?.content[0]?.text}`,
+        decided.result?.isError !== true,
+        `decide: ${decided.result?.content[0]?.text}`,
       );
-      const sha = String(decided?.result?.structuredContent.commit);
+      const sha = String(decided.result?.structuredContent.commit);
       const log = await ok<{ agent: string; new: string }[]>(
         "GET",
         `/api/repos/${encodeURIComponent(repo)}/log?limit=1`,
@@ -1133,7 +1133,7 @@ export async function run(t: Helpers): Promise<void> {
           (info.icons ?? []).length > 0,
         `serverInfo: ${JSON.stringify(info)}`,
       );
-      for (const icon of info?.icons ?? []) {
+      for (const icon of info.icons ?? []) {
         const r = await raw(icon.src);
         await r.body?.cancel();
         eq(

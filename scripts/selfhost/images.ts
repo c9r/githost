@@ -56,7 +56,7 @@ export function dockerfileInputs(dockerfile: string, context = root): string[] {
     const [, , rest] = m;
     if (rest === undefined) throw new Error(`${dockerfile}: unparsed ${line}`);
     let args = rest.trim();
-    if (args.startsWith("[")) args = JSON.parse(args).join(" ");
+    if (args.startsWith("[")) args = (JSON.parse(args) as string[]).join(" ");
     const words = args.split(/\s+/).filter(Boolean);
     if (words.some((w) => /^--from=/i.test(w))) continue;
     const paths = words.filter((w) => !w.startsWith("--"));
@@ -250,11 +250,12 @@ export function registry(
           `${base}/v2/${repo}/manifests/${ref}: ${res.status}${denied(res.status)}`,
         );
       const bytes = Buffer.from(await res.arrayBuffer());
-      const type = (
-        res.headers.get("content-type") ??
-        JSON.parse(bytes.toString()).mediaType ??
-        ""
-      ).split(";")[0];
+      const type =
+        (
+          res.headers.get("content-type") ??
+          (JSON.parse(bytes.toString()) as { mediaType?: string }).mediaType ??
+          ""
+        ).split(";")[0] ?? "";
       return { bytes, type, digest: sha256(bytes) };
     },
     async hasBlob(repo: string, digest: string) {
@@ -331,7 +332,7 @@ export async function copyImage({
     const pick = idx.manifests.find(
       (d) =>
         d.platform?.os === platform.os &&
-        d.platform?.architecture === platform.architecture,
+        d.platform.architecture === platform.architecture,
     );
     if (pick === undefined)
       throw new Error(
@@ -363,7 +364,7 @@ export async function copyImage({
       const body = Readable.fromWeb(
         (await from.client.blob(from.repo, d.digest))!,
       );
-      body.on("data", (chunk) => h.update(chunk));
+      body.on("data", (chunk: Buffer) => h.update(chunk));
       await pipeline(body, createWriteStream(file));
       if (`sha256:${h.digest("hex")}` !== d.digest)
         throw new Error(

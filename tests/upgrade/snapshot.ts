@@ -58,7 +58,7 @@ const said = (e: ExecError): string => {
   return err !== "" ? err : e.message;
 };
 
-const list = <T>(v: unknown): T[] => (Array.isArray(v) ? v : []);
+const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
 const sha256 = (buf: Buffer) => createHash("sha256").update(buf).digest("hex");
 
@@ -327,7 +327,7 @@ export async function snapshot({
       }
       const run: Rec = {};
       rci.run = run;
-      for (const id of ci.workflowRuns ?? []) {
+      for (const id of ci.workflowRuns) {
         const x = (run[id] = {
           one: await body(`${V}/actions/runs/${id}`),
           jobs: await body(`${V}/actions/runs/${id}/jobs?filter=all`),
@@ -409,9 +409,9 @@ function gitState(
         )
           .split("\n")
           .filter(Boolean)
-          .map((l) => {
+          .map((l): [string, string | { oid: string; peeled: string }] => {
             // %(*objectname) is empty but for an annotated tag.
-            const [ref, oid, peeled = ""] = l.split(" ");
+            const [ref = "", oid = "", peeled = ""] = l.split(" ");
             return [ref, peeled !== "" ? { oid, peeled } : oid];
           }),
       );
@@ -482,7 +482,7 @@ function normalize(obj: unknown, base: string): unknown {
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const reBase = new RegExp(esc(base.replace(/\/$/, "")), "g"),
     reHost = new RegExp(esc(u.host), "g");
-  return JSON.parse(JSON.stringify(obj), (_, v) =>
+  return JSON.parse(JSON.stringify(obj), (_, v: unknown) =>
     typeof v === "string"
       ? v.replace(reBase, "<BASE>").replace(reHost, "<HOST>")
       : v,
@@ -743,7 +743,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const snap = await snapshot({
     base,
     admin,
-    manifest: JSON.parse(readFileSync(manifestPath, "utf8")),
+    manifest: JSON.parse(readFileSync(manifestPath, "utf8")) as Manifest,
     work,
   });
   console.error(`[snapshot] ${Date.now() - t} ms`);

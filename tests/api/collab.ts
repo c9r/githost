@@ -83,7 +83,7 @@ interface Issue {
   url: string;
   html_url: string;
   user: User;
-  closed_by: User;
+  closed_by: User | null;
   labels: Label[];
   assignees: User[];
   comments: number;
@@ -109,7 +109,8 @@ interface Pull extends Issue {
   merge_commit_sha: string;
   requested_reviewers: User[];
   merge_blockers?: Blocker[];
-  code_owners: CodeOwners;
+  /** Absent until the code-owner pass has run for the pull request. */
+  code_owners?: CodeOwners | undefined;
 }
 interface MergeResult {
   merged: boolean;
@@ -162,24 +163,26 @@ interface Milestone {
   open_issues: number;
   due_on: string;
 }
+/** A cross-reference's source: from another repository it carries only what that repository shares. */
 interface SourceIssue {
   number: number;
-  state: string;
+  state?: string | undefined;
   html_url: string;
-  closed_at: string;
-  user: User;
+  closed_at?: string | null | undefined;
+  user?: User | undefined;
   repository: Repo;
-  pull_request?: { merged_at: string | null } | undefined;
+  pull_request?: { merged_at?: string | null | undefined } | undefined;
 }
+/** A timeline event: which fields it carries depends on its `event`. */
 interface TimelineEvent {
   event: string;
   actor: User;
   assignee: User;
-  requested_reviewer: User;
-  thread_id: number;
-  commit_id: string;
-  pull_request?: { number: number };
-  source: { type: string; issue: SourceIssue };
+  requested_reviewer?: User | undefined;
+  thread_id?: number | undefined;
+  commit_id: string | null;
+  pull_request?: { number: number } | undefined;
+  source?: { type: string; issue: SourceIssue } | undefined;
 }
 interface FeedEvent {
   type: string;
@@ -351,7 +354,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       eq(
         [
           m.status,
-          (m.json?.merge_blockers ?? []).some(
+          (m.json.merge_blockers ?? []).some(
             (b) => b.rule === "required_pull_request_reviews",
           ),
         ],
@@ -485,7 +488,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         body: { state: "closed", state_reason: "not_planned" },
       });
       eq(
-        [closed.state, closed.state_reason, closed.closed_by.login],
+        [closed.state, closed.state_reason, closed.closed_by?.login],
         ["closed", "not_planned", rita.name],
         "closed",
       );
@@ -1775,9 +1778,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       eq([one.status, one.json.number], [200, made.json.number], "get");
       eq(
         [
-          one.json.viewer?.can_comment,
-          one.json.viewer?.can_edit,
-          one.json.viewer?.reasons?.can_edit?.reason,
+          one.json.viewer.can_comment,
+          one.json.viewer.can_edit,
+          one.json.viewer.reasons.can_edit?.reason,
         ],
         [true, false, "not the author"],
         `v3 viewer ${JSON.stringify(one.json.viewer)}`,
@@ -2004,9 +2007,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       eq(
         [
           xr?.source?.type,
-          xr?.source?.issue?.number,
-          xr?.source?.issue?.repository?.full_name,
-          xr?.actor?.login,
+          xr?.source?.issue.number,
+          xr?.source?.issue.repository.full_name,
+          xr?.actor.login,
         ],
         ["issue", b, `acceptance/${X}`, walt.name],
         `cross-referenced ${JSON.stringify(xr)}`,
@@ -2074,7 +2077,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         })
       ).find((e) => e.event === "closed");
       eq(
-        [ce?.commit_id, ce?.actor?.login],
+        [ce?.commit_id, ce?.actor.login],
         [c2, walt.name],
         `closed event ${JSON.stringify(ce)}`,
       );
@@ -2115,27 +2118,24 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         tl3.some(
           (e) =>
             e.event === "cross-referenced" &&
-            e.source?.issue?.number === pr.number &&
-            e.source?.issue?.pull_request !== undefined,
+            e.source?.issue.number === pr.number &&
+            e.source.issue.pull_request !== undefined,
         ),
         `issue ← pull request ${JSON.stringify(tl3.map((e) => e.event))}`,
       );
       const xs = tl3.find(
         (e) =>
           e.event === "cross-referenced" &&
-          e.source?.issue?.number === pr.number,
+          e.source?.issue.number === pr.number,
       )!;
+      const xsi = must(xs.source, "the cross-reference's source").issue;
       eq(
-        new URL(xs.source.issue.html_url).pathname,
+        new URL(xsi.html_url).pathname,
         `/acceptance/${X}/pull/${pr.number}`,
         "source html_url",
       );
       eq(
-        [
-          xs.source.issue.state,
-          xs.source.issue.pull_request?.merged_at,
-          xs.source.issue.user?.login,
-        ],
+        [xsi.state, xsi.pull_request?.merged_at, xsi.user?.login],
         ["open", null, alice.name],
         "source as it is: open",
       );
@@ -2151,7 +2151,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       expect(
         tlp.some(
           (e) =>
-            e.event === "cross-referenced" && e.source?.issue?.number === a3,
+            e.event === "cross-referenced" && e.source?.issue.number === a3,
         ),
         `pull request ← issue ${JSON.stringify(tlp.map((e) => e.event))}`,
       );
@@ -2177,13 +2177,13 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       ).find(
         (e) =>
           e.event === "cross-referenced" &&
-          e.source?.issue?.number === pr.number,
+          e.source?.issue.number === pr.number,
       );
       eq(
         [
-          xm?.source?.issue?.state,
-          typeof xm?.source?.issue?.pull_request?.merged_at,
-          typeof xm?.source?.issue?.closed_at,
+          xm?.source?.issue.state,
+          typeof xm?.source?.issue.pull_request?.merged_at,
+          typeof xm?.source?.issue.closed_at,
         ],
         ["closed", "string", "string"],
         `source merged ${JSON.stringify(xm?.source)}`,
@@ -2214,7 +2214,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         })
       ).find((e) => e.event === "closed");
       eq(
-        [ce4?.commit_id, ce4?.pull_request?.number, ce4?.actor?.login],
+        [ce4?.commit_id, ce4?.pull_request?.number, ce4?.actor.login],
         [m.json.sha, pr.number, walt.name],
         `closed by the pull request's commit ${JSON.stringify(ce4)}`,
       );
@@ -2290,7 +2290,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       );
       const rq = tl
         .filter((e) => e.event === "review_requested")
-        .map((e) => [lc(e.requested_reviewer?.login ?? ""), e.actor?.login]);
+        .map((e) => [lc(e.requested_reviewer?.login ?? ""), e.actor.login]);
       eq(
         rq.sort(defaultOrder),
         [
@@ -2307,7 +2307,8 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         ".github/CODEOWNERS",
         `code_owners ${JSON.stringify(got.code_owners)}`,
       );
-      const sets = got.code_owners.sets
+      const co = must(got.code_owners, "the pull request's code_owners");
+      const sets = co.sets
         .map((x): [string, string[]] => [x.pattern, x.owners])
         .sort((x, y) => (x[0] < y[0] ? -1 : 1));
       eq(
@@ -2320,10 +2321,10 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         ],
         "owner sets: the last matching line decides",
       );
-      eq(got.code_owners.truncated, false, "not truncated");
+      eq(co.truncated, false, "not truncated");
       // How much of the change each set decides (the first 3 paths, in path order), and what no one owns.
       const counts = Object.fromEntries(
-        got.code_owners.sets
+        co.sets
           .map((x): [string, [number, string[]]] => [
             x.pattern,
             [x.paths, x.sample],
@@ -2341,7 +2342,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         "paths and sample per set",
       );
       eq(
-        [got.code_owners.unowned, got.code_owners.unowned_sample],
+        [co.unowned, co.unowned_sample],
         [4, ["vendor/a.c", "vendor/b.c", "vendor/c.c"]],
         "unowned paths",
       );
@@ -2445,7 +2446,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
           (p.merge_blockers ?? []).find(
             (b) => b.rule === "require_code_owner_reviews",
           )?.reason ?? null,
-          p.code_owners?.sets?.map((x) => x.owners),
+          p.code_owners?.sets.map((x) => x.owners),
         ];
       };
       eq(
@@ -2831,7 +2832,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
           await ok<TimelineEvent[]>("GET", api(`/issues/${n}/timeline`), {
             auth: bearer(walt),
           })
-        ).find((e) => e.event === "head_ref_deleted")?.actor?.login ?? null;
+        ).find((e) => e.event === "head_ref_deleted")?.actor.login ?? null;
       let by!: string | null;
       for (let i = 0; i < 60 && (by = await deletedBy(fy(0))) === null; i++)
         await new Promise((res) => setTimeout(res, 500));
@@ -3247,13 +3248,14 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         { auth: bearer(olga), body: { private: false } },
       );
       eq(
-        [pub.status, pub.json?.message],
+        [pub.status, pub.json.message],
         [422, "a fork of a private repository can't be made public"],
         `fork made public ${pub.text}`,
       );
       const x1 = await commit("one\n");
       const P = `/api/v3/repos/${fork}/pulls`;
-      const r = await call<Pull>("POST", P, {
+      // A refusal has no head or number: this reads whatever answers.
+      const r = await call<Partial<Pull>>("POST", P, {
         auth: bearer(olga),
         body: {
           title: "V's main",
@@ -3263,7 +3265,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         },
       });
       eq([r.status, r.json.head?.sha], [201, x1], `open from V ${r.text}`);
-      const n = r.json.number;
+      const n = must(r.json.number, `the pull request's number ${r.text}`);
       const headNow = async () =>
         (await ok<Pull>("GET", `${P}/${n}`, { auth: bearer(olga) })).head.sha;
       const x2 = await commit("two\n");

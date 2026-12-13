@@ -64,7 +64,7 @@ export async function freezeTimes(page: Page, now: number): Promise<void> {
       if (
         !Number.isNaN(at) &&
         /^(just now|\d+[ \u00a0](min|h|d) ago|in[ \u00a0]\d+[ \u00a0](min|h|d)|\d{4}-\d\d-\d\d)$/.test(
-          (t.textContent ?? "").trim(),
+          t.textContent.trim(),
         )
       )
         t.textContent = relative(at);

@@ -23,7 +23,7 @@ interface Decision {
   asked_by: Login;
   asked_of: Login;
   holder: Login;
-  decided_by: Login;
+  decided_by: Login | null;
   counts: boolean;
   chain: { from: Login; note: string }[];
   delegated_by: Login[];
@@ -362,7 +362,7 @@ export async function run(t: Helpers) {
       eq(
         [
           a.json.state,
-          a.json.decided_by.login,
+          a.json.decided_by?.login,
           a.json.counts,
           a.json.delegated_by.map((x: Login) => x.login),
         ],
@@ -446,7 +446,7 @@ export async function run(t: Helpers) {
         body: { action: "approve" },
       });
       eq(
-        [r.status, r.json?.counts, r.json?.decided_by?.login],
+        [r.status, r.json.counts, r.json.decided_by?.login],
         [200, true, ana.name],
         `the Bot's owner: ${r.text}`,
       );
@@ -890,7 +890,7 @@ export async function run(t: Helpers) {
           auth: bearer(anaAuth),
           body: { action: "approve" },
         });
-        eq([a.status, a.json?.counts], [200, true], `ana approves: ${a.text}`);
+        eq([a.status, a.json.counts], [200, true], `ana approves: ${a.text}`);
         // One of two: the blocker cites the counted approval's chain.
         const p = await ok<Pull>("GET", `${V}/pulls/${pr}`, as(lee));
         const need = (p.merge_blockers ?? []).find(
@@ -1061,5 +1061,5 @@ export async function run(t: Helpers) {
       );
     },
   );
-  await hooks.close?.();
+  await hooks.close();
 }

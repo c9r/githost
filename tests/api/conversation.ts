@@ -70,6 +70,8 @@ interface CommentHook {
   line?: unknown;
 }
 const hook = (d: Delivery) => d.payload as CommentHook | null;
+/** A delivery of any event, which has the fields of its own event only: whatever it lacks is absent. */
+const peek = (d: Delivery): Partial<CommentHook> | null => d.payload;
 
 export async function run(t: Helpers) {
   const expect: Helpers["expect"] = t.expect;
@@ -276,8 +278,8 @@ export async function run(t: Helpers) {
         const d = await hooks.next(
           (x) =>
             x.event === "issue_comment" &&
-            hook(x)?.action === "created" &&
-            hook(x)?.comment?.id === c.id,
+            peek(x)?.action === "created" &&
+            peek(x)?.comment?.id === c.id,
           "issue_comment created",
         );
         const p = hook(d)!;
@@ -327,7 +329,7 @@ export async function run(t: Helpers) {
         });
         const e = hook(
           await hooks.next(
-            (x) => x.event === "issue_comment" && hook(x)?.action === "edited",
+            (x) => x.event === "issue_comment" && peek(x)?.action === "edited",
             "issue_comment edited",
           ),
         )!;
@@ -339,7 +341,7 @@ export async function run(t: Helpers) {
         await ok("DELETE", `${V}/issues/comments/${c.id}`, as(tm1));
         const x = hook(
           await hooks.next(
-            (x) => x.event === "issue_comment" && hook(x)?.action === "deleted",
+            (x) => x.event === "issue_comment" && peek(x)?.action === "deleted",
             "issue_comment deleted",
           ),
         )!;
@@ -379,7 +381,7 @@ export async function run(t: Helpers) {
         const pi = hook(
           await hooks.next(
             (x) =>
-              x.event === "issue_comment" && hook(x)?.comment?.id === pc.id,
+              x.event === "issue_comment" && peek(x)?.comment?.id === pc.id,
             "issue_comment on a pull",
           ),
         )!;
@@ -406,7 +408,7 @@ export async function run(t: Helpers) {
           await hooks.next(
             (x) =>
               x.event === "pull_request_review_comment" &&
-              hook(x)?.comment?.id === lc.id,
+              peek(x)?.comment?.id === lc.id,
             "pull_request_review_comment",
           ),
         )!;

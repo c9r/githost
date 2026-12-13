@@ -49,20 +49,24 @@ interface PullView {
   number: number;
   head: { sha: string };
   mergeable_state: string;
-  merge_blockers: Blocker[];
+  /** Absent once the pull request is merged (nothing blocks it). */
+  merge_blockers?: Blocker[] | undefined;
   waiting_on: { kind: string; logins?: string[] };
   checks?: Checks;
   merged: boolean;
   merged_by?: { login: string } | null;
   auto_merge: { enabled_by?: { login: string }; merge_method: string } | null;
 }
+/** What blocks a merge: nothing, when the pull request's body leaves `merge_blockers` out. */
+const blockers = (p: PullView): Blocker[] => p.merge_blockers ?? [];
 interface Refused {
   merge_blockers?: Blocker[];
 }
 interface IndexRow {
   id: number;
   waitingOn?: { kind: string };
-  checks: Checks;
+  /** Null until the index has the head's checks. */
+  checks: Checks | null;
 }
 interface LogEntry {
   agent: string;
@@ -444,8 +448,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
     budget(r, "GET pull (gate)");
     return r.json;
   };
-  const reasons = (p: PullView) =>
-    (p.merge_blockers ?? []).map((b) => b.reason);
+  const reasons = (p: PullView) => blockers(p).map((b) => b.reason);
   const branchPr = async (name: string, file: string, who = alice) => {
     await git(work, "fetch", "-q", remote(R, who), "main");
     await git(work, "checkout", "-q", "-B", name, "FETCH_HEAD");
@@ -494,10 +497,10 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ],
         `blockers ${JSON.stringify(p.merge_blockers)}`,
       );
-      const b0 = must(p.merge_blockers[0], "merge_blockers[0]");
+      const b0 = must(blockers(p)[0], "merge_blockers[0]");
       expect(b0.hint.includes("2 more approving reviews"), `hint ${b0.hint}`);
       eq(
-        p.merge_blockers.map((b) => b.scope),
+        blockers(p).map((b) => b.scope),
         ["pull", "pull", "you"],
         "scopes",
       );
@@ -506,7 +509,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         body: {},
       });
       eq(
-        [m.status, m.json?.merge_blockers?.length],
+        [m.status, m.json.merge_blockers?.length],
         [405, 3],
         `merge refused ${m.text}`,
       );
@@ -535,7 +538,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       // The author is blocked personally (merger approval), not the pull request.
       p = await pull(g2.number, alice);
       eq(
-        [p.mergeable_state, reasons(p), p.merge_blockers[0]?.scope],
+        [p.mergeable_state, reasons(p), blockers(p)[0]?.scope],
         ["clean", ["author"], "you"],
         "author's view",
       );
@@ -595,7 +598,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       );
       let r = await row((x) => x?.checks?.state === "failing");
       eq(
-        [r.waitingOn?.kind, r.checks.failing.map((f) => [f.name, f.required])],
+        [r.waitingOn?.kind, r.checks?.failing.map((f) => [f.name, f.required])],
         ["author", [["gate/ci", true]]],
         `index row ${JSON.stringify(r.checks)}`,
       );
@@ -616,7 +619,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
           x.checks.failing[0]?.name === "other/lint",
       );
       eq(
-        [r.waitingOn?.kind, r.checks.failing],
+        [r.waitingOn?.kind, r.checks?.failing],
         [
           "reviewers",
           [
@@ -632,7 +635,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       await status(walt, sha, "other/lint", "success");
       r = await row((x) => x?.checks?.state === "passing");
       eq(
-        [r.checks.failing, r.waitingOn?.kind],
+        [r.checks?.failing, r.waitingOn?.kind],
         [[], "reviewers"],
         "all passing",
       );
@@ -696,7 +699,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         body: {},
       });
       eq(
-        [m.status, m.json?.merge_blockers?.[0]?.rule],
+        [m.status, m.json.merge_blockers?.[0]?.rule],
         [405, "strict"],
         `merge behind ${m.text}`,
       );
@@ -720,7 +723,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ["approval required"],
         `pat pushed ${JSON.stringify(p.merge_blockers)}`,
       );
-      const b0 = must(p.merge_blockers[0], "merge_blockers[0]");
+      const b0 = must(blockers(p)[0], "merge_blockers[0]");
       expect(
         b0.hint.includes(`other than ${pat.name}`) &&
           b0.hint.includes("1 more"),
@@ -834,7 +837,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       });
       let p = await pull(pr.number, walt);
       eq(
-        [p.mergeable_state, reasons(p), p.merge_blockers[0]?.rule],
+        [p.mergeable_state, reasons(p), blockers(p)[0]?.rule],
         [
           "blocked",
           ["conversations unresolved"],
@@ -842,7 +845,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ],
         `blocked ${JSON.stringify(p.merge_blockers)}`,
       );
-      const b0 = must(p.merge_blockers[0], "merge_blockers[0]");
+      const b0 = must(blockers(p)[0], "merge_blockers[0]");
       expect(
         b0.hint.startsWith("2 review conversations are unresolved"),
         `hint ${b0.hint}`,
@@ -852,7 +855,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         body: {},
       });
       eq(
-        [m.status, m.json?.merge_blockers?.[0]?.reason],
+        [m.status, m.json.merge_blockers?.[0]?.reason],
         [405, "conversations unresolved"],
         `merge refused ${m.text}`,
       );
@@ -862,7 +865,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
       });
       p = await pull(pr.number, walt);
       expect(
-        p.merge_blockers[0]?.hint.startsWith(
+        blockers(p)[0]?.hint.startsWith(
           "1 review conversation is unresolved",
         ) === true,
         `one left ${JSON.stringify(p.merge_blockers)}`,
@@ -963,9 +966,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         return r.json;
       };
       const owner = (p: PullView) =>
-        (p.merge_blockers ?? []).find(
-          (b) => b.rule === "require_code_owner_reviews",
-        );
+        blockers(p).find((b) => b.rule === "require_code_owner_reviews");
       const lc = (x: string) => x.toLowerCase();
 
       // src/ (bob), lib/ (the author, alice) and w.txt (walt, by `*`).

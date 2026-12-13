@@ -556,7 +556,7 @@ async function main() {
         body: { login: `ag3-${R}` },
       });
       eq(
-        [r.status, r.json?.plan_limit?.code, r.json?.plan_limit?.included],
+        [r.status, r.json.plan_limit?.code, r.json.plan_limit?.included],
         [403, "agents_limit", 2],
         `refused: ${r.text}`,
       );
@@ -790,7 +790,7 @@ async function main() {
         const res = await fetch(BASE + path, {
           method,
           headers: {
-            "x-githost-secret": runner.secret ?? "",
+            "x-githost-secret": runner.secret,
             "content-type": "application/json",
           },
           body: JSON.stringify(body),
@@ -1043,7 +1043,7 @@ async function main() {
         const res = await fetch(BASE + path, {
           method,
           headers: {
-            "x-githost-secret": runner.secret ?? "",
+            "x-githost-secret": runner.secret,
             "content-type": "application/json",
           },
           body: JSON.stringify(body),

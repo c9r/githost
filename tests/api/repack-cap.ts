@@ -99,7 +99,7 @@ async function ok<T = unknown>(
   const text = await res.text();
   if (res.status >= 300)
     throw new Error(`${method} ${path} → ${res.status} ${text}`);
-  return text !== "" ? JSON.parse(text) : (null as T);
+  return (text !== "" ? JSON.parse(text) : null) as T;
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Polls `fn` until it has an answer: false or null is "not yet".

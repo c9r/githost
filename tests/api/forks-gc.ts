@@ -133,7 +133,7 @@ async function ok<T = unknown>(
   const text = await res.text();
   if (res.status >= 300)
     throw new Error(`${method} ${path} → ${res.status} ${text}`);
-  return text !== "" ? JSON.parse(text) : (null as T);
+  return (text !== "" ? JSON.parse(text) : null) as T;
 }
 const remote = (repo: string, a: Account) =>
   `http://${a.name}:${encodeURIComponent(a.token)}@127.0.0.1:${PORT}/${repo}.git`;
@@ -428,7 +428,7 @@ async function main() {
           const res = await fetch(BASE + path, {
             method,
             headers: {
-              "x-githost-secret": runner.secret ?? "",
+              "x-githost-secret": runner.secret,
               ...(raw === undefined
                 ? { "content-type": "application/json" }
                 : {}),
@@ -438,7 +438,7 @@ async function main() {
           const text = await res.text();
           if (res.status >= 300)
             throw new Error(`${method} ${path} → ${res.status} ${text}`);
-          return text !== "" ? JSON.parse(text) : (null as T);
+          return (text !== "" ? JSON.parse(text) : null) as T;
         };
         const reg = await internal<{ jobIds: Record<string, string> }>(
           "POST",
