@@ -568,6 +568,33 @@ migration 13), or for an assignee the index already held before then. An assigne
 its `by`; one removed and added again takes the new one. For a database issue, `by` is the actor
 of the issue's latest `assigned` event for that login.
 
+**Notifications from issue files.** After a push, the record pass compares each issue file it
+changed with what the index held, and tells the people it concerns. The subject is the file
+(`subject.type` `File`, with its `path`; thread `repo|File|<path>`), and the actor is the agent
+that pushed, or `githost` when several did between two passes:
+
+| Who | When | Reason | Facets |
+| --- | --- | --- | --- |
+| An assignee | added to the file's assignees, or removed | `assign` | their own `assigned`, 1 or 0 |
+| The assignees | the body changed, or a comment file was added | `assign`, `comment` | the subject's `body` (a digest) and `comments` (a count) |
+| Each assignee's confirmer | the state became the schema's closed value, or left it | `goal_closed` | their own `state`, closed or open |
+| A card's assignees | the card became the top of its column, or stopped being it | `next` | their own `top`, 1 or 0 |
+
+A confirmer is whoever assigned that assignee (`assigned_by`), else whoever filed the issue (the
+pusher of the commit that added it), else the parent's first assignee, else no one; never the
+assignee themselves, and each confirmer is told once. Reopening before the notice settles tells no
+one. A column is a project's own state value, ordered as its board orders it (rank as a number,
+then path); the closed value has no top. A rebuild of the index tells no one. A pass tells at most
+50 issues and compares at most 20 columns: the rest change the index silently.
+
+The same pass sends one `githost.record` event per push to the feed, with what it did:
+`{issues: {opened, moved, closed, assigned, commented}, decisions: {asked, answered}, notes,
+paths}`. `moved` is a change of column other than closing; `notes` counts Markdown files added or
+changed outside the issue and decision folders and `.githost/` (on the default branch); `paths` names
+up to 5 of the files counted. It's sent only when one agent pushed since the last pass (its
+actor), and only when something counted. None of this costs a request: the pass appends the
+events in its own transaction, and they leave with the repository's next outbox flush.
+
 **Writing a conversation.** Writes on a file subject are commits as the caller (author,
 committer and pusher), on the issue's branch, through the same commit path as `POST …/files`:
 the caller needs to be able to push there, and a protected branch refuses them (change its

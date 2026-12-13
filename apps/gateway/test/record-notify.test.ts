@@ -1,0 +1,317 @@
+// What the record pass tells people about issue files (src/repo/record-notify.ts; docs/api/record.md
+// "Notifications from issue files"): diffs folded in by applyIssues, the outbox read back.
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { repoStub } from "../src/env";
+import type { Repo } from "../src/repo";
+import {
+  applyIssues,
+  type Front,
+  noteCommitted,
+  type RawIssueFile,
+} from "../src/repo/record";
+
+const who = (a: { name: string; email: string }) => ({
+  login: null,
+  name: a.name,
+  email: a.email,
+  kind: "unknown" as const,
+  owner: null,
+});
+
+const issue = (
+  path: string,
+  front: Front,
+  body = "",
+  sha = "c1",
+): RawIssueFile => ({
+  path,
+  project: "",
+  kind: "issue",
+  title: path,
+  front,
+  body,
+  body_truncated: false,
+  added_by: {
+    sha,
+    subject: "",
+    at: 1,
+    author: { name: "x", email: "x@example.com" },
+  },
+});
+
+type Told = {
+  type: string;
+  action: string | null;
+  actor: { login: string };
+  payload: Record<string, unknown>;
+  notify: {
+    subject: { type: string; path?: string };
+    participants: {
+      login: string;
+      reason: string;
+      state?: { now: Record<string, string>; was: Record<string, string> };
+    }[];
+    state?: { now: Record<string, string>; was: Record<string, string> };
+  } | null;
+};
+
+describe("the record pass's notifications", () => {
+  it("tells assignees, confirmers and the top of a column; sums the push", async () => {
+    const stub = repoStub(env, `record-notify-${Date.now()}`);
+    await stub.state(); // schema
+    await runInDurableObject(stub, (_: Repo, s) => {
+      const sql = s.storage.sql;
+      sql.exec(
+        "INSERT OR REPLACE INTO record_summary (id, githost, config_tree, config, body, tips, gen, computed_at) VALUES (1, 1, NULL, ?, '{}', '[]', 0, 0)",
+        JSON.stringify({ keys: { issues: "issues/" }, warnings: [] }),
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO record_projects (path, parent, last_at, body, doc) VALUES ('', NULL, 0, '{}', NULL)",
+      );
+      // The index was last built from c0 (a rebuild): the diffs start there.
+      sql.exec("INSERT OR REPLACE INTO meta VALUES ('issues_from', 'c0')");
+      let tip = 0;
+      // One push by `agent`, then the pass's diff of `files`; the events it appended.
+      const push = (
+        agent: string,
+        files: RawIssueFile[],
+        notes?: { count: number; paths: string[]; truncated: boolean },
+      ): Told[] => {
+        const [old, now] = [`c${tip}`, `c${++tip}`];
+        sql.exec(
+          "INSERT INTO ref_log (agent, ref, old, new, at) VALUES (?, 'refs/heads/main', ?, ?, 0)",
+          agent,
+          old,
+          now,
+        );
+        sql.exec(
+          "INSERT OR IGNORE INTO commit_pushes (oid, agent, seq, at) VALUES (?, ?, 1, 0)",
+          now,
+          agent,
+        );
+        const seen = sql
+          .exec<{ n: number | null }>("SELECT MAX(seq) AS n FROM repo_events")
+          .one().n;
+        applyIssues(
+          sql,
+          {},
+          {
+            mode: "diff",
+            sig: "s",
+            built_from: now,
+            sources: {},
+            at: 1,
+            files,
+            ...(notes !== undefined ? { notes } : {}),
+          },
+          who,
+        );
+        return sql
+          .exec<{
+            type: string;
+            action: string | null;
+            actor: string;
+            payload: string;
+            notify: string | null;
+          }>(
+            "SELECT type, action, actor, payload, notify FROM repo_events WHERE seq > ? ORDER BY seq",
+            seen ?? 0,
+          )
+          .toArray()
+          .map((r) => ({
+            type: r.type,
+            action: r.action,
+            actor: JSON.parse(r.actor) as { login: string },
+            payload: JSON.parse(r.payload) as Record<string, unknown>,
+            notify:
+              r.notify === null
+                ? null
+                : (JSON.parse(r.notify) as Told["notify"]),
+          }));
+      };
+      const people = (t: Told | undefined) =>
+        t?.notify?.participants.map((p) => [p.login, p.reason, p.state?.now]);
+
+      // ana files two issues: bo assigned to the goal by ana; the goal tops "todo" (rank 1).
+      sql.exec(
+        "INSERT INTO ref_log (agent, ref, old, new, at) VALUES ('ana', 'refs/heads/main', '0', 'c0', 0)",
+      );
+      let out = push("ana", [
+        issue(
+          "issues/goal.md",
+          { state: "todo", rank: "1", assignees: ["bo"] },
+          "",
+          "c1",
+        ),
+        issue(
+          "issues/next.md",
+          { state: "todo", rank: "2", assignees: ["cy"] },
+          "",
+          "c1",
+        ),
+      ]);
+      const goal = out.find((e) => e.notify?.subject.path === "issues/goal.md");
+      expect(
+        [
+          goal?.type,
+          goal?.action,
+          goal?.actor.login,
+          goal?.notify?.subject.type,
+          people(goal),
+        ],
+        "a new issue: its assignee told, reason assign",
+      ).toEqual([
+        "githost.issue_file",
+        "opened",
+        "ana",
+        "File",
+        [["bo", "assign", { assigned: "1" }]],
+      ]);
+      expect(
+        out.find((e) => e.type === "githost.record")?.payload,
+        "the push in sum",
+      ).toEqual({
+        issues: { opened: 2, moved: 0, closed: 0, assigned: 2, commented: 0 },
+        decisions: { asked: 0, answered: 0 },
+        notes: 0,
+        paths: ["issues/goal.md", "issues/next.md"],
+      });
+
+      // bo closes the goal: ana (who assigned bo) confirms; next.md now tops "todo", so cy is next.
+      out = push(
+        "bo",
+        [
+          issue("issues/goal.md", {
+            state: "done",
+            rank: "1",
+            assignees: ["bo"],
+          }),
+        ],
+        {
+          count: 3,
+          paths: ["docs/a.md", "docs/b.md", "docs/c.md"],
+          truncated: false,
+        },
+      );
+      expect(
+        people(
+          out.find(
+            (e) =>
+              e.notify?.subject.path === "issues/goal.md" &&
+              e.action === "changed",
+          ),
+        ),
+        "closed: the confirmer, never the assignee",
+      ).toEqual([["ana", "goal_closed", { state: "closed" }]]);
+      expect(
+        people(out.find((e) => e.action === "next")),
+        "the new top's assignee",
+      ).toEqual([["cy", "next", { top: "1" }]]);
+      expect(
+        out.find((e) => e.type === "githost.record")?.payload,
+        "closed, and the notes",
+      ).toEqual({
+        issues: { opened: 0, moved: 0, closed: 1, assigned: 0, commented: 0 },
+        decisions: { asked: 0, answered: 0 },
+        notes: 3,
+        paths: ["issues/goal.md", "docs/a.md", "docs/b.md", "docs/c.md"],
+      });
+
+      // cy edits its own issue, then closes it: an assignee who filed nothing confirms nothing;
+      // the filer (ana) does.
+      out = push("cy", [
+        issue(
+          "issues/next.md",
+          { state: "todo", rank: "2", assignees: ["cy"] },
+          "Now with a plan.",
+        ),
+      ]);
+      expect(
+        [
+          people(out[0]),
+          out[0]?.notify?.state?.now.body === out[0]?.notify?.state?.was.body,
+        ],
+        "an edit: the assignee told, the body digest moved",
+      ).toEqual([[["cy", "assign", undefined]], false]);
+      out = push("cy", [
+        issue(
+          "issues/next.md",
+          { state: "done", rank: "2", assignees: ["cy"] },
+          "Now with a plan.",
+        ),
+      ]);
+      expect(
+        people(out.find((e) => e.notify?.subject.path === "issues/next.md")),
+        "a self-assigned close: the filer confirms",
+      ).toEqual([["ana", "goal_closed", { state: "closed" }]]);
+
+      // Nothing that concerns anyone: no event, and no tallies.
+      out = push("cy", [
+        issue(
+          "issues/next.md",
+          { state: "done", rank: "2", assignees: ["cy"], labels: ["x"] },
+          "Now with a plan.",
+        ),
+      ]);
+      expect(out, "a label alone tells no one").toEqual([]);
+
+      // githost's own commit (an API write) is in the index at once; the diff that reads it later
+      // still tells: eve assigned by dee, and a comment for bo.
+      noteCommitted(sql, {
+        sha: `c${tip + 1}`,
+        at: 2,
+        author: {
+          login: "dee",
+          name: "dee",
+          email: "dee@githost",
+          kind: "agent",
+          owner: null,
+        },
+        branch: null,
+        files: [
+          {
+            path: "issues/goal.md",
+            text: '---\nstate: todo\nrank: "1"\nassignees: [bo, eve]\n---\n# issues/goal.md\n',
+          },
+          { path: "issues/goal/2026-12-13-dee.md", text: "Reopened.\n" },
+        ],
+      });
+      out = push("dee", [
+        issue(
+          "issues/goal.md",
+          { state: "todo", rank: "1", assignees: ["bo", "eve"] },
+          "# issues/goal.md\n",
+        ),
+        {
+          path: "issues/goal/2026-12-13-dee.md",
+          project: "",
+          kind: "comment",
+          issue: "issues/goal.md",
+          title: "",
+          front: {},
+          body: "Reopened.\n",
+          body_truncated: false,
+          added_by: null,
+        },
+      ]);
+      const noted = out.find(
+        (e) => e.notify?.subject.path === "issues/goal.md",
+      );
+      expect(
+        [noted?.actor.login, people(noted), noted?.notify?.state?.now.comments],
+        "noted, then diffed: told as any push",
+      ).toEqual([
+        "dee",
+        [
+          ["eve", "assign", { assigned: "1" }],
+          ["bo", "comment", undefined],
+          ["ana", "goal_closed", { state: "open" }],
+          // eve's confirmer is dee, who assigned eve; the actor's own change is dropped downstream.
+          ["dee", "goal_closed", { state: "open" }],
+        ],
+        "1",
+      ]);
+    });
+  });
+});

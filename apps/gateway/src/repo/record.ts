@@ -13,6 +13,14 @@
 // An author's login is a claim read from the email, as on GitHub: display only, never access.
 import { codeJson } from "../code/engine";
 import { syncDecisionFeed } from "./record-feed";
+import {
+  clearWas,
+  type Notes,
+  noteWas,
+  notifyAfter,
+  notifyBefore,
+} from "./record-notify";
+import { repoIdentity } from "../events/emit";
 import { configuredOrigin, type Env } from "../env";
 import { emailLogin } from "../pulls/people";
 import {
@@ -366,7 +374,11 @@ export type RawIssues = {
   at: number;
   files: RawIssueFile[];
 } & (
-  | { mode: "diff" }
+  | {
+      mode: "diff";
+      /** Markdown written outside the issue and decision folders (record/issues.rs notes). */
+      notes?: Notes | undefined;
+    }
   | { mode: "page"; next: string | null; truncated: boolean }
 );
 
@@ -1202,7 +1214,26 @@ export function applyIssues(
       i.mode === "diff" ? pusher : undefined,
     );
   const sources = JSON.stringify(i.sources);
+  // Who is told what (record-notify.ts): each project's keys, read once a pass.
+  const keyCache = new Map<
+    string,
+    { column: string; closed: string | null; order: string }
+  >();
+  const keysOf = (project: string) => {
+    let k = keyCache.get(project);
+    if (k === undefined) {
+      const x = issueKeys(sql, project);
+      k = {
+        column: x?.column ?? "state",
+        closed: x?.closed ?? null,
+        order: x?.order ?? "rank",
+      };
+      keyCache.set(project, k);
+    }
+    return k;
+  };
   if (i.mode === "diff") {
+    const told = notifyBefore(sql, i.files, keysOf, NUMERIC);
     // Renames (git's exact case): a gone issue and a new one with the same title, front matter and body.
     const gone = new Map<string, string>();
     const added: Extract<RawIssueFile, { kind: "issue"; title: string }>[] = [];
@@ -1261,6 +1292,18 @@ export function applyIssues(
         i.at,
       );
     }
+    // Before the tips move: the pushers are read between the index's last tips and these.
+    notifyAfter(
+      sql,
+      told,
+      i.files,
+      i.notes,
+      repoIdentity(sql)?.full_name ?? "",
+      keysOf,
+      NUMERIC,
+      pusher,
+      Date.now(),
+    );
     metaSet(sql, "issues_from", i.built_from);
     metaSet(sql, "issues_sig", i.sig);
     metaSet(sql, "issues_sources", sources);
@@ -1280,7 +1323,11 @@ export function applyIssues(
     metaSet(sql, "issues_build_sources", sources);
     return;
   }
-  if (!("cursor" in ask)) sql.exec("DELETE FROM record_issues_next");
+  if (!("cursor" in ask)) {
+    sql.exec("DELETE FROM record_issues_next");
+    // A rebuild tells no one (record-notify.ts): what notes kept to compare with goes.
+    clearWas(sql);
+  }
   for (const f of i.files) if (!("deleted" in f)) put("record_issues_next", f);
   if (i.next !== null) {
     metaSet(sql, "issues_cursor", i.next);
@@ -2847,6 +2894,9 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
     if (parent !== undefined) {
       // Only where the index reads its issue from: else this would overwrite another branch's row.
       if (parent.branch !== n.branch) continue;
+      // What the record pass's diff compares with (record-notify.ts): before this note.
+      noteWas(sql, f.path);
+      noteWas(sql, `${dir}.md`);
       putIssueFile(
         sql,
         "record_issues",
@@ -2897,6 +2947,7 @@ export function noteCommitted(sql: SqlStorage, n: Noted): void {
     // Noted only where the index reads this project's issues from (its branch, or the default).
     if ((was !== undefined ? was.branch : readFrom(sql, project)) !== n.branch)
       continue;
+    noteWas(sql, f.path);
     if (was !== undefined)
       countsAdjust(sql, was.project, JSON.parse(was.front) as Front, -1);
     putIssueFile(
