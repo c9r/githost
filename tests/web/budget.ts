@@ -8,11 +8,17 @@
 //   - a request went past its page's ceiling, or
 //   - a page, requested again after the worst-case seeding (more repositories than a page holds,
 //     long feeds, many issues and notifications), costs more than it did on the same URL before.
+// A stranger's page from the edge cache is held to CACHE_HIT; a stranger's miss to its page's
+// ceiling plus the cache's two calls.
 // Ceilings are what each page was measured at, at the worst cases; docs/contributing/ui.md "Budget" explains.
 import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 export const HEADER = "x-githost-web-subrequests";
+/** A stranger's page served from the edge cache: the page-view charge and the cache's match. */
+const CACHE_HIT = 2;
+/** What a stranger's miss adds to its page: the cache's match and put. */
+const CACHE_CALLS = 2;
 
 /** Server islands: rendered by the Worker at /_server-islands/<name>, audited by their component
  *  (relative to apps/web/src/pages, as the pages are). */
@@ -242,7 +248,18 @@ export function budgetRecorder(pagesDir: string) {
         missing.push(`${method} ${url} (${res.status})`);
         return;
       }
-      const n = Number(h);
+      // A stranger's page from the edge cache (apps/web/src/middleware.ts, x-githost-cache): a hit
+      // is the page-view charge and the cache, nothing else; a miss is the page plus its two cache
+      // calls (match, put), held to the page's ceiling without them.
+      const cache = res.headers.get("x-githost-cache");
+      if (cache === "hit") {
+        if (Number(h) > CACHE_HIT)
+          over.push(
+            `${method} ${url}: ${h} > ${CACHE_HIT} (an edge-cache hit)`,
+          );
+        return;
+      }
+      const n = Number(h) - (cache === "miss" ? CACHE_CALLS : 0);
       // A page that answers 404 (Astro.rewrite) is still that page's invocation: count it there.
       const file = docsMiss(url, res.status)
         ? "-/docs-missing.astro"
