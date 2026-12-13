@@ -3,6 +3,7 @@
 // Repo DO calls (plus, when assigning, one collaborator lookup): bounded by construction.
 import type { CollabOp } from "../repo";
 import { param } from "../api/param";
+import { inboxStub } from "../events/notify";
 import {
   type CollabCtx,
   type Route,
@@ -431,25 +432,15 @@ export const issueRoutes: Route[] = [
     method: "GET",
     pattern: "/issues/:number/page",
     action: "issues:read",
-    handler: (c) => {
+    async handler(c) {
       const n = encodeURIComponent(param(c, "number"));
       const all = { per_page: "100" };
       const pg = query(c.url, "page");
-      return bundle(c, [
-        { key: "issue", routes: issueRoutes, path: `/issues/${n}` },
-        {
-          key: "comments",
-          routes: issueRoutes,
-          path: `/issues/${n}/comments`,
-          query: pg === undefined ? all : { ...all, page: pg },
-        },
-        {
-          key: "events",
-          routes: issueRoutes,
-          path: `/issues/${n}/events`,
-          query: all,
-        },
+      const [res] = await Promise.all([
+        pageBundle(c, n, all, pg),
+        viewing(c, param(c, "number")),
       ]);
+      return res;
     },
   },
   {
@@ -955,3 +946,41 @@ export const issueRoutes: Route[] = [
     },
   },
 ];
+
+/** The issue page's three reads in one bundle (http.ts): the issue, a page of comments, its events. */
+const pageBundle = (
+  c: CollabCtx,
+  n: string,
+  all: Record<string, string>,
+  pg: string | undefined,
+) =>
+  bundle(c, [
+    { key: "issue", routes: issueRoutes, path: `/issues/${n}` },
+    {
+      key: "comments",
+      routes: issueRoutes,
+      path: `/issues/${n}/comments`,
+      query: pg === undefined ? all : { ...all, page: pg },
+    },
+    {
+      key: "events",
+      routes: issueRoutes,
+      path: `/issues/${n}/events`,
+      query: all,
+    },
+  ]);
+
+/**
+ * A signed-in person has the subject on screen: one call to their Inbox, which marks its thread
+ * read and holds its pushes a few minutes (push/presence.ts). The page doesn't wait on it failing.
+ */
+async function viewing(c: CollabCtx, number: string): Promise<void> {
+  const n = Number(number);
+  if (c.actorId === null || !Number.isSafeInteger(n) || n <= 0) return;
+  const full = c.repo.includes("/") ? c.repo : `acceptance/${c.repo}`;
+  try {
+    await inboxStub(c.env, c.actor.name).viewing(full, n);
+  } catch (e) {
+    console.warn("presence: the Inbox didn't take the page view", e);
+  }
+}

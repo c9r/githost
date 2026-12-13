@@ -9,6 +9,7 @@
 // for the next turn, which the pass asks for at once (the alarm fires again), so a backlog drains
 // at 8 pushes an alarm, each alarm its own invocation.
 
+import { dropViewedPushes } from "../push/presence";
 import type { Env } from "../env";
 import {
   CHANNELS,
@@ -137,6 +138,8 @@ export async function drainPushes(
 ): Promise<number | null> {
   // Muted since it was queued: never sent.
   dropMutedPushes(sql);
+  // Its owner is looking at the subject: the page shows it.
+  dropViewedPushes(sql, now);
   // Read (or done) since it settled: the Inbox thread says so, and the push would only nag.
   sql.exec(
     "DELETE FROM push_queue WHERE thread > 0 AND thread IN (SELECT id FROM threads WHERE unread = 0 OR done = 1)",
