@@ -629,7 +629,7 @@ export async function run(t: Helpers) {
         ],
         "No state first, the listed columns in order (even empty), then values in use; cards by rank",
       );
-      const card = b.columns[1].cards[0];
+      const card = must(must(b.columns[1], "column 1").cards[0], "a card");
       eq(
         [card.path, card.project, card.rank, card.assignees, card.labels],
         ["issues/root-2.md", "", "a0", ["ana"], ["ui"]],
