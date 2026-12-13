@@ -181,7 +181,8 @@ export async function register(
 
 // ---- the Loader ----
 
-interface HookWorker {
+/** The Dynamic Worker's entrypoint: the runtime's two methods (sandbox.ts mainModule). */
+interface HookWorker extends Rpc.WorkerEntrypointBranded {
   register(): Promise<SandboxRegisterResult>;
   push(input: SandboxInput): Promise<SandboxRefResult[]>;
 }
@@ -194,7 +195,7 @@ async function callLoader<T>(
   repoKey: string,
   bundle: string,
   code: () => Promise<string>,
-  run: (w: HookWorker) => Promise<T>,
+  run: (w: Fetcher<HookWorker>) => Promise<T>,
 ): Promise<T> {
   const loader = env.LOADER;
   if (loader === undefined)
@@ -210,8 +211,7 @@ async function callLoader<T>(
       limits: HOOK_LIMITS,
     }),
   );
-  // The entrypoint's RPC methods are the runtime's (sandbox.ts mainModule): typed here, once.
-  const entry = worker.getEntrypoint() as unknown as HookWorker;
+  const entry = worker.getEntrypoint<HookWorker>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
