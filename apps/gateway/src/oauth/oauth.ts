@@ -146,6 +146,26 @@ function usableRedirect(x: string): boolean {
   );
 }
 
+/**
+ * A name from a stranger's document, made safe to show and to write into a commit: every run of
+ * whitespace, control (\p{Cc}), line or paragraph separator, or format character (\p{Cf}: bidi
+ * overrides like U+202E, zero-width joiners) becomes one space; then trimmed, at most 100 characters.
+ * The consent page, Connections and a commit's `Via-Client:` trailer all show this one name, so no
+ * name can start a line, a trailer of its own, or reorder what's shown.
+ */
+export function displayName(raw: string): string {
+  const flat = raw.replace(/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
+  let out = "";
+  let n = 0;
+  // At most 100 characters as people see them: a cut never splits an emoji or an accent.
+  for (const { segment } of new Intl.Segmenter().segment(flat)) {
+    if (n === 100) break;
+    out += segment;
+    n++;
+  }
+  return out.trim();
+}
+
 /** Read at most DOC_MAX bytes of a response; undefined when it's longer. */
 async function capped(res: Response): Promise<string | undefined> {
   const reader = res.body?.getReader();
@@ -225,8 +245,8 @@ async function clientOf(env: Env, clientId: string): Promise<Client | string> {
     return "githost accepts public clients only (token_endpoint_auth_method none)";
   const host = new URL(clientId).host;
   const name =
-    typeof d.client_name === "string" && d.client_name.trim() !== ""
-      ? d.client_name.trim().slice(0, 100)
+    typeof d.client_name === "string" && displayName(d.client_name) !== ""
+      ? displayName(d.client_name)
       : host;
   const client: Client = { id: clientId, name, redirectUris: usable };
   docCache.set(clientId, { at: Date.now(), client });

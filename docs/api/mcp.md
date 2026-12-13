@@ -98,7 +98,7 @@ in your account, and you can end it under Settings → Connections.
   `token_endpoint_auth_methods_supported: ["none"]` and `client_id_metadata_document_supported: true`.
   There is no registration endpoint.
 - **The client is its metadata document.** `client_id` is the https URL of a JSON document with
-  that same `client_id`, its `redirect_uris` and, optionally, `client_name`. githost fetches it
+  that same `client_id`, its `redirect_uris` and, optionally, `client_name`, which githost shows as one plain line: runs of whitespace, control, separator and format characters (a bidi override, say) become one space, and it's cut at 100 characters. githost fetches it
   once (no redirects followed, at most 16 KiB, 5 s) and reuses it for a few minutes. The
   `redirect_uri` must be one it lists exactly; a loopback one may differ in port. githost sends a
   browser only to an https redirect, or an http one on a loopback host, with no fragment: the
