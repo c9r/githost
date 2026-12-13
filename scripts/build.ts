@@ -1,7 +1,8 @@
 // Build the native engine and CI runner, the wire crate for wasm (staged at
-// apps/gateway/build/wire.wasm), and the web UI (apps/web, Astro, into apps/web/dist).
+// apps/gateway/build/wire.wasm), the web UI (apps/web, Astro, into apps/web/dist), and the MCP views
+// (apps/gateway/src/mcp/views/*.html, each one self-contained page).
 //
-// The three are independent and run in parallel. The wasm build has its own target directory
+// The four are independent and run in parallel. The wasm build has its own target directory
 // (<target>/wasm): cargo holds a lock on a build directory for a whole invocation, so sharing
 // target/ would make it wait for the native build. Each piece is skipped when its inputs haven't
 // changed: cargo decides that itself; the web UI is skipped when a hash of its inputs matches the
@@ -32,6 +33,7 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { binCacheDir, cachedBuild, install, toolchainId } from "./bin-cache.ts";
+import { buildView, VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -418,6 +420,14 @@ export async function lock(): Promise<() => void> {
   }
 }
 
+/** The MCP views (apps/gateway/src/mcp/views): each bundled into one .html the gateway serves. A
+ * fraction of a second, so built every time rather than stamped. */
+export async function buildViews(): Promise<void> {
+  const t0 = performance.now();
+  for (const v of VIEWS) await buildView(v);
+  log(`views built in ${since(t0)}`);
+}
+
 /** Wait for every promise; then throw the first failure, if any. */
 export async function all(promises: Promise<unknown>[]): Promise<void> {
   const failed = (await Promise.allSettled(promises)).find(
@@ -431,7 +441,7 @@ export async function build(): Promise<void> {
   const t0 = performance.now();
   const unlock = await lock();
   try {
-    await all([buildNative(), buildWasm(), buildWeb()]);
+    await all([buildNative(), buildWasm(), buildWeb(), buildViews()]);
   } finally {
     unlock();
   }

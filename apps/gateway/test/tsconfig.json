@@ -10,5 +10,7 @@
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"],
     "noEmit": true
   },
-  "include": [".", "../src"]
+  "include": [".", "../src"],
+  // Browser code, checked with the DOM by its own tsconfig.
+  "exclude": ["../src/mcp/views"]
 }
