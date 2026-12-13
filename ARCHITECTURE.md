@@ -168,16 +168,16 @@ A push or merge that moves a repository's default branch, a created repository, 
 
 ## Events and queues (`src/events/`)
 
-Program repository, `projects/platform/MODEL.md` §5. Queues (`wrangler.jsonc`; Miniflare's locally, `max_batch_timeout: 0`):
+Program repository, `projects/platform/MODEL.md` §5. Queues (`wrangler.jsonc`; Miniflare's locally, `max_batch_timeout: 0`). Each consumer's `max_batch_size` is what one invocation takes whole inside its cost (`BATCHES` in `src/index.ts`, held equal to both wrangler configs by `test/batches.test.ts`), so no message is retried for capacity, and a retry means a failure:
 
 | queue | producer | consumer | cost per invocation |
 |---|---|---|---|
-| `githost-events` | Repo DO outbox, one sendBatch per flush | router (batch ≤ 50): the longest prefix under 256 KB, one sendBatch per downstream queue (six: index, ci, collab, notify, hooks, search) | ≤ 6 |
-| `githost-index` | router | one Tenant DO `ingest` per tenant, ≤ 6, the rest retried (+ ≤ 4 Repo DO calls for truncated payloads, + 1 directory query for envelopes without a tenant, + 1 Registry call) | ≤ 12 |
+| `githost-events` | Repo DO outbox, one sendBatch per flush | router (batch ≤ 4, `ROUTER_BATCH`): each downstream queue (six: index, ci, collab, notify, hooks, search) gets the events it wants in sendBatches of ≤ 100 messages and ≤ 240 KB, at most 2 for 4 events of ≤ 120 KB | ≤ 12 |
+| `githost-index` | router | batch ≤ 6 (`INDEX_BATCH`): one Tenant DO `ingest` per tenant, ≤ 7 (each message's own, and the built-in org's for a site administrator's account event) (+ ≤ 6 Repo DO calls for truncated payloads, + 1 directory query for envelopes without a tenant, + 1 Registry call) | ≤ 15 |
 | `githost-ci` | router (`push`, `pull_request`) | ci stream (`src/ci/consumer.ts`): one Repo DO call per repository, ≤ 8 (`MAX_REPOS`) | ≤ 8 |
 | `githost-collab` | router (pull requests opened or given a new head, pushes, auto-merge, cross-references, merge queue steps, deleted repositories with fork links) | `src/pulls/consumer.ts`, one envelope per invocation: code owners 3; a push closing and referencing issues 4 (+ 1 merged pull request); a fork branch's pull requests re-synced 1 + 3 + 2 + 3 × 2 = 12 (its own `collab.fork_sync` envelope when the push also moved the default branch, which then costs 4 + 1); auto-merge ≤ 10; a merge queue step ≤ 5; fork links told ≤ 10. Batches past one envelope are retried in code too | ≤ 12 |
 | `githost-search` | router (`push` to the default branch, `repository` created, issue and pull request events) | search stream (`src/search/consumer.ts`), ≤ 2 repositories an invocation (the rest retried, in code): ≤ 6 per repository message, ≤ 7 per commit-walk message | ≤ 14 |
-| `githost-notify` | router (events with `notify`) | recipients = participants − actor − non-readers (one directory query, then one Tenant `readersOf` per repository's tenant, ≤ 6 tenants, the rest retried), batch ≤ 10 → `notify-deliver` in sendBatches, at most `MAX_SENDS` (4); an event that doesn't fit whole goes on as itself again, `resume_after` its last recipient (1 send): 1 + 6 + 4 + 1 | ≤ 12 |
+| `githost-notify` | router (events with `notify`) | recipients = participants − actor − non-readers (one directory query, then one Tenant `readersOf` per repository's tenant), batch ≤ 6 (`NOTIFY_BATCH`, so ≤ 6 tenants) → `notify-deliver` in sendBatches, at most `MAX_SENDS` (4); an event that doesn't fit whole goes on as itself again, `resume_after` its last recipient (1 send): 1 + 6 + 4 + 1 | ≤ 12 |
 | `githost-notify-deliver` | notify | one Inbox DO call per message (`src/events/inbox.ts`), batch ≤ 10; a watch's ring or widen (`src/watches/store.ts`) is decided inside that one call | ≤ 10 |
 | `githost-hooks` | router (every event) | subscribed hooks per repository (one Repo DO call each), batch ≤ 5 → `hook-deliveries` | ≤ 6 |
 | `githost-hook-deliveries` | hooks, ping, redeliver | build (Repo DO) + signed `fetch` + record (Repo DO) per message, batch ≤ 4; 5xx/timeouts retry 1 m … 6 h | ≤ 12 |

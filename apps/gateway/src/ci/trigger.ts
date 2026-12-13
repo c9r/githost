@@ -4,7 +4,8 @@
 // commit and decides which workflows its `on:` filters select (the gateway never reads trees).
 //
 // Bounded by construction (charter): per invocation, one Repo DO call per repository in the
-// batch, at most MAX_REPOS of them; messages for further repositories are retried, not dropped.
+// batch, at most MAX_REPOS of them. The queue's max_batch_size is MAX_REPOS, so a batch never names
+// more; past it (a batch larger than configured), messages are retried, not dropped.
 // The consumer never calls the runner: the DO records each dispatch pending and due now, and
 // its alarm sends it (a few per alarm) and retries with backoff while no runner is up, the
 // same path as API dispatches, so an event is acked as soon as its dispatch is recorded.
@@ -16,7 +17,7 @@ import { type Env, repoStub } from "../env";
 import { fullName, repoDoName, splitRepo } from "./names";
 import type { Dispatch } from "./store";
 
-/** Repositories per invocation: one DO call each, well within the 16-subrequest budget. */
+/** Repositories per invocation, and the ci queue's max_batch_size: one DO call each, well within the 16-subrequest budget. */
 export const MAX_REPOS = 8;
 /** Pull request actions that run `pull_request` workflows by default (GitHub's default types). */
 export const PR_ACTIONS = new Set(["opened", "synchronize", "reopened"]);

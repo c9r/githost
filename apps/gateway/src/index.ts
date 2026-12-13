@@ -39,7 +39,7 @@ import {
   runWith,
   SubrequestBudgetExceeded,
 } from "./budget";
-import { consume } from "./search/consumer";
+import { consume, MAX_BATCH as SEARCH_BATCH } from "./search/consumer";
 import { billingRoutes } from "./billing/billing-service";
 import { afterResponse, withCtx } from "./search/seam";
 import { imageProxy, PROXY_PREFIX } from "./imageproxy";
@@ -62,13 +62,27 @@ export { Inbox } from "./events/inbox";
 export { Tenant } from "./tenant";
 import {
   isDeliverBody,
+  NOTIFY_BATCH,
+  NOTIFY_DELIVER_BATCH,
   notifyConsumer,
   notifyDeliverConsumer,
 } from "./events/notify";
-import { deliveryConsumer, hooksConsumer } from "./hooks/deliver";
+import {
+  deliveryConsumer,
+  HOOK_DELIVERY_BATCH,
+  HOOK_EVENTS,
+  hooksConsumer,
+} from "./hooks/deliver";
 import { isDeliveryMessage } from "./hooks/store";
-import { indexConsumer, Q, router } from "./events/queue";
+import {
+  INDEX_BATCH,
+  indexConsumer,
+  Q,
+  ROUTER_BATCH,
+  router,
+} from "./events/queue";
 import { ciConsumer } from "./ci/consumer";
+import { MAX_REPOS } from "./ci/trigger";
 import { collabConsumer } from "./pulls/consumer";
 import type { QueueBody } from "./events/emit";
 import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
@@ -455,6 +469,22 @@ const isMessageOf = <M>(
   m: Message<unknown>,
   is: (b: unknown) => b is M,
 ): m is Message<M> => is(m.body);
+/**
+ * Each consumer's batch: the most messages one invocation takes whole inside its subrequest
+ * ceiling, so none is retried for capacity. wrangler.jsonc and wrangler.production.jsonc set each
+ * queue's max_batch_size to this (test/batches.test.ts).
+ */
+export const BATCHES: Record<string, number> = {
+  [Q.events]: ROUTER_BATCH,
+  [Q.index]: INDEX_BATCH,
+  [Q.ci]: MAX_REPOS,
+  [Q.collab]: 1,
+  [Q.notify]: NOTIFY_BATCH,
+  [Q.notifyDeliver]: NOTIFY_DELIVER_BATCH,
+  [Q.hooks]: HOOK_EVENTS,
+  [Q.hookDeliveries]: HOOK_DELIVERY_BATCH,
+  [Q.search]: SEARCH_BATCH,
+};
 export const CONSUMERS: Record<string, Consumer> = {
   [Q.events]: router,
   [Q.index]: indexConsumer,

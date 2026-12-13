@@ -28,7 +28,7 @@ import type { Readers } from "../src/events/feed";
 import { fakeBatch, fakeMessage } from "./batch";
 import { stringMatching } from "./matchers";
 import { envWith, NO_DIRECTORY, sink, tenantAnswering } from "./env-with";
-import { fitting, ROUTES, router } from "../src/events/queue";
+import { chunks, ROUTER_BATCH, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
 import {
@@ -448,17 +448,19 @@ describe("queues", () => {
     expect(wants(del({}))).toBe(false);
   });
 
-  it("router takes the prefix that fits one sendBatch and retries the rest", () => {
-    const big = (n: number) =>
-      fakeMessage({ type: "push", pad: "x".repeat(n) });
-    const third = big(100_000);
-    const ms = [big(100_000), big(100_000), third];
-    const out = fitting(ms);
-    expect(out.length).toBe(2);
-    expect(third.retried).toEqual({ delaySeconds: 1 });
+  it("router sends a route's messages in sendBatch-sized chunks, in order, retrying none of a configured batch", () => {
+    const big = (n: number) => ({ type: "push", pad: "x".repeat(n) });
+    const ms = Array.from({ length: ROUTER_BATCH }, () => big(100_000));
+    const out = chunks(ms);
+    expect(out.map((c) => c.length)).toEqual([2, 2]);
+    expect(out.flat()).toEqual(ms);
+    expect(
+      chunks(Array.from({ length: 250 }, (_, i) => i)).map((c) => c.length),
+    ).toEqual([100, 100, 50]);
+    expect(chunks([])).toEqual([]);
   });
 
-  it("every queue handler stays within the subrequest budget: 50 events through the router", async () => {
+  it("every queue handler stays within the subrequest budget: a configured batch through the router", async () => {
     const ev = (seq: number): RepoEvent => ({
       seq,
       id: `bud:${seq}`,
@@ -471,7 +473,7 @@ describe("queues", () => {
     });
     const batch = createMessageBatch<QueueBody>(
       "githost-events",
-      Array.from({ length: 50 }, (_, i) => ({
+      Array.from({ length: ROUTER_BATCH }, (_, i) => ({
         id: `m${i}`,
         timestamp: new Date(),
         attempts: 1,
@@ -543,7 +545,7 @@ describe("queues", () => {
       expect(
         (whole?.payload.comment?.body ?? whole?.payload.body)?.length,
       ).toBe(130_000);
-      // Twelve truncated events in one batch: REFETCH (4) fetched back, the rest retried later.
+      // Twelve truncated events in one batch (twice the configured size): REFETCH fetched back, the rest retried later.
       const ms = Array.from({ length: 12 }, (_, i) =>
         fakeMessage<QueueBody>({
           ...(f.json.events[0] as object),

@@ -2,6 +2,10 @@
 // fetch (src/budget.ts), and each one's cost is fixed by construction: a bounded batch, a
 // fixed number of sendBatch calls, and a capped number of DO calls.
 //
+// Each consumer's batch (wrangler max_batch_size, BATCHES in src/index.ts) is what one invocation
+// takes whole inside its ceiling, so no message is retried for capacity: a retry means a failure
+// (or a tenant catching up), and max_retries keeps that meaning.
+//
 //   events ──router──▶ index  ──▶ each tenant's Tenant DO (≤ TENANTS_PER_BATCH)
 //                 ├──▶ ci     (ci stream's consumer)
 //                 ├──▶ collab (pushes with outgoing fork PRs: src/pulls/consumer.ts)
@@ -154,35 +158,44 @@ export const ROUTES: Route[] = [
   },
 ];
 
-/**
- * Take the longest prefix of a batch that fits one sendBatch (100 messages, 256 KB); retry
- * the rest. Producers already keep their batches under that, so the rest is rare.
- */
-export function fitting<T>(
-  messages: readonly Message<T>[],
+/** Events per router invocation (its max_batch_size): a route's share of ≤ 4 messages of ≤ 120 KB fits ≤ 2 sendBatches, so ≤ 2 × ROUTES subrequests. */
+export const ROUTER_BATCH = 4;
+
+/** Bodies in sendBatch-sized chunks: ≤ 100 messages and ≤ MAX_BATCH_BYTES each, in order. */
+export function chunks<T>(
+  bodies: readonly T[],
   limit = MAX_BATCH_MESSAGES,
   bytes = MAX_BATCH_BYTES,
-): Message<T>[] {
-  const out: Message<T>[] = [];
+): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
   let total = 0;
-  for (const m of messages) {
-    const n = byteSize(m.body);
-    if (out.length >= limit || (out.length > 0 && total + n > bytes)) {
-      m.retry({ delaySeconds: 1 });
-      continue;
+  for (const b of bodies) {
+    const n = byteSize(b);
+    if (cur.length > 0 && (cur.length >= limit || total + n > bytes)) {
+      out.push(cur);
+      cur = [];
+      total = 0;
     }
-    out.push(m);
+    cur.push(b);
     total += n;
   }
+  if (cur.length > 0) out.push(cur);
   return out;
 }
 
-/** `events`: one sendBatch per downstream queue, whatever the batch holds. */
+/**
+ * `events`: each downstream queue gets the batch's messages it wants, in as few sendBatches as fit
+ * them (≤ 2 for ROUTER_BATCH events). A batch larger than ROUTER_BATCH (not as configured) has the
+ * rest retried.
+ */
 export async function router(
   batch: MessageBatch<QueueBody>,
   env: SearchEnv,
 ): Promise<void> {
-  const msgs = fitting(batch.messages);
+  for (const m of batch.messages.slice(ROUTER_BATCH))
+    m.retry({ delaySeconds: 1 });
+  const msgs = batch.messages.slice(0, ROUTER_BATCH);
   for (const r of ROUTES) {
     const q = queueOf(env, r.binding);
     if (q === undefined) continue;
@@ -192,9 +205,9 @@ export async function router(
       .filter(
         (b) => (r.binding === "INDEX_QUEUE" || !isOrgEvent(b)) && r.wants(b),
       );
-    if (bodies.length > 0)
+    for (const part of chunks(bodies))
       await q.sendBatch(
-        bodies.map((body) => ({ body, contentType: "json" as const })),
+        part.map((body) => ({ body, contentType: "json" as const })),
         r.delaySeconds !== undefined
           ? { delaySeconds: r.delaySeconds }
           : undefined,
@@ -202,10 +215,12 @@ export async function router(
   }
 }
 
-/** How many truncated payloads one invocation fetches back from Repo DOs. */
-export const REFETCH = 4;
-/** How many tenants one invocation writes (one Tenant DO call each); messages for others come back. */
-export const TENANTS_PER_BATCH = 6;
+/** Index messages per invocation (its max_batch_size): 6 refetched + 1 directory query + 7 Tenant ingests + 1 Registry write = 15 subrequests. */
+export const INDEX_BATCH = 6;
+/** How many truncated payloads one invocation fetches back from Repo DOs: every message of a batch. */
+export const REFETCH = INDEX_BATCH;
+/** How many tenants one invocation writes (one Tenant DO call each): each message's own, and the built-in org for a site administrator's account event. Past it (a batch larger than configured), messages come back. */
+export const TENANTS_PER_BATCH = INDEX_BATCH + 1;
 
 /** The account a message's tenant is found by when it doesn't carry one: a repository's owner, or the organization (account) itself. */
 const ownerLogin = (b: QueueBody): string =>
@@ -255,8 +270,8 @@ const siteAdminEvent = (b: QueueBody) =>
 
 /**
  * `index`: payloads the queue left out come back from their Repo DO; then each message goes to its
- * tenant's DO (program reads.md "Tenants"), at most TENANTS_PER_BATCH tenants per invocation (the
- * rest come back). A message without a tenant (from a DO older than tenants) gets its owner's from
+ * tenant's DO (program reads.md "Tenants"). A batch of INDEX_BATCH needs at most TENANTS_PER_BATCH
+ * tenants; past that (a batch larger than configured) the rest come back. A message without a tenant (from a DO older than tenants) gets its owner's from
  * the directory, one D1 query for the batch; one whose owner isn't there (an account gone) has no
  * tenant to keep it, and only the Registry's copies below may still need it.
  */
