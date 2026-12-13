@@ -27,8 +27,8 @@
     "ui:baselines": "node tests/ui/run.mjs --serve --update",
     "ui:same": "node scripts/ui-same.ts",
     "lint": "oxlint",
-    "fmt": "oxfmt",
-    "fmt:check": "oxfmt --check"
+    "fmt": "oxfmt '**/*.ts' '**/*.tsx' '**/*.mjs'",
+    "fmt:check": "oxfmt --check '**/*.ts' '**/*.tsx' '**/*.mjs'"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.5.0",
