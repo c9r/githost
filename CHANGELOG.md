@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Setup:** `pnpm selfhost` makes the Web Push key pair (`VAPID_KEYS`) on an instance's first run and keeps it after that; `--rotate VAPID_KEYS` replaces it, and says that every subscribed device must turn notifications on again. `push.subject` in `githost.config.jsonc` sets the contact address the push services see (`VAPID_SUBJECT`), a `mailto:` or `https:` address ([Push notifications](docs/selfhost/push.md)). No action needed: the next `pnpm selfhost` makes the key.
+
 - **API and UI:** `GET /api/user/decisions` lists the open decisions whose `for:` names you, in every repository you can read, oldest asked first, with a total ([docs/api/record.md](docs/api/record.md) "Decisions asked of you"). The Overview's Open questions shows them above the pull requests waiting on your review, and checks the mergeability of two unchecked pull requests a view instead of three. Each repository's record pass feeds them to the Inboxes of the logins its decisions name, through the existing `notify-deliver` queue; existing decisions are sent on each repository's first record pass after the upgrade. **Migrations:** Repo DO migration record/11, Inbox migration inbox/8. No action needed.
 
 ## v0.7.9 (2026-12-13, cbf7a22c)

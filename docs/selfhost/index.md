@@ -17,6 +17,7 @@ This page is for whoever runs an instance. It goes from a fresh clone to a runni
 5. [How long things are kept](retention.md): what's kept forever, what expires, and how a store's growth shows.
 6. [Troubleshooting](troubleshooting.md): what an error from `pnpm selfhost` or the instance means, and what to do.
 7. [What a deployment is](deploy.md): the reference behind all of it: what runs where, the limits the design stays within, and what each operation costs.
+8. [Push notifications](push.md): the key that sends notifications to people's phones and browsers, and what the push services see.
 
 ## What you need
 
@@ -107,7 +108,7 @@ What it does, in order. Each step finds what already exists before creating anyt
 2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/wrangler.production.jsonc`, so whatever a release adds is created the next time you run it. It turns on read replication for each D1 database, so reads are served near whoever makes them.
 3. **Container images.** It copies this release's engine and runner images from GitHub's registry into your account's Cloudflare registry, and pins them by digest ([below](#container-images)).
 4. **Configuration.** It writes your instance's wrangler config to `apps/gateway/wrangler.selfhost.jsonc` (gitignored, regenerated every run; don't edit it).
-5. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, and the one-time first-admin claim. Secrets are written straight to Cloudflare and never stored on your machine.
+5. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, the Web Push key pair ([Push notifications](push.md)), and the one-time first-admin claim. Secrets are written straight to Cloudflare and never stored on your machine.
 6. **Deploys** the gateway Worker, with its Durable Objects and containers, then the web UI Worker.
 7. **Migrates.** It asks the deployed gateway to bring every database's schema up to date, and to fill the D1 read copies, and it waits until they're complete before it reports success. Until then, lists and searches could show partial results.
 8. **Prints** your instance's URL and the **first-admin claim link**.
@@ -135,6 +136,7 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `images.from` | `--images` | `prebuilt` (default): CI's images. `docker`: build them on your machine with Docker, for a modified engine or runner. |
 | `images.source` | `--image-source` | Where prebuilt images come from (default `ghcr.io/c9r`). If you deploy a fork, point this at your fork's owner, after its own Actions have built them. |
 | `signin` | | Sign-in providers (below). |
+| `push.subject` | | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin. |
 | `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
 | `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
 
@@ -151,6 +153,7 @@ pnpm selfhost --rotate INTERNAL_SECRET
 | `INTERNAL_SECRET` | The gateway's secret with the engine. The CI runner's credential is derived from it, so that rotates too. Rotate it if it may have leaked. |
 | `AUTH_SECRET` | Signs the short-lived sign-in flow. Anyone in the middle of signing in starts again. Sessions stay. |
 | `JOB_TOKEN_KEYS` | Signs CI jobs' `GITHUB_TOKEN`s. The old keys are replaced, not kept beside the new ones, so jobs running at that moment lose their token. Rotate it when no jobs are running. |
+| `VAPID_KEYS` | The Web Push key pair. Every subscribed device stops getting notifications until its owner turns them on again in Settings › Notifications, and the command says so. Rotate it only if the private key leaked. |
 | `ADMIN_CLAIM` | The first-admin claim (the same as `--new-claim`). |
 | `ACCEPTANCE_TOKEN` | The acceptance interface's token, when it's on. The new one is printed once. |
 

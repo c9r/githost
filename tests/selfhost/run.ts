@@ -205,8 +205,16 @@ await check(
         "JOB_TOKEN_KEYS",
         "SETUP_TOKEN",
         "ADMIN_CLAIM",
+        "VAPID_KEYS",
       ],
       "secrets set",
+    );
+    assert(
+      !(
+        "VAPID_SUBJECT" in
+        generated("apps/gateway/wrangler.selfhost-dry-run.jsonc").vars
+      ),
+      "VAPID_SUBJECT rendered without push.subject",
     );
     assert(
       deploys(r1).join(" ") ===
@@ -252,6 +260,7 @@ writeFileSync(
       },
     },
     rateLimitNamespace: "4242",
+    push: { subject: "mailto:ops@acme.dev" },
   }),
 );
 const acmeArgs = [
@@ -297,6 +306,7 @@ await check(
         "ACCEPTANCE_TOKEN",
         "AUTH_GITHUB_CLIENT_SECRET",
         "AUTH_OIDC_CLIENT_SECRET",
+        "VAPID_KEYS",
       ],
       "secrets set",
     );
@@ -319,6 +329,10 @@ await check(
       `name/route: ${gw.name} ${JSON.stringify(gw.routes)}`,
     );
     assert(gw.workers_dev === false, "workers_dev isn't off");
+    assert(
+      gw.vars.VAPID_SUBJECT === "mailto:ops@acme.dev",
+      `VAPID_SUBJECT ${String(gw.vars.VAPID_SUBJECT)}`,
+    );
     assert(
       gw.vars.PUBLIC_ORIGIN === "https://code.acme.dev",
       `PUBLIC_ORIGIN ${gw.vars.PUBLIC_ORIGIN}`,
@@ -475,6 +489,40 @@ await check(
       refused = /exited 1/.test((e as Error).message);
     }
     assert(refused, "--rotate of a provider's secret wasn't refused");
+  },
+);
+
+await check(
+  "--rotate VAPID_KEYS: a new key pair, and a warning that devices must subscribe again",
+  () => {
+    const r = selfhost("acme-rotate-vapid", [
+      ...acmeArgs,
+      "--rotate",
+      "VAPID_KEYS",
+    ]);
+    eqSet(r.put, ["SETUP_TOKEN", "VAPID_KEYS"], "secrets set");
+    assert(
+      /--rotate VAPID_KEYS: every device subscribed to push/.test(r.stdout),
+      "no warning about subscribed devices",
+    );
+    const bad = join(dir, "bad-push.jsonc");
+    writeFileSync(bad, JSON.stringify({ push: { subject: "http://x.test" } }));
+    let refused = false;
+    try {
+      selfhost("bad-push", [
+        "--host",
+        "bad.example.com",
+        "--config",
+        bad,
+        "--state",
+        join(dir, "bad-push-state.json"),
+      ]);
+    } catch (e) {
+      refused = /push\.subject "http:\/\/x\.test" must be/.test(
+        (e as Error).message,
+      );
+    }
+    assert(refused, "an http: push.subject wasn't refused");
   },
 );
 
