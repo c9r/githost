@@ -2854,12 +2854,6 @@ export class Repo extends DurableObject<Env> {
     for (let attempt = 0; attempt < COMMIT_TRIES; attempt++) {
       const tip = this.cur(req.ref);
       const expect = req.expect ?? ZERO_ID;
-      if (tip !== expect && req.edits.some((e) => e.base === undefined))
-        return {
-          conflict: { tip, paths: [] },
-          error: `${req.ref} has moved to ${tip}; read it again`,
-          status: 409,
-        };
       // A new branch starts from `from`, and only while it doesn't exist; without `from`, only as
       // the first commit of an empty repository.
       if (req.from && tip !== ZERO_ID)
@@ -2874,7 +2868,17 @@ export class Repo extends DurableObject<Env> {
           (head !== null && this.cur(head) !== ZERO_ID) ||
           this.sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length)
       )
-        return { error: `no branch ${req.ref}`, status: 404 };
+        return {
+          error: `no branch ${req.ref.slice("refs/heads/".length)}: start it with from (a branch or commit to start at)`,
+          status: 404,
+        };
+      // Before "has moved": a missing branch is a 404 above, never a moved tip.
+      if (tip !== expect && req.edits.some((e) => e.base === undefined))
+        return {
+          conflict: { tip, paths: [] },
+          error: `${req.ref} has moved to ${tip}; read it again`,
+          status: 409,
+        };
       const parent = tip === ZERO_ID ? (req.from ?? null) : tip;
       // The directories on the edited paths at the tip: the mirror's rows, or the engine's.
       let dirs: Record<string, cg.Row[]> = {};
