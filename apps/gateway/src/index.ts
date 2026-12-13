@@ -472,6 +472,27 @@ export const CONSUMERS: Record<string, Consumer> = {
   [Q.search]: searchConsumer,
 };
 
+/**
+ * A queue's consumer, by its role: a self-hosted instance names its queues `<prefix>-<role>`
+ * (scripts/selfhost/render.ts renamer; `githost` by default, another for a staging instance), and
+ * wrangler adds `-preview` to a preview's. The longest role the name ends with wins, so
+ * `notify-deliver` is never taken for another.
+ */
+export function consumerFor(queue: string): Consumer | undefined {
+  const name = queue.replace(/-preview$/, "");
+  let best: { role: string; consumer: Consumer } | undefined;
+  for (const [q, consumer] of Object.entries(CONSUMERS)) {
+    const role = q.slice(q.indexOf("-"));
+    if (
+      name.endsWith(role) &&
+      name.length > role.length &&
+      (best === undefined || role.length > best.role.length)
+    )
+      best = { role, consumer };
+  }
+  return best?.consumer;
+}
+
 /** The job kinds in a queue batch, for the audit line: `type.action` per envelope, distinct, joined by `+`. */
 function auditKinds(messages: readonly Message<unknown>[]): string {
   const kinds = new Set<string>();
@@ -539,7 +560,7 @@ const handler = {
   // Queue consumers run under the same counter as fetch, always enforced: their cost is fixed
   // by construction (bounded batches), so a design that would grow fails here first.
   async queue(batch, rawEnv): Promise<void> {
-    const handler = CONSUMERS[batch.queue.replace(/-preview$/, "")];
+    const handler = consumerFor(batch.queue);
     if (handler === undefined) {
       console.error(`queue ${batch.queue}: no consumer`);
       batch.retryAll({ delaySeconds: 60 });
