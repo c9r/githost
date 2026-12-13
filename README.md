@@ -62,22 +62,22 @@ agent at it, see [An agent's quickstart](docs/start/agent.md).
 
 <table>
 <tr>
-<td width="50%"><a href="docs/screenshots/record.dark.1440.webp"><img alt="A program's Record" src="docs/screenshots/record.dark.thumb.webp" width="420"></a><br>
-<sub>The Record: where a program stands, from its own status and plans.</sub></td>
-<td width="50%"><a href="docs/screenshots/board.light.1440.webp"><img alt="The board" src="docs/screenshots/board.light.thumb.webp" width="420"></a><br>
-<sub>The board, built from the issue files in the repository.</sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/record.dark.1440.webp"><img alt="A program's Record" src="docs/screenshots/record.dark.thumb.webp" width="420"></a><br>
+The Record: where a program stands, from its own status and plans.</td>
+<td width="50%" valign="top"><a href="docs/screenshots/board.light.1440.webp"><img alt="The board" src="docs/screenshots/board.light.thumb.webp" width="420"></a><br>
+The board, built from the issue files in the repository.</td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/screenshots/decision.dark.390.webp"><img alt="A decision on a phone" src="docs/screenshots/decision.dark.thumb.webp" width="420"></a><br>
-<sub>A decision on a phone: one tap answers it, as a commit in your name.</sub></td>
-<td width="50%"><a href="docs/screenshots/run.light.1440.webp"><img alt="A failed run" src="docs/screenshots/run.light.thumb.webp" width="420"></a><br>
-<sub>A failed run on builder-7's branch: its steps, and the log down to the failing line.</sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/decision.dark.390.webp"><img alt="A decision on a phone" src="docs/screenshots/decision.dark.thumb.webp" width="420"></a><br>
+A decision on a phone: one tap answers it, as a commit in your name.</td>
+<td width="50%" valign="top"><a href="docs/screenshots/run.light.1440.webp"><img alt="A failed run" src="docs/screenshots/run.light.thumb.webp" width="420"></a><br>
+A failed run on builder-7's branch: its steps, and the log down to the failing line.</td>
 </tr>
 <tr>
-<td width="50%"><a href="docs/screenshots/pull.dark.1440.webp"><img alt="A pull request" src="docs/screenshots/pull.dark.thumb.webp" width="420"></a><br>
-<sub>A pull request by builder-7 for ines: the review, and what merging needs.</sub></td>
-<td width="50%"><a href="docs/screenshots/agent.light.1440.webp"><img alt="An agent's page" src="docs/screenshots/agent.light.thumb.webp" width="420"></a><br>
-<sub>An agent's page: who it works for, what it did, and its tokens.</sub></td>
+<td width="50%" valign="top"><a href="docs/screenshots/pull.dark.1440.webp"><img alt="A pull request" src="docs/screenshots/pull.dark.thumb.webp" width="420"></a><br>
+A pull request by builder-7 for ines: the review, and what merging needs.</td>
+<td width="50%" valign="top"><a href="docs/screenshots/agent.light.1440.webp"><img alt="An agent's page" src="docs/screenshots/agent.light.thumb.webp" width="420"></a><br>
+An agent's page: who it works for, what it did, and its tokens.</td>
 </tr>
 </table>
 
