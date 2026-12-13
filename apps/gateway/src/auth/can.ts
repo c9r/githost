@@ -98,7 +98,11 @@ export interface RepoPolicy {
   /** The owner org's base role for its members (null: none, or a user-owned repo). */
   baseRole: Role | null;
   /** Direct grants, by login lowercased. */
-  collaborators: Record<string, { role: Role; refs: string[] | undefined }>;
+  /** By lowercased login: a Map, so a login like `constructor` finds only its own grant. */
+  collaborators: ReadonlyMap<
+    string,
+    { role: Role; refs: string[] | undefined }
+  >;
   /** Team grants, by the team's id (never reused; a recreated slug is a new team). */
   teams: Record<string, Role>;
   /** Protected ref patterns. */
@@ -187,7 +191,7 @@ export function ownRole(s: Subject, r: RepoPolicy): Role | null {
   const direct =
     s.type === "Anonymous"
       ? null
-      : (r.collaborators[lc(s.login)]?.role ?? null);
+      : (r.collaborators.get(lc(s.login))?.role ?? null);
   return maxRole(inheritedRole(s, r), direct);
 }
 
@@ -260,7 +264,7 @@ export type Association =
 export function association(s: Subject, r: RepoPolicy | null): Association {
   if (r === null || s.type === "Anonymous") return "NONE";
   if (lc(s.login) === lc(r.owner)) return "OWNER";
-  if (rank(r.collaborators[lc(s.login)]?.role ?? null) >= rank("write"))
+  if (rank(r.collaborators.get(lc(s.login))?.role ?? null) >= rank("write"))
     return "COLLABORATOR";
   return rank(inheritedRole(s, r)) >= rank("write") ? "MEMBER" : "NONE";
 }
@@ -275,7 +279,7 @@ export function refScopes(s: Subject, r: RepoPolicy): string[][] {
   const g =
     s.type === "Anonymous" || s.job !== undefined
       ? undefined
-      : r.collaborators[lc(s.login)];
+      : r.collaborators.get(lc(s.login));
   if (g?.refs !== undefined && rank(inheritedRole(s, r)) < rank("write"))
     out.push(g.refs);
   if (s.token?.refs !== undefined) out.push(s.token.refs);
@@ -284,7 +288,7 @@ export function refScopes(s: Subject, r: RepoPolicy): string[][] {
   if (r.chainOrgs !== undefined)
     for (const a of s.chain) {
       const ag = ancestorSubject(a, r);
-      const ga = r.collaborators[lc(a.login)];
+      const ga = r.collaborators.get(lc(a.login));
       if (ga?.refs !== undefined && rank(inheritedRole(ag, r)) < rank("write"))
         out.push(ga.refs);
     }

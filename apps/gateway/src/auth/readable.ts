@@ -109,8 +109,8 @@ export async function readableEach(
       baseRole: null,
       collaborators:
         role !== null
-          ? { [subject.login.toLowerCase()]: { role, refs: undefined } }
-          : {},
+          ? new Map([[subject.login.toLowerCase(), { role, refs: undefined }]])
+          : new Map(),
       teams: {},
       protected: [],
     };

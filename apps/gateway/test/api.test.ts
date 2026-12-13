@@ -1,11 +1,17 @@
 // Unit and API tests in the Workers runtime (no engine: everything here avoids object reads).
 import { SELF, env } from "cloudflare:test";
+import type { Role } from "../src/auth/actions";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import { matchesAny } from "../src/patterns";
 import { pushPolicy, reviewTarget } from "../src/policy";
 import type { RepoPolicy, Subject } from "../src/auth/can";
 import { decide } from "../src/auth/authorize";
+
+/** Collaborator grants by lowercased login, as the policy keeps them. */
+const grants = (
+  o: Record<string, { role: Role; refs: string[] | undefined }>,
+): RepoPolicy["collaborators"] => new Map(Object.entries(o));
 
 const ADMIN = { authorization: "Bearer test-admin" };
 const A = "a".repeat(40);
@@ -87,7 +93,9 @@ describe("patterns and push policy", () => {
       name: "r",
       visibility: "private",
       baseRole: null,
-      collaborators: { bob: { role: "write", refs: ["refs/heads/bob/**"] } },
+      collaborators: grants({
+        bob: { role: "write", refs: ["refs/heads/bob/**"] },
+      }),
       teams: {},
       protected: ["refs/heads/main"],
     };
