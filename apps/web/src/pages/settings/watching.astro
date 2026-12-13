@@ -45,19 +45,20 @@ const repos = [...new Set(list.map((w) => w.repository.full_name))];
 const branchOf = (w: Watch) => (w.ref !== null ? w.ref.replace(/^refs\/heads\//, "") : null);
 // Where a glob points: a folder's tree, a file's page, the repository for everything; on its
 // branch, or with no ref (the pages show the default branch). A pattern points nowhere.
-const linkOf = (repo: string, ref: string | null, glob: string) =>
-  glob === "**"
-    ? repoPath(repo)
-    : /[*?]/.test(glob)
-      ? null
-      : glob.endsWith("/")
-        ? ref !== null
-          ? treePath(repo, ref, glob.slice(0, -1))
-          : `${repoPath(repo)}/tree?${new URLSearchParams({ path: glob.slice(0, -1) })}`
-        : ref !== null
-          ? blobPath(repo, ref, glob)
-          : `${repoPath(repo)}/blob?${new URLSearchParams({ path: glob })}`;
-const words = (glob: string) => (glob === "**" ? "Everything" : glob);
+// A glob that is a whole folder (`dir/**`, no other wildcard) reads and links as the folder.
+const folderOf = (glob: string): string | null => (glob.endsWith("/**") && !/[*?]/.test(glob.slice(0, -3)) ? glob.slice(0, -3) : null);
+const linkOf = (repo: string, ref: string | null, glob: string): string | null => {
+  if (glob === "**") return repoPath(repo);
+  const dir = folderOf(glob);
+  if (dir !== null) return ref !== null ? treePath(repo, ref, dir) : `${repoPath(repo)}/tree?${new URLSearchParams({ path: dir })}`;
+  if (/[*?]/.test(glob)) return null;
+  return ref !== null ? blobPath(repo, ref, glob) : `${repoPath(repo)}/blob?${new URLSearchParams({ path: glob })}`;
+};
+const words = (glob: string): string => {
+  if (glob === "**") return "Everything";
+  const dir = folderOf(glob);
+  return dir !== null ? `${dir}/` : glob;
+};
 ---
 <SettingsLayout title="Watching" current="watching">
   <PageHeader title="Watching">

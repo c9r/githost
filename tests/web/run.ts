@@ -4268,7 +4268,7 @@ try {
         `the folder offers Watch: ${pressed(before.html)}`,
       );
       const on = await b.post("/acceptance/brd/watch", {
-        glob: "launch/",
+        glob: "launch/**",
         action: "watch",
         back: folder,
       });
@@ -4301,7 +4301,7 @@ try {
       const v = await audit("/settings/watching", list.html);
       expect(v.length === 0, v.join("\n    "));
       const off = await b.post("/acceptance/brd/watch", {
-        glob: "launch/",
+        glob: "launch/**",
         action: "unwatch",
         back: folder,
       });
@@ -4312,7 +4312,7 @@ try {
         `unwatched: ${pressed(gone.html)}`,
       );
       const away = await b.post("/acceptance/brd/watch", {
-        glob: "launch/",
+        glob: "launch/**",
         action: "watch",
         back: "https://elsewhere.example/",
       });
