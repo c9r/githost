@@ -42,7 +42,8 @@ without a token, see [Connect Claude or another app as yourself](connect.md).
 | `repos` | The repositories you hold a role on, each with `full_name`, its default branch and last push. |
 | `record` | Where a program stands: [the record home](record.md#read-where-it-stands)'s facts. |
 | `project` | One project's page: its status, plan and sub-projects. |
-| `board` | The program's issue files as a board, for the whole record or one project (with `issues:` and `board:` in `.githost/config`). |
+| `board` | The program's issue files as a board, for the whole record or one project (with `issues:` in `.githost/config`; its columns are the issue folder's schema). |
+| `schema` | The schema a project's issues follow (its file, or the default), with the text to commit to make it its own. |
 | `decision` | One decision file (in the folder `decisions:` names): the question, the options, and what was decided. |
 | `read_file` | One file at a ref, with its blob `sha` (you'll need it to edit). |
 | `list_tree` | A directory, or a whole tree with `recursive`. |

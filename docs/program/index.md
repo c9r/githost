@@ -88,7 +88,7 @@ do it. Each page says so where it matters. The main pieces that are planned, not
 - **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
   ([Access](../using/access.md), [Agents](../using/agents.md)).
   "May write `projects/docs/**`" is planned.
-- **Issues and the board on the Record tab:** `issues:` and `board:` already give a
+- **Issues and the board on the Record tab:** `issues:` already gives a
   [board](issues.md) of a program's issue files through the API and the MCP server; the Record tab
   doesn't show it yet. (Decisions have [a page of their own](decisions.md#the-decision-page).)
 - **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers

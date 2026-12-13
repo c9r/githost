@@ -1,0 +1,146 @@
+// An issue folder's schema (src/repo/issue-schema.ts): the nearest file up the project tree that
+// reads, else an old `board:`, else the default.
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { repoStub } from "../src/env";
+import type { Repo } from "../src/repo";
+import {
+  DEFAULT_SCHEMA_TEXT,
+  effectiveSchema,
+  parseSchema,
+} from "../src/repo/issue-schema";
+
+const file = (sql: SqlStorage, path: string, project: string, body: string) =>
+  sql.exec(
+    `INSERT OR REPLACE INTO record_issues (path, project, title, front, at, sha, kind, known, body)
+     VALUES (?, ?, '', '{}', 0, 'x', 'issue_schema', 1, ?)`,
+    path,
+    project,
+    body,
+  );
+const project = (sql: SqlStorage, path: string, parent: string | null) =>
+  sql.exec(
+    "INSERT OR REPLACE INTO record_projects (path, parent, last_at, body, doc) VALUES (?, ?, NULL, '{}', NULL)",
+    path,
+    parent,
+  );
+
+describe("issue schemas", () => {
+  // That the docs show these bytes is tests/api/record.ts's check (it reads docs/api/record.md).
+  it("the default reads as JSON Schema 2020-12", () => {
+    const r = parseSchema("schema.yaml", DEFAULT_SCHEMA_TEXT);
+    expect("schema" in r && r.schema["$schema"]).toBe(
+      "https://json-schema.org/draft/2020-12/schema",
+    );
+  });
+
+  it("takes the nearest file up the project tree, whole; a malformed one falls through with a warning", async () => {
+    const stub = repoStub(env, `issue-schema-${Date.now()}`);
+    await stub.state();
+    await runInDurableObject(stub, (_: Repo, s) => {
+      const sql = s.storage.sql;
+      project(sql, "", null);
+      project(sql, "projects/web", "");
+      project(sql, "projects/web/ui", "projects/web");
+      // No file anywhere: the default.
+      const d = effectiveSchema(sql, "projects/web/ui", "issues", undefined);
+      expect([d.source, d.state, d.rank, d.write_to, d.text]).toEqual([
+        "default",
+        { key: "state", values: ["todo", "doing", "done"], closed: "done" },
+        "rank",
+        "projects/web/ui/issues/schema.yaml",
+        DEFAULT_SCHEMA_TEXT,
+      ]);
+      // The root's file applies below it, through a project with none (the tree, not directories).
+      file(
+        sql,
+        "issues/schema.yaml",
+        "",
+        "x-githost: {state: status, rank: priority}\nproperties:\n  status:\n    enum: [open, review, shipped]\n",
+      );
+      const root = effectiveSchema(sql, "projects/web/ui", "issues", undefined);
+      expect([root.source, root.state, root.rank]).toEqual([
+        "issues/schema.yaml",
+        {
+          key: "status",
+          values: ["open", "review", "shipped"],
+          closed: "shipped",
+        },
+        "priority",
+      ]);
+      // A nearer file wins whole: no merging with the root's.
+      file(
+        sql,
+        "projects/web/issues/schema.json",
+        "projects/web",
+        '{"properties": {"state": {"enum": ["new", "done"]}}}',
+      );
+      const web = effectiveSchema(sql, "projects/web/ui", "issues", undefined);
+      expect([web.source, web.state.key, web.state.values, web.rank]).toEqual([
+        "projects/web/issues/schema.json",
+        "state",
+        ["new", "done"],
+        "rank",
+      ]);
+      // Two files in one folder: schema.yaml is read, the other flagged.
+      file(
+        sql,
+        "projects/web/issues/schema.yaml",
+        "projects/web",
+        "properties:\n  state:\n    enum: [a, b]\n",
+      );
+      const two = effectiveSchema(sql, "projects/web", "issues", undefined);
+      expect([two.source, two.state.values]).toEqual([
+        "projects/web/issues/schema.yaml",
+        ["a", "b"],
+      ]);
+      expect(two.warnings[0]).toContain("schema.json ignored");
+      // A file that doesn't read: a warning, and the next one up (the root's), never an error.
+      file(
+        sql,
+        "projects/web/issues/schema.yaml",
+        "projects/web",
+        "state: [unclosed\n",
+      );
+      file(sql, "projects/web/issues/schema.json", "projects/web", "{not json");
+      const bad = effectiveSchema(sql, "projects/web", "issues", undefined);
+      expect(bad.source).toBe("issues/schema.yaml");
+      expect(bad.warnings.some((w) => w.includes("doesn't read"))).toBe(true);
+    });
+  });
+
+  it("reads an old board: until v0.8.0 only where no file applies", async () => {
+    const stub = repoStub(env, `issue-schema-board-${Date.now()}`);
+    await stub.state();
+    await runInDurableObject(stub, (_: Repo, s) => {
+      const sql = s.storage.sql;
+      project(sql, "", null);
+      const board = {
+        column: "stage",
+        order: "pos",
+        columns: ["new", "wip", "shipped"],
+      };
+      const old = effectiveSchema(sql, "", "issues", board);
+      expect([old.source, old.state, old.rank]).toEqual([
+        ".githost/config (deprecated)",
+        { key: "stage", values: ["new", "wip", "shipped"], closed: "shipped" },
+        "pos",
+      ]);
+      // Written out, it keeps those columns.
+      const back = parseSchema("schema.yaml", old.text);
+      expect("schema" in back && back.schema["x-githost"]).toEqual({
+        state: "stage",
+        rank: "pos",
+      });
+      file(
+        sql,
+        "issues/schema.yaml",
+        "",
+        "properties:\n  state:\n    enum: [x]\n",
+      );
+      expect(effectiveSchema(sql, "", "issues", board).source).toBe(
+        "issues/schema.yaml",
+      );
+    });
+  });
+});

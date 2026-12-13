@@ -1898,6 +1898,20 @@ export class Repo extends DurableObject<Env> {
     return record.readBoard(this.sql, project);
   }
 
+  /** GET /api/repos/:repo/record/schema[?project=] (repo/record.ts readIssueSchema): DO SQL only. */
+  async recordSchema(
+    project = "",
+  ): Promise<ReturnType<typeof record.readIssueSchema>> {
+    record.recordFirst(this.sql);
+    if (record.recordStale(this.sql))
+      await retainBy(
+        this.ctx.storage,
+        "record",
+        Date.now() + record.RECORD_DELAY_MS,
+      );
+    return record.readIssueSchema(this.sql, project);
+  }
+
   /** GET /api/repos/:repo/record/counts[?project=] (repo/record.ts readValueCounts): DO SQL only. */
   async recordCounts(
     project = "",
