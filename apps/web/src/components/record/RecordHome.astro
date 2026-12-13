@@ -169,8 +169,11 @@ const moreBranches = record.branches_total - record.branches.length;
   .p-plan { margin: var(--space-1) 0 0; }
   .p-last { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
   .subject { color: inherit; }
-  /* The file icon is the row's gutter; its foot sits on the title's baseline. */
-  .note { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: baseline; }
+  /* The file icon is the row's gutter, centered on the title's first line. An SVG's baseline in a
+     grid differs between engines (WebKit puts it 9px off), so the icon hangs from the line's top. */
+  .note { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
+  /* Outranks the one-line row's centered lead (components.css): a note runs to two lines or more. */
+  li.note.box-row > :global(.octicon:first-child) { align-self: start; margin-block-start: calc((1lh - 16px) / 2); }
   /* Feed rows: the mark is a gutter; who and what on the first line, time and place hanging under the who. */
   .feed-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
   .feed-body { min-width: 0; }
