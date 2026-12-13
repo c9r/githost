@@ -111,6 +111,9 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
 - **Size:** `register.ts` is one file of at most 128 KiB; at most 64 hooks of 32 globs each.
 - A push nothing matches runs no hook code at all and costs what it would without hooks.
 
+**On a self-hosted githost** without the Worker Loader bound (docs/selfhost/deploy.md), any push a
+program hook matches is refused, and so is a new `register.ts`; built-ins still run.
+
 ## What githost records
 
 Every run is witnessed by githost, not by the hook: which hook, on which push and ref, its outcome
