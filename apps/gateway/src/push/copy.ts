@@ -25,7 +25,8 @@ export function titleOf(s: Settled): string {
 }
 
 /** Why it's yours, in GitHub's words for the reason. */
-export function whyOf(reason: string): string {
+export function whyOf(s: Pick<Settled, "reason" | "actor" | "change">): string {
+  const reason = s.reason;
   switch (reason) {
     case "mention":
     case "team_mention":
@@ -39,22 +40,35 @@ export function whyOf(reason: string): string {
     case "comment":
       return "You commented";
     case "state_change":
-      return "You changed its state";
+      return "You closed or reopened it";
     case "delegated":
-      return "Your agent's";
-    case "watch":
-      return "Your watch";
+      // It concerns an agent the recipient made. Brand wants the agent named ("builder-7"), never
+      // "your agent"; the delivery's actor is the delegator, not the agent, so until the emitter
+      // names the agent this says what it can.
+      return "An agent you made";
+    case "watch": {
+      const range = s.change.items.find((c) => c.kind === "range");
+      const glob = range?.globs?.[0];
+      const what =
+        glob !== undefined ? globWords(glob) : commonDir(range?.paths ?? []);
+      return what !== "" ? `Watching ${what}` : "Watching";
+    }
     case "decision":
-      return "Asked of you";
+      return "Decision needed";
     case "subscribed":
     case "manual":
-      return "You're watching";
+      return "Subscribed";
     default:
       return reason.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
   }
 }
 
-const short = (oid: string) => oid.slice(0, 7);
+const EDITED: Record<Extract<Change, { kind: "edited" }>["field"], string> = {
+  title: "title edited",
+  body: "description edited",
+  labels: "labels changed",
+  milestone: "milestone changed",
+};
 
 /** One change, as a phrase ("3 new comments", "closed"); undefined when the reason already says it. */
 export function changeOf(c: Change, reason: string): string | undefined {
@@ -70,13 +84,20 @@ export function changeOf(c: Change, reason: string): string | undefined {
     case "mentioned":
       return reason === "mention" ? undefined : "you were mentioned";
     case "edited":
-      return "edited";
+      return EDITED[c.field];
+    case "state":
+      return c.to === "closed" ? "closed" : "reopened";
     case "head":
-      return `new commits, now ${short(c.to)}`;
+      return c.commits === undefined
+        ? "new commits"
+        : c.commits === 1
+          ? "1 new commit"
+          : `${c.commits} new commits`;
     case "range":
       return c.total === 1 && c.paths[0] !== undefined
         ? `${c.paths[0]} changed`
-        : `${c.total} files changed${commonDir(c.paths)}`;
+        : // A watch's why already names the directory ("Watching launch/").
+          `${c.total} files changed${reason === "watch" ? "" : under(commonDir(c.paths))}`;
     case "board":
       return `moved to ${c.to}`;
     case "event":
@@ -84,7 +105,17 @@ export function changeOf(c: Change, reason: string): string | undefined {
   }
 }
 
-/** " under src/" when every named path shares a directory. */
+/** A watch's glob as Settings › Watching says it: "launch/" for `launch/**`, "everything" for `**`. */
+function globWords(glob: string): string {
+  if (glob === "**") return "everything";
+  return glob.endsWith("/**") && !/[*?]/.test(glob.slice(0, -3))
+    ? glob.slice(0, -2)
+    : glob;
+}
+
+const under = (dir: string) => (dir !== "" ? ` under ${dir}` : "");
+
+/** "src/" when every named path shares a directory; "" when they don't. */
 function commonDir(paths: string[]): string {
   const first = paths[0];
   if (first === undefined) return "";
@@ -94,20 +125,33 @@ function commonDir(paths: string[]): string {
   for (const p of paths)
     while (dir !== "" && !p.startsWith(dir))
       dir = dir.slice(0, dir.slice(0, -1).lastIndexOf("/") + 1);
-  return dir !== "" ? ` under ${dir}` : "";
+  return dir;
 }
 
 /** "You were mentioned · 3 new comments from ana, bo". */
 export function bodyOf(s: Settled): string {
-  const parts = [whyOf(s.reason)];
+  const parts = [whyOf(s)];
   const said = s.change.items
     .map((c) => changeOf(c, s.reason))
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);
-  let what = said.join(", ");
-  const by = s.change.by.slice(0, 2);
-  if (what !== "" && by.length > 0)
-    what += ` from ${by.join(", ")}${s.change.by.length > 2 ? " and others" : ""}`;
+  // Comments alone: no more names than comments (one comment has one author).
+  const comments =
+    s.change.items.length > 0 &&
+    s.change.items.every((c) => c.kind === "comments")
+      ? s.change.items.reduce(
+          (n, c) => n + (c.kind === "comments" ? c.count : 0),
+          0,
+        )
+      : Infinity;
+  const people = s.change.by.slice(0, Math.min(s.change.by.length, comments));
+  const by = people.slice(0, 2);
+  const from =
+    by.length > 0
+      ? `from ${by.join(", ")}${people.length > 2 ? " and others" : ""}`
+      : "";
+  // "3 new comments from ana, bo"; with nothing else to say, "from planner".
+  const what = [said.join(", "), from].filter((x) => x !== "").join(" ");
   if (what !== "") parts.push(what);
   return cut(parts.join(" · "), BODY_MAX);
 }
@@ -133,11 +177,11 @@ export function pushOf(s: Settled): Push {
   };
 }
 
-/** Past a device's cap in one turn: "7 more updates", with the top two subjects as the body. */
+/** Past a device's cap in one turn, instead of them: "7 updates", with the newest two subjects as the body. */
 export function summaryOf(count: number, titles: string[]): Push {
   return {
     key: "githost:summary",
-    title: count === 1 ? "1 more update" : `${count} more updates`,
+    title: count === 1 ? "1 update" : `${count} updates`,
     body: cut(titles.slice(0, 2).join(" · "), BODY_MAX),
     url: "/notifications",
     thread: 0,
@@ -150,7 +194,7 @@ export function testPush(deviceName: string, now: number): Push {
   return {
     key: "githost:test",
     title: "Test notification",
-    body: `This is how updates will reach ${deviceName}`,
+    body: `Notifications reach ${deviceName} like this.`,
     url: "/settings/notifications",
     thread: 0,
     at: now,

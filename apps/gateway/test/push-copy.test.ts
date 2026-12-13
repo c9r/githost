@@ -1,0 +1,168 @@
+// A push's words (src/push/copy.ts): design-director's rules, on the cases design marked up.
+import { describe, expect, it } from "vitest";
+import type { Change, Settled } from "../src/events/channels";
+import { bodyOf, summaryOf, testPush, titleOf } from "../src/push/copy";
+
+const atlas = {
+  id: 1,
+  full_name: "acme/atlas",
+  visibility: "private" as const,
+};
+const plans = {
+  id: 2,
+  full_name: "acme/plans",
+  visibility: "private" as const,
+};
+
+function s(
+  over: Partial<Settled> & { items?: Change[]; by?: string[] },
+): Settled {
+  return {
+    thread: 1,
+    key: "k",
+    repo: atlas,
+    subject: {
+      type: "Issue",
+      number: 12,
+      title: "Cache lookups for an hour",
+      url: "/acme/atlas/issues/12",
+    },
+    reason: "mention",
+    actor: undefined,
+    at: 0,
+    ...over,
+    change: { by: over.by ?? [], items: over.items ?? [] },
+  };
+}
+
+describe("push copy", () => {
+  it("title: the subject as people know it, only the title cut", () => {
+    expect(titleOf(s({}))).toBe("atlas #12 Cache lookups for an hour");
+    const long = titleOf(
+      s({
+        subject: {
+          type: "Issue",
+          number: 1234,
+          title: "A very long title that goes well past the limit",
+          url: "/x",
+        },
+      }),
+    );
+    expect(long.startsWith("atlas #1234 ")).toBe(true);
+    expect(long.endsWith("…")).toBe(true);
+    expect(long.length).toBeLessThanOrEqual(40);
+    expect(
+      titleOf(
+        s({
+          repo: plans,
+          subject: { type: "Commit", title: "launch/STATUS.md", url: "/x" },
+        }),
+      ),
+    ).toBe("plans · launch/STATUS.md");
+  });
+
+  it("body: why it's yours, then what changed, in GitHub's words", () => {
+    expect(
+      bodyOf(s({ items: [{ kind: "comments", count: 3 }], by: ["ana", "bo"] })),
+    ).toBe("You were mentioned · 3 new comments from ana, bo");
+    expect(
+      bodyOf(
+        s({
+          reason: "review_requested",
+          items: [
+            { kind: "review_requested", on: true },
+            { kind: "head", from: "a", to: "b", commits: 2 },
+          ],
+          by: ["bo"],
+        }),
+      ),
+    ).toBe("Review requested · 2 new commits from bo");
+    expect(
+      bodyOf(
+        s({
+          reason: "watch",
+          repo: plans,
+          items: [
+            {
+              kind: "range",
+              from: "a",
+              to: "b",
+              paths: ["launch/a.md", "launch/b.md"],
+              total: 4,
+            },
+          ],
+        }),
+      ),
+    ).toBe("Watching launch/ · 4 files changed");
+    expect(
+      bodyOf(
+        s({
+          reason: "watch",
+          items: [
+            {
+              kind: "range",
+              from: "a",
+              to: "b",
+              paths: ["launch/x/a.md"],
+              total: 1,
+              globs: ["launch/**"],
+            },
+          ],
+        }),
+      ),
+    ).toBe("Watching launch/ · launch/x/a.md changed");
+    expect(
+      bodyOf(s({ reason: "assign", items: [{ kind: "assigned", on: true }] })),
+    ).toBe("Assigned to you");
+    expect(bodyOf(s({ reason: "decision", by: ["planner"] }))).toBe(
+      "Decision needed · from planner",
+    );
+    expect(
+      bodyOf(
+        s({
+          reason: "delegated",
+          actor: { login: "builder-7", type: "Agent" },
+          items: [{ kind: "review_requested", on: true }],
+        }),
+      ),
+    ).toBe("An agent you made · review requested");
+    expect(
+      bodyOf(
+        s({
+          reason: "subscribed",
+          items: [{ kind: "edited", field: "title" }],
+        }),
+      ),
+    ).toBe("Subscribed · title edited");
+    expect(
+      bodyOf(
+        s({ reason: "subscribed", items: [{ kind: "state", to: "closed" }] }),
+      ),
+    ).toBe("Subscribed · closed");
+    expect(
+      bodyOf(
+        s({ items: [{ kind: "comments", count: 5 }], by: ["a", "b", "c"] }),
+      ),
+    ).toBe("You were mentioned · 5 new comments from a, b and others");
+    // One comment has one author, whatever else the slot saw.
+    expect(
+      bodyOf(
+        s({ items: [{ kind: "comments", count: 1 }], by: ["a", "b", "c"] }),
+      ),
+    ).toBe("You were mentioned · 1 new comment from a");
+  });
+
+  it("summary and test", () => {
+    expect(
+      summaryOf(7, ["atlas #20 One", "atlas #19 Two", "atlas #18 Three"]),
+    ).toMatchObject({
+      title: "7 updates",
+      body: "atlas #20 One · atlas #19 Two",
+      url: "/notifications",
+    });
+    expect(testPush("Ana's iPhone", 0)).toMatchObject({
+      title: "Test notification",
+      body: "Notifications reach Ana's iPhone like this.",
+    });
+  });
+});

@@ -21,15 +21,26 @@ import { getDevice, listDevices, touchDevice } from "../push/devices";
 import { quietUntil } from "../push/quiet";
 import type { NotifySpec, RepoRef } from "./emit";
 
-/** One thing that changed for the recipient, in the reason's terms (notify-core's slots). */
+/**
+ * One thing that changed for the recipient, in the reason's terms. notify-core's events/slots.ts
+ * owns these; this copy matches it, and whichever lands second imports from there instead.
+ */
 export type Change =
   | { kind: "assigned"; on: boolean }
   | { kind: "review_requested"; on: boolean }
   | { kind: "comments"; count: number }
   | { kind: "mentioned" }
-  | { kind: "edited" }
-  | { kind: "head"; from: string; to: string }
-  | { kind: "range"; from: string; to: string; paths: string[]; total: number }
+  | { kind: "edited"; field: "title" | "body" | "labels" | "milestone" }
+  | { kind: "state"; to: "open" | "closed" }
+  | { kind: "head"; from: string; to: string; commits?: number | undefined }
+  | {
+      kind: "range";
+      from: string;
+      to: string;
+      paths: string[];
+      total: number;
+      globs?: string[] | undefined;
+    }
   | { kind: "board"; from: string; to: string }
   | { kind: "event"; reason: string };
 
