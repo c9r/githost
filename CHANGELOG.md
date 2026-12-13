@@ -12,6 +12,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **API — search:** signed out, `/api/v3/search/code`, `/search/commits` and `/search/issues` answer when every `repo:` names a public repository, as its pages do, scrubbed as any anonymous answer and counted against the address's anonymous limit, in the same number of subrequests as signed in. A private or missing repository answers a signed-out search 404 (was 401), as its pages do. A search without `repo:` still asks for one. No action needed.
+- **API — record:** an issue file's comments are the Markdown files beside it, `issues/<slug>/<date>-<author>.md` next to `issues/<slug>.md`. They're never cards. `GET /api/repos/:repo/record/conversation?path=` reads an issue and a page of 50 comments, each with who added it (from the adding commit), with a cursor. Board cards gain `comments`, `last_comment` and `activity` ([Conversations](docs/api/record.md)). **Migrations:** record migration 8. The issue index rebuilds once on the next push. No action needed.
 - **Development:** githost's repository is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`), with githost's plugin in `plugins/githost`: it will deliver what settled for an agent into its Claude Code session once githost's notifications long poll (`take_delivery`, `ack_delivery`) lands. The gate has a `plugin` suite. No action needed.
 
 ## v0.7.8 (2026-12-13, 980683fc)

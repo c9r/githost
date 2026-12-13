@@ -295,6 +295,27 @@ type RawIssueFile =
       changed_keys?: string[] | undefined;
       /** Read from its project's branch, not the default branch. */
       branch?: string | undefined;
+      /** The text after the front matter: the conversation's opening entry. */
+      body: string;
+      body_truncated: boolean;
+      /** The commit that added the file: a diff's new issues, and every issue in a rebuild; null when not found. */
+      added_by?: RawCommit | null | undefined;
+    }
+  | {
+      path: string;
+      project: string;
+      /** A `*.md` directly in `<dir>/<slug>/` beside the issue file `<dir>/<slug>.md` (shape C). */
+      kind: "comment";
+      /** The issue file it comments on. */
+      issue: string;
+      title: string;
+      front: Front;
+      changed_keys?: string[] | undefined;
+      branch?: string | undefined;
+      body: string;
+      body_truncated: boolean;
+      /** The commit that added it: its author and time. Null when not found (then unknown, never guessed). */
+      added_by?: RawCommit | null | undefined;
     }
   | {
       path: string;
@@ -364,16 +385,18 @@ function emailsOf(raw: RawRecord): string[] {
   return out;
 }
 
-/** The emails of who decided, asked, left feedback and changed decisions, in the index's part of an answer. */
+/** The emails of who decided, asked, left feedback and changed decisions, and who added issues and comments, in the index's part of an answer. */
 function indexEmails(i: RawIssues | null): string[] {
   if (i === null) return [];
-  return i.files.flatMap((f) =>
-    !("deleted" in f) && f.kind === "decision"
-      ? [f.decided_by, f.asked_by, f.feedback_by, f.changed_by].flatMap((c) =>
-          c === null || c === undefined ? [] : [c.author.email],
-        )
-      : [],
-  );
+  const of = (cs: (RawCommit | null | undefined)[]): string[] =>
+    cs.flatMap((c) => (c === null || c === undefined ? [] : [c.author.email]));
+  return i.files.flatMap((f) => {
+    if ("deleted" in f) return [];
+    if (f.kind === "decision")
+      return of([f.decided_by, f.asked_by, f.feedback_by, f.changed_by]);
+    if (f.kind === "issue" || f.kind === "comment") return of([f.added_by]);
+    return [];
+  });
 }
 
 /** The login an email claims: `<name>@agents.invalid` (an agent's commits), else a noreply or githost address (pulls/people.ts). */
@@ -858,6 +881,41 @@ function asksOf(
   return { asked, feedback };
 }
 
+/**
+ * Who added an issue or comment, as the live index has it: a diff of an edit doesn't look for it
+ * again, and a rebuild whose walk didn't find it keeps what an earlier pass found.
+ */
+function keptAdder(
+  sql: SqlStorage,
+  path: string,
+): { asked: Ask | undefined; feedback: undefined } {
+  const r = sql
+    .exec<{
+      asked_sha: string | null;
+      asked_at: number | null;
+      asked_author: string | null;
+    }>(
+      "SELECT asked_sha, asked_at, asked_author FROM record_issues WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  if (
+    r === undefined ||
+    r.asked_sha === null ||
+    r.asked_at === null ||
+    r.asked_author === null
+  )
+    return { asked: undefined, feedback: undefined };
+  return {
+    asked: {
+      sha: r.asked_sha,
+      at: r.asked_at,
+      author: JSON.parse(r.asked_author) as Who,
+    },
+    feedback: undefined,
+  };
+}
+
 /** Folds the engine's answer into the index (inside the compute's transaction). */
 function applyIssues(
   sql: SqlStorage,
@@ -871,12 +929,29 @@ function applyIssues(
   }
   const put = (table: string, f: Exclude<RawIssueFile, { deleted: true }>) => {
     const d = f.kind === "decision" ? f : undefined;
-    const text = f.kind === "issue" ? undefined : f;
     const by = d?.decided_by ?? undefined;
-    const asks = d === undefined ? undefined : asksOf(sql, d, who);
+    // An issue's or comment's adding commit is kept where a decision's asker is: its author and time.
+    const added =
+      f.kind === "issue" || f.kind === "comment"
+        ? (f.added_by ?? undefined)
+        : undefined;
+    const asks =
+      d !== undefined
+        ? asksOf(sql, d, who)
+        : added !== undefined
+          ? {
+              asked: {
+                sha: added.sha,
+                at: added.at,
+                author: who(added.author),
+              },
+              feedback: undefined,
+            }
+          : // Not looked for, or not found: the adding commit it was indexed with.
+            keptAdder(sql, f.path);
     sql.exec(
-      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ${table} (path, project, title, front, at, sha, changed_keys, kind, blob_oid, body, decided_sha, decided_at, decided_author, known, asked_sha, asked_at, asked_author, feedback_sha, feedback_at, feedback_author, branch, issue)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       f.path,
       f.project,
       f.title,
@@ -887,22 +962,19 @@ function applyIssues(
       f.kind,
       d?.oid ?? null,
       // A body cut at its cap ends with U+0000, which the read strips (`body_truncated`).
-      text === undefined
-        ? null
-        : text.body + (text.body_truncated ? "\u0000" : ""),
+      f.body + (f.body_truncated ? "\u0000" : ""),
       by?.sha ?? null,
       by?.at ?? null,
       by === undefined ? null : JSON.stringify(who(by.author)),
       d?.known === false ? 0 : 1,
-      asks?.asked?.sha ?? null,
-      asks?.asked?.at ?? null,
-      asks?.asked === undefined ? null : JSON.stringify(asks.asked.author),
-      asks?.feedback?.sha ?? null,
-      asks?.feedback?.at ?? null,
-      asks?.feedback === undefined
-        ? null
-        : JSON.stringify(asks.feedback.author),
+      asks.asked?.sha ?? null,
+      asks.asked?.at ?? null,
+      asks.asked === undefined ? null : JSON.stringify(asks.asked.author),
+      asks.feedback?.sha ?? null,
+      asks.feedback?.at ?? null,
+      asks.feedback === undefined ? null : JSON.stringify(asks.feedback.author),
       f.kind === "decision" ? null : (f.branch ?? null),
+      f.kind === "comment" ? f.issue : null,
     );
   };
   const sources = JSON.stringify(i.sources);
@@ -1243,6 +1315,12 @@ export type Card = {
   updated: string;
   /** The branch the card is read from: its project's branch (`project/{name}`) when it has one; null for the default branch. */
   branch: string | null;
+  /** Its comments (shape C: the files in `<slug>/` beside it). */
+  comments: number;
+  /** The newest comment's author and time (by the commit that added it); null without comments, or when that commit wasn't found. */
+  last_comment: Asker | null;
+  /** The later of `updated` and the newest comment's time (ISO 8601). */
+  activity: string;
 };
 /** A folder's README (`README.md`, any case): its description, never a card or a decision. */
 export type Description = {
@@ -1350,6 +1428,10 @@ export function readBoard(
       byValue.set(v, (c = { value: v, count: 0, cards: [] }));
     return c;
   };
+  const talk = commentsOf(
+    sql,
+    rows.map((r) => r.path),
+  );
   for (const r of rows) {
     // A list where a value belongs reads as its first item (the query's col and rnk), as a card sits in one column.
     const front = JSON.parse(r.front) as Record<string, unknown>;
@@ -1367,6 +1449,7 @@ export function readBoard(
       labels: strings(front["labels"]),
       updated: new Date(r.at).toISOString(),
       branch: r.branch,
+      ...cardTalk(talk.get(r.path), r.at),
     });
   }
   const columns: Board["columns"] = [];
@@ -1389,6 +1472,173 @@ export function readBoard(
     built_from: metaGet(sql, "issues_from") ?? null,
     columns,
     description: readDescription(sql, "issue_readme", page),
+  };
+}
+
+/** Each listed issue's comments: how many, and the newest by the time it was added. One indexed read. */
+function commentsOf(
+  sql: SqlStorage,
+  paths: string[],
+): Map<string, { n: number; last: Asker | null; lastAt: number }> {
+  const out = new Map<
+    string,
+    { n: number; last: Asker | null; lastAt: number }
+  >();
+  if (paths.length === 0) return out;
+  // SQLite takes the bare columns from the row MAX() picked: the newest comment's.
+  const rows = sql
+    .exec<{
+      issue: string;
+      n: number;
+      last_at: number;
+      asked_author: string | null;
+      asked_at: number | null;
+      agent: string | null;
+    }>(
+      `SELECT c.issue, COUNT(*) AS n, MAX(COALESCE(c.asked_at, c.at)) AS last_at, c.asked_author, c.asked_at, cp.agent
+       FROM record_issues c LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
+       WHERE c.kind = 'comment' AND c.issue IN (SELECT value FROM json_each(?))
+       GROUP BY c.issue`,
+      JSON.stringify(paths),
+    )
+    .toArray();
+  for (const r of rows)
+    out.set(r.issue, {
+      n: r.n,
+      last: askerOf(r.asked_author, r.asked_at, r.agent),
+      lastAt: r.last_at,
+    });
+  return out;
+}
+
+/** A card's comment count, newest comment and latest activity. */
+function cardTalk(
+  t: { n: number; last: Asker | null; lastAt: number } | undefined,
+  at: number,
+): Pick<Card, "comments" | "last_comment" | "activity"> {
+  return {
+    comments: t?.n ?? 0,
+    last_comment: t?.last ?? null,
+    activity: new Date(Math.max(at, t?.lastAt ?? 0)).toISOString(),
+  };
+}
+
+/** Comments a conversation page holds at most. */
+export const CONVERSATION_PAGE = 50;
+
+/** One entry of a conversation: the issue's opening text, or a comment. */
+export type Entry = {
+  path: string;
+  /** Who added the file, from the commit that added it; null when that commit wasn't found (unknown, never guessed). */
+  author: Asker | null;
+  /** The text after any front matter, at most 16 KiB. */
+  markdown: string;
+  /** Cut at 16 KiB: the whole file is at `path` (GET …/contents). */
+  truncated: boolean;
+};
+/** An issue file and a page of its comments (docs/api/record.md "Conversations"). */
+export type Conversation = {
+  path: string;
+  project: string;
+  title: string;
+  /** Its front matter, whole: strings and lists of strings. */
+  front: Front;
+  /** The branch it is read from: its project's branch when it has one; null for the default branch. */
+  branch: string | null;
+  /** When the index last saw the file change (ISO 8601). */
+  updated: string;
+  opening: Entry;
+  /** All its comments, past this page too. */
+  count: number;
+  /** Comments after `cursor`, in file-name order (a date prefix orders them), at most CONVERSATION_PAGE. */
+  comments: Entry[];
+  /** The cursor for the next page: the last comment's path; null on the last page. */
+  next: string | null;
+  /** The issue index is being rebuilt: this is its last complete build. */
+  pending: boolean;
+};
+
+type EntryRow = {
+  path: string;
+  body: string | null;
+  asked_author: string | null;
+  asked_at: number | null;
+  agent: string | null;
+};
+
+function entryOf(r: EntryRow): Entry {
+  const body = r.body ?? "";
+  const truncated = body.endsWith("\u0000");
+  return {
+    path: r.path,
+    author: askerOf(r.asked_author, r.asked_at, r.agent),
+    markdown: truncated ? body.slice(0, -1) : body,
+    truncated,
+  };
+}
+
+/**
+ * GET …/record/conversation?path=&cursor=: an issue file and a page of its comments, from the
+ * index alone. Two indexed reads (the issue, then the page with its count); null when `path` isn't
+ * an issue file the index holds.
+ */
+export function readConversation(
+  sql: SqlStorage,
+  path: string,
+  cursor = "",
+): Conversation | null {
+  const issue = sql
+    .exec<
+      EntryRow & {
+        project: string;
+        title: string;
+        front: string;
+        at: number;
+        branch: string | null;
+      }
+    >(
+      `SELECT i.path, i.project, i.title, i.front, i.at, i.branch, i.body, i.asked_author, i.asked_at, cp.agent
+       FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha
+       WHERE i.path = ? AND i.kind = 'issue'`,
+      path,
+    )
+    .toArray()[0];
+  if (issue === undefined) return null;
+  const page = sql
+    .exec<EntryRow & { total: number }>(
+      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent,
+         (SELECT COUNT(*) FROM record_issues WHERE kind = 'comment' AND issue = ?) AS total
+       FROM record_issues c LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
+       WHERE c.kind = 'comment' AND c.issue = ? AND c.path > ?
+       ORDER BY c.path LIMIT ?`,
+      path,
+      path,
+      cursor,
+      CONVERSATION_PAGE + 1,
+    )
+    .toArray();
+  const more = page.length > CONVERSATION_PAGE;
+  const comments = page.slice(0, CONVERSATION_PAGE).map(entryOf);
+  const count =
+    page[0]?.total ??
+    sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM record_issues WHERE kind = 'comment' AND issue = ?",
+        path,
+      )
+      .one().n;
+  return {
+    path: issue.path,
+    project: issue.project,
+    title: issue.title,
+    front: JSON.parse(issue.front) as Front,
+    branch: issue.branch,
+    updated: new Date(issue.at).toISOString(),
+    opening: entryOf(issue),
+    count,
+    comments,
+    next: more ? (comments.at(-1)?.path ?? null) : null,
+    pending: issuesBuilding(sql),
   };
 }
 
@@ -1443,7 +1693,7 @@ function readAssigned(
   const range = below(page, "project");
   const first = (front: string, k: string) =>
     `COALESCE(json_extract(${front}, '$."${k}"[0]'), json_extract(${front}, '$."${k}"'))`;
-  return sql
+  const rows = sql
     .exec<{
       path: string;
       project: string;
@@ -1462,23 +1712,28 @@ function readAssigned(
       viewer.login.toLowerCase(),
       ASSIGNED,
     )
-    .toArray()
-    .map((r) => {
-      const front = JSON.parse(r.front) as Record<string, unknown>;
-      const one = (k: string | undefined) =>
-        k === undefined ? null : (strings(front[k])[0] ?? null);
-      return {
-        path: r.path,
-        project: r.project,
-        title: r.title,
-        column: one(column),
-        rank: one(order),
-        assignees: strings(front["assignees"]),
-        labels: strings(front["labels"]),
-        updated: new Date(r.at).toISOString(),
-        branch: r.branch,
-      };
-    });
+    .toArray();
+  const talk = commentsOf(
+    sql,
+    rows.map((r) => r.path),
+  );
+  return rows.map((r) => {
+    const front = JSON.parse(r.front) as Record<string, unknown>;
+    const one = (k: string | undefined) =>
+      k === undefined ? null : (strings(front[k])[0] ?? null);
+    return {
+      path: r.path,
+      project: r.project,
+      title: r.title,
+      column: one(column),
+      rank: one(order),
+      assignees: strings(front["assignees"]),
+      labels: strings(front["labels"]),
+      updated: new Date(r.at).toISOString(),
+      branch: r.branch,
+      ...cardTalk(talk.get(r.path), r.at),
+    };
+  });
 }
 
 // ---- decisions (docs/API.md "Decisions"; migrations/record/0004-decisions.sql) ----

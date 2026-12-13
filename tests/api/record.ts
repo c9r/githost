@@ -56,6 +56,25 @@ interface Card {
   assignees: string[];
   labels: string[];
   branch: string | null;
+  comments: number;
+  last_comment: Asker | null;
+  activity: string;
+}
+/** GET …/record/conversation (docs/api/record.md "Conversations"). */
+interface Entry {
+  path: string;
+  author: Asker | null;
+  markdown: string;
+  truncated: boolean;
+}
+interface Conversation {
+  path: string;
+  title: string;
+  front: Record<string, unknown>;
+  opening: Entry;
+  count: number;
+  comments: Entry[];
+  next: string | null;
 }
 interface Description {
   path: string;
@@ -804,6 +823,109 @@ export async function run(t: Helpers) {
           .map((k) => k.branch),
         ["project/alpha"],
         "and rolled up into the root's board",
+      );
+    },
+  );
+
+  await check(
+    "record: conversations: an issue's comments beside it (shape C), in order, with who added each",
+    async () => {
+      const conv = (p: string, cursor?: string, auth?: string) =>
+        call<Conversation>(
+          "GET",
+          `${path}/conversation?path=${encodeURIComponent(p)}${cursor === undefined ? "" : `&cursor=${encodeURIComponent(cursor)}`}`,
+          auth !== undefined ? { auth } : undefined,
+        );
+      await git(work, "checkout", "-q", "main");
+      put("issues/root-2/2026-12-01-pat.md", "Which palette?\n");
+      await commit("ask about the palette", stranger);
+      put("issues/root-2/2026-12-02-bot.md", "The warm one.\n");
+      await commit("reply", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const v = (
+        await poll(
+          () => conv("issues/root-2.md"),
+          (x) => x.status === 200 && x.json.count === 2,
+          "the conversation",
+        )
+      ).json;
+      eq(
+        [v.title, v.opening.markdown, v.opening.truncated, v.count, v.next],
+        ["Pick the palette", "# Pick the palette\n", false, 2, null],
+        "the issue, its body as the opening entry",
+      );
+      eq(
+        v.comments.map((c) => [c.path, c.markdown, c.author?.name]),
+        [
+          ["issues/root-2/2026-12-01-pat.md", "Which palette?\n", "Pat Doe"],
+          ["issues/root-2/2026-12-02-bot.md", "The warm one.\n", "Bot"],
+        ],
+        "comments in file-name order, each with the author of the commit that added it",
+      );
+      eq(
+        v.comments[1]?.author?.login,
+        botLogin,
+        "an agent's commit maps to its login",
+      );
+      const card = (await call<Board>("GET", `${path}/board`)).json.columns
+        .flatMap((c) => c.cards)
+        .find((k) => k.path === "issues/root-2.md");
+      eq(
+        [
+          card?.comments,
+          card?.last_comment?.name,
+          card?.activity !== undefined,
+        ],
+        [2, "Bot", true],
+        "the card counts them and names the newest",
+      );
+      eq(
+        (await call<Board>("GET", `${path}/board`)).json.columns
+          .flatMap((c) => c.cards)
+          .some((k) => k.path.startsWith("issues/root-2/")),
+        false,
+        "comments are never cards",
+      );
+      // A page holds 50; the cursor is the last comment's path.
+      for (let n = 0; n < 50; n++)
+        put(
+          `issues/root-2/2026-12-03-${String(n).padStart(2, "0")}.md`,
+          `Comment ${n}.\n`,
+        );
+      await commit("many comments", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      const p1 = (
+        await poll(
+          () => conv("issues/root-2.md"),
+          (x) => x.status === 200 && x.json.count === 52,
+          "52 comments",
+        )
+      ).json;
+      eq(
+        [p1.comments.length, p1.next],
+        [50, "issues/root-2/2026-12-03-47.md"],
+        "a page of 50",
+      );
+      const p2 = (await conv("issues/root-2.md", p1.next ?? "")).json;
+      eq(
+        [p2.comments.map((c) => c.path), p2.next],
+        [
+          ["issues/root-2/2026-12-03-48.md", "issues/root-2/2026-12-03-49.md"],
+          null,
+        ],
+        "and the rest",
+      );
+      eq((await conv("issues/nope.md")).status, 404, "no such issue");
+      eq(
+        (await conv("issues/root-2/2026-12-01-pat.md")).status,
+        404,
+        "a comment isn't an issue",
+      );
+      eq((await conv("")).status, 400, "a path is required");
+      eq(
+        (await conv("issues/root-2.md", undefined, bearer(out))).status,
+        404,
+        "an outsider doesn't read it",
       );
     },
   );
