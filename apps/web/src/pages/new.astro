@@ -99,7 +99,7 @@ if (!owners.includes(owner)) owner = me.name;
 </Layout>
 <style>
   .nr { display: grid; grid-template-columns: minmax(0, 44rem) minmax(0, 20rem); gap: var(--space-6); align-items: start; }
-  .nr-sheet { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--card-pad); border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  .nr-sheet { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--card-pad); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .nr-name { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
   .nr-name .field { min-width: 0; }
   .nr-name .field:last-child { flex: 1 1 14rem; }
@@ -107,7 +107,7 @@ if (!owners.includes(owner)) owner = me.name;
   .nr-hint { margin-top: calc(-1 * var(--space-3)); }
   .nr-vis { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) var(--space-3); }
   .nr-vis legend { grid-column: 1 / -1; padding: 0; margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }
-  .nr-choice { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: var(--space-3); border: 1px solid var(--border-default); cursor: pointer; }
+  .nr-choice { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-control); cursor: pointer; }
   .nr-choice:has(input:checked) { border-color: var(--fg-default); background: var(--bg-subtle); }
   .nr-choice input { margin: 3px 0 0; }
   .nr-choice > :global(svg) { color: var(--fg-muted); margin-top: 2px; }
