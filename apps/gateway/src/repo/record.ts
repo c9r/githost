@@ -42,7 +42,7 @@ export type Project = {
   /** How many projects are below it, at any depth. */
   below: number;
 };
-/** A line under a "For you" (or "For the owner") heading in a status or plan file (lead's convention). */
+/** A line under a "For you" heading (or "For the owner", as older files say) in a status or plan file. */
 export type ForYou = { path: string; branch: string; project: string | null; line: number; text: string; last: Commit | null };
 /** The places as `.githost/config` gives them (empty: no key, or a config that doesn't parse). */
 export type Places = { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null };
