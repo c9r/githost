@@ -32,7 +32,7 @@ export type Project = {
   authors: Who[];
   branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit; status_line: string | null } | null;
 };
-/** A line under a "For the owner" heading in a status or plan file (lead's convention). */
+/** A line under a "For you" (or "For the owner") heading in a status or plan file (lead's convention). */
 export type ForYou = { path: string; branch: string; project: string | null; line: number; text: string; last: Commit | null };
 /** The places as `.githost/config` gives them (null: no key, or a config that doesn't parse). */
 export type Places = { status: string | null; plan: string | null; projects: string[] };

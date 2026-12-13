@@ -61,7 +61,8 @@ const BLOB_MAX: u64 = 1 << 20;
 /// Branches the record leaves out, as the Activity feed does (the merge queue's working refs).
 const QUEUE: &str = "refs/heads/gh-readonly-queue/";
 /// The heading whose lines are the owner's (lead's convention; any level, any case).
-const FOR_OWNER_HEADING: &str = "for the owner";
+/// The headings whose lines are asks: "For you", and "For the owner" as files from before say.
+const FOR_YOU_HEADINGS: [&str; 2] = ["for you", "for the owner"];
 
 pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let pairs = |k: &str| -> Vec<(String, ObjectId)> {
@@ -734,7 +735,7 @@ fn for_owner_lines(text: &str) -> Vec<(usize, String)> {
             if under.is_some_and(|u| n <= u) {
                 under = None;
             }
-            if title == FOR_OWNER_HEADING {
+            if FOR_YOU_HEADINGS.contains(&title.as_str()) {
                 under = Some(n);
             }
             continue;
@@ -781,6 +782,7 @@ mod tests {
         let t = "# S\n\nintro\n\n## For the owner\n\n- Pick a name. @x\n1. Approve spend.\n```\ncode\n```\n### Detail\nstill under\n## Next\nnot this\n# For The Owner:\nlast\n";
         assert_eq!(for_owner_lines(t), vec![(7, "Pick a name. @x".to_string()), (8, "Approve spend.".to_string()), (13, "still under".to_string()), (17, "last".to_string())]);
         assert_eq!(for_owner_lines("# For the owners\nno\n"), vec![]);
+        assert_eq!(for_owner_lines("## For you\n- Pick.\n## For your review\nno\n# For You:\nApprove.\n"), vec![(2, "Pick.".to_string()), (6, "Approve.".to_string())]);
     }
 
     #[test]
