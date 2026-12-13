@@ -101,7 +101,7 @@ export async function selfTest(browser: Browser): Promise<string[]> {
       ["countlow", "a count 3px below its line's baseline", ".count"],
       ["iconlow", "an icon 3px below its line's cap-height middle", "svg"],
       ["rowcenter", "a label centered on the chip beside it in a row", ".chip"],
-    ]) {
+    ] as const) {
       await p.setContent(page(line(cls)));
       const found = await p.evaluate(baselineRule, {});
       if (!found.some((v) => v.selector.includes(want)))

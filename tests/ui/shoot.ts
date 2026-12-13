@@ -48,7 +48,11 @@ export async function normalize(
     now,
     mask = [],
     hide = [],
-  }: { now: number; mask?: string[]; hide?: string[] },
+  }: {
+    now: number;
+    mask?: string[] | undefined;
+    hide?: string[] | undefined;
+  },
 ): Promise<void> {
   // Islands first: one that hydrates after this would re-render its rows from the wall clock (raw
   // relative times, unmasked ids) under a mark that says the page is normalized. client:visible
@@ -256,7 +260,7 @@ export async function capture(
     }
   } catch (e) {
     // null: thrown above, `why` already says it.
-    if (e instanceof Error) why = e.message.split("\n")[0];
+    if (e instanceof Error) why = e.message.split("\n")[0] ?? e.message;
     else if (e !== null) throw e;
   } finally {
     await cdp.detach().catch(() => {});
@@ -575,15 +579,15 @@ export function compare(actualBuf: Buffer, baselineBuf: Buffer): Comparison {
     diff.data[i * 4 + 2] === 0;
   const delta = (i: number) =>
     Math.max(
-      Math.abs(a.data[i * 4] - b.data[i * 4]),
-      Math.abs(a.data[i * 4 + 1] - b.data[i * 4 + 1]),
-      Math.abs(a.data[i * 4 + 2] - b.data[i * 4 + 2]),
+      Math.abs((a.data[i * 4] ?? 0) - (b.data[i * 4] ?? 0)),
+      Math.abs((a.data[i * 4 + 1] ?? 0) - (b.data[i * 4 + 1] ?? 0)),
+      Math.abs((a.data[i * 4 + 2] ?? 0) - (b.data[i * 4 + 2] ?? 0)),
     );
   const seen = new Uint8Array(W * H);
   let pixels = 0,
     noise = 0;
   for (let i = 0; i < W * H; i++) {
-    if (seen[i] || !isDiff(i)) continue;
+    if (seen[i] === 1 || !isDiff(i)) continue;
     const stack = [i],
       cluster: number[] = [];
     seen[i] = 1;
@@ -596,7 +600,14 @@ export function compare(actualBuf: Buffer, baselineBuf: Buffer): Comparison {
           const nx = x + dx,
             ny = y + dy,
             k = ny * W + nx;
-          if (nx >= 0 && ny >= 0 && nx < W && ny < H && !seen[k] && isDiff(k)) {
+          if (
+            nx >= 0 &&
+            ny >= 0 &&
+            nx < W &&
+            ny < H &&
+            seen[k] !== 1 &&
+            isDiff(k)
+          ) {
             seen[k] = 1;
             stack.push(k);
           }
