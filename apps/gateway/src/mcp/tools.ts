@@ -24,6 +24,13 @@ export type Result = {
   structuredContent: Record<string, unknown>;
   isError?: true;
 };
+/** A route after the first: decided from the last one's answer, or the result without another. */
+export type Step = (
+  status: number,
+  data: unknown,
+  args: Args,
+  ctx: ToolCtx,
+) => Plan | Result;
 export type Tool = {
   name: string;
   title: string;
@@ -34,8 +41,8 @@ export type Tool = {
   write: boolean;
   /** The route to call, or why the arguments can't be used. */
   plan(args: Args, ctx: ToolCtx): Plan | string;
-  /** A second route, decided from the first's answer (a read before its write), or the result without one. */
-  next?(status: number, data: unknown, args: Args, ctx: ToolCtx): Plan | Result;
+  /** The routes after the first, each decided from the one before (reads before their write): a fixed count. */
+  then?: readonly Step[] | undefined;
   shape(
     status: number,
     data: unknown,
@@ -1175,7 +1182,10 @@ interface Deciding {
   /** The argument that carries the answer. */
   arg: string;
   argDescription: string;
-  /** True: the caller passes on an answer given in words (`reported: true`). False: the caller decides. */
+  /**
+   * True: the caller passes on an answer given in words (`reported: true`), so whom the file asks
+   * doesn't matter. False: the caller decides, so the decision must ask them (`decision`'s `can_decide`).
+   */
   reported: boolean;
   /** The default commit message. */
   message: (answer: string) => string;
@@ -1183,12 +1193,106 @@ interface Deciding {
   done: string;
 }
 
+/** Why `decision` says the caller may not decide it, in words. */
+const NOT_DECIDER: Record<string, string> = {
+  not_asked:
+    "it doesn't ask you: its `for:` names who decides (nobody named: the repository's administrators)",
+  no_write: "you can't write to this repository",
+};
+
 /**
  * A tool that sets `decided:` on a decision file and keeps every other line: it reads the file,
  * then commits against the blob it read, so a concurrent change is refused (409), never overwritten.
+ * Deciding (not reported) first reads the decision as `decision` does, and refuses whoever it says
+ * can't decide, with its reason, so the tool, the page and `decision` agree.
  */
 function decidingTool(t: Deciding): Tool {
   const answerOf = (a: Args): string => (a[t.arg] as string).trim();
+  const repoArg = (a: Args) =>
+    repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
+  const blobPlan = (a: Args): Plan => ({
+    method: "GET",
+    path: `/api/repos/${repoArg(a).api}/blob${qs({ path: cleanPath(str(a, "path")) })}`,
+  });
+  const mayDecide: Step = (status, data, a) => {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, t.name);
+    const viewer = (
+      data as { viewer?: { can_decide?: unknown; reason?: unknown } }
+    ).viewer;
+    if (viewer?.can_decide === true) return blobPlan(a);
+    const reason =
+      typeof viewer?.reason === "string" ? viewer.reason : "not_asked";
+    const msg = `you can't decide ${cleanPath(str(a, "path"))}: ${NOT_DECIDER[reason] ?? reason}`;
+    return toolResult(
+      true,
+      { status: 403, error: msg, reason },
+      `${t.name}: ${msg}`,
+    );
+  };
+  const write: Step = (status, data, a) => {
+    if (status !== 200 || data === null || typeof data !== "object")
+      return failed(status, data, t.name);
+    const r = repoArg(a);
+    const path = cleanPath(str(a, "path"));
+    const d = data as { oid?: string; content?: unknown; binary?: boolean };
+    if (
+      d.binary === true ||
+      typeof d.content !== "string" ||
+      typeof d.oid !== "string"
+    )
+      return toolResult(
+        true,
+        { error: `${path} isn't a text file` },
+        `${t.name}: ${path} isn't a text file`,
+      );
+    const text = d.content;
+    const front = frontOf(text);
+    if (front === null) {
+      const msg = `${path} has no front matter, so it isn't a decision file`;
+      return toolResult(true, { error: msg }, `${t.name}: ${msg}`);
+    }
+    const answer = answerOf(a);
+    const options = frontValue(front.lines, "options");
+    const list =
+      options === undefined
+        ? []
+        : typeof options === "string"
+          ? [options]
+          : options;
+    if (list.length > 0 && !list.includes(answer)) {
+      const msg = `${t.arg} must be one of the options: ${list.join(", ")}`;
+      return toolResult(
+        true,
+        { error: msg, options: list },
+        `${t.name}: ${msg}`,
+      );
+    }
+    const was = frontValue(front.lines, "decided");
+    const wasReported = frontValue(front.lines, "reported") === "true";
+    if (
+      (typeof was === "string" ? was : was?.[0]) === answer &&
+      wasReported === t.reported
+    )
+      return toolResult(
+        false,
+        { path, decided: answer, unchanged: true, sha: d.oid },
+        `already decided: ${answer}`,
+      );
+    // A decision the caller makes is theirs: a `reported` left from an earlier answer goes.
+    const lines = [
+      ...withoutKeys(front.lines, ["decided", "reported"]),
+      `decided: ${yamlValue(answer)}`,
+      ...(t.reported ? ["reported: true"] : []),
+    ];
+    const content = `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
+    const message = str(a, "message") ?? t.message(answer);
+    return {
+      method: "POST",
+      path: `/api/v3/repos/${r.owner}/${r.name}/files`,
+      body: { message, edits: [{ path, content, base: d.oid }] },
+    };
+  };
   return {
     name: t.name,
     title: t.title,
@@ -1219,78 +1323,20 @@ function decidingTool(t: Deciding): Tool {
       const path = cleanPath(str(a, "path"));
       const bad = decisionPathError(path) ?? choiceError(a[t.arg], t.arg);
       if (bad !== null) return bad;
-      return { method: "GET", path: `/api/repos/${r.api}/blob${qs({ path })}` };
+      return t.reported
+        ? blobPlan(a)
+        : {
+            method: "GET",
+            path: `/api/repos/${r.api}/decisions/${segments(path)}`,
+          };
     },
-    next(status, data, a) {
-      if (status !== 200 || data === null || typeof data !== "object")
-        return failed(status, data, t.name);
-      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-      const path = cleanPath(str(a, "path"));
-      const d = data as { oid?: string; content?: unknown; binary?: boolean };
-      if (
-        d.binary === true ||
-        typeof d.content !== "string" ||
-        typeof d.oid !== "string"
-      )
-        return toolResult(
-          true,
-          { error: `${path} isn't a text file` },
-          `${t.name}: ${path} isn't a text file`,
-        );
-      const text = d.content;
-      const front = frontOf(text);
-      if (front === null) {
-        const msg = `${path} has no front matter, so it isn't a decision file`;
-        return toolResult(true, { error: msg }, `${t.name}: ${msg}`);
-      }
-      const answer = answerOf(a);
-      const options = frontValue(front.lines, "options");
-      const list =
-        options === undefined
-          ? []
-          : typeof options === "string"
-            ? [options]
-            : options;
-      if (list.length > 0 && !list.includes(answer)) {
-        const msg = `${t.arg} must be one of the options: ${list.join(", ")}`;
-        return toolResult(
-          true,
-          { error: msg, options: list },
-          `${t.name}: ${msg}`,
-        );
-      }
-      const was = frontValue(front.lines, "decided");
-      const wasReported = frontValue(front.lines, "reported") === "true";
-      if (
-        (typeof was === "string" ? was : was?.[0]) === answer &&
-        wasReported === t.reported
-      )
-        return toolResult(
-          false,
-          { path, decided: answer, unchanged: true, sha: d.oid },
-          `already decided: ${answer}`,
-        );
-      // A decision the caller makes is theirs: a `reported` left from an earlier answer goes.
-      const lines = [
-        ...withoutKeys(front.lines, ["decided", "reported"]),
-        `decided: ${yamlValue(answer)}`,
-        ...(t.reported ? ["reported: true"] : []),
-      ];
-      const content = `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
-      const message = str(a, "message") ?? t.message(answer);
-      return {
-        method: "POST",
-        path: `/api/v3/repos/${r.owner}/${r.name}/files`,
-        body: { message, edits: [{ path, content, base: d.oid }] },
-      };
-    },
+    then: t.reported ? [write] : [mayDecide, write],
     shape(status, data, a, ctx) {
       if (status !== 201 || data === null || typeof data !== "object")
         return failed(status, data, t.name);
-      const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
       const path = cleanPath(str(a, "path"));
       const d = data as { commit?: { sha?: string } };
-      const page = decisionPage(ctx, r, path);
+      const page = decisionPage(ctx, repoArg(a), path);
       return toolResult(
         false,
         { path, decided: answerOf(a), commit: d.commit?.sha ?? null, page },
@@ -1304,7 +1350,7 @@ const decide = decidingTool({
   name: "decide",
   title: "Decide",
   description:
-    "For the person a decision asks, deciding it: sets `decided: <option>` on the decision file, on the default branch, as you, and keeps every other line (the question, the options and their sections). The commit is yours, so the record says you decided. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten. For an answer someone else gave you in words, use record_reported_decision.",
+    "For the person a decision asks, deciding it: sets `decided: <option>` on the decision file, on the default branch, as you, and keeps every other line (the question, the options and their sections). Refused, with `decision`'s reason, when the decision doesn't ask you or you can't write. The commit is yours, so the record says you decided. Reads the file first and commits against the blob it read, so a concurrent change is refused (409), never overwritten. For an answer someone else gave you in words, use record_reported_decision.",
   arg: "option",
   argDescription: "Your answer: one of the file's options, when it lists them.",
   reported: false,
