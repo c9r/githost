@@ -4352,8 +4352,8 @@ try {
       expect(
         /href="\/acceptance\/brd\/record\/launch\/issues\/tiles\.md"/.test(
           r.html,
-        ) && /· web\s*<\/span>/.test(r.html),
-        `a card opens its issue page, and one from below names its project: ${/href="[^"]*tiles[^"]*"/.exec(r.html)?.[0] ?? "no link"} ${/<span[^>]*>· [^<]*<\/span>/.exec(r.html)?.[0] ?? "no project"}`,
+        ) && /board-card-m[^>]*>\s*<span[^>]*>web<\/span>/.test(r.html),
+        `a card opens its issue page, and one from below names its project: ${/href="[^"]*tiles[^"]*"/.exec(r.html)?.[0] ?? "no link"} ${/board-card-m[^>]*>\s*<span[^>]*>[^<]*<\/span>/.exec(r.html)?.[0] ?? "no project"}`,
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));

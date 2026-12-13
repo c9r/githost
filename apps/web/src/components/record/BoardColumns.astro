@@ -1,9 +1,10 @@
 ---
 /**
  * A board's columns, in order: on the board page whole, and on a project page compact (the open
- * columns' top cards, the done column folded away). Order is priority: each open column's top card
- * is marked Next, and someone who may reorder gets a Move menu on every card, offering only the
- * moves the board page will make (lib/board-order.ts `place`).
+ * columns' top cards, the done column folded away). Order is priority: each open state's top card
+ * is marked Next (No state isn't a queue, so it has none), and someone who may reorder gets a
+ * Move menu on every card, offering only the moves the board page will make (lib/board-order.ts
+ * `place`).
  *
  * @example <BoardColumns repo="acme/plans" board={board} base="main" me="ada" steer={{ action }} />
  */
@@ -49,7 +50,7 @@ const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
               base={base}
               page={board.project}
               me={me}
-              next={open && n === 0}
+              next={open && c.value !== null && n === 0}
               steer={steer !== undefined ? {
                 can: { top: place(board, card.path, { to: "top" }) !== undefined, up: place(board, card.path, { to: "up" }) !== undefined, down: place(board, card.path, { to: "down" }) !== undefined, bottom: place(board, card.path, { to: "bottom" }) !== undefined },
                 // Its own schema's states (a project below with one of its own), else the board's.
