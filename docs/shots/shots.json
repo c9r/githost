@@ -1,0 +1,102 @@
+{
+  "needs-you": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "new-repo": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "settings-agents": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "review-open": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "repo-settings-access": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "org-people": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "settings-tokens-new": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "repo-settings-branches": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "agent-activity": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "run-failed": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "issue": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "issues-filtered": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "notifications": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "pull-branch": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "queue": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "record": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "commit": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "repo": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "release": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  },
+  "search-code": {
+    "width": 1440,
+    "height": 900,
+    "phone": true
+  }
+}

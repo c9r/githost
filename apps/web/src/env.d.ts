@@ -10,6 +10,8 @@ declare namespace Cloudflare {
 
 declare namespace App {
   interface Locals {
+    /** A /docs address with no page, for pages/-/docs-missing.astro. */
+    docsMissing?: string;
     session: string | null;
     me: import("./lib/api").Me | null;
     api: import("./lib/api").Api;
@@ -20,4 +22,9 @@ declare namespace App {
     /** With retryAfter: the page that was refused, for the 429 page's "Try again". */
     retryPath?: string;
   }
+}
+
+declare module "virtual:docs-search" {
+  const index: import("./lib/docs/index-build").SearchIndex;
+  export default index;
 }

@@ -455,7 +455,7 @@ async function runLogs(c: CiCtx): Promise<Response> {
   });
   const jobs = r.jobs.filter((j) => j.stored && !j.expired);
   if (!jobs.length && r.jobs.some((j) => j.expired))
-    fail(410, "This run's logs have expired (docs/selfhost/retention.md).");
+    fail(410, "This run's logs have expired: see /docs/selfhost/retention.");
   if (!jobs.length)
     fail(
       404,

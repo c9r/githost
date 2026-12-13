@@ -44,7 +44,12 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   ctx.locals.api = api(session, budget, bookmarks);
   ctx.locals.me = null;
   const path = ctx.url.pathname;
+  // The documentation is public and the same for everyone: no API call, so a docs page makes no
+  // subrequests (most are prerendered; /docs/search renders here).
+  // (Prerendering asks for /docs as /docs.html.)
+  const docs = /^\/docs(?:$|\/|\.html$)/.test(path);
   const isPublic =
+    docs ||
     PUBLIC.has(path) ||
     path.startsWith("/_astro/") ||
     path.startsWith("/brand/") ||
@@ -93,6 +98,14 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       `/signin${back === "/" ? "" : `?next=${encodeURIComponent(back)}`}`,
       303,
     );
+    res.headers.set("x-githost-web-subrequests", String(budget.used));
+    return res;
+  }
+  // A /docs address that reached the Worker but isn't search: the pages are prerendered static
+  // assets, so this is a miss. A docs 404 here, not the [owner]/[repo] route ("docs" is reserved).
+  if (docs && !ctx.isPrerendered && !/^\/docs\/search(?:\.json)?$/.test(path)) {
+    ctx.locals.docsMissing = path;
+    const res = await next("/-/docs-missing");
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }

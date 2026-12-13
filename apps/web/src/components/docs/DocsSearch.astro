@@ -1,0 +1,62 @@
+---
+/**
+ * The docs search box. A plain GET form to /docs/search (rendered on the server, so it works
+ * without JavaScript); the script below adds results as you type, from /docs/search.json.
+ */
+interface Props {
+  q?: string | undefined;
+  /** The search page's own box is its h1's companion; elsewhere it sits in the nav column. */
+  id?: string | undefined;
+  /** The search landmark's name: each copy on a page needs its own. */
+  label?: string | undefined;
+}
+const { q = "", id = "docs-q", label = "Search the docs" } = Astro.props;
+---
+<form class="docs-search" role="search" aria-label={label} method="get" action="/docs/search" data-docs-search>
+  <label class="sr-only" for={id}>Search the documentation</label>
+  <input id={id} name="q" type="search" value={q} placeholder="Search the docs" autocomplete="off" spellcheck="false" />
+  <div class="docs-search-live" hidden>
+    <p class="docs-search-status" role="status" aria-live="polite"></p>
+    <ul class="docs-search-results"></ul>
+  </div>
+</form>
+<script>
+  import { renderResults } from "../../lib/docs/live";
+  import type { Result } from "../../lib/docs/search";
+
+  for (const form of document.querySelectorAll<HTMLFormElement>("form[data-docs-search]")) {
+    const input = form.querySelector<HTMLInputElement>("input[name=q]")!;
+    const live = form.querySelector<HTMLElement>(".docs-search-live")!;
+    const status = live.querySelector<HTMLElement>(".docs-search-status")!;
+    const list = live.querySelector<HTMLUListElement>(".docs-search-results")!;
+    // The search page shows its results in the page itself, not under the box.
+    if (form.closest("[data-docs-search-page]") !== null) continue;
+    let timer = 0;
+    let asked = "";
+    const close = () => { live.hidden = true; };
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      if (q.length < 2) return close();
+      timer = window.setTimeout(async () => {
+        asked = q;
+        const res = await fetch(`/docs/search.json?q=${encodeURIComponent(q)}`).catch(() => undefined);
+        if (res === undefined || !res.ok || asked !== q) return;
+        // pages/docs/search.json.ts answers with a search Result.
+        const { hits, total } = (await res.json()) as Result;
+        renderResults(list, hits, q);
+        status.textContent = total === 0 ? `No pages match “${q}”.` : `${total} ${total === 1 ? "result" : "results"}${total > hits.length ? `, top ${hits.length}` : ""}. Enter shows them all.`;
+        live.hidden = false;
+      }, 120);
+    });
+    // Arrow keys move between the box and the results; Escape closes.
+    form.addEventListener("keydown", (e) => {
+      const links = Array.from(list.querySelectorAll<HTMLAnchorElement>("a"));
+      const at = links.findIndex((a) => a === document.activeElement);
+      if (e.key === "Escape" && !live.hidden) { close(); input.focus(); e.preventDefault(); }
+      else if (e.key === "ArrowDown" && !live.hidden && links.length > 0) { links[Math.min(at + 1, links.length - 1)]!.focus(); e.preventDefault(); }
+      else if (e.key === "ArrowUp" && at >= 0) { (at === 0 ? input : links[at - 1]!).focus(); e.preventDefault(); }
+    });
+    document.addEventListener("click", (e) => { if (e.target instanceof Node && !form.contains(e.target)) close(); });
+  }
+</script>

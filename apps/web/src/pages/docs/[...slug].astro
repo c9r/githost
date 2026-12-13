@@ -1,0 +1,115 @@
+---
+/**
+ * A documentation page: githost's docs/ folder (and ARCHITECTURE.md), prerendered at build time,
+ * so reading the docs costs no Worker work and makes no subrequest. Nav by section on the left
+ * (a "Contents" disclosure on phones), the page's own contents on the right from 1280px, previous
+ * and next at the foot, and the file it comes from. lib/docs/pages.ts builds the pages.
+ */
+import Layout from "../../layouts/Layout.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import DocsNav from "../../components/docs/DocsNav.astro";
+import DocsSearch from "../../components/docs/DocsSearch.astro";
+import Icon from "../../components/Icon.astro";
+import { allPages, nav, type Page } from "../../lib/docs/pages";
+import { SOURCE_REPO } from "../../lib/docs/sections";
+import "../../styles/docs.css";
+
+export const prerender = true;
+
+export async function getStaticPaths() {
+  const pages = await allPages();
+  return pages.map((page, i) => ({
+    params: { slug: page.id === "index" ? undefined : page.id },
+    props: { page, prev: pages[i - 1], next: pages[i + 1] },
+  }));
+}
+
+interface Props {
+  page: Page;
+  prev: Page | undefined;
+  next: Page | undefined;
+}
+const { page, prev, next } = Astro.props;
+const groups = await nav();
+const section = page.section;
+// A section's crumb goes to its first page (its index.md where it has one).
+const sectionHome = section === undefined ? undefined : groups.find((g) => g.section.key === section.key)?.pages[0];
+const crumbs = [
+  { label: "Docs", href: "/docs" },
+  ...(section === undefined ? [] : [{ label: section.label, href: sectionHome?.href ?? "/docs" }]),
+];
+const h2s = page.headings.filter((h) => h.depth === 2);
+const toc = h2s.length >= 3 ? page.headings.filter((h) => h.depth <= 3) : [];
+---
+<Layout title={page.id === "index" ? "Docs" : `${page.title} · Docs`} crumbs={page.id === "index" ? [] : crumbs}>
+  <div class:list={["docs", { "has-toc": toc.length > 0 }]}>
+    <aside class="docs-side">
+      <DocsSearch />
+      <DocsNav groups={groups} current={page.href} id="side" />
+    </aside>
+    <details class="docs-contents">
+      <summary><Icon name="book" />Contents</summary>
+      <DocsSearch id="docs-q-phone" label="Search the docs (contents)" />
+      <DocsNav groups={groups} current={page.href} id="phone" />
+    </details>
+    <article class="docs-main" id={page.anchor}>
+      <div class="docs-head">
+        <PageHeader title={page.heading} description={page.description} />
+      </div>
+      {toc.length > 0 && (
+        <nav class="docs-toc" aria-labelledby="docs-toc-title">
+          <h2 id="docs-toc-title">On this page</h2>
+          <ul>
+            {toc.map((h) => <li class={`d${h.depth}`}><a href={`#${h.slug}`}>{h.text}</a></li>)}
+          </ul>
+        </nav>
+      )}
+      <div class="markdown docs-prose" set:html={page.html} />
+      <footer class="docs-foot">
+        {(prev !== undefined || next !== undefined) && (
+          <nav class="docs-pager" aria-label="Previous and next">
+            {prev !== undefined ? <a class="prev" href={prev.href} rel="prev"><span>Previous</span>{prev.title}</a> : <span />}
+            {next !== undefined && <a class="next" href={next.href} rel="next"><span>Next</span>{next.title}</a>}
+          </nav>
+        )}
+        <p class="docs-source">
+          <Icon name="file" size={16} />
+          <a href={`${SOURCE_REPO}/blob/main/${page.source}`}>{page.source}</a>
+          <span aria-hidden="true">·</span>
+          <a href={`${SOURCE_REPO}/edit/main/${page.source}`}>Suggest a change</a>
+        </p>
+      </footer>
+    </article>
+  </div>
+</Layout>
+<script>
+  import { copyText } from "../../lib/docs/copy";
+  // Copy buttons on code blocks (hidden without JavaScript, which can't copy).
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".docs-code button[data-copy]")) {
+    b.hidden = false;
+    const code = b.parentElement!.querySelector("code")!;
+    const lang = /language-([\w+#.-]+)/.exec(code.className)?.[1];
+    b.setAttribute("aria-label", lang === undefined ? "Copy the code" : `Copy the ${lang} code`);
+    b.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(copyText(code.textContent ?? "", lang));
+        b.textContent = "Copied";
+      } catch {
+        b.textContent = "Couldn't copy";
+      }
+      setTimeout(() => (b.textContent = "Copy"), 1600);
+    });
+  }
+  // On this page: mark the section being read.
+  const links = new Map(Array.from(document.querySelectorAll<HTMLAnchorElement>(".docs-toc a")).map((a) => [decodeURIComponent(a.hash.slice(1)), a]));
+  if (links.size > 0) {
+    const heads = Array.from(links.keys()).map((id) => document.getElementById(id)).filter((h): h is HTMLElement => h !== null);
+    const mark = () => {
+      let cur: HTMLElement | undefined;
+      for (const h of heads) if (h.getBoundingClientRect().top < 120) cur = h;
+      for (const [id, a] of links) a.toggleAttribute("data-current", id === cur?.id);
+    };
+    addEventListener("scroll", mark, { passive: true });
+    mark();
+  }
+</script>

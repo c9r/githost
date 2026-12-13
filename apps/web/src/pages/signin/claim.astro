@@ -39,7 +39,7 @@ if (claimed) Astro.response.status = 410;
           {info.providers.map((p) => <li><ProviderButton id={p.id} name={p.name} intent="claim" /></li>)}
         </ul>
       ) : (
-        <Flash variant="attention" live>No sign-in provider is configured yet. Configure GitHub, Google or your OIDC provider (see docs/selfhost/signin.md), then come back to this link.</Flash>
+        <Flash variant="attention" live>No sign-in provider is configured yet. Configure GitHub, Google or your OIDC provider (see <a href="/docs/selfhost/signin">Sign-in providers</a>), then come back to this link.</Flash>
       )}
     </>
   )}

@@ -758,7 +758,12 @@ main:focus {
   max-width: var(--page-max);
   margin: 0 auto;
   padding: var(--space-5) var(--page-pad);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
 }
+.app-footer a { color: var(--fg-muted); }
 
 /* Forced colors drop background fills, and with them a current item's only indicator. Keep that
    one indicator as the system's selected fill (still a fill, still no bar or border). */

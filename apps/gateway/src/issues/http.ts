@@ -153,7 +153,7 @@ export async function dispatch(
         return reply(
           {
             message: e.message,
-            documentation_url: `${base.origin}/docs/API.md`,
+            documentation_url: `${base.origin}/docs/api/pulls`,
             ...e.extra,
           },
           e.status,
