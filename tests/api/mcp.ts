@@ -20,7 +20,7 @@ import { must, type Helpers, type Principal } from "./types.ts";
 type ToolOut<S> = {
   content: { type: string; text?: string }[];
   structuredContent: S;
-  isError?: boolean;
+  isError?: boolean | undefined;
 };
 /** A tool's refusal: the route's status and error, and a stale base's conflicts. */
 type ToolError = {
@@ -132,7 +132,7 @@ export async function run(t: Helpers): Promise<void> {
     const nameHdr: Record<string, string> =
       method === "tools/call" ? { "mcp-name": String(params.name) } : {};
     const r = await call<RpcAnswer<Res> | null>("POST", "/mcp", {
-      auth: a ? bearer(a) : null,
+      auth: a !== null ? bearer(a) : null,
       headers: {
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
@@ -159,7 +159,7 @@ export async function run(t: Helpers): Promise<void> {
     const out = r.json?.result;
     collectPages(a, out?.structuredContent);
     expect(
-      r.status === 200 && out,
+      r.status === 200 && out !== undefined,
       `tools/call ${toolName} → ${r.status} ${r.text.slice(0, 300)}`,
     );
     return { out, cost: r.cost };
@@ -197,7 +197,7 @@ export async function run(t: Helpers): Promise<void> {
           { path: "notes/a.md", content: "# A note\n\nhello mcp\n" },
         ],
       });
-      expect(!out.isError, `commit: ${out.content[0]?.text}`);
+      expect(out.isError !== true, `commit: ${out.content[0]?.text}`);
       tip = out.structuredContent.commit.sha;
       expect(/^[0-9a-f]{40}$/.test(tip), `sha ${tip}`);
       expect(
@@ -232,12 +232,13 @@ export async function run(t: Helpers): Promise<void> {
         );
         for (const x of listed.tools)
           expect(
-            x.annotations && typeof x.annotations.readOnlyHint === "boolean",
+            x.annotations !== undefined &&
+              typeof x.annotations.readOnlyHint === "boolean",
             `${x.name} annotations`,
           );
         eq(
           listed.tools
-            .filter((x) => !x.annotations?.readOnlyHint)
+            .filter((x) => x.annotations?.readOnlyHint !== true)
             .map((x) => x.name),
           WRITES,
           "the writes",
@@ -256,7 +257,7 @@ export async function run(t: Helpers): Promise<void> {
           "read_file",
         );
         expect(
-          f.content[0]?.text?.includes("hello mcp"),
+          f.content[0]?.text?.includes("hello mcp") === true,
           "the text carries the content",
         );
       } finally {
@@ -280,7 +281,7 @@ export async function run(t: Helpers): Promise<void> {
           name: "list_tree",
           arguments: { repo, recursive: true },
         })) as ToolOut<{ entries: { path: string }[] }>;
-        expect(!tr.isError, `list_tree ${tr.content[0]?.text}`);
+        expect(tr.isError !== true, `list_tree ${tr.content[0]?.text}`);
         expect(
           tr.structuredContent.entries.some(
             (e) => e.path === "projects/alpha/STATUS.md",
@@ -310,7 +311,10 @@ export async function run(t: Helpers): Promise<void> {
     pickRoute: (j: J) => unknown,
   ) => {
     const { out, cost } = await tool<S>(rd, toolName, args);
-    expect(!out.isError, `${toolName}: ${out.content[0]?.text?.slice(0, 300)}`);
+    expect(
+      out.isError !== true,
+      `${toolName}: ${out.content[0]?.text?.slice(0, 300)}`,
+    );
     const direct = await call<J>("GET", route, { auth: bearer(rd) });
     expect(direct.status === 200, `${route} → ${direct.status}`);
     eq(
@@ -841,7 +845,7 @@ export async function run(t: Helpers): Promise<void> {
           },
         ],
       });
-      expect(!c.isError, `topic commit ${c.content[0]?.text}`);
+      expect(c.isError !== true, `topic commit ${c.content[0]?.text}`);
       const pull = await ok<{ number: number }>("POST", `${R}/pulls`, {
         auth: bearer(w),
         body: { title: "Alpha's plan", head: "topic", base: "main" },
@@ -1132,7 +1136,7 @@ export async function run(t: Helpers): Promise<void> {
           { path: "STATUS.md", content: "# Status\n\nBusy.\n", base: before },
         ],
       });
-      expect(!c1.isError, `first ${c1.content[0]?.text}`);
+      expect(c1.isError !== true, `first ${c1.content[0]?.text}`);
       const { out: c2 } = await tool<ToolError>(w, "commit_files", {
         repo,
         expect: tip,
@@ -1163,7 +1167,7 @@ export async function run(t: Helpers): Promise<void> {
       });
       expect(
         o.status === 200 &&
-          o.json?.result?.isError &&
+          o.json?.result?.isError === true &&
           [403, 404].includes(o.json.result.structuredContent.status),
         `an outsider reads nothing: ${o.text.slice(0, 200)}`,
       );

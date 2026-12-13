@@ -47,7 +47,7 @@ export async function receiver(secret: string) {
       const t = Date.now();
       for (;;) {
         const d = got.find(pred);
-        if (d) return d;
+        if (d !== undefined) return d;
         if (Date.now() - t > 15_000)
           throw new Error(
             `${what}: no delivery after 15 s (got ${got.map((g) => `${String(g.event)}/${g.payload?.action ?? ""}`).join(", ")})`,

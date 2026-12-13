@@ -18,8 +18,9 @@ interface Agent {
   revoked: boolean;
   created_at: string;
   repos_count: number;
-  pushed_at: string;
-  last_active_at: string;
+  /** Lists only (the index's): null until it first pushes, or is first active. */
+  pushed_at: string | null;
+  last_active_at: string | null;
   message?: string;
 }
 interface AgentToken {
@@ -113,7 +114,7 @@ export async function agentsChecks(h: Helpers) {
         "shape",
       );
       expect(
-        Number.isInteger(made.json.id) && made.json.created_at,
+        Number.isInteger(made.json.id) && made.json.created_at.length > 0,
         "id, created_at",
       );
       eq(
@@ -209,7 +210,7 @@ export async function agentsChecks(h: Helpers) {
         (
           await until(
             () => ok<Agent[]>("GET", v3("/user/agents"), { auth: bearer(ana) }),
-            (l: Agent[]) => l[0]?.pushed_at,
+            (l: Agent[]) => (l[0]?.pushed_at ?? null) !== null,
             "index: agent's last push",
           )
         )[0],
@@ -218,14 +219,15 @@ export async function agentsChecks(h: Helpers) {
       eq(reach.repos_count, 1, "repos_count: the one direct grant");
       // last_active_at (V2-2): its latest event of any kind, so no earlier than its last push.
       expect(
-        typeof reach.last_active_at === "string" &&
-          Date.parse(reach.last_active_at) >= Date.parse(reach.pushed_at),
-        `last_active_at: ${reach.last_active_at}`,
-      );
-      expect(
-        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(reach.pushed_at) &&
+        reach.pushed_at !== null &&
+          /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(reach.pushed_at) &&
           Date.now() - Date.parse(reach.pushed_at) < 600_000,
         `pushed_at: ${reach.pushed_at}`,
+      );
+      expect(
+        reach.last_active_at !== null &&
+          Date.parse(reach.last_active_at) >= Date.parse(reach.pushed_at),
+        `last_active_at: ${reach.last_active_at}`,
       );
       const repoApi = v3(`/repos/${ana.name}/x`);
       eq(
@@ -370,7 +372,7 @@ export async function agentsChecks(h: Helpers) {
         p1.headers.get("link") ?? "",
       )?.[1];
       expect(
-        next &&
+        next !== undefined &&
           new URL(next).searchParams.get("after") ===
             must(p1.json[59], "page 1's 60th agent").login,
         `next: ${p1.headers.get("link")}`,

@@ -64,14 +64,14 @@ export interface Helpers {
   call: Call;
   ok: Ok;
   check: (name: string, fn: () => unknown) => Promise<void>;
-  expect: (c: unknown, msg: string) => asserts c;
+  expect: (c: boolean, msg: string) => asserts c;
   eq: (a: unknown, b: unknown, what: string) => void;
   sh: (cmd: string, args: string[], cwd?: string) => Promise<ShResult>;
   git: (cwd: string, ...args: string[]) => Promise<string>;
   /** Polls `f` until `done` says so (an index catching up), at most 15 s. */
   until: <T>(
     f: () => Promise<T>,
-    done: (v: T) => unknown,
+    done: (v: T) => boolean,
     what?: string,
   ) => Promise<T>;
   /** A new principal, `name-R`, lifted past the rate limits. */

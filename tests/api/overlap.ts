@@ -17,7 +17,8 @@ interface Account {
   token: string;
 }
 interface Invited {
-  invitation?: { id: number };
+  /** Only when they must accept one (they can't be added at once). */
+  invitation?: { id: number } | undefined;
 }
 interface Pull {
   number: number;
@@ -58,7 +59,7 @@ export async function overlap(t: Helpers) {
   const R = `ov-${base}`;
   const poll = async <T>(
     f: () => Promise<T>,
-    okf: (v: T) => unknown,
+    okf: (v: T) => boolean,
     what: string,
     ms = 30_000,
   ): Promise<T> => {
@@ -136,7 +137,7 @@ export async function overlap(t: Helpers) {
       body: { role: "read" },
     })
   ).invitation;
-  if (inv)
+  if (inv !== undefined)
     await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, {
       auth: `Bearer ${reader.token}`,
     });
@@ -147,7 +148,7 @@ export async function overlap(t: Helpers) {
   /** The push output's link, opened verbatim as the reader: its page answers 200. */
   const opens = async (out: string, what: string) => {
     const url = /remote: .*?: (https?:\/\/\S+)/.exec(out)?.[1];
-    expect(url, `${what}: a link in ${out}`);
+    expect(url !== undefined, `${what}: a link in ${out}`);
     const r = await fetch(url, {
       headers: { cookie: `githost_session=${session}` },
       redirect: "manual",
@@ -231,7 +232,11 @@ export async function overlap(t: Helpers) {
       ] as [Account, string, string][]) {
         const find = overlapThread(own);
         const th = find(
-          await poll(() => inbox(a), find, `${a.name}'s collab.overlap`),
+          await poll(
+            () => inbox(a),
+            (l) => find(l) !== undefined,
+            `${a.name}'s collab.overlap`,
+          ),
         );
         eq(th!.reason, "subscribed", `${a.name}'s reason`);
         expect(
@@ -696,7 +701,11 @@ export async function overlap(t: Helpers) {
             (x.subject.url ?? "").endsWith(`/commits/${oid}`),
         );
       const th = watched(
-        await poll(() => inbox(quin), watched, "quin's watch notice"),
+        await poll(
+          () => inbox(quin),
+          (l) => watched(l) !== undefined,
+          "quin's watch notice",
+        ),
       );
       eq(th!.reason, "subscribed", "reason");
       expect(

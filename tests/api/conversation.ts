@@ -50,9 +50,8 @@ interface Review {
 }
 interface Thread {
   reason: string;
-  updated_at?: string;
   repository: { full_name: string };
-  subject: { url?: string };
+  subject: { url: string };
 }
 /** The body of a comment webhook: GitHub's `comment` and `issue` / `pull_request` objects. */
 interface CommentHook {
@@ -78,7 +77,7 @@ export async function run(t: Helpers) {
   const as = (u: { token: string }) => ({ auth: bearer(u) });
   const poll = async <T>(
     f: () => Promise<T>,
-    okf: (v: T) => unknown,
+    okf: (v: T) => boolean,
     what: string,
   ) => {
     const t0 = Date.now();
@@ -152,8 +151,10 @@ export async function run(t: Helpers) {
     l.find(
       (x) =>
         x.repository.full_name === `${org}/conv` &&
-        x.subject.url?.endsWith(`/${n}`),
+        x.subject.url.endsWith(`/${n}`),
     );
+  const hasThread = (n: number) => (l: Thread[]) =>
+    threadOn(n)(l) !== undefined;
 
   await check(
     "conversation: an @org/team mention notifies the team's members (team_mention), not the org or others",
@@ -170,7 +171,7 @@ export async function run(t: Helpers) {
         const th = threadOn(issue.number)(
           await poll(
             () => inbox(u),
-            threadOn(issue.number),
+            hasThread(issue.number),
             `${u.name}'s inbox`,
           ),
         );
@@ -181,7 +182,7 @@ export async function run(t: Helpers) {
         threadOn(issue.number)(
           await poll(
             () => inbox(own),
-            threadOn(issue.number),
+            hasThread(issue.number),
             "author's inbox",
           ),
         )!.reason !== "team_mention",
@@ -208,14 +209,14 @@ export async function run(t: Helpers) {
       });
       eq(
         threadOn(issue.number)(
-          await poll(() => inbox(tm1), threadOn(issue.number), "tm1"),
+          await poll(() => inbox(tm1), hasThread(issue.number), "tm1"),
         )!.reason,
         "mention",
         "direct mention wins",
       );
       eq(
         threadOn(issue.number)(
-          await poll(() => inbox(tm2), threadOn(issue.number), "tm2"),
+          await poll(() => inbox(tm2), hasThread(issue.number), "tm2"),
         )!.reason,
         "team_mention",
         "team member",
@@ -231,8 +232,8 @@ export async function run(t: Helpers) {
       });
       // Wait until the author has the comment's notification, so the consumer has run.
       await poll(
-        async () => threadOn(other.number)(await inbox(own))?.updated_at,
-        (v) => !!v,
+        () => inbox(own),
+        hasThread(other.number),
         "author notified of the outsider's comment",
       );
       await new Promise((r) => setTimeout(r, 500));
@@ -472,12 +473,13 @@ export async function run(t: Helpers) {
         as(tm1),
       );
       // tm1 writes too: an agent does at most what its person can (V2), and the bot pushes below.
-      const inv1 = await ok<{ id?: number }>(
+      // 201 with the invitation to accept, or 204 (no body: null) when added at once.
+      const inv1 = await ok<{ id: number } | null>(
         "PUT",
         `${V}/collaborators/${tm1.name}`,
         { ...as(own), body: { permission: "push" } },
       );
-      if (inv1?.id)
+      if (inv1 !== null)
         await ok(
           "PATCH",
           `/api/v3/user/repository_invitations/${inv1.id}`,

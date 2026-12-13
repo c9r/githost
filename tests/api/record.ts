@@ -116,7 +116,7 @@ interface ForYou {
 }
 /** GET /api/repos/:repo/record (docs/api/record.md "Record"). */
 interface Record_ {
-  pending?: boolean;
+  pending: boolean;
   issues: { for_you: Card[] } | null;
   built_from: string;
   branches_total: number;
@@ -191,7 +191,7 @@ export async function run(t: Helpers) {
   });
   const path = `/api/repos/${R}/record`;
   const rec = (auth?: string) =>
-    ok<Record_>("GET", path, auth ? { auth } : undefined);
+    ok<Record_>("GET", path, auth !== undefined ? { auth } : undefined);
 
   const work = join(tmp, "record");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -367,7 +367,9 @@ export async function run(t: Helpers) {
         "alpha status line (default branch)",
       );
       eq(
-        alpha.branch && { ...alpha.branch, last: alpha.branch.last.sha },
+        alpha.branch === null
+          ? null
+          : { ...alpha.branch, last: alpha.branch.last.sha },
         {
           name: "project/alpha",
           sha: a1,
@@ -431,7 +433,7 @@ export async function run(t: Helpers) {
         call<Record_>(
           "GET",
           `${path}?project=${encodeURIComponent(p)}`,
-          auth ? { auth } : undefined,
+          auth !== undefined ? { auth } : undefined,
         );
       const beta = (await page("projects/beta")).json;
       eq(
@@ -620,7 +622,7 @@ export async function run(t: Helpers) {
         call<Board>(
           "GET",
           `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
-          auth ? { auth } : undefined,
+          auth !== undefined ? { auth } : undefined,
         );
       eq(
         (await board()).status,
@@ -696,7 +698,7 @@ export async function run(t: Helpers) {
         "issues",
         "the config names the issue folder",
       );
-      const cols = (x: Board) =>
+      const cols = (x: Board): [string | null, number, string[]][] =>
         x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
       eq(
         cols(b),
@@ -719,7 +721,7 @@ export async function run(t: Helpers) {
       const beta = (await board("projects/beta")).json;
       eq(
         cols(beta)
-          .filter((c) => c[1])
+          .filter((c) => c[1] > 0)
           .map((c) => c[2]),
         [["No state yet"], ["Measure the gauge"], ["Calibrate"]],
         "beta's board rolls up the gauge's issues, not the root's",
@@ -813,7 +815,7 @@ export async function run(t: Helpers) {
         call<DecisionPage>(
           "GET",
           `/api/repos/${R}/decisions/${p}`,
-          auth ? { auth } : undefined,
+          auth !== undefined ? { auth } : undefined,
         );
       eq((await rec()).decisions, null, "no `decisions:`, no decisions");
       await git(work, "checkout", "-q", "main");
@@ -1028,7 +1030,7 @@ export async function run(t: Helpers) {
       const withFeedback = (
         await poll(
           () => one(owner, bearer(sync)),
-          (x) => x.json?.feedback !== null && x.json?.feedback !== undefined,
+          (x) => x.status === 200 && x.json.feedback !== null,
           "feedback",
         )
       ).json!;
@@ -1094,7 +1096,7 @@ export async function run(t: Helpers) {
       const fedM = (
         await poll(
           () => one(mirrored, bearer(sync)),
-          (x) => x.json?.feedback !== null && x.json?.feedback !== undefined,
+          (x) => x.status === 200 && x.json.feedback !== null,
           "mirrored feedback",
         )
       ).json!;

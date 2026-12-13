@@ -191,7 +191,7 @@ export async function graphqlChecks(t: Helpers) {
     name: string | null = null,
   ) {
     const r = await call<Gql<D>>("POST", "/api/graphql", {
-      ...(a ? { auth: token(a) } : {}),
+      ...(a !== null ? { auth: token(a) } : {}),
       body: { query, variables },
     });
     const op = name ?? OP.exec(query)?.[1] ?? "(anonymous)";
@@ -215,7 +215,7 @@ export async function graphqlChecks(t: Helpers) {
       `${what}: HTTP ${r.status} ${r.text.slice(0, 300)}`,
     );
     expect(
-      !r.json.errors,
+      r.json.errors === undefined,
       `${what}: errors ${String(JSON.stringify(r.json.errors)).slice(0, 400)}`,
     );
     return r.json.data!;
@@ -460,7 +460,7 @@ export async function graphqlChecks(t: Helpers) {
     });
   for (let i = 0; i < 100; i++)
     await ok("POST", v3("/issues/1/comments"), {
-      auth: bearer(i % 2 ? bob : alice),
+      auth: bearer(i % 2 === 1 ? bob : alice),
       body: { body: `c${i}` },
     });
 
@@ -643,7 +643,7 @@ export async function graphqlChecks(t: Helpers) {
     await ok("POST", v3("/check-runs"), {
       auth: bearer(alice),
       body: {
-        name: i ? `c${i}` : "build",
+        name: i !== 0 ? `c${i}` : "build",
         head_sha: heads.feat,
         status: "completed",
         conclusion: "success",
@@ -891,7 +891,9 @@ export async function graphqlChecks(t: Helpers) {
         "pr checks rollup node",
       ).commit.statusCheckRollup.contexts.nodes;
       eq(
-        checks.filter((c) => c.isRequired).map((c) => c.name ?? c.context),
+        checks
+          .filter((c) => c.isRequired === true)
+          .map((c) => c.name ?? c.context),
         ["build"],
         "required checks",
       );
@@ -1071,7 +1073,8 @@ export async function graphqlChecks(t: Helpers) {
       });
       // gh's own query by id: the REST node_id names the same pull request.
       const node = data(
-        await gql<{ node: { statusCheckRollup?: unknown } | null }>(
+        // A node that isn't a pull request is {} (the query's fragment is on PullRequest).
+        await gql<{ node: { statusCheckRollup?: Rollup | undefined } | null }>(
           alice,
           Q.checks,
           { id: pr.node_id },
@@ -1079,7 +1082,7 @@ export async function graphqlChecks(t: Helpers) {
         "node(id: REST node_id)",
       ).node;
       expect(
-        node && node.statusCheckRollup,
+        node !== null && node.statusCheckRollup !== undefined,
         `node(${pr.node_id}) resolved: ${JSON.stringify(node).slice(0, 200)}`,
       );
       eq(
@@ -1381,7 +1384,7 @@ export async function graphqlChecks(t: Helpers) {
       console.log(
         `INFO graphql audit: ${rows.map(([op, m]) => `${op} ${m.used}/${m.plan}`).join(", ")}`,
       );
-      expect(!bad.length, bad.join("; "));
+      expect(bad.length === 0, bad.join("; "));
     },
   );
 }

@@ -16,7 +16,7 @@ interface Minted {
   id: number;
   token: string;
   expires_at: string;
-  last_used_at?: string | null;
+  last_used_at: string | null;
 }
 
 export async function tokenChecks(h: Helpers) {
@@ -282,7 +282,7 @@ export async function tokenChecks(h: Helpers) {
         await ok<Minted[]>("GET", `${V}/user/tokens`, { auth: bearer(tia) })
       ).find((x) => x.id === g.id);
       expect(
-        row && row.last_used_at,
+        row !== undefined && row.last_used_at !== null,
         `last_used_at after git use: ${JSON.stringify(row)}`,
       );
     },

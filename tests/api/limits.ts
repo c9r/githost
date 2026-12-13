@@ -65,22 +65,25 @@ export const LIMITS = {
   web: 20,
 };
 
+// An empty variable counts as unset.
+const env = (k: string): string | undefined =>
+  process.env[k] === "" ? undefined : process.env[k];
 const PORT = process.argv.includes("--serve")
   ? await servePort()
-  : Number(process.env.PORT || 8792);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
+  : Number(env("PORT") ?? 8792);
+const TOKEN = env("ACCEPTANCE_TOKEN") ?? "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 // Platform's subrequest audit holds this run's requests too (the rate-limit routes, conditional 200s at +1).
 installRecorder(BASE);
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(
-  join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-limits-"),
+  join(env("GITHOST_TEST_TMP") ?? tmpdir(), "githost-limits-"),
 );
 console.log(`scratch: ${tmp}`);
 let failures = 0;
 let server: ChildProcess | null = null;
 process.on("exit", () => {
-  if (server)
+  if (server !== null)
     try {
       process.kill(-server.pid!, "SIGTERM");
     } catch {}
@@ -130,7 +133,7 @@ const sh = (cmd: string, args: string[], cwd?: string) =>
       },
       (err, stdout, stderr) =>
         resolve({
-          code: err ? ((err.code as number | undefined) ?? 1) : 0,
+          code: err !== null ? ((err.code as number | undefined) ?? 1) : 0,
           stdout,
           stderr,
         }),
@@ -138,7 +141,7 @@ const sh = (cmd: string, args: string[], cwd?: string) =>
   );
 async function git(cwd: string, ...args: string[]) {
   const r = await sh("git", args, cwd);
-  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
 
@@ -150,7 +153,7 @@ async function call<T = unknown>(
   const res = await fetch(BASE + path, {
     method,
     headers: {
-      ...(auth ? { authorization: auth } : {}),
+      ...(auth !== null && auth !== "" ? { authorization: auth } : {}),
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
       ...headers,
     },
@@ -368,7 +371,7 @@ async function main() {
       const a = await agent("cond");
       const first = await call("GET", v3("/user"), { auth: bearer(a) });
       const etag = first.headers.get("etag");
-      expect(etag, "an ETag");
+      expect(etag !== null && etag !== "", "an ETag");
       for (let i = 0; i < LIMITS.core + 2; i++) {
         const r = await call("GET", v3("/user"), {
           auth: bearer(a),
@@ -679,7 +682,7 @@ async function main() {
         asked = 0;
       const until = Date.now() + 120_000;
       let started = 0;
-      while (!first && Date.now() < until) {
+      while (first === null && Date.now() < until) {
         started = Date.now();
         const burst = await Promise.all(
           Array.from({ length: LIMITS.web + 5 }, page),
@@ -694,7 +697,7 @@ async function main() {
           served++;
         }
       }
-      expect(first, `never limited in ${asked} pages`);
+      expect(first !== null, `never limited in ${asked} pages`);
       // At least the limit's worth went through before (and beside) the first refusal.
       expect(
         served >= LIMITS.web,
@@ -941,8 +944,8 @@ async function main() {
   );
 
   await auditCheck({ check, expect });
-  console.log(failures ? `${failures} failed` : "all passed");
-  process.exit(failures ? 1 : 0);
+  console.log(failures > 0 ? `${failures} failed` : "all passed");
+  process.exit(failures > 0 ? 1 : 0);
 }
 
 main().catch((e) => {

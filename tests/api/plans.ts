@@ -118,21 +118,24 @@ export const PLANS = {
 };
 const IDLE_MIN = 2;
 
+// An empty variable counts as unset.
+const env = (k: string): string | undefined =>
+  process.env[k] === "" ? undefined : process.env[k];
 const PORT = process.argv.includes("--serve")
   ? await servePort()
-  : Number(process.env.PORT || 8793);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || "api-test-token";
+  : Number(env("PORT") ?? 8793);
+const TOKEN = env("ACCEPTANCE_TOKEN") ?? "api-test-token";
 const BASE = `http://127.0.0.1:${PORT}`;
 installRecorder(BASE);
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(
-  join(process.env.GITHOST_TEST_TMP || tmpdir(), "githost-plans-"),
+  join(env("GITHOST_TEST_TMP") ?? tmpdir(), "githost-plans-"),
 );
 console.log(`scratch: ${tmp}`);
 let failures = 0;
 let server: ChildProcess | null = null;
 process.on("exit", () => {
-  if (server)
+  if (server !== null)
     try {
       process.kill(-server.pid!, "SIGTERM");
     } catch {}
@@ -183,7 +186,7 @@ const sh = (cmd: string, args: string[], cwd?: string) =>
       },
       (err, stdout, stderr) =>
         resolve({
-          code: err ? ((err.code as number | undefined) ?? 1) : 0,
+          code: err !== null ? ((err.code as number | undefined) ?? 1) : 0,
           stdout,
           stderr,
         }),
@@ -191,7 +194,7 @@ const sh = (cmd: string, args: string[], cwd?: string) =>
   );
 async function git(cwd: string, ...args: string[]) {
   const r = await sh("git", args, cwd);
-  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
 
@@ -203,7 +206,7 @@ async function call<T = unknown>(
   const res = await fetch(BASE + path, {
     method,
     headers: {
-      ...(auth ? { authorization: auth } : {}),
+      ...(auth !== null && auth !== "" ? { authorization: auth } : {}),
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
       ...headers,
     },
@@ -517,7 +520,9 @@ async function main() {
         `message: ${r.json.message}`,
       );
       expect(
-        r.json.hint?.endsWith("/settings/plan") && r.json.documentation_url,
+        r.json.hint?.endsWith("/settings/plan") === true &&
+          r.json.documentation_url !== undefined &&
+          r.json.documentation_url !== "",
         `hint ${r.json.hint}`,
       );
       expect(r.sub <= 16, `subrequests ${r.sub}`);
@@ -668,13 +673,13 @@ async function main() {
         /storage .* \(8\d%\) on the Free plan/.test(notice.subject.title),
         `notice: ${notice.subject.title}`,
       );
-      const gh = await ok<{ repository: unknown }[]>(
+      const gh = await ok<{ repository: { full_name: string } | null }[]>(
         "GET",
         v3("/notifications?all=true"),
         { auth: bearer(a) },
       );
       expect(
-        gh.every((t) => t.repository),
+        gh.every((t) => t.repository !== null),
         "GitHub's list has no repo-less threads",
       );
       const detail = await ok<RepoView>(
@@ -822,13 +827,13 @@ async function main() {
               (x) =>
                 x.repo === `${a.name}/w` && x.event === "workflow_dispatch",
             );
-          if (d || Date.now() - t0 > ms) return d ?? null;
+          if (d !== undefined || Date.now() - t0 > ms) return d ?? null;
         }
       };
       /** A run whose jobs take `secs` seconds each, run to completion through the runner's API. */
       const run = async (secs: number[]) => {
         const d = await dispatch();
-        expect(d, "the runner got it");
+        expect(d !== null, "the runner got it");
         const jobs = secs.map((_, i) => ({
           key: `j${i}`,
           name: `j${i}`,
@@ -884,17 +889,20 @@ async function main() {
         "100%: warned, not refused",
       );
       eq((await notices(a, 2)).length, 2, "a second notice at 100%");
-      expect(await dispatch(), "at 10 of 10 a run still starts");
+      expect((await dispatch()) !== null, "at 10 of 10 a run still starts");
       // That run is left registered-not-run; one more minute (to 11) through a fresh run passes the grace.
       await run([60]);
       eq((await plan(a)).ci_minutes.used, 11, "11 of 10");
-      expect(!(await dispatch(3_000)), "past 110%: never sent to a runner");
+      expect(
+        (await dispatch(3_000)) === null,
+        "past 110%: never sent to a runner",
+      );
       // The refusal is recorded where the dispatch would have been sent: after the 204, so waited for.
       let runs: WorkflowRun[] = [];
       let refused: WorkflowRun | undefined;
       for (
         const t0 = Date.now();
-        !refused && Date.now() - t0 < 30_000;
+        refused === undefined && Date.now() - t0 < 30_000;
         await new Promise((r) => setTimeout(r, 250))
       ) {
         runs = (
@@ -909,7 +917,7 @@ async function main() {
         );
       }
       expect(
-        refused,
+        refused !== undefined,
         `a failed run: ${JSON.stringify(runs.map((r) => [r.status, r.conclusion]))}`,
       );
       const jobs = (
@@ -944,11 +952,11 @@ async function main() {
       // A new month (UTC) starts again; so does a larger plan.
       await clock("2031-04-01T00:00:05Z");
       eq((await plan(a)).ci_minutes.used, 0, "April");
-      expect(await dispatch(), "April: runs again");
+      expect((await dispatch()) !== null, "April: runs again");
       await clock("2031-03-31T23:00:00Z");
-      expect(!(await dispatch(3_000)), "back in March: refused");
+      expect((await dispatch(3_000)) === null, "back in March: refused");
       await setPlan(a.name, "paid");
-      expect(await dispatch(), "on Paid: runs again at once");
+      expect((await dispatch()) !== null, "on Paid: runs again at once");
       await clock("2031-04-10T12:00:00Z");
     },
   );
@@ -1026,7 +1034,7 @@ async function main() {
       const d = runner.dispatches
         .slice(before)
         .find((x) => x.repo === `${a.name}/k`);
-      expect(d, "the runner got it");
+      expect(d !== undefined, "the runner got it");
       const door = async <T = unknown>(
         method: string,
         path: string,
@@ -1146,5 +1154,5 @@ try {
   failures++;
   console.log(`FAIL setup: ${(e as Error).stack}`);
 }
-console.log(failures ? `${failures} failed` : "all passed");
-process.exit(failures ? 1 : 0);
+console.log(failures > 0 ? `${failures} failed` : "all passed");
+process.exit(failures > 0 ? 1 : 0);

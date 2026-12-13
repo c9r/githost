@@ -83,9 +83,10 @@ interface HookDelivery {
 }
 interface TagRow {
   name: string;
-  release?: { id: number; name: string } | null;
+  /** Its published release, or null. */
+  release: { id: number; name: string } | null;
   committedAt: number;
-  author?: { name: string };
+  author: { name: string };
 }
 const hook = (d: Delivery) => d.payload as ReleaseHook | null;
 
@@ -224,7 +225,12 @@ export async function run(t: Helpers) {
         ["v1.0", "One", "notes", false, false, alice.name, "Bot"],
         "release",
       );
-      expect(rel.published_at && rel.created_at, "times");
+      expect(
+        rel.published_at !== null &&
+          rel.published_at !== "" &&
+          rel.created_at !== "",
+        "times",
+      );
       expect(r.headers.get("location") === rel.url, "location");
       expect(cost(r) <= 8, `create cost ${cost(r)}`);
       const tag = await ok<GitRef>("GET", `${V}/git/ref/tags/v1.0`, as(rita));
@@ -388,7 +394,7 @@ export async function run(t: Helpers) {
         body: { draft: false, name: "Two" },
       });
       eq(
-        [pub.draft, pub.name, !!pub.published_at],
+        [pub.draft, pub.name, pub.published_at !== null],
         [false, "Two", true],
         "published",
       );
@@ -440,7 +446,7 @@ export async function run(t: Helpers) {
           (g) =>
             hook(g)?.action === "published" &&
             hook(g)?.release?.tag_name === "v2.0" &&
-            hook(g)?.release.draft,
+            hook(g)?.release.draft === true,
         ),
         "no published draft",
       );
@@ -807,7 +813,7 @@ export async function run(t: Helpers) {
       );
       expect(
         t.json.tags.every(
-          (x) => typeof x.committedAt === "number" && x.author?.name,
+          (x) => typeof x.committedAt === "number" && x.author.name !== "",
         ),
         "dates and authors",
       );

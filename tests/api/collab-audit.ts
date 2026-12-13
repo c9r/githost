@@ -436,7 +436,7 @@ export async function collabAudit(t: Helpers) {
             auth: bearer(reader),
           })
         ).length;
-        if (!closed) await new Promise((r) => setTimeout(r, 250));
+        if (closed === 0) await new Promise((r) => setTimeout(r, 250));
       }
       expect(closed > 0, "the merge's Fixes closed issues (queue)");
 
