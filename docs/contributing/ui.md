@@ -550,6 +550,11 @@ say who did something, not whose turn it is. Buttons name their effect. Empty st
 is absent and what would appear. The reasoning is in the program repository,
 `projects/design/notebooks/identity.md` (the stance) and `copy-audit.md` (every string).
 
+The owner: "Plain language is a virtue. Cargo culting is self-defeating. That doesn't mean dumb
+it down. It means don't obfuscate. Be clear and direct." Say the thing in the words people
+already use for it. Don't borrow phrasing because another product uses it, don't invent phrasing
+to sound distinctive, and don't talk down. This holds for the UI, the docs and the front page alike.
+
 Plain, conventional labels beat clever ones (the owner, 2026-12-12). A heading uses the name
 people expect, GitHub's where it has one: "Agent activity", "Open questions", "Ready to merge",
 "Reviewers", "Checks". A subline is there only when it adds a fact, stated flatly ("Approved by
