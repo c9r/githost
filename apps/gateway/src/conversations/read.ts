@@ -4,7 +4,9 @@
 import * as record from "../repo/record";
 import { getIssue, issueComments } from "../issues/store";
 import {
+  type Children,
   type Conversation,
+  type ParentRef,
   type Entry,
   type Event,
   PAGE,
@@ -129,6 +131,8 @@ function fileConversation(
       front: c.front,
     },
     entries: cursor === "" ? [opening, ...comments] : comments,
+    parent: parentRef(sql, c.path),
+    children: childrenOf(sql, c.path, keys),
     events: [],
     count: c.count,
     next: c.next,
@@ -218,6 +222,8 @@ function issueConversation(
       front: {},
     },
     entries: page === 1 ? [opening, ...entries] : entries,
+    parent: null,
+    children: null,
     events,
     count: total,
     next: more ? String(page + 1) : null,
@@ -439,5 +445,129 @@ export function newIssueTarget(
     ...common,
     dir: `${project}/${keys.folder}`,
     ref: p.branch === null ? null : `refs/heads/${p.branch}`,
+  };
+}
+
+/** Rows a subtree count reads at most, and how deep it follows parents (cycles stop there too). */
+export const SUBTREE_ROWS = 1000;
+const SUBTREE_DEPTH = 32;
+
+/** The parent an issue file names (its `parent` column), and whether it's there or where it went. */
+function parentRef(sql: SqlStorage, path: string): ParentRef | null {
+  const p = sql
+    .exec<{ parent: string | null }>(
+      "SELECT parent FROM record_issues WHERE path = ? AND kind = 'issue'",
+      path,
+    )
+    .toArray()[0]?.parent;
+  if (p === null || p === undefined) return null;
+  const row = sql
+    .exec<{ project: string; title: string; front: string }>(
+      "SELECT project, title, front FROM record_issues WHERE path = ? AND kind = 'issue'",
+      p,
+    )
+    .toArray()[0];
+  if (row === undefined) {
+    const to = sql
+      .exec<{ to_path: string }>(
+        `SELECT r.to_path FROM record_renames r JOIN record_issues i ON i.path = r.to_path AND i.kind = 'issue'
+         WHERE r.from_path = ?`,
+        p,
+      )
+      .toArray()[0]?.to_path;
+    return {
+      path: p,
+      found: false,
+      title: null,
+      state: null,
+      moved_to: to ?? null,
+    };
+  }
+  const keys = record.issueKeys(sql, row.project);
+  const front = JSON.parse(row.front) as Record<string, string | string[]>;
+  const col = first(front[keys?.column ?? "state"]);
+  return {
+    path: p,
+    found: true,
+    title: row.title,
+    state: col !== null && col === keys?.closed ? "closed" : "open",
+    moved_to: null,
+  };
+}
+
+/**
+ * An issue file's children: its direct children (≤ PAGE), and its subtree's states counted by
+ * the parent's state key, at most SUBTREE_ROWS issues and SUBTREE_DEPTH levels deep. Three
+ * indexed reads, no subrequests.
+ */
+function childrenOf(
+  sql: SqlStorage,
+  path: string,
+  keys: record.IssueKeys | null,
+): Children {
+  const column = keys?.column ?? "state";
+  const closedValue = keys?.closed ?? null;
+  const at = [`$."${column}"[0]`, `$."${column}"`];
+  const counts: Record<string, number> = {};
+  let total = 0;
+  let closed = 0;
+  for (const r of sql
+    .exec<{ v: string | null; n: number }>(
+      `WITH RECURSIVE sub(path, depth) AS (
+         SELECT path, 1 FROM record_issues WHERE kind = 'issue' AND parent = ?
+         UNION
+         SELECT i.path, sub.depth + 1 FROM record_issues i JOIN sub ON i.parent = sub.path
+         WHERE i.kind = 'issue' AND sub.depth < ?
+         LIMIT ?
+       )
+       SELECT COALESCE(json_extract(r.front, ?), json_extract(r.front, ?)) AS v, COUNT(*) AS n
+       FROM record_issues r WHERE r.kind = 'issue' AND r.path IN (SELECT path FROM sub) AND r.path != ?
+       GROUP BY v`,
+      path,
+      SUBTREE_DEPTH,
+      SUBTREE_ROWS,
+      at[0],
+      at[1],
+      path,
+    )
+    .toArray()) {
+    const v = r.v === null ? "" : String(r.v);
+    counts[v] = (counts[v] ?? 0) + r.n;
+    total += r.n;
+    if (closedValue !== null && v === closedValue) closed += r.n;
+  }
+  const direct = sql
+    .exec<{ path: string; title: string; front: string }>(
+      "SELECT path, title, front FROM record_issues WHERE kind = 'issue' AND parent = ? ORDER BY path LIMIT ?",
+      path,
+      PAGE + 1,
+    )
+    .toArray();
+  const stale = sql
+    .exec<{ path: string; n: number }>(
+      `SELECT path, COUNT(*) OVER () AS n FROM record_issues
+       WHERE kind = 'issue' AND parent IN (SELECT from_path FROM record_renames WHERE to_path = ?)
+       ORDER BY path LIMIT ?`,
+      path,
+      PAGE,
+    )
+    .toArray();
+  return {
+    total,
+    counts,
+    closed,
+    items: direct.slice(0, PAGE).map((d) => {
+      const front = JSON.parse(d.front) as Record<string, string | string[]>;
+      const col = first(front[column]);
+      return {
+        id: `file:${d.path}`,
+        title: d.title,
+        state: col !== null && col === closedValue ? "closed" : "open",
+        column: col,
+        assignees: list(front["assignees"]).map((a) => a.replace(/^@/, "")),
+      };
+    }),
+    more: direct.length > PAGE,
+    stale: { count: stale[0]?.n ?? 0, paths: stale.map((r) => r.path) },
   };
 }

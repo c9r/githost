@@ -46,6 +46,23 @@ interface Conversation {
   pending: boolean;
   viewer: { write: boolean; comment: boolean; triage: boolean };
 }
+interface Family {
+  parent: {
+    path: string;
+    found: boolean;
+    title: string | null;
+    state: string | null;
+    moved_to: string | null;
+  } | null;
+  children: {
+    total: number;
+    counts: Record<string, number>;
+    closed: number;
+    items: { id: string; state: string }[];
+    more: boolean;
+    stale: { count: number; paths: string[] };
+  } | null;
+}
 interface SubjectPage {
   subjects: Subject[];
   next: string | null;
@@ -593,6 +610,101 @@ export async function run(t: Helpers) {
         "pull requests keep their own reads",
       );
       eq((await list("?state=nope")).status, 422, "a bad filter");
+    },
+  );
+
+  await check(
+    "conversations: parent: links an issue to its goal; the goal counts its whole subtree; a rename leaves links to update",
+    async () => {
+      const family = (p: string) =>
+        call<Family>("GET", `${api}/${enc(`file:${p}`)}`);
+      await git(work, "fetch", "-q", remote(R, writer), "main");
+      await git(work, "reset", "-q", "--hard", "FETCH_HEAD");
+      put(
+        "issues/goal.md",
+        "---\nstate: doing\n---\n# The goal\n\nDone when: all of it.\n",
+      );
+      put(
+        "issues/goal-a.md",
+        "---\nstate: done\nparent: goal.md\n---\n# Piece A\n",
+      );
+      put(
+        "issues/goal-b.md",
+        "---\nstate: todo\nparent: ./goal.md\n---\n# Piece B\n",
+      );
+      put(
+        "issues/goal-b1.md",
+        "---\nstate: done\nparent: /issues/goal-b.md\n---\n# Piece B1\n",
+      );
+      put("issues/loop-1.md", "---\nparent: loop-2.md\n---\n# Loop one\n");
+      put("issues/loop-2.md", "---\nparent: loop-1.md\n---\n# Loop two\n");
+      await commit("Goals and pieces", writer.name);
+      await git(work, "push", "-q", remote(R, writer), "main");
+      const goal = (
+        await until(
+          () => family("issues/goal.md"),
+          (x) => x.status === 200 && x.json.children?.total === 3,
+          "the goal's subtree",
+        )
+      ).json;
+      eq(
+        [
+          goal.children?.counts,
+          goal.children?.closed,
+          goal.children?.items.map((i) => i.id),
+        ],
+        [
+          { done: 2, todo: 1 },
+          2,
+          ["file:issues/goal-a.md", "file:issues/goal-b.md"],
+        ],
+        "the whole subtree counted by state; its direct children listed",
+      );
+      eq(goal.parent, null, "a goal with no parent");
+      eq(
+        (await family("issues/goal-b1.md")).json.parent,
+        {
+          path: "issues/goal-b.md",
+          found: true,
+          title: "Piece B",
+          state: "open",
+          moved_to: null,
+        },
+        "a parent from the root (a leading /)",
+      );
+      eq(
+        (await family("issues/loop-1.md")).json.children?.total,
+        1,
+        "a cycle counts each issue once, and stops",
+      );
+      // A rename with git: the children's links dangle, and the new path is where they likely meant.
+      await git(work, "mv", "issues/goal.md", "issues/the-goal.md");
+      await commit("Rename the goal", writer.name);
+      await git(work, "push", "-q", remote(R, writer), "main");
+      const a = (
+        await until(
+          () => family("issues/goal-a.md"),
+          (x) => x.json.parent?.found === false,
+          "the dangling parent",
+        )
+      ).json;
+      eq(
+        a.parent,
+        {
+          path: "issues/goal.md",
+          found: false,
+          title: null,
+          state: null,
+          moved_to: "issues/the-goal.md",
+        },
+        "parent not found, and where it went",
+      );
+      const moved = (await family("issues/the-goal.md")).json;
+      eq(
+        [moved.children?.total, moved.children?.stale],
+        [0, { count: 2, paths: ["issues/goal-a.md", "issues/goal-b.md"] }],
+        "the renamed goal offers its 2 links to update",
+      );
     },
   );
 }

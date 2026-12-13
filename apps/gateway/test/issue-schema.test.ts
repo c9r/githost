@@ -8,6 +8,7 @@ import {
   DEFAULT_SCHEMA_TEXT,
   effectiveSchema,
   parseSchema,
+  resolveParent,
 } from "../src/repo/issue-schema";
 
 const file = (sql: SqlStorage, path: string, project: string, body: string) =>
@@ -56,10 +57,10 @@ describe("issue schemas", () => {
         sql,
         "issues/schema.yaml",
         "",
-        "x-githost: {state: status, rank: priority}\nproperties:\n  status:\n    enum: [open, review, shipped]\n",
+        "x-githost: {state: status, rank: priority, parent: epic}\nproperties:\n  status:\n    enum: [open, review, shipped]\n",
       );
       const root = effectiveSchema(sql, "projects/web/ui", "issues", undefined);
-      expect([root.source, root.state, root.rank]).toEqual([
+      expect([root.source, root.state, root.rank, root.parent]).toEqual([
         "issues/schema.yaml",
         {
           key: "status",
@@ -67,6 +68,7 @@ describe("issue schemas", () => {
           closed: "shipped",
         },
         "priority",
+        "epic",
       ]);
       // A nearer file wins whole: no merging with the root's.
       file(
@@ -142,5 +144,26 @@ describe("issue schemas", () => {
         "issues/schema.yaml",
       );
     });
+  });
+});
+
+describe("a parent, resolved like a Markdown link (resolveParent)", () => {
+  it("from the file's folder, the root with a leading /, . and .. followed", () => {
+    expect(resolveParent("issues/a.md", "b.md")).toBe("issues/b.md");
+    expect(resolveParent("issues/a.md", "./b.md#done-when")).toBe(
+      "issues/b.md",
+    );
+    expect(
+      resolveParent("projects/x/issues/a.md", "../../../issues/b.md"),
+    ).toBe("issues/b.md");
+    expect(resolveParent("projects/x/issues/a.md", "/issues/b.md")).toBe(
+      "issues/b.md",
+    );
+  });
+  it("names nothing when it leaves the repository, isn't Markdown, or is a URL", () => {
+    expect(resolveParent("issues/a.md", "../../b.md")).toBeUndefined();
+    expect(resolveParent("issues/a.md", "b")).toBeUndefined();
+    expect(resolveParent("issues/a.md", "https://x/b.md")).toBeUndefined();
+    expect(resolveParent("issues/a.md", "")).toBeUndefined();
   });
 });

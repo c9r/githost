@@ -48,6 +48,7 @@ import record0008 from "../../migrations/record/0008-comments.sql";
 import record0009 from "../../migrations/record/0009-comment-order.sql";
 import record0010 from "../../migrations/record/0010-schema.sql";
 import record0011 from "../../migrations/record/0011-record-feed.sql";
+import record0012 from "../../migrations/record/0012-parent.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -229,4 +230,5 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
     sql: access0003,
   },
   { aspect: "record", version: 11, name: "record-feed", sql: record0011 },
+  { aspect: "record", version: 12, name: "parent", sql: record0012 },
 ];
