@@ -132,6 +132,47 @@ void describe("the message", () => {
     );
   });
 
+  void test("a change that already says why it's yours says it once", () => {
+    const d = parseDelivery({
+      delivery: {
+        id: "w",
+        lines: [{ ...issue(4), change: "Assigned to you by w" }],
+        more: 0,
+      },
+    });
+    assert.ok(d !== null && d !== undefined);
+    assert.match(
+      render(d).split("\n")[1] ?? "",
+      /^- acme\/web#4 "Issue 4": Assigned to you by w\. Read:/,
+    );
+  });
+
+  void test("reads githost's structured content, or the JSON after a lead line", async () => {
+    const answers = [
+      {
+        content: [{ type: "text", text: "lead" }],
+        isError: false,
+        structuredContent: { delivery: null },
+      },
+      {
+        content: [
+          { type: "text", text: 'Nothing settled.\n{"delivery":null}' },
+        ],
+        isError: false,
+      },
+    ];
+    const s = await startStub();
+    try {
+      for (const a of answers) {
+        const h = host(s, new Session());
+        h.mcp.call = () => Promise.resolve(a);
+        assert.deepEqual(await port(h).take(0), { delivery: null });
+      }
+    } finally {
+      await s.close();
+    }
+  });
+
   void test("nothing a title says starts a line of its own", () => {
     const sly = issue(
       3,
