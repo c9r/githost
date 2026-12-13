@@ -1448,7 +1448,7 @@ const byTopic = Object.fromEntries(
 );
 await clock(null);
 // A pull request that waits on a reviewer's view (the Overview's "Open questions"): docs-writer's
-// note on folded lookups, an hour ago. The relay's queue follows, its pull requests 20, 14 and 2
+// note on folded lookups, an hour ago. The relay's queue follows, its pull requests 30, 21 and 9
 // minutes ago, so the Overview's agents read as a real morning, not all at once.
 await clock(60);
 git(A, "remote", "set-url", "origin", url("atlas", docs));
@@ -1518,21 +1518,21 @@ await api(
       "retry-backoff",
       "Back off between relay retries",
       { "src/retry.ts": "export const BACKOFF_MS = [100, 400, 1600];\n" },
-      20,
+      30,
     ],
     [
       planner,
       "region-map",
       "Map eu-west to the Dublin relay",
       { "src/regions.ts": 'export const REGIONS = { "eu-west": "dub" };\n' },
-      14,
+      21,
     ],
     [
       builder,
       "health-route",
       "Answer /healthz from the relay",
       { "src/health.ts": 'export const health = () => new Response("ok");\n' },
-      2,
+      9,
     ],
   ];
   for (const [who, branch, title, files, minutes] of qs) {

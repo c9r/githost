@@ -162,12 +162,20 @@ const STATES_ONLY = flag("--states");
 // --readme: the README's images alone (README_SHOTS), written to docs/screenshots/.
 const README = flag("--readme");
 const DOCS = flag("--docs");
+// The README's images read at one fixed now, so day and night say the same times: SEED_NOW, or this
+// minute when none is given. The seed tells its story back from it and the pages are read at it.
+if (README && process.env.SEED_NOW === undefined)
+  process.env.SEED_NOW = new Date(
+    Math.floor(Date.now() / 60_000) * 60_000,
+  ).toISOString();
 const seedNow = process.env.SEED_NOW;
 if (DOCS && seedNow === undefined) {
   console.error("--docs reads the pages at the seed's now: set SEED_NOW");
   process.exit(2);
 }
-const docsPage = DOCS ? ((await import(settleModule)) as Settle) : undefined;
+// --docs and --readme read each page at SEED_NOW (tests/ui/settle.ts): its relative times frozen there.
+const docsPage =
+  DOCS || README ? ((await import(settleModule)) as Settle) : undefined;
 /** --docs: each shot's first-screen fingerprint. */
 const prints: Record<string, string> = {};
 // Shots taken at once (each in its own browser context and window).
@@ -796,12 +804,14 @@ try {
             console.error(
               `future time on ${s.id} ${theme} ${width}: ${t} (dated after SEED_NOW)`,
             );
-          const fp = await docsPage.fingerprint(page);
-          prints[`${s.id}.${theme}.${width}`] = fp.digest;
-          writeFileSync(
-            join(out, `${s.id}.${theme}.${width}.fp.txt`),
-            fp.lines,
-          );
+          if (DOCS) {
+            const fp = await docsPage.fingerprint(page);
+            prints[`${s.id}.${theme}.${width}`] = fp.digest;
+            writeFileSync(
+              join(out, `${s.id}.${theme}.${width}.fp.txt`),
+              fp.lines,
+            );
+          }
         }
         // The README's and the docs' images are the product shown to the world: no band (review
         // shots only).
