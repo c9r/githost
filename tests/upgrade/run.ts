@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The upgrade test (docs/UPGRADING.md, "How upgrades are proven"): state written by an older githost,
+// The upgrade test (docs/selfhost/upgrading.md, "How upgrades are proven"): state written by an older githost,
 // served by this code, is all still there and still works; and the older githost can still serve it
 // afterwards (expand, then contract: rolling back is an operator's first move on a bad day).
 //

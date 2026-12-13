@@ -91,7 +91,7 @@ function latestLink(e: GitEvent) {
   if (!/^0+$/.test(e.new)) return { href: commitPath(e.repo, e.new), text: refName(e.ref), pushed: true };
   return null;
 }
-// Provenance on the feed's rows (docs/API.md "Provenance"): whom each agent acts for, and the
+// Provenance on the feed's rows (docs/api/record.md "Provenance"): whom each agent acts for, and the
 // sessions its pushes named. 0 calls: the rows already carry them.
 type Prov = { on_behalf_of?: { login: string } | null; session?: string | null; sessions?: (string | { url: string })[] | null };
 const prov = (e: GitEvent) => e as GitEvent & Prov;

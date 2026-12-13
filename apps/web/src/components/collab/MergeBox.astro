@@ -110,7 +110,7 @@ const left = open + others.length + (pull.draft ? 1 : 0) + (conflict ? 1 : 0);
 const tone = can.ok ? "ok" : conflict || changes.length ? "bad" : "wait";
 const sub = can.ok ? `Everything ${pull.base.ref} asks for is in place.` : conflict ? `Rebase onto ${pull.base.ref} to resolve them.` : changes.length ? `${pull.user.login} has changes to make first.` : needMore || reviewBlock.length ? `${pull.base.ref} needs an approving review of this head.` : left > 0 ? `${left === 1 ? "One thing stands" : `${left} things stand`} between this and ${pull.base.ref}.` : `It can't be merged by you yet.`;
 const title = `Merge pull request #${pull.number} from ${pull.head.ref}`;
-// A merge queue base (docs/API.md "Merge queue"): merging is "Merge when ready", and once queued
+// A merge queue base (docs/api/pulls.md "Merge queue"): merging is "Merge when ready", and once queued
 // the box says where it stands in line and how its merge group's checks are doing.
 const qa = queueAbilities(pull);
 const entry = qa ? (pull.merge_queue_entry ?? null) : null;
@@ -326,7 +326,7 @@ const hd = q ?? { tone, headline, sub };
   .closed .mb-title { color: var(--fg-danger); }
   .mb-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   /* Each check's icon sits on its text's first line, its middle on the cap-height middle
-     (docs/UI.md "Checking your page", boxes). */
+     (docs/contributing/ui.md "Checking your page", boxes). */
   .mb-checks .ok > .disc { --tone: var(--fg-success); --tint: var(--bg-success-subtle); }
   .mb-checks .bad > .disc { --tone: var(--fg-danger); --tint: var(--bg-danger-subtle); }
   .mb-checks .wait > .disc { --tone: var(--fg-attention); --tint: var(--bg-attention-subtle); }

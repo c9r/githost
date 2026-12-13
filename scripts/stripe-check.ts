@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The owner's check of billing against a real Stripe account, in test mode (docs/DEPLOY.md
+// The owner's check of billing against a real Stripe account, in test mode (docs/selfhost/deploy.md
 // "Billing with Stripe"). One command:
 //
 //   STRIPE_TEST_KEY=sk_test_… node scripts/stripe-check.ts [--interactive]
@@ -239,7 +239,7 @@ await must(
   async () => {
     const log = createWriteStream(join(tmp, "stripe-listen.log"));
     // --latest: events in the latest API version, whatever the account's default, as githost's
-    // production endpoint is created with (docs/DEPLOY.md).
+    // production endpoint is created with (docs/selfhost/deploy.md).
     const child = spawn(
       stripeCli,
       [

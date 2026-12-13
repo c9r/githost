@@ -129,7 +129,7 @@ export const CEILINGS: Record<string, number> = {
   // Authenticated since rate limits (verify, or anonymous from outside: the ANON_LIMITER binding),
   // then the profile; for the built-in `acceptance` org, its ensure call too.
   "GET /api/v3/users/{u}": 3,
-  // Rate limits (docs/API.md "Rate limits"): GET /rate_limit is verify's answer; caps cost the
+  // Rate limits (docs/api/rate-limits.md "Rate limits"): GET /rate_limit is verify's answer; caps cost the
   // agent's Account DO (and for an org, its owner view); the admin form, the account's DO.
   "GET /api/v3/rate_limit": 1,
   "PATCH /api/v3/user/agents/{a}": 2,
@@ -343,7 +343,7 @@ export function installRecorder(base: string) {
           : routeOf(method, u.pathname);
       // A 304 is its own entry, held to its route's ceiling (it must never cost more than the 200).
       // A conditional request that answered 200 is charged its rate limit after the answer: one
-      // more call, its own entry, held to the route's ceiling + 1 (docs/API.md "Rate limits").
+      // more call, its own entry, held to the route's ceiling + 1 (docs/api/rate-limits.md "Rate limits").
       const hdrs = new Headers(
         init?.headers ??
           (typeof input === "object" && "headers" in input

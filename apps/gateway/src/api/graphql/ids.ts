@@ -1,4 +1,4 @@
-// Node ids for /api/graphql (docs/API.md, "GraphQL"): `<prefix>_<base64url(payload)>`, with
+// Node ids for /api/graphql (docs/api/graphql.md, "GraphQL"): `<prefix>_<base64url(payload)>`, with
 // GitHub's type prefixes. The payload names the repository by id and name, `<repoId>:<owner>/<name>`,
 // then the object's key within it (`:<number>` or `:<id>`). The name routes the id to its Repo DO
 // with no lookup (the Registry stays off the request path); the id makes an old node id NOT_FOUND

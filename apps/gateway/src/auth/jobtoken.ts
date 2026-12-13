@@ -1,4 +1,4 @@
-// A job's GITHUB_TOKEN (docs/CI.md): stateless, signed, checked with no call.
+// A job's GITHUB_TOKEN (docs/using/ci.md): stateless, signed, checked with no call.
 //
 //   ghs_<b64url(JSON claims)>.<b64url(HMAC-SHA256(key[kid], "ghs_" + b64url(claims)))>
 //

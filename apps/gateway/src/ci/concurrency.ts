@@ -1,4 +1,4 @@
-// `concurrency:` groups (docs/CI.md), enforced in the Repo DO. A group is held by at most one
+// `concurrency:` groups (docs/using/ci.md), enforced in the Repo DO. A group is held by at most one
 // running and one pending run or job; groups are per repository and case-insensitive, shared
 // by runs and jobs. The runner evaluates the group (it needs the workflow's contexts) and asks:
 // a run at registration, a job before it starts. Arriving in a group:
@@ -23,7 +23,7 @@ import { fullName, repoDoName } from "./names";
 import type { CiError, CiStore } from "./store";
 
 // Frozen: version 1 of the Repo DO's "ci" migrations (repo/schema.ts).
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 export const CONCURRENCY_SCHEMA = `
   CREATE TABLE IF NOT EXISTS ci_concurrency (
     kind TEXT NOT NULL, id INTEGER NOT NULL, run_id INTEGER NOT NULL, grp TEXT NOT NULL, label TEXT NOT NULL,

@@ -29,7 +29,7 @@ export async function tokenChecks(h: Helpers) {
     `http://${encodeURIComponent(user)}:${encodeURIComponent(t)}@127.0.0.1:${PORT}/${tia.name}/kept.git`;
   const lsRemote = (t: string, user?: string) =>
     sh("git", ["ls-remote", url(t, user)], work);
-  // gh's git credential helper sends `x-access-token:<token>`, as GitHub accepts (docs/API.md "gh").
+  // gh's git credential helper sends `x-access-token:<token>`, as GitHub accepts (docs/api/gh.md "gh").
   const XAT = "x-access-token";
   const basicAs = (user: string, t: string) => `Basic ${btoa(`${user}:${t}`)}`;
   const mint = (body: Record<string, unknown>) =>

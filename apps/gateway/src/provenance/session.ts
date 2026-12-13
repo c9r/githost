@@ -1,4 +1,4 @@
-// Session URLs (provenance, docs/API.md "Provenance"): the one rule for which URLs githost
+// Session URLs (provenance, docs/api/record.md "Provenance"): the one rule for which URLs githost
 // accepts as an agent session. The engine has the same rule (crates/engine/src/session.rs); both
 // run tests/vectors/session-urls.json. githost never fetches a session URL: it stores and shows
 // it, so the rule keeps credentials and secret-looking values out of logs and every reader's view.

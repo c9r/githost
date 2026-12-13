@@ -59,7 +59,7 @@ export const MAX_HOOKS = 20;
 export const KEEP_DELIVERIES = 500;
 /**
  * Stored request and response bodies past this many characters are cut, with a marker saying so
- * (docs/RETENTION.md). A redelivery of a cut request re-builds it from its event while the
+ * (docs/selfhost/retention.md). A redelivery of a cut request re-builds it from its event while the
  * outbox still holds it (7 days, events/emit.ts).
  */
 export const MAX_STORED_BODY = 65_536;
@@ -98,7 +98,7 @@ export function pruneDeliveries(sql: SqlStorage, now: number): number | null {
 }
 
 // Frozen: version 1 of the Repo DO's "hooks" migrations (repo/schema.ts).
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 export function ensureHookTables(sql: SqlStorage): void {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS hooks (

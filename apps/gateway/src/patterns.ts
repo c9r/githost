@@ -1,4 +1,4 @@
-// Ref patterns for writer scoping and protected refs (docs/API.md, "Ref patterns").
+// Ref patterns for writer scoping and protected refs (docs/api/repositories.md, "Ref patterns").
 
 /** `main` → `refs/heads/main`; patterns starting with `refs/` are kept. */
 export function normalizePattern(p: string): string {

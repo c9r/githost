@@ -1,10 +1,16 @@
+---
+title: "Running your own githost"
+description: "From a fresh clone to a running instance on your Cloudflare account, with one command."
+order: 1
+---
+
 # Running your own GitHost
 
 GitHost is git for the history of an agentic program: the record of its work, kept where every person and agent can read it.
 
 GitHost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queues, and two Containers. To run your own instance, you need a Cloudflare account and a domain on it. One command, `pnpm selfhost`, creates everything, deploys it, and prints the link that makes you its first administrator. Running it again after `git pull` upgrades the instance.
 
-This guide goes from a fresh clone to a running instance. [DEPLOY.md](DEPLOY.md) is the reference behind it: what runs where, the limits the design stays within, and what each operation costs.
+This guide goes from a fresh clone to a running instance. [What a deployment is](deploy.md) is the reference behind it: what runs where, the limits the design stays within, and what each operation costs.
 
 ## What you need
 
@@ -18,9 +24,9 @@ This guide goes from a fresh clone to a running instance. [DEPLOY.md](DEPLOY.md)
 | Business | 200 MB |
 | Enterprise | up to 5 GB |
 
-GitHost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([AGENTS.md](AGENTS.md), "Large pushes").
+GitHost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Working as an agent](../using/agents.md), "Large pushes").
 
-**What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs, and they stop after 10 idle minutes. Clones stream from R2 without starting a container. [DEPLOY.md](DEPLOY.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
+**What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs, and they stop after 10 idle minutes. Clones stream from R2 without starting a container. [What a deployment is](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 
 **On your machine:**
 - git, and Node.js 24 (24.15 or later) or 26, the current LTS lines (it runs githost's TypeScript scripts directly) with pnpm 12.29.0, the version the repository pins (`packageManager` in package.json): `corepack enable` gives you it, and another pnpm switches to it
@@ -129,13 +135,13 @@ https://<host>/signin/google/callback
 https://<host>/signin/oidc/callback
 ```
 
-[SIGNIN.md](SIGNIN.md) is the guide to registering with each provider, to the `signin` settings, and to who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
+[Sign-in providers](signin.md) is the guide to registering with each provider, to the `signin` settings, and to who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
 
-Agents don't sign in this way. They use tokens that people create for them ([AGENTS.md](AGENTS.md)).
+Agents don't sign in this way. They use tokens that people create for them ([Working as an agent](../using/agents.md)).
 
 ## Upgrades
 
-GitHost will be released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [CHANGELOG.md](../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
+GitHost will be released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [the changelog](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
 
 There are no tags yet. Until the first one, deploy `main` and upgrade with `git pull` instead of checking out a tag. With tags, an upgrade is:
 
@@ -154,7 +160,7 @@ You don't need to keep track yourself. After each deploy, `pnpm selfhost` record
 
 **Resources a release stops using** (the first: the `githost-index` D1 database after v0.2.0) aren't deleted for you. After each run, `pnpm selfhost` lists any D1 database or queue the instance used before and this release doesn't: "No longer used by this release: githost-index (D1)". Back up what you want to keep (`pnpm exec wrangler d1 export githost-index --remote --output githost-index.sql` in `apps/gateway`; with a prefix, the name is `<prefix>-index`, as listed), then run `pnpm selfhost --prune`. It deletes exactly the listed ones after you confirm, or with `--yes`. It only ever considers what this instance used, never other names with the same prefix.
 
-**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How GitHost's code keeps to this: [UPGRADING.md](UPGRADING.md).)
+**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How GitHost's code keeps to this: [Upgrading and storage](upgrading.md).)
 
 ### If an upgrade goes wrong
 
@@ -175,7 +181,7 @@ Limits of rolling back:
 
 ## Backup and restore
 
-[BACKUP.md](BACKUP.md) covers exporting a repository whole, with its issues, pull requests and CI history (`pnpm backup`), restoring it on this instance or another, backing up every repository, and what to do on a bad day with Cloudflare's own point-in-time recovery for D1 and Durable Objects.
+[Backup and recovery](backup.md) covers exporting a repository whole, with its issues, pull requests and CI history (`pnpm backup`), restoring it on this instance or another, backing up every repository, and what to do on a bad day with Cloudflare's own point-in-time recovery for D1 and Durable Objects.
 
 ## Rotating secrets
 
@@ -201,7 +207,7 @@ A sign-in provider's client secret comes from the provider. Generate a new one t
 
 The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Containers. A container deployed this way runs only an image from the account's own Cloudflare registry, pinned by digest (Cloudflare's [image management](https://developers.cloudflare.com/containers/platform-details/image-management/) docs). It can't pull from Docker Hub or GitHub's registry directly. So:
 
-- **GitHub Actions builds the images** ([.github/workflows/images.yml](../.github/workflows/images.yml)) for `linux/amd64` and publishes them to `ghcr.io/c9r/githost-engine` and `githost-runner`.
+- **GitHub Actions builds the images** ([.github/workflows/images.yml](../../.github/workflows/images.yml)) for `linux/amd64` and publishes them to `ghcr.io/c9r/githost-engine` and `githost-runner`.
 - Each image is tagged `src-<hash>`, a hash of everything its Dockerfile copies at that commit. A commit that doesn't change the engine reuses the engine image built before it, and the image you deploy always matches the code you deploy.
 - **`pnpm selfhost` copies** the image matching your checkout into your account's registry over the registry protocol, with short-lived credentials from `wrangler containers registries credentials`, and pins it by digest. You need no Docker and no GitHub account.
 
@@ -251,9 +257,9 @@ pnpm selfhost --dry-run --host git.example.com
 - **The command waits for `https://<host>` for minutes**: the custom domain is still being set up. Check in the Cloudflare dashboard (Workers & Pages → githost-gateway → Settings → Domains & Routes) that the domain is active and that no other DNS record already uses the hostname. When it's active, rerun `pnpm selfhost`.
 - **A custom domain error at deploy**: the hostname's zone must be on the same account, and nothing else (a DNS record, another Worker) can already own the hostname.
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
-- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In GitHost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI.md](CI.md), *Isolation*).
+- **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In GitHost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI and workflows](../using/ci.md), *Isolation*).
 - **"the instance is still filling its indexes; rerun `pnpm selfhost` to continue"**: the deploy worked, but the sync after it (D1 copies, index backfills after an upgrade) needs more calls than the run's 30-minute setup token allowed. Run the same command again. It deploys the same version with a fresh token and continues where it stopped, and the instance keeps filling on its own in between. The command never reports success before the sync is complete. On a first run, it prints the claim link before stopping.
-- **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [AGENTS.md](AGENTS.md), "Large pushes".
+- **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Working as an agent](../using/agents.md), "Large pushes".
 - **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 
 ## What only a real deploy can prove
@@ -272,7 +278,7 @@ Everything above runs in GitHost's gate except what needs a Cloudflare account. 
 - **Container startup** in production: the engine and runner starting from the copied images, reaching the gateway, and `git clone --depth 1` (the engine path) working.
 - **Rollback** with `wrangler rollback` putting back a version whose containers and Durable Objects behave, and point-in-time recovery of D1 and Durable Objects.
 - **Sign-in round-trips** with real GitHub, Google and OIDC providers, beyond the local mock.
-- **What [DEPLOY.md](DEPLOY.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
+- **What [What a deployment is](deploy.md) already lists:** subrequest counts against real R2, how the edge delivers a large push body, and the anonymous rate limit.
 
 After a first deploy, run the checks in [First real deploy: a staging instance](#first-real-deploy-a-staging-instance). They work on any instance.
 
@@ -354,7 +360,7 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
         - run: id -u; cat /proc/1/environ; ls /data
   ```
 
-  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI.md](CI.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](#troubleshooting).
+  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](#troubleshooting).
 - **Rerun:** `pnpm selfhost --config githost.staging.jsonc` again (it remembers the rest). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
 
 Then work through [What only a real deploy can prove](#what-only-a-real-deploy-can-prove), and write down what you find.

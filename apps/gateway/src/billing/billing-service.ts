@@ -1,4 +1,4 @@
-// Billing's routes in the gateway (docs/API.md "Billing"), all under /api/billing/, all 404
+// Billing's routes in the gateway (docs/api/billing.md "Billing"), all under /api/billing/, all 404
 // unless Stripe is configured (billing-stripe.ts stripeConfig):
 //
 //   POST /api/billing/webhook                    Stripe's events (signed; no githost credential)
@@ -22,7 +22,7 @@ import * as BillingSignature from "./billing-signature";
 /** Stripe's events are tens of kilobytes; anything far larger isn't one. */
 const MAX_EVENT_BYTES = 1 << 20;
 
-/** The events githost applies (docs/DEPLOY.md lists them for the endpoint). Others get 200 and are ignored. */
+/** The events githost applies (docs/selfhost/deploy.md lists them for the endpoint). Others get 200 and are ignored. */
 export const STRIPE_EVENTS = [
   "checkout.session.completed",
   "customer.subscription.created",

@@ -1,4 +1,4 @@
-// Rate limits (docs/API.md, "Rate limits"): GitHub's primary limits per account (and per token
+// Rate limits (docs/api/rate-limits.md, "Rate limits"): GitHub's primary limits per account (and per token
 // beside it), the secondary limit on content-creating writes, and a job token's limit. Counted
 // in the SQLite of the Durable Object the request already calls to authenticate: the caller's
 // Account DO (verify()), or for a job token the Repo DO (policy()). No call of its own.
@@ -13,7 +13,7 @@
 // - A request over a limit is refused and not counted.
 //
 // RATE_LIMITS (a JSON var) overrides the defaults for tests only (tests/api/limits.ts starts its
-// own serve with GITHOST_RATE_LIMITS); production config never sets it (docs/DEPLOY.md).
+// own serve with GITHOST_RATE_LIMITS); production config never sets it (docs/selfhost/deploy.md).
 
 /** "web": page views of the web UI (index.ts UiApi), charged once a page, never shown in the API's headers. */
 export type Resource = "core" | "graphql" | "web";
@@ -116,7 +116,7 @@ export function limitsOf(env: { RATE_LIMITS?: string }): Limits {
 }
 
 // Frozen: version 1 of the Repo and Account DOs' migrations (repo/schema.ts, accounts/account.ts).
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 export function ensureRateTables(sql: SqlStorage): void {
   sql.exec(`
     CREATE TABLE IF NOT EXISTS rate (k TEXT PRIMARY KEY, reset INTEGER NOT NULL, used INTEGER NOT NULL);

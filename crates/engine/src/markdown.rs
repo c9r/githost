@@ -31,8 +31,23 @@ pub fn slug(text: &str) -> String {
 /// Markdown source → sanitized HTML. `resolve` maps a relative URL (as written, without the
 /// `#fragment`) to the URL to emit, or None to leave it as written.
 pub fn render(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>) -> String {
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES;
-    let events: Vec<Event> = Parser::new_ext(src, opts).collect();
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    // A leading `---` YAML block is front matter (docs/ pages carry title and description for
+    // /docs): it's data, not prose, so it isn't shown, as an Astro or Jekyll site wouldn't.
+    let mut meta = false;
+    let events: Vec<Event> = Parser::new_ext(src, opts)
+        .filter(|e| match e {
+            Event::Start(Tag::MetadataBlock(_)) => {
+                meta = true;
+                false
+            }
+            Event::End(TagEnd::MetadataBlock(_)) => {
+                meta = false;
+                false
+            }
+            _ => !meta,
+        })
+        .collect();
     // Heading ids: collect each heading's text and give it a unique slug.
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<Event> = Vec::with_capacity(events.len());
@@ -265,6 +280,14 @@ mod tests {
         assert!(html.contains(r#"<li><label><input type="checkbox" disabled="" checked=""> done</label></li>"#), "{html}");
         assert!(html.contains(r#"style="text-align: center""#), "{html}");
         assert!(html.contains(r#"<code class="language-rust">"#), "{html}");
+    }
+
+    #[test]
+    fn front_matter_is_not_shown() {
+        let html = render("---\ntitle: \"Rate limits\"\norder: 15\n---\n\n# Rate limits\n\nText.\n\n---\n\nMore.\n", &res);
+        assert!(!html.contains("title:") && !html.contains("order"), "{html}");
+        assert!(html.starts_with(r#"<h1 id="user-content-rate-limits">"#), "{html}");
+        assert!(html.contains("<hr>") && html.contains("More."), "{html}");
     }
 
     #[test]

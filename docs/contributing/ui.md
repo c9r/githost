@@ -1,3 +1,9 @@
+---
+title: "UI conventions"
+description: "For anyone building a page in apps/web: page structure, tokens, components, voice, accessibility and the subrequest budget."
+order: 2
+---
+
 # The GitHost UI: conventions, tokens and components
 
 For anyone building a page in `apps/web` (Astro 7.4, server-rendered; React islands only where

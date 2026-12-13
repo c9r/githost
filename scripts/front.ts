@@ -12,7 +12,7 @@
 //
 // Unverified until a deploy: whether Cloudflare's edge hands a Worker the body whole is not
 // documented (its "Full" request body buffering is described for origins), nor whether the
-// deployed runtime pays this per-read cost; docs/DEPLOY.md, "Request bodies", and its
+// deployed runtime pays this per-read cost; docs/selfhost/deploy.md, "Request bodies", and its
 // post-deploy check. This front changes only how the local runtime receives a body, never what
 // the gateway does with it.
 //
@@ -222,7 +222,7 @@ export function startFront({
 // GH_HOST=<host> and reaches https://<host>/api/v3 and https://<host>/api/graphql, which the
 // Worker serves directly; nothing in the gateway knows about this mapping. Absolute-form
 // requests for any other host are refused (403) and never forwarded: the front is not an open
-// proxy. docs/API.md, "gh".
+// proxy. docs/api/gh.md, "gh".
 const GH_LOCAL = "github.localhost";
 // GITHOST_FRONT_REFUSED_LOG=<file>: every refused proxy request (another host, CONNECT) is appended
 // there as a line, so a test (tests/gh) can fail on any attempt to reach beyond the host.

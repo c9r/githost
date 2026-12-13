@@ -2,7 +2,7 @@
 // Object Container API, `ctx.container`). One instance per repository (`getByName(repo)`), so
 // each repository's pack cache stays warm on one container's disk. Locally there is no ENGINE
 // binding; the engine is a native process at ENGINE_URL (scripts/serve.ts), behind the same
-// HTTP interface. See ARCHITECTURE.md, "Engine interface", and docs/DEPLOY.md.
+// HTTP interface. See ARCHITECTURE.md, "Engine interface", and docs/selfhost/deploy.md.
 //
 // The container has no internet access. Its only way out is http://gateway.internal, which
 // the runtime routes to EngineEgress below: the gateway's /internal/packs routes, served with

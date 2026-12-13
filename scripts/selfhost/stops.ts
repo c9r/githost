@@ -1,7 +1,7 @@
-// Required stops, and the version `pnpm selfhost` deployed (docs/SELFHOST.md, "Upgrades").
+// Required stops, and the version `pnpm selfhost` deployed (docs/selfhost/index.md, "Upgrades").
 //
 // A required stop is a release every instance must run before it goes past it: one whose deploy
-// migrates what a later release, its contract, stops being able to read (docs/UPGRADING.md, expand
+// migrates what a later release, its contract, stops being able to read (docs/selfhost/upgrading.md, expand
 // then contract). The contract also can't be undone by deploying older code: it deletes or changes
 // what that code needs (a Durable Object class, say), and Cloudflare can't roll back across a class
 // deletion. So both ways are refused: up past the stop without running it, and down from the
@@ -181,7 +181,7 @@ function downMessage(
 ): string {
   return (
     `this instance runs ${deployed.version}, and ${target.version} is before ${contract}, which removed what older releases need (a Durable Object class, a table). Deploying older code can't undo that, and Cloudflare can't roll back across it.\n` +
-    `  To go back, restore from a point in time before the upgrade (docs/SELFHOST.md, "If an upgrade goes wrong"; docs/BACKUP.md). To stay, check out ${deployed.version} or later.`
+    `  To go back, restore from a point in time before the upgrade (docs/selfhost/index.md, "If an upgrade goes wrong"; docs/selfhost/backup.md). To stay, check out ${deployed.version} or later.`
   );
 }
 

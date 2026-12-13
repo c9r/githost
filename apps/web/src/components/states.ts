@@ -1,6 +1,6 @@
 // How each state looks, by kind (StateLabel, and islands that draw the same labels): a color
 // role, an icon, and the word when it isn't the state's own. Colors mean one thing each
-// (docs/UI.md, "Status"; the matrix is on /-/ui).
+// (docs/contributing/ui.md, "Status"; the matrix is on /-/ui).
 import type { IconName } from "./icons";
 
 export type StateKind = "pull" | "issue" | "review" | "run";

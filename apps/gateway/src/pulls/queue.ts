@@ -1,4 +1,4 @@
-// The merge queue (docs/API.md "Merge queue"; program projects/collab/notebooks/queue.md): GitHub's
+// The merge queue (docs/api/pulls.md "Merge queue"; program projects/collab/notebooks/queue.md): GitHub's
 // shapes. A branch whose protection rule has `merge_queue` merges only through it. A pull request
 // enters (enablePullRequestAutoMerge once it's ready, or enqueuePullRequest), and each entry, in
 // order, gets a group: the commit that merging it onto the group ahead of it (or onto the base's

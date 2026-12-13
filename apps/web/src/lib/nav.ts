@@ -1,7 +1,7 @@
 // Navigation registries: the global sections, the create menu, the avatar menu and the
 // repository tabs. Every entry says whether its page exists (`enabled`); a disabled entry is
 // never rendered, so nothing in the shell leads to a dead end. A stream that ships a page flips
-// its entry to enabled (or makes it conditional) here, in the same landing. docs/UI.md, "Adding a
+// its entry to enabled (or makes it conditional) here, in the same landing. docs/contributing/ui.md, "Adding a
 // repository tab".
 import type { Me, RepoPermissions, Role } from "./api";
 import { viewerCan } from "./can";

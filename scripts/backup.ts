@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `pnpm backup`: export, restore and back up githost repositories (docs/BACKUP.md).
+// `pnpm backup`: export, restore and back up githost repositories (docs/selfhost/backup.md).
 //
 //   GITHOST_URL=https://git.example.com GITHOST_TOKEN=<admin token> pnpm backup <command> …
 //

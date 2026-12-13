@@ -1,4 +1,4 @@
-// Stripe, by fetch (docs/DEPLOY.md "Billing with Stripe"). No SDK: githost makes four calls
+// Stripe, by fetch (docs/selfhost/deploy.md "Billing with Stripe"). No SDK: githost makes four calls
 // (customer, Checkout Session, portal session, subscription read) and verifies one signature, so
 // a few dozen lines of form encoding and WebCrypto are easier to read, count and test than a
 // multi-megabyte client built for Node. Every call is one subrequest, made inside the account's

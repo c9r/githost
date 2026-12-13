@@ -1,5 +1,5 @@
 // The code stream's JSON API for the UI and agents: `/api/repos/:repo/{commits,compare,tree,blob,
-// raw,blame,archive}` (docs/API.md, "Code"). api.ts has already authenticated the caller and
+// raw,blame,archive}` (docs/api/pulls.md, "Code"). api.ts has already authenticated the caller and
 // checked it can read the repository. Each request: Registry 1 (access) + Repo 1 (state) +
 // engine 1, plus Repo 1 for pushedBy where commits are listed, plus R2 1 for archives.
 import { provenanceJson } from "../provenance/shape";
@@ -324,7 +324,7 @@ async function route(
         head: head.oid,
         page: intParam(q.get("page"), 1, 1_000_000) || 1,
         perPage: intParam(q.get("per_page"), 250, 250) || 250,
-        // hl=1: files[] carry per-line highlighting tokens (docs/API.md, "Compare").
+        // hl=1: files[] carry per-line highlighting tokens (docs/api/repositories.md, "Compare").
         hl: q.get("hl") === "1",
       },
     );

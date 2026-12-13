@@ -1,4 +1,4 @@
-// Witnessed versus reported required checks (docs/API.md "Branch protection", required checks'
+// Witnessed versus reported required checks (docs/api/repositories.md "Branch protection", required checks'
 // app_id): a required check with app_id 15368 counts only a check run githost's runner made for
 // a workflow job. An agent with write access posts its own green "gate" check run: under 15368
 // the gate and the merge queue refuse it (blocker required_check_source), under null (any

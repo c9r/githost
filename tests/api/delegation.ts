@@ -1,4 +1,4 @@
-// Delegation (docs/API.md "Delegation"; program projects/platform/notebooks/delegation.md):
+// Delegation (docs/api/record.md "Delegation"; program projects/platform/notebooks/delegation.md):
 // decisions offer approve, feedback and delegate; "let the asker decide" is one step; the final
 // decider is held to the author rule whatever the chain (the author and the author's own Bots;
 // an agent's owner and its sibling agents may approve, and it counts); no role is raised;

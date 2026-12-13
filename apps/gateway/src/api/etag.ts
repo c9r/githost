@@ -1,4 +1,4 @@
-// Validators for conditional requests (docs/API.md, "Conditional requests"): pure functions, CPU
+// Validators for conditional requests (docs/api/v3.md, "Conditional requests"): pure functions, CPU
 // only, so the v3 router and a Durable Object (CI's reads, ci/store.ts) compute the same tags.
 
 /** A weak ETag: base64url of the SHA-256 of `data`, 22 characters. */

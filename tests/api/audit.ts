@@ -62,7 +62,7 @@ export function record(
     ((headers.get("content-type") ?? "").startsWith("text/plain") ||
       status === 406);
   // A conditional request that answered 200 pays its rate limit after the answer: one more call,
-  // its own row, held to the route's ceiling + 1 (docs/API.md "Rate limits").
+  // its own row, held to the route's ceiling + 1 (docs/api/rate-limits.md "Rate limits").
   const k =
     status === 304
       ? `${route} (304)`

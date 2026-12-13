@@ -1,5 +1,5 @@
 // Who may reach a repository, and changing it, through platform's GitHub-shaped API
-// (docs/API.md, "Repository administration"): direct collaborators with our `ref_patterns`
+// (docs/api/v3.md, "Repository administration"): direct collaborators with our `ref_patterns`
 // (the agent scoping: an agent's writes limited to matching refs) and the teams granted it.
 // The only place that knows these shapes. Each call is one subrequest.
 import { ApiError, type Api } from "./api";

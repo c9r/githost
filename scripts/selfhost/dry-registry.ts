@@ -2,7 +2,7 @@
 // token challenge) and for the account's Cloudflare registry (Basic auth, as wrangler uses it), so
 // the image copy runs for real over HTTP. It implements only what copyImage uses, from the OCI
 // distribution spec; agreeing with it proves the copy follows our reading of the spec, not that
-// GHCR or Cloudflare's registry agree (docs/SELFHOST.md, "What only a real deploy can prove").
+// GHCR or Cloudflare's registry agree (docs/selfhost/index.md, "What only a real deploy can prove").
 import { createHash } from "node:crypto";
 import { createServer, type OutgoingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";

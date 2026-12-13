@@ -167,7 +167,7 @@ export const actorOf = (login: string, kind: string, id = 0): EventActor => ({
 });
 
 // Frozen: version 1 of the Repo and Account DOs' migrations (repo/schema.ts, accounts/account.ts).
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 /** Create the event and meta tables (idempotent); call from the Repo DO's constructor. */
 export function ensureEventTables(sql: SqlStorage): void {
   sql.exec(`

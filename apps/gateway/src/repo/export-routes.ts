@@ -1,4 +1,4 @@
-// Export and restore of one repository (docs/BACKUP.md): the routes. Repository admins only (api.ts).
+// Export and restore of one repository (docs/selfhost/backup.md): the routes. Repository admins only (api.ts).
 // Every request makes a fixed number of subrequests (one or two Repo DO calls, at most one R2 call),
 // and no body grows with the repository: rows move in pages of at most PAGE_BYTES, objects one per
 // request (an export streams R2 to the client; a restore takes parts of at most PART bytes).

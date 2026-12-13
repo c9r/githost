@@ -1,0 +1,317 @@
+---
+title: "The record"
+description: "Provenance, the record summary, overlaps and delegation: what githost keeps about who did what, and why."
+order: 7
+---
+
+# The record
+
+## Provenance
+
+For any commit, or any line through blame, GitHost says **who pushed it**, **for whom**, and
+**why**. Author and committer stay claims, as on GitHub; provenance is what GitHost itself saw:
+
+```
+"provenance": {
+  "pushed_by": {"login", "id", "type": "Bot"|"User", "kind": "agent"|"human"|"admin"} | null,
+  "on_behalf_of": {"login", "id"} | null,
+  "chain": [{"login", "id", "type": "User"|"Bot"}],
+  "sessions": [{"url", "via": "trailer"|"push"|"api"|"rebase"|"squash"}],
+  "origin": "<oid>"
+}
+```
+
+- `pushed_by` is the authenticated principal whose push (or merge) first brought the commit in,
+  by account id. `on_behalf_of` is that agent's owner (the person or organization it acts for),
+  by id; null for a person acting for themselves. `chain` is the agent's creators at the time,
+  nearest first, ending at a person (`[]` for a person, a root agent, or a commit recorded before
+  chains were kept); the ref log (`GET /api/repos/:repo/log`) has it on each update too. Nothing in a commit (author, committer,
+  trailers) can set any of them.
+- `sessions` say why: links to the agent sessions that produced the commit. `origin` (a server
+  rebase only) is the commit this one was rewritten from.
+- `null` pushed_by: the commit came in before GitHost kept records, or by a path that records
+  no pusher.
+
+**Session URLs are visible to everyone who can read the repository**, including anonymous
+readers of a public one, exactly like a commit message. Don't put anything private in one; keep
+private transcripts behind your own authentication. GitHost never fetches a session URL.
+
+### Attaching a session
+Three ways, each shown with its `via`:
+- **A trailer** (`trailer`), in the commit message's last paragraph, as git trailers go:
+  `Agent-Session: https://…` (key case-insensitive; at most 8 per commit). It's part of the
+  object, so it travels with the commit everywhere, including forks and plain `git log`. An
+  invalid trailer is ignored, and the push says how many: `remote: provenance: sessions_ignored=N`.
+- **A push option** (`push`): `git push -o session=<url>` (given twice, the last wins) applies
+  to every commit the push brings in, and is recorded on the push's ref updates. An invalid one refuses the whole push
+  (`remote: session: …`, every ref rejected): nothing moves.
+- **The API** (`api`): `POST /api/v3/repos/{owner}/{repo}/provenance/sessions`
+  `{"commits": [<sha>, …≤100], "session": "<url>"}` → 201 `{session, via, commits}`.
+
+A commit's stored session (push option or API) is **write-once**: the first push that carried
+one sets it, and the API attaches only while there is none. A push option lands only on commits
+that push brought in first, or that its own pusher (the same account) brought in earlier: a pack
+can carry commits GitHost already has, and another writer's push can't attach a session to them. A trailer adds a session whatever
+is stored. Push-option and API sessions belong to the objects GitHost received: a local
+`git rebase` makes new commits without them, so **use the trailer if your history gets
+rewritten** (git keeps messages through a rebase).
+
+Attaching needs `contents: write`; and for **every** listed commit the caller must be its
+recorded pusher, that pusher's owner, or a repository admin, and the commit must have no stored
+session yet. Otherwise nothing is applied: 403 (not yours) or 422 (already has one, unknown, or
+an invalid URL), with `commits` naming the commits at fault. Readers get 403, outsiders 404.
+
+### Merges carry sessions
+- **Squash:** the squash commit's message gains one `Agent-Session:` trailer per distinct session
+  of the squashed commits' trailers and of the pull request's stored sessions (push option, API):
+  at most 20, then one `Agent-Session-Truncated: true`. This is how GitHub appends `Co-authored-by`. So the
+  session follows the change through plain git too (`git log`, any blame), not only through
+  GitHost. The squash commit shows them with `via: "squash"`; its `pushed_by` is the merger.
+- **Rebase:** each new commit keeps its original's message (so its trailers), and its stored
+  session is copied with `via: "rebase"` and `origin` set to the original commit. `pushed_by` is
+  the merger.
+- **Merge commit:** the original commits stay in history, so blame reaches them and their
+  provenance.
+
+### Valid session URLs
+`http:` or `https:` only; at most 2048 bytes; no whitespace or control characters; no user or
+password; and nothing secret-looking in the query or fragment: no parameter named like a secret
+(`token`, `key`, `secret`, `sig`, `signature`, `password`, `passwd`, `auth`, `access_token`,
+`credential`, also as a suffix: `api_key`, `X-Amz-Signature`, `clientSecret`), and no long
+random-looking value (32+ characters of `[A-Za-z0-9+/=_.-]` mixing three of lower case, upper
+case, digits and symbols, or 40+ hex digits; a UUID is fine). Stored and shown normalized (the
+WHATWG URL serialization). The engine and the gateway apply one rule, tested against one vector
+file (`tests/vectors/session-urls.json`).
+
+### Where it shows
+- `GET /api/v3/repos/{owner}/{repo}/commits`, `…/commits/{ref}`, and `/api/repos/:repo/commits`:
+  each commit's `provenance` (beside `pushed_by` / `pushedBy`, unchanged). No added subrequest.
+- `GET …/pulls/{n}/commits` (v3 and `/api`): each commit's `provenance` (one more Repo DO call).
+- Blame (`GET /api/v3/repos/{owner}/{repo}/blame/{path}` and `/api/repos/:repo/blame`): each
+  `commits[oid]` has `provenance`, joined in one Repo DO call over the distinct commits shown, at
+  most 2000 (past that, `provenance_truncated: true` and the rest have no `provenance`; use
+  `ranges` to ask for the lines you need).
+- A pull request (`GET …/pulls/{n}`; not the list): `provenance: {sessions: [{url, via, pushed_by:
+  {login, id}}], agents: [{login, id, on_behalf_of}], truncated}`: the sessions of pushes to its
+  head branch since it opened (≤20; then `truncated`) and of API attachments to its head commit,
+  and the agents that pushed the branch (≤20, from the push that made its first head on; at most
+  the 200 updates after it are read).
+- `GET /api/v3/repos/{owner}/{repo}/provenance/{ref}`: one commit's provenance without the
+  commit, `{sha, commit_url, pushed_by, on_behalf_of, sessions, origin?}` (≤5 subrequests). Reading
+  provenance follows reading the commit (`contents: read`): readers see it; outsiders get 404.
+- The `push` event and webhook (GitHub's `PushEvent`; `pusher` unchanged) gain `provenance:
+  {pushed_by, on_behalf_of, session, sessions, sessions_truncated}`: the push's option and its
+  new commits' trailer sessions (≤20). The feed's `ref.updated` rows (`/api/events`,
+  `/api/repos/:repo/events`) carry `agent_id`, `on_behalf_of`, `session` and `sessions`, and
+  `GET /api/repos/:repo/log` rows carry `agent_id`, `on_behalf_of` and `session`. The acceptance
+  log (`/acceptance/repos/<name>/log`) is unchanged: exactly `agent, ref, old, new`.
+- Each attachment by API emits a `provenance` event (`action: "session_attached"`, the actor,
+  `session`, `commits`) in the repository's events, the feed and webhooks (subscribe to
+  `provenance`, or `*`).
+
+Bounds: 8 trailers per commit; 20 distinct trailer sessions per push; 20 sessions per pull
+request; 2000 commits per blame join; 100 commits per attach.
+
+## The record summary (ours; GitHub has none)
+
+A program's repository says where it stands in ordinary files: a status document, a folder per
+project, notes. The record summary reads them in one bounded request, for the Record home and for
+agents. Only a repository with a `.githost/` folder on its default branch has one. Its places come
+from `.githost/config`, a strict subset of YAML:
+
+```yaml
+status: STATUS.md        # the status file name (or a list, tried in order), at the root and in each project
+plan: PLAN.md            # the plan file name (or a list), the same way
+projects: [projects/]    # folders whose subfolders are projects
+```
+
+A missing key leaves its section out (`null`), with no defaults and no guessing. A config that
+doesn't parse leaves every place out, and `config_error` names the line. Unknown keys are kept.
+
+**When it's computed.** The engine computes the summary after ref updates, never on a read. The
+first update arms a pass 1.5 s ahead, and later updates in that window ride along. The summary
+trails a push by a second or two, and `computed_at` says when it was built. A repository that had branches before
+records existed (an upgrade, a restore) is computed on its first read, which answers `pending`. Every walk is capped,
+so a large repository gets a partial answer (`capped`, `branches_truncated`, a null `last`), never
+a slow one.
+
+**Dot-directories never show.** Nothing under a directory whose name starts with `.` (`.claude/`,
+`.githost/`) is a note, and a commit that changes only such directories at the root isn't
+activity: a program keeps private files there.
+
+**Who.** Authors are commit authors, never the pusher: on a mirror the pusher is the sync
+identity. An author is `{"login", "name", "email", "kind", "owner"}`. `login` is the account the
+email claims: `<name>@agents.invalid`, this host's noreply addresses, or `<login>@githost`, else
+null. `kind` is `"agent"`, `"human"` or `"unknown"`, and `owner` is the person an agent acts for.
+The login is read from the commit's email, which anyone can write into a commit: like GitHub's
+author mapping, it is spoofable, for display only, and never used for access (provenance is the
+verified record of who pushed).
+Merge commits are left out of `last` and `authors` (the work is the merged commits'), but are
+activity, with `"merge": true`.
+
+### `GET /api/repos/:repo/record`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most), whatever the repository's size. 404 when the default branch has no `.githost/`.
+
+```ts
+type Who = { login: string | null; name: string; email: string; kind: "agent" | "human" | "unknown"; owner: string | null };
+type Commit = { sha: string; subject: string; date: string /* ISO 8601, author date */; author: Who; merge?: true };
+type Record = {
+  places: { status: string | null; plan: string | null; projects: string[] };   // as .githost/config gives them (the first name of a list)
+  config_error: string | null;
+  pending: boolean;            // true until the first compute: everything else is empty
+  computed_at: number | null;  // ms
+  ref: string | null;          // the default branch, "refs/heads/main"
+  built_from: string | null;   // the commit the views were computed at
+  status: { path: string; markdown: string /* ≤ 64 KiB */; truncated: boolean; last: Commit | null } | null;
+  plan: { path: string; heading: string } | null;            // the root's plan file and its first heading
+  projects: {                  // ≤ 12, most recently active first (its last, below); null without `projects:`
+    name: string; path: string;                     // "platform", "projects/platform"
+    status_line: string | null;                     // ≤ 200 chars: the first line of its status file that isn't empty, a heading or a byline (*…*, (…))
+    plan: { path: string; heading: string } | null; // its plan file, if it has one
+    last: Commit | null;                            // its newest non-merge commit touching <path>, on the default branch or project/<name>
+    authors: Who[];                                 // distinct authors of those commits (its last 20 on each), ≤ 5, newest first
+    branch: { name: string; sha: string; ahead: number; behind: number; capped: boolean;   // project/<name>, against the default branch
+              last: Commit;                         // the branch's newest non-merge commit of its own (else its tip)
+              status_line: string | null } | null;  // its status line from the branch
+  }[] | null;
+  notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
+  branches: { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Commit }[];  // ≤ 100: the default first, then the newest
+  branches_total: number;
+  branches_truncated: boolean;
+  activity: (Commit & { branch: string })[];   // ≤ 30, newest first, across branches (gh-readonly-queue/* left out)
+  for_you: { path: string; branch: string; project: string | null; line: number; text: string;
+             last: Commit | null }[];   // ≤ 50, the repository's administrators only (others: [])
+};
+```
+
+`ahead` and `behind` count non-merge commits (merging the default branch into a branch is not
+the branch's work), walking at most 1000 each way (`capped`). An activity row's `branch` is the default
+branch for its recent history, else the first branch whose walk reached the commit.
+
+**For you.** The owner's list is written, not guessed: the lines under a heading "For you"
+("For the owner", as older files say, too; any level, any case), up to the next heading of the same or a higher level, in the status and
+plan files at the root and in each project. A project's files are read from `project/<name>`
+when that branch exists, since that's where its status is fresh. List markers are dropped, and
+blank lines and fenced code are skipped. An answered ask leaves when its line does. `last` is the
+file's last change where the summary knows it (the root's status document, the project's last),
+else null.
+
+## Overlaps: who else is changing these files (ours; GitHub has none)
+
+Two agents changing the same file learn of each other when they push, before either opens a pull
+request. Overlap is information: it never refuses a push and never calls anything a conflict.
+
+**What counts.** Each push to a branch (not the default branch, not the merge queue's
+`gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
+changes. A path counts when the pushed tip differs there from the old tip *and* from the default
+branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
+the branch's. A new branch is compared with the default branch's tip. A push that sets a path back
+to the default branch's version drops it. The engine reads trees only, up to **200** paths per
+pushed branch and **21** branches per push, within a fixed budget; past that budget the push's
+paths are unknown and nothing is recorded for it, never a wrong list. Paths add up across a branch's
+pushes, up to **1,000**. They go when the branch is deleted, when its pull request is merged or
+closed, or after **30 days** without a push.
+
+**Measured against the pull request's base.** Once a branch has an open pull request, its paths are
+what the pull request changes: the paths from the merge base of its base and its head to its head,
+up to **1,000** in path order. The pull request's code owners pass measures them each time its head
+moves (in the same engine call, so it costs nothing more), and they replace the branch's paths,
+seconds after the push. A branch cut from `stable` with a pull request into `stable` stops counting
+`stable`'s own divergence from the default branch, so a third branch that changes only that
+divergence overlaps `stable` but not it. Branches stacked with no pull request between them are
+still measured against the default branch.
+
+A branch and the base of its open pull request are one line of work, not an overlap: a branch cut
+from `stable` carries `stable`'s changes, so the two are never reported to each other (at push, in
+events, by `GET …/overlaps?ref=`, or on the pull request page), whichever way round. Other branches
+built on each other without a pull request between them still show; each check looks up at most
+50 other branches.
+
+**At push.** Each pushed branch whose push changed paths that other active work also changes gets
+up to 3 `remote:` lines, newest other push first, then one line with the rest and a link to a page
+a person can open from the terminal: the newest other work's pull request (its files), or that
+branch compared with the default branch when it has none:
+
+```
+remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics, pushed 2 h ago
+remote: …and 4 more files. 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
+```
+
+The lines cover the paths *this push* changed, so a later push that touches other files doesn't
+repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
+and on its pull request's page. "for alice" names an agent's owner; people are named alone.
+
+The second pusher always learns at push. The first learns from the event below. The lookup reads
+the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
+
+**Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
+- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the *other* branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
+- `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
+
+Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
+gets `collab.overlap` too. People see them in the feed (`/api/events`, `/api/repos/:repo/events`)
+and on the pull request page, not as notifications.
+
+### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
+
+Needs `contents: read`. Takes `ref` (a branch name as typed, `agents/intern-bot/tiles`, or a whole ref, `refs/heads/…` or `refs/pull/<n>/head`; either may be percent-encoded), which
+lists other work sharing paths with that ref, or `path`, which lists every active branch changing
+that path, or both. One of them is required: without either the answer is `422`. Newest push
+first, at most 50 rows:
+
+```json
+[{"path": "src/geocode.ts", "ref": "refs/heads/fix/diacritics", "branch": "fix/diacritics",
+  "pull_request": {"number": 11, "url": "…/pulls/11", "html_url": "…/pull/11"},
+  "agent": {"login": "builder-7", "type": "Bot"}, "on_behalf_of": {"login": "alice"},
+  "pushed_at": "2026-12-12T10:04:00Z"}]
+```
+
+`agent` changed the path there last. `on_behalf_of` is whom an agent works for, or `null`.
+`pull_request` is the branch's open pull request, or `null`. One Repo DO call. Ask it before
+starting work: "who else is on src/geocode.ts?"
+
+The pull request page bundle (`GET …/pulls/{n}/page`) carries the same facts for the pull request's
+own paths as `overlaps`, grouped by branch (`{ref, branch, pull_request, agent, on_behalf_of,
+pushed_at, paths}`), from the read it makes anyway. The page shows them as "Also changing these
+files".
+
+## Delegation (`/api/v3/repos/{owner}/{repo}/decisions`, a GitHost extension)
+
+Wherever GitHost puts a decision to someone (a merge, a review, a fork run's approval, an agent's question), they have three equal answers: **approve**, **send feedback**, or **delegate** it to someone whose judgment they trust. "Let the asker decide" is one step (`"to": "@asker"`). The decision is attributed to whoever makes it, under the chain of delegations, and recorded everywhere.
+
+**Delegation never bypasses protection** (`canDecide` in `auth/can.ts`):
+- Only the current **holder** acts, matched by account id (a re-registered login is someone else).
+- The final decider is checked against the **author rule** whatever the chain: the change's author, and Bots the author owns, can't approve it, delegated or not (a person doesn't approve their own work through their own agent). A Bot's owner is matched by account id where both ids are kept (a re-registered login is someone else), and by login only on rows from before. The same rule holds for direct reviews and fork-run approval.
+- **An agent's owner may approve the agent's work, and it counts** toward required approvals: a person's review of their agent's change is the review that matters most. Agents with the same owner may review each other; they are different principals. Whether a repository wants more than that (two approvals, a code owner, a merger who approved) is its protection's to say.
+- **No role is raised:** a merge or run approval needs the decider's own write access; a review approval without write is recorded with `counts: false`.
+- A decision is delegated at most 3 times, never back to someone already in the chain; anyone who delegated it can **take it back** while it is open.
+- An approved merge decision is for the head it approved, on the base it was approved for: a new commit, or a push by someone without write access, turns its auto-merge off and opens the decision again; auto-merge checks the approval again at the merge itself, so a retarget in between refuses it.
+- **Run approval:** a fork's run held for approval asks a `run_approval` decision of the repository's personal owner, else its first admin or writer; it can be delegated like any other. Approve the run itself (`POST …/actions/runs/{id}/approve`, which sends it to the runner); that settles the decision as the approver, with its chain. Approving it through `/decisions` answers 409. The pull request's author and the author's own Bots can't approve its run (403), delegated or not.
+- **Code owners' reviews can't be delegated yet:** under `require_code_owner_reviews`, an approval satisfies an owner set only when the approver is in it, so a code owner's review delegated to someone outside the set doesn't satisfy it. The delegate's approval still counts toward the review count.
+- The merge gate's reasons cite the chain: a counted approval as `kim (delegated by lee)`, one that doesn't count on this base as "not counted on main: …".
+- **Not yet:** GraphQL reviews don't carry `delegated_by` (REST does).
+- There are no standing rules: to hand someone a kind of decision for good, request their review, name them in CODEOWNERS, or say so in AGENTS.md.
+
+**The Decision:**
+```json
+{ "id": 7, "kind": "merge", "subject": {"type": "PullRequest", "number": 12, "title": "…", "url": "…"}, "ref": "refs/heads/main",
+  "question": null, "state": "open", "asked_by": {user}, "asked_of": {user}, "holder": {user},
+  "chain": [{"from": {user}, "to": {user}, "note": "you know this code", "at": "…"}],
+  "delegated_by": [{user}], "decided_by": null, "decided_at": null, "note": "…", "counts": null,
+  "author": {"login": "builder-7"}, "created_at": "…", "updated_at": "…",
+  "viewer": { "approve": {"allowed": true, "counts": true}, "feedback": {"allowed": true},
+              "delegate": {"allowed": true, "asker": {user}, "suggested": [{user}, …≤5]}, "take_back": {"allowed": false} } }
+```
+`kind`: `review`, `merge`, `run_approval`, `ask`. `state`: `open`, `approved`, `feedback`, `taken_back`. `viewer` is what the caller may do, so a UI can say before delegating whether the delegate's approval will count.
+
+| Method and path | What | Calls |
+|---|---|---|
+| `GET …/decisions?state=open\|closed\|all&for=@me\|<login>&kind=&subject=&per_page=&page=` | list (≤100 a page, newest first, `x-total-count`); ETag, so an unchanged poll is a 304 | 4 |
+| `GET …/decisions/{id}` | one decision | 4 |
+| `POST …/decisions` `{kind: "merge"\|"ask", subject, asked_of, question?}` | ask (needs issues write). Approving a merge turns on auto-merge **as the decider**; the merge gate still applies. | 4 (+1 in the DO) |
+| `POST …/decisions/{id}` `{action: "approve"\|"feedback"\|"delegate"\|"take_back", to?, note?}` | act; `to` is a login or `"@asker"` | 4 (+≤1 in the DO) |
+
+Errors: 403 (not yours to make, the author rule, a missing role), 409 (already decided), 422 (a cycle, a 4th hop, an unknown or revoked delegate). "+1 in the DO": naming someone new (a delegate, an addressee) makes one Account DO call inside the Repo DO, reported in `x-githost-do-subrequests`.
+
+**Events:** `decision` with `action` `asked`, `delegated`, `decided`, `taken_back`, and `decision`, `actor_id`, `on_behalf_of` (the first delegator), `chain` and `note`. They reach the index feed (`/api/repos/:r/events?types=decision`), webhooks (event `decision`), notifications (the new holder with reason `delegated`; delegators when it is decided), and the issue or pull request timeline (`decision_asked`, `decision_delegated`, `decision_decided`, `decision_taken_back`).

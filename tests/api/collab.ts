@@ -1,4 +1,4 @@
-// Issues and pull requests (docs/API.md "Issues" and "Pull requests"), run by tests/api/run.ts.
+// Issues and pull requests (docs/api/pulls.md "Issues" and "Pull requests"), run by tests/api/run.ts.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {

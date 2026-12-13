@@ -1,4 +1,4 @@
-// The merge queue end to end (docs/API.md "Merge queue"; src/pulls/queue.ts): two agents' pull
+// The merge queue end to end (docs/api/pulls.md "Merge queue"; src/pulls/queue.ts): two agents' pull
 // requests to a branch with a required check enter its queue through gh's mutation
 // (enablePullRequestAutoMerge), the queue builds their groups on gh-readonly-queue refs, the
 // test plays CI on each group's head, and they land in order, with nobody editing a table. Then

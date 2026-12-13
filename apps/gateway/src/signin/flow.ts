@@ -1,4 +1,4 @@
-// The browser side of signing in with a provider (docs/SIGNIN.md):
+// The browser side of signing in with a provider (docs/selfhost/signin.md):
 //
 //   POST /signin/<provider>            start: a signed flow cookie (state, nonce, PKCE verifier,
 //                                      intent), then a redirect to the provider

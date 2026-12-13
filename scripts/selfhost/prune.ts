@@ -1,4 +1,4 @@
-// Resources a release no longer uses (docs/SELFHOST.md, "Upgrades"): D1 databases and queues the
+// Resources a release no longer uses (docs/selfhost/index.md, "Upgrades"): D1 databases and queues the
 // instance used before and the current template doesn't name. Listed after every successful run;
 // deleted only with --prune, after a confirmation. Nothing is matched by prefix, so another
 // instance's resources in the same account (githost-staging-* beside githost-*) are never

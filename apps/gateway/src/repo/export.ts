@@ -1,4 +1,4 @@
-// Export and restore of one repository (docs/BACKUP.md): the Repo DO's side.
+// Export and restore of one repository (docs/selfhost/backup.md): the Repo DO's side.
 //
 // Export: `exportStart` fixes one consistent moment without copying the repository. In one
 // transaction it records each exported table's highest rowid and installs triggers, so that from
@@ -25,7 +25,7 @@ import {
 } from "../migrate";
 import { r2Layout } from "../layout";
 
-/** The export format (docs/BACKUP.md). Bumped only for a change old readers can't follow. */
+/** The export format (docs/selfhost/backup.md). Bumped only for a change old readers can't follow. */
 export const EXPORT_FORMAT = 1;
 /** Most bytes of rows one page carries, either way. */
 export const PAGE_BYTES = 4 << 20;

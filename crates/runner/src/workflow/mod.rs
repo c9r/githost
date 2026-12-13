@@ -1,4 +1,4 @@
-//! Workflow files: the documented GitHub Actions subset (docs/CI.md), parsed into a model the
+//! Workflow files: the documented GitHub Actions subset (docs/using/ci.md), parsed into a model the
 //! runner executes. Parsing checks structure and every `${{ }}` expression's syntax up front, so
 //! a broken file fails at once with its line, not halfway through a run.
 

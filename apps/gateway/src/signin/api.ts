@@ -1,4 +1,4 @@
-// The sign-in API (docs/API.md "Sign-in"): what the sign-in pages show, a person's linked
+// The sign-in API (docs/api/auth.md "Sign-in"): what the sign-in pages show, a person's linked
 // identities, and an administrator's join policy and invites. One Registry call each.
 //
 //   GET    /api/instance (= /api/signin)        the instance's public facts (no credential): its name,

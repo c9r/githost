@@ -1,4 +1,4 @@
-// Branch protection rules (docs/API.md "Branch protection"): GitHub's classic rule, held per ref
+// Branch protection rules (docs/api/repositories.md "Branch protection"): GitHub's classic rule, held per ref
 // pattern in the Repo DO. The set of protected patterns stays platform's `access_meta.protected`
 // (auth/can.ts refuses direct writes to them); this table holds each pattern's settings. A
 // protected pattern without a row has the migrated rule, which is exactly the behaviour
@@ -67,7 +67,7 @@ export interface Rule {
   mergeQueue: QueueConfig | null;
 }
 
-/** GitHub's ruleset rule `merge_queue`, its seven parameters (docs/API.md "Merge queue"). */
+/** GitHub's ruleset rule `merge_queue`, its seven parameters (docs/api/pulls.md "Merge queue"). */
 export interface QueueConfig {
   /** check_response_timeout_minutes (1–360): a group's required checks must finish within it. */
   timeout: number;
@@ -111,7 +111,7 @@ export const MIGRATED: Rule = {
 // ---- storage (called inside the Repo DO) ----
 
 // Frozen: version 1 of the Repo DO's "protection" migrations (repo/schema.ts).
-// Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
+// Change these tables with a new migration there, never here (src/migrate.ts, docs/selfhost/upgrading.md).
 export const PROTECTION_SCHEMA = `
   CREATE TABLE IF NOT EXISTS protection (
     pattern TEXT PRIMARY KEY,

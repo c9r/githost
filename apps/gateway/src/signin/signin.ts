@@ -1,4 +1,4 @@
-// The signin aspect's types (docs/SIGNIN.md): external identities linked to person accounts,
+// The signin aspect's types (docs/selfhost/signin.md): external identities linked to person accounts,
 // invites, and the instance's sign-in settings. Its tables live in the Registry DO's SQLite
 // (signin-sql.ts), read only on sign-in callbacks and settings pages.
 

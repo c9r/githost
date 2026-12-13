@@ -13,7 +13,7 @@ export const PART = 64 << 20;
 /**
  * The R2 key of a pack. Temporary fetch packs (`<repo>/fetch-<id>.pack`, written by the engine
  * for one response) live under `tmp/`, where an R2 lifecycle rule expires any a failed
- * response left behind (docs/DEPLOY.md).
+ * response left behind (docs/selfhost/deploy.md).
  */
 export const packKey = (key: string) =>
   /\/(fetch|archive)-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`;

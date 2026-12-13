@@ -132,7 +132,7 @@ function inboxBaseline(sql: SqlStorage): void {
     sql.exec("ALTER TABLE threads ADD COLUMN actor TEXT");
 }
 
-/** This class's schema migrations, in the order they apply. Append only (docs/UPGRADING.md). */
+/** This class's schema migrations, in the order they apply. Append only (docs/selfhost/upgrading.md). */
 export const INBOX_MIGRATIONS: readonly Migration[] = [
   baseline("inbox", (s) => inboxBaseline(s.sql)),
   { aspect: "inbox", version: 2, name: "threads-age", sql: inbox0002 },
@@ -143,7 +143,7 @@ export const INBOX_MIGRATIONS: readonly Migration[] = [
   { aspect: "inbox", version: 6, name: "retired-mention", sql: inbox0006 },
 ];
 
-/** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/RETENTION.md). */
+/** A thread goes 5 months (152 days) after its last update, read or not, as on GitHub (docs/selfhost/retention.md). */
 export const THREAD_KEEP_MS = 152 * 86_400_000;
 
 /** One page of threads past the window, oldest first by updated_at (src/retention.ts). */

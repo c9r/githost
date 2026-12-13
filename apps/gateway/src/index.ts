@@ -511,7 +511,7 @@ export default handler;
 /**
  * The web UI's way in (apps/web's `API` service binding names this entrypoint): the same
  * handler, but its /api/v3 and /api/graphql calls are the UI rendering pages for a signed-in
- * person, not an API client, so they aren't rate limited (docs/API.md "Rate limits"). A named
+ * person, not an API client, so they aren't rate limited (docs/api/rate-limits.md "Rate limits"). A named
  * entrypoint is reachable only through a service binding, never from outside, so nothing a
  * client sends can claim it.
  */

@@ -1,5 +1,5 @@
 // `/api/v3/repos/:owner/:repo/decisions[...]`: decisions and delegation, a githost extension
-// (program repository, projects/platform/notebooks/delegation.md; docs/API.md "Delegation").
+// (program repository, projects/platform/notebooks/delegation.md; docs/api/record.md "Delegation").
 //
 // Subrequests: authorize() (≤3) + 1 Repo DO call = 4 on every route. Inside the Repo DO, an act
 // that names a new principal (a delegate, an ask's addressee) makes at most one Account DO call

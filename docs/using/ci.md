@@ -1,3 +1,9 @@
+---
+title: "CI and workflows"
+description: "GitHub Actions-compatible workflows: exactly which part of the syntax githost runs, and how runs, checks and logs work."
+order: 60
+---
+
 # CI: GitHub Actions-compatible workflows
 
 GitHost runs `.github/workflows/*.yml` (and `*.yaml`, not in subdirectories) on pushes, pull
@@ -171,7 +177,7 @@ with `..` or absolute paths are refused. A re-run attempt sees, per name, the ne
 of any attempt of the run, so re-running failed jobs still downloads what the jobs carried
 over uploaded.
 
-Artifacts are listed, downloaded and deleted through the API (`docs/API.md`, *Artifacts*);
+Artifacts are listed, downloaded and deleted through the API ([Artifacts](../api/ci.md#artifacts));
 they expire after their retention period.
 
 ### Caches
@@ -210,13 +216,13 @@ and nothing a pull request saves is seen by any branch or other pull request.
 **Size.** A repository's caches hold at most 10 GiB in all (`PATCH …/actions/cache/usage-policy`
 sets less). Saving reserves its size first: the least recently used entries are evicted to make
 room, or the save is refused if it can't fit. Entries are listed and deleted through the API
-(`docs/API.md`, *Caches*).
+([Caches](../api/ci.md#caches)).
 
 **Unfinished uploads.** An entry is written as an R2 multipart upload. One the runner never
 completes or aborts (a runner killed mid-save) stops holding cache space after 6 hours. Its
 uploaded parts are removed by R2 itself: every bucket starts with a lifecycle rule that aborts
 incomplete multipart uploads 7 days after they start. GitHost relies on that rule and has no
-sweep of its own, so keep it on the production bucket (`docs/DEPLOY.md`).
+sweep of its own, so keep it on the production bucket ([What a deployment is](../selfhost/deploy.md)).
 
 ### Expressions
 
@@ -266,14 +272,13 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).
 - It works only while the job runs: refused once the job completes, is cancelled, or a newer
   attempt starts, and after 24 hours in any case. It is masked in every log byte.
-- Its API calls are rate-limited per job: 1,000 an hour (`docs/API.md`,
-  *Rate limits*). Past it, calls get GitHub's 403 with `X-RateLimit-Remaining: 0`
+- Its API calls are rate-limited per job: 1,000 an hour ([Rate limits](../api/rate-limits.md)). Past it, calls get GitHub's 403 with `X-RateLimit-Remaining: 0`
   until the window resets.
 - Use it as `Authorization: Bearer <token>`, or with git over HTTP as Basic with any user name
   (`x-access-token`).
 - Its `/api/v3` and `/api/graphql` calls from workflow steps are rate limited **per job, 1,000 an
   hour** (GitHub's GITHUB_TOKEN figure), with GitHub's `X-RateLimit-*` headers and a 403 past it
-  ([docs/API.md, "Rate limits"](API.md#rate-limits)). Git with it is never limited, and neither are
+  ([[Rate limits](../api/rate-limits.md#rate-limits)](../api/rate-limits.md#rate-limits)). Git with it is never limited, and neither are
   the runner's own calls (`/internal/ci/*`).
 - Its ref updates are logged under `github-actions`, and like GitHub, what it pushes or
   opens **starts no workflow runs** (so a job can't trigger itself in a loop).
@@ -287,7 +292,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 - `$GITHUB_STEP_SUMMARY` (markdown) is collected from every step, masked like the log, and
   stored as the job's summary, at most 1 MiB (cut with a note saying so; a single step
   writing more than 1 MiB has its summary dropped with a warning, as on GitHub). The job's
-  JSON gives `summary_url` (`docs/API.md`).
+  JSON gives `summary_url` ([Actions, checks and statuses](../api/ci.md)).
 - Workflow commands on stdout or stderr: `::add-mask::`, `::group::` / `::endgroup::`,
   `::error`, `::warning`, `::notice`, `::debug` (with `file`, `line`, `endLine`, `col`,
   `endColumn`, `title`), `::stop-commands::`, and the deprecated `::set-output`. `::set-env` and
@@ -298,7 +303,7 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
   one without a `file` is on `.github` line 1. Columns are kept only on a single line. A message
   is cut at 4 KiB. The runner sends them with the job's status, at most 50 at a time.
   A job keeps at most 1000; the rest are counted in `output.annotations_count`, not stored.
-  They show through the checks API (`docs/API.md`) and on the pull request's Files tab, under
+  They show through the checks API ([Actions, checks and statuses](../api/ci.md)) and on the pull request's Files tab, under
   their line where the diff has it.
 - Environment: `CI`, `GITHUB_ACTIONS`, the `GITHUB_*` variables GitHub sets (including
   `GITHUB_EVENT_PATH`), `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME`, `RUNNER_TEMP`,
@@ -411,7 +416,7 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 
 ## The gateway's side: runs, checks, logs, API
 
-API reference: [API.md](API.md#actions-checks-and-statuses-ci); for agents: [AGENTS.md](AGENTS.md).
+API reference: [Actions, checks and statuses](../api/ci.md); for agents: [Working as an agent](agents.md).
 
 ### What starts a run
 
@@ -493,7 +498,7 @@ A job's log and its annotations are kept 90 days after the job completes, as on 
 repository can shorten that with `PUT …/actions/permissions/artifact-and-log-retention`
 `{"days"}`, which also caps new artifacts' `retention-days`. After that the log answers `410`,
 the job says when it expired (`log.expired_at`), and the check run keeps its conclusion, title
-and summary, with how many annotations it had (docs/RETENTION.md). Rows for expired artifacts and
+and summary, with how many annotations it had ([How long things are kept](../selfhost/retention.md)). Rows for expired artifacts and
 evicted caches go 90 days after they ended. A check run's `output.text`, and a job's `steps` when they're
 over 8 KB, move to R2 90 days after it completes. A `GET` of the job or check run still returns
 them, and lists leave them out.
@@ -552,4 +557,4 @@ one of their runs hasn't completed yet or they were taken in the last 10 minutes
 Further runs wait as `queued`, and the run shows `waiting: this repository already has 20
 dispatches in progress`. They start as earlier ones finish. They still fail if they wait 6 hours,
 like a run no runner takes. The operator sets the number with `CI_MAX_INFLIGHT_DISPATCHES`
-(`docs/DEPLOY.md`); `0` means no limit.
+([What a deployment is](../selfhost/deploy.md)); `0` means no limit.
