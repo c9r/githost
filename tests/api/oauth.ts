@@ -53,12 +53,14 @@ type ListedTool = {
   annotations?: Record<string, unknown>;
 };
 type ToolOut = {
-  result?: {
-    isError?: boolean;
-    content: { text: string }[];
-    structuredContent: Record<string, unknown>;
-  };
-  error?: { code: number; message: string };
+  result?:
+    | {
+        isError?: boolean | undefined;
+        content: { text: string }[];
+        structuredContent: Record<string, unknown>;
+      }
+    | undefined;
+  error?: { code: number; message: string } | undefined;
 };
 
 /** The note's tool names, in tools/list's order (mcp/tools.ts CONNECTOR_TOOLS). */
@@ -482,7 +484,8 @@ export async function run(t: Helpers): Promise<void> {
     args: Record<string, unknown>,
     headers: Record<string, string> = {},
   ) => {
-    const r = await call<ToolOut>("POST", "/mcp", {
+    // Null when the body isn't JSON (an event stream, an error page): the checks then say so.
+    const r = await call<ToolOut | null>("POST", "/mcp", {
       auth,
       headers: {
         "content-type": "application/json",
@@ -497,6 +500,8 @@ export async function run(t: Helpers): Promise<void> {
       }),
     });
     eq(r.status, 200, `tools/call ${name}: ${r.text.slice(0, 200)}`);
+    if (r.json === null)
+      throw new Error(`tools/call ${name}: not JSON: ${r.text.slice(0, 200)}`);
     return r.json;
   };
 
@@ -928,7 +933,7 @@ export async function run(t: Helpers): Promise<void> {
           options: ["a", "b"],
           for: [owner.name],
         });
-        expect(out?.result?.isError !== true, `ask ${path}`);
+        expect(out.result?.isError !== true, `ask ${path}`);
         await until(
           () => call("GET", `${R}/decisions/${path}`, { auth: bearer(agent) }),
           (r) => r.status === 200,
@@ -942,9 +947,9 @@ export async function run(t: Helpers): Promise<void> {
           { repo, item: path },
           session,
         );
-        const sc = out?.result?.structuredContent ?? {};
+        const sc = out.result?.structuredContent ?? {};
         expect(
-          out?.result?.isError !== true &&
+          out.result?.isError !== true &&
             typeof sc.binding === "string" &&
             sc.binding !== "" &&
             sc.repo === repo &&
@@ -965,10 +970,10 @@ export async function run(t: Helpers): Promise<void> {
         auth = as,
       ) => {
         const out = await tap(binding, option, auth);
-        eq(out?.result?.isError, true, what);
+        eq(out.result?.isError, true, what);
         return {
-          reason: out?.result?.structuredContent.reason,
-          error: String(out?.result?.structuredContent.error),
+          reason: out.result?.structuredContent.reason,
+          error: String(out.result?.structuredContent.error),
         };
       };
       const forgedTap = await refused(
@@ -1001,14 +1006,14 @@ export async function run(t: Helpers): Promise<void> {
       );
       eq(foreign.reason, "not_yours", "refused as another connection's");
       const byAgent = await tap(binding, "b", bearer(agent));
-      eq(byAgent?.error?.code, -32602, "an agent's token has no view_decide");
+      eq(byAgent.error?.code, -32602, "an agent's token has no view_decide");
       const done = await tap(binding, "b");
       expect(
-        done?.result?.isError !== true &&
-          done?.result?.structuredContent.decided === "b",
-        `view_decide: ${done?.result?.content[0]?.text}`,
+        done.result?.isError !== true &&
+          done.result?.structuredContent.decided === "b",
+        `view_decide: ${done.result?.content[0]?.text}`,
       );
-      const sha = String(done?.result?.structuredContent.commit);
+      const sha = String(done.result.structuredContent.commit);
       const log = await ok<{ agent: string; new: string }[]>(
         "GET",
         `${R}/log?limit=1`,
@@ -1034,16 +1039,16 @@ export async function run(t: Helpers): Promise<void> {
         "a replay is stale: the file isn't what was shown",
       );
       // The tap's answer binds the file as it now is: the view can change the answer with it.
-      const rebound = String(done?.result?.structuredContent.binding);
+      const rebound = String(done.result.structuredContent.binding);
       expect(
         rebound !== "" && rebound !== binding,
         "a new binding after the tap",
       );
       const changed = await tap(rebound, "a");
       expect(
-        changed?.result?.isError !== true &&
-          changed?.result?.structuredContent.decided === "a",
-        `changing the answer with the new binding: ${changed?.result?.content[0]?.text}`,
+        changed.result?.isError !== true &&
+          changed.result?.structuredContent.decided === "a",
+        `changing the answer with the new binding: ${changed.result?.content[0]?.text}`,
       );
       const again = await refused(rebound, "b", "the new binding, used");
       eq(again.reason, "stale", "used once, it's stale too");
@@ -1068,8 +1073,8 @@ export async function run(t: Helpers): Promise<void> {
         ],
       });
       expect(
-        edit?.result?.isError !== true,
-        `reword: ${edit?.result?.content[0]?.text}`,
+        edit.result?.isError !== true,
+        `reword: ${edit.result?.content[0]?.text}`,
       );
       const stale = await refused(
         moved,
@@ -1332,7 +1337,7 @@ export async function run(t: Helpers): Promise<void> {
       const R = `/api/repos/${encodeURIComponent(repo)}`;
       const pw = createRequire(import.meta.url)(
         "playwright-core",
-      ) as typeof import("playwright-core");
+      ) as typeof Playwright;
       try {
         for (const [name, endpoint] of engines) {
           if (endpoint === undefined || endpoint === "") {
@@ -1350,7 +1355,7 @@ export async function run(t: Helpers): Promise<void> {
             options: ["ship", "hold"],
             for: [owner.name],
           });
-          expect(asked?.result?.isError !== true, `ask ${item}`);
+          expect(asked.result?.isError !== true, `ask ${item}`);
           await until(
             () =>
               call("GET", `${R}/decisions/${item}`, { auth: bearer(agent) }),

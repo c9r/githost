@@ -60,7 +60,7 @@ export function textRefusals(text: string): string[] {
       });
   });
   return found
-    .sort((a, b) => a.line - b.line || a.order - b.order)
+    .sort((a, b) => (a.line !== b.line ? a.line - b.line : a.order - b.order))
     .map((f) => `${f.line}: ${f.why}`);
 }
 

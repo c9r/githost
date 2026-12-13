@@ -186,10 +186,10 @@ export async function fingerprint(
 export async function futureTimes(page: Page): Promise<string[]> {
   return await page.evaluate(() =>
     [...document.querySelectorAll("time[datetime]")]
-      .filter((t) => /^in[ \u00a0]/.test((t.textContent ?? "").trim()))
+      .filter((t) => /^in[ \u00a0]/.test(t.textContent.trim()))
       .map(
         (t) =>
-          `"${(t.textContent ?? "").trim()}" (${t.getAttribute("datetime") ?? ""}) in "${(t.closest("li, tr, article, section")?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}"`,
+          `"${t.textContent.trim()}" (${t.getAttribute("datetime") ?? ""}) in "${(t.closest("li, tr, article, section")?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}"`,
       ),
   );
 }
