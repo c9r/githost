@@ -1192,6 +1192,19 @@ export function api(
         asked_of,
         ...(question ? { question } : {}),
       }),
+    /**
+     * A signed-out page view of a public repository, from the address Cloudflare saw (the
+     * middleware's one call for it): 429 past the stranger's page-view limit.
+     */
+    anonymousPageView: (clientIp: string | null) =>
+      call<void>(
+        "POST",
+        "/page-view",
+        undefined,
+        undefined,
+        "application/json",
+        clientIp ? { "x-githost-client-ip": clientIp } : {},
+      ),
     /** Platform's unread count for the header (GET /api/v3/notifications/count). */
     unreadCount: () =>
       call<{ unread: number }>("GET", "/v3/notifications/count"),
