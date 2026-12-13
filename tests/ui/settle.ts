@@ -180,3 +180,16 @@ export async function fingerprint(
     lines,
   };
 }
+
+/** Each relative <time> that reads forward ("in 6 min"), with its datetime: what a shot read at
+ * SEED_NOW shows of anything recorded after the seed's story ends. */
+export async function futureTimes(page: Page): Promise<string[]> {
+  return await page.evaluate(() =>
+    [...document.querySelectorAll("time[datetime]")]
+      .filter((t) => /^in[ \u00a0]/.test((t.textContent ?? "").trim()))
+      .map(
+        (t) =>
+          `"${(t.textContent ?? "").trim()}" (${t.getAttribute("datetime") ?? ""}) in "${(t.closest("li, tr, article, section")?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80)}"`,
+      ),
+  );
+}
