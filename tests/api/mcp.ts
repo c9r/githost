@@ -468,7 +468,7 @@ export async function run(t: Helpers): Promise<void> {
       const askSha = asked.structuredContent.commit;
       expect(
         asked.structuredContent.page.endsWith(
-          `/acceptance/${name}/blob?path=decisions%2Fship.md`,
+          `/acceptance/${name}/decisions/decisions/ship.md`,
         ),
         `page ${asked.structuredContent.page}`,
       );

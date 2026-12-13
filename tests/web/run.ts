@@ -3764,6 +3764,151 @@ try {
   );
 
   await check(
+    "a decision's page: the question, the recommendation, one tap to decide and Undo, only for whoever is asked; For you lists it; a reader asked gets the quiet line",
+    async () => {
+      const { url: durl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "dec", writers: ["builder"], readers: ["critic"] } },
+      );
+      const dremote = durl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const dw = join(tmp, "dec");
+      await git(tmp, "init", "-q", "-b", "main", dw);
+      mkdirSync(join(dw, ".githost"), { recursive: true });
+      mkdirSync(join(dw, "decisions"), { recursive: true });
+      writeFileSync(
+        join(dw, ".githost", "config"),
+        "status: STATUS.md\ndecisions: decisions/\n",
+      );
+      writeFileSync(join(dw, "STATUS.md"), "# Status\n\nShipping soon.\n");
+      writeFileSync(
+        join(dw, "decisions", "ship.md"),
+        "---\noptions: [friday, monday]\nrecommend: friday\nfor: [ada]\n---\n# Ship on Friday?\n\nThe tiles are warm.\n\n## friday\nShip before the weekend.\n\n## monday\nShip with everyone around.\n",
+      );
+      writeFileSync(
+        join(dw, "decisions", "font.md"),
+        "---\noptions: [serif, sans]\nfor: [critic]\n---\n# Which face?\n",
+      );
+      await git(dw, "add", ".");
+      await git(dw, "commit", "-qm", "Ask two questions");
+      await git(dw, "push", "-q", dremote, "main");
+      const page = "/acceptance/dec/decisions/decisions/ship.md";
+      for (let i = 0; i < 80; i++) {
+        const s = await api<{ pending: boolean; decisions: unknown }>(
+          "GET",
+          "/api/repos/dec/record",
+        ).catch(() => null);
+        if (s && !s.pending && s.decisions !== null) break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const r = await b.get(page);
+      expect(r.status === 200, `the decision's page: ${r.status}`);
+      expect(
+        r.html.includes("Ship on Friday?") &&
+          /value="friday"[^>]*>[\s\S]{0,200}Recommended</.test(r.html) &&
+          r.html.includes('name="answer" value="friday"') &&
+          r.html.includes('name="answer" value="monday"') &&
+          r.html.includes("Ship with everyone around."),
+        "the question, the recommendation, a button per option, the file's text",
+      );
+      const v = await audit(page, r.html);
+      expect(v.length === 0, v.join("\n    "));
+      const home = await b.get("/acceptance/dec/record");
+      expect(
+        home.html.includes("Decide: Ship on Friday?") &&
+          home.html.includes(
+            'href="/acceptance/dec/decisions/decisions/ship.md"',
+          ),
+        "For you lists the open decision asking ada",
+      );
+      const tap = await b.post(page, { action: "decide", answer: "friday" });
+      expect(
+        tap.status === 303 &&
+          (tap.location ?? "").startsWith(`${page}?decided=friday`),
+        `decide: ${tap.status} ${tap.location ?? /Not decided[\s\S]{0,300}/.exec(tap.html)?.[0]}`,
+      );
+      const after = await b.get(tap.location ?? page);
+      expect(
+        after.html.includes("Decided: friday.") &&
+          after.html.includes('name="action" value="undo"'),
+        "the answer, with Undo",
+      );
+      const blob = async () =>
+        (
+          await api<{ content: string }>(
+            "GET",
+            "/api/repos/dec/blob?path=decisions%2Fship.md",
+          )
+        ).content;
+      expect(
+        (await blob()).includes("\ndecided: friday\n"),
+        "decided: friday is in the file",
+      );
+      const undo = await b.post(page, { action: "undo", answer: "" });
+      expect(
+        undo.status === 303 && (undo.location ?? "").endsWith("?undone=1"),
+        `undo: ${undo.status} ${undo.location}`,
+      );
+      expect(
+        !(await blob()).includes("decided:"),
+        "Undo reopens it: no decided in the file",
+      );
+      const fb = await b.post(page, {
+        action: "feedback",
+        note: "Friday is the freeze; ask again Monday.",
+      });
+      expect(
+        fb.status === 303 && (fb.location ?? "").endsWith("?sent=feedback"),
+        `feedback: ${fb.status} ${fb.location}`,
+      );
+      const withNote = await blob();
+      expect(
+        withNote.includes(
+          "## Feedback\n\nFriday is the freeze; ask again Monday.\n",
+        ) && !withNote.includes("decided:"),
+        "feedback goes under ## Feedback, and it stays open",
+      );
+      const hand = await b.post(page, { action: "hand", to: "builder" });
+      expect(
+        hand.status === 303 &&
+          (hand.location ?? "").endsWith("?handed=builder"),
+        `hand to: ${hand.status} ${hand.location}`,
+      );
+      expect(
+        (await blob()).includes("\nfor: [builder]\n"),
+        "Hand to… sets for: to builder",
+      );
+      // critic is asked by font.md but only reads here: the options, one quiet line, no buttons.
+      const cb = browser();
+      await cb.post("/signin", { name: "critic", token: critic.token });
+      const font = await cb.get("/acceptance/dec/decisions/decisions/font.md");
+      expect(
+        font.status === 200 &&
+          !font.html.includes('name="answer"') &&
+          /Asked of you, but you can(&#39;|')t write to/.test(font.html),
+        `a reader asked: ${font.status} ${font.html.includes('name="answer"') ? "has buttons" : "no buttons"} ${/Asked of you[^<]{0,80}/.exec(font.html)?.[0] ?? "no line"}`,
+      );
+      const notAsked = await cb.get(page);
+      expect(
+        !notAsked.html.includes('name="answer"') &&
+          !notAsked.html.includes("Asked of you, but"),
+        "someone not asked: no buttons and no line",
+      );
+      const refused = await cb.post(page, {
+        action: "decide",
+        answer: "monday",
+      });
+      expect(
+        refused.status === 200 && refused.html.includes("Not decided."),
+        `a tap from someone not asked is refused: ${refused.status}`,
+      );
+    },
+  );
+
+  await check(
     "the Files tab highlights code: diff lines, an outdated thread's hunk and a suggestion's removed line carry syntax classes, as text",
     async () => {
       const { url: hurl } = await api<{ url: string }>(

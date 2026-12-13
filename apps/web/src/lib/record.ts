@@ -87,6 +87,56 @@ export type RecordBranch = {
   last: Commit;
 };
 export type RecordActivity = Commit & { branch: string };
+
+/** Who decided: the commit that set `decided`, and who pushed it as githost saw it (docs/api/record.md "Decisions"). */
+export type DecidedBy = {
+  sha: string;
+  at: string;
+  author: Who;
+  pusher: { login: string; kind: string; at: string } | null;
+};
+/** A decision file (docs/api/record.md "Decisions"): open while `decided` is null. */
+export type Decision = {
+  path: string;
+  project: string;
+  title: string;
+  options: string[];
+  recommend: string | null;
+  for: string[];
+  decided: string | null;
+  reported: boolean;
+  updated: string;
+  /** Null while open, or when the engine's walks didn't reach the deciding commit (`known` false). */
+  decided_by: DecidedBy | null;
+  known: boolean;
+  /** Whoever first brought the file into the record; null for a file first met in a rebuild. */
+  asked_by: { login: string; at: string } | null;
+  /** Feedback waiting on the asker, while it's open; cleared by the asker's next change or a decision. */
+  feedback: { by: string; at: string } | null;
+};
+/** On the record summary's pages; null without `decisions:` in .githost/config. */
+export type Decisions = {
+  open: Decision[];
+  open_total: number;
+  /** Of the open ones, those asking this viewer. */
+  for_you: Decision[];
+  decided: Decision[];
+};
+/** GET /api/repos/:repo/decisions/<path>. */
+export type DecisionPage = Decision & {
+  /** The file's blob: the `base` of the commit that decides. */
+  oid: string;
+  body: string;
+  body_truncated: boolean;
+  built_from: string | null;
+  viewer: {
+    can_decide: boolean;
+    reason: "not_asked" | "no_write" | null;
+  };
+};
+/** A decision's page: /<owner>/<repo>/decisions/<path>. */
+export const decisionPath = (repo: string, path: string) =>
+  `${repoPath(repo)}/decisions/${path.split("/").map(encodeURIComponent).join("/")}`;
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
   config: Config;
@@ -113,6 +163,7 @@ export type Record = {
   notes: RecordNote[];
   activity: RecordActivity[];
   for_you: RecordForYou[];
+  decisions: Decisions | null;
 };
 
 /** The record of the repository's root, or of the project at `project`; null when there's none

@@ -31,7 +31,8 @@
 @media (max-width: 63.24rem) {
   .side-top { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .side-top .side-sec { padding: 0; border-bottom: 0; min-width: 0; }
-  .side-top .side-edit > summary { position: static; }
+  /* In the flow: its text lines up with the label and values above (the padding is only the hover fill). */
+  .side-top .side-edit > summary { position: static; margin-inline-start: calc(-1 * var(--space-2)); }
   .side-top > .hint { flex-basis: 100%; }
   .side:not(.side-top) { position: static; }
   .side:not(.side-top) .facts-sec { display: none; }
