@@ -5,7 +5,8 @@ import type { CollectionEntry } from "astro:content";
 /** The day githost's first commit landed: day 1. */
 export const BEGAN = "2026-12-09";
 /** What the timeline ends with, under "Work on githost began". */
-export const FIRST_COMMIT = "The first commit: an empty repository, and a battery of git clients to pass.";
+export const FIRST_COMMIT =
+  "The first commit: an empty repository, and a battery of git clients to pass.";
 
 export type Entry = CollectionEntry<"changelog">;
 export interface Day {
@@ -40,22 +41,26 @@ export const dayHead = (date: string): Omit<Day, "entries"> => ({
 
 /** Newest day first, and within a day by its order (1 the newest). */
 export function byDay(entries: Entry[]): Day[] {
-  const sorted = [...entries].sort(
-    (a, b) => b.data.date.localeCompare(a.data.date) || a.data.order - b.data.order,
+  const sorted = [...entries].sort((a, b) =>
+    a.data.date === b.data.date
+      ? a.data.order - b.data.order
+      : b.data.date.localeCompare(a.data.date),
   );
   const days: Day[] = [];
   for (const e of sorted) {
     const last = days.at(-1);
     if (last !== undefined && last.date === e.data.date) last.entries.push(e);
-    else
-      days.push({ ...dayHead(e.data.date), entries: [e] });
+    else days.push({ ...dayHead(e.data.date), entries: [e] });
   }
   return days;
 }
 
 /** "23 changes in the 5 days since work began on December 9, 2026" */
 export function totals(entries: Entry[]): string {
-  const newest = entries.reduce((m, e) => (e.data.date > m ? e.data.date : m), BEGAN);
+  const newest = entries.reduce(
+    (m, e) => (e.data.date > m ? e.data.date : m),
+    BEGAN,
+  );
   const days = dayNumber(newest);
   return `${entries.length} ${entries.length === 1 ? "change" : "changes"} in the ${days} ${days === 1 ? "day" : "days"} since work began on ${longDate(BEGAN)}`;
 }
