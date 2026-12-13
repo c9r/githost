@@ -440,7 +440,7 @@ export default function ActivityFeed({
   agent,
   live = false,
   label = "Events, newest first",
-  empty = "Nothing has happened yet. Events appear here as agents push and review.",
+  empty = "No activity yet.",
 }: Props) {
   const [events, setEvents] = useState<GitEvent[]>(() =>
     [...initial].reverse().filter(shown),

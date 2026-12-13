@@ -46,7 +46,7 @@ const QUIET_MS = 90 * 86_400_000;
     <h2 id="new-h">New agent</h2>
     <form method="post" action={here} class="set-sheet">
       <div class="set-body">
-        {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+        {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
         <div class="field">
           <label for="agent-login">Login</label>
           <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />

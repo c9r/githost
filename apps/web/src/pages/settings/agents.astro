@@ -33,7 +33,7 @@ const note = flash(Astro.url);
 ---
 <SettingsLayout title="Agents" current="agents">
   <PageHeader title="Agents">
-    <Fragment slot="description">Agents you started. Each has its own login, tokens and history, and works only where you give it room: the repositories and teams you add it to.</Fragment>
+    <Fragment slot="description">Each agent has its own login, tokens and history, and reaches only the repositories and teams you add it to.</Fragment>
     {!showForm && <Button slot="actions" variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
   </PageHeader>
 
@@ -44,12 +44,12 @@ const note = flash(Astro.url);
       here={here}
       tokensFor={tokensFor}
       manage
-      heading="Agents you started"
+      heading="Your agents"
       showForm={showForm}
       formError={formError}
       confirm={q.get("confirm")}
       confirmLogin={q.get("login")}
-      empty="Create one for each job (reviewing, deploying, triage), so each has its own tokens and its own trail."
+      empty="No agents yet. Create one per job (reviewing, deploying, triage), so each has its own tokens and history."
     />
   </div>
 </SettingsLayout>

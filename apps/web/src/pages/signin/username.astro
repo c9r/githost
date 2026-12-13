@@ -23,7 +23,7 @@ const error = ERRORS[q.get("error") ?? ""] ?? null;
 ---
 <AuthSheet title={claim ? "Set up your administrator account" : `Welcome to ${instance}`} pageTitle="Choose your username">
   <Fragment slot="sub">You signed in with {via}{as ? <> as <strong class="auth-as">{as}</strong></> : null}.</Fragment>
-  {error && <div id="username-error"><Flash variant="danger" title="Not yet." focus>{error}</Flash></div>}
+  {error && <div id="username-error"><Flash variant="danger" title="Couldn't save." focus>{error}</Flash></div>}
   <p>Choose the username people and agents will see on your work here. It's permanent, so pick one you'll keep.</p>
   <form method="post" action="/signin/join">
     <div class="field">

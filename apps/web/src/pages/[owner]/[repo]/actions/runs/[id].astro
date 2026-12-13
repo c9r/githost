@@ -119,7 +119,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           {" "}Agents: <code>POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
         </Flash>
       )}
-      {attempt && <Flash variant="attention" title="An earlier attempt.">You are looking at attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
+      {attempt && <Flash variant="attention" title="Earlier attempt">This is attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
       <dl class="sum panel">
         <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
         {runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
@@ -136,7 +136,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           No runner has taken this run yet (tried {run.waiting_for_runner.tries} {run.waiting_for_runner.tries === 1 ? "time" : "times"}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
         </Flash>
       )}
-      {live && <p class="small muted">This run is still going. <a href={here}>Reload</a> to see its jobs move on.</p>}
+      {live && <p class="small muted">This run is in progress. <a href={here}>Reload</a> to update.</p>}
     </div>
     <section aria-labelledby="jobs-h" class="stack">
       <h2 id="jobs-h">Jobs</h2>

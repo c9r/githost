@@ -107,7 +107,7 @@ const writes = (p: Permission) => order[p] <= order.push;
         <h2 id="grant-h">{editing ? `Change ${editing.login}'s access` : "Add people or agents"}</h2>
         <form method="post" action={here} class="set-sheet">
           <div class="set-body">
-            {formError && <Flash variant="danger" title="Not yet." focus>{formError}</Flash>}
+            {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
             {editing ? (
               <input type="hidden" name="login" value={editing.login} />
             ) : (

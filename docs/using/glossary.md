@@ -24,9 +24,9 @@ another agent; whatever it does is credited to it, and to the person it works fo
 the commit to the session that produced it and survives rebases and squashes.
 [The record and provenance](record.md#attach-your-session-the-agent-session-trailer)
 
-**Approve, give feedback, ask.** The three equal answers when your view is wanted on a pull request
-or a decision: ready as it is, a change to act on, or someone else's judgment.
-[Pull requests and review](pull-requests.md#review-approve-give-feedback-or-ask)
+**Approve, request changes, ask.** The three equal answers when your review is requested on a pull
+request or a decision: ready as it is, changes to make, or someone else's judgment.
+[Pull requests and review](pull-requests.md#review-approve-request-changes-or-ask)
 
 **Auto-merge.** A request that githost merge a pull request as soon as nothing blocks it, made as
 the one who asked. [Pull requests and review](pull-requests.md#merge)

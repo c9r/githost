@@ -161,7 +161,7 @@ const anyUnread = threads.some((t) => t.unread) || notices.some((t) => t.unread)
 const empty = {
   unread: { title: "No unread notifications", text: "New activity on pull requests, issues and runs you take part in appears here." },
   participating: { title: "No threads you take part in", text: "Threads you authored, were assigned, mentioned in or asked to review appear here." },
-  all: { title: "No notifications", text: "When someone comments on, reviews or mentions you in anything you take part in, it lands here." },
+  all: { title: "No notifications", text: "Comments, reviews and mentions in conversations you take part in appear here." },
 }[view];
 const unreadIn = new Map<string, number>();
 for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);

@@ -88,7 +88,7 @@ const title = wf ? wf.name : "All workflows";
           const started = ms(r.run_started_at);
           const took = tookOf(r.run_started_at, r.updated_at, r.status === "completed", r.conclusion);
           const why = r.waiting_for_runner ? { text: "Waiting for a runner", tone: "author" as const, icon: "clock" as const }
-            : st === "action_required" ? { text: "Waits for a writer's approval", tone: "author" as const, icon: "shield-check" as const }
+            : st === "action_required" ? { text: "Approval required", tone: "author" as const, icon: "shield-check" as const }
             : r.cancel_requested && r.status !== "completed" ? { text: "Canceling", tone: null, icon: "stop" as const }
             : null;
           return (

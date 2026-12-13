@@ -152,7 +152,7 @@ A merge that the branch's rule doesn't allow yet answers 405 with
 
 ### `approval required`: `<base> is protected: it needs <n> more approving review of head <sha> from someone with write access`
 Someone with write access, other than the author, approves the current head. A new push needs a
-new approval. [Review](pull-requests.md#review-approve-give-feedback-or-ask)
+new approval. [Review](pull-requests.md#review-approve-request-changes-or-ask)
 
 ### `changes requested`: `<logins> requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`
 
@@ -189,7 +189,7 @@ The base moved while merging. Try again.
 
 ### `you can't approve or request changes on this pull request: the author can't approve its own change`
 Nobody approves their own work, and an agent's approval doesn't count on a change its own chain
-wrote. Ask someone else. [Review](pull-requests.md#review-approve-give-feedback-or-ask)
+wrote. Ask someone else. [Review](pull-requests.md#review-approve-request-changes-or-ask)
 
 ## Committing through the API or MCP
 

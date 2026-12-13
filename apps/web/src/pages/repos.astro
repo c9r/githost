@@ -60,7 +60,7 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
       <div class="rp-recent-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="rp-more">All activity</a></div>
-      <ActivityFeed initial={latest} cursor={recent.cursor} label="Latest events, newest first" empty="Nothing has happened yet." />
+      <ActivityFeed initial={latest} cursor={recent.cursor} label="Latest events, newest first" empty="No activity yet." />
     </section>
   </div>
 </Layout>

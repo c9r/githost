@@ -217,7 +217,7 @@ export const merges: {
     can: no("Has conflicts with main."),
   },
   {
-    title: "Also changing these files",
+    title: "Other branches changing these files",
     note: "neutral: another branch changes some of the same files (V3 overlap); informational, never a blocker",
     pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }),
     reviews: [review(rhea, "APPROVED")],
@@ -237,7 +237,7 @@ export const merges: {
     },
   },
   {
-    title: "Also changing these files, many",
+    title: "Other branches changing these files, many",
     note: "at most 3 groups, then “and N more”; at most 3 paths, then +N",
     pull: pull({ waiting_on: { kind: "merger", logins: ["rhea"] } }),
     reviews: [review(rhea, "APPROVED")],

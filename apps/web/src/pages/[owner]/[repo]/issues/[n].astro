@@ -99,17 +99,17 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           </p>
           {open && (isMine ? (
             <NextBand tone="author" icon="person" mine>
-              <strong>It's yours.</strong>{moving[0] ? <> {moving[0].by} is on it in <a href={pullPath(name, moving[0].src.number)}>#{moving[0].src.number}</a>.</> : assigned.length > 1 ? <> With {names(assigned.filter((l) => l !== meName))}.</> : null}
+              <strong>Assigned to you.</strong>{moving[0] ? <> Linked pull request: <a href={pullPath(name, moving[0].src.number)}>#{moving[0].src.number}</a> by {moving[0].by}.</> : assigned.length > 1 ? <> With {names(assigned.filter((l) => l !== meName))}.</> : null}
               <a slot="action" class="btn btn-sm" href="#new-comment">Comment</a>
             </NextBand>
           ) : moving[0] ? (
             <NextBand tone="progress" icon="git-pull-request">
-              <span>{moving[0].by} is on it in <a href={pullPath(name, moving[0].src.number)}>{moving[0].src.title} <span class="muted">#{moving[0].src.number}</span></a>.{moving.length > 1 ? <> {moving.length === 2 ? `${moving[1].by}'s #${moving[1].src.number} mentions it too.` : `${moving.length - 1} more pull requests mention it.`}</> : null}</span>
+              <span>Linked pull request: <a href={pullPath(name, moving[0].src.number)}>{moving[0].src.title} <span class="muted">#{moving[0].src.number}</span></a> by {moving[0].by}.{moving.length > 1 ? <> {moving.length === 2 ? `Also mentioned in #${moving[1].src.number} by ${moving[1].by}.` : `${moving.length - 1} more pull requests mention it.`}</> : null}</span>
             </NextBand>
           ) : assigned.length ? (
             <NextBand tone="author" icon="person"><span>Assigned to {names(assigned)}.</span></NextBand>
           ) : (
-            <NextBand tone="idle" icon="issue-opened"><span>No one is on this yet.</span></NextBand>
+            <NextBand tone="idle" icon="issue-opened"><span>No one assigned.</span></NextBand>
           ))}
           <div class="btn-group item-head-acts">
             {can.can_edit.ok && <Button size="sm" href={`${here}?edit=1`}>Edit</Button>}
@@ -143,7 +143,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
       <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label}>
         <section class="side-sec" aria-labelledby="side-dev">
           <h2 id="side-dev" class="side-h">Development</h2>
-          {pulls.length === 0 ? <p class="muted small">No pull request mentions this yet</p> : (
+          {pulls.length === 0 ? <p class="muted small">No linked pull requests</p> : (
             <ul class="side-list roomy">
               {pulls.map(({ src, by }) => (
                 <li class="dev"><Icon name="git-pull-request" /><span class="dev-main"><a href={pullPath(name, src.number)}>{src.title}</a><span class="dev-meta">#{src.number} · {by}{owners.get(by) ? ` for ${owners.get(by)}` : ""}{pullWord(src) ? ` · ${pullWord(src)}` : ""}</span></span></li>
@@ -152,7 +152,7 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
           )}
         </section>
         <section class="side-sec" aria-labelledby="side-people">
-          <h2 id="side-people" class="side-h">In this conversation <span class="count-quiet">{participants.length}</span></h2>
+          <h2 id="side-people" class="side-h">Participants <span class="count-quiet">{participants.length}</span></h2>
           <ul class="people-list">
             {participants.map((u) => <li><span class="people-who"><Who name={u.login} kind={kindOf(u)} size={24} />{owners.get(u.login) && <span class="people-for">for {owners.get(u.login)}</span>}</span><span class:list={["people-kind", kindOf(u) === "agent" ? "is-agent" : "is-human"]}>{kindOf(u) === "agent" ? "agent" : "person"}{u.login === issue.user.login ? " · author" : ""}</span></li>)}
           </ul>

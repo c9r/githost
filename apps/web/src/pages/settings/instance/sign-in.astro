@@ -65,7 +65,7 @@ const MODES: { value: JoinMode; label: string; hint: string }[] = [
     <Fragment slot="description">How people sign in to this instance, and who may join. Everyone who already has an account can always sign in.</Fragment>
   </PageHeader>
   <div class="stack-lg">
-    {justClaimed && <Flash variant="success" title="This instance is yours." focus>You're its administrator. Choose who may join, then invite people.</Flash>}
+    {justClaimed && <Flash variant="success" title="Instance claimed." focus>You're its administrator. Choose who may join, then invite people.</Flash>}
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
     <section class="set-sec" aria-labelledby="name-h">
