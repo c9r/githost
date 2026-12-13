@@ -2,7 +2,7 @@
 // offer ("Compare & pull request", as GitHub does for recently pushed branches), and what the
 // compare page's "Open a pull request" form starts with. Pure: pages pass in what they already
 // read (the ref log, the refs, the open pull requests), so the prompt costs no subrequest of its own.
-// Self-contained (no imports), so node --test runs it as it is (test/propose.test.mjs).
+// Self-contained (no imports), so node --test runs it as it is (test/propose.test.ts).
 const refName = (r: string) => r.replace(/^refs\/heads\//, "");
 const isZero = (oid: string) => !oid || /^0+$/.test(oid);
 const subject = (m: string) => m.split("\n", 1)[0] ?? "";

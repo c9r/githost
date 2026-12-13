@@ -10,7 +10,7 @@
 //    (so each runner picks a free port, tests/port.ts). Serves started by test:api, test:web and
 //    the battery get GITHOST_PREBUILT=<run>/bin and build nothing (scripts/serve.ts): they don't
 //    queue on the build lock, and nothing rebuilds the Astro dist they read.
-//    test:serve (tests/serve/run.mjs, when the checkout has it) deletes the engine binary in the
+//    test:serve (tests/serve/run.ts, when the checkout has it) deletes the engine binary in the
 //    target dir and builds it again through serve: it alone runs without GITHOST_PREBUILT, which
 //    is why the other serves run from copies.
 // 3. Print a summary: each suite's pass/fail, duration and log; exit 0 iff every suite passed.
@@ -30,13 +30,13 @@ import { checkSources } from "./sources.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
-// test:api in two shards, each on its own host: tests/api/run.mjs --shard accounts,search, and
+// test:api in two shards, each on its own host: tests/api/run.ts --shard accounts,search, and
 // --skip accounts,search (every other part of its PARTS, including any added later). search waits
-// ~90 s on its queue whatever the load and needs accounts (run.mjs's NEEDS); the rest is CPU-bound.
+// ~90 s on its queue whatever the load and needs accounts (run.ts's NEEDS); the rest is CPU-bound.
 // Two hosts, not more: with four, every CPU-bound part slowed 3-7x and test:api took longer than
 // whole (projects/code/notebooks/gate-speed.md on the program repository). `--no-api-shards` runs
 // test:api whole instead.
-// limits (tests/api/limits.mjs) and plans (tests/api/plans.mjs) serve their own hosts; they run while search's queue wait leaves the CPU idle.
+// limits (tests/api/limits.ts) and plans (tests/api/plans.ts) serve their own hosts; they run while search's queue wait leaves the CPU idle.
 const API_FIRST = "accounts,search,limits,plans";
 
 /** A suite: its command, and when and how it runs. */
@@ -68,18 +68,18 @@ interface Result {
 }
 
 const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
-  ? [{ name: "api", group: "api", cmd: [node, "tests/api/run.mjs", "--serve"], prebuilt: true }]
+  ? [{ name: "api", group: "api", cmd: [node, "tests/api/run.ts", "--serve"], prebuilt: true }]
   : ["--shard", "--skip"].map((flag, i) => ({
       name: `api/${i + 1}`,
       group: "api",
-      cmd: [node, "tests/api/run.mjs", "--serve", flag, API_FIRST],
+      cmd: [node, "tests/api/run.ts", "--serve", flag, API_FIRST],
       prebuilt: true,
     }));
 const SUITES: Suite[] = [
   // The preflight checks' own tests: machine paths and TypeScript only (the scans run below).
-  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/"], build: false },
+  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/*.test.ts"], build: false },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
-  // apps/web's in-browser checks (apps/web/test/ui.test.mjs: axe and keyboard) run, in the platform
+  // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
   { name: "unit", cmd: ["pnpm", "-r", "test"],
     env: () => (touches(PAGE_PATHS) ? { UI_TEST_BROWSER: "1" } : { UI_TEST_BROWSER: "0" }) },
@@ -89,25 +89,25 @@ const SUITES: Suite[] = [
   { name: "cargo", cmd: ["cargo", "test", "--workspace", "--offline"], build: false, env: () => ({ CARGO_TARGET_DIR: join(targetDir, "gate-cargo") }) },
   ...apiSuites,
   // Its real-browser pass (axe in the platform Chrome) only when the change touches pages.
-  { name: "web", cmd: [node, "tests/web/run.mjs", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) ? {} : { PROGRAM_BROWSER: "" }) },
+  { name: "web", cmd: [node, "tests/web/run.ts", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) ? {} : { PROGRAM_BROWSER: "" }) },
   {
     name: "battery",
-    cmd: [node, "tests/battery/run.mjs", "--serve"],
+    cmd: [node, "tests/battery/run.ts", "--serve"],
     prebuilt: true,
     env: () => ({ BATTERY_SKIP_LARGE: "1", ACCEPTANCE_TOKEN: randomBytes(16).toString("hex") }),
   },
-  // The upgrade test (tests/upgrade/run.mjs): state an older pinned githost wrote, served by this code, and
+  // The upgrade test (tests/upgrade/run.ts): state an older pinned githost wrote, served by this code, and
   // back. Its first run in a checkout builds and seeds the baseline (minutes; cached under <target>/upgrade,
   // or GITHOST_UPGRADE_CACHE); after that it takes about 20 s.
-  { name: "upgrade", cmd: [node, "tests/upgrade/run.mjs"], prebuilt: true },
+  { name: "upgrade", cmd: [node, "tests/upgrade/run.ts"], prebuilt: true },
   // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
   // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
-  { name: "signin", cmd: [node, "tests/signin/run.mjs", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) || touches(["tests/signin/"]) ? {} : { PROGRAM_BROWSER: "" }) },
-  // The real GitHub CLI (pinned; tests/gh/fetch-gh.mjs fetches it once per machine) against its own serve.
-  { name: "gh", cmd: [node, "tests/gh/run.mjs", "--serve"], prebuilt: true },
+  { name: "signin", cmd: [node, "tests/signin/run.ts", "--serve"], prebuilt: true, env: () => (touches(PAGE_PATHS) || touches(["tests/signin/"]) ? {} : { PROGRAM_BROWSER: "" }) },
+  // The real GitHub CLI (pinned; tests/gh/fetch-gh.ts fetches it once per machine) against its own serve.
+  { name: "gh", cmd: [node, "tests/gh/run.ts", "--serve"], prebuilt: true },
   // Billing (plans and Stripe on) against Stripe's official stripe-mock (pinned; tests/billing/fetch-pinned.ts
   // fetches it once per machine), with webhook fixtures signed as Stripe signs them, on its own serve.
-  { name: "billing", cmd: [node, "tests/billing/run.mjs", "--serve"], prebuilt: true },
+  { name: "billing", cmd: [node, "tests/billing/run.ts", "--serve"], prebuilt: true },
   // The UI gate (tests/ui/run.mjs): /-/ui and the key pages against tests/ui/baselines, and the
   // layout checks (overflow, things on their line) there, and every page scripts/ui-pages.ts lists loads and fits. Diff images go
   // beside the logs (the suite's TMPDIR is removed). It runs only when the change touches what it
@@ -115,12 +115,12 @@ const SUITES: Suite[] = [
   { name: "ui", cmd: [node, "tests/ui/run.mjs", "--serve", "--all-pages"], prebuilt: true, env: () => ({ UI_DIFF_DIR: join(run, "ui-diff") }),
     skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes") },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
-  // unit's (apps/web/test/ui.test.mjs runs `astro build` into the same apps/web/dist): after unit.
-  { name: "serve", cmd: [node, "tests/serve/run.mjs"], when: () => existsSync(join(root, "tests/serve/run.mjs")), after: "unit" },
-  // `pnpm selfhost --dry-run` (tests/selfhost/run.mjs): provisioning against a recording stand-in
+  // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/dist): after unit.
+  { name: "serve", cmd: [node, "tests/serve/run.ts"], when: () => existsSync(join(root, "tests/serve/run.ts")), after: "unit" },
+  // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
   // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI
   // from apps/web/dist, which unit's astro build rewrites: after unit.
-  { name: "selfhost", cmd: [node, "tests/selfhost/run.mjs", "--no-build"], after: "unit" },
+  { name: "selfhost", cmd: [node, "tests/selfhost/run.ts", "--no-build"], after: "unit" },
 ];
 
 // What the ui suite checks: the web UI, the gate itself, and the seed its pages are shot from.
@@ -290,7 +290,14 @@ function runSuite(s: Suite): Promise<Result> {
     const tmp = join(run, file);
     mkdirSync(tmp);
     // GATE_NO_WAIT: the suites' own load waits (the battery's) would wait on this gate's load.
-    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, GATE_NO_WAIT: "1", ...(s.env?.() ?? {}) };
+    // npm_config_manage_package_manager_versions=false: the suites run scripts (`pnpm typecheck`,
+    // `pnpm -r test`) but never install, so whichever pnpm runs them will do. Without it, a pnpm
+    // other than package.json's packageManager would switch to the pinned one first: a download
+    // (no network after install) into its home directory (not writable everywhere a gate runs).
+    // Installs still honor the pin.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, TMPDIR: tmp, GATE_NO_WAIT: "1", npm_config_manage_package_manager_versions: "false", ...(s.env?.() ?? {}),
+    };
     delete env.PORT;
     if (s.prebuilt) env.GITHOST_PREBUILT = bin;
     else delete env.GITHOST_PREBUILT;

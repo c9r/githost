@@ -1,6 +1,6 @@
 # Acceptance battery (our stand-in)
 
-`run.mjs` approximates the owner's acceptance battery, as specified in the program
+`run.ts` approximates the owner's acceptance battery, as specified in the program
 charter ("Acceptance"). It drives the host only through the charter's interface:
 the three `/acceptance/*` endpoints and plain git over HTTP with Basic credentials.
 It never reads host internals.
@@ -13,14 +13,14 @@ binary on `PATH`.
 Against a host you started yourself:
 
 ```sh
-PORT=8787 ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs
+PORT=8787 ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts
 ```
 
 Starting the host too (from the repo root, runs `pnpm acceptance:serve`, waits for a
 line containing `ready`, stops the host at the end):
 
 ```sh
-node tests/battery/run.mjs --serve
+node tests/battery/run.ts --serve
 ```
 
 With `--serve` the host goes on a free port the OS picks, with a fresh token, unless `PORT` /

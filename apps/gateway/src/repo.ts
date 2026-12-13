@@ -2199,7 +2199,7 @@ export class Repo extends DurableObject<Env> {
   /**
    * GET pull's reads in one call: the pull, its base's tip, the packs the engine needs, its
    * requested reviewers and, when asked, a page of its reviews. With settlePull after the engine,
-   * an open pull costs two Repo DO calls (audit: tests/api/audit.mjs).
+   * an open pull costs two Repo DO calls (audit: tests/api/audit.ts).
    */
   pullView(
     n: number,
@@ -2659,7 +2659,7 @@ export class Repo extends DurableObject<Env> {
     const r = await this.tx((db, now) => pulls.openPull(db, a, pull, now));
     if ("error" in r) return r;
     // The fork's outgoing link, from here: this call's subrequest, not the Worker's, so POST
-    // /pulls from a fork stays within its fixed count (tests/api/audit.mjs).
+    // /pulls from a fork stays within its fixed count (tests/api/audit.ts).
     await repoStub(this.env, link.fork).linkPull(pull.headRef!, link.base, link.baseKey, r.ok);
     return { ok: { n: r.ok, pull: pulls.getPull(this.sql, r.ok)! } };
   }
