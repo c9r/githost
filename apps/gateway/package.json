@@ -19,6 +19,6 @@
     "@noble/hashes": "2.5.0",
     "graphql": "17.1.0",
     "tweetnacl": "1.0.3",
-    "yaml": "^2.9.1"
+    "yaml": "2.9.1"
   }
 }

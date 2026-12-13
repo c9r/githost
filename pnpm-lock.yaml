@@ -231,7 +231,7 @@ importers:
         specifier: 1.0.3
         version: 1.0.3
       yaml:
-        specifier: ^2.9.1
+        specifier: 2.9.1
         version: 2.9.1
     devDependencies:
       '@cloudflare/vitest-plugin':
