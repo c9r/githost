@@ -2,6 +2,7 @@
 // the title and text, labels, assignees, milestone. Each page posts back to itself, then
 // redirects (303) with `done=` or `failed=` so a reload never repeats an action.
 import { ApiError, type Api } from "./api";
+import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS } from "./collab";
 
@@ -15,8 +16,8 @@ export async function issueAction(
   form: FormData,
   noun: "issue" | "pull request",
 ): Promise<Outcome | null> {
-  const action = String(form.get("action") ?? "");
-  const body = String(form.get("body") ?? "").trim();
+  const action = formText(form, "action");
+  const body = formText(form, "body").trim();
   switch (action) {
     case "comment": {
       if (!body) throw new ApiError(422, "A comment needs some text.");
@@ -27,7 +28,7 @@ export async function issueAction(
     case "close-not-planned": {
       const reason =
         action === "close-not-planned" ||
-        String(form.get("reason") ?? "") === "not_planned"
+        formText(form, "reason") === "not_planned"
           ? "not_planned"
           : "completed";
       if (body) await api.issueComment(repo, n, body);
@@ -50,19 +51,19 @@ export async function issueAction(
       return { done: "Reopened." };
     }
     case "edit": {
-      const title = String(form.get("title") ?? "").trim();
+      const title = formText(form, "title").trim();
       if (!title) throw new ApiError(422, "The title can't be empty.");
       await api.updateIssue(repo, n, {
         title,
-        body: String(form.get("body") ?? ""),
+        body: formText(form, "body"),
       });
       return { done: "Saved." };
     }
     case "react": {
-      const content = String(form.get("content") ?? "") as ReactionContent;
+      const content = formText(form, "content") as ReactionContent;
       if (!REACTIONS.some((r) => r.content === content))
         throw new ApiError(422, "Unknown reaction.");
-      const [kind, id] = String(form.get("target") ?? "").split(":");
+      const [kind, id] = formText(form, "target").split(":");
       if (!id) throw new ApiError(422, "Nothing to react to.");
       await api.react(
         repo,
@@ -73,7 +74,7 @@ export async function issueAction(
             : { issue: id },
         content,
       );
-      const anchor = String(form.get("anchor") ?? "");
+      const anchor = formText(form, "anchor");
       return {
         done: "Reaction added.",
         ...(/^[\w-]+$/.test(anchor) ? { anchor } : {}),
@@ -81,7 +82,7 @@ export async function issueAction(
     }
     case "labels": {
       const labels = form.getAll("label").map(String).filter(Boolean);
-      const extra = String(form.get("new_label") ?? "").trim();
+      const extra = formText(form, "new_label").trim();
       if (extra && !labels.includes(extra)) labels.push(extra);
       await api.updateIssue(repo, n, { labels });
       return {
@@ -100,7 +101,7 @@ export async function issueAction(
       };
     }
     case "milestone": {
-      const m = String(form.get("milestone") ?? "");
+      const m = formText(form, "milestone");
       await api.updateIssue(repo, n, { milestone: m ? Number(m) : null });
       return { done: m ? "Milestone set." : "Milestone removed." };
     }
@@ -122,27 +123,30 @@ export async function pullAction(
   n: string,
   form: FormData,
 ): Promise<Outcome | null> {
-  let action = String(form.get("action") ?? "");
-  const body = String(form.get("body") ?? "").trim();
-  let event = String(form.get("event") ?? "").toUpperCase();
-  if (action === "approve") ((action = "review"), (event = "APPROVE"));
-  if (action === "reject") ((action = "review"), (event = "REQUEST_CHANGES"));
-  if (action === "verdict")
-    ((action = "review"),
-      (event =
-        String(form.get("verdict")) === "reject"
-          ? "REQUEST_CHANGES"
-          : "APPROVE"));
+  let action = formText(form, "action");
+  const body = formText(form, "body").trim();
+  let event = formText(form, "event").toUpperCase();
+  if (action === "approve") {
+    action = "review";
+    event = "APPROVE";
+  }
+  if (action === "reject") {
+    action = "review";
+    event = "REQUEST_CHANGES";
+  }
+  if (action === "verdict") {
+    action = "review";
+    event =
+      formText(form, "verdict") === "reject" ? "REQUEST_CHANGES" : "APPROVE";
+  }
   switch (action) {
     case "review": {
       // Delegate (docs/api/record.md "Delegation"): hand the decision you hold to someone (or back to the
       // asker), or, with none held (the author's row), ask someone to decide the merge.
       if (event === "DELEGATE") {
         const to =
-          String(form.get("delegate") ?? "")
-            .trim()
-            .replace(/^@/, "") ||
-          String(form.get("delegate_default") ?? "").trim();
+          formText(form, "delegate").trim().replace(/^@/, "") ||
+          formText(form, "delegate_default").trim();
         if (!to)
           throw new ApiError(
             422,
@@ -168,7 +172,7 @@ export async function pullAction(
         );
       if (event === "COMMENT" && !body)
         throw new ApiError(422, "A review comment needs some text.");
-      const head = String(form.get("head") ?? "");
+      const head = formText(form, "head");
       const r = await api.submitReview(repo, n, {
         event,
         ...(body ? { body } : {}),
@@ -194,13 +198,13 @@ export async function pullAction(
       };
     }
     case "merge": {
-      const m = String(form.get("method") ?? "merge");
+      const m = formText(form, "method", "merge");
       const method = (METHODS as readonly string[]).includes(m)
         ? (m as (typeof METHODS)[number])
         : "merge";
-      const title = String(form.get("commit_title") ?? "").trim();
-      const message = String(form.get("commit_message") ?? body).trim();
-      const sha = String(form.get("head") ?? "");
+      const title = formText(form, "commit_title").trim();
+      const message = formText(form, "commit_message", body).trim();
+      const sha = formText(form, "head");
       const r = await api.mergePull(repo, n, {
         merge_method: method,
         ...(title ? { commit_title: title } : {}),
@@ -209,7 +213,7 @@ export async function pullAction(
       });
       // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
       const into =
-        String(form.get("base") ?? "") ||
+        formText(form, "base") ||
         (await api
           .pull(repo, n)
           .then((p) => p.base.ref)
@@ -229,7 +233,7 @@ export async function pullAction(
       // as soon as it's ready, which may be at once.
       // Ready now: straight into line (enqueuePullRequest). Not yet (422, what's missing): auto-merge,
       // which puts it in line once it is.
-      const head = String(form.get("head") ?? "");
+      const head = formText(form, "head");
       const entry = await api
         .enqueue(repo, n, /^[0-9a-f]{40}$/.test(head) ? head : undefined)
         .catch((e) => {
@@ -248,7 +252,7 @@ export async function pullAction(
       };
     }
     case "dequeue": {
-      const queued = String(form.get("queued") ?? "") === "1";
+      const queued = formText(form, "queued") === "1";
       await api.dequeue(repo, n, queued);
       return {
         done: queued
@@ -259,10 +263,10 @@ export async function pullAction(
     }
     case "line-comment": {
       if (!body) throw new ApiError(422, "A comment needs some text.");
-      const path = String(form.get("path") ?? "");
+      const path = formText(form, "path");
       const line = Number(form.get("line"));
-      const side = String(form.get("side")) === "LEFT" ? "LEFT" : "RIGHT";
-      const head = String(form.get("head") ?? "");
+      const side = formText(form, "side") === "LEFT" ? "LEFT" : "RIGHT";
+      const head = formText(form, "head");
       if (!path || !(line > 0))
         throw new ApiError(422, "Choose a line to comment on.");
       const c = await api.reviewComment(repo, n, {
@@ -279,12 +283,12 @@ export async function pullAction(
     }
     case "reply": {
       if (!body) throw new ApiError(422, "A reply needs some text.");
-      const id = String(form.get("comment") ?? "");
+      const id = formText(form, "comment");
       const c = await api.replyReviewComment(repo, n, id, body);
       return { done: "Reply posted.", anchor: `discussion_r${c.id}` };
     }
     case "apply": {
-      const id = String(form.get("comment") ?? "");
+      const id = formText(form, "comment");
       const r = await api.applySuggestions(repo, n, [id]);
       return {
         done: `Suggestion applied as ${String(r.sha ?? "").slice(0, 8)}: the pull request has a new head.`,

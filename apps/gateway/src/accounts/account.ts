@@ -476,7 +476,9 @@ export class Account extends DurableObject<Env> {
     // V2: a person's agent from before gets its creator and chain, then walks what that narrowed.
     // Brought forward when a later alarm is already set (a retention pass's, say), or the fill waits for it.
     if (this.needsOwner() || this.treeWork())
-      ctx.blockConcurrencyWhile(() => alarmBy(ctx.storage, Date.now() + 1000));
+      void ctx.blockConcurrencyWhile(() =>
+        alarmBy(ctx.storage, Date.now() + 1000),
+      );
   }
 
   private info(): AccountInfo | null {

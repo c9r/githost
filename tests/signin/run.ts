@@ -142,7 +142,10 @@ async function serve(): Promise<ChildProcess> {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout! }).on("line", (l) => {
       log.write(l + "\n");
-      if (l.includes("ready")) (clearTimeout(t), resolve());
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
     child.on("exit", (c) =>
       reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
@@ -187,12 +190,14 @@ async function req(
   if (jar?.m.size) headers.cookie = jar.header();
   if (auth) headers.authorization = auth;
   let body: string | null = null;
-  if (form)
-    ((headers["content-type"] = "application/x-www-form-urlencoded"),
-      (body = new URLSearchParams(form).toString()));
-  if (json)
-    ((headers["content-type"] = "application/json"),
-      (body = JSON.stringify(json)));
+  if (form) {
+    headers["content-type"] = "application/x-www-form-urlencoded";
+    body = new URLSearchParams(form).toString();
+  }
+  if (json) {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify(json);
+  }
   if (method !== "GET" && origin) headers.origin = origin;
   const res = await fetch(url.startsWith("http") ? url : BASE + url, {
     method,
@@ -312,7 +317,7 @@ process.on("exit", () => {
     } catch {}
 });
 const stop = () => {
-  idp.close();
+  void idp.close();
   if (child)
     try {
       process.kill(-child.pid!, "SIGTERM");
@@ -924,7 +929,7 @@ async function browserFlows() {
               .catch(() => {});
             resolve(f.data);
           });
-          shot.send("Page.startScreencast", {
+          void shot.send("Page.startScreencast", {
             format: "png",
             maxWidth: width,
             maxHeight: 4000,

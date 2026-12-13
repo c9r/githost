@@ -114,7 +114,7 @@ const fakeBatch = <T>(
     messages,
     ackAll() {},
     retryAll() {},
-  }) as unknown as MessageBatch<T> & { messages: typeof messages };
+  }) as unknown as MessageBatch<T>;
 
 describe("webhook signatures", () => {
   it("matches GitHub's documented X-Hub-Signature-256 example", async () => {

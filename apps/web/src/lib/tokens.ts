@@ -43,6 +43,11 @@ export interface NewToken {
 }
 
 type Json = Record<string, unknown>;
+
+/** A string or number field as text; anything else (absent, null, an object) as "". */
+function scalarText(v: unknown): string {
+  return typeof v === "string" || typeof v === "number" ? String(v) : "";
+}
 const time = (v: unknown) => (typeof v === "string" ? Date.parse(v) : null);
 const base = (agent?: string | null) =>
   agent ? `/users/${encodeURIComponent(agent)}/tokens` : "/user/tokens";
@@ -50,7 +55,7 @@ const base = (agent?: string | null) =>
 function token(t: Json): Token {
   const repos = t.repositories;
   return {
-    id: String(t.id ?? ""),
+    id: scalarText(t.id),
     name: typeof t.name === "string" ? t.name : "(unnamed)",
     fullAccess: t.full_access === true,
     permissions: (t.permissions as Token["permissions"]) ?? {},
@@ -89,7 +94,7 @@ export async function createToken(
   };
   if (t.expiresAt !== undefined) body.expires_at = t.expiresAt;
   const r = await api.v3send<Json>("POST", base(agent), body);
-  return { token: token(r), secret: String(r.token ?? "") };
+  return { token: token(r), secret: scalarText(r.token) };
 }
 
 export async function revokeToken(

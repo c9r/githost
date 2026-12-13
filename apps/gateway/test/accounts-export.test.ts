@@ -90,7 +90,7 @@ it("lists every account and reads one, with no token, session or secret", async 
 
   // The agent made for a restore has no credential, and its owner lists it.
   const listed = await SELF.fetch("http://h/api/v3/user/agents", {
-    headers: { authorization: `Bearer ${ada.body.token}` },
+    headers: { authorization: `Bearer ${ada.body.token as string}` },
   });
   expect(
     ((await listed.json()) as { login: string }[]).map((a) => a.login),
@@ -99,7 +99,7 @@ it("lists every account and reads one, with no token, session or secret", async 
   expect(
     (
       await get("/api/admin/accounts", {
-        authorization: `Bearer ${ada.body.token}`,
+        authorization: `Bearer ${ada.body.token as string}`,
       })
     ).status,
   ).toBe(403);
@@ -119,7 +119,7 @@ it("point-in-time recovery: administrators only, a moment or a bookmark, and wor
       await pitr(
         { object: "registry", at: new Date().toISOString() },
         {
-          authorization: `Bearer ${ada.body.token}`,
+          authorization: `Bearer ${ada.body.token as string}`,
           "content-type": "application/json",
         },
       )
@@ -200,7 +200,7 @@ it("restores a person's sign-in identities and the invites, with their times, an
     {
       method: "POST",
       headers: {
-        authorization: `Bearer ${ada.body.token}`,
+        authorization: `Bearer ${ada.body.token as string}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({ ...id, subject: "4" }),

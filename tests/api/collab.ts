@@ -8,6 +8,7 @@ import {
   type Principal,
   type Resp,
 } from "./types.ts";
+import { defaultOrder } from "./order.ts";
 
 // The API shapes this file reads (only the fields it reads).
 interface User {
@@ -732,7 +733,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       ])
         expect(
           tl.some((e) => e.event === ev),
-          `timeline lacks ${ev}: ${tl.map((e) => e.event)}`,
+          `timeline lacks ${ev}: ${tl.map((e) => e.event).join(",")}`,
         );
       const asg = tl.find((e) => e.event === "assigned");
       eq(
@@ -1543,7 +1544,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       const mi = ptl.indexOf("merged");
       expect(
         mi >= 0 && ptl.indexOf("closed", mi) > mi,
-        `merged then closed: ${ptl}`,
+        `merged then closed: ${ptl.join(",")}`,
       );
       const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
       expect(
@@ -2224,11 +2225,11 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         .filter((e) => e.event === "review_requested")
         .map((e) => [lc(e.requested_reviewer?.login ?? ""), e.actor?.login]);
       eq(
-        rq.sort(),
+        rq.sort(defaultOrder),
         [
           [lc(bob.name), alice.name],
           [lc(walt.name), alice.name],
-        ].sort(),
+        ].sort(defaultOrder),
         `review_requested by the author ${JSON.stringify(rq)}`,
       );
       const got = await ok<Pull>("GET", oa(`/pulls/${pr.number}`), {
@@ -2842,7 +2843,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       ).map((x) => x.filename);
       expect(
         files2.includes("g5.txt"),
-        `files after the fork is gone: ${files2}`,
+        `files after the fork is gone: ${files2.join(",")}`,
       );
     },
   );

@@ -3,7 +3,7 @@
 // never rendered, so nothing in the shell leads to a dead end. A stream that ships a page flips
 // its entry to enabled (or makes it conditional) here, in the same landing. docs/contributing/ui.md, "Adding a
 // repository tab".
-import type { Me, RepoPermissions, Role } from "./api";
+import type { Me, RepoPermissions } from "./api";
 import { viewerCan } from "./can";
 import {
   activityPath,
@@ -119,7 +119,7 @@ export function avatarMenu(me: Me): MenuLink[] {
 /** What a repository tab can know about its repository when deciding to show itself. */
 export interface RepoTabContext {
   name: string;
-  role: Role | string | null;
+  role: string | null;
   permissions?: RepoPermissions | null;
   openPulls?: number | null;
   openIssues?: number | null;

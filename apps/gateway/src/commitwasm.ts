@@ -7,10 +7,10 @@ import { wasmExports } from "./wasm-exports";
 
 interface Exports {
   memory: WebAssembly.Memory;
-  cg_alloc(len: number): number;
-  cg_free(ptr: number, cap: number): void;
-  cg_commit(ptr: number, len: number): bigint;
-  cg_encode(ptr: number, len: number): bigint;
+  cg_alloc: (len: number) => number;
+  cg_free: (ptr: number, cap: number) => void;
+  cg_commit: (ptr: number, len: number) => bigint;
+  cg_encode: (ptr: number, len: number) => bigint;
 }
 
 /** One tree entry: name, mode (as git writes it in octal, e.g. 0o100644) and object id. */
@@ -110,7 +110,10 @@ export class Committer {
     new DataView(buf.buffer).setUint32(0, json.length, true);
     buf.set(json, 4);
     let at = 4 + json.length;
-    for (const p of parts) (buf.set(p, at), (at += p.length));
+    for (const p of parts) {
+      buf.set(p, at);
+      at += p.length;
+    }
     const all = this.call(this.x.cg_commit, buf);
     const jlen = new DataView(all.buffer).getUint32(0, true);
     const out = JSON.parse(

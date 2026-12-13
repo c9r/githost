@@ -370,9 +370,13 @@ function list(
   const args: unknown[] = [];
   if (f.runId !== null) {
     if (!s.runRow(f.runId)) return err(404, "workflow run not found");
-    (where.push("a.run_id = ?"), args.push(f.runId));
+    where.push("a.run_id = ?");
+    args.push(f.runId);
   }
-  if (f.name) (where.push("a.name = ?"), args.push(f.name));
+  if (f.name) {
+    where.push("a.name = ?");
+    args.push(f.name);
+  }
   const w = ` WHERE ${where.join(" AND ")}`;
   const total = s.sql
     .exec<{ n: number }>(
@@ -446,7 +450,7 @@ export async function artifactOp(
         s,
         {
           jobId: n("jobId"),
-          name: String(args.name ?? ""),
+          name: typeof args.name === "string" ? args.name : "",
           size: n("size"),
           digest: args.digest,
           retentionDays: args.retentionDays,

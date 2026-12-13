@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ALLOWED, checkSources, sourceRefusal } from "../../scripts/sources.ts";
 
-test("refuses JavaScript and module-kind TypeScript; lets .ts, .tsx and node_modules through", () => {
+void test("refuses JavaScript and module-kind TypeScript; lets .ts, .tsx and node_modules through", () => {
   const none = new Map<string, string>();
   for (const p of [
     "a.js",
@@ -39,14 +39,14 @@ test("refuses JavaScript and module-kind TypeScript; lets .ts, .tsx and node_mod
   );
 });
 
-test("every file still being converted is JavaScript, and names the step that converts it", () => {
+void test("every file still being converted is JavaScript, and names the step that converts it", () => {
   for (const [p, why] of ALLOWED) {
     assert.match(p, /\.(?:js|mjs|cjs|jsx)$/, p);
     assert.match(why, /^converting in step \d\b/, `${p}: ${why}`);
   }
 });
 
-test("the scan: tracked files by path, and list entries already converted", () => {
+void test("the scan: tracked files by path, and list entries already converted", () => {
   const dir = mkdtempSync(join(tmpdir(), "sources-"));
   const git = (...a: string[]): string =>
     execFileSync("git", a, { cwd: dir, encoding: "utf8" });

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { factLabel, frontMatter, outline, splitTitle } from "../src/lib/doc.ts";
 
-test("front matter: whatever keys a writer gives, as facts", () => {
+void test("front matter: whatever keys a writer gives, as facts", () => {
   const src =
     '---\nname: status-writer\ndescription: "When a status needs its first lines rewritten"\nowners: [planner, ines]\nreviewed_by:\n  - rhea\n  - builder-7\nlink: https://example.com/x\n---\n\n# Title\n';
   assert.deepEqual(frontMatter(src), [
@@ -19,13 +19,13 @@ test("front matter: whatever keys a writer gives, as facts", () => {
   assert.equal(factLabel("reviewed_by"), "Reviewed by");
 });
 
-test("no front matter: a rule later on, or none at all", () => {
+void test("no front matter: a rule later on, or none at all", () => {
   assert.equal(frontMatter("# Title\n\n---\n\nmore\n"), null);
   assert.equal(frontMatter(null), null);
   assert.equal(frontMatter("---\nnot closed\n"), null);
 });
 
-test("a block scalar and nested keys stay text", () => {
+void test("a block scalar and nested keys stay text", () => {
   assert.deepEqual(
     frontMatter(
       "---\nsummary: >\n  two lines\n  of text\nmeta:\n  a: 1\n---\n",
@@ -37,7 +37,7 @@ test("a block scalar and nested keys stay text", () => {
   );
 });
 
-test("outline: h2s and h3s with the engine's ids, text without tags", () => {
+void test("outline: h2s and h3s with the engine's ids, text without tags", () => {
   const html =
     '<h1 id="user-content-t">T</h1><h2 id="user-content-a">A &amp; <code>b</code></h2><p>x</p><h3 id="user-content-c">C</h3><h4 id="user-content-d">D</h4>';
   assert.deepEqual(outline(html), [
@@ -46,7 +46,7 @@ test("outline: h2s and h3s with the engine's ids, text without tags", () => {
   ]);
 });
 
-test("the title splits off, and tables scroll in a named region", () => {
+void test("the title splits off, and tables scroll in a named region", () => {
   const { title, rest } = splitTitle(
     '<h1 id="user-content-t">T</h1>\n<p>x</p><table><tr><td>1</td></tr></table>',
   );

@@ -5,22 +5,22 @@ import { wasmExports } from "./wasm-exports";
 
 interface WireExports {
   memory: WebAssembly.Memory;
-  wire_alloc(len: number): number;
-  wire_free(ptr: number, cap: number): void;
-  wire_receive_commands(ptr: number, len: number): bigint;
-  wire_advertise(ptr: number, len: number): bigint;
-  wire_advertise_page(ptr: number, len: number): bigint;
-  wire_ls_refs_page(ptr: number, len: number): bigint;
-  wire_report_status(ptr: number, len: number): bigint;
-  wire_valid_ref_name(ptr: number, len: number): number;
-  wire_upload_request(ptr: number, len: number): bigint;
-  wire_upload_request_v2(ptr: number, len: number): bigint;
-  wire_v2_request(ptr: number, len: number): bigint;
-  wire_ls_refs(ptr: number, len: number): bigint;
-  wire_advertise_v2(ptr: number, len: number): bigint;
-  wire_concat_new(objects: number, out: number): number;
-  wire_concat_update(h: number, ptr: number, len: number): void;
-  wire_concat_finish(h: number, out: number): void;
+  wire_alloc: (len: number) => number;
+  wire_free: (ptr: number, cap: number) => void;
+  wire_receive_commands: (ptr: number, len: number) => bigint;
+  wire_advertise: (ptr: number, len: number) => bigint;
+  wire_advertise_page: (ptr: number, len: number) => bigint;
+  wire_ls_refs_page: (ptr: number, len: number) => bigint;
+  wire_report_status: (ptr: number, len: number) => bigint;
+  wire_valid_ref_name: (ptr: number, len: number) => number;
+  wire_upload_request: (ptr: number, len: number) => bigint;
+  wire_upload_request_v2: (ptr: number, len: number) => bigint;
+  wire_v2_request: (ptr: number, len: number) => bigint;
+  wire_ls_refs: (ptr: number, len: number) => bigint;
+  wire_advertise_v2: (ptr: number, len: number) => bigint;
+  wire_concat_new: (objects: number, out: number) => number;
+  wire_concat_update: (h: number, ptr: number, len: number) => void;
+  wire_concat_finish: (h: number, out: number) => void;
 }
 
 const wasm = wasmExports<WireExports>(

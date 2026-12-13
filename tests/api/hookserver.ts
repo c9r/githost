@@ -50,7 +50,7 @@ export async function receiver(secret: string) {
         if (d) return d;
         if (Date.now() - t > 15_000)
           throw new Error(
-            `${what}: no delivery after 15 s (got ${got.map((g) => `${g.event}/${g.payload?.action ?? ""}`).join(", ")})`,
+            `${what}: no delivery after 15 s (got ${got.map((g) => `${String(g.event)}/${g.payload?.action ?? ""}`).join(", ")})`,
           );
         await new Promise<void>((r) => setTimeout(r, 50));
       }

@@ -347,7 +347,7 @@ function withViewer(
   const p = cur.pull;
   const v = viewer({
     login: c.actor.name,
-    decide: c.decide,
+    decide: (action, ref) => c.decide(action, ref),
     issue: {
       author: cur.issue.author,
       state: cur.issue.state,

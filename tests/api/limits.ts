@@ -207,7 +207,10 @@ async function serve() {
     const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
     createInterface({ input: child.stdout }).on("line", (l) => {
       log.write(l + "\n");
-      if (l.includes("ready")) (clearTimeout(t), resolve());
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
     child.on("exit", (c) =>
       reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),

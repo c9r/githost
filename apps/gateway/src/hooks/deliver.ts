@@ -206,7 +206,10 @@ async function excerpt(res: Response): Promise<string> {
   await reader.cancel().catch(() => {});
   const bytes = new Uint8Array(n);
   let o = 0;
-  for (const c of chunks) (bytes.set(c, o), (o += c.byteLength));
+  for (const c of chunks) {
+    bytes.set(c, o);
+    o += c.byteLength;
+  }
   const text = new TextDecoder().decode(bytes);
   return text.length > RESPONSE_EXCERPT
     ? text.slice(0, RESPONSE_EXCERPT)

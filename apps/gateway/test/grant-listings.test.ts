@@ -69,7 +69,7 @@ async function grant(
   if (r && typeof r === "object" && typeof (r as J).id === "number")
     await ok(
       "PATCH",
-      `/api/v3/users/${login}/repository_invitations/${(r as J).id}`,
+      `/api/v3/users/${login}/repository_invitations/${(r as J).id as number}`,
       undefined,
       acceptor,
     );

@@ -2,11 +2,9 @@
 // invites, and the instance's sign-in settings. Its tables live in the Registry DO's SQLite
 // (signin-sql.ts), read only on sign-in callbacks and settings pages.
 
-import type { ProviderId } from "./providers";
-
 /** An external identity: the provider and the provider's stable id for the person. */
 type SignInIdentityRef = {
-  readonly provider: ProviderId | string;
+  readonly provider: string;
   /** The OIDC issuer, or GitHub's web origin: a subject is only unique per issuer. */
   readonly issuer: string;
   readonly subject: string;

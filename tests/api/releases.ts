@@ -360,7 +360,7 @@ export async function run(t: Helpers) {
       );
       expect(
         !seen.includes("v2.0") && seen.includes("v1.1-rc"),
-        `reader sees ${seen}`,
+        `reader sees ${seen.join(",")}`,
       );
       expect(
         (await ok<Release[]>("GET", `${V}/releases`, as(alice))).some(

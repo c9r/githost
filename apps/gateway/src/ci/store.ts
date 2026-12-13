@@ -474,14 +474,24 @@ export class CiStore {
       where.push("r.workflow_id = ?");
       args.push(w.id);
     }
-    if (f.actor) (where.push("r.actor = ?"), args.push(f.actor));
-    if (f.branch)
-      (where.push("r.ref = ?"),
-        args.push(
-          f.branch.startsWith("refs/") ? f.branch : `refs/heads/${f.branch}`,
-        ));
-    if (f.event) (where.push("r.event = ?"), args.push(f.event));
-    if (f.head_sha) (where.push("r.sha = ?"), args.push(f.head_sha));
+    if (f.actor) {
+      where.push("r.actor = ?");
+      args.push(f.actor);
+    }
+    if (f.branch) {
+      where.push("r.ref = ?");
+      args.push(
+        f.branch.startsWith("refs/") ? f.branch : `refs/heads/${f.branch}`,
+      );
+    }
+    if (f.event) {
+      where.push("r.event = ?");
+      args.push(f.event);
+    }
+    if (f.head_sha) {
+      where.push("r.sha = ?");
+      args.push(f.head_sha);
+    }
     if (f.status) {
       if (
         [
@@ -959,8 +969,10 @@ export class CiStore {
           for (let grew = true; grew;) {
             grew = false;
             for (const j of a.jobs)
-              if (!run.has(j.key) && (j.needs ?? []).some((n) => run.has(n)))
-                (run.add(j.key), (grew = true));
+              if (!run.has(j.key) && (j.needs ?? []).some((n) => run.has(n))) {
+                run.add(j.key);
+                grew = true;
+              }
           }
           for (const p of prevJobs)
             if (p.job_key && keys.has(p.job_key) && !run.has(p.job_key))
@@ -2839,8 +2851,14 @@ export class CiStore {
   ) {
     const where = [cond];
     const a = [...args];
-    if (f.check_name) (where.push("c.name = ?"), a.push(f.check_name));
-    if (f.status) (where.push("c.status = ?"), a.push(f.status));
+    if (f.check_name) {
+      where.push("c.name = ?");
+      a.push(f.check_name);
+    }
+    if (f.status) {
+      where.push("c.status = ?");
+      a.push(f.status);
+    }
     // Superseded: a job of an earlier attempt, or an older check run of the same name and suite.
     if (f.latest)
       where.push(
@@ -3417,6 +3435,16 @@ export function dispatchScope(
   return "a runner's request names its job, run or artifact";
 }
 
+/** An op argument as text: strings and scalars as written, a missing one as `fallback`. */
+const text = (v: unknown, fallback = ""): string =>
+  v === undefined || v === null
+    ? fallback
+    : typeof v === "string"
+      ? v
+      : typeof v === "number" || typeof v === "boolean" || typeof v === "bigint"
+        ? String(v)
+        : JSON.stringify(v);
+
 /**
  * Every CI op through the Repo DO. A write bumps the counter before and after it, so no read can
  * pair a new body with an old version. A read sent with `$cond` (the caller's login, the URL, its
@@ -3444,7 +3472,7 @@ export async function ciOp(
     | undefined;
   if (!cond || write || isErr(out)) return out;
   const version = ciVersion(
-    new CiStore(storage, env, String(args.repo ?? "")),
+    new CiStore(storage, env, text(args.repo)),
     args.ref,
   );
   const tag = await conditionalTag(cond.who, cond.url, version);
@@ -3480,7 +3508,7 @@ async function ciOpRaw(
   op: string,
   args: Record<string, unknown>,
 ): Promise<unknown> {
-  const s = new CiStore(storage, env, String(args.repo ?? ""));
+  const s = new CiStore(storage, env, text(args.repo));
   const n = (k: string) => Number(args[k]);
   const lim = () => [n("limit"), n("offset")] as const;
   switch (op) {
@@ -3548,7 +3576,7 @@ async function ciOpRaw(
     case "dispatchRefused":
       return s.dispatchRefused(
         String(args.id),
-        String(args.message ?? "CI minutes used up"),
+        text(args.message, "CI minutes used up"),
         Date.now(),
         typeof args.title === "string" ? args.title : undefined,
         typeof args.context === "string" ? args.context : undefined,
@@ -3556,7 +3584,7 @@ async function ciOpRaw(
     case "dispatchFailed":
       return s.dispatchFailed(
         String(args.id),
-        String(args.error ?? "the runner did not take it"),
+        text(args.error, "the runner did not take it"),
       );
     case "cancel":
       return s.cancel(n("id"));
@@ -3567,7 +3595,7 @@ async function ciOpRaw(
     case "putVariable":
       return s.putVariable(
         String(args.name),
-        args.value === undefined ? undefined : String(args.value),
+        args.value === undefined ? undefined : text(args.value),
         {
           create: args.create === true,
           ...(typeof args.rename === "string" ? { rename: args.rename } : {}),
@@ -3584,7 +3612,7 @@ async function ciOpRaw(
     case "putSecret": {
       const v =
         typeof args.encrypted === "string"
-          ? s.openSealed(args.encrypted, String(args.keyId ?? ""))
+          ? s.openSealed(args.encrypted, text(args.keyId))
           : String(args.value);
       return isErr(v) ? v : s.putSecret(String(args.name), v);
     }
@@ -3674,7 +3702,7 @@ async function ciOpRaw(
     case "resolve":
       return (
         s.resolve(String(args.ref)) ??
-        err(404, `No commit found for ref ${args.ref}`)
+        err(404, `No commit found for ref ${text(args.ref, "undefined")}`)
       );
     default:
       return op.startsWith("cache")

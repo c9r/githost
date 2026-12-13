@@ -109,7 +109,7 @@ for (const theme of ["light", "dark"] as const) {
     );
     return hex(v);
   };
-  test(`token contrast (${theme})`, () => {
+  void test(`token contrast (${theme})`, () => {
     const bad: string[] = [];
     const need = (fg: Rgb, bg: Rgb, min: number, what: string) => {
       const r = ratio(fg, bg);
@@ -173,7 +173,7 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("identity marks (white on hsl(h 45% 33%)) are legible for every hue", () => {
+void test("identity marks (white on hsl(h 45% 33%)) are legible for every hue", () => {
   const hsl = (h: number, s: number, l: number) => {
     const a = s * Math.min(l, 1 - l);
     const f = (n: number) => {

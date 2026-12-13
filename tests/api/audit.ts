@@ -23,11 +23,13 @@ export function routeOf(method: string, path: string): string | null {
   let p = q < 0 ? path : path.slice(0, q);
   let base: string;
   let m: RegExpExecArray | null;
-  if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p)))
-    ((base = "v3"), (p = m[1] ?? ""));
-  else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p)))
-    ((base = "api"), (p = m[1] ?? ""));
-  else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
+  if ((m = /^\/api\/v3\/repos\/[^/]+\/[^/]+(\/.*)?$/.exec(p))) {
+    base = "v3";
+    p = m[1] ?? "";
+  } else if ((m = /^\/api\/repos\/[^/]+(\/.*)?$/.exec(p))) {
+    base = "api";
+    p = m[1] ?? "";
+  } else if (/^\/api\/pulls\/?$/.test(p)) return `${method} /api/pulls`;
   else return null;
   if (
     !/^\/(issues|pulls|labels|milestones|assignees|branches\/.+\/protection|rules\/branches|protected|merge-queue|overlaps)(\/|$)/.test(
