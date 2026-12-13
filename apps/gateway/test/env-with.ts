@@ -22,6 +22,14 @@ export function envWith<F extends object>(fakes: F & Fakes<F>): SearchEnv {
   return { ...env, ...fakes };
 }
 
+/**
+ * The test pool's env with bindings Env doesn't name: an event shard's `EVENTS_1` or
+ * `INDEX_QUEUE_1`, found by name at run time (src/events/shards.ts). Unchecked, as those are.
+ */
+export function envPlus(extra: Record<string, unknown>): SearchEnv {
+  return Object.assign({ ...env }, extra);
+}
+
 /** A directory that knows no one (D1's withSession → batch). */
 export const NO_DIRECTORY: {
   withSession(): {

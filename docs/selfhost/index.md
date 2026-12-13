@@ -139,6 +139,7 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `push.subject` | | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin. |
 | `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
 | `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
+| `eventShards` | | How many pairs of `events` and `index` queues carry the instance's events (default 1). Each tenant's events go through one pair, and each queue takes up to 5,000 messages a second, so raise this as the instance's event rate nears that ([ARCHITECTURE.md](../../ARCHITECTURE.md), "Events and queues"). Raise it, but don't lower it: lowering it stops the consumers of the queues it drops, and leaves the events waiting in them undelivered. |
 
 ## Rotating secrets
 

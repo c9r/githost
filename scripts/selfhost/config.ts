@@ -24,6 +24,8 @@ export interface Config {
   /** Web Push (docs/selfhost/push.md): the contact push services may reach the operator at. */
   push?: { subject?: string };
   rateLimitNamespace?: string | number;
+  /** How many `events` and `index` queue pairs the event path is sharded across (docs/selfhost/index.md); 1 when absent. */
+  eventShards?: number;
   [other: string]: unknown;
 }
 

@@ -500,11 +500,12 @@ export const CONSUMERS: Record<string, Consumer> = {
 /**
  * A queue's consumer, by its role: a self-hosted instance names its queues `<prefix>-<role>`
  * (scripts/selfhost/render.ts renamer; `githost` by default, another for a staging instance), and
- * wrangler adds `-preview` to a preview's. The longest role the name ends with wins, so
- * `notify-deliver` is never taken for another.
+ * wrangler adds `-preview` to a preview's. An `events` or `index` shard past the first ends `-<i>`
+ * (events/shards.ts). The longest role the name ends with wins, so `notify-deliver` is never taken
+ * for another.
  */
 export function consumerFor(queue: string): Consumer | undefined {
-  const name = queue.replace(/-preview$/, "");
+  const name = queue.replace(/-preview$/, "").replace(/-\d+$/, "");
   let best: { role: string; consumer: Consumer } | undefined;
   for (const [q, consumer] of Object.entries(CONSUMERS)) {
     const role = q.slice(q.indexOf("-"));

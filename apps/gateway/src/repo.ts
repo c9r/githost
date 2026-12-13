@@ -1,4 +1,5 @@
 import { isJsonObject, type Json, type JsonObject, parseJson } from "./json";
+import { eventsFor } from "./events/shards";
 import { CEILINGS } from "./ceilings";
 import { budgetEntryPoints, CountedDurableObject } from "./counted";
 import * as prov from "./provenance/store";
@@ -585,7 +586,7 @@ export class Repo extends CountedDurableObject<Env> {
     markSchemaReady(this.sql);
     this.outbox = new Outbox({
       sql: this.sql,
-      queue: this.env.EVENTS,
+      queue: eventsFor(this.env),
       storage: this.ctx.storage,
       // GET /repos/:o/:r/events reads the newest of them, for up to 90 days (events/emit.ts).
       keepNewest: REPO_EVENTS_MAX,

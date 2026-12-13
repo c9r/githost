@@ -227,7 +227,7 @@ describe("the Repo DO's snapshots", () => {
         const collecting = fakeQueue<QueueBody>(async (bodies) => {
           sent.push(...bodies);
         });
-        h.queue = collecting;
+        h.queue = () => collecting;
         const ev = (type: string) =>
           emit(sql, {
             type,
@@ -287,12 +287,13 @@ describe("the Repo DO's snapshots", () => {
           expect(await round("issue_comment")).toEqual([1]);
           // A send that fails records nothing: the next event carries it.
           sql.exec("UPDATE issues SET title = 'Again' WHERE number = 1");
-          h.queue = fakeQueue<QueueBody>(async () => {
+          const down = fakeQueue<QueueBody>(async () => {
             throw new Error("down");
           });
+          h.queue = () => down;
           ev("issues");
           await instance["outbox"].flush();
-          h.queue = collecting;
+          h.queue = () => collecting;
           expect(await round("issues")).toEqual([1, null]);
         } finally {
           h.queue = real;

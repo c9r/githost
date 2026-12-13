@@ -33,7 +33,7 @@ export interface Template {
   }[];
   r2_buckets?: { bucket_name: string }[];
   queues?: {
-    producers?: { queue: string }[];
+    producers?: { binding: string; queue: string }[];
     consumers?: {
       queue: string;
       max_batch_size?: number;
@@ -76,6 +76,40 @@ export const renamer =
   (prefix: string) =>
   (name: string): string =>
     name.replace(/^githost(?=-)/, prefix);
+
+/** The producers whose queues are sharded by tenant (apps/gateway/src/events/shards.ts). */
+export const SHARDED = ["EVENTS", "INDEX_QUEUE"];
+
+/**
+ * The template with `n` event shards (apps/gateway/src/events/shards.ts): for each of SHARDED, shard
+ * i > 0's producer `<binding>_i` on `<queue>-i` with a consumer configured as shard 0's, and
+ * EVENT_SHARDS. With 1 it's the template as it is. Applied before everything else reads the
+ * template, so the shard queues are provisioned, rendered and kept like any other.
+ */
+export function shardTemplate(template: Template, n = 1): Template {
+  if (!Number.isInteger(n) || n < 1)
+    throw new Error(`eventShards must be a whole number, 1 or more: ${n}`);
+  const t = structuredClone(template);
+  if (n === 1) return t;
+  const producers = t.queues?.producers ?? [];
+  const consumers = t.queues?.consumers ?? [];
+  for (const binding of SHARDED) {
+    const p = producers.find((x) => x.binding === binding);
+    const c = consumers.find((x) => x.queue === p?.queue);
+    if (p === undefined || c === undefined)
+      throw new Error(`the template has no ${binding} producer and consumer`);
+    for (let i = 1; i < n; i++) {
+      producers.push({
+        ...p,
+        binding: `${binding}_${i}`,
+        queue: `${p.queue}-${i}`,
+      });
+      consumers.push({ ...c, queue: `${c.queue}-${i}` });
+    }
+  }
+  t.vars = { ...t.vars, EVENT_SHARDS: String(n) };
+  return t;
+}
 
 /** What the template asks to exist in the account. */
 export function resourcesOf(template: Template): Resources {

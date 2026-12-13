@@ -433,6 +433,8 @@ function startWrangler(): ChildProcess {
       `SUBREQUEST_BUDGET:${process.env.SUBREQUEST_BUDGET ?? "enforce"}`,
       // "0": notifications fire as they arrive, without settling (apps/gateway/src/events/slots.ts); test suites that read them at once.
       ...varIfSet("NOTIFY_SETTLE", "GITHOST_NOTIFY_SETTLE"),
+      // Event shards (apps/gateway/src/events/shards.ts): 1 unless set; wrangler.jsonc declares two.
+      ...varIfSet("EVENT_SHARDS", "GITHOST_EVENT_SHARDS"),
       // Webhook retry delays (seconds, comma-separated); tests shorten them.
       ...varIfSet("HOOK_BACKOFF"),
       // Webhooks to loopback and private addresses (tests' local receivers): refused unless set.

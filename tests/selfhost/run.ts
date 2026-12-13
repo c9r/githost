@@ -277,6 +277,7 @@ writeFileSync(
     },
     rateLimitNamespace: "4242",
     push: { subject: "mailto:ops@acme.dev" },
+    eventShards: 3,
   }),
 );
 const acmeArgs = [
@@ -377,6 +378,40 @@ await check(
       gw.ratelimits.every((x) => x.namespace_id === "4242"),
       "rate limit namespace",
     );
+    // Three event shards (apps/gateway/src/events/shards.ts): shards 1 and 2 of events and index
+    // created, bound and consumed as shard 0 is, and EVENT_SHARDS set.
+    const sharded =
+      generated<Template>("apps/gateway/wrangler.selfhost-dry-run.jsonc")
+        .queues ?? {};
+    assert(
+      gw.vars.EVENT_SHARDS === "3",
+      `EVENT_SHARDS ${String(gw.vars.EVENT_SHARDS)}`,
+    );
+    for (const [binding, queue] of [
+      ["EVENTS", "acme-events"],
+      ["INDEX_QUEUE", "acme-index"],
+    ] as const) {
+      const c0 = sharded.consumers?.find((c) => c.queue === queue);
+      for (const i of [1, 2]) {
+        assert(
+          r2.created.includes(`queue ${queue}-${i}`),
+          `queue ${queue}-${i} not created`,
+        );
+        assert(
+          sharded.producers?.some(
+            (p) =>
+              p.binding === `${binding}_${i}` && p.queue === `${queue}-${i}`,
+          ) === true,
+          `no ${binding}_${i} producer on ${queue}-${i}`,
+        );
+        const c = sharded.consumers?.find((x) => x.queue === `${queue}-${i}`);
+        assert(
+          c0 !== undefined &&
+            JSON.stringify({ ...c, queue }) === JSON.stringify(c0),
+          `${queue}-${i}'s consumer isn't configured as ${queue}'s: ${JSON.stringify(c)}`,
+        );
+      }
+    }
     assert(
       [...gw.queues.producers, ...gw.queues.consumers].every(
         (q) =>

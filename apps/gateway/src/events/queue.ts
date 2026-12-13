@@ -15,6 +15,7 @@
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
 import type { SearchEnv } from "../search/seam";
+import { indexQueue, shardOfQueue } from "./shards";
 import { ACCEPTANCE_TENANT } from "../tenant";
 import { INDEX_DELAY_S } from "../search/seam";
 import {
@@ -53,9 +54,13 @@ type Binding =
   | "HOOKS_QUEUE"
   | "SEARCH_INDEX";
 
-/** A route's queue producer binding, when this deployment has it. */
-function queueOf(env: SearchEnv, b: Binding): Queue<QueueBody> | undefined {
-  return env[b];
+/** A route's queue producer binding, when this deployment has it: the index's of the router's own shard (events/shards.ts). */
+function queueOf(
+  env: SearchEnv,
+  b: Binding,
+  shard: number,
+): Queue<QueueBody> | undefined {
+  return b === "INDEX_QUEUE" ? indexQueue(env, shard) : env[b];
 }
 
 type Route = {
@@ -195,14 +200,16 @@ class Sends {
  * `events`: each downstream queue gets the batch's messages it wants, in at most ROUTE_SENDS
  * sendBatches. The router takes the longest prefix that fits them for every route and retries the
  * rest: never for production's batches (ROUTER_BATCH), and locally, where batches are larger
- * (wrangler.jsonc), only past what fits.
+ * (wrangler.jsonc), only past what fits. Shard i's router sends to shard i's index: a tenant's
+ * events go through one pair (events/shards.ts).
  */
 export async function router(
   batch: MessageBatch<QueueBody>,
   env: SearchEnv,
 ): Promise<void> {
+  const shard = shardOfQueue(batch.queue);
   const routes = ROUTES.flatMap((r) => {
-    const q = queueOf(env, r.binding);
+    const q = queueOf(env, r.binding, shard);
     return q === undefined ? [] : [{ r, q, sends: new Sends() }];
   });
   // Org events (membership, teams, base role) are the index's alone.

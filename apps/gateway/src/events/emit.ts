@@ -11,6 +11,7 @@
 import { prunePrefix, retain, retainBy } from "../retention";
 import type { InvolveMessage } from "../search/involve";
 import type { JsonObject } from "../json";
+import type { ShardKey } from "./shards";
 import { type Involved, itemOf } from "../search/involve";
 
 /** GitHub's account type, plus `kind` (ours: agent, human or admin) for today's feed. */
@@ -543,7 +544,8 @@ export interface OutboxState {
 
 export interface OutboxHost {
   sql: SqlStorage;
-  queue: Queue | undefined;
+  /** The `events` queue for this DO's shard (events/shards.ts eventsFor), or undefined without queues. */
+  queue: (key: ShardKey) => Queue | undefined;
   storage: DurableObjectStorage;
   /** Sent events kept past the 7 days, newest first (a repository: REPO_EVENTS_MAX; pruneOutbox). */
   keepNewest?: number | undefined;
@@ -603,8 +605,19 @@ export class Outbox {
 
   /** Send one batch. True if unsent events remain. */
   private async once(): Promise<boolean> {
-    const { sql, queue } = this.h;
+    const { sql } = this.h;
     const src = sourceOf(sql);
+    const queue =
+      src === undefined
+        ? undefined
+        : this.h.queue(
+            "repo" in src
+              ? {
+                  tenant: src.repo.tenant,
+                  login: src.repo.full_name.split("/")[0]!,
+                }
+              : { tenant: src.org.tenant, login: src.org.login },
+          );
     if (src === undefined || queue === undefined) return false;
     const rows = sql
       .exec<Row>(

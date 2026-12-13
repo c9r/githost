@@ -21,6 +21,8 @@ export interface Env {
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
   EVENTS?: Queue<QueueBody>;
   INDEX_QUEUE?: Queue<QueueBody>;
+  /** How many `events` and `index` queue pairs (events/shards.ts); shard i > 0 binds EVENTS_i and INDEX_QUEUE_i. Default 1. */
+  EVENT_SHARDS?: string;
   CI_QUEUE?: Queue<QueueBody>;
   COLLAB_QUEUE?: Queue<QueueBody>;
   NOTIFY_QUEUE?: Queue<NotifyMessage>;

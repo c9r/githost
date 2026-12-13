@@ -1,4 +1,5 @@
 import { CEILINGS } from "../ceilings";
+import { eventsFor } from "../events/shards";
 import { budgetEntryPoints, CountedDurableObject } from "../counted";
 import { storedGrant, type StoredGrant } from "./grant";
 import { pitrPrepare, type PitrResult, type PitrTarget } from "../pitr";
@@ -615,7 +616,7 @@ export class Account extends CountedDurableObject<Env> {
     applyAspectMigrations(ctx.storage, ACCOUNT_MIGRATIONS);
     this.outbox = new Outbox({
       sql: this.sql,
-      queue: env.EVENTS,
+      queue: eventsFor(env),
       storage: ctx.storage,
       state: () => undefined,
     });
