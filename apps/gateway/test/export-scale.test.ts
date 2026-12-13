@@ -6,9 +6,12 @@ import { expect, it } from "vitest";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 
-const N = Number(
-  (env as unknown as { GITHOST_SCALE?: string }).GITHOST_SCALE || 0,
-);
+// GITHOST_SCALE is a test-only binding (vitest.config.ts), not on the gateway's Env.
+const scale =
+  "GITHOST_SCALE" in env && typeof env.GITHOST_SCALE === "string"
+    ? env.GITHOST_SCALE
+    : "";
+const N = Number(scale || 0);
 
 it.skipIf(!N)(
   `snapshots ${N} issues and ${N * 10} comments`,

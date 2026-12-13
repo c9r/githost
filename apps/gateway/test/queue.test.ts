@@ -7,7 +7,6 @@ import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { queueOwns, type RepoPolicy } from "../src/auth/can";
 import { parseQueue } from "../src/pulls/protection";
-import { repoCi } from "../src/ci/dispatchtoken";
 
 const Z = "0".repeat(40);
 const sha = (c: string) => c.repeat(40);
@@ -108,7 +107,7 @@ async function seed(
 }
 
 const status = (stub: Stub, repo: string, at: string, state: string) =>
-  repoCi(stub, "createStatus", {
+  stub.ci("createStatus", {
     repo,
     sha: at,
     status: { state, context: "ci", target_url: null, description: null },
@@ -436,23 +435,30 @@ describe("merge queue rule and refs", () => {
   });
 
   it("gh-readonly-queue refs belong to the queue only where the base has one", () => {
-    const pol = (queue: boolean) =>
-      ({
-        protected: ["main", "release/*"],
-        protection: [
-          {
-            pattern: "release/*",
-            pr: true,
-            bypass: [],
-            enforceAdmins: false,
-            lock: false,
-            deletions: false,
-            forcePushes: false,
-            linearHistory: false,
-            queue,
-          },
-        ],
-      }) as unknown as RepoPolicy;
+    const pol = (queue: boolean): RepoPolicy => ({
+      id: 1,
+      owner: "acme",
+      ownerType: "Organization",
+      name: "r",
+      visibility: "private",
+      baseRole: null,
+      collaborators: {},
+      teams: {},
+      protected: ["main", "release/*"],
+      protection: [
+        {
+          pattern: "release/*",
+          pr: true,
+          bypass: [],
+          enforceAdmins: false,
+          lock: false,
+          deletions: false,
+          forcePushes: false,
+          linearHistory: false,
+          queue,
+        },
+      ],
+    });
     expect(
       queueOwns(pol(true), "refs/heads/gh-readonly-queue/release/1.0/pr-3-abc"),
     ).toBe(true);

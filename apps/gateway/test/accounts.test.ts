@@ -452,10 +452,7 @@ describe("memberships, team repositories, deletion", () => {
     ).toBe(204);
     // Membership changes reach a repository within its owner-facts minute (repo.ts access()).
     await runInDurableObject(repoStub(env, "acc-rorg/vault"), (r: Repo) => {
-      for (const f of (
-        r as unknown as { facts: Map<string, { at: number }> }
-      ).facts.values())
-        f.at = 0;
+      for (const f of r["facts"].values()) f.at = 0;
     });
     expect(
       (await call("GET", "/api/repos/acc-rorg%2Fvault", undefined, m1.auth))
@@ -700,12 +697,10 @@ describe("memberships, team repositories, deletion", () => {
         )
       ).status,
     ).toBe(201);
-    const stub = repoStub(env as never, "acc-powner/packs");
+    const stub = repoStub(env, "acc-powner/packs");
     const id = (await stub.policy(null))!.id;
-    const keepId = (await repoStub(env as never, "acc-powner/keep").policy(
-      null,
-    ))!.id;
-    const R2 = (env as unknown as { PACKS: R2Bucket }).PACKS;
+    const keepId = (await repoStub(env, "acc-powner/keep").policy(null))!.id;
+    const R2 = env.PACKS;
     const mine: readonly [string, ...string[]] = [
       packKey(`r${id}/1-test.pack`),
       `search/r${id}/seg-1.seg`,
@@ -761,23 +756,19 @@ describe("memberships, team repositories, deletion", () => {
         )
       ).status,
     ).toBe(201);
-    const stub = repoStub(env as never, "acc-nowner/root");
+    const stub = repoStub(env, "acc-nowner/root");
     const id = (await stub.policy(null))!.id;
-    const R2 = (env as unknown as { PACKS: R2Bucket }).PACKS;
+    const R2 = env.PACKS;
     const shared = `r${id}/1-shared.pack`;
     const own = `r${id}/2-own.pack`;
     for (const k of [shared, own]) {
       await R2.put(packKey(k), "x");
       await stub.addPack(k, 1, 1, 0, "acc-nowner");
     }
-    const REPO = (env as unknown as { REPO: DurableObjectNamespace<Repo> })
-      .REPO;
+    const REPO = env.REPO;
     const ledger = REPO.get(REPO.idFromName(ledgerName("net-1")));
     await runInDurableObject(stub, (inst: Repo) =>
-      (inst as unknown as { setMeta(k: string, v: string): void }).setMeta(
-        "network",
-        "net-1",
-      ),
+      inst["setMeta"]("network", "net-1"),
     );
     await ledger.borrowPacks(`r${id}`, "rfork", [shared]);
     expect(

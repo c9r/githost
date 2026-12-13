@@ -16,7 +16,6 @@ import { param } from "../api/param";
 import { apiAnnotations } from "./annotations";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
-import { repoCi } from "./dispatchtoken";
 import { liveKey, logKey } from "./names";
 import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
@@ -114,7 +113,7 @@ async function op<T>(
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
-  const v = await repoCi(c.repo, name, { repo: full(c), ...args });
+  const v = await c.repo.ci(name, { repo: full(c), ...args });
   if (isErr(v)) fail((v as CiError).$error, (v as CiError).message);
   return v as T;
 }

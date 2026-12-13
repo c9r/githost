@@ -267,8 +267,7 @@ describe("repository export and restore (DO side)", () => {
       sql.exec(
         "INSERT INTO pack_garbage (key, at) VALUES ('r303/old.pack', 1), ('r303/other.pack', 1)",
       );
-      const collect = () =>
-        (r as unknown as { collectPacks(): Promise<void> }).collectPacks();
+      const collect = () => r["collectPacks"]();
       await collect();
       const left = () =>
         sql

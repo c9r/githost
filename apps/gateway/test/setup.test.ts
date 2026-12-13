@@ -22,7 +22,7 @@ const call = async (
   });
   const r = await worker.fetch!(
     req as never,
-    { ...(env as unknown as Env), ...e } as never,
+    { ...env, ...e } as never,
     createExecutionContext(),
   );
   return { status: r.status, json: await r.json().catch(() => null) };

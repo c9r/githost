@@ -44,10 +44,7 @@ async function liveJob(
   return runInDurableObject(repoStub(env, full), (inst: Repo, state) => {
     const sql = state.storage.sql;
     // Make sure CI's schema exists (any CI read does it).
-    (inst as unknown as { policy(l: string, j: unknown): unknown }).policy(
-      "x",
-      { run: 1, job: 1, att: 1 },
-    );
+    inst.policy("x", { run: 1, job: 1, att: 1 });
     const now = Date.now();
     sql.exec(
       `INSERT INTO ci_runs (workflow_id, run_number, attempt, dispatch_id, dispatch, event, sha, ref, actor, triggering_actor, status, suite_id, created_at, updated_at, run_started_at, last_seen)

@@ -20,10 +20,7 @@ import {
   type RetireState,
 } from "../src/accounts/retire";
 
-const e = env as unknown as {
-  DB_ACCOUNTS: D1Database;
-  ACCOUNT: DurableObjectNamespace;
-};
+const e = env;
 const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",
@@ -418,7 +415,7 @@ describe("retiring, through the API", () => {
     });
     expect((await call("GET", "/api/v3/user", undefined, a2)).status).toBe(401);
     // The alarm moves what it held (nothing here), then the cascade clears.
-    await runDurableObjectAlarm(accountStub(env as never, "rt-a2") as never);
+    await runDurableObjectAlarm(accountStub(env, "rt-a2"));
     await until(
       async () =>
         (await ok("GET", "/api/v3/users/rt-a2", undefined, ines)).cascade,

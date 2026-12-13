@@ -7,13 +7,21 @@ import {
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Env } from "../src/env";
 import { repoStub, tenantStub } from "../src/env";
-import { orgIdentity, type QueueBody, repoIdentity } from "../src/events/emit";
+import {
+  orgIdentity,
+  type OrgEvent,
+  type QueueBody,
+  type RepoEvent,
+  repoIdentity,
+  type StateMessage,
+} from "../src/events/emit";
+import type { JsonObject } from "../src/json";
+import { fakeBatch, fakeMessage } from "./batch";
 import { indexConsumer, TENANTS_PER_BATCH } from "../src/events/queue";
 import registry0004 from "../migrations/registry/0004-tenants.sql";
 
-const e = env as unknown as Env;
+const e = env;
 const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",
@@ -222,88 +230,72 @@ const ev = (
   seq: number,
   type: string,
   action: string | null,
-  payload: Record<string, unknown>,
+  payload: JsonObject,
   tenant?: number,
-) =>
-  ({
-    seq,
-    id: `${rid}:${seq}`,
-    repo: {
-      id: rid,
-      full_name: full,
-      visibility: "private",
-      ...(tenant ? { tenant } : {}),
-    },
-    type,
-    action,
-    actor: { id: 5, login: "mo", type: "User" },
-    at: new Date().toISOString(),
-    payload,
-  }) as unknown as QueueBody;
+): RepoEvent => ({
+  seq,
+  id: `${rid}:${seq}`,
+  repo: {
+    id: rid,
+    full_name: full,
+    visibility: "private",
+    ...(tenant ? { tenant } : {}),
+  },
+  type,
+  action,
+  actor: { id: 5, login: "mo", type: "User" },
+  at: new Date().toISOString(),
+  payload,
+});
 const orgEv = (
   id: number,
   login: string,
   seq: number,
   type: string,
   action: string,
-  payload: Record<string, unknown>,
-) =>
-  ({
-    seq,
-    id: `org:${id}:${seq}`,
-    repo: null,
-    organization: { id, login },
-    type,
-    action,
-    actor: { id: 0, login: "o", type: "User" },
-    at: new Date().toISOString(),
-    payload,
-  }) as unknown as QueueBody;
-const state = (rid: number, full: string, v: number) =>
-  ({
-    type: "githost.state",
-    id: `s${rid}:${v}`,
-    v,
-    repo: { id: rid, full_name: full, visibility: "private" },
-    summary: {
-      head: "main",
-      refs: v,
-      updatedAt: v,
-      lastPush: null,
-      openReviews: 1,
+  payload: JsonObject,
+): OrgEvent => ({
+  seq,
+  id: `org:${id}:${seq}`,
+  repo: null,
+  organization: { id, login },
+  type,
+  action,
+  actor: { id: 0, login: "o", type: "User" },
+  at: new Date().toISOString(),
+  payload,
+});
+const state = (rid: number, full: string, v: number): StateMessage => ({
+  type: "githost.state",
+  id: `s${rid}:${v}`,
+  v,
+  repo: { id: rid, full_name: full, visibility: "private" },
+  summary: {
+    head: "main",
+    refs: v,
+    updatedAt: v,
+    lastPush: null,
+    openReviews: 1,
+  },
+  reviews: [
+    {
+      kind: "pull",
+      id: 1,
+      state: "open",
+      updated_at: v,
+      data: { title: `t${v}` },
     },
-    reviews: [
-      {
-        kind: "pull",
-        id: 1,
-        state: "open",
-        updated_at: v,
-        data: { title: `t${v}` },
-      },
-    ],
-  }) as unknown as QueueBody;
+  ],
+});
 const rows = (t: number, sql: string) =>
   runInDurableObject(tenantStub(e, t), (_i, s) =>
     s.storage.sql.exec(sql).toArray(),
   );
-function batchOf(bodies: QueueBody[]) {
-  const retried: QueueBody[] = [];
-  const messages = bodies.map((body) => ({
-    id: crypto.randomUUID(),
-    timestamp: new Date(),
-    body,
-    attempts: 1,
-    ack() {},
-    retry: () => retried.push(body),
-  }));
+function indexBatch(bodies: QueueBody[]) {
+  const messages = bodies.map((body) => fakeMessage(body));
   return {
-    batch: {
-      queue: "githost-index",
-      messages,
-      ackAll() {},
-      retryAll() {},
-    } as unknown as MessageBatch<QueueBody>,
-    retried,
+    batch: fakeBatch<QueueBody>("githost-index", messages),
+    retried: () => messages.filter((m) => m.retried).map((m) => m.body),
   };
 }
 
@@ -433,17 +425,15 @@ describe("each tenant's index", () => {
         collaborators: [],
       }),
     ];
-    const { batch, retried } = batchOf(bodies);
+    const { batch, retried } = indexBatch(bodies);
     await indexConsumer(batch, e);
     // Six tenants were written; the seventh (tr-own's) comes back for the next run.
-    expect(retried.map((b) => (b as { repo: { id: number } }).repo.id)).toEqual(
-      [7400],
-    );
+    expect(retried().map((b) => b.repo?.id)).toEqual([7400]);
     for (const [i, t] of carriedTenants.entries())
       expect(await rows(t, "SELECT id FROM repos")).toEqual([{ id: 7300 + i }]);
-    const again = batchOf(retried);
+    const again = indexBatch(retried());
     await indexConsumer(again.batch, e);
-    expect(again.retried).toEqual([]);
+    expect(again.retried()).toEqual([]);
     expect(await rows(owner, "SELECT id, repo FROM repos")).toEqual([
       { id: 7400, repo: "tr-own/r" },
     ]);
@@ -465,12 +455,17 @@ async function until<T>(
     await new Promise((r) => setTimeout(r, 50));
   }
 }
-const get = async (path: string, headers: Record<string, string>) => {
+// What a read answers: an object or a list, the tests narrow it where they read it.
+type Reply = Record<string, unknown> & unknown[];
+const get = async <T = Reply>(
+  path: string,
+  headers: Record<string, string>,
+) => {
   const r = await SELF.fetch(`http://h${path}`, { headers });
   return {
     status: r.status,
     headers: r.headers,
-    json: (await r.json()) as never as Record<string, unknown> & unknown[],
+    json: (await r.json()) as T,
   };
 };
 const names = (rs: unknown) => (rs as { name: string }[]).map((r) => r.name);
@@ -545,8 +540,9 @@ describe("reads from tenants", () => {
       ),
     ).toEqual([{ login: "vw-bob", role: "reader", x: 0 }]);
     // The org's page is the org's tenant: bob reads r1 there as a member.
-    const orgRepos = (await get("/api/v3/orgs/vw-org/repos", B))
-      .json as unknown as { full_name: string }[];
+    const orgRepos = (await get("/api/v3/orgs/vw-org/repos", B)).json as {
+      full_name: string;
+    }[];
     expect(orgRepos.map((r) => r.full_name)).toEqual(["vw-org/r1"]);
 
     // A cursor from bob's feed means nothing to the org's: 410, as an Index-era cursor does.
@@ -612,7 +608,7 @@ describe("reads from tenants", () => {
       "dee's repositories list cy's",
     );
     expect(
-      (listed.json as unknown as { name: string; role: string }[]).find(
+      (listed.json as { name: string; role: string }[]).find(
         (r) => r.name === "vw-cy/notes",
       )?.role,
     ).toBe("writer");
@@ -672,7 +668,7 @@ describe("principals from tenants (GET /api/agents)", () => {
     const r = await get(path, h);
     if (!Array.isArray(r.json))
       throw new Error(`${path}: ${r.status} ${JSON.stringify(r.json)}`);
-    return r.json as unknown as P[];
+    return r.json as P[];
   };
   // While the queue feeds a tenant, a member's ?org= can still be 404: wait it out as empty.
   const settle = (path: string, h: Record<string, string>) =>
@@ -754,7 +750,7 @@ describe("principals from tenants (GET /api/agents)", () => {
     // A site administrator: every principal by name, without repositories; one principal has theirs.
     const all = await list("/api/agents?limit=100", ADMIN);
     expect(all.every((x) => x.repos === undefined)).toBe(true);
-    const one = (await get("/api/agents/pr-dee", ADMIN)).json as unknown as P;
+    const one = (await get<P>("/api/agents/pr-dee", ADMIN)).json;
     expect(one.repos?.map((r) => `${r.name}:${r.role}`)).toEqual([
       "pr-cy/notes:writer",
     ]);
@@ -818,9 +814,9 @@ describe("principals from tenants (GET /api/agents)", () => {
     const seen: string[] = [];
     let path: string | null = "/api/agents?org=pq-org&limit=1";
     for (let i = 0; path && i < 20; i++) {
-      const r = await get(path, B);
-      seen.push(...(r.json as unknown as P[]).map((x) => x.name));
-      const link = r.headers.get("link");
+      const r: { json: P[]; headers: Headers } = await get<P[]>(path, B);
+      seen.push(...r.json.map((x) => x.name));
+      const link: string | null = r.headers.get("link");
       path = link ? link.slice(1, link.indexOf(">")) : null;
     }
     expect(seen).toEqual(org.map((x) => x.name));
@@ -836,14 +832,14 @@ describe("repository search from tenants (GET /search/repositories)", () => {
     items: { full_name: string; description: string | null }[];
   };
   const search = async (q: string, h: Record<string, string>) => {
-    const r = await get(
+    const r = await get<S>(
       `/api/v3/search/repositories?q=${encodeURIComponent(q)}`,
       h,
     );
     return {
       status: r.status,
       sub: Number(r.headers.get("x-githost-subrequests")),
-      json: r.json as unknown as S,
+      json: r.json,
     };
   };
   const full = (s: S) => s.items.map((i) => i.full_name).sort();
@@ -950,11 +946,11 @@ describe("repository search from tenants (GET /search/repositories)", () => {
     // The merge keeps the order asked for: hal's optics (the directory's) was created after gus's
     // lenses (his home's), and neither was pushed. One direction is never best match's order.
     const order = async (dir: string) => {
-      const r = await get(
+      const r = await get<S>(
         `/api/v3/search/repositories?q=${encodeURIComponent("optics repo:fs-hal/optics repo:fs-gus/lenses")}&sort=updated&order=${dir}`,
         G,
       );
-      return (r.json as unknown as S).items.map((i) => i.full_name);
+      return r.json.items.map((i) => i.full_name);
     };
     expect(await order("desc")).toEqual(["fs-hal/optics", "fs-gus/lenses"]);
     expect(await order("asc")).toEqual(["fs-gus/lenses", "fs-hal/optics"]);

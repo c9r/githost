@@ -6,9 +6,9 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, BUDGET, budgeted, runWith } from "../src/budget";
-import type { Env } from "../src/env";
 import { BINDINGS } from "../src/index";
 import { ciConsumer, MAX_REPOS } from "../src/ci/trigger";
+import { fakeBatch } from "./batch";
 
 const A = "a".repeat(40);
 const N = 100;
@@ -45,9 +45,9 @@ describe("ci queue consumer: worst-case subrequests per invocation", () => {
     for (let runs = 0; left.length; runs++) {
       if (runs > 20) throw new Error("never drains");
       const retried: typeof left = [];
-      const batch = {
-        queue: "githost-ci",
-        messages: left.map((body) => ({
+      const batch = fakeBatch(
+        "githost-ci",
+        left.map((body) => ({
           id: crypto.randomUUID(),
           timestamp: new Date(),
           body,
@@ -56,14 +56,12 @@ describe("ci queue consumer: worst-case subrequests per invocation", () => {
             expect(acked.has(body.id), `${body.id} acked twice`).toBe(false);
             acked.add(body.id);
           },
-          retry: () => retried.push(body),
+          retry: () => void retried.push(body),
         })),
-        ackAll() {},
-        retryAll() {},
-      } as unknown as MessageBatch<unknown>;
+      );
       const budget = new Budget(1000);
       await runWith(budget, () =>
-        ciConsumer(batch, budgeted(env as unknown as Env, budget, BINDINGS)),
+        ciConsumer(batch, budgeted(env, budget, BINDINGS)),
       );
       per.push(budget.used);
       expect(

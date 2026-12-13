@@ -12,7 +12,17 @@ import worker from "../src/index";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import type { Env } from "../src/env";
-import type { QueueBody, RepoEvent } from "../src/events/emit";
+import type {
+  OrgEvent,
+  QueueBody,
+  RepoEvent,
+  RepoRef,
+} from "../src/events/emit";
+import type { JsonObject } from "../src/json";
+import type { SearchMessage } from "../src/search/seam";
+import type { Readers } from "../src/events/feed";
+import { fakeBatch, fakeMessage } from "./batch";
+import { envWith, NO_DIRECTORY, sink, tenantAnswering } from "./env-with";
 import { fitting, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { MAX_TEAM_MENTIONS, mentions, teamMentions } from "../src/issues/store";
@@ -78,43 +88,18 @@ async function principal(name: string) {
   return { name, auth: { authorization: `Bearer ${r.json.token}` } };
 }
 
-/** A fake queue message that records what the consumer did with it. */
-function fakeMessage<T>(body: T, attempts = 1) {
-  const m = {
-    id: crypto.randomUUID(),
-    timestamp: new Date(),
-    body,
-    attempts,
-    acked: false,
-    retried: null as null | { delaySeconds?: number },
-    ack() {
-      m.acked = true;
-    },
-    retry(o?: { delaySeconds?: number }) {
-      m.retried = o ?? {};
-    },
-  };
-  return m;
-}
-
-/** A directory that knows no one (D1's withSession → batch). */
-const NO_DIRECTORY = {
-  withSession: () => ({
-    prepare: () => ({ bind: () => ({}) }),
-    batch: async () => [{ results: [] }, { results: [] }],
-  }),
-};
-
-const fakeBatch = <T>(
-  queue: string,
-  messages: ReturnType<typeof fakeMessage<T>>[],
-) =>
-  ({
-    queue,
-    messages,
-    ackAll() {},
-    retryAll() {},
-  }) as unknown as MessageBatch<T>;
+/** An event with the fields a routing test doesn't look at filled in. */
+const repoEvent = (
+  e: Pick<RepoEvent, "type" | "payload"> & Partial<RepoEvent>,
+): RepoEvent => ({
+  seq: 1,
+  id: "r:1",
+  repo: { id: 1, full_name: "o/r", visibility: "private" },
+  action: null,
+  actor: { id: 0, login: "o", type: "User" },
+  at: new Date().toISOString(),
+  ...e,
+});
 
 describe("webhook signatures", () => {
   it("matches GitHub's documented X-Hub-Signature-256 example", async () => {
@@ -143,54 +128,42 @@ describe("mentions", () => {
 describe("queues", () => {
   it("notify skips the actor unless a participant is marked self (ci_activity)", async () => {
     const out: { login: string; reason: string }[] = [];
-    const e = {
+    const e = envWith({
       DB_ACCOUNTS: NO_DIRECTORY,
-      TENANT: {
-        idFromName: () => "i",
-        get: () => ({
-          readersOf: async (xs: { repo: string; logins: string[] }[]) =>
-            Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
-        }),
-      },
-      NOTIFY_DELIVER: {
-        sendBatch: async (xs: { body: { login: string; reason: string } }[]) =>
-          void out.push(...xs.map((x) => x.body)),
-      },
-    } as unknown as Env;
-    const ev = (self: boolean) =>
-      ({
-        seq: 1,
-        id: `n:${self}`,
-        repo: { id: 1, full_name: "acceptance/n", visibility: "private" },
-        type: "workflow_run",
-        action: "completed",
-        actor: { id: 0, login: "trig", type: "Bot" },
-        at: new Date().toISOString(),
-        payload: {},
-        notify: {
-          subject: {
-            type: "CheckSuite",
-            title: "ci #1 failed on main",
-            url: "/x",
-          },
-          participants: [
-            { login: "trig", reason: "ci_activity", self },
-            { login: "other", reason: "author" },
-          ],
+      TENANT: tenantAnswering((xs) =>
+        Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
+      ),
+      NOTIFY_DELIVER: sink(out),
+    });
+    const ev = (self: boolean): RepoEvent => ({
+      seq: 1,
+      id: `n:${self}`,
+      repo: { id: 1, full_name: "acceptance/n", visibility: "private" },
+      type: "workflow_run",
+      action: "completed",
+      actor: { id: 0, login: "trig", type: "Bot" },
+      at: new Date().toISOString(),
+      payload: {},
+      notify: {
+        subject: {
+          type: "CheckSuite",
+          title: "ci #1 failed on main",
+          url: "/x",
         },
-      }) as unknown as QueueBody;
+        participants: [
+          { login: "trig", reason: "ci_activity", self },
+          { login: "other", reason: "author" },
+        ],
+      },
+    });
     await notifyConsumer(
-      fakeBatch("githost-notify", [
-        fakeMessage(ev(false), 1),
-      ]) as unknown as MessageBatch<QueueBody>,
+      fakeBatch("githost-notify", [fakeMessage(ev(false), 1)]),
       e,
     );
     expect(out.map((d) => d.login)).toEqual(["other"]);
     out.length = 0;
     await notifyConsumer(
-      fakeBatch("githost-notify", [
-        fakeMessage(ev(true), 1),
-      ]) as unknown as MessageBatch<QueueBody>,
+      fakeBatch("githost-notify", [fakeMessage(ev(true), 1)]),
       e,
     );
     expect(out.map((d) => [d.login, d.reason])).toEqual([
@@ -202,33 +175,19 @@ describe("queues", () => {
   it("notify expands @org/team participants (team_mention) through the same tenant call; direct reasons win", async () => {
     const out: { login: string; reason: string }[] = [];
     const calls: unknown[] = [];
-    const e = {
+    const e = envWith({
       DB_ACCOUNTS: NO_DIRECTORY,
-      TENANT: {
-        idFromName: () => "i",
-        get: () => ({
-          readersOf: async (
-            xs: {
-              repo: string;
-              logins: string[];
-              teams?: string[];
-              actor?: string;
-            }[],
-          ) => {
-            calls.push(xs);
-            return {
-              ...Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
-              teams: { t: { "acme/docs": ["ann", "bob", "me"] } },
-            };
-          },
-        }),
-      },
-      NOTIFY_DELIVER: {
-        sendBatch: async (xs: { body: { login: string; reason: string } }[]) =>
-          void out.push(...xs.map((x) => x.body)),
-      },
-    } as unknown as Env;
-    const ev = {
+      TENANT: tenantAnswering((xs) => {
+        calls.push(xs);
+        const r: Readers = Object.fromEntries(
+          xs.map((x) => [x.repo, x.logins]),
+        );
+        r.teams = { t: { "acme/docs": ["ann", "bob", "me"] } };
+        return r;
+      }),
+      NOTIFY_DELIVER: sink(out),
+    });
+    const ev: RepoEvent = {
       seq: 1,
       id: "t:1",
       repo: { id: 1, full_name: "acceptance/t", visibility: "private" },
@@ -244,13 +203,8 @@ describe("queues", () => {
           { login: "acme/docs", reason: "team_mention" },
         ],
       },
-    } as unknown as QueueBody;
-    await notifyConsumer(
-      fakeBatch("githost-notify", [
-        fakeMessage(ev, 1),
-      ]) as unknown as MessageBatch<QueueBody>,
-      e,
-    );
+    };
+    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev, 1)]), e);
     expect(calls).toEqual([
       [
         {
@@ -270,31 +224,21 @@ describe("queues", () => {
   });
 
   it("notify waits (retries) while the tenant hasn't applied a repository's earlier events, then delivers", async () => {
-    const out: string[] = [];
+    const out: { login: string }[] = [];
     let applied = 0;
-    const e = {
+    const e = envWith({
       DB_ACCOUNTS: NO_DIRECTORY,
-      TENANT: {
-        idFromName: () => "i",
-        get: () => ({
-          readersOf: async (
-            xs: { repo: string; logins: string[]; seq?: number }[],
-          ) => {
-            const r: Record<string, unknown> = {};
-            for (const x of xs)
-              if (x.seq !== undefined && applied < x.seq - 1)
-                ((r.behind ??= []) as string[]).push(x.repo);
-              else r[x.repo] = applied ? x.logins : [];
-            return r;
-          },
-        }),
-      },
-      NOTIFY_DELIVER: {
-        sendBatch: async (xs: { body: { login: string } }[]) =>
-          void out.push(...xs.map((x) => x.body.login)),
-      },
-    } as unknown as Env;
-    const ev = {
+      TENANT: tenantAnswering((xs) => {
+        const r: Readers = {};
+        for (const x of xs)
+          if (x.seq !== undefined && applied < x.seq - 1)
+            (r.behind ??= []).push(x.repo);
+          else r[x.repo] = applied ? x.logins : [];
+        return r;
+      }),
+      NOTIFY_DELIVER: sink(out),
+    });
+    const ev: RepoEvent = {
       seq: 3,
       id: "w:3",
       repo: { id: 1, full_name: "acceptance/w", visibility: "private" },
@@ -307,39 +251,40 @@ describe("queues", () => {
         subject: { type: "Issue", number: 1, title: "t", url: "/x" },
         participants: [{ login: "author", reason: "author" }],
       },
-    } as unknown as QueueBody;
+    };
     const m = fakeMessage(ev, 1);
-    await notifyConsumer(
-      fakeBatch("githost-notify", [m]) as unknown as MessageBatch<QueueBody>,
-      e,
-    );
-    expect([m.retried, out]).toEqual([{ delaySeconds: 1 }, []]);
+    await notifyConsumer(fakeBatch("githost-notify", [m]), e);
+    expect([m.retried, out.map((d) => d.login)]).toEqual([
+      { delaySeconds: 1 },
+      [],
+    ]);
     applied = 2;
     const again = fakeMessage(ev, 2);
-    await notifyConsumer(
-      fakeBatch("githost-notify", [
-        again,
-      ]) as unknown as MessageBatch<QueueBody>,
-      e,
-    );
-    expect([again.retried, out]).toEqual([null, ["author"]]);
+    await notifyConsumer(fakeBatch("githost-notify", [again]), e);
+    expect([again.retried, out.map((d) => d.login)]).toEqual([
+      null,
+      ["author"],
+    ]);
   });
 
   it("org events (repo null) go to the index only", async () => {
-    const sent: Record<string, unknown[]> = {};
-    const q = (name: string) => ({
-      sendBatch: async (xs: { body: unknown }[]) =>
-        void (sent[name] = [...(sent[name] ?? []), ...xs.map((x) => x.body)]),
+    const sent = {
+      index: [] as QueueBody[],
+      ci: [] as QueueBody[],
+      collab: [] as QueueBody[],
+      notify: [] as QueueBody[],
+      hooks: [] as QueueBody[],
+      search: [] as (QueueBody | SearchMessage)[],
+    };
+    const e = envWith({
+      INDEX_QUEUE: sink(sent.index),
+      CI_QUEUE: sink(sent.ci),
+      COLLAB_QUEUE: sink(sent.collab),
+      NOTIFY_QUEUE: sink(sent.notify),
+      HOOKS_QUEUE: sink(sent.hooks),
+      SEARCH_INDEX: sink(sent.search),
     });
-    const e = {
-      INDEX_QUEUE: q("index"),
-      CI_QUEUE: q("ci"),
-      COLLAB_QUEUE: q("collab"),
-      NOTIFY_QUEUE: q("notify"),
-      HOOKS_QUEUE: q("hooks"),
-      SEARCH_INDEX: q("search"),
-    } as unknown as Env;
-    const org = {
+    const org: OrgEvent = {
       seq: 1,
       id: "org:7:1",
       repo: null,
@@ -349,8 +294,8 @@ describe("queues", () => {
       actor: { id: 0, login: "o", type: "User" },
       at: new Date().toISOString(),
       payload: { scope: "team", member: { login: "m" }, team: { slug: "t" } },
-    } as unknown as QueueBody;
-    const push = {
+    };
+    const push: RepoEvent = {
       seq: 1,
       id: "1:1",
       repo: { id: 1, full_name: "acme/r", visibility: "private" },
@@ -363,12 +308,12 @@ describe("queues", () => {
         default_branch: "main",
         deleted: false,
       },
-    } as unknown as QueueBody;
+    };
     await router(
-      fakeBatch("githost-events", [
+      fakeBatch<QueueBody>("githost-events", [
         fakeMessage(org, 1),
         fakeMessage(push, 1),
-      ]) as unknown as MessageBatch<QueueBody>,
+      ]),
       e,
     );
     expect(sent.index).toEqual([org, push]);
@@ -379,8 +324,7 @@ describe("queues", () => {
 
   it("ci gets pushes, pull requests and merge groups (the merge queue's required checks)", () => {
     const wants = ROUTES.find((r) => r.binding === "CI_QUEUE")!.wants;
-    const ev = (type: string) =>
-      ({ type, payload: {} }) as unknown as QueueBody;
+    const ev = (type: string) => repoEvent({ type, payload: {} });
     expect(
       ["push", "pull_request", "merge_group", "issues", "check_run"].map((t) =>
         wants(ev(t)),
@@ -390,8 +334,7 @@ describe("queues", () => {
 
   it("collab gets only pushes that name outgoing fork pull requests", () => {
     const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
-    const push = (payload: Record<string, unknown>) =>
-      ({ type: "push", payload }) as unknown as QueueBody;
+    const push = (payload: JsonObject) => repoEvent({ type: "push", payload });
     expect(
       wants(
         push({
@@ -405,17 +348,18 @@ describe("queues", () => {
     );
     expect(wants(push({ ref: "refs/heads/f" }))).toBe(false);
     expect(
-      wants({
-        type: "pull_request",
-        payload: { outgoing_pulls: [{ base: "x", number: 1 }] },
-      } as unknown as QueueBody),
+      wants(
+        repoEvent({
+          type: "pull_request",
+          payload: { outgoing_pulls: [{ base: "x", number: 1 }] },
+        }),
+      ),
     ).toBe(false);
   });
 
   it("collab gets pushes that move the default branch, and public repositories' outgoing references", () => {
     const wants = ROUTES.find((r) => r.binding === "COLLAB_QUEUE")!.wants;
-    const push = (payload: Record<string, unknown>) =>
-      ({ type: "push", payload }) as unknown as QueueBody;
+    const push = (payload: JsonObject) => repoEvent({ type: "push", payload });
     const main = {
       ref: "refs/heads/main",
       default_branch: "main",
@@ -427,21 +371,16 @@ describe("queues", () => {
     expect(wants(push({ ...main, created: true }))).toBe(false);
     expect(wants(push({ ...main, deleted: true }))).toBe(false);
     expect(wants(push({ ...main, ref: "refs/tags/main" }))).toBe(false);
-    const xref = (visibility: string) =>
-      ({
+    const xref = (visibility: RepoRef["visibility"]) =>
+      repoEvent({
         type: "collab.cross_reference_out",
-        repo: { visibility },
+        repo: { id: 1, full_name: "o/r", visibility },
         payload: { refs: [{ repo: "o/r", number: 1 }] },
-      }) as unknown as QueueBody;
+      });
     expect(wants(xref("public"))).toBe(true);
     expect(wants(xref("private"))).toBe(false);
-    const del = (payload: Record<string, unknown>) =>
-      ({
-        type: "repository",
-        action: "deleted",
-        repo: { visibility: "private" },
-        payload,
-      }) as unknown as QueueBody;
+    const del = (payload: JsonObject) =>
+      repoEvent({ type: "repository", action: "deleted", payload });
     expect(
       wants(
         del({
@@ -472,7 +411,7 @@ describe("queues", () => {
       fakeMessage({ type: "push", pad: "x".repeat(n) });
     const third = big(100_000);
     const ms = [big(100_000), big(100_000), third];
-    const out = fitting(ms as unknown as Message<unknown>[]);
+    const out = fitting(ms);
     expect(out.length).toBe(2);
     expect(third.retried).toEqual({ delaySeconds: 1 });
   });
@@ -571,10 +510,7 @@ describe("queues", () => {
         } as RepoEvent),
       );
       const { indexConsumer, REFETCH } = await import("../src/events/queue");
-      await indexConsumer(
-        fakeBatch("githost-index", ms),
-        env as unknown as Env,
-      );
+      await indexConsumer(fakeBatch("githost-index", ms), env);
       expect(ms.filter((m) => m.retried).length).toBe(12 - REFETCH);
     },
     UNTIL_MS + 10_000,

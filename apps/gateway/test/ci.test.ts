@@ -25,9 +25,10 @@ import {
   summaryKey,
 } from "../src/ci/artifacts";
 import { liveKey, logKey } from "../src/ci/names";
+import type { Role } from "../src/auth/actions";
+import type { Dispatch } from "../src/ci/store";
 import { ACCESS_SCHEMA, setCollaborator } from "../src/repo/access";
 import { conditionalTag } from "../src/api/etag";
-import { repoCi } from "../src/ci/dispatchtoken";
 
 const SHA = "a".repeat(40);
 let n = 0;
@@ -38,7 +39,7 @@ async function register(
   jobs = [{ key: "build", name: "build", needs: [] as string[] }],
   extra: Record<string, unknown> = {},
 ) {
-  return (await repoCi(stub, "register", {
+  return (await stub.ci("register", {
     repo: "acceptance/x",
     dispatchId: crypto.randomUUID(),
     workflowPath: ".github/workflows/ci.yml",
@@ -65,7 +66,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
   it("a turn with nothing to do keeps it, so no ETag moves; a turn that changes a run moves it", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
       update: { status: "in_progress", steps: [] },
@@ -96,7 +97,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
       ciAlarm(state.storage, env),
     );
     expect(Number(await version(stub))).toBeGreaterThan(Number(v0));
-    const run = (await repoCi(stub, "getRun", {
+    const run = (await stub.ci("getRun", {
       repo: "acceptance/x",
       id: reg.runId,
     })) as { conclusion: string };
@@ -106,7 +107,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
   it("never reuses a number: an ETag read during an idle turn doesn't match what a later change writes", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
       update: { status: "in_progress", steps: [] },
@@ -146,7 +147,7 @@ describe("alarm turns and CI's version (the ETags' change counter)", () => {
     });
     expect(Number(once)).toBeGreaterThan(Number(during));
     // A real change: the run completes. The ETag cached during the idle turn must not match it.
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
       update: { status: "completed", conclusion: "success", steps: [] },
@@ -167,7 +168,7 @@ describe("watchdog", () => {
   it("arms an alarm when a run registers, and fails the run once the runner goes quiet", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
       update: { status: "in_progress", steps: [] },
@@ -191,12 +192,12 @@ describe("watchdog", () => {
       );
       expect(failed).toBe(1);
     });
-    const run = (await repoCi(stub, "getRun", {
+    const run = (await stub.ci("getRun", {
       repo: "acceptance/x",
       id: reg.runId,
     })) as { status: string; conclusion: string };
     expect([run.status, run.conclusion]).toEqual(["completed", "failure"]);
-    const job = (await repoCi(stub, "getCheck", {
+    const job = (await stub.ci("getCheck", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
     })) as { conclusion: string; output: { title: string } };
@@ -208,7 +209,7 @@ describe("watchdog", () => {
     const stub = fresh();
     const reg = await register(stub);
     const at = new Date().toISOString();
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
       update: {
@@ -232,7 +233,7 @@ describe("watchdog", () => {
         Date.now() + STALL_MS + 1000,
       ),
     );
-    const job = (await repoCi(stub, "getJob", {
+    const job = (await stub.ci("getJob", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
     })) as {
@@ -258,13 +259,13 @@ describe("watchdog", () => {
   it("ends a run whose cancel the runner never acted on as cancelled", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await repoCi(stub, "cancel", { repo: "acceptance/x", id: reg.runId });
+    await stub.ci("cancel", { repo: "acceptance/x", id: reg.runId });
     await runInDurableObject(stub, (_: Repo, state) =>
       new CiStore(state.storage, env, "").watchdog(
         Date.now() + STALL_MS + 1000,
       ),
     );
-    const run = (await repoCi(stub, "getRun", {
+    const run = (await stub.ci("getRun", {
       repo: "acceptance/x",
       id: reg.runId,
     })) as { conclusion: string };
@@ -286,7 +287,7 @@ describe("display_title", () => {
     const plain = await register(stub);
     const get = async (id: number) =>
       (
-        (await repoCi(stub, "getRun", { repo: "acceptance/x", id })) as {
+        (await stub.ci("getRun", { repo: "acceptance/x", id })) as {
           display_title: string;
         }
       ).display_title;
@@ -302,7 +303,7 @@ describe("display_title", () => {
     });
     expect(
       (
-        (await repoCi(stub, "getRun", {
+        (await stub.ci("getRun", {
           repo: "acceptance/x",
           id: reg.runId,
         })) as {
@@ -322,17 +323,17 @@ describe("requiredChecksState", () => {
     ]);
     const r = "acceptance/x";
     const who = { login: "bot", type: "Bot" };
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: r,
       id: reg.jobIds.build,
       update: { status: "completed", conclusion: "success", steps: [] },
     });
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: r,
       id: reg.jobIds.test,
       update: { status: "in_progress", steps: [] },
     });
-    await repoCi(stub, "createStatus", {
+    await stub.ci("createStatus", {
       repo: r,
       sha: SHA,
       status: {
@@ -343,7 +344,7 @@ describe("requiredChecksState", () => {
       },
       actor: who,
     });
-    await repoCi(stub, "createStatus", {
+    await stub.ci("createStatus", {
       repo: r,
       sha: SHA,
       status: {
@@ -389,7 +390,7 @@ describe("requiredChecksState", () => {
       failing: ["e2e"],
     });
     // An agent's own check run counts by name, newest first.
-    const c = (await repoCi(stub, "createCheck", {
+    const c = (await stub.ci("createCheck", {
       repo: r,
       check: {
         name: "e2e",
@@ -513,23 +514,23 @@ describe("pending dispatches (no runner yet)", () => {
   it("a re-run the runner refused waits, is retried by the alarm with backoff, and is sent once the runner takes it", async () => {
     const stub = fresh();
     const reg = await register(stub);
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: R,
       id: reg.jobIds.build,
       update: { status: "completed", conclusion: "failure", steps: [] },
     });
-    const { dispatch } = (await repoCi(stub, "rerun", {
+    const { dispatch } = (await stub.ci("rerun", {
       repo: R,
       id: reg.runId,
       failedOnly: true,
       actor: { login: "alice", type: "Bot" },
     })) as { dispatch: { dispatchId: string } };
-    await repoCi(stub, "dispatchFailed", {
+    await stub.ci("dispatchFailed", {
       repo: R,
       id: dispatch.dispatchId,
       error: "runner unreachable",
     });
-    const run = (await repoCi(stub, "getRun", { repo: R, id: reg.runId })) as {
+    const run = (await stub.ci("getRun", { repo: R, id: reg.runId })) as {
       status: string;
       waiting_for_runner: { tries: number; last_error: string } | null;
     };
@@ -564,7 +565,7 @@ describe("pending dispatches (no runner yet)", () => {
       expect(sent).toEqual([dispatch.dispatchId]);
       expect(pending(state).state).toBe("sent");
     });
-    const after = (await repoCi(stub, "getRun", {
+    const after = (await stub.ci("getRun", {
       repo: R,
       id: reg.runId,
     })) as {
@@ -577,11 +578,7 @@ describe("pending dispatches (no runner yet)", () => {
     const stub = fresh();
     await register(stub); // the repo's CI state exists
     const ids = await runInDurableObject(stub, (_: Repo, state) => {
-      const s = new CiStore(state.storage, env, R) as unknown as {
-        newDispatch: (d: object) => { dispatchId: string };
-        placeholderRun: (d: object, now: number) => number;
-        sql: SqlStorage;
-      };
+      const s = new CiStore(state.storage, env, R);
       const mk = () => {
         const d = s.newDispatch({
           repo: R,
@@ -591,7 +588,7 @@ describe("pending dispatches (no runner yet)", () => {
           actor: "alice",
           workflow: ".github/workflows/deploy.yml",
         });
-        const runId = s.placeholderRun(d, Date.now());
+        const runId = s["placeholderRun"](d, Date.now());
         s.sql.exec(
           "UPDATE ci_dispatches SET run_id = ? WHERE id = ?",
           runId,
@@ -601,7 +598,7 @@ describe("pending dispatches (no runner yet)", () => {
       };
       return { lost: mk(), found: mk() };
     });
-    const queued = (await repoCi(stub, "getRun", {
+    const queued = (await stub.ci("getRun", {
       repo: R,
       id: ids.lost.runId,
     })) as { status: string; name: string; run_number: number };
@@ -611,7 +608,7 @@ describe("pending dispatches (no runner yet)", () => {
       1,
     ]);
     // The runner registers the second: same run, now with its jobs and the workflow's name.
-    const reg = (await repoCi(stub, "register", {
+    const reg = (await stub.ci("register", {
       repo: R,
       dispatchId: ids.found.dispatchId,
       workflowPath: ".github/workflows/deploy.yml",
@@ -625,7 +622,7 @@ describe("pending dispatches (no runner yet)", () => {
     expect(reg.runId).toBe(ids.found.runId);
     expect(
       (
-        (await repoCi(stub, "getRun", { repo: R, id: reg.runId })) as {
+        (await stub.ci("getRun", { repo: R, id: reg.runId })) as {
           name: string;
         }
       ).name,
@@ -639,7 +636,7 @@ describe("pending dispatches (no runner yet)", () => {
         Date.now() + DISPATCH_HORIZON_MS + 120_000,
       );
     });
-    const lost = (await repoCi(stub, "getRun", {
+    const lost = (await stub.ci("getRun", {
       repo: R,
       id: ids.lost.runId,
     })) as {
@@ -647,7 +644,7 @@ describe("pending dispatches (no runner yet)", () => {
       conclusion: string;
     };
     expect([lost.status, lost.conclusion]).toEqual(["completed", "failure"]);
-    const jobs = (await repoCi(stub, "runJobs", {
+    const jobs = (await stub.ci("runJobs", {
       repo: R,
       id: ids.lost.runId,
       all: false,
@@ -658,7 +655,7 @@ describe("pending dispatches (no runner yet)", () => {
     expect(jobs.jobs.map((j) => j.name)).toEqual(["(runner)"]);
     const [runnerJob] = jobs.jobs;
     if (runnerJob === undefined) throw new Error("no (runner) job");
-    const why = (await repoCi(stub, "getCheck", {
+    const why = (await stub.ci("getCheck", {
       repo: R,
       id: runnerJob.id,
     })) as {
@@ -675,9 +672,7 @@ describe("pending dispatches (no runner yet)", () => {
     await register(stub);
     const group = "c".repeat(40);
     await runInDurableObject(stub, async (_: Repo, state) => {
-      const s = new CiStore(state.storage, env, R) as unknown as CiStore & {
-        newDispatch: (d: object) => { dispatchId: string };
-      };
+      const s = new CiStore(state.storage, env, R);
       s.newDispatch({
         repo: R,
         event: "merge_group",
@@ -725,11 +720,8 @@ describe("pending dispatches (no runner yet)", () => {
     const stub = fresh();
     await register(stub);
     const runId = await runInDurableObject(stub, (_: Repo, state) => {
-      const s = new CiStore(state.storage, env, R) as unknown as {
-        newDispatch: (d: object) => { dispatchId: string };
-        placeholderRun: (d: object, now: number) => number;
-      };
-      return s.placeholderRun(
+      const s = new CiStore(state.storage, env, R);
+      return s["placeholderRun"](
         s.newDispatch({
           repo: R,
           event: "workflow_dispatch",
@@ -741,11 +733,11 @@ describe("pending dispatches (no runner yet)", () => {
         Date.now(),
       );
     });
-    const r = (await repoCi(stub, "cancel", { repo: R, id: runId })) as {
+    const r = (await stub.ci("cancel", { repo: R, id: runId })) as {
       pending: boolean;
     };
     expect(r.pending).toBe(true);
-    const run = (await repoCi(stub, "getRun", { repo: R, id: runId })) as {
+    const run = (await stub.ci("getRun", { repo: R, id: runId })) as {
       status: string;
       conclusion: string;
     };
@@ -760,7 +752,7 @@ describe("fork pull requests and failure notifications", () => {
     ref: string,
     event: string,
   ) {
-    await repoCi(stub, "putSecret", {
+    await stub.ci("putSecret", {
       repo: "acceptance/x",
       name: "TOKEN",
       value: "s3cret",
@@ -775,9 +767,9 @@ describe("fork pull requests and failure notifications", () => {
           actor: "bob",
           event,
           ...d,
-        } as never).dispatchId,
+        }).dispatchId,
     );
-    return (await repoCi(stub, "register", {
+    return (await stub.ci("register", {
       repo: "acceptance/x",
       dispatchId,
       workflowPath: ".github/workflows/ci.yml",
@@ -849,7 +841,7 @@ describe("fork pull requests and failure notifications", () => {
           refs: null,
         });
       });
-      await repoCi(stub, "putSecret", {
+      await stub.ci("putSecret", {
         repo: "acceptance/x",
         name: "TOKEN",
         value: "s3cret",
@@ -864,9 +856,9 @@ describe("fork pull requests and failure notifications", () => {
             actor: "bob",
             event: "pull_request",
             pr: fork ? { ...pr, fork, author: "bob" } : pr,
-          } as never).dispatchId,
+          }).dispatchId,
       );
-      const reg = (await repoCi(stub, "register", {
+      const reg = (await stub.ci("register", {
         repo: "acceptance/x",
         dispatchId,
         workflowPath: ".github/workflows/ci.yml",
@@ -888,12 +880,12 @@ describe("fork pull requests and failure notifications", () => {
           },
         ],
       })) as { jobIds: Record<string, number> };
-      const { token } = (await repoCi(stub, "jobUpdate", {
+      const { token } = (await stub.ci("jobUpdate", {
         repo: "acceptance/x",
         id: reg.jobIds.build,
         update: { status: "in_progress", steps: [] },
       })) as { token: string };
-      return (await verifyJobToken(env as never, token))!;
+      return (await verifyJobToken(env, token))!;
     };
     expect((await claimsOf(true)).perms).toEqual({
       contents: "read",
@@ -925,12 +917,12 @@ describe("fork pull requests and failure notifications", () => {
     ) => {
       const id = reg.jobIds.build;
       if (id === undefined) throw new Error("no build job registered");
-      await repoCi(stub, "jobUpdate", {
+      await stub.ci("jobUpdate", {
         repo: "acceptance/x",
         id,
         update: { status: "in_progress", steps: [] },
       });
-      await repoCi(stub, "jobUpdate", {
+      await stub.ci("jobUpdate", {
         repo: "acceptance/x",
         id,
         update: { status: "completed", conclusion, steps: [] },
@@ -977,8 +969,9 @@ describe("approval for runs from forks", () => {
   };
   async function forkRun(
     stub: ReturnType<typeof fresh>,
-    pr: Record<string, unknown>,
-    grants: [string, string][] = [],
+    // `association` is extra: the pull's author_association, which must not decide.
+    pr: NonNullable<Dispatch["pr"]> & { association?: string },
+    grants: [string, Role][] = [],
     authorChain?: unknown[],
   ) {
     const dispatchId = await runInDurableObject(stub, (_: Repo, state) => {
@@ -1009,7 +1002,7 @@ describe("approval for runs from forks", () => {
         setCollaborator(state.storage.sql, {
           login,
           type: "User",
-          role: role as never,
+          role: role,
           refs: null,
         });
       return new CiStore(state.storage, env, "acceptance/x").newDispatch({
@@ -1019,7 +1012,7 @@ describe("approval for runs from forks", () => {
         actor: "mallory",
         event: "pull_request",
         pr,
-      } as never).dispatchId;
+      }).dispatchId;
     });
     const req = {
       repo: "acceptance/x",
@@ -1033,8 +1026,8 @@ describe("approval for runs from forks", () => {
       jobs: [{ key: "build", name: "build", needs: [] }],
     };
     return {
-      reg: (await repoCi(stub, "register", req)) as Reg,
-      again: async () => (await repoCi(stub, "register", req)) as Reg,
+      reg: (await stub.ci("register", req)) as Reg,
+      again: async () => (await stub.ci("register", req)) as Reg,
     };
   }
   const held = (r: Reg) =>
@@ -1078,9 +1071,8 @@ describe("approval for runs from forks", () => {
       ),
     ).toBe(false);
     // A pull request from the same repository never waits.
-    expect(held((await forkRun(fresh(), { ...PR, fork: undefined })).reg)).toBe(
-      false,
-    );
+    const { fork: _fork, ...sameRepo } = PR;
+    expect(held((await forkRun(fresh(), sameRepo)).reg)).toBe(false);
   });
 
   it("an agent author is capped by its chain (V2): a narrowed agent's fork pull request is held", async () => {
@@ -1130,7 +1122,7 @@ describe("approval for runs from forks", () => {
     expect(reg.secrets).toEqual({});
     expect(held(await again())).toBe(true);
     const R7 = "acceptance/x";
-    const run = (await repoCi(stub, "getRun", { repo: R7, id: reg.runId })) as {
+    const run = (await stub.ci("getRun", { repo: R7, id: reg.runId })) as {
       status: string;
       conclusion: string;
       approved_by: unknown;
@@ -1140,7 +1132,7 @@ describe("approval for runs from forks", () => {
       "action_required",
       null,
     ]);
-    const jobs = (await repoCi(stub, "runJobs", {
+    const jobs = (await stub.ci("runJobs", {
       repo: R7,
       id: reg.runId,
       all: false,
@@ -1153,7 +1145,7 @@ describe("approval for runs from forks", () => {
     ]);
     const [approvalJob] = jobs.jobs;
     if (approvalJob === undefined) throw new Error("no approval job");
-    const why = (await repoCi(stub, "getCheck", {
+    const why = (await stub.ci("getCheck", {
       repo: R7,
       id: approvalJob.id,
     })) as { output: { summary: string } };
@@ -1162,7 +1154,7 @@ describe("approval for runs from forks", () => {
     );
     // A re-run doesn't get around it.
     expect(
-      await repoCi(stub, "rerun", {
+      await stub.ci("rerun", {
         repo: R7,
         id: reg.runId,
         failedOnly: false,
@@ -1170,21 +1162,27 @@ describe("approval for runs from forks", () => {
       }),
     ).toMatchObject({ $error: 403 });
 
-    const ok = (await repoCi(stub, "approve", {
+    const ok = (await stub.ci("approve", {
       repo: R7,
       id: reg.runId,
       actor: { login: "alice", type: "User" },
-    })) as { dispatch: { rerun: { runId: number }; workflow: string } };
+    })) as {
+      dispatch: {
+        rerun: { runId: number };
+        workflow: string;
+        dispatchId: string;
+      };
+    };
     expect(ok.dispatch.rerun.runId).toBe(reg.runId);
     expect(ok.dispatch.workflow).toBe(".github/workflows/ci.yml");
     expect(
-      await repoCi(stub, "approve", {
+      await stub.ci("approve", {
         repo: R7,
         id: reg.runId,
         actor: { login: "alice", type: "User" },
       }),
     ).toMatchObject({ $error: 403 });
-    const queued = (await repoCi(stub, "getRun", {
+    const queued = (await stub.ci("getRun", {
       repo: R7,
       id: reg.runId,
     })) as {
@@ -1198,9 +1196,9 @@ describe("approval for runs from forks", () => {
     ]);
     expect(queued.approved_at).toMatch(/Z$/);
 
-    const ran = (await repoCi(stub, "register", {
+    const ran = (await stub.ci("register", {
       repo: R7,
-      dispatchId: (ok.dispatch as unknown as { dispatchId: string }).dispatchId,
+      dispatchId: ok.dispatch.dispatchId,
       runId: reg.runId,
       workflowPath: ".github/workflows/ci.yml",
       workflowName: "CI",
@@ -1216,7 +1214,7 @@ describe("approval for runs from forks", () => {
       ["build"],
     ]);
     expect(ran.secrets).toEqual({});
-    const after = (await repoCi(stub, "runJobs", {
+    const after = (await stub.ci("runJobs", {
       repo: R7,
       id: reg.runId,
       all: true,
@@ -1251,11 +1249,11 @@ describe("R2 keys under the repository's storage key", () => {
       );
     });
     const reg = await register(stub);
-    const allowed = (await repoCi(stub, "logAllowed", {
+    const allowed = (await stub.ci("logAllowed", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
     })) as { key: string };
-    const stored = (await repoCi(stub, "logStored", {
+    const stored = (await stub.ci("logStored", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
       seq: 0,
@@ -1318,18 +1316,23 @@ describe("conditional reads (CI's change counter)", () => {
     const stub = fresh();
     const reg = await register(stub);
     const read = (inm: string | null, who = "rita") =>
-      repoCi(stub, "listRuns", {
-        repo: "acceptance/x",
-        filter: {},
-        limit: 30,
-        offset: 0,
-        $cond: { who, url: "/api/v3/repos/acceptance/x/actions/runs", inm },
-      }) as Promise<{
-        $version: string;
-        $notModified?: boolean;
-        total_count?: number;
-        $body?: { total_count: number };
-      }>;
+      stub
+        .ci("listRuns", {
+          repo: "acceptance/x",
+          filter: {},
+          limit: 30,
+          offset: 0,
+          $cond: { who, url: "/api/v3/repos/acceptance/x/actions/runs", inm },
+        })
+        .then(
+          (v) =>
+            v as {
+              $version: string;
+              $notModified?: boolean;
+              total_count?: number;
+              $body?: { total_count: number };
+            },
+        );
     const a = await read(null);
     expect(a.$body?.total_count).toBe(1);
     const tag = await conditionalTag(
@@ -1345,7 +1348,7 @@ describe("conditional reads (CI's change counter)", () => {
     expect((await read(tag, "olga")).$body).toBeDefined();
     // A read moves nothing; a write does.
     expect((await read(null)).$version).toBe(a.$version);
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: "acceptance/x",
       id: reg.jobIds.build,
       update: { status: "in_progress", steps: [] },
@@ -1371,7 +1374,7 @@ describe("check-run annotations", () => {
     const reg = await register(stub);
     const r = "acceptance/x";
     const id = reg.jobIds.build;
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: r,
       id,
       update: {
@@ -1385,7 +1388,7 @@ describe("check-run annotations", () => {
     });
     // Up to the cap, 200 a report (the runner sends ≤ 50).
     for (let i = 0; i < Math.ceil(MAX_PER_CHECK / 200); i++)
-      await repoCi(stub, "jobUpdate", {
+      await stub.ci("jobUpdate", {
         repo: r,
         id,
         update: {
@@ -1394,7 +1397,7 @@ describe("check-run annotations", () => {
           annotations: Array.from({ length: 200 }, (_, k) => ann(10 + k)),
         },
       });
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: r,
       id,
       update: {
@@ -1405,12 +1408,12 @@ describe("check-run annotations", () => {
       },
     });
     const sent = 1 + 200 * Math.ceil(MAX_PER_CHECK / 200);
-    const check = (await repoCi(stub, "getCheck", { repo: r, id })) as {
+    const check = (await stub.ci("getCheck", { repo: r, id })) as {
       output: { annotations_count: number; annotations_dropped: number };
     };
     expect(check.output.annotations_count).toBe(sent + 1 + 7);
     expect(check.output.annotations_dropped).toBe(sent + 1 + 7 - MAX_PER_CHECK);
-    const page = (await repoCi(stub, "listAnnotations", {
+    const page = (await stub.ci("listAnnotations", {
       repo: r,
       id,
       limit: 2,
@@ -1430,14 +1433,14 @@ describe("check-run annotations", () => {
     });
     expect(first.blob_href).toMatch(new RegExp(`/blob/${SHA}/src/a\\.ts$`));
     // A finished job takes no more.
-    await repoCi(stub, "jobUpdate", {
+    await stub.ci("jobUpdate", {
       repo: r,
       id,
       update: { status: "in_progress", steps: [], annotations: [ann(1)] },
     });
     expect(
       (
-        (await repoCi(stub, "getCheck", { repo: r, id })) as {
+        (await stub.ci("getCheck", { repo: r, id })) as {
           output: { annotations_count: number };
         }
       ).output.annotations_count,
@@ -1458,13 +1461,13 @@ describe("check-run annotations", () => {
       external_id: null,
       output: null,
     };
-    const a = (await repoCi(stub, "createCheck", {
+    const a = (await stub.ci("createCheck", {
       repo: r,
       check,
       actor: who,
       annotations: [ann(2)],
     })) as { id: number };
-    await repoCi(stub, "updateCheck", {
+    await stub.ci("updateCheck", {
       repo: r,
       id: a.id,
       patch: {},
@@ -1473,13 +1476,13 @@ describe("check-run annotations", () => {
     });
     expect(
       (
-        (await repoCi(stub, "getCheck", { repo: r, id: a.id })) as {
+        (await stub.ci("getCheck", { repo: r, id: a.id })) as {
           output: { annotations_count: number };
         }
       ).output.annotations_count,
     ).toBe(2);
     const forSha = async (path: string | null) =>
-      (await repoCi(stub, "annotationsForSha", {
+      (await stub.ci("annotationsForSha", {
         repo: r,
         ref: SHA,
         path,
@@ -1500,7 +1503,7 @@ describe("check-run annotations", () => {
     ]);
     expect((await forSha("b.md")).total_count).toBe(1);
     // A newer check run of the same name replaces the older one's annotations.
-    await repoCi(stub, "createCheck", {
+    await stub.ci("createCheck", {
       repo: r,
       check,
       actor: who,

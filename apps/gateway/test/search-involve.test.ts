@@ -3,8 +3,16 @@
 // owners; each Inbox DO's rows and queries; GET /search/issues without repo: for @me and own agents.
 import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { assert, describe, expect, it } from "vitest";
-import { type Env, repoStub, tenantStub } from "../src/env";
-import { actorOf, emit, type QueueBody } from "../src/events/emit";
+import { repoStub, tenantStub } from "../src/env";
+import {
+  actorOf,
+  emit,
+  isRepoEvent,
+  type QueueBody,
+  type RepoEvent,
+} from "../src/events/emit";
+import { envWith, fakeQueue, sink, tenantAnswering } from "./env-with";
+import { fakeBatch, fakeMessage } from "./batch";
 import { inboxStub, notifyConsumer } from "../src/events/notify";
 import type { Repo } from "../src/repo";
 import {
@@ -18,7 +26,7 @@ import {
   peopleOf,
 } from "../src/search/involve";
 
-const e = env as unknown as Env;
+const e = env;
 const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",
@@ -215,13 +223,12 @@ describe("the Repo DO's snapshots", () => {
         const sql = state.storage.sql;
         // The DO's own outbox (repo.ts wiring), sending to a queue the test reads.
         const sent: QueueBody[] = [];
-        const h = (instance as unknown as { outbox: { h: { queue: unknown } } })
-          .outbox.h;
+        const h = instance["outbox"]["h"];
         const real = h.queue;
-        h.queue = {
-          sendBatch: async (xs: { body: QueueBody }[]) =>
-            void sent.push(...xs.map((x) => x.body)),
-        };
+        const collecting = fakeQueue<QueueBody>(async (bodies) => {
+          sent.push(...bodies);
+        });
+        h.queue = collecting;
         const ev = (type: string) =>
           emit(sql, {
             type,
@@ -232,20 +239,14 @@ describe("the Repo DO's snapshots", () => {
               subject: { type: "Issue", number: 1, title: "Quiet", url: "/x" },
               participants: [],
             },
-          } as never);
+          });
         const round = async (...types: string[]) => {
           sent.length = 0;
           for (const t of types) ev(t);
-          await (
-            instance as unknown as { outbox: { flush(): Promise<void> } }
-          ).outbox.flush();
+          await instance["outbox"].flush();
           return sent
             .filter((b) => b.type !== "githost.state")
-            .map((b) =>
-              (b as { involved?: Involved }).involved
-                ? (b as { involved: Involved }).involved.number
-                : null,
-            );
+            .map((b) => (isRepoEvent(b) ? (b.involved?.number ?? null) : null));
         };
         const at = Number(
           sql
@@ -287,19 +288,12 @@ describe("the Repo DO's snapshots", () => {
           expect(await round("issue_comment")).toEqual([1]);
           // A send that fails records nothing: the next event carries it.
           sql.exec("UPDATE issues SET title = 'Again' WHERE number = 1");
-          h.queue = {
-            sendBatch: async () => {
-              throw new Error("down");
-            },
-          };
+          h.queue = fakeQueue<QueueBody>(async () => {
+            throw new Error("down");
+          });
           ev("issues");
-          await (
-            instance as unknown as { outbox: { flush(): Promise<void> } }
-          ).outbox.flush();
-          h.queue = {
-            sendBatch: async (xs: { body: QueueBody }[]) =>
-              void sent.push(...xs.map((x) => x.body)),
-          };
+          await instance["outbox"].flush();
+          h.queue = collecting;
           expect(await round("issues")).toEqual([1, null]);
         } finally {
           h.queue = real;
@@ -315,22 +309,14 @@ describe("the notify consumer", () => {
       "INSERT OR REPLACE INTO accounts (id, login_lc, login, type, owner, created_at) VALUES (990001, 'si-bot', 'si-bot', 'Bot', 'si-owner', 0)",
     ).run();
     const out: { login: string; reason?: string; involved?: Involved }[] = [];
-    const fake = {
-      ...e,
-      TENANT: {
-        idFromName: () => "t",
-        get: () => ({
-          readersOf: async (xs: { repo: string; logins: string[] }[]) =>
-            Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
-        }),
-      },
-      NOTIFY_DELIVER: {
-        sendBatch: async (xs: { body: (typeof out)[number] }[]) =>
-          void out.push(...xs.map((x) => x.body)),
-      },
-    } as unknown as Env;
+    const fake = envWith({
+      TENANT: tenantAnswering((xs) =>
+        Object.fromEntries(xs.map((x) => [x.repo, x.logins])),
+      ),
+      NOTIFY_DELIVER: sink(out),
+    });
     const it1 = item(1, "Tabs", { commenters: ["bob", "si-bot"] });
-    const ev = {
+    const ev: RepoEvent = {
       seq: 1,
       id: "si:1",
       repo: { id: 1, full_name: "acceptance/si", visibility: "private" },
@@ -344,24 +330,8 @@ describe("the notify consumer", () => {
         participants: [{ login: "ann", reason: "author" }],
       },
       involved: it1,
-    } as unknown as QueueBody;
-    const m = {
-      id: "m",
-      timestamp: new Date(),
-      body: ev,
-      attempts: 1,
-      ack() {},
-      retry() {},
     };
-    await notifyConsumer(
-      {
-        queue: "githost-notify",
-        messages: [m],
-        ackAll() {},
-        retryAll() {},
-      } as unknown as MessageBatch<QueueBody>,
-      fake,
-    );
+    await notifyConsumer(fakeBatch("githost-notify", [fakeMessage(ev)]), fake);
     expect(
       out.map((d) => [d.login, d.reason ?? null, d.involved?.number ?? null]),
     ).toEqual([
@@ -376,33 +346,23 @@ describe("the notify consumer", () => {
 describe("the notify consumer, decision events", () => {
   it("a delegated decision about a pull request reaches the delegate with reason 'delegated', snapshot alongside", async () => {
     const out: { login: string; reason?: string; involved?: Involved }[] = [];
-    const retried: unknown[] = [];
-    const fake = {
-      ...e,
+    const fake = envWith({
       // The Tenant's readersOf: readers per repository, adding up over a batch's events (the real one does, below).
-      TENANT: {
-        idFromName: () => "t",
-        get: () => ({
-          readersOf: async (xs: { repo: string; logins: string[] }[]) => {
-            const r: Record<string, string[]> = {};
-            for (const x of xs)
-              r[x.repo] = [...new Set([...(r[x.repo] ?? []), ...x.logins])];
-            return r;
-          },
-        }),
-      },
-      NOTIFY_DELIVER: {
-        sendBatch: async (xs: { body: (typeof out)[number] }[]) =>
-          void out.push(...xs.map((x) => x.body)),
-      },
-    } as unknown as Env;
-    const base = {
+      TENANT: tenantAnswering((xs) => {
+        const r: Record<string, string[]> = {};
+        for (const x of xs)
+          r[x.repo] = [...new Set([...(r[x.repo] ?? []), ...x.logins])];
+        return r;
+      }),
+      NOTIFY_DELIVER: sink(out),
+    });
+    const base: Pick<RepoEvent, "repo" | "type" | "actor" | "at"> = {
       repo: { id: 2, full_name: "acceptance/dl", visibility: "private" },
       type: "decision",
       actor: { id: 0, login: "lee", type: "User" },
       at: new Date().toISOString(),
     };
-    const evs = [
+    const evs: RepoEvent[] = [
       {
         ...base,
         seq: 1,
@@ -410,7 +370,12 @@ describe("the notify consumer, decision events", () => {
         action: "delegated",
         payload: { action: "delegated" },
         notify: {
-          subject: { type: "PullRequest", number: 4, title: "PR f1" },
+          subject: {
+            type: "PullRequest",
+            number: 4,
+            title: "PR f1",
+            url: "/x",
+          },
           participants: [{ login: "kim", reason: "delegated" }],
         },
         involved: item(4, "PR f1", { pull: 1, author: "bot1" }),
@@ -428,26 +393,9 @@ describe("the notify consumer, decision events", () => {
         },
       },
     ];
-    const msgs = evs.map((body, i) => ({
-      id: `m${i}`,
-      timestamp: new Date(),
-      body,
-      attempts: 1,
-      ack() {},
-      retry(o: unknown) {
-        retried.push(o);
-      },
-    }));
-    await notifyConsumer(
-      {
-        queue: "githost-notify",
-        messages: msgs,
-        ackAll() {},
-        retryAll() {},
-      } as unknown as MessageBatch<QueueBody>,
-      fake,
-    );
-    expect(retried).toEqual([]);
+    const msgs = evs.map((body) => fakeMessage(body));
+    await notifyConsumer(fakeBatch("githost-notify", msgs), fake);
+    expect(msgs.filter((m) => m.retried)).toEqual([]);
     expect(
       out.map((d) => [d.login, d.reason ?? null, d.involved?.number ?? null]),
     ).toEqual([

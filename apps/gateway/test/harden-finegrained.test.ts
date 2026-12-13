@@ -5,11 +5,13 @@
 import { SELF, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
+import type { JsonObject } from "../src/json";
 
 const ADMIN = "Bearer test-admin";
 const A = "a".repeat(40);
 
-async function call(
+/** The answer's JSON is read as `T` (an object unless a call says otherwise). */
+async function call<T = JsonObject>(
   method: string,
   path: string,
   auth: string,
@@ -24,13 +26,13 @@ async function call(
     body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
-  let json: any = null;
+  let json: unknown = null;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
     json = { text };
   }
-  return { status: r.status, json };
+  return { status: r.status, json: json as T };
 }
 
 /** The cross-repository index is fed by queues: poll until `ok` holds (or 10 s pass). */
@@ -60,10 +62,17 @@ async function mint(
     ...(repositories ? { repositories } : {}),
   });
   expect(r.status, JSON.stringify(r.json)).toBe(201);
-  return `Bearer ${r.json.token}`;
+  return bearer(r.json);
 }
 
-const refused = (r: { status: number; json: any }, what: string) => {
+/** A created token's Authorization value (the answer carries `token`, or the test fails here). */
+function bearer(json: JsonObject): string {
+  if (typeof json.token !== "string")
+    throw new Error(`no token: ${JSON.stringify(json)}`);
+  return `Bearer ${json.token}`;
+}
+
+const refused = (r: { status: number; json: JsonObject }, what: string) => {
   expect(r.status, `${what}: ${JSON.stringify(r.json)}`).toBe(403);
   expect(r.json.message ?? r.json.error, what).toMatch(
     /^fine-grained tokens can't .*; use a session or a full-access token$/,
@@ -71,7 +80,9 @@ const refused = (r: { status: number; json: any }, what: string) => {
 };
 
 beforeAll(async () => {
-  owner = `Bearer ${(await call("POST", "/api/users", ADMIN, { login: "fgo" })).json.token}`;
+  owner = bearer(
+    (await call("POST", "/api/users", ADMIN, { login: "fgo" })).json,
+  );
   expect(
     (await call("POST", "/api/users", ADMIN, { login: "fgx" })).status,
   ).toBe(201);
@@ -275,27 +286,29 @@ describe("fine-grained tokens on account- and org-level writes", () => {
 
 describe("fine-grained tokens on lists and feeds", () => {
   it("lists only the token's repositories", async () => {
-    const names = (r: { json: { full_name: string }[] }) =>
+    type Repos = { full_name: string }[];
+    const list = (path: string, auth: string) => call<Repos>("GET", path, auth);
+    const names = (r: { json: Repos }) =>
       r.json.map((x) => x.full_name.toLowerCase()).sort();
     // The Index is fed by queues: wait until the full credential sees both.
     await until(
-      () => call("GET", "/api/v3/user/repos?per_page=100", owner),
+      () => list("/api/v3/user/repos?per_page=100", owner),
       (r) => names(r).includes(`${ORG}/two`),
     );
     expect(
-      names(await call("GET", "/api/v3/user/repos?per_page=100", owner)),
+      names(await list("/api/v3/user/repos?per_page=100", owner)),
     ).toContain(`${ORG}/two`);
+    expect(names(await list("/api/v3/user/repos?per_page=100", ro))).toEqual([
+      `${ORG}/one`,
+    ]);
     expect(
-      names(await call("GET", "/api/v3/user/repos?per_page=100", ro)),
+      names(await list(`/api/v3/orgs/${ORG}/repos?per_page=100`, ro)),
     ).toEqual([`${ORG}/one`]);
     expect(
-      names(await call("GET", `/api/v3/orgs/${ORG}/repos?per_page=100`, ro)),
+      names(await list(`/api/v3/users/${ORG}/repos?per_page=100`, ro)),
     ).toEqual([`${ORG}/one`]);
     expect(
-      names(await call("GET", `/api/v3/users/${ORG}/repos?per_page=100`, ro)),
-    ).toEqual([`${ORG}/one`]);
-    expect(
-      (await call("GET", "/api/repos", ro)).json.map((x: { name: string }) =>
+      (await call<{ name: string }[]>("GET", "/api/repos", ro)).json.map((x) =>
         x.name.toLowerCase(),
       ),
     ).toEqual([`${ORG}/one`]);
@@ -310,13 +323,15 @@ describe("fine-grained tokens on lists and feeds", () => {
           })
         ).status,
       ).toBe(201);
-    const repos = (r: { json: { events: { repo: string }[] } }) =>
+    type Feed = { events: { repo: string }[] };
+    const feed = (path: string, auth: string) => call<Feed>("GET", path, auth);
+    const repos = (r: { json: Feed }) =>
       new Set(r.json.events.map((e) => e.repo.toLowerCase()));
     await until(
-      () => call("GET", "/api/events?last=200", owner),
+      () => feed("/api/events?last=200", owner),
       (r) => repos(r).has(`${ORG}/two`) && repos(r).has(`${ORG}/one`),
     );
-    const mine = await call("GET", "/api/events?last=200", ro);
+    const mine = await feed("/api/events?last=200", ro);
     expect(mine.status).toBe(200);
     expect([...repos(mine)]).toEqual([`${ORG}/one`]);
     expect(
@@ -324,14 +339,16 @@ describe("fine-grained tokens on lists and feeds", () => {
         .events,
     ).toEqual([]);
     expect([
-      ...repos(await call("GET", "/api/agents/fgo/activity?last=200", ro)),
+      ...repos(await feed("/api/agents/fgo/activity?last=200", ro)),
     ]).toEqual([`${ORG}/one`]);
-    const pulls = await call("GET", "/api/pulls?state=all&limit=100", ro);
+    const pulls = await call<{ pulls: { repo: string }[] }>(
+      "GET",
+      "/api/pulls?state=all&limit=100",
+      ro,
+    );
     expect(pulls.status).toBe(200);
     expect(
-      pulls.json.pulls.every(
-        (x: { repo: string }) => x.repo.toLowerCase() === `${ORG}/one`,
-      ),
+      pulls.json.pulls.every((x) => x.repo.toLowerCase() === `${ORG}/one`),
     ).toBe(true);
     // The old cross-repository list was removed in v0.3.0.
     expect(

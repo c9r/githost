@@ -8,7 +8,6 @@ import {
   SELF,
 } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Env } from "../src/env";
 import { repoStub } from "../src/env";
 import { PUSHED_AT_STEP_MS, type StateMessage } from "../src/events/emit";
 import { factChanges } from "../src/events/queue";
@@ -16,7 +15,7 @@ import type { Repo } from "../src/repo";
 import { reposQueries, searchRepos } from "../src/search/repos";
 import { parseMeta, REPO_FIELDS } from "../src/search/metaquery";
 
-const e = env as unknown as Env;
+const e = env;
 const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",
@@ -215,12 +214,7 @@ describe("repository search (S2)", () => {
     await runInDurableObject(
       repoStub(e, "acceptance/srs-gate"),
       async (r: Repo) => {
-        const st = () =>
-          (
-            r as unknown as {
-              indexState(): { registry?: unknown; clear(s: number[]): boolean };
-            }
-          ).indexState();
+        const st = () => r["indexState"]();
         let s = st();
         expect(s.registry).toMatchObject({ description: null });
         s.clear([]);

@@ -2,12 +2,11 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted, SubrequestBudgetExceeded } from "../src/budget";
-import type { Env } from "../src/env";
 
 describe("subrequest budget", () => {
   it("counts DO stub calls and R2 operations, not namespace lookups", async () => {
     const b = new Budget(16, true);
-    const e = budgeted(env as unknown as Env, b, {
+    const e = budgeted(env, b, {
       REGISTRY: "durable-object",
       PACKS: "r2",
     });
@@ -19,14 +18,14 @@ describe("subrequest budget", () => {
   });
 
   it("throws past the budget in enforce mode, and only counts otherwise", async () => {
-    const strict = budgeted(env as unknown as Env, new Budget(2, true), {
+    const strict = budgeted(env, new Budget(2, true), {
       PACKS: "r2",
     });
     await strict.PACKS.head("a");
     await strict.PACKS.head("b");
     expect(() => strict.PACKS.head("c")).toThrow(SubrequestBudgetExceeded);
     const counting = new Budget(1, false);
-    const loose = budgeted(env as unknown as Env, counting, { PACKS: "r2" });
+    const loose = budgeted(env, counting, { PACKS: "r2" });
     await loose.PACKS.head("a");
     await loose.PACKS.head("b");
     expect(counting.used).toBe(2);

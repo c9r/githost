@@ -1,4 +1,5 @@
 // CI state, inside the Repo DO (shared decision 4: the Repo DO holds checks). The Repo DO's one
+import { isJsonObject, type Json, type JsonObject } from "../json";
 // delegating method, `ci(op, args)`, lands in `ciOp` here, so repo.ts barely changes.
 //
 // Everything here is SQL in the DO's own SQLite: no subrequests, and every list is a page.
@@ -131,10 +132,10 @@ export const STATUS_STATES = [
   "success",
 ] as const;
 
-export interface CiError {
+export type CiError = {
   $error: number;
   message: string;
-}
+};
 export const err = (status: number, message: string): CiError => ({
   $error: status,
   message,
@@ -142,7 +143,7 @@ export const err = (status: number, message: string): CiError => ({
 export const isErr = (v: unknown): v is CiError =>
   !!v && typeof v === "object" && "$error" in v;
 
-export interface Dispatch {
+export type Dispatch = {
   dispatchId: string;
   repo: string;
   event: string;
@@ -163,7 +164,7 @@ export interface Dispatch {
     /** The pull request's title when the event was sent: the run's display_title, as on GitHub. */
     title?: string;
   };
-  inputs?: Record<string, unknown>;
+  inputs?: JsonObject;
   workflow?: string;
   rerun?: { runId: number; jobs?: string[] };
   /** The repository's configuration variables when the dispatch was made (the `vars` context). */
@@ -177,7 +178,7 @@ export interface Dispatch {
    * (inFlight). Its maker doesn't send it; it waits, pending, for the alarm, with this reason.
    */
   held?: string;
-}
+};
 
 export interface Who {
   login: string;
@@ -1784,7 +1785,7 @@ export class CiStore {
   workflowDispatch(a: {
     workflow: string;
     ref: string;
-    inputs: Record<string, unknown>;
+    inputs: JsonObject;
     actor: Who;
   }) {
     const w = this.workflowRow(a.workflow);
@@ -3457,7 +3458,7 @@ export async function ciOp(
   env: Env,
   op: string,
   args: Record<string, unknown>,
-): Promise<unknown> {
+): Promise<Json> {
   // A runner's request (its dispatch token, ci/dispatchtoken.ts): only its own dispatch's things.
   if (args.$dispatch !== undefined) {
     const why = dispatchScope(storage.sql, args);
@@ -3480,7 +3481,10 @@ export async function ciOp(
     return {
       $version: version,
       $notModified: true,
-      total_count: (out as { total_count?: number }).total_count ?? 0,
+      total_count:
+        isJsonObject(out) && typeof out.total_count === "number"
+          ? out.total_count
+          : 0,
     };
   return { $version: version, $body: out };
 }
@@ -3507,7 +3511,7 @@ async function ciOpRaw(
   env: Env,
   op: string,
   args: Record<string, unknown>,
-): Promise<unknown> {
+): Promise<Json> {
   const s = new CiStore(storage, env, text(args.repo));
   const n = (k: string) => Number(args[k]);
   const lim = () => [n("limit"), n("offset")] as const;
@@ -3682,15 +3686,16 @@ async function ciOpRaw(
     case "setLogRetention": {
       const days = args.days;
       if (
+        typeof days !== "number" ||
         !Number.isInteger(days) ||
-        (days as number) < 1 ||
-        (days as number) > MAX_RETENTION_DAYS
+        days < 1 ||
+        days > MAX_RETENTION_DAYS
       )
         return err(
           422,
           `days must be a whole number of days from 1 to ${MAX_RETENTION_DAYS}`,
         );
-      setRetentionDays(s.sql, days as number);
+      setRetentionDays(s.sql, days);
       return { days, maximum_allowed_days: MAX_RETENTION_DAYS };
     }
     case "requiredChecks":

@@ -1,3 +1,4 @@
+import type { Json } from "../json";
 // The dependency cache (actions/cache): the runner's door, the Repo DO's ops, and GitHub's
 // caches API.
 //
@@ -426,7 +427,7 @@ export async function cacheOp(
   s: CiStore,
   op: string,
   args: Record<string, unknown>,
-): Promise<unknown> {
+): Promise<Json> {
   const n = (k: string) => Number(args[k]);
   const now = Date.now();
   const cap = capOf(s);
