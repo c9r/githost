@@ -304,6 +304,7 @@ export const TOP_LEVEL = [
   "agents",
   "docs",
   "notifications",
+  "oauth",
   "orgs",
   "pulls",
   "r",
@@ -399,6 +400,13 @@ export function userSettingsNav(
       icon: "key",
       href: settingsPath("tokens"),
       enabled: true,
+    },
+    {
+      key: "connections",
+      label: "Connections",
+      icon: "link",
+      href: settingsPath("connections"),
+      enabled: viewer.human !== false,
     },
     {
       key: "agents",

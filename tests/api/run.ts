@@ -264,6 +264,7 @@ const PARTS = [
   "record",
   "files",
   "mcp",
+  "oauth",
 ];
 const NEEDS: Record<string, string[]> = {
   v3: ["core"], // its repository events check lists R's events, which core's review flow makes
@@ -523,6 +524,8 @@ async function serve() {
       HOOK_BACKOFF: "1,1,1,1,1",
       GITHOST_AUDIT: "1",
       WEBHOOK_PRIVATE_TARGETS: "allow",
+      // The connector's tests serve their client document and redirect on loopback (tests/api/oauth.ts).
+      OAUTH_CIMD_ALLOW_LOOPBACK: "1",
       CI_MAX_INFLIGHT_DISPATCHES: "0",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -2501,6 +2504,8 @@ async function main() {
   if (part("files")) await (await import("./files.ts")).run(helpers);
   // githost's MCP server for agents (tests/api/mcp.ts).
   if (part("mcp")) await (await import("./mcp.ts")).run(helpers);
+  // githost as the OAuth authorization server for /mcp: the owner's connector (tests/api/oauth.ts).
+  if (part("oauth")) await (await import("./oauth.ts")).run(helpers);
   if (part("forks")) {
     await (await import("./forks.ts")).run(helpers);
     // The code stream's subrequest audit: every code route held to a fixed ceiling at worst cases.

@@ -167,9 +167,15 @@ export const orgAgentsPath = (org: string, q?: Record<string, string>) =>
 export const orgSettingsPath = (org: string, q?: Record<string, string>) =>
   `/orgs/${seg(org)}/settings${q ? `?${new URLSearchParams(q)}` : ""}`;
 export const orgPeoplePath = (org: string) => `/orgs/${seg(org)}/people`;
-/** The signed-in person's settings: `/settings[/profile|sign-in|tokens|agents|plan]`. */
+/** The signed-in person's settings: `/settings[/profile|sign-in|tokens|connections|agents|plan]`. */
 export const settingsPath = (
-  section?: "profile" | "sign-in" | "tokens" | "agents" | "plan",
+  section?:
+    | "profile"
+    | "sign-in"
+    | "tokens"
+    | "connections"
+    | "agents"
+    | "plan",
 ) => `/settings${section ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */
 export const notificationsPath = () => "/notifications";

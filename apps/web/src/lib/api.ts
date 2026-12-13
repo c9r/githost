@@ -772,6 +772,30 @@ export interface BillingView {
   paymentFailedAt: number | null;
 }
 
+/** A connection request, as the consent page shows it (gateway oauth/oauth.ts requestView). */
+export interface OAuthRequest {
+  client_id: string;
+  client_name: string;
+  client_host: string;
+  redirect_uri: string;
+  redirect_origin: string;
+  scope: string;
+  resource: string;
+}
+
+/** A client connected as you (gateway accounts/connector.ts Connection); times in ms. */
+export interface Connection {
+  id: string;
+  client_id: string;
+  client_name: string;
+  redirect_uri: string;
+  resource: string;
+  scope: string;
+  created_at: number;
+  last_used_at: number;
+  ends_at: number;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -1150,6 +1174,20 @@ export function api(
       path: string,
       body?: unknown,
     ) => call<T>(method, `/v3${path}`, undefined, body),
+    /** The owner's connector (gateway oauth/oauth.ts): what a sealed authorization request names. One call. */
+    oauthRequest: (req: string) =>
+      call<OAuthRequest>("GET", "/oauth/request", { req }),
+    /** The owner's answer to it: where to send the browser back to the client. One call. */
+    oauthConsent: (req: string, approve: boolean) =>
+      call<{ redirect: string }>("POST", "/oauth/consent", undefined, {
+        req,
+        approve,
+      }),
+    /** Settings → Connections: the clients connected as you. One call. */
+    connections: () => call<Connection[]>("GET", "/user/connections"),
+    /** End a connection and its tokens at once. One call. */
+    revokeConnection: (id: string) =>
+      call<void>("DELETE", `/user/connections/${encodeURIComponent(id)}`),
     /** Open decisions waiting on the viewer in one repository (docs/api/record.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
     decisionsForMe: (r: string) =>
