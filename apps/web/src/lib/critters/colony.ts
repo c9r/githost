@@ -1,9 +1,7 @@
 // Vendored unchanged from the program repository, project/brand, projects/brand/longroom/room/kit/colony.ts
 // (brand's kit, by lr-room): the generator behind the critter avatars. Fixes go to brand's kit first,
-// then are vendored again, so the creatures stay the kit's. Not type-checked here: the kit predates
-// main's strict TypeScript (noUncheckedIndexedAccess), and it stays byte-for-byte the kit's until the
-// kit itself is strict; index.ts, which calls it, is checked.
-// @ts-nocheck
+// then are vendored again, so the creatures stay the kit's. The kit is strict TypeScript, so this
+// copy is checked like the rest of githost.
 //
 // The colony, as a kit. Pure functions from a name (or seed) to an SVG string.
 // No I/O, no randomness, no DOM: the same input gives the same bytes, on the server or in the browser.
@@ -26,7 +24,14 @@
 export type Mode = "night" | "day";
 export type Kind = "person" | "agent";
 export type Pt = [number, number];
-type Common = { label?: string; id?: string };
+/** `xs[i]`, for an index the geometry guarantees is in range (a miss is a bug: it throws). */
+function nth<T>(xs: readonly T[], i: number): T {
+  const x = xs[i];
+  if (x === undefined)
+    throw new RangeError(`colony: index ${i} of ${xs.length}`);
+  return x;
+}
+type Common = { label?: string | undefined; id?: string | undefined };
 
 /** One loop of the living colony, in seconds: the light runs head to tail once. Bells beat once a second, in turn. */
 export const LOOP = 4;
@@ -125,10 +130,10 @@ const NIGHT_LIGHTS = ["#ffc46b", "#ffd98f", "#ffb04d", "#ffe7bd"];
 export function spine(ctrl: Pt[]) {
   const raw: Pt[] = [];
   for (let i = 0; i < ctrl.length - 1; i++) {
-    const p0 = ctrl[Math.max(0, i - 1)],
-      p1 = ctrl[i],
-      p2 = ctrl[i + 1],
-      p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
+    const p0 = nth(ctrl, Math.max(0, i - 1)),
+      p1 = nth(ctrl, i),
+      p2 = nth(ctrl, i + 1),
+      p3 = nth(ctrl, Math.min(ctrl.length - 1, i + 2));
     for (let t = 0; t < 1; t += 0.02) {
       const t2 = t * t,
         t3 = t2 * t;
@@ -136,29 +141,31 @@ export function spine(ctrl: Pt[]) {
         [0, 1].map(
           (k) =>
             0.5 *
-            (2 * p1[k] +
-              (-p0[k] + p2[k]) * t +
-              (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 +
-              (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3),
+            (2 * nth(p1, k) +
+              (-nth(p0, k) + nth(p2, k)) * t +
+              (2 * nth(p0, k) - 5 * nth(p1, k) + 4 * nth(p2, k) - nth(p3, k)) *
+                t2 +
+              (-nth(p0, k) + 3 * nth(p1, k) - 3 * nth(p2, k) + nth(p3, k)) *
+                t3),
         ) as Pt,
       );
     }
   }
-  raw.push(ctrl[ctrl.length - 1]);
+  raw.push(nth(ctrl, ctrl.length - 1));
   const L = [0];
-  for (let i = 1; i < raw.length; i++)
-    L.push(
-      L[i - 1] +
-        Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]),
-    );
-  const total = L[L.length - 1];
+  for (let i = 1; i < raw.length; i++) {
+    const [x, y] = nth(raw, i),
+      [px, py] = nth(raw, i - 1);
+    L.push(nth(L, i - 1) + Math.hypot(x - px, y - py));
+  }
+  const total = nth(L, L.length - 1);
   const at = (u: number): { p: Pt; t: Pt } => {
     const d = Math.max(0, Math.min(1, u)) * total;
     let j = 1;
-    while (j < L.length - 1 && L[j] < d) j++;
-    const a = raw[j - 1],
-      b = raw[j],
-      s = (d - L[j - 1]) / (L[j] - L[j - 1] || 1);
+    while (j < L.length - 1 && nth(L, j) < d) j++;
+    const a = nth(raw, j - 1),
+      b = nth(raw, j),
+      s = (d - nth(L, j - 1)) / (nth(L, j) - nth(L, j - 1) || 1);
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return {
       p: [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s],
@@ -182,8 +189,8 @@ export function spine(ctrl: Pt[]) {
 export function swim(ctrl: Pt[], t: number, amp: number, drift: Pt = [0, 0]) {
   const n = ctrl.length;
   return ctrl.map((p, i) => {
-    const a = ctrl[Math.max(0, i - 1)],
-      b = ctrl[Math.min(n - 1, i + 1)];
+    const a = nth(ctrl, Math.max(0, i - 1)),
+      b = nth(ctrl, Math.min(n - 1, i + 1));
     const dx = b[0] - a[0],
       dy = b[1] - a[1],
       l = Math.hypot(dx, dy) || 1;
@@ -204,23 +211,23 @@ export type Body = {
   bells: number;
   groups: number;
   scale: number;
-  members?: string[];
-  t?: number;
-  headEnd?: number;
-  tail?: number;
-  stemW?: number;
-  tentacles?: number;
-  tentLen?: number;
-  bracts?: boolean;
-  soft?: boolean;
-  bellScale?: number;
-  taper?: boolean;
-  lightGlow?: number;
-  spread?: number;
-  wash?: boolean;
-  glowBlend?: "multiply" | "normal";
+  members?: string[] | undefined;
+  t?: number | undefined;
+  headEnd?: number | undefined;
+  tail?: number | undefined;
+  stemW?: number | undefined;
+  tentacles?: number | undefined;
+  tentLen?: number | undefined;
+  bracts?: boolean | undefined;
+  soft?: boolean | undefined;
+  bellScale?: number | undefined;
+  taper?: boolean | undefined;
+  lightGlow?: number | undefined;
+  spread?: number | undefined;
+  wash?: boolean | undefined;
+  glowBlend?: "multiply" | "normal" | undefined;
   /** Write paths at icon resolution (for under 40px): the same geometry, a fraction of the bytes. */
-  coarse?: boolean;
+  coarse?: boolean | undefined;
 };
 
 /** One colony as SVG content (no <svg> wrapper). `id` prefixes its defs; the caller adds blur(`${id}b`). */
@@ -341,10 +348,10 @@ export function colony(o: Body, mode: Mode, id: string) {
             (1 - s2) * (1 - s2) * p[0] + 2 * (1 - s2) * s2 * mx + s2 * s2 * ex,
           by =
             (1 - s2) * (1 - s2) * p[1] + 2 * (1 - s2) * s2 * my + s2 * s2 * ey;
-        back += `<circle cx="${f(bx)}" cy="${f(by)}" r="${f(S * 0.32 * (1 - s2 * 0.5))}" fill="${sat(NIGHT_LIGHTS[(i + b) % 4])}" opacity="${f(0.85 - s2 * 0.5)}"/>`;
+        back += `<circle cx="${f(bx)}" cy="${f(by)}" r="${f(S * 0.32 * (1 - s2 * 0.5))}" fill="${sat(nth(NIGHT_LIGHTS, (i + b) % 4))}" opacity="${f(0.85 - s2 * 0.5)}"/>`;
       }
     }
-    const lc = lightsOf[i % lightsOf.length];
+    const lc = nth(lightsOf, i % lightsOf.length);
     // a wave of light runs head to tail: one individual tells the next
     const ph = ((T / LOOP) % 1) * 1.6 - 0.3,
       wave = Math.exp(-Math.pow((q - ph) / 0.07, 2));
@@ -430,13 +437,13 @@ const MARK_SMALL: Partial<Body> = {
 
 export type MarkOpts = Common & {
   /** On its tile (the app-icon shape). Default: true by night (the deep tile), false by day (free on white; pearl when true). */
-  tile?: boolean;
+  tile?: boolean | undefined;
   /** Fill the whole square with the tile, as iOS and Android icons want. */
-  bleed?: boolean;
+  bleed?: boolean | undefined;
   /** Time in seconds; omit for the still. */
-  t?: number;
+  t?: number | undefined;
   /** Force the drawing: 'small' (three bells, for 16–39px) or 'full'. Default: by size. Use 'small' for a favicon drawn into a larger box. */
-  detail?: "small" | "full";
+  detail?: "small" | "full" | undefined;
 };
 /** The mark: the colony curled into a hook, swimming up. */
 export function mark(mode: Mode, size: number, o: MarkOpts = {}) {
@@ -502,7 +509,7 @@ const COOL_DAY = ["#14aee6", "#1d9ff0", "#12b8b0", "#4f7bf0", "#1fc0e0"];
 export const MORPHS = ["flask", "palpon", "bell", "berries", "coil"] as const;
 export type GroundOpts = Common & {
   /** The round's fill. Default: the deep tile by night, the page's white by day. 'none' for transparent. */
-  ground?: string;
+  ground?: string | undefined;
 };
 /** A person or an agent: one individual of the colony, alone in its round. Warm light for people, cool for agents. */
 export function individual(
@@ -511,12 +518,16 @@ export function individual(
   mode: Mode,
   size: number,
   o: GroundOpts & {
-    morph?: (typeof MORPHS)[number];
-    /** A faint ground tinted by kind, as faint by day as by night (about 4%), filling the shape: no outline. */ tint?: boolean;
+    morph?: (typeof MORPHS)[number] | undefined;
+    /** A faint ground tinted by kind, as faint by day as by night (about 4%), filling the shape: no outline. */ tint?:
+      | boolean
+      | undefined;
     /** Default: round for a person, slab for an agent. */ shape?:
       | "round"
       | "slab";
-    /** Night only. false skips the radial glow that fills the round, for a UI's own dark ground (githost's night ground), where it reads as a tinted box. Default true. */ glow?: boolean;
+    /** Night only. false skips the radial glow that fills the round, for a UI's own dark ground (githost's night ground), where it reads as a tinted box. Default true. */ glow?:
+      | boolean
+      | undefined;
   } = {},
 ) {
   const day = mode === "day";
@@ -559,7 +570,7 @@ export function individual(
     morph = alt;
   const lights = agentTraits ? 1 + Math.floor(v() * 3) : 0,
     place = agentTraits ? v() : -1,
-    girth = agentTraits ? [1, 1.6, 2.2][Math.floor(v() * 3)] : 1;
+    girth = agentTraits ? nth([1, 1.6, 2.2], Math.floor(v() * 3)) : 1;
   const tilt = (r() - 0.5) * 50;
   const line = day ? "#1c5680" : CREATURE.night.glass;
   const glass = day
@@ -673,7 +684,7 @@ export function individual(
             : 0.88 - i * 0.16
         : (i + 1) / (n + 1);
     for (let i = 0; i < n; i++) {
-      const [x, y] = pts[Math.min(80, Math.floor(at(i) * 80))];
+      const [x, y] = nth(pts, Math.min(80, Math.floor(at(i) * 80)));
       body += light(x, y, (2.6 + (i === 0 ? 1.4 : 0)) * k);
     }
     cy = -36;
@@ -755,7 +766,7 @@ export function curl(seed: number): Pt[] {
   );
   // a colony swims head up or across, never hanging from its tail
   const my = out.reduce((a, p) => a + p[1], 0) / out.length;
-  if (out[0][1] > my) out = out.map(([x, y]) => [x, 2 * my - y] as Pt);
+  if (nth(out, 0)[1] > my) out = out.map(([x, y]) => [x, 2 * my - y] as Pt);
   return out;
 }
 function fit(pts: Pt[], lo: number, hi: number): Pt[] {
@@ -777,7 +788,7 @@ export function repository(
   roster: Kind[],
   mode: Mode,
   size: number,
-  o: GroundOpts & { t?: number } = {},
+  o: GroundOpts & { t?: number | undefined } = {},
 ) {
   const day = mode === "day";
   const h = hash("repo/" + name),
@@ -903,10 +914,10 @@ export const HERO = { width: 1440, height: 560 } as const;
 export function hero(
   mode: Mode,
   o: Common & {
-    t?: number;
-    width?: number | string;
-    height?: number | string;
-    background?: boolean;
+    t?: number | undefined;
+    width?: number | string | undefined;
+    height?: number | string | undefined;
+    background?: boolean | undefined;
   } = {},
 ) {
   const day = mode === "day",
