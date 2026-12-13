@@ -372,17 +372,14 @@ export async function overlap(t: Helpers) {
           head,
           createHash("sha1").update(head).digest(),
         ]);
-        const res = await fetch(
-          `${t.BASE ?? `http://${new URL(remote(R, quin)).host}`}/${R}.git/git-receive-pack`,
-          {
-            method: "POST",
-            headers: {
-              authorization: `Basic ${Buffer.from(`${quin.name}:${quin.token}`).toString("base64")}`,
-              "content-type": "application/x-git-receive-pack-request",
-            },
-            body: Buffer.concat([Buffer.from(cmds), pack]),
+        const res = await fetch(`${t.BASE}/${R}.git/git-receive-pack`, {
+          method: "POST",
+          headers: {
+            authorization: `Basic ${Buffer.from(`${quin.name}:${quin.token}`).toString("base64")}`,
+            "content-type": "application/x-git-receive-pack-request",
           },
-        );
+          body: Buffer.concat([Buffer.from(cmds), pack]),
+        });
         return {
           n: Number(res.headers.get("x-githost-subrequests")),
           text: Buffer.from(await res.arrayBuffer()).toString("latin1"),

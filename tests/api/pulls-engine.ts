@@ -364,7 +364,7 @@ export async function pullsEngine(t: Helpers, c: CollabRepo) {
           body: { merge_method: "squash", commit_title: "Add o" },
         },
       );
-      eq([m.status, m.json?.merge_method], [200, "squash"], `merge ${m.text}`);
+      eq([m.status, m.json.merge_method], [200, "squash"], `merge ${m.text}`);
       const clone = join(t.tmp, "prs");
       await git(t.tmp, "clone", "-q", ownerRemote, clone);
       eq(

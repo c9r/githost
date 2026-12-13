@@ -22,7 +22,7 @@ export async function receiver(secret: string) {
     req.on("end", () => {
       let payload: Delivery["payload"] = null;
       try {
-        payload = JSON.parse(body);
+        payload = JSON.parse(body) as Delivery["payload"];
       } catch {
         // not JSON: kept as body only
       }

@@ -201,7 +201,7 @@ export async function graphqlChecks(t: Helpers) {
     if (r.status === 200 && plan === null)
       missing.push(`${op}: no x-githost-graphql-plan`);
     // Refused before execution (no data): no call made; the refusal checks hold those to 0.
-    if (r.status === 200 && plan !== null && r.json?.data !== undefined) {
+    if (r.status === 200 && plan !== null && r.json.data !== undefined) {
       const m = (measured[op] ??= { plan: 0, used: 0, over: [] });
       m.plan = Math.max(m.plan, Number(plan));
       m.used = Math.max(m.used, Number(used));

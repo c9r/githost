@@ -86,16 +86,17 @@ function asOriginal(snap: Snapshot, name: string): Record<string, unknown> {
       new RegExp(`\\b${name}\\b`, "g"),
       "upa",
     ),
-  );
+  ) as Record<string, unknown>;
 }
 
 /** Lists of accounts come in account-id order, and another instance has its own ids: order by login. */
 function byLogin(snap: Record<string, unknown>): Record<string, unknown> {
-  const out = JSON.parse(JSON.stringify(snap));
+  const out = JSON.parse(JSON.stringify(snap)) as Record<string, unknown>;
   // Matched by login, not by the instance's ids (which DIFFERS ignores anyway).
-  for (const k of ["collaborators", "assignees"])
-    if (Array.isArray(out[k]))
-      out[k] = out[k]
+  for (const k of ["collaborators", "assignees"]) {
+    const list = out[k];
+    if (Array.isArray(list))
+      out[k] = (list as { id: unknown; node_id: unknown; login?: unknown }[])
         .map(
           ({
             id: _id,
@@ -110,6 +111,7 @@ function byLogin(snap: Record<string, unknown>): Record<string, unknown> {
         .sort((a: { login?: unknown }, b: { login?: unknown }) =>
           String(a.login).localeCompare(String(b.login)),
         );
+  }
   return out;
 }
 
@@ -301,7 +303,7 @@ export async function exportRestoreCheck({
         .split("\n")
         .filter(Boolean)
         .slice(1)
-        .map((l) => JSON.parse(l));
+        .map((l) => JSON.parse(l) as AccountLine);
     await exportAccounts(o, join(work, "accounts-other.jsonl"));
     const strip = (a: AccountLine) =>
       JSON.stringify({ ...a, id: undefined, createdAt: undefined });
@@ -351,7 +353,7 @@ export async function exportRestoreCheck({
       );
 
     const head = (f: string): AccountLine["signin"] =>
-      JSON.parse(upTo(readFileSync(f, "utf8"), "\n")).signin;
+      (JSON.parse(upTo(readFileSync(f, "utf8"), "\n")) as AccountLine).signin;
     const [was, is] = [
       head(join(all, "accounts.jsonl")),
       head(join(work, "accounts-other.jsonl")),

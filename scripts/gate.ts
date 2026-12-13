@@ -385,7 +385,7 @@ function stopAll(code: number): void {
       process.exit(code);
     },
     live.size > 0 ? 12_000 : 0,
-  ).unref?.();
+  ).unref();
   if (live.size === 0) process.exit(code);
 }
 for (const [sig, code] of [

@@ -69,7 +69,7 @@ interface Capture {
   captures: { n: number };
 }
 const captureModule = "../tests/ui/capture.ts";
-const { capture, captures }: Capture = await import(captureModule);
+const { capture, captures } = (await import(captureModule)) as Capture;
 // tests/ui/settle.ts, for --docs, the same way.
 interface Settle {
   settle: (page: Page, now: number) => Promise<void>;
@@ -147,9 +147,7 @@ if (DOCS && seedNow === undefined) {
   console.error("--docs reads the pages at the seed's now: set SEED_NOW");
   process.exit(2);
 }
-const docsPage: Settle | undefined = DOCS
-  ? await import(settleModule)
-  : undefined;
+const docsPage = DOCS ? ((await import(settleModule)) as Settle) : undefined;
 /** --docs: each shot's first-screen fingerprint. */
 const prints: Record<string, string> = {};
 // Shots taken at once (each in its own browser context and window).
@@ -588,7 +586,7 @@ try {
       );
     seedFile = join(work, "seed.json");
     if (runner !== undefined) {
-      const demo: DemoSeed = JSON.parse(readFileSync(seedFile, "utf8"));
+      const demo = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
       demo.ci = await seedCi({
         base: BASE,
         admin: TOKEN,
@@ -600,7 +598,7 @@ try {
     }
     console.error(`seeded after ${since()}`);
   }
-  const seed: DemoSeed = JSON.parse(readFileSync(seedFile, "utf8"));
+  const seed = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
   const session = await post("/api/session", {
     name: seed.human,
     token: seed.token,
@@ -1020,7 +1018,7 @@ async function rowShots(
             if (n === 0) throw new Error(`no rows match ${t.rows}`);
             for (let i = 0; i < n; i++) {
               const row = rows.nth(i);
-              await row.evaluate((el) =>
+              await row.evaluate((el: PageElement) =>
                 el.scrollIntoView({ block: "center" }),
               );
               await page.evaluate(

@@ -402,7 +402,7 @@ export default async function pr(t: GhCtx) {
         "fork body",
       ]);
       const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
-      expect(m !== null, `no PR URL in: ${r.stdout}\n${r.stderr ?? ""}`);
+      expect(m !== null, `no PR URL in: ${r.stdout}\n${r.stderr}`);
       const j = await rest<Pull>(`repos/${full}/pulls/${m[1]}`);
       eq(
         [

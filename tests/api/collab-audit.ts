@@ -198,9 +198,13 @@ export async function collabAudit(t: Helpers) {
       // 51 sets: githost lists 50 and says truncated; each listed set still counts its own paths
       // exactly (5 or 6 here, all 300 decided), and the paths of the one left out are in no count.
       const co = (
-        await ok<{ code_owners: CodeOwners }>("GET", v3(`/pulls/${n}`), {
-          auth: bearer(reader),
-        })
+        await ok<{ code_owners?: CodeOwners | undefined }>(
+          "GET",
+          v3(`/pulls/${n}`),
+          {
+            auth: bearer(reader),
+          },
+        )
       ).code_owners;
       const per: Record<string, number> = {};
       for (let c = 0; c < 120; c++)
@@ -208,11 +212,12 @@ export async function collabAudit(t: Helpers) {
           per[`/d${(c * 2 + f) % 51}/`] =
             (per[`/d${(c * 2 + f) % 51}/`] ?? 0) + 1;
       eq(
-        [co?.sets?.length, co?.truncated, co?.unowned, co?.unowned_sample],
+        [co?.sets.length, co?.truncated, co?.unowned, co?.unowned_sample],
         [50, true, 0, []],
         "50 sets, truncated, none unowned",
       );
-      const off = co.sets.filter(
+      const owners = must(co, "the pull request's code_owners");
+      const off = owners.sets.filter(
         (x) =>
           x.paths !== per[x.pattern] ||
           x.sample.length !== 3 ||
@@ -220,13 +225,13 @@ export async function collabAudit(t: Helpers) {
       );
       eq(off, [], "each listed set's count and sample");
       const left = Object.keys(per).filter(
-        (k) => !co.sets.some((x) => x.pattern === k),
+        (k) => !owners.sets.some((x) => x.pattern === k),
       );
       const leftOut = must(left[0], "the left-out set");
       eq(
         [
           left.length,
-          co.sets.reduce((a, x) => a + x.paths, 0) +
+          owners.sets.reduce((a, x) => a + x.paths, 0) +
             must(per[leftOut], "the left-out set's count"),
         ],
         [1, 300],

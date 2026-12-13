@@ -91,32 +91,29 @@ export interface Helpers {
 
 export type JsonObject = Record<string, unknown>;
 
+/** `v` as JSON for a failure message (JSON.stringify answers undefined for undefined, which its declared type omits). */
+function show(v: unknown): string {
+  const json = JSON.stringify(v) as string | undefined;
+  return (json ?? String(v)).slice(0, 200);
+}
+
 export function obj(v: unknown, what = "value"): JsonObject {
   if (typeof v !== "object" || v === null || Array.isArray(v))
-    throw new Error(
-      `${what}: not an object: ${JSON.stringify(v)?.slice(0, 200)}`,
-    );
+    throw new Error(`${what}: not an object: ${show(v)}`);
   return v as JsonObject;
 }
 export function arr(v: unknown, what = "value"): unknown[] {
-  if (!Array.isArray(v))
-    throw new Error(
-      `${what}: not an array: ${JSON.stringify(v)?.slice(0, 200)}`,
-    );
+  if (!Array.isArray(v)) throw new Error(`${what}: not an array: ${show(v)}`);
   return v;
 }
 export function str(v: unknown, what = "value"): string {
   if (typeof v !== "string")
-    throw new Error(
-      `${what}: not a string: ${JSON.stringify(v)?.slice(0, 200)}`,
-    );
+    throw new Error(`${what}: not a string: ${show(v)}`);
   return v;
 }
 export function num(v: unknown, what = "value"): number {
   if (typeof v !== "number")
-    throw new Error(
-      `${what}: not a number: ${JSON.stringify(v)?.slice(0, 200)}`,
-    );
+    throw new Error(`${what}: not a number: ${show(v)}`);
   return v;
 }
 /** `v`, which the test needs to be there (a list's first item, a regex capture, a map's entry): missing fails the test. */

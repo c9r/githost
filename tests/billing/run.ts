@@ -94,7 +94,12 @@ interface Json {
   outcome: string;
   plan: string;
   hasCustomer: boolean;
-  subscription: { status: string; plan: string; currentPeriodEnd: number };
+  /** Null until there's a subscription. */
+  subscription: {
+    status: string;
+    plan: string;
+    currentPeriodEnd: number;
+  } | null;
   paymentFailedAt: number | null;
   plans: { name: string; purchasable: boolean }[];
 }
@@ -213,7 +218,7 @@ const proxy = createServer(
   (req, res) =>
     void (async () => {
       const chunks: Buffer[] = [];
-      for await (const c of req) chunks.push(c);
+      for await (const c of req as AsyncIterable<Buffer>) chunks.push(c);
       const body = Buffer.concat(chunks).toString();
       const url = new URL(req.url!, "http://x");
       const form = Object.fromEntries(
@@ -398,7 +403,7 @@ async function http(
   const text = await res.text();
   let json: Json | null = null;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(text) as Json;
   } catch {}
   return { status: res.status, json: json as Json, text, headers: res.headers };
 }
@@ -939,9 +944,9 @@ await check(
     const v = await until(alice, (v) => v.plan === "paid", "plan paid");
     eq(
       [
-        v.subscription.status,
-        v.subscription.plan,
-        v.subscription.currentPeriodEnd,
+        v.subscription?.status,
+        v.subscription?.plan,
+        v.subscription?.currentPeriodEnd,
       ],
       ["active", "paid", 1_900_000_000],
       "subscription",
@@ -1071,7 +1076,7 @@ await check("unpaid lapses to the free plan, deleting nothing", async () => {
   );
   const v = await until(alice, (v) => v.plan === "free", "plan free");
   eq(
-    [v.subscription.status, v.hasCustomer],
+    [v.subscription?.status, v.hasCustomer],
     ["unpaid", true],
     "the record stays",
   );
@@ -1147,7 +1152,11 @@ await check(
       await sleep(100);
     await sleep(300);
     const v = (await viewOf(alice)).json;
-    eq([v.plan, v.subscription.status], ["free", "canceled"], "still canceled");
+    eq(
+      [v.plan, v.subscription?.status],
+      ["free", "canceled"],
+      "still canceled",
+    );
   },
 );
 
@@ -1177,7 +1186,7 @@ await check(
     );
     await until(
       alice,
-      (v) => v.plan === "paid" && v.subscription.status === "active",
+      (v) => v.plan === "paid" && v.subscription?.status === "active",
       "paid, active",
     );
   },

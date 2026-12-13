@@ -138,7 +138,7 @@ export async function fingerprint(
           : el instanceof SVGSVGElement && (r.width > 64 || r.height > 64)
             ? // A diagram (Mermaid's hand-drawn look draws its strokes at random each time): its
               // words and box count, its paths don't.
-              `svg:${el.textContent ?? ""}`
+              `svg:${el.textContent}`
             : el instanceof SVGSVGElement
               ? // An icon's ids are made fresh each render (IdentityMark's clip and filter): they
                 // name, they don't draw.

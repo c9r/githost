@@ -552,7 +552,7 @@ export async function run(t: Helpers) {
       const apc = (
         await ok<PullCommit[]>("GET", `${A}/pulls/${n}/commits`, as(rdr))
       ).find((x) => x.sha === c);
-      eq(apc?.provenance?.pushed_by?.login, botLogin, "/api pull commits");
+      eq(apc?.provenance?.pushed_by.login, botLogin, "/api pull commits");
       const pull = await ok<Pull>("GET", `${V}/pulls/${n}`, as(rdr));
       expect(
         pull.provenance !== undefined,

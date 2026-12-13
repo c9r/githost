@@ -61,7 +61,7 @@ function css(path: string): Chunk[] {
   for (const m of text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g))
     out.push({
       code: m[1] ?? "",
-      offset: (m.index ?? 0) + m[0].indexOf(">") + 1,
+      offset: m.index + m[0].indexOf(">") + 1,
       text,
     });
   return out;
@@ -99,7 +99,7 @@ export function scan(): Flag[] {
       let src = code;
       // Repeatedly peel innermost blocks so nested @media rules are seen too.
       for (let pass = 0; pass < 6; pass++) {
-        let found = false;
+        let found = false as boolean;
         src = src.replace(
           re,
           (all: string, prelude: string, body: string, at: number) => {

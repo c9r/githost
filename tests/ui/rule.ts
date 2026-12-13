@@ -342,7 +342,7 @@ export function baselineRule({
     if (debug || Math.abs(offset) > tolerance)
       out.push({
         selector: describe(el),
-        text: (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40),
+        text: el.textContent.trim().replace(/\s+/g, " ").slice(0, 40),
         offset,
         ok: Math.abs(offset) <= tolerance,
       });
@@ -462,8 +462,7 @@ export function baselineRule({
   for (const mark of root.querySelectorAll(".who > .mark")) {
     if (!shown(mark)) continue;
     const name = [...(mark.parentElement?.children ?? [])].find(
-      (c) =>
-        c !== mark && !c.matches(SKIP) && (c.textContent ?? "").trim() !== "",
+      (c) => c !== mark && !c.matches(SKIP) && c.textContent.trim() !== "",
     );
     const t: Text | undefined =
       name !== undefined ? texts(name, () => true)[0] : undefined;
@@ -538,7 +537,7 @@ export function baselineRule({
         selector: describe(box),
         text: box.matches("svg")
           ? `icon beside "${line.text.slice(0, 20)}"`
-          : `count "${(box.textContent ?? "").trim().slice(0, 20)}"`,
+          : `count "${box.textContent.trim().slice(0, 20)}"`,
         offset,
         mark: true,
         ok: Math.abs(offset) <= markTolerance,
@@ -762,7 +761,7 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
     ) {
       out.push({
         selector: describe(head),
-        text: `"${(head.textContent ?? "").trim().slice(0, 24)}" in a band inside its sheet`,
+        text: `"${head.textContent.trim().slice(0, 24)}" in a band inside its sheet`,
         offset: 0,
       });
     }

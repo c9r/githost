@@ -1318,7 +1318,7 @@ export async function run(t: Helpers): Promise<void> {
       "server/discover",
     );
     eq(
-      [disc.status, disc.json?.result?.supportedVersions?.[0], disc.cost],
+      [disc.status, disc.json?.result?.supportedVersions[0], disc.cost],
       [200, MODERN, 0],
       "discover costs nothing",
     );

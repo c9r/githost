@@ -67,7 +67,7 @@ export default async function run(t: GhCtx) {
       r.stdout.includes("CI") && r.stdout.includes(id),
       `list:\n${r.stdout}`,
     );
-    const j = JSON.parse(
+    const j: unknown = JSON.parse(
       (
         await gina.gh([
           "run",

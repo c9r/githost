@@ -22,6 +22,6 @@ export async function unthrottle(call: Call, ...logins: string[]) {
       { body: { rate_limit: UNTHROTTLED } },
     );
     if (r.status !== 200)
-      throw new Error(`unthrottle ${login}: ${r.status} ${r.text ?? ""}`);
+      throw new Error(`unthrottle ${login}: ${r.status} ${r.text}`);
   }
 }

@@ -288,8 +288,9 @@ if (who.code !== 0)
   fail(
     "wrangler isn't logged in. Run `pnpm exec wrangler login` in apps/gateway (or set CLOUDFLARE_API_TOKEN), then rerun.",
   );
-const accounts: { id: string; name: string }[] =
-  JSON.parse(who.stdout).accounts ?? [];
+const accounts =
+  (JSON.parse(who.stdout) as { accounts?: { id: string; name: string }[] })
+    .accounts ?? [];
 if (
   cfg.accountId !== undefined &&
   cfg.accountId !== "" &&
@@ -403,7 +404,7 @@ try {
     ]);
     if (r.code === 0) {
       try {
-        deployed = JSON.parse(r.stdout);
+        deployed = JSON.parse(r.stdout) as DeployedRecord;
       } catch {
         fail(
           `${recordPath} isn't the record \`pnpm selfhost\` writes:\n${r.stdout.slice(0, 200)}`,
@@ -489,7 +490,10 @@ try {
   const d1Ids: Record<string, string> = {};
   if (res.d1.length > 0) {
     const list = async (): Promise<{ name: string; uuid: string }[]> =>
-      JSON.parse((await must(["d1", "list", "--json"])).stdout);
+      JSON.parse((await must(["d1", "list", "--json"])).stdout) as {
+        name: string;
+        uuid: string;
+      }[];
     let have = await list();
     for (const d of res.d1) {
       const name = rn(d.name);
@@ -504,9 +508,9 @@ try {
       // Read replication spreads reads over regions (docs/selfhost/deploy.md). wrangler shows the setting but
       // has no command to change it, so this is one API call with wrangler's credentials. Without
       // it every read goes to the primary, which is correct, so a failure only warns.
-      const info: { read_replication?: { mode?: string } } = JSON.parse(
+      const info = JSON.parse(
         (await must(["d1", "info", name, "--json"])).stdout,
-      );
+      ) as { read_replication?: { mode?: string } };
       let repl = info.read_replication?.mode ?? "disabled";
       if (repl !== "auto") {
         try {
@@ -597,7 +601,7 @@ try {
   step("Container images");
   const images: Record<string, string> = {};
   if (cfg.images.from === "prebuilt") {
-    const creds: { username?: string; password: string } = JSON.parse(
+    const creds = JSON.parse(
       (
         await must([
           "containers",
@@ -609,7 +613,7 @@ try {
           "--json",
         ])
       ).stdout,
-    );
+    ) as { username?: string; password: string };
     let src: Registry | undefined,
       dst: Registry | undefined,
       dstBase = `https://${CF_REGISTRY}`;
