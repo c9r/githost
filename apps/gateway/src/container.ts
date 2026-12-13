@@ -21,8 +21,12 @@ import {
   engineClasses,
   type EngineClass,
   type EngineSize,
+  counting,
   grown,
   NEEDS_OBJECTS,
+  Quiesce,
+  restartAfter,
+  untilRead,
   withLimit,
 } from "./engine-size";
 import type { Env } from "./env";
@@ -31,6 +35,8 @@ import { engineIdleMs } from "./plans/plans-config";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
+/** How long a stop (engine-size.ts) waits for calls in flight before it cuts them off. */
+const STOP_WAIT_MS = 60_000;
 /** The host the engine calls for R2 (its --gateway). */
 export const EGRESS_HOST = "gateway.internal";
 // Idle time before the container sleeps (ENGINE_IDLE_MS; default 2 minutes); its disk cache
@@ -43,6 +49,9 @@ export class Engine extends CountedDurableObject<Env> {
   }
 
   private starting: Promise<void> | null = null;
+  /** Requests in flight, and a stop waiting for them (engine-size.ts). */
+  private readonly quiesce = new Quiesce();
+  private stopping: Promise<void> | null = null;
 
   /** The largest size this repository has been said to have (engine-size.ts). */
   private size(): EngineSize {
@@ -78,6 +87,7 @@ export class Engine extends CountedDurableObject<Env> {
       // Sized by the repository's objects and bytes (engine-size.ts); the largest when unknown.
       const cls = classFor(this.size(), engineClasses(this.env));
       this.ctx.storage.kv.put("instance", cls.instance);
+      this.ctx.storage.kv.put("ingested", 0);
       c.start({
         ...(image !== undefined ? { image } : {}),
         instance: cls.instance,
@@ -104,30 +114,127 @@ export class Engine extends CountedDurableObject<Env> {
     const size = grown(known, req.headers);
     if (size.objects !== known.objects || size.bytes !== known.bytes)
       this.ctx.storage.kv.put("size", size);
+    // A stop in progress (a restart): wait for it, and start the next container after it.
+    while (this.stopping !== null) await this.stopping;
     if (!this.container().running) this.starting = null;
     this.starting ??= this.start().catch((e) => {
       this.starting = null;
       throw e;
     });
     await this.starting;
-    const res = await this.container()
-      .getTcpPort(PORT)
-      .fetch(
-        new Request(req, { headers: withLimit(req.headers, this.running()) }),
-      );
+    this.quiesce.begin();
+    let res: Response;
+    try {
+      res = await this.container()
+        .getTcpPort(PORT)
+        .fetch(
+          new Request(req, {
+            headers: withLimit(req.headers, this.running()),
+            body: this.pushBody(req),
+          }),
+        );
+    } catch (e) {
+      this.ended();
+      throw e;
+    }
     const needs = countOf(res.headers.get(NEEDS_OBJECTS));
-    if (needs === undefined) return res;
-    // A push past this class's limit, refused before it was indexed: keep the count it needs and
-    // stop the container, so the client's next push starts the class that holds it.
-    const body = await res.arrayBuffer();
-    const now = this.size();
-    this.ctx.storage.kv.put("size", {
-      ...now,
-      objects: Math.max(needs, now.objects ?? 0),
-    });
-    this.starting = null;
-    await this.container().destroy();
+    if (needs !== undefined) {
+      // A push past this class's limit, refused before it was indexed: keep the count it needs
+      // and stop the container once no other call is using it, so the next start, normally the
+      // client's "push again", is the class that holds it.
+      const body = await res.arrayBuffer();
+      const now = this.size();
+      this.ctx.storage.kv.put("size", {
+        ...now,
+        objects: Math.max(needs, now.objects ?? 0),
+      });
+      this.stop();
+      this.ended();
+      return new Response(body, res);
+    }
+    if (res.body === null) {
+      this.ended();
+      return res;
+    }
+    // The call is in flight until its body has been read: a stop waits for that.
+    const body = untilRead(
+      res.body,
+      countOf(res.headers.get("content-length")),
+      () => this.ended(),
+    );
     return new Response(body, res);
+  }
+
+  /**
+   * A push's body, its bytes counted toward the restart (engine-size.ts `restartAfter`): by its
+   * declared length, else as it passes. Other calls' bodies pass as they are.
+   */
+  private pushBody(req: Request): ReadableStream<Uint8Array> | null {
+    if (
+      req.body === null ||
+      !new URL(req.url).pathname.endsWith("/receive-pack")
+    )
+      return req.body;
+    const declared = countOf(req.headers.get("content-length"));
+    if (declared !== undefined) {
+      this.ingest(declared);
+      return req.body;
+    }
+    let n = 0;
+    return counting(req.body, (k) => {
+      n += k;
+      // Counted at each MiB, not each chunk: a sync KV write per chunk is wasted work.
+      if (n >= 1 << 20) {
+        this.ingest(n);
+        n = 0;
+      }
+    });
+  }
+
+  /** Push bytes taken in since the container started; past half its memory, a stop is wanted. */
+  private ingest(n: number): void {
+    const total = (this.ctx.storage.kv.get<number>("ingested") ?? 0) + n;
+    this.ctx.storage.kv.put("ingested", total);
+    if (total >= restartAfter(this.running())) this.stop();
+  }
+
+  /**
+   * Stop the container once no call is using it: now, or when the calls in flight end, at most
+   * STOP_WAIT_MS later. Calls that arrive meanwhile wait for the stop and start a new container,
+   * so a busy repository can't put it off.
+   */
+  private stop(): void {
+    if (this.stopping !== null) return;
+    let release = (): void => {};
+    this.stopping = new Promise<void>((r) => {
+      release = r;
+    });
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let gone = false;
+    this.go = () => {
+      if (gone) return;
+      gone = true;
+      if (timer !== null) clearTimeout(timer);
+      this.go = null;
+      this.quiesce.reset();
+      this.starting = null;
+      void this.container()
+        .destroy()
+        .catch(() => {})
+        .finally(() => {
+          this.stopping = null;
+          release();
+        });
+    };
+    if (this.quiesce.want()) this.go();
+    else timer = setTimeout(() => this.go?.(), STOP_WAIT_MS);
+  }
+
+  /** The stop in progress, when one waits for calls in flight. */
+  private go: (() => void) | null = null;
+
+  private ended(): void {
+    if (this.quiesce.end()) this.go?.();
   }
 }
 

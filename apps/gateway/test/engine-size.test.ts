@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   BYTES,
   classFor,
+  counting,
   ENGINE_CLASSES,
   engineClasses,
   grown,
@@ -12,6 +13,9 @@ import {
   MAX_OBJECTS,
   NEEDS_OBJECTS,
   OBJECTS,
+  Quiesce,
+  restartAfter,
+  untilRead,
 } from "../src/engine-size";
 
 describe("engine size", () => {
@@ -101,5 +105,68 @@ describe("engine size", () => {
       send,
     );
     expect(sent.at(-1)).toBeNull();
+  });
+
+  it("an engine restarts after half its memory in push bytes: 512 MiB on basic", () => {
+    expect(ENGINE_CLASSES.map(restartAfter)).toEqual([
+      2 ** 29,
+      2 * 2 ** 30,
+      3 * 2 ** 30,
+    ]);
+  });
+
+  it("a stop waits for every call in flight, and only once", () => {
+    const q = new Quiesce();
+    expect(q.want()).toBe(true);
+    q.begin();
+    q.begin();
+    expect(q.want()).toBe(false);
+    expect(q.end()).toBe(false);
+    expect(q.end()).toBe(true);
+    // Done: the next call to end says nothing.
+    q.begin();
+    expect(q.end()).toBe(false);
+    // A stop that happened on its deadline is forgotten.
+    q.begin();
+    expect(q.want()).toBe(false);
+    q.reset();
+    expect(q.end()).toBe(false);
+  });
+
+  it("a response's body is in flight until read to the end or cancelled, its length kept", async () => {
+    let ended = 0;
+    const read = new Response(
+      untilRead(new Response("hello").body!, 5, () => ended++),
+    );
+    expect(ended).toBe(0);
+    expect(await read.text()).toBe("hello");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ended).toBe(1);
+    // Cancelled midway: the pipe notices at the source's next chunk (a stalled engine is the
+    // Engine DO's stop deadline's to cut off).
+    const endless = untilRead(
+      new ReadableStream<Uint8Array>({
+        pull(c) {
+          c.enqueue(new Uint8Array(1024));
+        },
+      }),
+      undefined,
+      () => ended++,
+    );
+    const reader = endless.getReader();
+    await reader.read();
+    await reader.cancel();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ended).toBe(2);
+  });
+
+  it("a push's bytes are counted as they pass", async () => {
+    let n = 0;
+    const body = counting(
+      new Response("x".repeat(1000)).body!,
+      (k) => (n += k),
+    );
+    expect((await new Response(body).text()).length).toBe(1000);
+    expect(n).toBe(1000);
   });
 });
