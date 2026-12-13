@@ -15,6 +15,9 @@
 //    is why the other serves run from copies.
 // 3. Print a summary: each suite's pass/fail, duration and log; exit 0 iff every suite passed.
 //
+// GATE_JOBS=<n> (opt-in): at most n suites run at a time; unset, all at once. GITHOST_BIN_CACHE
+// (scripts/bin-cache.ts) applies to the build, but not to test:serve, whose cold check needs cargo.
+//
 // The run directory (logs) is $TMPDIR/githost-gate-<random>; each suite's TMPDIR inside it is
 // removed when the suite ends, its log is kept. Node built-ins only.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -76,8 +79,8 @@ const apiSuites: Suite[] = process.argv.includes("--no-api-shards")
       prebuilt: true,
     }));
 const SUITES: Suite[] = [
-  // The preflight checks' own tests: machine paths and TypeScript only (the scans run below).
-  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/*.test.ts"], build: false },
+  // The preflight checks' own tests (machine paths and TypeScript only; the scans run below), and the bin cache's.
+  { name: "paths", cmd: [node, "--test", "--test-reporter=spec", "tests/paths/*.test.ts", "tests/build/*.test.ts"], build: false },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // apps/web's in-browser checks (apps/web/test/ui.test.ts: axe and keyboard) run, in the platform
   // browser, only when the change touches pages (PAGE_PATHS); a page-free change starts no Chrome.
@@ -116,7 +119,7 @@ const SUITES: Suite[] = [
     skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes") },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/dist): after unit.
-  { name: "serve", cmd: [node, "tests/serve/run.ts"], when: () => existsSync(join(root, "tests/serve/run.ts")), after: "unit" },
+  { name: "serve", cmd: [node, "tests/serve/run.ts"], when: () => existsSync(join(root, "tests/serve/run.ts")), after: "unit", env: () => ({ GITHOST_BIN_CACHE: "" }) },
   // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
   // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI
   // from apps/web/dist, which unit's astro build rewrites: after unit.
@@ -179,6 +182,19 @@ if (only) {
   chosen = available.filter((s) => names.some((n) => is(s, n)));
 }
 const cargoJobs = opt("--cargo-jobs");
+// GATE_JOBS: at most this many suites at a time. A finished suite hands its slot to the next waiting one.
+const gateJobs = Number(process.env.GATE_JOBS) > 0 ? Math.floor(Number(process.env.GATE_JOBS)) : Infinity;
+let active = 0;
+const queued: (() => void)[] = [];
+async function slot(): Promise<() => void> {
+  if (active < gateJobs) active++;
+  else await new Promise<void>((r) => queued.push(r));
+  return () => {
+    const next = queued.shift();
+    if (next) next();
+    else active--;
+  };
+}
 // Suites with nothing to check pass as skipped, before anything is built for them.
 const skipped: Result[] = [];
 chosen = chosen.filter((s) => {
@@ -281,8 +297,11 @@ if (chosen.some((s) => s.prebuilt)) {
   cpSync(join(root, "apps/web/dist"), join(bin, "web"), { recursive: true });
 }
 
-// 2. The suites, all at once (a function declaration: the early ones start before the build).
+// 2. The suites, all at once, or GATE_JOBS at a time (function declarations: the early ones start before the build).
 function runSuite(s: Suite): Promise<Result> {
+  return slot().then((release) => runSuiteNow(s).finally(release));
+}
+function runSuiteNow(s: Suite): Promise<Result> {
   return new Promise((resolve) => {
     const ts = performance.now();
     const file = s.name.replace("/", "-");
