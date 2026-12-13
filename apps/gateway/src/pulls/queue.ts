@@ -180,9 +180,10 @@ export function mergeGroupJson(e: Entry) {
     head_ref: e.group_ref,
     base_sha: e.group_base,
     base_ref: e.base,
+    // group_commit holds the headCommit that `built` stored.
     head_commit:
       e.group_commit !== null
-        ? JSON.parse(e.group_commit)
+        ? (JSON.parse(e.group_commit) as ReturnType<typeof headCommit>)
         : { id: e.group_head },
   };
 }

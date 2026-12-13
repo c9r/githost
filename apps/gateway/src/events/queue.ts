@@ -236,7 +236,7 @@ export function grantees(b: QueueBody): string[] {
     out.push(...(p.collaborators ?? []).map((c) => c.login));
   else if (b.type === "member" || b.type === "membership")
     out.push(p.member?.login);
-  else if (b.type === "organization") out.push(p.membership?.user?.login);
+  else if (b.type === "organization") out.push(p.membership?.user.login);
   else if (b.type === "account" && p.site_admin === true)
     out.push(p.account?.login);
   return out

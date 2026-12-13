@@ -92,7 +92,9 @@ async function engine<T>(
       body: JSON.stringify(payload),
     },
   );
-  const v = (await res.json()) as T & { error?: string; reason?: string };
+  const v = await res.json<
+    T & { error?: string | undefined; reason?: string | undefined }
+  >();
   if (!res.ok)
     return {
       ok: false,

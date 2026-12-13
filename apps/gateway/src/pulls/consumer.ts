@@ -130,7 +130,7 @@ async function commitRefs(
     }),
   });
   if (!res.ok) throw new Error(`engine log: ${res.status}`);
-  const log = (await res.json()) as { oid: string; message: string }[];
+  const log = await res.json<{ oid: string; message: string }[]>();
   // Oldest first, so a later "Fixes" sees the issue as its earlier commits left it.
   const commits = log
     .filter((c) => c.message.includes("#"))
@@ -184,10 +184,10 @@ async function codeOwners(env: Env, e: RepoEvent): Promise<void> {
   );
   if (!res.ok) throw new Error(`engine mergeability: ${res.status}`);
   // Asked for `owners` and `paths`, the engine answers both (engine api.rs mergeability).
-  const out = (await res.json()) as {
+  const out = await res.json<{
     owners: Owners;
     paths: { paths: string[]; truncated: boolean };
-  };
+  }>();
   await stub.noteCheck(
     p.number,
     {
@@ -281,16 +281,16 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
       },
     );
     if (!res.ok) {
-      const v = (await res.json()) as {
+      const v = await res.json<{
         error?: string | undefined;
         reason?: string | undefined;
-      };
+      }>();
       result = {
         ok: false,
         error: v.reason ?? v.error ?? `engine: ${res.status}`,
       };
     } else {
-      const v = (await res.json()) as EngineMerge;
+      const v = await res.json<EngineMerge>();
       if (v.method === "conflict")
         result = { ok: false, conflicts: v.conflicts };
       else {

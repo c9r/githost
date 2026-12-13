@@ -21,6 +21,7 @@ import { hookTargetRefusal } from "../hooks/target";
 import { seal, unseal } from "../signin/seal";
 import { parseToken } from "../accounts/tokens";
 import type { CodeRequest } from "../accounts/connector";
+import { isJsonObject, type Json } from "../json";
 
 /** The scopes githost grants: the connector's tools, and a refresh token. */
 const SCOPES = ["mcp", "offline_access"] as const;
@@ -168,7 +169,8 @@ export function displayName(raw: string): string {
 
 /** Read at most DOC_MAX bytes of a response; undefined when it's longer. */
 async function capped(res: Response): Promise<string | undefined> {
-  const reader = res.body?.getReader();
+  // workers-types leave a body's chunks `any`: a fetched body's are bytes.
+  const reader = (res.body as ReadableStream<Uint8Array> | null)?.getReader();
   if (reader === undefined) return "";
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -237,7 +239,7 @@ async function clientOf(env: Env, clientId: string): Promise<Client | string> {
   )
     return "the client's metadata document lists no redirect_uris";
   // The ones githost can send a browser to; the rest are left out, and none at all refuses it.
-  const usable = (uris as string[]).filter(usableRedirect);
+  const usable = uris.filter(usableRedirect);
   if (usable.length === 0)
     return "the client's metadata document lists no https (or loopback http) redirect_uris";
   const method = d.token_endpoint_auth_method;
@@ -513,12 +515,10 @@ async function personal(req: Request, env: Env, url: URL): Promise<Response> {
       : noStore(json(requestView(r)));
   }
   if (path === "/api/oauth/consent" && req.method === "POST") {
-    let body: { req?: unknown; approve?: unknown };
-    try {
-      body = (await req.json()) as typeof body;
-    } catch {
+    // Bad JSON, and JSON that isn't an object (`null` among them), alike.
+    const body = await req.json<Json>().catch(() => null);
+    if (!isJsonObject(body))
       return json({ message: "send JSON: {req, approve}" }, 400);
-    }
     const r = await unseal<Sealed>(
       secret,
       "oauth-authorize",

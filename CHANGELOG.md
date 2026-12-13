@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fix — API:** requests that weren't the expected shape were taken on trust, and now get a 4xx: a restore's manifest of the export format but not an export's shape threw (now 422, naming what an export's manifest holds); `POST /api/oauth/consent` with a body of `null` was a 500 and an array a 410 (both now 400, like bad JSON); and a restore upload's `complete` passed its `parts` to R2 unchecked (now 400 unless each is `{partNumber, etag}`). No action needed.
 - **Fix — API:** completing an import (`POST /api/repos/<r>/imports/<id>/complete`) with a `null` body answered 500, and an update whose `old` wasn't a 40-hex id went to the engine unchecked; both are now 400. An empty `git push -o title=` to `refs/for/*` titled the pull request ""; it is now no title, and the commit's subject names the pull request. No action needed.
 ## v0.7.7 (2026-12-13, 8b4df752)
 

@@ -44,7 +44,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
     can: (action, r) => c.can(action, r).ok,
     decide: (action, r) => c.can(action, r),
     teams: teamsOf(c.subject, p.owner),
-    isProtected: (r) => matchesAny(r, p.protected ?? []),
+    isProtected: (r) => matchesAny(r, p.protected),
     association: () => association(c.subject, p),
     // The answer depends on the caller's access too (the viewer block, gate's code owners): their
     // role, ref scopes, token limits and teams join the Repo DO's version.

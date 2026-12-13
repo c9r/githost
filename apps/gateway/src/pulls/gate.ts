@@ -159,15 +159,10 @@ export function gate(
   /** Delegation: an approval's chain of delegators, by approver (the gate's reasons cite it). */
   const delegated: Record<string, string[]> = {};
   /** "kim (delegated by lee → bot2)": how the gate's reasons cite an approval's chain. */
-  // delegated_by holds logins (older rows) or users: a user is cited by its login.
-  const login = (x: unknown): unknown =>
-    typeof x === "string"
-      ? x
-      : typeof x === "object" && x !== null
-        ? Reflect.get(x, "login")
-        : undefined;
-  const via = (by: string, chain: readonly unknown[]) =>
-    `${by} (delegated by ${chain.map(login).join(" → ")})`;
+  const via = (by: string, chain: readonly string[]) =>
+    `${by} (delegated by ${chain.join(" → ")})`;
+  // delegated_by holds the delegators' logins, as submitReview stored them.
+  const chainOf = (text: string) => JSON.parse(text) as string[];
   /** Approvals given under delegation that don't count here (the author rule on this base). */
   const refusedDelegated: string[] = [];
   let required = 0;
@@ -179,7 +174,7 @@ export function gate(
       n,
       r.revision,
     ))
-      delegated[v.by] = JSON.parse(v.via);
+      delegated[v.by] = chainOf(v.via);
   }
   if (reviews !== null) {
     const rv = reviews;
@@ -242,13 +237,13 @@ export function gate(
       .sort();
     for (const v of latest)
       if (v.via !== null && approvals.includes(v.by))
-        delegated[v.by] = JSON.parse(v.via);
+        delegated[v.by] = chainOf(v.via);
       else if (
         v.via !== null &&
         v.state === "APPROVED" &&
         (!rv.dismissStale || v.revision === r.revision)
       )
-        refusedDelegated.push(via(v.by, JSON.parse(v.via)));
+        refusedDelegated.push(via(v.by, chainOf(v.via)));
     const changes = latest
       .filter((v) => v.state === "CHANGES_REQUESTED")
       .map((v) => v.by);
