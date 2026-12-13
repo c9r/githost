@@ -13,7 +13,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import type { IconName } from "../../../../components/icons";
 import Layout from "../../../../layouts/Layout.astro";
 import { kindOf, ms, ownersOf, type QueueEntry } from "../../../../lib/collab";
-import { commitPath, pullPath, repoParam } from "../../../../lib/format";
+import { commitPath, pullPath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -30,14 +30,14 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
   if (e.state === "MERGEABLE") return { text: "Ready to merge", tone: "ok", icon: "check" };
   if (e.state === "AWAITING_CHECKS")
     return e.checks?.state === "failure"
-      ? { text: `Failing on its merge group: ${e.checks.contexts.filter((c) => c.state === "failure").map((c) => c.name).join(", ")}`, tone: "bad", icon: "x" }
-      : { text: "Checks running on its merge group", tone: "author", icon: "clock" };
+      ? { text: `Failing on its queued merge: ${e.checks.contexts.filter((c) => c.state === "failure").map((c) => c.name).join(", ")}`, tone: "bad", icon: "x" }
+      : { text: "Checks running on its queued merge", tone: "author", icon: "clock" };
   return { text: "Queued", tone: null, icon: "clock" };
 };
 ---
 <Layout title={`Merge queue · ${q.branch} · ${name}`} repo={{ name, tab: "pulls", detail: repo }}>
   <div class="stack-lg">
-    <PageHeader title={`Merge queue for ${q.branch}`} description={`Merges by ${method}${checks.length ? `, once ${checks.length === 1 ? "the required check passes" : "the required checks pass"} on each merge group: ${checks.join(", ")}` : ""}.`} />
+    <PageHeader title={`Merge queue for ${q.branch}`} description={`Merges by ${method}${checks.length ? `, once ${checks.length === 1 ? "the required check passes" : "the required checks pass"} on each queued merge: ${checks.join(", ")}` : ""}.`} />
     <ListSheet caption={`Pull requests in the ${q.branch} merge queue, in order`} empty={q.entries.length === 0}>
       <p slot="tabs" class="mq-count">{q.entries.length === 0 ? "Empty" : `${q.entries.length} in line`}</p>
       <Blankslate slot="empty" level={2} icon="git-merge" title={`Nothing is queued for ${q.branch}`}>
@@ -54,7 +54,7 @@ const why = (e: QueueEntry): { text: string; tone: "ok" | "bad" | "author" | nul
               {(!e.user || e.enqueuer.login !== e.user.login) && <><span aria-hidden="true">·</span><span>queued by <Who name={e.enqueuer.login} kind={kindOf(e.enqueuer)} size={16} /></span></>}
               <span aria-hidden="true">·</span><span><Time at={ms(e.enqueued_at)} /></span>
             </Fragment>
-            <Fragment slot="why"><span class="ink-links">{w.text}{g && <> · <a href={commitPath(name, g.head_sha)} class="mono">{g.head_sha.slice(0, 7)}</a></>}</span></Fragment>
+            <Fragment slot="why"><span class="ink-links">{w.text}{g && <> · <a href={commitPath(name, g.head_sha)} class="mono">{short(g.head_sha)}</a></>}</span></Fragment>
           </ListRow>
         );
       })}

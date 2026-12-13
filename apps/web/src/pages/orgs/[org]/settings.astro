@@ -121,6 +121,7 @@ const BASE: { key: BaseRole; label: string }[] = [
   { key: "write", label: "Write: every member can push" },
   { key: "admin", label: "Admin: every member administers every repository" },
 ];
+const soleOwner = members.filter((m) => m.role === "owner").length === 1;
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Settings · ${o.login}`} tabs={tabs}>
   <div class="stack-lg">
@@ -165,12 +166,15 @@ const BASE: { key: BaseRole; label: string }[] = [
                   </div>
                   {removing !== m && (
                     <div class="set-row-side">
+                      {/* An organization keeps an owner: the only one isn't offered to step down or leave. */}
+                      {m.role === "owner" && soleOwner ? <span class="small muted">The only owner</span> : <>
                       <form method="post" action={here}>
                         <input type="hidden" name="login" value={m.login} />
                         <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
                         <Button size="sm" type="submit" name="action" value="member" aria-label={m.role === "owner" ? `Make ${m.login} a member` : `Make ${m.login} an owner`}>{m.role === "owner" ? "Make member" : "Make owner"}</Button>
                       </form>
                       <Button size="sm" href={`${orgSettingsPath(o.login, { confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
+                      </>}
                     </div>
                   )}
                 </div>

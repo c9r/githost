@@ -20,6 +20,7 @@ import { COPY } from "../../../lib/brand-copy";
 import Layout from "../../../layouts/Layout.astro";
 import { ApiError, type Commit, type Readme, type Tree } from "../../../lib/api";
 import { absolute, archivePath, blobPath, branchesPath, bytes, cloneUrl, commitPath, commitsPath, describeUpdate, peoplePath, pullPath, refName, repoLogPath, repoParam, subject, treePath } from "../../../lib/format";
+import { refLimitWords } from "../../../lib/access";
 import { viewerCan } from "../../../lib/can";
 import { kindOf, type ListPage, type Pull } from "../../../lib/collab";
 import { recentPushes } from "../../../lib/propose";
@@ -116,14 +117,14 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
         <h2 id="about-h">About</h2>
         <dl class="facts">
           <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
-          <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "nothing"}</dd>
+          <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "None"}</dd>
           <dt>Branches</dt><dd><a href={branchesPath(name)}>{branches.length}</a></dd>
           <dt>Tags</dt><dd>{tags.length}</dd>
         </dl>
       </section>
       <section class="panel panel-pad stack" aria-labelledby="activity-h">
         <div class="section-head"><h2 id="activity-h">Recent activity</h2><a class="small" href={repoLogPath(name)}>Ref log</a></div>
-        {log.length === 0 ? <p class="muted small">No ref updates yet.</p> : (
+        {log.length === 0 ? <p class="muted small">No pushes yet.</p> : (
           <ul class="activity">
             {log.slice(0, 5).map((l) => (
               <li>
@@ -143,7 +144,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
             {sortedGrants.map((g) => (
               <li>
                 <span class="grant"><Who name={g.name} kind={g.kind} /><Badge value={g.role} plain /></span>
-                {g.refs && <div class="small muted">limited to {g.refs.map((p) => <span class="ref"><span class="ref-t">{p}</span></span>)}</div>}
+                {g.refs && <div class="small muted">limited to {g.refs.map((p, i) => <>{i > 0 && ", "}<span title={p}>{refLimitWords(p)}</span></>)}</div>}
               </li>
             ))}
           </ul>

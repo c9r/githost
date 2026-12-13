@@ -119,7 +119,7 @@ const isAgent = !!agent || me?.kind === "agent";
               <div class="field token-repos">
                 <label for="token-repos" class="sr-only">Repositories</label>
                 <textarea id="token-repos" name="repos" class="mono" rows="2" placeholder="acceptance/atlas" aria-describedby="token-repos-hint"></textarea>
-                <span class="hint" id="token-repos-hint">One <code>owner/name</code> per line, used with “Only these repositories”.</span>
+                <span class="hint" id="token-repos-hint">One <code>owner/name</code> per line.</span>
               </div>
             </fieldset>
           </div>
@@ -200,6 +200,8 @@ const isAgent = !!agent || me?.kind === "agent";
     align-items: start;
   }
   .token-two .field, .token-repos { margin: 0; }
+  /* The list is asked for only under "Only these repositories" (no script: the radio decides). */
+  .token-set:not(:has(input[name="repositories"][value="selected"]:checked)) .token-repos { display: none; }
   .token-set {
     border: 0;
     margin: 0;

@@ -1359,6 +1359,12 @@ export function api(
     ) => call<Commit[]>("GET", `${repo(r)}/commits`, q),
     commit: (r: string, oid: string) =>
       call<CommitDetail>("GET", `${repo(r)}/commits/${seg(oid)}`),
+    /** The pull requests that landed as this commit (merge, squash or rebase), and open ones headed at it. */
+    commitPulls: (r: string, oid: string) =>
+      call<import("./collab").Pull[]>(
+        "GET",
+        `${v3(r)}/commits/${seg(oid)}/pulls`,
+      ),
     tree: (r: string, q: { ref?: string; path?: string; limit?: number }) =>
       call<Tree>("GET", `${repo(r)}/tree`, q),
     /** The directory's README, or null when it has none. */

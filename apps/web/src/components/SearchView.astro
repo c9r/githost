@@ -56,6 +56,12 @@ interface Props {
   label: string;
 }
 const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, code = null, repos = null, commits = null, issues = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label } = Astro.props;
+// The engine's regex errors come as a parser's report over several lines ("regex parse error:",
+// the pattern with a caret, "error: unclosed character class"): its last line says what's wrong.
+const errorWords = (e: string) => {
+  const why = /^error: (.+)$/m.exec(e)?.[1];
+  return /regex parse error/.test(e) && why !== undefined ? `That regular expression doesn't parse: ${why}. Close it, or search for the words without the slashes.` : e;
+};
 const K = kinds.find((k) => k.key === type) ?? kinds[0]!;
 const result = (code ?? repos ?? commits ?? issues) as { total_count: number; incomplete_results: boolean; items: unknown[] } | null;
 const total = result?.total_count ?? 0;
@@ -111,7 +117,7 @@ const many = !within || /(^|\s)repo:/.test(q);
 
     {(error || waiting.length > 0 || (result?.incomplete_results && waiting.length === 0)) && (
       <div class="sr-notes">
-        {error && <Flash variant="danger" title="Can't search that." live>{error.includes("\n") ? <pre class="query-error">{error}</pre> : error}</Flash>}
+        {error && <Flash variant="danger" title="Can't search that." live>{errorWords(error)}</Flash>}
         {waiting.length > 0 && (
           <Flash variant="attention" title="Not indexed yet.">
             {waiting.length === 1 ? `${waiting[0]} isn't` : `${waiting.slice(0, 3).join(", ")}${waiting.length > 3 ? ` and ${waiting.length - 3} more` : ""} aren't`} indexed yet, so {waiting.length === 1 ? "it isn't" : "they aren't"} in these results. Indexing starts a few seconds after a push to the default branch; reload in a moment.
@@ -267,7 +273,6 @@ const many = !within || /(^|\s)repo:/.test(q);
   .sr-field > :global(svg) { position: absolute; left: var(--space-3); color: var(--fg-muted); pointer-events: none; }
   .sr-field input { flex: 1; min-width: 0; height: var(--control-lg); padding-left: 2.25rem; font-size: var(--text-body); box-shadow: var(--shadow-card); }
   .sr-hint { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); max-width: 70rem; }
-  .query-error { margin: var(--space-1) 0 0; white-space: pre-wrap; }
   /* The results: one sheet, the kinds as tabs in its head (as a list's states are), the count at its right. */
   .sr-sheet { border: 1px solid var(--border-default); background: var(--bg-canvas); box-shadow: var(--shadow-card); min-width: 0; }
   .sr-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--sheet-inset); padding-inline-start: calc(var(--sheet-inset) - var(--space-2)); border-bottom: 1px solid var(--border-default); background: var(--bg-subtle); }

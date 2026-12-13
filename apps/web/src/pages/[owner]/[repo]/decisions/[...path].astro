@@ -18,7 +18,7 @@ import Label from "../../../../components/Label.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import { ApiError } from "../../../../lib/api";
-import { blobPath, commitPath, repoParam } from "../../../../lib/format";
+import { blobPath, commitPath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { decisionPath, recordPath, type DecisionPage } from "../../../../lib/record";
 import { withDecided, withFeedback, withFor } from "../../../../../../gateway/src/repo/front-matter";
@@ -152,7 +152,7 @@ const crumbs = [
         <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>
         <p class="small muted">
           {by && decider !== undefined ? (
-            <>{d.reported ? "Recorded by" : "Decided by"} <Who name={decider} kind={deciderKind} size={16} /> <Time at={Date.parse(by.at)} /> in <a href={commitPath(name, by.sha)} class="mono">{by.sha.slice(0, 7)}</a>{d.reported && <>, as told to them</>}{by.pusher === null && <>; pushed before githost kept a record of who pushed it</>}.</>
+            <>{d.reported ? "Recorded by" : "Decided by"} <Who name={decider} kind={deciderKind} size={16} /> <Time at={Date.parse(by.at)} /> in <a href={commitPath(name, by.sha)} class="mono">{short(by.sha)}</a>{d.reported && <>, as told to them</>}{by.pusher === null && <>; pushed before githost kept a record of who pushed it</>}.</>
           ) : d.known ? "Decided outside githost's record of who pushed it." : "Who decided and when isn't known yet: the commit that set it is further back than githost has read."}
         </p>
       </section>

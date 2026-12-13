@@ -12,26 +12,33 @@ import { load } from "../../../../lib/page";
 const name = repoParam(Astro.params);
 const oid = Astro.params.oid!;
 const { api } = Astro.locals;
-// The commit, and its checks beside it (two calls that may fail alone: no checks shown then).
+// The commit, its checks beside it, and the pull request it landed (three calls; the last two may
+// fail alone: no checks, or no link, shown then).
 const data = await load(Astro, () =>
-  Promise.all([api.commit(name, oid), api.ci.checkRuns(name, oid).catch(() => null), api.ci.status(name, oid).catch(() => null)]),
+  Promise.all([
+    api.commit(name, oid),
+    api.ci.checkRuns(name, oid).catch(() => null),
+    api.ci.status(name, oid).catch(() => null),
+    api.commitPulls(name, oid).catch(() => []),
+  ]),
 );
 if (data instanceof Response) return data;
-const [c, checks, status] = data;
+const [c, checks, status, pulls] = data;
 const body = bodyOf(c.message);
-// A merge githost made says which pull request it lands ("Merge pull request #n", the merge's and
-// the queue's own words): link back to it by the title. (A squash or rebase merge says nothing; that
-// needs the API's commit-to-pull lookup.)
-const mergedIn = /^Merge pull request #(\d+)\b/.exec(c.message)?.[1];
+// The pull request this commit landed as (merge, squash or rebase), linked by the title.
+const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;
+// CommitWho leads with the author and adds "pushed by" only for someone else: the label says both then.
+const pusher = c.provenance?.pushed_by?.login ?? c.pushedBy?.agent;
+const pushedByOther = pusher !== undefined && pusher !== c.author.name;
 ---
 <Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits" }}>
   <div class="stack-lg">
     <header class="ch">
       <h1 class="ch-title">{subject(c.message) || "(no message)"}</h1>
-      {mergedIn !== undefined && <p class="ch-merged"><Icon name="git-merge" size={16} />Merged in <a href={pullPath(name, Number(mergedIn))}>#{mergedIn}</a></p>}
+      {mergedIn !== undefined && <p class="ch-merged"><Icon name="git-merge" size={16} />Merged in <a href={pullPath(name, mergedIn)}>#{mergedIn}</a></p>}
       <div class="ch-card">
         <div class="ch-who">
-          <p class="ch-k">Pushed by <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span></p>
+          <p class="ch-k">{pushedByOther ? "Author and pusher" : "Pushed by"} <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span></p>
           <CommitWho commit={c} />
           <p class="ch-claim">Authored by {c.author.name} <span class="muted">&lt;{c.author.email}&gt;</span>, <Time at={c.author.at} />{(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <>; committed by {c.committer.name}</>} <span class="ch-note">as the commit claims</span></p>
         </div>

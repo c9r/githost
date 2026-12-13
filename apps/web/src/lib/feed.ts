@@ -97,7 +97,7 @@ export const shown = (e: GitEvent): boolean =>
 
 /** What an event counts as in a summary ("2 pull requests opened, 1 merge"), or null if it isn't counted. */
 export function tally(e: GitEvent): [one: string, many: string] | null {
-  if (e.type === "ref.updated") return ["ref update", "ref updates"];
+  if (e.type === "ref.updated") return ["push", "pushes"];
   if (e.type === "pull_request") {
     if (e.action === "opened")
       return ["pull request opened", "pull requests opened"];

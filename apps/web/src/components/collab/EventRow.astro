@@ -27,8 +27,8 @@ const icons: Record<string, IconName> = {
 };
 // Why the merge queue let a pull request go (GitHub's removal reasons), in words.
 const removedWhy: Record<string, string> = {
-  CI_FAILURE: "checks failed on its merge group",
-  CI_TIMEOUT: "its merge group's checks didn't report in time",
+  CI_FAILURE: "checks failed on its queued merge",
+  CI_TIMEOUT: "its queued merge's checks didn't report in time",
   MERGE_CONFLICT: "it conflicted with the pull requests ahead of it",
   ALREADY_MERGED: "it was merged",
   QUEUE_CLEARED: "the queue was turned off",
