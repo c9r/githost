@@ -1,5 +1,5 @@
 {
-  "taken": "7f14b950a4be33b45ad4d7a1d17f170f7ea282e2",
+  "taken": "fe9aaa72753f93a0191d6c53e25028699d2bd6e9",
   "shots": {
     "agent-activity": {
       "light.1440": "426f41410c6a8d946464764dab039d5c",
@@ -68,10 +68,10 @@
       "dark.390": "2904434784d0e8ee2fce6f104c8bc38e"
     },
     "record": {
-      "light.1440": "08bbe0c889b1c48358e12c06791f1576",
-      "dark.1440": "9a78653be6069d28241d035c2688f5fc",
-      "light.390": "2d8397fcdeba31299a3ca68e996634aa",
-      "dark.390": "66d5177d448e49228a40d45b5a72aa4d"
+      "light.1440": "84790b38a828458b7923c747e55ee4c0",
+      "dark.1440": "5da49d17651cc7caf04af486bb67dacf",
+      "light.390": "e61a5e77736fa94391e7eadd09d2b4eb",
+      "dark.390": "edc551d115086f5b31a619911e561eae"
     },
     "release": {
       "light.1440": "e5a9eea77566e1623c85a194a70ec42d",
