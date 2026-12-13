@@ -15,34 +15,35 @@
   color-scheme: light dark;
 
   /* ---- Surfaces. Warm paper, not white: the page is a soft paper tone, and what you read and
-     act on (cards, the conversation, forms) sits on a lighter sheet above it. In dark, a warm
-     charcoal page with sheets a step lighter. */
-  /* The ground: paper by day, warm charcoal by night. */
-  --bg-page: light-dark(#f4f1ea, #151311);
-  --bg-canvas: light-dark(#fefdfb, #201d1a);
-  --bg-subtle: light-dark(#f8f6f2, #221e1b);
-  --bg-inset: light-dark(#f0ede8, #110f0d);
-  --bg-overlay: light-dark(#fefdfb, #26221e);
+     act on (cards, the conversation, forms) sits on a lighter sheet above it. In dark, a page of
+     moonlit blue-grey (hue 265, chroma 0.014 in OKLCH, at the lightness the charcoal had) with sheets
+     a step lighter; text stays faintly warm. */
+  /* The ground: paper by day, moonlit blue-grey by night. */
+  --bg-page: light-dark(#f4f1ea, #10131a);
+  --bg-canvas: light-dark(#fefdfb, #1a1e24);
+  --bg-subtle: light-dark(#f8f6f2, #1c1f26);
+  --bg-inset: light-dark(#f0ede8, #0c0f16);
+  --bg-overlay: light-dark(#fefdfb, #1f232a);
   /* The app and repository header: a band a shade deeper than the page in light, darker in dark. */
-  --bg-header: light-dark(#eeebe5, #110f0d);
+  --bg-header: light-dark(#eeebe5, #0c0f16);
   /* The app header: the deepest band, above the repository's. */
-  --bg-chrome: light-dark(#e7e3dc, #0b0a09);
-  --bg-hover: light-dark(#f0ede7, #2a2521);
-  --bg-selected: light-dark(#e9e5de, #332d28);
+  --bg-chrome: light-dark(#e7e3dc, #080a10);
+  --bg-hover: light-dark(#f0ede7, #23262d);
+  --bg-selected: light-dark(#e9e5de, #2b2e36);
   /* Pressed (:active): one step past hover. */
-  --bg-active: light-dark(#e3ded6, #3a332d);
-  --bg-neutral: light-dark(#ebe7e0, #36302a);
+  --bg-active: light-dark(#e3ded6, #31343c);
+  --bg-neutral: light-dark(#ebe7e0, #2e3139);
 
   /* ---- Text: warm ink, never pure black or white. */
   /* Text in the wordmark's ink, and its secondary. */
-  --fg-default: light-dark(#1d1a17, #ece8e1);
-  --fg-muted: light-dark(#4a443d, #c9c2b8);
-  --fg-subtle: light-dark(#716a63, #998d80);
+  --fg-default: light-dark(#1d1a17, #ebe8e3);
+  --fg-muted: light-dark(#4a443d, #c6c3be);
+  --fg-subtle: light-dark(#716a63, #928e8b);
   --fg-on-emphasis: #ffffff;
 
   /* ---- Syntax highlighting (the engine's token classes; see the file view). Each ≥ 4.5:1 on
      --bg-canvas in its scheme. */
-  --syntax-comment: light-dark(#66605a, #a99e91);
+  --syntax-comment: light-dark(#66605a, #a39f9b);
   --syntax-keyword: light-dark(#a8321e, #ff9a7a);
   --syntax-string: light-dark(#2f5a24, #a9d59a);
   --syntax-constant: light-dark(#1f5f8b, #8cc4ea);
@@ -52,8 +53,8 @@
   --syntax-deleted: light-dark(#8f1d1d, #ffa198);
 
   /* ---- Borders: warm hairlines. */
-  --border-default: light-dark(#dfd9d0, #3b342e);
-  --border-muted: light-dark(#ebe7e0, #2a2521);
+  --border-default: light-dark(#dfd9d0, #32353d);
+  --border-muted: light-dark(#ebe7e0, #23262d);
   /* A container sits on its own surface (canvas on the page, with a soft shadow in light, a lighter
      plane in dark), so it needs no stroke: its border is transparent, which keeps its size and, in
      forced-colors mode, is drawn in the system's text color, so it still shows. */
@@ -61,11 +62,11 @@
   /* A link in prose: accent, with a soft accent underline that turns full on hover. */
   --link-underline: color-mix(in oklab, var(--fg-accent) 40%, transparent);
   /* Inputs, controls and badges' boundaries: ≥ 3:1 against canvas (WCAG 1.4.11). */
-  --border-control: light-dark(#8a837a, #7d7266);
+  --border-control: light-dark(#8a837a, #70747d);
   /* The current tab's underline (≥ 3:1; the tab is also bold and aria-current). */
   /* The kit's follow (glass by day, spark by night), as links and focus are. */
   --border-current: light-dark(#19648c, #8fe3ff);
-  --border-emphasis: light-dark(#66605a, #a99e91);
+  --border-emphasis: light-dark(#66605a, #9ca0a9);
 
   /* ---- Roles. Each status color means one thing everywhere (docs/contributing/ui.md, "Status"):
      accent = links / selection (the kit's follow), open = an open pull request or issue,
@@ -114,10 +115,10 @@
   /* ---- Diffs: add, delete and hover are three distinguishable backgrounds in both themes. */
   --diff-add-bg: light-dark(#e6f4e3, #17271a);
   --diff-del-bg: light-dark(#fbe7e2, #2e1c1a);
-  --diff-hunk-bg: light-dark(#f1eee9, #221e1b);
+  --diff-hunk-bg: light-dark(#f1eee9, #1c1f26);
 
   /* ---- Identity marks: square for agents, round for people (shared decision 1). */
-  --mark-agent: light-dark(#5a5048, #6a5f55);
+  --mark-agent: light-dark(#5a5048, #5d6169);
   /* A critter's ground: a translucent wash of our own ink over whatever surface is beneath it, so it
      is always a hair darker than its surface by day and a hair lighter by night, and warm. Never an
      opaque color and never the kit's tint (the owner: no ground that ignores its context). Round
