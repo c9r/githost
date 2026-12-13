@@ -239,7 +239,7 @@ const ev = (
     id: rid,
     full_name: full,
     visibility: "private",
-    ...(tenant ? { tenant } : {}),
+    ...(tenant !== undefined ? { tenant } : {}),
   },
   type,
   action,
@@ -295,7 +295,8 @@ function indexBatch(bodies: QueueBody[]) {
   const messages = bodies.map((body) => fakeMessage(body));
   return {
     batch: fakeBatch<QueueBody>("githost-index", messages),
-    retried: () => messages.filter((m) => m.retried).map((m) => m.body),
+    retried: () =>
+      messages.filter((m) => m.retried !== null).map((m) => m.body),
   };
 }
 
@@ -729,7 +730,9 @@ describe("principals from tenants (GET /api/agents)", () => {
     const C = as(cy.token);
     const mine = await until(
       () => list("/api/agents", C),
-      (ps) => !!repoNames(ps, "pr-dee") && !!repoNames(ps, "pr-eve"),
+      (ps) =>
+        repoNames(ps, "pr-dee") !== undefined &&
+        repoNames(ps, "pr-eve") !== undefined,
       "cy sees the collaborators",
     );
     expect(repoNames(mine, "pr-cy")).toEqual(["pr-cy/notes:admin"]);
@@ -740,7 +743,7 @@ describe("principals from tenants (GET /api/agents)", () => {
     const D = as(dee.token);
     const hers = await until(
       () => list("/api/agents", D),
-      (ps) => !!repoNames(ps, "pr-cy")?.length,
+      (ps) => (repoNames(ps, "pr-cy")?.length ?? 0) > 0,
       "dee sees cy",
     );
     expect(repoNames(hers, "pr-cy")).toEqual(["pr-cy/notes:admin"]);
@@ -813,11 +816,11 @@ describe("principals from tenants (GET /api/agents)", () => {
     // One at a time: each page links the next, and the pages add up to the whole list.
     const seen: string[] = [];
     let path: string | null = "/api/agents?org=pq-org&limit=1";
-    for (let i = 0; path && i < 20; i++) {
+    for (let i = 0; path !== null && i < 20; i++) {
       const r: { json: P[]; headers: Headers } = await get<P[]>(path, B);
       seen.push(...r.json.map((x) => x.name));
       const link: string | null = r.headers.get("link");
-      path = link ? link.slice(1, link.indexOf(">")) : null;
+      path = link !== null ? link.slice(1, link.indexOf(">")) : null;
     }
     expect(seen).toEqual(org.map((x) => x.name));
   }, 30_000);

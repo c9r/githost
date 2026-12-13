@@ -17,7 +17,10 @@ describe("session URLs: the shared vectors", () => {
     expect(vectors.valid.length).toBeGreaterThan(10);
     for (const c of vectors.valid) {
       const i = input(c.input);
-      expect(validateSession(i), i).toEqual({ ok: true, href: c.href || i });
+      expect(validateSession(i), i).toEqual({
+        ok: true,
+        href: c.href !== "" ? c.href : i,
+      });
     }
   });
   it("refuses each invalid case, for its reason", () => {

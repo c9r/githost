@@ -272,7 +272,7 @@ describe("the account's side", () => {
         calls.push(`${init?.method ?? "GET"} ${url.pathname}`);
         const id = /^\/v1\/subscriptions\/([^/]+)$/.exec(url.pathname)?.[1];
         const s = id === undefined ? undefined : subs[id];
-        if (!s)
+        if (s === undefined)
           return new Response(JSON.stringify({ error: { message: "nope" } }), {
             status: id !== undefined ? 404 : 503,
           });

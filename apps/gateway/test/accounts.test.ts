@@ -32,7 +32,7 @@ async function call(
     body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
-  return { status: res.status, json: text ? JSON.parse(text) : null };
+  return { status: res.status, json: text !== "" ? JSON.parse(text) : null };
 }
 
 async function user(login: string) {

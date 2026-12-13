@@ -909,7 +909,7 @@ describe("fork pull requests and failure notifications", () => {
             "SELECT action, notify FROM repo_events WHERE type = 'workflow_run' ORDER BY seq",
           )
           .toArray()
-          .filter((e) => e.notify)
+          .filter((e) => e.notify !== null)
           .map((e) => ({ action: e.action, ...JSON.parse(e.notify!) })),
       );
     const done = async (
@@ -978,7 +978,7 @@ describe("approval for runs from forks", () => {
   ) {
     const dispatchId = await runInDurableObject(stub, (_: Repo, state) => {
       state.storage.sql.exec(ACCESS_SCHEMA);
-      if (authorChain) {
+      if (authorChain !== undefined) {
         // The pull's row as openPull leaves it, as far as this needs: its author's chain (the rest filled in blank).
         const cols = state.storage.sql
           .exec<{
@@ -989,7 +989,7 @@ describe("approval for runs from forks", () => {
             pk: number;
           }>("PRAGMA table_info(reviews)")
           .toArray()
-          .filter((c) => c.notnull && c.dflt_value === null && !c.pk);
+          .filter((c) => c.notnull > 0 && c.dflt_value === null && c.pk === 0);
         state.storage.sql.exec(
           `INSERT INTO reviews (id, author_chain${cols.map((c) => `, ${c.name}`).join("")}) VALUES (?, ?${cols.map(() => ", ?").join("")})`,
           pr.number,

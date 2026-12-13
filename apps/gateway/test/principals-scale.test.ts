@@ -80,7 +80,7 @@ describe("GET /api/agents at scale (one Tenant call)", () => {
         ),
       );
       worst = Math.max(worst, pg.ms);
-      if (!pg.r?.next) break;
+      if (pg.r === null || pg.r.next === null) break;
       after = pg.r.next;
     }
     console.log(

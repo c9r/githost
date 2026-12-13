@@ -43,7 +43,10 @@ async function call(
     body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
-  return { status: r.status, json: (text ? JSON.parse(text) : null) as J };
+  return {
+    status: r.status,
+    json: (text !== "" ? JSON.parse(text) : null) as J,
+  };
 }
 const ok = async (
   method: string,
@@ -199,7 +202,7 @@ const lastEvents = (stub: ReturnType<typeof repoStub>, n: number) =>
         type: r.type,
         action: r.action,
         ...JSON.parse(r.payload),
-        notify: r.notify ? JSON.parse(r.notify) : null,
+        notify: r.notify !== null ? JSON.parse(r.notify) : null,
       })),
   );
 

@@ -29,7 +29,7 @@ async function call(
   const text = await r.text();
   let json: unknown = null;
   try {
-    json = text ? JSON.parse(text) : null;
+    json = text !== "" ? JSON.parse(text) : null;
   } catch {
     json = text;
   }

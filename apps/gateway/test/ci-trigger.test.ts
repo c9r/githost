@@ -72,7 +72,7 @@ const group = (
   actor: { login: "bob" },
   payload: {
     action,
-    ...(reason ? { reason } : {}),
+    ...(reason !== undefined ? { reason } : {}),
     merge_group: {
       head_sha: C,
       head_ref: QREF,
@@ -123,10 +123,17 @@ async function firstDue(
   return d;
 }
 
+/** The pull request section of the dispatch for `ev`, failing the test when it has none. */
+function prOf(ev: Parameters<typeof dispatchFor>[0]) {
+  const p = dispatchFor(ev)?.pr;
+  if (p === undefined) throw new Error("the dispatch has no pull request");
+  return p;
+}
+
 describe("a pull request's title", () => {
   it("goes with the dispatch: the run's display_title, as on GitHub", () => {
     const ev = pr("acceptance/x", "t", "opened");
-    expect(dispatchFor(ev)?.pr && "title" in dispatchFor(ev)!.pr!).toBe(false);
+    expect("title" in prOf(ev)).toBe(false);
     Object.assign(ev.payload.pull_request as object, {
       title: "Match queries without diacritics",
     });
@@ -163,11 +170,8 @@ describe("fork pull requests", () => {
     expect(dispatchFor(ev)?.pr).toEqual(
       expect.objectContaining({ fork: true, author: "mallory" }),
     );
-    expect("association" in dispatchFor(ev)!.pr!).toBe(false);
-    expect(
-      dispatchFor(pr("acceptance/x", "e", "opened"))?.pr &&
-        "fork" in dispatchFor(pr("acceptance/x", "e", "opened"))!.pr!,
-    ).toBe(false);
+    expect("association" in prOf(ev)).toBe(false);
+    expect("fork" in prOf(pr("acceptance/x", "e", "opened"))).toBe(false);
   });
 });
 
