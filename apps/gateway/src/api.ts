@@ -1,7 +1,6 @@
 import { RateLimited } from "./auth/meter";
 import { userDecisions } from "./api/user-decisions";
 import { CASCADE_BUDGET } from "./accounts/cascade";
-import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
 import {
@@ -455,8 +454,6 @@ async function repoRoutes(
   const m = req.method;
 
   if (a === undefined && m === "GET") {
-    // Reading the repository (every repository page does): start its engine (prewarm.ts).
-    prewarm(env, c.key, c.auth.subject);
     // Who has access: to those in the repository; someone reading only because it's public sees
     // the owner (null: hidden, not none). Teams, as on the collaborators list, only to the owning
     // org's members, the repository's writers and site administrators. The caller's standing came

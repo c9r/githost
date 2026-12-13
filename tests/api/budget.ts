@@ -76,7 +76,7 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/me/identities": 2,
   "GET /api/orgs/{org}/teams/{t}/repos": 3,
   "GET /api/repos": 2,
-  "GET /api/repos/{r}": 6, // + the engine prewarm (src/prewarm.ts), at most once a minute per repository
+  "GET /api/repos/{r}": 5,
   "GET /api/repos/{r}/events": 6, // authorize ≤3 (its policy names the tenant) + ≤3 Tenant probes (wait=)
   "GET /api/repos/{r}/log": 4,
   // The record summary (src/repo/record.ts), the root's page or a project's (`?project=`): authorize ≤3 + 1 Repo DO read. Computed by the Repo
