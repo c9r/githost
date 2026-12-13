@@ -1,5 +1,5 @@
 ---
-title: "Running your own GitHost"
+title: "Running your own githost"
 description: "From a fresh clone to a running instance on your Cloudflare account, with one command."
 order: 1
 ---
@@ -12,7 +12,7 @@ githost runs entirely on Cloudflare: two Workers, Durable Objects, D1, R2, Queue
 
 This page is for whoever runs an instance. It goes from a fresh clone to a running instance: what you need, installing, and running `pnpm selfhost`. The pages after it follow an instance through its life:
 
-1. **Running your own GitHost** (this page): what you need, install, run.
+1. **Running your own githost** (this page): what you need, install, run.
 2. [Sign-in providers](signin.md): letting people sign in with GitHub, Google or your organization's provider.
 3. [Upgrading](upgrading.md): moving to a new release, required stops, and the way back if one goes wrong.
 4. [Backup and recovery](backup.md): getting data out whole and putting it back, and what to do on a bad day.
@@ -38,7 +38,7 @@ githost works on any of them. A push over the limit is refused at Cloudflare's e
 
 **On your machine:**
 - git
-- Node.js 24 (24.15 or later) or 26, the current LTS lines. It runs GitHost's TypeScript scripts directly.
+- Node.js 24 (24.15 or later) or 26, the current LTS lines. It runs githost's TypeScript scripts directly.
 - pnpm 12.29.0, the version the repository pins (`packageManager` in package.json). `corepack enable` gives you it, and another pnpm switches to it.
 - Rust, through [rustup](https://rustup.rs), with the WebAssembly target: `rustup target add wasm32-unknown-unknown`. The gateway's git protocol code is Rust compiled to WebAssembly, and it's built on your machine.
 
@@ -46,7 +46,7 @@ You don't need Docker. The engine and CI runner images are built by this reposit
 
 ## Install
 
-Clone GitHost, check out the newest release, then install that release's dependencies:
+Clone githost, check out the newest release, then install that release's dependencies:
 
 ```sh
 git clone https://github.com/c9r/githost.git
@@ -55,7 +55,7 @@ git checkout "$(git tag --sort=-v:refname | head -1)"   # the newest release, su
 GITHOST_SKIP_PREBUILD=1 pnpm install --frozen-lockfile
 ```
 
-Releases are made only on commits that passed GitHost's acceptance battery; `main` between them isn't. Moving to a later release is in [Upgrading](upgrading.md#upgrades).
+Releases are made only on commits that passed githost's acceptance battery; `main` between them isn't. Moving to a later release is in [Upgrading](upgrading.md#upgrades).
 
 Installing normally also builds the native engine and runner for local development, which takes a few minutes and isn't needed to deploy. `GITHOST_SKIP_PREBUILD=1` skips that build. `pnpm selfhost` builds only what it deploys.
 

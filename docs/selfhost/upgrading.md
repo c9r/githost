@@ -4,13 +4,13 @@ description: "Moving an instance to a new release, required stops, the way back 
 order: 3
 ---
 
-# Upgrading GitHost
+# Upgrading githost
 
-This page is for whoever runs an instance: how to move it to a new release, what a required stop is, and the way back if an upgrade goes wrong. Its second half, [How storage changes](#how-storage-changes), is for whoever changes GitHost's storage.
+This page is for whoever runs an instance: how to move it to a new release, what a required stop is, and the way back if an upgrade goes wrong. Its second half, [How storage changes](#how-storage-changes), is for whoever changes githost's storage.
 
 ## Upgrades
 
-GitHost is released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [CHANGELOG.md](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
+githost is released as git tags, made only on commits that passed its acceptance battery. Versions are below 1.0 for now: a release that needs something from you bumps the minor version (`v0.3.0` → `v0.4.0`), and anything else bumps the patch version. [CHANGELOG.md](../../CHANGELOG.md) says, release by release, what needs your action: migrations, secrets, settings. **Read it before upgrading.**
 
 An upgrade is:
 
@@ -31,7 +31,7 @@ You don't need to keep track yourself. After each deploy, `pnpm selfhost` record
 
 **Resources a release stops using** (the first: the `githost-index` D1 database after v0.2.0) aren't deleted for you. After each run, `pnpm selfhost` lists any D1 database or queue the instance used before and this release doesn't: "No longer used by this release: githost-index (D1)". Back up what you want to keep (`pnpm exec wrangler d1 export githost-index --remote --output githost-index.sql` in `apps/gateway`; with a prefix, the name is `<prefix>-index`, as listed), then run `pnpm selfhost --prune`. It deletes exactly the listed ones after you confirm, or with `--yes`. It only ever considers what this instance used, never other names with the same prefix.
 
-**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How GitHost's code keeps to this: [How storage changes](#how-storage-changes), below.)
+**Schema changes expand, then contract.** A release only adds to what the previous release reads: a new column or table, which only the next release depends on. Removing something waits a release, until no release that might be running still reads it. So the previous release always works on the upgraded data, and that's what makes the way back below safe. (How githost's code keeps to this: [How storage changes](#how-storage-changes), below.)
 
 ### If an upgrade goes wrong
 
@@ -48,11 +48,11 @@ You don't need to keep track yourself. After each deploy, `pnpm selfhost` record
 Limits of rolling back:
 - **One release only:** back to the release you upgraded from. A release may remove what the release before it stopped reading, so code two releases back may not work with the data. To go further back, restore from backup or a point in time.
 - **Not across a Durable Object class change.** Cloudflare refuses to roll back past a release that deletes, renames or transfers a Durable Object class. Such a release says so in CHANGELOG.md, and for it, point-in-time recovery is the way back. `pnpm selfhost` enforces this too: from its version record, it refuses to deploy a checkout from before such a release (the first is v0.2.0) over an instance that runs it or later, and says to restore instead. Required stops are listed in `scripts/selfhost/stops.ts`. The refusal comes from the setup in the checkout you roll back *to*, which knows only the contracts up to itself. So each run also records the latest contract the instance is past (its *floor*), and later setups refuse to go below the recorded floor even when they don't list that contract. Older setups don't read the floor: v0.1.1 and later refuse to go back across v0.2.0, but **never run `pnpm selfhost` from a checkout older than the instance's latest contract** (a v0.1.0 checkout past v0.2.0, say, or a v0.2.x checkout past a later contract). Restore from a point in time instead. The first setup that reads the floor is v0.3.0's.
-- **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how GitHost declares its Durable Objects.
+- **Upgrades are all at once.** Gradual deployments (a percentage of traffic on the new version) don't work with how githost declares its Durable Objects.
 
 ## How storage changes
 
-An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing GitHost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This part is for whoever changes GitHost's storage.
+An instance holds people's repositories, issues and history. An upgrade that loses or corrupts them is the worst thing githost can do, so every store changes the same way: through a versioned, append-only list of migrations that runs against whatever state the instance already has. This part is for whoever changes githost's storage.
 
 ### The stores
 
