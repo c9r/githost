@@ -16,6 +16,7 @@ import registry0005 from "../migrations/registry/0005-contract.sql";
 import registry0006 from "../migrations/registry/0006-signin-mirror.sql";
 import registry0007 from "../migrations/registry/0007-creator.sql";
 import registry0008 from "../migrations/registry/0008-retired.sql";
+import registry0009 from "../migrations/registry/0009-reach.sql";
 import { PUSHED_AT_STEP_MS } from "./events/emit";
 
 /** What the Registry mirrors to DB_ACCOUNTS (migrations/accounts): every row of these tables. */
@@ -77,7 +78,13 @@ export const REGISTRY_MIRROR: readonly MirrorTable[] = [
       "lastUsedAt",
     ],
   },
+  // How many repositories each account reaches (migrations/registry/0009-reach.sql): a site
+  // administrator's GET /api/agents reads it from D1.
+  { name: "account_reach", key: ["id"], cols: ["id", "repos"] },
 ];
+
+/** Logins a Tenant sends to setReach at once (one Registry call per alarm). */
+export const REACH_PAGE = 100;
 
 /** A repository turned public or private (its `publicized`/`privatized` event, by its seq). */
 export interface VisibilityChange {
@@ -193,6 +200,8 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
   { aspect: "registry", version: 7, name: "creator", sql: registry0007 },
   // V2-3: when an agent was retired, mirrored (mentions of it resolve upward).
   { aspect: "registry", version: 8, name: "retired", sql: registry0008 },
+  // How many repositories each account reaches, by its home tenant, mirrored (GET /api/agents).
+  { aspect: "registry", version: 9, name: "reach", sql: registry0009 },
 ];
 
 /**
@@ -627,6 +636,33 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
+   * How many repositories accounts reach, from tenant `tenant`'s count (≤ REACH_PAGE logins a call,
+   * Tenant.sendReach): kept only for accounts whose home is that tenant, so a tenant that counted a
+   * login homed elsewhere changes nothing. An unchanged count writes nothing, so the mirror sends
+   * only changes. Local SQL; the mirror copies the rows to D1.
+   */
+  async setReach(
+    tenant: number,
+    counts: readonly { login: string; repos: number }[],
+  ): Promise<Written<void>> {
+    this.sql.exec(
+      `INSERT INTO account_reach (id, repos)
+         SELECT a.id, c.value->>1 FROM json_each(?) c
+         JOIN accounts a ON a.login_lc = c.value->>0
+         JOIN account_tenants t ON t.id = a.id AND t.tenant = ?
+         WHERE true
+       ON CONFLICT (id) DO UPDATE SET repos = excluded.repos WHERE repos IS NOT excluded.repos`,
+      JSON.stringify(
+        counts
+          .slice(0, REACH_PAGE)
+          .map((c) => [c.login.toLowerCase(), c.repos]),
+      ),
+      tenant,
+    );
+    return this.written(undefined);
+  }
+
+  /**
    * Release `owner/name` (lowercased): its row, its search facts and visibility (a recreated
    * repository's Repo DO counts from 1 again), its tenant row. Returns the handle it went by, or
    * null if there was none. Bounded: four indexed statements.
@@ -868,4 +904,9 @@ export interface PrincipalItem {
   createdAt: number;
   /** Repositories shared with the caller (GET /api/agents); absent from a site administrator's list. */
   repos?: { name: string; role: Role }[];
+  /**
+   * How many repositories it reaches, as its home tenant last counted them (Registry account_reach):
+   * a site administrator's list only, and absent until its home has counted.
+   */
+  reposCount?: number | undefined;
 }
