@@ -92,7 +92,11 @@ export const CEILINGS: Record<string, number> = {
   "GET /api/repos/{r}/record/schema": 4,
   // One decision (src/repo/record.ts readDecision): authorize ≤3 + 1 Repo DO read of the index, its pusher joined there.
   "GET /api/repos/{r}/decisions/{path}": 4,
+  // ?wait= too (events/slots.ts take): one Inbox call, which holds the wait itself.
   "GET /api/v3/notifications": 2,
+  "POST /api/v3/notifications/deliveries/{id}/ack": 2,
+  // Opening a subject reads it (MCP issue, pull_request): authenticate 1 + the Inbox DO 1.
+  "POST /api/v3/notifications/read": 2,
   "GET /api/v3/notifications/count": 2,
   "GET /api/v3/notifications/threads/{id}": 2,
   "GET /api/v3/orgs/{org}": 3,
@@ -220,7 +224,10 @@ export const CEILINGS: Record<string, number> = {
   "MCP tools/call list_tree": 4, // GET /api/repos/{r}/tree
   "MCP tools/call log": 5, // GET /api/repos/{r}/commits
   "MCP tools/call compare": 4, // GET /api/repos/{r}/compare
-  "MCP tools/call pull_request": 7, // GET /api/repos/{r}/pulls/{n}
+  "MCP tools/call pull_request": 9, // POST /api/v3/notifications/read (2), then GET /api/repos/{r}/pulls/{n}
+  "MCP tools/call issue": 6, // POST /api/v3/notifications/read (2), then GET /api/v3/repos/{o}/{r}/issues/{n}
+  "MCP tools/call take_delivery": 2, // GET /api/v3/notifications?wait=
+  "MCP tools/call ack_delivery": 2, // POST /api/v3/notifications/deliveries/{id}/ack
   "MCP tools/call pull_files": 5, // GET /api/repos/{r}/pulls/{n}/files
   "MCP tools/call overlaps": 3, // GET /api/v3/repos/{o}/{r}/overlaps
   "MCP tools/call search": 3, // GET /api/v3/search/code, one repository
@@ -307,6 +314,7 @@ export function routeOf(method: string, path: string): string | null {
       .replace(/\/agents\/[^/]+/, "/agents/{a}")
       .replace(/\/threads\/[^/]+/, "/threads/{id}")
       .replace(/^\/user\/marks\/.+$/, "/user/marks/{thing}")
+      .replace(/\/deliveries\/[0-9a-f]{16}\/ack$/, "/deliveries/{id}/ack")
       .replace(/\/(hooks|deliveries)\/\d+/g, "/$1/{n}")
       .replace(/\/provenance\/(?!sessions$).+$/, "/provenance/{sha}")
       .replace(/\/decisions\/[^/]+$/, "/decisions/{id}")
