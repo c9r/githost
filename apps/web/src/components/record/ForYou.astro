@@ -6,15 +6,20 @@
  */
 import Time from "../Time.astro";
 import { blobPath } from "../../lib/format";
-import { plain, shortRef, type RecordForYou } from "../../lib/record";
+import { decisionPath, plain, shortRef, type Decision, type RecordForYou } from "../../lib/record";
 
 interface Props {
   repo: string;
   rows: RecordForYou[];
+  /** Open decisions waiting on this viewer, first: "Decide: <title>", or "Feedback on: <title>" for their own with feedback waiting; each to its page. */
+  decisions?: Decision[] | undefined;
+  /** The viewer: their own decision with feedback waiting reads "Feedback on: <title>". */
+  me?: string | undefined;
   id: string;
   class?: string;
 }
-const { repo, rows, id, class: cls } = Astro.props;
+const { repo, rows, decisions = [], me, id, class: cls } = Astro.props;
+const feedbackFor = (d: Decision) => d.feedback !== null && me !== undefined && d.asked_by?.login === me;
 const head = rows.slice(0, 5);
 const rest = rows.slice(5);
 const file = (p: string) => p.split("/").pop() ?? p;
@@ -22,11 +27,17 @@ const file = (p: string) => p.split("/").pop() ?? p;
 <section class:list={["panel panel-pad stack for-you", cls]} aria-labelledby={id}>
   <div>
     <h2 id={id}>For you</h2>
-    <p class="small muted lede">From the projects’ status and plan files.</p>
+    <p class="small muted lede">{decisions.length > 0 ? "From the projects’ status, plans and decisions." : "From the projects’ status and plan files."}</p>
   </div>
   {(
     <>
       <ul class="fy-list">
+        {decisions.map((d) => (
+          <li>
+            <a class="fy-text" href={decisionPath(repo, d.path)}>{feedbackFor(d) ? "Feedback on" : "Decide"}: {d.title}</a>
+            <div class="small muted">{d.project !== "" && <>{d.project} · </>}<Time at={Date.parse(d.updated)} /></div>
+          </li>
+        ))}
         {head.map((f) => (
           <li>
             <a class="fy-text" href={`${blobPath(repo, shortRef(f.branch), f.path)}#L${f.line}`} title={f.path}>{plain(f.text)}</a>

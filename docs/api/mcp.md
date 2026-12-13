@@ -12,8 +12,9 @@ are reads and then a write: `decide` and `record_reported_decision`), called ins
 `x-githost-subrequests` is the route's), and it acts as the calling agent: a commit through
 `commit_files` is the agent's, in the log, the push event and provenance. Tools never draw a
 view. They return the route's data, plus `page`, a link to githost's page for it where a person
-would want one: a decision's links to the decision file's page on the default branch, and a
-board's to its project's page, until those have pages of their own.
+would want one: a decision's links to its decision page (`/<owner>/<repo>/decisions/<path>`, where
+whoever it asks decides in one tap), and a board's to its project's page, until boards have a page
+of their own.
 
 - **Transport.** Streamable HTTP, stateless: one JSON-RPC message per `POST /mcp`, answered as
   `application/json`. Batches are refused (400), and so are `GET` and `DELETE` (405). No

@@ -1,0 +1,241 @@
+---
+/**
+ * A decision's page: /<owner>/<repo>/decisions/<path>, where <path> is the decision file
+ * (docs/api/record.md "Decisions"). Phone first: the question, the recommendation, then one button
+ * per option for whoever the API says can decide (`viewer.can_decide`); a tap commits `decided`
+ * to the file on the default branch as them (POST …/files against the blob read), and the page
+ * comes back with Undo. Nobody else sees buttons: someone not asked sees the options as a list,
+ * and someone asked who can't write here gets one quiet line saying so. The file's own text
+ * (the reasons, what each option means) follows, as the engine renders it.
+ */
+import Layout from "../../../../layouts/Layout.astro";
+import DecisionChoice from "../../../../components/record/DecisionChoice.astro";
+import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import Icon from "../../../../components/Icon.astro";
+import Label from "../../../../components/Label.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import { ApiError } from "../../../../lib/api";
+import { blobPath, commitPath, repoParam } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+import { decisionPath, recordPath, type DecisionPage } from "../../../../lib/record";
+import { withDecided, withFeedback, withFor } from "../../../../../../gateway/src/repo/front-matter";
+import { personOf } from "../../../../lib/people";
+
+const name = repoParam(Astro.params);
+const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+const { api } = Astro.locals;
+const here = decisionPath(name, path);
+const data = await load(Astro, () => Promise.all([api.repo(name), api.decision(name, path)]));
+if (data instanceof Response) return data;
+const [repo, d] = data as [Awaited<ReturnType<typeof api.repo>>, DecisionPage];
+
+// What the viewer can do here, each one commit to the file as them against the blob read now:
+// decide (or Undo, which puts the answer back as it was), send feedback (a note under
+// "## Feedback"; it stays open), or hand it to someone else (`for:`).
+type Act = "decide" | "undo" | "feedback" | "hand";
+const ACTS: readonly string[] = ["decide", "undo", "feedback", "hand"];
+let error: string | undefined;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const raw = String(form.get("action") ?? "");
+  const answer = String(form.get("answer") ?? "").trim();
+  const note = String(form.get("note") ?? "").trim();
+  const to = String(form.get("to") ?? "").trim().replace(/^@/, "");
+  const was = d.decided ?? "";
+  if (!d.viewer.can_decide) error = "You can't decide this one.";
+  else if (!ACTS.includes(raw)) error = "That isn't something this page does.";
+  else {
+    const act = raw as Act;
+    if (act === "decide" && (answer === "" || (d.options.length > 0 && !d.options.includes(answer)))) error = "Choose one of the options.";
+    else if (act === "feedback" && note === "") error = "Write the feedback first.";
+    else if (act === "hand" && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(to)) error = "Choose who to hand it to.";
+    else {
+      try {
+        const blob = await api.blob(name, { path });
+        const text = blob.content;
+        const next =
+          text === null ? undefined
+          : act === "feedback" ? withFeedback(text, note)
+          : act === "hand" ? withFor(text, [to])
+          : withDecided(text, answer === "" ? undefined : answer);
+        if (next === undefined) error = `${path} has no front matter, so it isn't a decision file.`;
+        else {
+          const message =
+            act === "feedback" ? `Feedback: ${d.title}`
+            : act === "hand" ? `Handed to ${to}: ${d.title}`
+            : act === "undo" ? (answer === "" ? `Reopened: ${d.title}` : `Decided: ${answer} (undo)`)
+            : `Decided: ${answer}`;
+          await api.commitFiles(name, { message, edits: [{ path, content: next, base: blob.oid }] });
+          const q = act === "decide" ? { decided: answer, was } : act === "undo" ? { undone: "1" } : act === "feedback" ? { sent: "feedback" } : { handed: to };
+          return Astro.redirect(`${here}?${new URLSearchParams(q)}`, 303);
+        }
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        error = e.status === 409 ? "Someone changed this decision since the page loaded. Reload to see it." : e.message;
+      }
+    }
+  }
+}
+
+const params = Astro.url.searchParams;
+// Just decided here: what was chosen, and what it was before (Undo puts that back; "" reopens).
+const justDecided = params.get("decided") ?? undefined;
+const before = params.get("was") ?? "";
+const undone = params.get("undone") === "1";
+const sent = params.get("sent") === "feedback";
+const handed = params.get("handed") ?? undefined;
+// The index catches up with the commit within moments; until then the page says what was chosen.
+const decided = justDecided !== undefined && d.viewer.can_decide ? justDecided : (d.decided ?? undefined);
+const open = decided === undefined;
+const project = d.project;
+const branch = repo.defaultBranch ?? "main";
+const folder = path.includes("/") ? `${path.slice(0, path.lastIndexOf("/") + 1)}` : path;
+const asked = d.for.length > 0 ? d.for : null;
+const by = d.decided_by;
+const decider = by ? (by.pusher?.login ?? by.author.login ?? by.author.name) : undefined;
+const deciderKind = by ? (by.pusher ? (by.pusher.kind === "agent" ? "agent" : "human") : by.author.kind === "unknown" ? null : by.author.kind) : null;
+const isObject = (j: unknown): j is { [key: string]: unknown } => typeof j === "object" && j !== null;
+// The file's text, rendered; and for whoever can decide, who could take it instead (writers: "Hand to…").
+const [doc, writers] = await Promise.all([
+  d.body.trim() !== "" ? api.readme(name, { path }).catch(() => null) : Promise.resolve(null),
+  d.viewer.can_decide
+    ? api
+        .people(name, { per_page: 100 })
+        .then((r) => r.items.filter(isObject).map(personOf).flatMap((p) => (p !== null && p.role !== "read" && p.role !== "triage" && !d.for.includes(p.login) ? [p] : [])))
+        .catch(() => [])
+    : Promise.resolve([]),
+]);
+// Two to four options are all buttons; past four, the recommended one leads and the rest fold under "Other options…".
+const shown = d.options.length <= 4 ? d.options : d.options.filter((o) => o === d.recommend || o === decided);
+const more = d.options.filter((o) => !shown.includes(o));
+const crumbs = [
+  { label: "Record", href: recordPath(name) },
+  ...(project !== "" ? [{ label: project.split("/").at(-1) ?? project, href: recordPath(name, project) }] : []),
+  { label: d.title },
+];
+---
+<Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
+  <article class="decision stack-lg" aria-labelledby="decision-h">
+    <header class="stack">
+      <Breadcrumbs items={crumbs} />
+      <p class="dc-state">
+        {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
+        <span class="muted small">{asked ? <>Asked of {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "Asked of the repository's administrators"}{d.asked_by !== null && <> · asked by <Who name={d.asked_by.login} size={16} /></>} · updated <Time at={Date.parse(d.updated)} />{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.by} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
+      </p>
+      <h1 id="decision-h" class="dc-title">{d.title}</h1>
+    </header>
+
+    {error !== undefined && <Flash variant="danger" title="Not decided." focus>{error}</Flash>}
+    {justDecided !== undefined && !error && (
+      <Flash variant="success" title={`Decided: ${justDecided}.`} focus>
+        <form method="post" action={here} class="dc-undo">
+          <input type="hidden" name="action" value="undo" />
+          <input type="hidden" name="answer" value={before} />
+          <span>Committed as you.</span>
+          <Button type="submit" size="sm" icon="history">Undo</Button>
+        </form>
+      </Flash>
+    )}
+    {undone && !error && <Flash variant="default" title="Undone." focus>The decision is back as it was.</Flash>}
+    {sent && !error && <Flash variant="success" title="Feedback sent." focus>Added under Feedback in <code>{path}</code>. It's still open.</Flash>}
+    {handed !== undefined && !error && <Flash variant="success" title={`Handed to ${handed}.`} focus>They decide it now.</Flash>}
+
+    {!open && justDecided === undefined && (
+      <section class="dc-answer sheet padded" aria-label="The answer">
+        <p class="dc-answer-h"><Icon name="check" class="dc-ok" /> <strong>{decided}</strong></p>
+        <p class="small muted">
+          {by && decider !== undefined ? (
+            <>{d.reported ? "Recorded by" : "Decided by"} <Who name={decider} kind={deciderKind} size={16} /> <Time at={Date.parse(by.at)} /> in <a href={commitPath(name, by.sha)} class="mono">{by.sha.slice(0, 7)}</a>{d.reported && <>, as told to them</>}{by.pusher === null && <>; pushed before githost kept a record of who pushed it</>}.</>
+          ) : d.known ? "Decided outside githost's record of who pushed it." : "Who decided and when isn't known yet: the commit that set it is further back than githost has read."}
+        </p>
+      </section>
+    )}
+
+    <section class="dc-options" aria-labelledby="options-h">
+      <h2 id="options-h" class="dc-h">{open ? "Options" : "The options"}</h2>
+      {d.viewer.can_decide && d.options.length > 0 ? (
+        <form method="post" action={here} class="dc-choices">
+          <input type="hidden" name="action" value="decide" />
+          {shown.map((o) => <DecisionChoice option={o} recommended={o === d.recommend} chosen={o === decided} open={open} />)}
+          {more.length > 0 && (
+            <details class="dc-more">
+              <summary class="small">Other options…</summary>
+              <div class="dc-choices">{more.map((o) => <DecisionChoice option={o} recommended={o === d.recommend} chosen={o === decided} open={open} />)}</div>
+            </details>
+          )}
+        </form>
+      ) : d.viewer.can_decide ? (
+        <form method="post" action={here} class="dc-free stack-sm">
+          <input type="hidden" name="action" value="decide" />
+          <label for="dc-answer">The answer</label>
+          <input id="dc-answer" name="answer" type="text" required maxlength="200" autocomplete="off" />
+          <Button type="submit" variant="primary">Decide</Button>
+        </form>
+      ) : d.options.length > 0 ? (
+        <ul class="dc-list">
+          {d.options.map((o) => <li class:list={{ chosen: o === decided }}>{o === decided && <Icon name="check" />}{o}{o === d.recommend && <span class="small muted"> · Recommended</span>}</li>)}
+        </ul>
+      ) : null}
+      {d.viewer.reason === "no_write" && <p class="small muted">Asked of you, but you can't write to <code>{folder}</code> here. Ask an admin for write access.</p>}
+      {d.viewer.can_decide && (
+        <div class="dc-other">
+          <details class="dc-act" open={error !== undefined && Astro.url.searchParams.get("act") === "feedback" ? true : undefined}>
+            <summary>Send feedback</summary>
+            <form method="post" action={here} class="stack-sm">
+              <input type="hidden" name="action" value="feedback" />
+              <label for="dc-note" class="sr-only">Feedback</label>
+              <textarea id="dc-note" name="note" rows="3" required placeholder="Something else…" aria-describedby="dc-note-hint"></textarea>
+              <span id="dc-note-hint" class="hint">Added under Feedback in the file. It stays open.</span>
+              <Button type="submit">Send feedback</Button>
+            </form>
+          </details>
+          <details class="dc-act">
+            <summary>Hand to…</summary>
+            <form method="post" action={here} class="stack-sm">
+              <input type="hidden" name="action" value="hand" />
+              <label for="dc-to">Someone with write access decides instead</label>
+              {writers.length > 0 ? (
+                <select id="dc-to" name="to" required>
+                  {writers.map((p) => <option value={p.login}>{p.login}{p.type === "Bot" ? " (agent)" : ""}</option>)}
+                </select>
+              ) : <input id="dc-to" name="to" type="text" required autocomplete="off" placeholder="A login" />}
+              <Button type="submit">Hand it over</Button>
+            </form>
+          </details>
+        </div>
+      )}
+    </section>
+
+    {doc && (
+      <section class="dc-doc" aria-label="The question in full">
+        <article class="markdown" set:html={doc.html} />
+        {d.body_truncated && <p class="small muted">This decision is longer than the part shown. <a href={blobPath(name, branch, path)}>Read the whole file</a>.</p>}
+      </section>
+    )}
+    <p class="small muted"><a href={blobPath(name, branch, path)}>View the file</a></p>
+  </article>
+</Layout>
+<style>
+  .decision { max-width: 44rem; }
+  .dc-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin: 0; }
+  .dc-title { margin: 0; font-size: var(--text-2xl); line-height: 1.2; text-wrap: balance; }
+  .dc-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
+  .dc-rec { margin: 0 0 var(--space-3); color: var(--fg-muted); }
+  .dc-rec strong { color: var(--fg-default); }
+  .dc-choices { display: flex; flex-direction: column; gap: var(--space-2); }
+  .dc-list { margin: 0; padding-left: var(--space-4); }
+  .dc-list .chosen { font-weight: var(--fw-semibold); }
+  .dc-answer-h { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
+  .dc-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }
+  .dc-doc :global(.markdown > h1:first-child) { display: none; }
+  .dc-free input { max-width: 24rem; }
+  .dc-more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-2); }
+  .dc-more > .dc-choices { margin-top: var(--space-2); }
+  .dc-other { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-4); }
+  .dc-act > summary { cursor: pointer; color: var(--fg-link, inherit); padding-block: var(--space-1); }
+  .dc-act > form { margin-top: var(--space-2); }
+  .dc-act select, .dc-act textarea, .dc-act input { width: 100%; max-width: 28rem; }
+</style>

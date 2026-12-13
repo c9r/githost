@@ -1325,6 +1325,27 @@ export function api(
       ),
     blob: (r: string, q: { ref?: string; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
+    /** One decision file, with what this viewer may do (docs/api/record.md "Decisions"): 404 when there's none at `path`. */
+    decision: (r: string, path: string) =>
+      call<import("./record").DecisionPage>(
+        "GET",
+        `${repo(r)}/decisions/${path.split("/").map(seg).join("/")}`,
+      ),
+    /** A commit githost makes for the caller (docs/api/code.md, POST …/files): 409 when a `base` is stale. */
+    commitFiles: (
+      r: string,
+      body: {
+        message: string;
+        branch?: string;
+        edits: { path: string; content: string; base: string }[];
+      },
+    ) =>
+      call<{ commit: { sha: string } }>(
+        "POST",
+        `${v3(r)}/files`,
+        undefined,
+        body,
+      ),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
     highlight: (r: string, q: { ref?: string; path: string }) =>
       call<Highlight>("GET", `${repo(r)}/highlight`, q),

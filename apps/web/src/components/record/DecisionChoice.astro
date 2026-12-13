@@ -1,0 +1,32 @@
+---
+/**
+ * One answer to a decision, inside the decide form: a button that commits it in one tap, or, for
+ * the answer already chosen, a quiet "chosen" row (no dead button). The recommended one is the
+ * primary button while the decision is open, and says "Recommended". Used by the decision page
+ * and the show_decision view, so the two stay one design.
+ *
+ * @example <form method="post"><input type="hidden" name="action" value="decide" /><DecisionChoice option="friday" recommended open /></form>
+ */
+import Icon from "../Icon.astro";
+interface Props {
+  option: string;
+  recommended?: boolean;
+  chosen?: boolean;
+  /** Still open: plain answers; once decided, the others read "Choose ‹option› instead". */
+  open?: boolean;
+}
+const { option, recommended = false, chosen = false, open = true } = Astro.props;
+---
+{chosen ? (
+  <p class="dc-choice chosen"><Icon name="check" /><span class="dc-choice-t">{option}</span><span class="small">chosen</span></p>
+) : (
+  <button type="submit" name="answer" value={option} class:list={["dc-choice", "btn", { "btn-primary": open && recommended }]}>
+    <span class="dc-choice-t">{open ? option : `Choose ${option} instead`}</span>{recommended && <span class="dc-choice-rec small">Recommended</span>}
+  </button>
+)}
+<style>
+  .dc-choice { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); width: 100%; min-height: 48px; padding: var(--space-3) var(--space-4); text-align: start; font-size: var(--text-md); }
+  .dc-choice-t { flex: 1; overflow-wrap: anywhere; }
+  .dc-choice-rec { opacity: 0.85; }
+  .dc-choice.chosen { margin: 0; border: 1px solid var(--border-default); border-radius: var(--radius-control, 6px); }
+</style>
