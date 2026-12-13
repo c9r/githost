@@ -237,7 +237,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect((await list("", dee.h)).status).toBe(404);
   });
 
-  it("a public org repository: org and team roles only to members and writers; others see direct grants, trimmed; anonymous, 401", async () => {
+  it("a public org repository: org and team roles only to members and writers; others in it see direct grants, trimmed; an outsider, 403; anonymous, 401", async () => {
     const ivy = await user("pp-ivy");
     const jon = await user("pp-jon");
     const kit = await user("pp-kit");
@@ -293,23 +293,31 @@ describe("GET /repos/:o/:r/collaborators", () => {
         ["pp-kit", "triage", "direct=triage"],
       ],
     ]);
-    // Someone outside the org who only reads it: direct grants alone, and told so.
-    const seen = await list(out.h);
+    // In the repository but outside the org (kit's direct grant): direct grants alone, and told so.
+    const seen = await list(kit.h);
     expect([seen.status, seen.people, brief(seen.json)]).toEqual([
       200,
       "trimmed",
       [["pp-kit", "triage", "direct=triage"]],
     ]);
-    expect((await list(out.h, "?affiliation=outside")).status).toBe(403);
+    expect((await list(kit.h, "?affiliation=outside")).status).toBe(403);
+    // Reading it only because it's public: GitHub's answer without push access (githost-product,
+    // 2026-12-12).
+    const outsider = await list(out.h);
+    expect([outsider.status, JSON.stringify(outsider.json)]).toEqual([
+      403,
+      expect.stringContaining(
+        '"message":"Must have push access to view repository collaborators."',
+      ),
+    ]);
     // A writer (kit isn't one) sees everything; so does a site administrator.
     expect((await list(ADMIN)).people).toBe("all");
     // Anonymous: 401, though the repository is public.
     expect((await list({})).status).toBe(401);
   });
 
-  it("trimmed, an outsider pages full pages of direct grants, however many members the org has", async () => {
+  it("trimmed, a direct grantee outside the org pages full pages of direct grants, however many members the org has", async () => {
     const own = await user("pp-qown");
-    const out = await user("pp-qout");
     await ok("POST", "/api/orgs", { login: "pp-qorg" }, own.h);
     await ok("PATCH", "/api/orgs/pp-qorg", { baseRole: "read" }, own.h);
     await ok(
@@ -334,8 +342,14 @@ describe("GET /repos/:o/:r/collaborators", () => {
         u.h,
       );
     }
-    for (const g of ["pp-qz1", "pp-qz2", "pp-qz3"])
-      await collaborator("pp-qorg/big", own.h, g, "pull", (await user(g)).h);
+    const grantees: Record<string, string>[] = [];
+    for (const g of ["pp-qz1", "pp-qz2", "pp-qz3"]) {
+      const u = (await user(g)).h;
+      grantees.push(u);
+      await collaborator("pp-qorg/big", own.h, g, "pull", u);
+    }
+    const [out] = grantees;
+    assert(out, "no grantee");
     const pages: string[][] = [];
     let next: string | null =
       "/api/v3/repos/pp-qorg/big/collaborators?per_page=2";
@@ -344,7 +358,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
         "GET",
         next.replace(/^https?:\/\/[^/]+/, ""),
         undefined,
-        out.h,
+        out,
       );
       expect([pg.status, pg.people]).toEqual([200, "trimmed"]);
       pages.push(pg.json.map((p) => p.login));
@@ -353,7 +367,7 @@ describe("GET /repos/:o/:r/collaborators", () => {
     expect(pages).toEqual([["pp-qz1", "pp-qz2"], ["pp-qz3"]]);
   });
 
-  it("a person's public repository: its owner and direct collaborators, listed to anyone who reads it", async () => {
+  it("a person's public repository: its owner and direct collaborators, listed to anyone in it; not to an outsider", async () => {
     const eve = await user("pp-eve");
     const fay = await user("pp-fay");
     const gus = await user("pp-gus");
@@ -369,8 +383,18 @@ describe("GET /repos/:o/:r/collaborators", () => {
         "GET",
         `/api/v3/repos/pp-eve/site/collaborators${q}`,
         undefined,
-        gus.h,
+        fay.h,
       );
+    expect(
+      (
+        await call(
+          "GET",
+          "/api/v3/repos/pp-eve/site/collaborators",
+          undefined,
+          gus.h,
+        )
+      ).status,
+    ).toBe(403);
     const all = await until(
       () => list(""),
       (x) => x.status === 200 && x.json.length === 2,

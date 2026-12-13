@@ -3,7 +3,12 @@ import { CASCADE_BUDGET } from "./accounts/cascade";
 import { prewarm } from "./prewarm";
 import { mirrorSync } from "./mirror-sync";
 import { engineFetch } from "./budget";
-import { type Association, association, fineGrainedWrite } from "./auth/can";
+import {
+  type Association,
+  association,
+  fineGrainedWrite,
+  inRepository,
+} from "./auth/can";
 import { CODE_AREAS, codeApi } from "./code/routes";
 import { codeEngine } from "./code/engine";
 import { teamsOf } from "./pulls/owners";
@@ -426,6 +431,20 @@ async function repoRoutes(
     );
     const info = r.info!;
     const warnings = r.planWarnings;
+    // Who has access: to those in the repository; someone reading only because it's public sees
+    // the owner (null: hidden, not none). Teams, as on the collaborators list, only to the owning
+    // org's members, the repository's writers and site administrators. The caller's standing came
+    // with authorize(): no call.
+    const pol = c.auth.policy!;
+    const s = c.auth.subject;
+    const inside = inRepository(s, pol);
+    const orgView =
+      pol.ownerType !== "Organization" ||
+      s.siteAdmin ||
+      Object.keys(s.orgs ?? {}).some(
+        (o) => o.toLowerCase() === pol.owner.toLowerCase(),
+      ) ||
+      c.auth.can("contents:write").ok;
     return json({
       name: c.repo,
       full_name: c.ref.full,
@@ -442,14 +461,16 @@ async function repoRoutes(
       record: r.record,
       createdAt: info.createdAt,
       protected: info.protected,
-      grants: info.collaborators.map((g) => ({
-        name: g.login,
-        kind: kindOf(g.type),
-        role: legacyRole(g.role),
-        permission: g.role,
-        refs: g.refs,
-      })),
-      teams: info.teams,
+      grants: !inside
+        ? null
+        : info.collaborators.map((g) => ({
+            name: g.login,
+            kind: kindOf(g.type),
+            role: legacyRole(g.role),
+            permission: g.role,
+            refs: g.refs,
+          })),
+      teams: inside && orgView ? info.teams : null,
       ...(warnings.length
         ? {
             plan_warnings: warnings,
