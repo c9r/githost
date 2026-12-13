@@ -28,8 +28,8 @@ export interface ForkPush {
   head: string;
   agent: string;
   agentKind: Kind;
-  /** The pusher's account id (0 or absent: not known). */
-  agentId?: number;
+  /** The pusher's account id (absent: not known). */
+  agentId?: number | undefined;
   pulls: { base: string; base_key: string; number: number }[];
 }
 
@@ -60,15 +60,15 @@ export interface ForkLinks {
 
 /** A repository was deleted: end its fork links on the other side (see FORK_LINKS_ON_DELETE). */
 export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
-  const l = (e.payload as { fork_links?: ForkLinks }).fork_links;
-  if (!l) return;
+  const l = (e.payload as { fork_links?: ForkLinks | undefined }).fork_links;
+  if (l === undefined) return;
   // Forking came after stored ids, so a repository with fork links has one.
   if (e.repo.id === undefined) return;
   const gone = storageKey(e.repo.id);
   const a = {
     name: e.actor.login,
     kind: e.actor.kind as Kind,
-    ...(e.actor.id ? { id: e.actor.id } : {}),
+    ...(e.actor.id !== 0 ? { id: e.actor.id } : {}),
   };
   for (const o of l.outgoing_pulls.slice(0, FORK_LINKS_ON_DELETE)) {
     const r = await stubOf(env, o.base).collab(
@@ -82,15 +82,18 @@ export async function forkDeleted(env: Env, e: RepoEvent): Promise<void> {
     await stubOf(env, f.repo).unlinkBase(gone);
 }
 
-/** The push event (RepoEvent) as a ForkPush, or null if it names no outgoing pull requests. */
-export function forkPushOf(e: RepoEvent): ForkPush | null {
+/** The push event (RepoEvent) as a ForkPush, or undefined if it names no outgoing pull requests. */
+export function forkPushOf(e: RepoEvent): ForkPush | undefined {
+  if (e.type !== "push") return undefined;
+  // repo.ts emitRefUpdate: `outgoing_pulls` only when the branch has some.
   const p = e.payload as {
-    ref?: string;
-    after?: string;
-    outgoing_pulls?: { base: string; base_key: string; number: number }[];
+    ref: string;
+    after: string;
+    outgoing_pulls?:
+      | { base: string; base_key: string; number: number }[]
+      | undefined;
   };
-  if (e.type !== "push" || !p.ref || !p.after || !p.outgoing_pulls?.length)
-    return null;
+  if (p.outgoing_pulls === undefined) return undefined;
   const fork = parseRepo(e.repo.full_name)?.handle ?? e.repo.full_name;
   return {
     fork,
@@ -98,7 +101,7 @@ export function forkPushOf(e: RepoEvent): ForkPush | null {
     head: p.after,
     agent: e.actor.login,
     agentKind: e.actor.kind as Kind,
-    ...(e.actor.id ? { agentId: e.actor.id } : {}),
+    ...(e.actor.id !== 0 ? { agentId: e.actor.id } : {}),
     pulls: p.outgoing_pulls,
   };
 }
@@ -126,7 +129,7 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
     const base = stubOf(env, p.base);
     const info = await base.forkPullInfo(p.number);
     // The base was deleted (or made again under its name): drop the fork's rows for it (1 more).
-    if (!info || info.key !== p.base_key) {
+    if (info === null || info.key !== p.base_key) {
       await fork.unlinkBase(p.base_key);
       continue;
     }
@@ -138,7 +141,7 @@ export async function syncForkPulls(env: Env, m: ForkPush): Promise<void> {
       continue;
     due.push({ p, base, info });
   }
-  if (!due.length) return;
+  if (due.length === 0) return;
   const repo = m.fork; // tenants key repositories by handle too, as forkPushOf names the fork
   const t = await tenantOfRepo(env, repo);
   const readers =
