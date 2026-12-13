@@ -1,0 +1,133 @@
+---
+/**
+ * A project's board: /<owner>/<repo>/board for the root, /board/<project> for a project. Its issue
+ * files by column (`board.column` in .githost/config, such as `state`), rolled up from the projects
+ * below it, each column in its order (docs/api/record.md "Board"). Read only: an issue moves when
+ * its file does, by whoever works on it, so the page shows where things stand and links each card
+ * to its file. The issue folder's README, when there is one, says what the board is for. On a phone
+ * the columns stack; "done" folds to its count everywhere, since it only grows.
+ */
+import Layout from "../../../../layouts/Layout.astro";
+import Blankslate from "../../../../components/Blankslate.astro";
+import BoardCard from "../../../../components/record/BoardCard.astro";
+import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
+import Unset from "../../../../components/record/Unset.astro";
+import { ApiError, type Readme } from "../../../../lib/api";
+import { blobPath, repoParam, treePath } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+import { loadRecord, recordPath, shortRef, type Board } from "../../../../lib/record";
+
+const name = repoParam(Astro.params);
+const project = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+const { api } = Astro.locals;
+// The board, or why there's none: no project at that path is a 404; a record without `issues:`
+// and `board:` says the lines that would turn it on.
+const data = await load(Astro, () =>
+  Promise.all([
+    api.repo(name),
+    api.board(name, project).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }),
+  ]),
+);
+if (data instanceof Response) return data;
+const [repo, board] = data as [Awaited<ReturnType<typeof api.repo>>, Board | null];
+if (board === null && (await loadRecord(api, name, project)) === null) return Astro.rewrite("/404");
+
+const base = repo.defaultBranch ?? "main";
+const rootName = name.split("/").pop() ?? name;
+const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : rootName;
+const me = Astro.locals.me?.name;
+const description = board?.description ?? null;
+const about: Readme | null =
+  description !== null
+    ? await api.readme(name, { ref: description.branch !== null ? shortRef(description.branch) : base, path: description.path }).catch((): Readme | null => null)
+    : null;
+const columns = board?.columns ?? [];
+const total = columns.reduce((n, c) => n + c.count, 0);
+const label = (v: string | null) => (v === null ? "No state" : v);
+const folded = (v: string | null) => v === "done";
+const crumbs = [
+  { label: "Record", href: recordPath(name) },
+  ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
+  { label: "Board" },
+];
+---
+<Layout title={`Board · ${project !== "" ? `${projectName} · ` : ""}${repo.name}`} repo={{ name, tab: "record", detail: { ...repo, record: true }, primary: true }}>
+  <div class="board stack-lg">
+    <header class="stack-sm">
+      <Breadcrumbs items={crumbs} />
+      <h1 class="board-h">Board</h1>
+      {board !== null && (
+        <p class="muted small">
+          {total === 1 ? "1 issue" : `${total} issues`} in {project !== "" ? <>{project} and the projects below it</> : <>every project</>}, by <code>{board.column}</code>.
+        </p>
+      )}
+    </header>
+
+    {board === null ? (
+      <Unset key="board" example="{ column: state, order: rank }" what="Board: issue files grouped by a front-matter key (with issues: naming each project's issue folder)" />
+    ) : (
+      <>
+        {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
+        {description !== null && (
+          <section class="board-about" aria-label="About this board">
+            {about !== null ? <article class="markdown" set:html={about.html} /> : <p class="small muted"><a href={blobPath(name, description.branch !== null ? shortRef(description.branch) : base, description.path)}>{description.path}</a> says what this board is for.</p>}
+          </section>
+        )}
+        {total === 0 ? (
+          <Blankslate icon="issue-opened" title="No issues yet" level={2}>
+            An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, base, project)}>Browse {project !== "" ? project : "the files"}</a>
+          </Blankslate>
+        ) : (
+          <div class="board-cols">
+            {columns.map((c, i) => {
+              const id = `col-${i}`;
+              const cards = (
+                <>
+                  <ol class="board-list" aria-labelledby={id}>{c.cards.map((card) => <BoardCard repo={name} card={card} base={base} page={project} me={me} />)}</ol>
+                  {c.count > c.cards.length && <p class="small muted">and {c.count - c.cards.length} more</p>}
+                </>
+              );
+              return folded(c.value) && c.count > 0 ? (
+                <details class="board-col">
+                  <summary><h2 id={id} class="board-col-h">{label(c.value)} <span class="count">{c.count}</span></h2></summary>
+                  {cards}
+                </details>
+              ) : (
+                <section class="board-col" aria-labelledby={id}>
+                  <h2 id={id} class="board-col-h">{label(c.value)} <span class="count">{c.count}</span></h2>
+                  {c.count === 0 ? <p class="small muted">None</p> : cards}
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </>
+    )}
+  </div>
+</Layout>
+<style>
+  .board-h { margin: 0; font-size: var(--text-2xl); line-height: 1.2; }
+  .board header p { margin: 0; }
+  .board-about { max-width: 48rem; }
+  /* The README's own title would outrank the page's: its words follow the heading instead. */
+  .board-about { color: var(--fg-muted); }
+  .board-about :global(.markdown > h1:first-child) { display: none; }
+  .board-about :global(.markdown > :first-child), .board-about :global(.markdown > h1:first-child + *) { margin-top: 0; }
+  .board-about :global(.markdown > :last-child) { margin-bottom: 0; }
+  /* Side by side where there's room, each column its own height; stacked on a phone. */
+  .board-cols { display: grid; gap: var(--space-4); align-items: start; }
+  @media (min-width: 720px) {
+    .board-cols { grid-auto-flow: column; grid-auto-columns: minmax(16rem, 1fr); overflow-x: auto; padding-bottom: var(--space-2); }
+  }
+  .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
+  .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
+  .board-col-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
+  details.board-col > summary { cursor: pointer; }
+  details.board-col > summary .board-col-h { display: inline; }
+  details.board-col[open] > summary { margin-bottom: var(--space-2); }
+  .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+  .board-col > p { margin: 0; }
+</style>
