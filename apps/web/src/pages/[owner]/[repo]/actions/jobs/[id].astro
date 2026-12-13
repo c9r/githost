@@ -53,7 +53,7 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
-        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <a href={raw}>View the raw log</a>}</dd></div>
+        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <a class="link" href={raw}>View the raw log</a>}</dd></div>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">
@@ -114,6 +114,9 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
   /* No vertical cap: the page scrolls (a nested scroller is a trap on phones). Long lines wrap
      on wide screens and scroll sideways on narrow ones, where wrapping breaks code frames. */
   .job-log .step-body { overflow-x: auto; }
+  /* The last step's log meets the sheet's bottom corners: it rounds with them (its scroller clips
+     its lines to the curve), so the log never covers the radius. */
+  .job-log .step:last-of-type > .step-body { border-radius: 0 0 calc(var(--radius-container) - 1px) calc(var(--radius-container) - 1px); }
   .job-log .step-body:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
   .job-log table.log td { white-space: pre-wrap; overflow-wrap: anywhere; }
   @media (max-width: 37.49rem) {

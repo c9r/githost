@@ -79,6 +79,9 @@ const closed = (s: string) => s === "merged" || s === "closed";
   </div>
 </Layout>
 <style>
+  /* Each row's state pill is one width (the widest word, Merged or Closed), so every title starts in
+     one column whatever the state. */
+  .box-row > :global(.state:first-child) { flex: none; min-inline-size: 5.25rem; justify-content: center; }
   .pull-title { margin: 0; font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .pull-title a { color: var(--fg-default); }
   .box-row-meta { margin: var(--space-1) 0 0; }
