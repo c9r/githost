@@ -2,6 +2,11 @@
 // projects/brand/identity/symbol/src/stone.mjs and refine/src/avatars2.mjs. A person is a near-circle
 // stone, an agent a standing slab; shape variations and one of six tones come from a hash of the name.
 
+/** A point, and a cubic segment (two controls, then the end). */
+type Pt = readonly [number, number];
+type Seg = readonly [Pt, Pt, Pt];
+/** One bulge per quarter: top right, bottom right, bottom left, top left. */
+type Q = readonly [number, number, number, number];
 type P = {
   x?: number;
   y?: number;
@@ -10,7 +15,7 @@ type P = {
   b: number;
   l: number;
   r: number;
-  q: number[];
+  q: Q;
   skew?: number;
 };
 function stone({
@@ -31,11 +36,11 @@ function stone({
     [x + px * c - py * s, y + px * s + py * c]
       .map((v) => +v.toFixed(2))
       .join(",");
-  const tp = [skew, -t],
-    rp = [r, 0],
-    bp = [-skew * 0.3, b],
-    lp = [-l, 0];
-  const curves = [
+  const tp: Pt = [skew, -t],
+    rp: Pt = [r, 0],
+    bp: Pt = [-skew * 0.3, b],
+    lp: Pt = [-l, 0];
+  const curves: Seg[] = [
     [[tp[0] + q[0] * (r - tp[0]), tp[1]], [rp[0], rp[1] - q[0] * t], rp],
     [[rp[0], rp[1] + q[1] * b], [bp[0] + q[1] * (r - bp[0]), bp[1]], bp],
     [[bp[0] - q[2] * (l + bp[0]), bp[1]], [lp[0], lp[1] + q[2] * b], lp],

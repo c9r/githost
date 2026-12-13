@@ -60,26 +60,24 @@ const reactions = (o: Record<string, number> = {}) => ({
   eyes: 0,
   ...o,
 });
-const labels = [
-  {
-    id: 1,
-    name: "bug",
-    color: "d73a4a",
-    description: "Something isn't working",
-  },
-  { id: 2, name: "parser", color: "0e8a16", description: null },
-];
-const milestones = [
-  {
-    number: 1,
-    title: "v0.2",
-    description: null,
-    state: "open",
-    open_issues: 1,
-    closed_issues: 1,
-    due_on: null,
-  },
-];
+const bug = {
+  id: 1,
+  name: "bug",
+  color: "d73a4a",
+  description: "Something isn't working",
+};
+const parser = { id: 2, name: "parser", color: "0e8a16", description: null };
+const labels = [bug, parser];
+const v02 = {
+  number: 1,
+  title: "v0.2",
+  description: null,
+  state: "open",
+  open_issues: 1,
+  closed_issues: 1,
+  due_on: null,
+};
+const milestones = [v02];
 
 export function collab({
   now,
@@ -102,9 +100,9 @@ export function collab({
           title: "Empty input crashes parse()",
           body: '`parse("")` throws. See #3 and ask @builder-1.',
           user: user("reviewer-2", "agent"),
-          labels: [labels[0], labels[1]],
+          labels: [bug, parser],
           assignees: [user("builder-1", "agent")],
-          milestone: milestones[0],
+          milestone: v02,
           locked: false,
           comments: 1,
           closed_at: null,
