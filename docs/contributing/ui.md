@@ -763,8 +763,8 @@ and a check that encodes a preference about it doesn't belong in the gate.
 
 What is checked, and where:
 
-- **Visual regressions:** every key page, light and dark, 1440 and 390, against its committed
-  baseline (`pnpm test:ui`, below). Intended change means new baselines in the same commit.
+- **Layout:** every page, at 1440 and 390, measured in the DOM (`pnpm test:ui`, below). No pixels
+  are compared, so an intended visual change needs no retake.
 - **Accessibility:** axe (WCAG 2.2 A and AA) on every listed page in jsdom (`pnpm test:web`,
   `apps/web/test/ui.test.ts`) and, with `$PROGRAM_BROWSER` set, in real Chrome, where contrast,
   target size, link-in-text-block and scrollable-region-focusable can be computed; the design
@@ -798,8 +798,9 @@ every measurement, passing or not. It serves and seeds, then reads the DOM: no c
 
 `pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.ts --rule all --every-page`); `pnpm test:ui`
 runs it alone. It serves githost, seeds it with `scripts/seed-demo.ts` and `seed-ci.ts` at a fixed
-`SEED_NOW`, signs in as the seeded admin and opens every page `scripts/ui-pages.ts` lists, light and
-dark, 1440 and 390. Each must answer its expected status and pass the checks in the DOM: the overflow
+`SEED_NOW`, signs in as the seeded admin and opens every page `scripts/ui-pages.ts` lists at 1440
+and 390, six at a time per width, by day (the checks measure geometry, which the moods share;
+axe checks contrast in both). Each must answer its expected status and pass the checks in the DOM: the overflow
 check as the page loads, then, with every `<details>` open, the line checks and the inset rule above.
 A failure names page, theme, width and the element. It compares no pixels and takes no images, so a
 visual change costs no retake and no commit of images: look at your pages with `pnpm ui:shots`, and
