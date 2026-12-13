@@ -209,6 +209,8 @@ export interface IssueEvent {
   label?: { name: string; color?: string };
   assignee?: User;
   requested_reviewer?: User;
+  /** Retiring an agent: the one whose work this hands back (assigned, unassigned, review_requested, review_request_removed, auto_merge_disabled). */
+  handed_from?: User | undefined;
   rename?: { from: string; to?: string };
   milestone?: { number: number; title?: string };
   state_reason?: string | null;

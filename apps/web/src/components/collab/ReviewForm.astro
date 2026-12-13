@@ -8,6 +8,9 @@
  *   no disabled buttons. A decision delegated back to the author under
  *   allow_delegated_self_approval gives the full row, because `viewer` says so;
  * - a reader: the reason only.
+ * Once the viewer's own approval of this head stands, the sheet folds to one quiet row ("You approved
+ * ‹sha› · 2 min ago") with "Review again", a <details> holding the rest of the sheet (no Approve:
+ * it's done). A push moves the head and the full sheet comes back.
  * Delegating posts to the decisions API (lib/collab-forms.ts): the held decision is delegated, or
  * with none held a merge decision is asked of the named person. Behavior ported from b236411a.
  *
@@ -16,6 +19,7 @@
 import type { Abilities, Pull } from "../../lib/collab";
 import type { Decision } from "../../lib/api";
 import { short } from "../../lib/format";
+import Time from "../Time.astro";
 import Icon from "../Icon.astro";
 interface Props {
   pull: Pull;
@@ -23,26 +27,37 @@ interface Props {
   id?: string | undefined;
   me?: string | null | undefined;
   decision?: Decision | null | undefined;
-  /** The viewer's own approval of this head stands: Approve is said as done, not offered again. */
-  approved?: boolean | undefined;
+  /** The viewer's own approval of this head, when it stands: when, and the head's commit page. */
+  approved?: { at: number; href: string } | undefined;
 }
-const { pull, can, id = "review", me = null, decision = null, approved = false } = Astro.props;
+const { pull, can, id = "review", me = null, decision = null, approved } = Astro.props;
+const folded = approved !== undefined;
 const open = pull.state === "open" && !pull.merged;
 const v = decision?.viewer;
 const author = !!me && me === pull.user.login;
-const approve = v ? v.approve.allowed : can.can_review.ok;
+const approve = (v ? v.approve.allowed : can.can_review.ok) && !folded;
 const feedback = v ? v.feedback.allowed : can.can_review.ok;
 const delegate = v ? v.delegate.allowed : can.can_review.ok || author;
 const full = approve || feedback;
+// The sheet's own head and form go straight in the section, or under "Review again" once folded.
+const Rest = folded ? "details" : Fragment;
 // Who to ask by default: the asker (for a held decision), else the first suggested or requested
 // reviewer. Never the author (they can't review their own pull request) nor the viewer.
 const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(pull.requested_reviewers ?? [])].map((u) => u.login).find((l) => l !== pull.user.login && l !== me) ?? "";
 ---
 {open && (full || delegate || me) && (
-  <section class:list={["review-form", { "rf-full": full }]} aria-labelledby={`${id}-h`} id={id}>
+  <section class:list={["review-form", { "rf-full": full, "rf-folded": folded }]} aria-labelledby={`${id}-h`} id={id}>
+    {approved !== undefined && (
+      <div class="rf-fold">
+        <span class="rf-icon rf-fold-icon" aria-hidden="true"><Icon name="check" /></span>
+        <h2 id={`${id}-h`} class="rf-fold-t ink-links">You approved <a class="mono" href={approved.href}>{short(pull.head.sha)}</a> <span class="rf-fold-at">· <Time at={approved.at} /></span></h2>
+      </div>
+    )}
+    <Rest class={folded ? "rf-again" : undefined}>
+    {folded && <summary class="rf-again-s">Review again</summary>}
     <header class="rf-head">
-      <h2 id={`${id}-h`} class="rf-title">{delegate && !full ? "Request a review" : "Review"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
-      <p class="rf-lede">{full ? "Approve, request changes, or ask someone else to review. Each is recorded in the conversation." : !delegate ? "Only writers approve or ask someone here. You can still comment below." : "Authors can't approve their own pull request. Ask someone else to review it."}</p>
+      <h2 id={folded ? `${id}-full-h` : `${id}-h`} class="rf-title">{delegate && !full ? "Request a review" : "Review"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
+      <p class="rf-lede">{folded && full ? "Request changes, or ask someone else to review. Each is recorded in the conversation." : full ? "Approve, request changes, or ask someone else to review. Each is recorded in the conversation." : !delegate ? "Only writers approve or ask someone here. You can still comment below." : "Authors can't approve their own pull request. Ask someone else to review it."}</p>
     </header>
     {(full || delegate) && (
       <form method="post" class="rf-form">
@@ -52,14 +67,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
         {who && <input type="hidden" name="delegate_default" value={who} />}
         <fieldset class="rf-choices">
           <legend class="sr-only">{full ? "Your review" : "Who to ask"}</legend>
-          {approve && approved && (
-            <div class="rf-choice rf-approve rf-done">
-              <span class="rf-icon" aria-hidden="true"><Icon name="check" /></span>
-              <span class="rf-name">You approved</span>
-              <span class="rf-what">At this head. A new push asks again.</span>
-            </div>
-          )}
-          {approve && !approved && (
+          {approve && (
             <label class="rf-choice rf-approve">
               <input type="radio" name="event" value="APPROVE" aria-keyshortcuts="A" required />
               <span class="rf-icon" aria-hidden="true"><Icon name="check" /></span>
@@ -95,6 +103,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
         </div>
       </form>
     )}
+    </Rest>
   </section>
 )}
 <script>
@@ -157,12 +166,27 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
   /* The note belongs to an answer: it opens once one is chosen, so at rest the page has one comment
      box (the conversation's own, below). Sending with no answer chosen asks for one (required). */
   .review-form:not(:has(input[name="event"]:checked)) .rf-note { display: none; }
-  /* Done: your approval of this head, said, not offered again. */
-  .rf-done { cursor: default; background: var(--bg-subtle); }
-  .rf-done:hover { border-color: var(--border-default); background: var(--bg-subtle); }
-  .rf-done .rf-icon { color: var(--fg-on-emphasis); background: var(--tone); }
+  /* Folded: your approval of this head stands, so the sheet is one quiet row, and "Review again" (a
+     link-style summary at the row's right) opens the rest of it below the row. */
+  .rf-folded { box-shadow: none; }
+  .rf-fold { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--card-pad); padding-right: calc(var(--card-pad) + 8rem); min-height: 3.5rem; }
+  .rf-fold-icon { flex: none; color: var(--fg-on-emphasis); background: var(--bg-success-emphasis); }
+  .rf-fold-t { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); min-width: 0; overflow-wrap: anywhere; }
+  .rf-fold-t a { font-size: var(--text-meta); }
+  .rf-fold-at { font-weight: var(--fw-normal); color: var(--fg-muted); }
+  .rf-again-s { position: absolute; top: var(--space-3); right: calc(var(--card-pad) - var(--space-1)); display: inline-flex; align-items: center; min-height: 2rem; padding: 0 var(--space-1); list-style: none; cursor: pointer; color: var(--fg-accent); font-size: var(--text-sm); border-radius: var(--radius-control); }
+  .rf-again-s::-webkit-details-marker { display: none; }
+  .rf-again-s:hover { text-decoration: underline; }
+  .rf-again-s:focus-visible { outline: var(--focus-width) solid var(--focus-color); outline-offset: var(--focus-offset); }
+  .rf-again[open] { border-top: 1px solid var(--border-muted); }
+  .rf-again[open] .rf-head { border-top: 0; }
   @media (pointer: coarse) { .rf-key { display: none; } }
-  @media (max-width: 47.99rem) { .rf-choices { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 47.99rem) {
+    .rf-choices { grid-template-columns: minmax(0, 1fr); }
+    /* Narrow: the summary drops under the sentence, in line with it. */
+    .rf-fold { padding-right: var(--card-pad); padding-bottom: 0; }
+    .rf-again-s { position: static; width: fit-content; margin: 0 var(--card-pad) var(--space-2) calc(var(--card-pad) + 2rem + var(--space-3) - var(--space-1)); }
+  }
   @media (forced-colors: active) {
     .rf-choice:has(input:checked) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   }
