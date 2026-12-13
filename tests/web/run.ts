@@ -4518,21 +4518,30 @@ try {
         /\nassignees: \[ada\]\n/.test(given2.content),
         `the commit wrote assignees: ${JSON.stringify(given2.content)}`,
       );
-      // The project's status says who wrote it, when in words, and how many cards changed since. The
-      // record read names the status's last commit only when its history walk found one (here it
-      // may not: then the page claims nothing, and the count, which needs that time, isn't shown).
-      let facts = "";
-      for (let i = 0; i < 40 && !/cards? changed since/.test(facts); i++) {
-        facts = (await b.get("/acceptance/brd/record/launch")).html;
-        await new Promise((ok) => setTimeout(ok, 250));
-      }
+      // The project's status says who wrote it, when in words, and how many cards changed since:
+      // those the board read says changed after the status's last commit, linking the board.
+      const facts = (await b.get("/acceptance/brd/record/launch")).html;
+      const recApi = await api<{
+        status: { last: { date: string } | null } | null;
+      }>("GET", "/api/repos/brd/record?project=launch");
+      const boardApi = await api<{
+        columns: { cards: { updated: string }[] }[];
+      }>("GET", "/api/repos/brd/record/board?project=launch");
+      const statusAt = Date.parse(recApi.status?.last?.date ?? "");
+      const since = boardApi.columns
+        .flatMap((c) => c.cards)
+        .filter((k) => Date.parse(k.updated) > statusAt).length;
+      const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(facts)?.[0] ?? "";
       expect(
-        facts.includes("Written by")
-          ? /Written by[\s\S]{0,8000}?(just now|ago)<\/time> · <a href="\/acceptance\/brd\/board\/launch">\d+ cards? changed since<\/a>/.test(
-              facts,
-            )
-          : !/cards? changed since<\/a>/.test(facts),
-        `the status's facts: ${/Written by[\s\S]{0,8000}?<\/p>/.exec(facts)?.[0].replace(/<[^>]*>/g, "") ?? "no last commit, so none"}`,
+        Number.isFinite(statusAt)
+          ? /(just now|ago)<\/time>/.test(line) &&
+              (since > 0
+                ? line.includes(
+                    `<a href="/acceptance/brd/board/launch">${since === 1 ? "1 card" : `${since} cards`} changed since</a>`,
+                  )
+                : !line.includes("changed since"))
+          : line === "",
+        `the status's facts (${since} changed since): ${line.replace(/<[^>]*>/g, "") || "none"}`,
       );
 
       // An issue file's page: the issue it's part of, its children by state with how many are
