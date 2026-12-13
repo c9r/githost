@@ -4478,7 +4478,7 @@ try {
           lane(lanes.html, "builder") < lane(lanes.html, "") &&
           !lanes.html.includes("Pick a date</a>") &&
           />Now</.test(lanes.html) &&
-          /board-state">Doing ·/.test(lanes.html) &&
+          /board-state"[^>]*>Doing ·/.test(lanes.html) &&
           /aria-current="page"[^>]*>By assignee|By assignee<\/a>/.test(
             lanes.html,
           ),
