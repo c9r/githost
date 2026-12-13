@@ -136,13 +136,10 @@ export function bodyOf(s: Settled): string {
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);
   // Comments alone: no more names than comments (one comment has one author).
+  const counted = s.change.items.filter((c) => c.kind === "comments");
   const comments =
-    s.change.items.length > 0 &&
-    s.change.items.every((c) => c.kind === "comments")
-      ? s.change.items.reduce(
-          (n, c) => n + (c.kind === "comments" ? c.count : 0),
-          0,
-        )
+    counted.length > 0 && counted.length === s.change.items.length
+      ? counted.reduce((n, c) => n + c.count, 0)
       : Infinity;
   const people = s.change.by.slice(0, Math.min(s.change.by.length, comments));
   const by = people.slice(0, 2);

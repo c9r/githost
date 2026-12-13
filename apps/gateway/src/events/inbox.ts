@@ -573,7 +573,7 @@ export class Inbox extends DurableObject<Env> {
     address: Address,
     name: string | undefined,
     quiet: Quiet | undefined,
-    renews?: string | undefined,
+    renews?: string,
   ): Device | "full" {
     return putDevice(this.sql, address, name, quiet, Date.now(), renews);
   }
