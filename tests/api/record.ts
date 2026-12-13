@@ -89,6 +89,18 @@ interface Conversation {
   count: number;
   comments: Entry[];
   next: string | null;
+  history: {
+    entries: {
+      sha: string;
+      author: { login: string | null; name: string };
+      pushed_by: string | null;
+      changed: Record<string, { old: unknown; new: unknown }>;
+      body: boolean;
+      comments: string[];
+    }[];
+    earlier: "dropped" | "not_indexed" | null;
+    path: string;
+  };
 }
 interface Description {
   path: string;
@@ -983,6 +995,26 @@ export async function run(t: Helpers) {
         botLogin,
         "an agent's commit maps to its login",
       );
+      // Its history: the push's two commits, newest first, each naming its comment and who pushed
+      // it. The issue predates the first indexed push, so its earlier history is said to be in git.
+      eq(
+        [
+          v.history.entries
+            .slice(0, 2)
+            .map((e) => [e.comments, e.author.name, e.pushed_by, e.changed]),
+          v.history.earlier,
+          v.history.path,
+        ],
+        [
+          [
+            [["issues/root-2/2026-12-02-bot.md"], "Bot", sync.name, {}],
+            [["issues/root-2/2026-12-01-pat.md"], "Pat Doe", sync.name, {}],
+          ],
+          "not_indexed",
+          "issues/root-2.md",
+        ],
+        "the issue's history: each commit, its comment, who pushed it; earlier history is in git",
+      );
       const card = (await call<Board>("GET", `${path}/board`)).json.columns
         .flatMap((c) => c.cards)
         .find((k) => k.path === "issues/root-2.md");
@@ -1126,6 +1158,17 @@ export async function run(t: Helpers) {
         () => call<Board>("GET", `${path}/board`),
         (x) => x.status === 200 && x.json.built_from === s1,
         "the push indexed",
+      );
+      const h = (
+        await call<Conversation>(
+          "GET",
+          `${path}/conversation?path=${encodeURIComponent("issues/root-2.md")}`,
+        )
+      ).json.history.entries[0];
+      eq(
+        [h?.sha, h?.changed["state"], h?.changed["due"], h?.body],
+        [s1, { old: "todo", new: "done" }, undefined, false],
+        "the push's commit leads its history, with the state's old and new value (due isn't tracked)",
       );
       const after = (await counts()).json;
       eq(

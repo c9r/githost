@@ -461,6 +461,7 @@ type Conversation = {
   comments: Entry[];         // after `cursor`, in conversation order (below), ≤ 50
   next: string | null;       // the cursor for the next page (opaque); null on the last
   pending: boolean;          // a push isn't in the index yet (a few seconds), or it's being rebuilt: read again for it
+  history: History;          // the commits that changed it or its comments (below)
 };
 ```
 
@@ -470,6 +471,36 @@ their authors' alphabetical order. Commit times are whole seconds, so two added 
 fall back to their names: `x.md`, then `x-2.md`, then `x-10.md` (a numeric `-N` suffix compared as a
 number, none first). A name without a date prefix sorts by its adding commit's date and time. The order is kept with each comment as it's indexed, and the cursor is that place, so
 paging is stable while comments are added.
+
+**History.** Each push records, for every issue it changed, the commits that changed the issue file
+or its comments, with the old and new values of the keys a timeline shows. Reading it is part of
+the same DO read, with no engine call. The last 50 are kept per issue. A reader is always told
+when there's more: `earlier` says where the rest is, and git's log of `path` always holds all of
+it.
+
+```ts
+type HistoryEntry = {
+  sha: string; at: string;                    // the commit, and its author time
+  author: { login: string | null; name: string };
+  pushed_by: string | null;                   // the agent githost saw push it; null when unknown
+  changed: Record<"state" | "assignees" | "labels" | "rank",
+                  { old: string | string[] | null; new: string | string[] | null }>; // only the keys it changed
+  body: boolean;                              // the text after the front matter changed
+  comments: string[];                         // comment files it added or changed
+};
+type History = {
+  entries: HistoryEntry[];                    // newest first, ≤ 50
+  earlier: null              // complete: the entries reach the commit that created the file
+         | "dropped"         // older entries were dropped: past 50, or one push too long to walk (500 commits)
+         | "not_indexed";    // the file predates the history index (or a rename's source did)
+  path: string;              // `git log --follow -- <path>` has the whole history
+};
+```
+
+A commit counts when it changed the file against every parent, so a merge that took one side's
+file unchanged doesn't. The old value is the first parent's. A renamed issue (git's exact case,
+as above) keeps its history, and a deleted one's goes with it. A rebuild of the index keeps the
+history and adds none. An issue on a project's branch records that branch's pushes.
 
 400 without `path`; 404 when `path` isn't an issue file the index holds (a comment isn't one).
 Comments ride the issue index: a push that adds one is in that push's diff, with no engine call of

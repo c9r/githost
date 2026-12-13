@@ -1456,6 +1456,51 @@ mod tests {
     }
 
     #[test]
+    fn a_push_records_each_issues_history() {
+        let r = Repo::new("record-history");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");
+        r.write("STATUS.md", "# Root\n");
+        r.commit("issues/a.md", "---\nstate: todo\nrank: 1\n---\n# Fix the header\n", "one");
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        let i = ask(Value::Null);
+        assert_eq!((i["mode"].clone(), i.get("history")), (json!("page"), None), "a rebuild carries no history");
+        let (from, sig) = (i["built_from"].as_str().unwrap().to_string(), i["sig"].as_str().unwrap().to_string());
+        // One push of four commits: a state and assignee change, a comment, a body edit, a new issue.
+        r.commit("issues/a.md", "---\nstate: doing\nrank: 1\nassignees: [ana]\n---\n# Fix the header\n", "start");
+        r.commit("issues/a/note.md", "Looked at it.\n", "comment");
+        r.commit("issues/a.md", "---\nstate: doing\nrank: 1\nassignees: [ana]\n---\n# Fix the header\n\nAnd the footer.\n", "edit");
+        r.commit("issues/b.md", "---\nstate: todo\n---\n# New\n", "file b");
+        let sha = |rev: &str| r.git(&["rev-parse", rev]).trim().to_string();
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["mode"], "diff");
+        let h = &i["history"];
+        assert_eq!(h["cut"], json!([]));
+        let got: Vec<Value> = h["entries"].as_array().unwrap().iter().map(|e| json!([e["subject"], e["sha"], e["changed"], e["body"], e["comments"], e["created"]])).collect();
+        assert_eq!(
+            got,
+            vec![
+                json!(["issues/b.md", sha("HEAD"), {"state": {"old": null, "new": "todo"}}, true, [], true]),
+                json!(["issues/a.md", sha("HEAD~1"), {}, true, [], false]),
+                json!(["issues/a.md", sha("HEAD~2"), {}, false, ["issues/a/note.md"], false]),
+                json!(["issues/a.md", sha("HEAD~3"), {"state": {"old": "todo", "new": "doing"}, "assignees": {"old": null, "new": ["ana"]}}, false, [], false]),
+            ]
+        );
+        let e = &h["entries"][0];
+        assert_eq!((e["author"]["email"].is_string(), e["at"].as_i64().unwrap() > 0), (true, true));
+    }
+
+    #[test]
     fn the_issue_index_rebuilds_then_follows_diffs() {
         let r = Repo::new("record-issues");
         r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");

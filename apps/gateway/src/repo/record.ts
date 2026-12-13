@@ -357,6 +357,23 @@ export type RawIssueFile =
       /** A diff's changed decision: the newest commit that changed it. */
       changed_by?: RawCommit | null | undefined;
     };
+/** One commit in an issue's history (issues.rs `history`). */
+export type RawHistoryEntry = {
+  /** The issue file's path. */
+  subject: string;
+  sha: string;
+  at: number;
+  author: RawAuthor;
+  /** state, assignees, labels and rank, where this commit changed them. */
+  changed: Record<string, { old: FrontValue | null; new: FrontValue | null }>;
+  /** The text after the front matter changed. */
+  body: boolean;
+  /** Comment files the commit added or changed. */
+  comments: string[];
+  /** The commit added the issue file. */
+  created: boolean;
+};
+type FrontValue = string | string[];
 /** A diff from the index's tip, or a page of a rebuild (`next`: the cursor, null on the last). */
 export type RawIssues = {
   sig: string;
@@ -366,7 +383,11 @@ export type RawIssues = {
   at: number;
   files: RawIssueFile[];
 } & (
-  | { mode: "diff" }
+  | {
+      mode: "diff";
+      /** Each changed issue's commits in this push, newest first; `cut`: issues whose oldest may be missing. */
+      history?: { entries: RawHistoryEntry[]; cut: string[] } | undefined;
+    }
   | { mode: "page"; next: string | null; truncated: boolean }
 );
 
@@ -785,6 +806,9 @@ function metaSet(sql: SqlStorage, k: string, v: string | undefined): void {
 }
 function clearIssues(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_issues");
+  // No issue index: none of its history holds either.
+  sql.exec("DELETE FROM record_history");
+  sql.exec("DELETE FROM record_history_subjects");
   sql.exec("DELETE FROM record_issues_next");
   countsRecount(sql);
   for (const k of [
@@ -1152,6 +1176,116 @@ function parentOf(
   return value === undefined ? null : (resolveParent(path, value) ?? null);
 }
 
+/** Entries an issue's history keeps (docs/api/record.md "History"). */
+export const HISTORY_KEEP = 50;
+
+/**
+ * A diff's history into record_history: each entry as the newest of its issue (seq ascends, so
+ * the push's oldest first), then each touched issue cut to its last HISTORY_KEEP, the rest counted
+ * as dropped. A renamed issue's history moves to its new path, with whether its first commit is
+ * known; a deleted one's goes.
+ */
+function applyHistory(
+  sql: SqlStorage,
+  h: { entries: RawHistoryEntry[]; cut: string[] } | undefined,
+  who: (a: RawAuthor) => Who,
+  renamed: [string, string][],
+  gone: string[],
+): void {
+  const touched = new Set<string>();
+  let seq =
+    sql
+      .exec<{ n: number | null }>("SELECT MAX(seq) AS n FROM record_history")
+      .one().n ?? 0;
+  const subject = (path: string): void => {
+    sql.exec(
+      "INSERT OR IGNORE INTO record_history_subjects (subject) VALUES (?)",
+      path,
+    );
+    touched.add(path);
+  };
+  for (const e of [...(h?.entries ?? [])].reverse()) {
+    subject(e.subject);
+    sql.exec(
+      `INSERT OR REPLACE INTO record_history (subject, sha, seq, at, author, changed, body, comments)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      e.subject,
+      e.sha,
+      ++seq,
+      e.at,
+      JSON.stringify(who(e.author)),
+      JSON.stringify(e.changed),
+      e.body ? 1 : 0,
+      JSON.stringify(e.comments),
+    );
+    if (e.created)
+      sql.exec(
+        "UPDATE record_history_subjects SET created = 1 WHERE subject = ?",
+        e.subject,
+      );
+  }
+  // A walk cut short: this push's oldest entries for these issues may be missing.
+  for (const c of h?.cut ?? []) {
+    subject(c);
+    sql.exec(
+      "UPDATE record_history_subjects SET dropped = dropped + 1 WHERE subject = ?",
+      c,
+    );
+  }
+  // A rename carries the old path's history, and whether it reaches the file's first commit (the
+  // new path's "created" entry is the rename, not the issue's start).
+  for (const [from, to] of renamed) {
+    const was = sql
+      .exec<{ created: number; dropped: number }>(
+        "SELECT created, dropped FROM record_history_subjects WHERE subject = ?",
+        from,
+      )
+      .toArray()[0];
+    sql.exec(
+      "UPDATE OR REPLACE record_history SET subject = ? WHERE subject = ?",
+      to,
+      from,
+    );
+    subject(to);
+    sql.exec(
+      "UPDATE record_history_subjects SET created = ?, dropped = dropped + ? WHERE subject = ?",
+      was?.created ?? 0,
+      was?.dropped ?? 0,
+      to,
+    );
+    sql.exec("DELETE FROM record_history_subjects WHERE subject = ?", from);
+    touched.delete(from);
+  }
+  const moved = new Set(renamed.map(([from]) => from));
+  for (const path of gone) {
+    if (moved.has(path)) continue;
+    sql.exec("DELETE FROM record_history WHERE subject = ?", path);
+    sql.exec("DELETE FROM record_history_subjects WHERE subject = ?", path);
+    touched.delete(path);
+  }
+  for (const path of touched) {
+    const n = sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM record_history WHERE subject = ?",
+        path,
+      )
+      .one().n;
+    if (n <= HISTORY_KEEP) continue;
+    sql.exec(
+      `DELETE FROM record_history WHERE subject = ? AND seq <= (
+         SELECT seq FROM record_history WHERE subject = ? ORDER BY seq DESC LIMIT 1 OFFSET ?)`,
+      path,
+      path,
+      HISTORY_KEEP,
+    );
+    sql.exec(
+      "UPDATE record_history_subjects SET dropped = dropped + ? WHERE subject = ?",
+      n - HISTORY_KEEP,
+      path,
+    );
+  }
+}
+
 /** Folds the engine's answer into the index (inside the compute's transaction). Exported for test/record-counts.test.ts. */
 export function applyIssues(
   sql: SqlStorage,
@@ -1235,6 +1369,7 @@ export function applyIssues(
         }
       }
     }
+    const renamed: [string, string][] = [];
     for (const f of added) {
       // The stored body's form (putIssueFile): a truncated one ends with U+0000.
       const from = gone.get(
@@ -1260,7 +1395,9 @@ export function applyIssues(
         f.path,
         i.at,
       );
+      renamed.push([from, f.path]);
     }
+    applyHistory(sql, i.history, who, renamed, [...gone.values()]);
     metaSet(sql, "issues_from", i.built_from);
     metaSet(sql, "issues_sig", i.sig);
     metaSet(sql, "issues_sources", sources);
@@ -2223,6 +2360,35 @@ export type Entry = {
   /** Cut at 16 KiB: the whole file is at `path` (GET …/contents). */
   truncated: boolean;
 };
+/** One commit in an issue's history (docs/api/record.md "History"). */
+export type HistoryEntry = {
+  sha: string;
+  /** The commit's author time (ISO 8601). */
+  at: string;
+  /** The commit's author, as the directory knows them. */
+  author: { login: string | null; name: string };
+  /** Who pushed the commit, when the host recorded it (commit_pushes); null when unknown. */
+  pushed_by: string | null;
+  /** state, assignees, labels and rank, where this commit changed them: null where absent. */
+  changed: Record<string, { old: FrontValue | null; new: FrontValue | null }>;
+  /** The text after the front matter changed. */
+  body: boolean;
+  /** Comment files the commit added or changed. */
+  comments: string[];
+};
+/** An issue's history: the last HISTORY_KEEP commits that changed its file or its comments. */
+export type History = {
+  /** Newest first. */
+  entries: HistoryEntry[];
+  /**
+   * Null when `entries` reach back to the commit that created the file. Else where the earlier
+   * history is: "dropped" (past HISTORY_KEEP, or a push too long to walk), or "not_indexed" (it
+   * predates the history index). Either way it is in git's log of `path`.
+   */
+  earlier: "dropped" | "not_indexed" | null;
+  /** The file whose git log holds the whole history (`git log --follow -- <path>`). */
+  path: string;
+};
 /** An issue file and a page of its comments (docs/api/record.md "Conversations"). */
 export type Conversation = {
   path: string;
@@ -2243,7 +2409,58 @@ export type Conversation = {
   next: string | null;
   /** The issue index is being rebuilt: this is its last complete build. */
   pending: boolean;
+  /** Its history: the last HISTORY_KEEP commits that changed it or its comments. */
+  history: History;
 };
+
+/** An issue's history (docs/api/record.md "History"): two indexed reads. */
+export function subjectHistory(sql: SqlStorage, path: string): History {
+  const rows = sql
+    .exec<{
+      sha: string;
+      at: number;
+      author: string;
+      changed: string;
+      body: number;
+      comments: string;
+      agent: string | null;
+    }>(
+      `SELECT h.sha, h.at, h.author, h.changed, h.body, h.comments, cp.agent
+       FROM record_history h LEFT JOIN commit_pushes cp ON cp.oid = h.sha
+       WHERE h.subject = ? ORDER BY h.seq DESC LIMIT ?`,
+      path,
+      HISTORY_KEEP,
+    )
+    .toArray();
+  const s = sql
+    .exec<{ created: number; dropped: number }>(
+      "SELECT created, dropped FROM record_history_subjects WHERE subject = ?",
+      path,
+    )
+    .toArray()[0];
+  const earlier =
+    s !== undefined && s.dropped > 0
+      ? "dropped"
+      : s?.created === 1
+        ? null
+        : "not_indexed";
+  return {
+    entries: rows.map((r) => {
+      const w = JSON.parse(r.author) as Who;
+      return {
+        sha: r.sha,
+        at: new Date(r.at).toISOString(),
+        author: { login: w.login, name: w.name },
+        pushed_by: r.agent,
+        changed: JSON.parse(r.changed) as HistoryEntry["changed"],
+        body: r.body === 1,
+        comments: JSON.parse(r.comments) as string[],
+      };
+    }),
+    earlier,
+    path,
+  };
+}
 
 type EntryRow = {
   path: string;
@@ -2327,6 +2544,7 @@ export function readConversation(
     comments,
     next: more ? (shown.at(-1)?.sort ?? null) : null,
     pending: issuesBuilding(sql) || recordStale(sql),
+    history: subjectHistory(sql, issue.path),
   };
 }
 
