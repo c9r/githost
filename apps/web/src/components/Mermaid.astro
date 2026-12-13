@@ -108,7 +108,10 @@
     const draw = async () => {
       round++;
       const t = theme();
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", htmlLabels: false, look: "classic", theme: "base", fontFamily: t.fontFamily, themeVariables: t.themeVariables });
+      // layout "dagre": without it a flowchart fetched ELK's layout (1.5 MB, 450 KB compressed) and
+      // the page's diagram JavaScript was 658 KB instead of 220 KB. A diagram whose own config asks
+      // for "elk" still loads it, on its own.
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", htmlLabels: false, look: "classic", layout: "dagre", theme: "base", fontFamily: t.fontFamily, themeVariables: t.themeVariables });
       for (const [i, it] of items.entries()) {
         try {
           const { svg } = await mermaid.render(`mermaid-${round}-${i}`, it.src);
