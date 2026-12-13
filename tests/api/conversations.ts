@@ -615,6 +615,104 @@ export async function run(t: Helpers) {
   );
 
   await check(
+    "conversations: several issues in one commit; each answer lists open issues with similar titles, as a hint",
+    async () => {
+      type Opened = {
+        subject?: string;
+        subjects?: string[];
+        commit: string | null;
+        similar:
+          | { path: string; title: string; state: string }[]
+          | {
+              path: string;
+            }[][];
+        message?: string;
+      };
+      const open = (body: Record<string, unknown>) =>
+        call<Opened>("POST", api, { auth: bearer(writer), body });
+      // "Slow page loads" is open (opened above): a title sharing two of its words is like it.
+      const one = await open({ title: "Page loads are slow on mobile" });
+      eq(
+        [one.status, one.json.similar],
+        [
+          201,
+          [
+            {
+              path: "issues/slow-page-loads.md",
+              title: "Slow page loads",
+              state: "open",
+            },
+          ],
+        ],
+        `filed anyway, with its likely duplicate: ${one.text}`,
+      );
+      const many = await open({
+        issues: [
+          { title: "Write the release notes", labels: ["docs"] },
+          { title: "Tag the release" },
+          { title: "Tag the release", markdown: "The second, same name." },
+        ],
+      });
+      eq(
+        [many.status, many.json.subjects],
+        [
+          201,
+          [
+            "file:issues/write-the-release-notes.md",
+            "file:issues/tag-the-release.md",
+            "file:issues/tag-the-release-2.md",
+          ],
+        ],
+        `three in one: ${many.text}`,
+      );
+      await git(
+        work,
+        "fetch",
+        "-q",
+        remote(R, writer),
+        "main:refs/remotes/origin/main",
+      );
+      eq(
+        (
+          await git(
+            work,
+            "show",
+            "--name-only",
+            "--format=%an %s",
+            "origin/main",
+          )
+        )
+          .trim()
+          .split("\n")
+          .filter((l) => l !== ""),
+        [
+          `${writer.name} Issues: Write the release notes; Tag the release; Tag the release`,
+          "issues/tag-the-release-2.md",
+          "issues/tag-the-release.md",
+          "issues/write-the-release-notes.md",
+        ],
+        "one commit as the caller",
+      );
+      eq(
+        [
+          (await open({ issues: [] })).status,
+          (
+            await open({
+              issues: Array.from({ length: 21 }, (_, i) => ({
+                title: `n${String(i)}`,
+              })),
+            })
+          ).status,
+          (await open({ issues: [{ title: " " }] })).status,
+        ],
+        [422, 422, 422],
+        "none, more than 20, or a blank title are refused",
+      );
+      await git(work, "reset", "-q", "--hard", "origin/main");
+    },
+  );
+
+  await check(
     "conversations: parent: links an issue to its goal; the goal counts its whole subtree; a rename leaves links to update",
     async () => {
       const family = (p: string) =>

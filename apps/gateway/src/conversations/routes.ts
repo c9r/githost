@@ -95,8 +95,9 @@ type Target = NonNullable<
 async function writable(
   c: CollabCtx,
   to: { path: string } | { project: string },
+  titles: string[] = [],
 ): Promise<Target> {
-  const t = await c.stub.conversationTarget(to);
+  const t = await c.stub.conversationTarget(to, titles);
   if (t === null)
     return fail(
       404,
@@ -153,6 +154,79 @@ async function create(
       return fail(r.status, r.error);
   }
   return fail(409, "the names for this file are taken: try again");
+}
+
+/** Issues one call opens, at most. */
+export const BATCH = 20;
+
+type NewIssue = {
+  title: string;
+  markdown: string;
+  assignees: string[];
+  labels: string[];
+};
+
+function newIssue(v: Record<string, unknown>): NewIssue {
+  const title = str(v.title, "title", 256).trim();
+  if (title === "") fail(422, "title cannot be blank");
+  return {
+    title,
+    markdown: optStr(v.markdown, "markdown") ?? "",
+    assignees: names(v.assignees, "assignees") ?? [],
+    labels: names(v.labels, "labels") ?? [],
+  };
+}
+
+function newIssues(v: unknown): NewIssue[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > BATCH)
+    return fail(422, `issues must be a list of 1 to ${BATCH} issues`);
+  return v.map((x: unknown) =>
+    typeof x === "object" && x !== null && !Array.isArray(x)
+      ? newIssue(x as Record<string, unknown>)
+      : fail(422, "each of issues must be an object with a title"),
+  );
+}
+
+/**
+ * New files in one commit, each at the first free name its `name(n)` gives: a name taken meanwhile
+ * (or by another file of the same commit) takes the next, in at most 3 commits.
+ */
+async function createMany(
+  c: CollabCtx,
+  t: Target,
+  files: { name: (n: number) => string; content: string }[],
+  message: string,
+): Promise<{ paths: string[]; commit: string }> {
+  const n = files.map(() => 1);
+  for (let tries = 0; tries < 3; tries++) {
+    // Two of these with one name: the later takes the next.
+    const paths: string[] = [];
+    files.forEach((f, i) => {
+      let p = f.name(n[i] ?? 1);
+      while (paths.includes(p)) {
+        n[i] = (n[i] ?? 1) + 1;
+        p = f.name(n[i] ?? 1);
+      }
+      paths.push(p);
+    });
+    const r = await commitAs(
+      c,
+      t,
+      files.map((f, i) => ({
+        path: paths[i] ?? "",
+        content: enc.encode(f.content),
+        base: null,
+      })),
+      message,
+    );
+    if ("ok" in r) return { paths, commit: r.ok.commit };
+    const taken = new Set(r.conflict?.paths.map((p) => p.path) ?? []);
+    if (!paths.some((p) => taken.has(p))) return fail(r.status, r.error);
+    paths.forEach((p, i) => {
+      if (taken.has(p)) n[i] = (n[i] ?? 1) + 1;
+    });
+  }
+  return fail(409, "the names for these files are taken: try again");
 }
 
 /** The issue file at the branch's tip `tip`: its text and blob. */
@@ -238,51 +312,72 @@ export const conversationRoutes: Route[] = [
     },
   },
   {
-    // Open an issue: an issue file in the project's `issues:` folder, else a database issue.
+    // Open an issue, or several in one commit (`issues`): issue files in the project's `issues:`
+    // folder, else one database issue. Each answer lists open issues like it (`similar`): a hint.
     method: "POST",
     pattern: "/conversations",
     action: "issues:read",
     async handler(c) {
       const v = await body(c.req);
-      const title = str(v.title, "title", 256).trim();
-      if (title === "") fail(422, "title cannot be blank");
-      const markdown = optStr(v.markdown, "markdown") ?? "";
-      const assignees = names(v.assignees, "assignees") ?? [];
-      const labels = names(v.labels, "labels") ?? [];
+      const batch = v.issues !== undefined;
+      const items = batch ? newIssues(v.issues) : [newIssue(v)];
       const project = optStr(v.project, "project", 1024)?.replace(
         /^\/+|\/+$/g,
         "",
       );
+      const titles = items.map((i) => i.title);
       const t =
         project === undefined
-          ? await c.stub.conversationTarget({ project: "" })
-          : await writable(c, { project });
+          ? await c.stub.conversationTarget({ project: "" }, titles)
+          : await writable(c, { project }, titles);
       if (t === null) {
+        if (batch)
+          return fail(
+            422,
+            "several issues in one call are issue files: this repository has no `issues:` folder in .githost/config, so open them one at a time",
+          );
+        const [one] = items;
+        if (one === undefined) return fail(422, "no issue");
         const o = await viaIssues(c, "POST", "/issues", {
-          title,
-          body: markdown,
-          assignees,
-          labels,
+          title: one.title,
+          body: one.markdown,
+          assignees: one.assignees,
+          labels: one.labels,
         });
         return reply(
-          { subject: `issue:${String(o.number)}`, commit: null },
+          { subject: `issue:${String(o.number)}`, commit: null, similar: [] },
           201,
         );
       }
       const at = project === undefined ? allowed(c, t) : t;
+      const similar = t.similar;
       const dir = at.dir ?? "issues";
-      const made = await create(
+      const made = await createMany(
         c,
         at,
-        (n) => issuePath(dir, title, n),
-        issueText(title, markdown, {
-          ...(at.opened === null ? {} : { [at.column]: at.opened }),
-          assignees,
-          labels,
-        }),
-        `Issue: ${title}`,
+        items.map((i) => ({
+          name: (n: number) => issuePath(dir, i.title, n),
+          content: issueText(i.title, i.markdown, {
+            ...(at.opened === null ? {} : { [at.column]: at.opened }),
+            assignees: i.assignees,
+            labels: i.labels,
+          }),
+        })),
+        items.length === 1
+          ? `Issue: ${items[0]?.title ?? ""}`
+          : `Issues: ${items.map((i) => i.title).join("; ")}`.slice(0, 200),
       );
-      return reply({ subject: `file:${made.path}`, commit: made.commit }, 201);
+      const subjects = made.paths.map((p) => `file:${p}`);
+      return reply(
+        batch
+          ? { subjects, commit: made.commit, similar }
+          : {
+              subject: subjects[0],
+              commit: made.commit,
+              similar: similar[0] ?? [],
+            },
+        201,
+      );
     },
   },
   {

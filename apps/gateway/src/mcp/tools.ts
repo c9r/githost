@@ -1825,7 +1825,7 @@ const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue: in a repository with `issues:` in .githost/config, the file <project>/issues/<slug>.md committed as you (front matter: assignees, labels; then # Title and the body), on the project's branch when it has one; elsewhere a database issue. The same file written by hand with git is equally an issue.",
+    "Opens an issue: in a repository with `issues:` in .githost/config, the file <project>/issues/<slug>.md committed as you (front matter: assignees, labels; then # Title and the body), on the project's branch when it has one; elsewhere a database issue. The same file written by hand with git is equally an issue. `issues` (up to 20, each {title, markdown, assignees, labels}) opens several in one commit, in place of `title`. The result's `similar` lists open issues whose titles share words with each: possible duplicates, to check and close yours if one is.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -1837,8 +1837,22 @@ const openIssue: Tool = {
       },
       assignees: { type: "array", items: { type: "string" } },
       labels: { type: "array", items: { type: "string" } },
+      issues: {
+        type: "array",
+        description: "Several issues in one commit, in place of title.",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            markdown: { type: "string" },
+            assignees: { type: "array", items: { type: "string" } },
+            labels: { type: "array", items: { type: "string" } },
+          },
+          required: ["title"],
+        },
+      },
     },
-    ["repo", "title"],
+    ["repo"],
   ),
   annotations: { title: "Open an issue", ...WRITE_ONCE },
   write: true,
@@ -1846,12 +1860,16 @@ const openIssue: Tool = {
     const r = repoOf(a);
     if (typeof r === "string") return r;
     const title = str(a, "title");
-    if (title === undefined) return "title is required";
+    const issues = Array.isArray(a.issues)
+      ? (a.issues as unknown[])
+      : undefined;
+    if ((title === undefined) === (issues === undefined))
+      return "give title, or issues for several";
     return {
       method: "POST",
       path: `/api/repos/${r.api}/conversations`,
       body: {
-        title,
+        ...(title !== undefined ? { title } : { issues }),
         ...(str(a, "markdown") !== undefined
           ? { markdown: str(a, "markdown") }
           : {}),
@@ -1867,12 +1885,38 @@ const openIssue: Tool = {
     if (status !== 201 || data === null || typeof data !== "object")
       return failed(status, data, "open_issue");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
-    const d = data as { subject?: unknown };
-    const subject = typeof d.subject === "string" ? d.subject : "";
+    const d = data as {
+      subject?: unknown;
+      subjects?: unknown;
+      similar?: unknown;
+    };
+    const subjects = Array.isArray(d.subjects)
+      ? d.subjects.filter((x): x is string => typeof x === "string")
+      : typeof d.subject === "string"
+        ? [d.subject]
+        : [];
+    // Possible duplicates: named in the text, so an agent sees them without reading the result.
+    const flat = (Array.isArray(d.similar) ? (d.similar as unknown[]) : [])
+      .flat()
+      .filter(
+        (x): x is { path: string } =>
+          typeof x === "object" &&
+          x !== null &&
+          typeof (x as { path?: unknown }).path === "string",
+      )
+      .map((x) => x.path);
+    const dupes = Array.from(new Set(flat));
     return toolResult(
       false,
-      { ...data, page: `${ctx.links}${subjectPage(r, subject)}` },
-      `opened ${subject}`,
+      {
+        ...data,
+        ...(subjects.length === 1
+          ? { page: `${ctx.links}${subjectPage(r, subjects[0] ?? "")}` }
+          : {
+              pages: subjects.map((x) => `${ctx.links}${subjectPage(r, x)}`),
+            }),
+      },
+      `opened ${subjects.join(", ")}${dupes.length > 0 ? `. Possible duplicates (open issues with similar titles): ${dupes.join(", ")}` : ""}`,
     );
   },
 };

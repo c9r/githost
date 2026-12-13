@@ -606,3 +606,78 @@ function childrenOf(
     stale: { count: stale[0]?.n ?? 0, paths: stale.map((r) => r.path) },
   };
 }
+
+/** An open issue whose title shares words with a new one: a hint that it may be a duplicate. */
+export type Similar = { path: string; title: string; state: "open" };
+
+/** Similar issues a new one lists, at most; and the open issues a check reads, at most. */
+export const SIMILAR = 5;
+const SIMILAR_SCAN = 500;
+
+/** Words too common to say two titles are alike. */
+const STOP = new Set(
+  "a an and are as at be by can for from has have in into is it its of on or our should that the their this to was we when where which with without".split(
+    " ",
+  ),
+);
+
+/** A title's significant words: lowercase letters and digits, three or more, not common. */
+export function titleWords(title: string): string[] {
+  return Array.from(
+    new Set(
+      title
+        .normalize("NFKD")
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3 && !STOP.has(w)),
+    ),
+  ).slice(0, 8);
+}
+
+/**
+ * For each title, the open issue files (any project) whose titles share the most significant words
+ * with it, at most SIMILAR, most shared first: at least two words, or every word of a shorter
+ * title. One query on the index, reading at most SIMILAR_SCAN of the newest open candidates that
+ * share any word; a hint, never a refusal (docs/api/record.md "Writing a conversation").
+ */
+export function similarIssues(sql: SqlStorage, titles: string[]): Similar[][] {
+  const words = titles.map(titleWords);
+  const all = Array.from(new Set(words.flat()));
+  if (all.length === 0) return titles.map(() => []);
+  const rows = sql
+    .exec<{ path: string; title: string; project: string; front: string }>(
+      `SELECT path, title, project, front FROM record_issues
+       WHERE kind = 'issue' AND EXISTS (
+         SELECT 1 FROM json_each(?) w WHERE instr(lower(title), w.value) > 0)
+       ORDER BY at DESC LIMIT ?`,
+      JSON.stringify(all),
+      SIMILAR_SCAN,
+    )
+    .toArray();
+  const keys = new Map<string, record.IssueKeys | null>();
+  const closed = (project: string, front: string): boolean => {
+    let k = keys.get(project);
+    if (k === undefined)
+      keys.set(project, (k = record.issueKeys(sql, project)));
+    const v = (JSON.parse(front) as Record<string, string | string[]>)[
+      k?.column ?? "state"
+    ];
+    const s = typeof v === "string" ? v : v?.[0];
+    return k?.closed !== null && k?.closed !== undefined && s === k.closed;
+  };
+  const open = rows.filter((r) => !closed(r.project, r.front));
+  return words.map((want) => {
+    const need = Math.min(2, want.length);
+    return open
+      .map((r) => {
+        const have = new Set(titleWords(r.title));
+        return { r, n: want.filter((w) => have.has(w)).length };
+      })
+      .filter((x) => need > 0 && x.n >= need)
+      .sort((a, b) =>
+        b.n !== a.n ? b.n - a.n : a.r.path.localeCompare(b.r.path),
+      )
+      .slice(0, SIMILAR)
+      .map(({ r }) => ({ path: r.path, title: r.title, state: "open" }));
+  });
+}
