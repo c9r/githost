@@ -4360,6 +4360,25 @@ try {
           rec.html.includes("Warm the tiles"),
         "the project's Record links its board, and For you lists the issue assigned to ada",
       );
+      // A project with issues reads as a project: its name as the page's one h1 with how much is
+      // open, the status kept short, then what's being worked, each open column's top card Next.
+      expect(
+        /<h1[^>]*>launch<\/h1>/.test(rec.html) &&
+          !/<h1[^>]*class="[^"]*repo-title/.test(rec.html) &&
+          /3 open · 1 in doing · updated/.test(rec.html) &&
+          /class="btn[^"]*"[^>]*href="\/acceptance\/brd\/board\/launch"|href="\/acceptance\/brd\/board\/launch"[^>]*class="btn/.test(
+            rec.html,
+          ),
+        `the project's head: its name, what's open, Board: ${/<h1[^>]*>[^<]*<\/h1>/.exec(rec.html)?.[0] ?? "no h1"} ${/\d+ open[^<]*/.exec(rec.html)?.[0] ?? "no meta"}`,
+      );
+      const worked = rec.html.indexOf(">Being worked<");
+      expect(
+        worked > rec.html.indexOf(">Status<") &&
+          rec.html.indexOf("Fix the nav", worked) > worked &&
+          />Next</.test(rec.html.slice(worked)) &&
+          rec.html.includes('aria-label="Move “Write the launch copy”"'),
+        "Being worked follows the status, with the open columns' cards, Next on each top card, and a writer's Move menus",
+      );
       const none = await b.get("/acceptance/brd/board/nowhere");
       expect(none.status === 404, `a board for no project: ${none.status}`);
 

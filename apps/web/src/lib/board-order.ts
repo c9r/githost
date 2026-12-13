@@ -260,12 +260,9 @@ export function withMoved<C extends Card, B extends Columns<C>>(
   return { ...board, columns };
 }
 
-/**
- * The column that means closed: the last state value, the board's last column. The one place the
- * web decides it, until the board API says which.
- */
-export const closedOf = (board: Columns<Card>): string | null =>
-  board.columns.at(-1)?.value ?? null;
+/** The column that means closed: the state's last value, as the board API says. */
+export const closedOf = (board: { closed: string | null }): string | null =>
+  board.closed;
 
 /** A column's value as a title ("todo" → "Todo"); the files keep their values. */
 export const titleOf = (v: string | null): string =>

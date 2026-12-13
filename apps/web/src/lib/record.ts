@@ -144,7 +144,11 @@ export type Card = {
   path: string;
   project: string;
   title: string;
+  /** Its state when the schema lists it; null: "No state". */
   column: string | null;
+  /** Its state as written, listed or not; null without one. */
+  state: string | null;
+  /** As written; ordered as a number. */
   rank: string | null;
   assignees: string[];
   labels: string[];
@@ -159,6 +163,8 @@ export type Board = {
   /** The front-matter key it groups by, and the one it orders by. */
   column: string;
   order: string;
+  /** The closed column: the state's last value. */
+  closed: string | null;
   /** The index is being rebuilt: the cards are its last complete build. */
   pending: boolean;
   built_from: string | null;
