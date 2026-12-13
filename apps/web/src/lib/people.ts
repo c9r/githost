@@ -16,13 +16,13 @@ export interface PersonSource {
 export interface Person {
   login: string;
   type: "User" | "Bot";
-  /** An agent's owner: "builder-7 for ines". */
-  owner: string | null;
+  /** An agent's owner: "builder-7 for ines"; undefined for a person or an ownerless agent. */
+  owner: string | undefined;
   role: ExactRole;
   /** Highest role first. */
   sources: PersonSource[];
-  /** A direct grant's ref patterns; null for every ref. */
-  refs: string[] | null;
+  /** A direct grant's ref patterns; undefined for every ref. */
+  refs: string[] | undefined;
 }
 export type GroupKey = "admin" | "write" | "read";
 export interface PeopleGroup {
@@ -34,8 +34,8 @@ export interface PeoplePage {
   groups: PeopleGroup[];
   /** The rows on this page. */
   shown: number;
-  /** `after` for the next page, from the response's Link; null on the last. */
-  next: string | null;
+  /** `after` for the next page, from the response's Link; undefined on the last. */
+  next: string | undefined;
   /** The viewer isn't a member of the owning org (nor a writer): its members and teams aren't listed. */
   trimmed: boolean;
   /** The viewer reads only because the repository is public: the API refuses the list (403), and
@@ -50,8 +50,7 @@ const ROLES: readonly ExactRole[] = [
   "maintain",
   "admin",
 ];
-const roleOf = (v: unknown): ExactRole =>
-  ROLES.includes(v as ExactRole) ? (v as ExactRole) : "read";
+const roleOf = (v: unknown): ExactRole => ROLES.find((r) => r === v) ?? "read";
 const rankOf = (r: ExactRole) => ROLES.indexOf(r);
 const KINDS: readonly SourceKind[] = ["owner", "org", "team", "direct"];
 const GROUPS: readonly {
@@ -65,41 +64,46 @@ const GROUPS: readonly {
 ];
 
 type Json = Record<string, unknown>;
-const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+/** A non-empty string, else undefined: the API's absent, null and "" are one state here. */
+const str = (v: unknown): string | undefined =>
+  typeof v === "string" && v !== "" ? v : undefined;
+const isJson = (v: unknown): v is Json => typeof v === "object" && v !== null;
 
-/** One collaborator as the API sends it; null for anything that isn't a person or an agent. */
-export function personOf(j: Json): Person | null {
+/** One collaborator as the API sends it; undefined for anything that isn't a person or an agent. */
+export function personOf(j: Json): Person | undefined {
   const login = str(j.login);
-  if (!login || (j.type !== "User" && j.type !== "Bot")) return null;
+  if (login === undefined || (j.type !== "User" && j.type !== "Bot"))
+    return undefined;
   // agent_owner is {login, type} (API.md).
-  const owner =
-    j.agent_owner && typeof j.agent_owner === "object"
-      ? str((j.agent_owner as Json).login)
-      : null;
-  const sources = (
-    Array.isArray(j.sources) ? (j.sources as Json[]) : []
-  ).flatMap((s): PersonSource[] => {
-    const kind =
-      s && KINDS.includes(s.kind as SourceKind) ? (s.kind as SourceKind) : null;
-    if (!kind) return [];
-    const role = str(s.role_name) ? roleOf(s.role_name) : undefined;
-    return [
-      {
-        kind,
-        ...(str(s.team) ? { team: str(s.team)! } : {}),
-        ...(role ? { role } : {}),
-      },
-    ];
-  });
+  const owner = isJson(j.agent_owner) ? str(j.agent_owner.login) : undefined;
+  const sources = (Array.isArray(j.sources) ? j.sources : []).flatMap(
+    (s: unknown): PersonSource[] => {
+      if (!isJson(s)) return [];
+      const kind = KINDS.find((k) => k === s.kind);
+      if (kind === undefined) return [];
+      const team = str(s.team);
+      const role =
+        str(s.role_name) !== undefined ? roleOf(s.role_name) : undefined;
+      return [
+        {
+          kind,
+          ...(team !== undefined ? { team } : {}),
+          ...(role !== undefined ? { role } : {}),
+        },
+      ];
+    },
+  );
   // Highest first, as the API promises; sorting again costs nothing and keeps the row right if it doesn't.
   sources.sort(
-    (a, b) => (b.role ? rankOf(b.role) : -1) - (a.role ? rankOf(a.role) : -1),
+    (a, b) =>
+      (b.role !== undefined ? rankOf(b.role) : -1) -
+      (a.role !== undefined ? rankOf(a.role) : -1),
   );
   const refs = Array.isArray(j.ref_patterns)
     ? (j.ref_patterns as unknown[]).filter(
         (x): x is string => typeof x === "string",
       )
-    : null;
+    : undefined;
   return {
     login,
     type: j.type,
@@ -127,36 +131,37 @@ export async function loadPeople(
   api: Api,
   repo: string,
   owner: string,
-  after: string | null,
+  after: string | undefined,
 ): Promise<PeoplePage> {
   let r: Awaited<ReturnType<Api["people"]>>;
   try {
-    r = await api.people(repo, after ? { after } : {});
+    r = await api.people(repo, after !== undefined ? { after } : {});
   } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 403) throw e;
     const own: Person = {
       login: owner,
       type: "User",
-      owner: null,
+      owner: undefined,
       role: "admin",
       sources: [{ kind: "owner" }],
-      refs: null,
+      refs: undefined,
     };
     return {
-      groups: groupPeople(after ? [] : [own]),
-      shown: after ? 0 : 1,
-      next: null,
+      groups: groupPeople(after !== undefined ? [] : [own]),
+      shown: after !== undefined ? 0 : 1,
+      next: undefined,
       trimmed: false,
       hidden: true,
     };
   }
   const people = (r.items as Json[])
     .map(personOf)
-    .filter((p): p is Person => p !== null);
+    .filter((p): p is Person => p !== undefined);
   return {
     groups: groupPeople(people),
     shown: people.length,
-    next: r.next,
+    // The API client speaks null for the last page; absence is undefined from here on.
+    next: r.next ?? undefined,
     trimmed: r.trimmed,
     hidden: false,
   };
