@@ -125,7 +125,7 @@ describe("batches: each consumer takes its configured batch whole", () => {
       ).toEqual([{ id: R0 + i }]);
 
     // Notify: a pushed event in each of the 100 tenants, three participants each, every one a
-    // reader (public repositories); each gets its notification.
+    // reader (public repositories); each gets its notification, and the actor its look.
     const out: Delivery[] = [];
     const pushes = Array.from({ length: N }, (_, i) =>
       ev(i, {
@@ -147,6 +147,7 @@ describe("batches: each consumer takes its configured batch whole", () => {
     const ne = envWith({ NOTIFY_DELIVER: sink(out) });
     for (const b of n.batches) await notifyConsumer(b, ne);
     expect(retried(n.messages)).toEqual([]);
-    expect(new Set(out.map((d) => `${d.event} ${d.login}`)).size).toBe(N * 3);
+    // Three participants' notifications and the actor's look (events/slots.ts) an event.
+    expect(new Set(out.map((d) => `${d.event} ${d.login}`)).size).toBe(N * 4);
   });
 });
