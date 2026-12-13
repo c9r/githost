@@ -1,12 +1,14 @@
 ---
 /**
  * A check run's annotation on lines of a file (an `::error` a workflow printed, a linter's
- * warning): the shared Flash, static, its level in words (color only repeats it), and the check
- * run it came from.
+ * warning): the shared Flash, static, its level in words (color only repeats it), the message with
+ * its `code` set as code, and then as meta its rule (the title: a linter's rule id), where, and the
+ * check run it came from.
  *
  * @example <CheckAnnotation annotation={a} />
  */
 import type { CheckAnnotation } from "../lib/api";
+import { inline } from "../lib/markdown";
 import Flash from "./Flash.astro";
 interface Props {
   annotation: CheckAnnotation;
@@ -15,8 +17,10 @@ const { annotation: a } = Astro.props;
 const variant = { failure: "danger", warning: "attention", notice: "default" } as const;
 const word = { failure: "Error", warning: "Warning", notice: "Notice" }[a.annotation_level];
 const lines = a.end_line > a.start_line ? `lines ${a.start_line}–${a.end_line}` : `line ${a.start_line}`;
+// Only inline code is drawn: a check's #12 or @name isn't this repository's reference or someone here.
+const message = inline(a.message).map((p) => (p.k === "code" ? { code: true, text: p.text } : { code: false, text: p.text }));
 ---
 <Flash variant={variant[a.annotation_level]} title={`${word}:`} live={false} class="check-annotation">
-  {a.title ? `${a.title}: ` : ""}<span class="prose">{a.message}</span>{" "}
-  <span class="small muted">({a.path}, {lines}, from <a href={a.check_run.html_url}>{a.check_run.name}</a>)</span>
+  <span class="prose">{message.map((p) => (p.code ? <code>{p.text}</code> : p.text))}</span>{" "}
+  <span class="small muted">{a.title && <><span class="nowrap">{a.title}</span> · </>}{a.path}, {lines} · from <a href={a.check_run.html_url}>{a.check_run.name}</a></span>
 </Flash>

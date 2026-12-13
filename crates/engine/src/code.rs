@@ -92,7 +92,7 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
                 None => api::log(&g, o)?,
             },
             "history" => Out::Json(200, history(&g, o)?),
-            "commit" => commit(&g, o)?,
+            "commit" => commit(cfg, &g, o)?,
             "contents" => contents(&g, o)?,
             "object" => object(&g, o)?,
             "blame" => blame(cfg, repo, &g, o)?,
@@ -437,9 +437,10 @@ pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: Obj
     Ok(json!({"files": files, "truncated": total > MAX_FILES, "totalFiles": total}))
 }
 
-/// `{oid}` → the commit (as `commits`) with `files` against its first parent (or the empty
-/// tree), capped like compare, and `stats`.
-fn commit(g: &gix::Repository, o: &Value) -> Res<Out> {
+/// `{oid, hl?}` → the commit (as `commits`) with `files` against its first parent (or the empty
+/// tree), capped like compare, and `stats`. `hl` (default false): each file's per-line
+/// highlighting tokens, as compare's files[] carry them.
+fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let Ok(c) = g.find_commit(id) else { return Ok(api::not_found("commit")) };
     let parent = match c.parent_ids().next() {
@@ -447,7 +448,8 @@ fn commit(g: &gix::Repository, o: &Value) -> Res<Out> {
         None => None,
     };
     let mut v = api::commit_json(&c)?;
-    let f = changed_files(g, parent, c.tree_id()?.detach(), None)?;
+    let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
+    let f = changed_files(g, parent, c.tree_id()?.detach(), hl.as_mut())?;
     let (add, del) = sums(&f["files"]);
     v["stats"] = json!({"additions": add, "deletions": del, "total": add + del});
     v["files"] = f["files"].clone();

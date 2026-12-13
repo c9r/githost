@@ -170,6 +170,12 @@ const safe = (u: string | null) => (u && (u.startsWith("/") || /^https?:\/\//.te
   /* One column of names: every state cell at least as wide as the widest word, "in progress". */
   .check-row > :global(.state:first-child) { min-width: 6.75rem; }
   .check-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; font-weight: var(--fw-medium); }
+  /* Beside each other (wider than a phone), a list's rows share columns: the state as wide as its
+     widest ("success · not counted"), so every name starts on one line whatever its state says. */
+  @media (min-width: 48rem) {
+    .checks-req-list, :global(.checks .box-rows) { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto auto; }
+    .check-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; }
+  }
   .check-side { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
   .check-void { color: var(--fg-attention); font-weight: var(--fw-normal); }
   .check-by { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1); }
