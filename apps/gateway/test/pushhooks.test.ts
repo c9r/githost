@@ -10,6 +10,7 @@ import {
   specHeader,
   type JudgeInput,
 } from "../src/pushhooks/push";
+import { writeJudged } from "../src/pushhooks/write";
 import type {
   EngineChange,
   EngineHooks,
@@ -468,6 +469,35 @@ describe("push hooks", () => {
     expect(refMatches("refs/heads/release-*", "refs/heads/release-1.2")).toBe(
       true,
     );
+  });
+});
+
+describe("write routes", () => {
+  it("judge a commit only when something could judge it", async () => {
+    const main = "refs/heads/main";
+    // No registration: only a commit that could register hooks (.githost/ on the default branch).
+    expect(writeJudged(null, main, main, ["src/a.ts"])).toBe(false);
+    expect(writeJudged(null, main, main, [".githost/register.ts"])).toBe(true);
+    expect(writeJudged(null, main, undefined, [".githost/config"])).toBe(true);
+    expect(writeJudged(null, "refs/heads/x", main, [".githost/config"])).toBe(
+      false,
+    );
+    // A hook on one branch: that branch only; never the merge queue's or a tag.
+    const { reg } = await registered(
+      `export function register(on) { on("push", { ref: ["refs/heads/release-*"] }, () => null); }`,
+      false,
+    );
+    expect(writeJudged(reg, "refs/heads/release-1", main, ["a"])).toBe(true);
+    expect(writeJudged(reg, main, main, ["a"])).toBe(false);
+    expect(writeJudged(reg, "refs/tags/release-1", main, ["a"])).toBe(false);
+    // A built-in covers every branch.
+    const kc = await registered(KEEP_ONLY);
+    expect(writeJudged(kc.reg, "refs/heads/any", main, ["a"])).toBe(true);
+    expect(
+      writeJudged(kc.reg, "refs/heads/gh-readonly-queue/main/pr-1", main, [
+        "a",
+      ]),
+    ).toBe(false);
   });
 });
 

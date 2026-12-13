@@ -52,6 +52,7 @@ pub fn handle(cfg: &Cfg, repo: &str, action: &str, body: &[u8]) -> Out {
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             "dirs" => super::mirror::dirs(&g, o)?,
             "tree-delta" => super::mirror::tree_delta(&g, o)?,
+            "push-hooks" => push_hooks(&g, o)?,
             _ => Out::Json(404, json!({"error": "not found"})),
         })
     })() {
@@ -852,4 +853,38 @@ mod tests {
         assert_eq!(v["rebase"]["state"], "unavailable");
         assert!(v["rebase"]["reason"].as_str().unwrap_or("").contains("commits to rebase"));
     }
+}
+
+/// Push hooks for the host's own commits (the gateway's write routes: Repo.commitFiles, merges):
+/// the change lists receive-pack computes in its check (pushhooks.rs), for refs the host is about
+/// to move. Body: `{packs, spec?, commands: [[ref, old, new]], head?: [ref, tip]}`, where `spec` is
+/// the `x-githost-hooks` value and `head` the default branch (what a new branch is compared
+/// against, and whose `.githost/` change registers hooks). Answers `pushhooks::Answer`.
+fn push_hooks(g: &gix::Repository, o: &Value) -> Res<Out> {
+    use super::pushhooks as ph;
+    let spec = match o.get("spec").and_then(Value::as_str).map(ph::Spec::parse) {
+        None => None,
+        Some(Ok(s)) => Some(s),
+        Some(Err(e)) => return Ok(Out::Json(400, json!({"error": e}))),
+    };
+    let commands: Vec<(String, String, String)> = serde_json::from_value(o.get("commands").cloned().unwrap_or(Value::Null))?;
+    if commands.len() > ph::REFS {
+        return Ok(Out::Json(422, json!({"error": format!("at most {} refs", ph::REFS)})));
+    }
+    let head_name = o.get("head").and_then(|h| h.get(0)).and_then(Value::as_str);
+    let head_tip = o.get("head").and_then(|h| h.get(1)).and_then(Value::as_str).and_then(|t| ObjectId::from_hex(t.as_bytes()).ok());
+    let db = &g.objects;
+    let mut a = ph::Answer::default();
+    if let Some(spec) = spec {
+        let w = ph::wants(&commands, head_name.zip(head_tip));
+        let n = spec.m.len() as u16;
+        let names: Vec<String> = w.iter().map(|w| w.name.clone()).collect();
+        // As in receive: a fault refuses nothing by itself; the gateway fails closed on a cut.
+        a.refs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ph::changes(db, &spec, w)))
+            .unwrap_or_else(|_| names.into_iter().map(|name| ph::RefChanges { name, changes: Vec::new(), cut: (0..n).collect() }).collect());
+    }
+    if let Some((name, old, new)) = super::default_update(&commands, head_name) {
+        a.githost = ph::githost(db, &name, old, new);
+    }
+    Ok(Out::Json(200, serde_json::to_value(&a)?))
 }

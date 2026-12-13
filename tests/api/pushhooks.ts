@@ -58,6 +58,7 @@ export async function pushHooks(t: Helpers) {
   const {
     check,
     ok,
+    call,
     git,
     sh,
     eq,
@@ -326,6 +327,124 @@ export async function pushHooks(t: Helpers) {
         ),
         "attributed",
       );
+    },
+  );
+
+  // Write routes (pushhooks/write.ts): a commit the host makes is judged as a push of it would be.
+  const V3 = `/api/v3/repos/acceptance/${R}`;
+  const tipOf = async () =>
+    (
+      await ok<{ commit: { sha: string } }>("GET", `${V3}/branches/main`, {
+        auth: bearer(writer),
+      })
+    ).commit.sha;
+  const files = async (
+    who: { token: string },
+    edits: Record<string, unknown>[],
+  ) =>
+    call<{ message?: string }>("POST", `${V3}/files`, {
+      auth: bearer(who),
+      body: {
+        branch: "main",
+        expect: await tipOf(),
+        message: "via the API",
+        edits,
+      },
+    });
+  await check(
+    "push hooks judge write routes: deleting an issue through the files API is refused by keep-comments",
+    async () => {
+      const r = await files(writer, [{ path: "issues/2.md", delete: true }]);
+      eq(r.status, 422, r.text);
+      expect(
+        /githost's keep-comments \(built in\) refused refs\/heads\/main:\n {2}issues\/2\.md: .*deleted: true/.test(
+          r.json.message ?? "",
+        ),
+        r.text,
+      );
+    },
+  );
+  await check(
+    "push hooks judge write routes: a program hook refuses a files-API commit, naming itself",
+    async () => {
+      const r = await files(writer, [
+        { path: `notes/api-${Date.now()}.md`, content: "undated\n" },
+      ]);
+      eq(r.status, 422, r.text);
+      expect(
+        /register\.ts's hook noteDated refused refs\/heads\/main:\n {2}notes\/api-\d+\.md: start a note/.test(
+          r.json.message ?? "",
+        ),
+        r.text,
+      );
+      const fine = await files(writer, [
+        {
+          path: `notes/api-${Date.now()}.md`,
+          content: "*(writer, 2026-12-13)*\nok\n",
+        },
+      ]);
+      eq(fine.status, 201, fine.text);
+    },
+  );
+  await check(
+    "push hooks judge write routes: MCP commit_files can't delete an issue either",
+    async () => {
+      const r = await call<{
+        result?: { isError?: boolean; content?: { text: string }[] };
+      }>("POST", "/mcp", {
+        auth: bearer(writer),
+        headers: { accept: "application/json, text/event-stream" },
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "commit_files",
+            arguments: {
+              repo: `acceptance/${R}`,
+              branch: "main",
+              expect: await tipOf(),
+              message: "delete via MCP",
+              edits: [{ path: "issues/2.md", delete: true }],
+            },
+          },
+        },
+      });
+      const text =
+        r.json.result?.content?.map((c) => c.text).join("\n") ?? r.text;
+      expect(r.json.result?.isError === true, text);
+      expect(
+        /keep-comments \(built in\) refused refs\/heads\/main/.test(text),
+        text,
+      );
+    },
+  );
+  await check(
+    "push hooks judge write routes: .githost/register.ts through the files API is an admin's",
+    async () => {
+      const w = await files(writer, [
+        { path: ".githost/register.ts", content: `${REGISTER}// a writer's\n` },
+      ]);
+      eq(w.status, 422, w.text);
+      expect(
+        /only a repository admin can change the hooks/.test(
+          w.json.message ?? "",
+        ),
+        w.text,
+      );
+      const a = await files(admin, [
+        { path: ".githost/register.ts", content: `${REGISTER}// an admin's\n` },
+      ]);
+      eq(a.status, 201, a.text);
+      const got = await ok<Runs>("GET", `${V3}/push-hooks`, {
+        auth: bearer(admin),
+      });
+      eq(
+        got.registration?.hooks.map((h) => h.name),
+        ["noteDated", "echo", "thrower"],
+        "registered from the API commit",
+      );
+      await git(wd, "pull", "-q", "--rebase", "origin", "main");
     },
   );
 
