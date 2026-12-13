@@ -275,6 +275,8 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
           name: job.enqueuer.name,
           email: `${job.enqueuer.name}@githost`,
           author: { name: job.author, email: `${job.author}@githost` },
+          // The host's clock (the ref log's and events'), not the engine machine's.
+          now: Math.floor(Date.now() / 1000),
         }),
       },
     );

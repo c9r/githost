@@ -464,7 +464,7 @@ pub(crate) fn diff(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     Ok(Out::Json(200, v))
 }
 
-/// `{key, ours, theirs, method?, fastForward?, dryRun, message, name, email, author?: {name, email}}`
+/// `{key, ours, theirs, method?, fastForward?, dryRun, message, name, email, author?: {name, email}, now?}`
 /// → `{method, oid, conflicts, conflictCommit?, commits?, pack?: {key, objects, bytes}, commit?}`; the pack is
 /// stored in R2 under `key`. `method` in: "merge" (default), "squash", "rebase" (see `merge.rs`).
 /// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
@@ -483,7 +483,7 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         message: s(o, "message", if method == Method::Squash { "Squash" } else { "Merge" }),
         merger: Who { name: s(o, "name", "githost"), email: s(o, "email", "githost@githost") },
         author,
-        now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64,
+        now: new_commit_time(o)?,
         write: !dry,
         sessions: o.get("sessions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).take(20).map(str::to_owned).collect()).unwrap_or_default(),
     };
@@ -524,6 +524,16 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
 /// Store the objects reachable from `tip` and not from `common` as a pack: in R2 under the
 /// request's `key` (never in a response: bounded bodies), and in the cache under the same key, so
 /// the cache matches the gateway's pack list. → `{key, objects, bytes}`.
+/// A new commit's time, seconds since the epoch: the caller's `now` when it sends one (the gateway
+/// does, so its commits carry the host's clock, the one its ref log and events record), else this
+/// machine's.
+fn new_commit_time(o: &Value) -> Res<i64> {
+    match o.get("now").and_then(Value::as_i64) {
+        Some(t) => Ok(t),
+        None => Ok(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64),
+    }
+}
+
 fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectId]) -> Res<Value> {
     let key = o.get("key").and_then(Value::as_str).ok_or("key required")?;
     if !super::valid_key(key, repo) {
@@ -691,7 +701,7 @@ fn suggest(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
         .map(|a| a.iter().filter_map(|c| Some(Who { name: s(c, "name")?, email: s(c, "email")? })).collect())
         .unwrap_or_default();
     let message = s(o, "message").unwrap_or("Apply suggestions from code review".into());
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+    let now = new_commit_time(o)?;
     match apply(&g, head, &edits, &message, &by, &co, now)? {
         Applied::Conflict { path, reason } => Ok(Out::Json(409, json!({"error": "conflict", "path": path, "reason": reason}))),
         Applied::Commit(c) => {
