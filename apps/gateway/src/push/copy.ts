@@ -55,6 +55,10 @@ export function whyOf(s: Pick<Settled, "reason" | "actor" | "change">): string {
     }
     case "decision":
       return "Decision needed";
+    case "next":
+      return "You're next";
+    case "goal_closed":
+      return "Goal closed: confirm it";
     case "subscribed":
     case "manual":
       return "Subscribed";
@@ -98,8 +102,9 @@ export function changeOf(c: Change, reason: string): string | undefined {
         ? `${c.paths[0]} changed`
         : // A watch's why already names the directory ("Watching launch/").
           `${c.total} files changed${reason === "watch" ? "" : under(commonDir(c.paths))}`;
-    case "board":
-      return `moved to ${c.to}`;
+    case "next":
+      if (c.on && reason === "next") return undefined;
+      return c.on ? "you're next" : "no longer next";
     case "event":
       return c.reason.replace(/_/g, " ");
   }
