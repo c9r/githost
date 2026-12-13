@@ -25,12 +25,18 @@
     "test:ui": "node tests/ui/run.mjs --serve --all-pages",
     "ui:rule": "node tests/ui/run.mjs --serve --rule all",
     "ui:baselines": "node tests/ui/run.mjs --serve --update",
-    "ui:same": "node scripts/ui-same.ts"
+    "ui:same": "node scripts/ui-same.ts",
+    "lint": "oxlint",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
   },
   "devDependencies": {
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
     "@types/node": "24.19.5",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
     "pixelmatch": "^7.2.0",
     "playwright-core": "^1.65.2",
     "pngjs": "^7.0.0",
