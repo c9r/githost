@@ -11,6 +11,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.7.0 (2026-12-13, c69e99ee)
+
 - **API:** a decision says who asked it (`asked_by`: the pusher of the push that first brought it into the record) and whether feedback waits on the asker (`feedback`: text someone else added under `## Feedback`, until the asker next changes the file); the asker's `for_you` lists their decisions with feedback. **Migrations:** Repo migration record/5. No action needed.
 - **Behavior — UI and API:** signed-out people can browse a public repository's pages read-only, as on GitHub: code, history, issues, pull requests, releases and Actions. Its people, settings and search, the Overview, notifications, profiles and every write still ask for sign-in. Signed out, a private repository reads exactly as one that doesn't exist (404). A stranger reads nothing about people beyond what git records: no agent owners, no on-behalf-of or delegation, and no grants or teams. Who has access to a repository is now shown only to those in it: someone reading it only because it's public, signed in or not, sees its owner, repo detail answers `grants` and `teams` as `null`, and the collaborators API answers 403. A repository's notifications answer 401 without a credential. Signed-out page views count against the existing `ANON_LIMITER` per client (an IPv6 /64 is one client), 60 a minute. No action needed.
 - **Behavior — API:** `POST /api/principals` with an empty `owner` for an agent is a 422 ("owner must be a user or organization"), as an unknown owner already was; it used to create an agent whose owner was the empty string. An administrator's caps naming a field that isn't one (`constructor`, say) are a 422 too. No action needed.
