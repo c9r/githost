@@ -59,11 +59,10 @@ export function scan(): Flag[] {
       // the length, so offsets stay true.
       let src = code;
       for (let pass = 0; pass < 6; pass++) {
-        let found = false as boolean;
-        src = src.replace(
+        // A matched block always comes back as spaces, so nothing changed means nothing matched.
+        const next = src.replace(
           /([^{};]*)\{([^{}]*)\}/g,
           (all: string, prelude: string, body: string, at: number) => {
-            found = true;
             const flat = body.replace(/\/\*[\s\S]*?\*\//g, "");
             if (
               INLINE.test(flat) &&
@@ -90,7 +89,8 @@ export function scan(): Flag[] {
             return " ".repeat(all.length);
           },
         );
-        if (!found) break;
+        if (next === src) break;
+        src = next;
       }
     }
   }
