@@ -25,7 +25,7 @@ async function call(
     body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
-  return { status: r.status, json: text ? parseJson(text) : null, text };
+  return { status: r.status, json: text === "" ? null : parseJson(text), text };
 }
 async function ok(
   method: string,
@@ -43,8 +43,17 @@ function field(v: Json, k: string): Json | undefined {
   assert(isJsonObject(v), `not an object: ${JSON.stringify(v)}`);
   return v[k];
 }
+/** A string or number field, as text for a path or a header. */
+function text(v: Json, k: string): string {
+  const x = field(v, k);
+  assert(
+    typeof x === "string" || typeof x === "number",
+    `${k}: ${JSON.stringify(x)}`,
+  );
+  return String(x);
+}
 async function user(login: string): Promise<string> {
-  return `Bearer ${String(field(await ok("POST", "/api/users", { login }), "token"))}`;
+  return `Bearer ${text(await ok("POST", "/api/users", { login }), "token")}`;
 }
 
 describe("forStranger", () => {
@@ -113,7 +122,7 @@ describe("a stranger on a public repository", () => {
     );
     await ok(
       "PATCH",
-      `/api/v3/users/st-triage/repository_invitations/${String(field(inv, "id"))}`,
+      `/api/v3/users/st-triage/repository_invitations/${text(inv, "id")}`,
       undefined,
       ina,
     );
@@ -128,14 +137,14 @@ describe("a stranger on a public repository", () => {
       },
       ina,
     );
-    const bot = `Bearer ${String(field(minted, "token"))}`;
+    const bot = `Bearer ${text(minted, "token")}`;
     const issue = await ok(
       "POST",
       "/api/v3/repos/st-ina/site/issues",
       { title: "t" },
       ina,
     );
-    const n = String(field(issue, "number"));
+    const n = text(issue, "number");
     await ok(
       "POST",
       `/api/v3/repos/st-ina/site/issues/${n}/comments`,
@@ -195,14 +204,14 @@ describe("a signed-in outsider on a public repository", () => {
     );
     await ok(
       "PATCH",
-      `/api/v3/user/repository_invitations/${String(field(inv, "id"))}`,
+      `/api/v3/user/repository_invitations/${text(inv, "id")}`,
       undefined,
       rdr,
     );
     const detail = (who: string) =>
       ok("GET", "/api/repos/so-org%2Flib", undefined, who);
     const names = (v: Json | undefined) =>
-      Array.isArray(v) ? v.map((g) => String(field(g, "name"))) : v;
+      Array.isArray(v) ? v.map((g) => text(g, "name")) : v;
 
     // The outsider reads the repository but not its access lists.
     const o = await detail(out);

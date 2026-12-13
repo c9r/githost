@@ -5084,6 +5084,15 @@ try {
         !priv.html.includes("atlas"),
         "the 404 names the private repository",
       );
+      // The budget's growth check asks every URL again signed in after the worst case: ask these
+      // signed in now too, so "before" is the signed-in cost and not the cheaper signed-out one.
+      for (const path of [
+        "/acceptance/atlas/issues",
+        "/acceptance/no-such-repo/issues",
+        `${R}/people`,
+        R,
+      ])
+        await b.get(path);
 
       // People, settings, search, the Overview, notifications and every write ask for sign-in.
       for (const path of [

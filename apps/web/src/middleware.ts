@@ -119,7 +119,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // Signed out, a repository's page: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own).
   const read =
-    !ctx.locals.me && !isPublic && repositoryRead(ctx.request.method, path);
+    ctx.locals.me === null &&
+    !isPublic &&
+    repositoryRead(ctx.request.method, path);
   if (read) {
     try {
       await ctx.locals.api.anonymousPageView(
