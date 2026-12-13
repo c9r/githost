@@ -379,7 +379,10 @@ try {
   const holdClock = async (): Promise<void> => {
     await fetch(`${BASE}/api/dev/clock`, {
       method: "PUT",
-      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify({ at: SEED_NOW }),
     });
   };
