@@ -571,10 +571,11 @@ export class Inbox extends DurableObject<Env> {
   /** Subscribe a device, or update the one with this address; "full" past MAX_DEVICES. */
   putDevice(
     address: Address,
-    name: string,
+    name: string | undefined,
     quiet: Quiet | undefined,
+    renews?: string | undefined,
   ): Device | "full" {
-    return putDevice(this.sql, address, name, quiet, Date.now());
+    return putDevice(this.sql, address, name, quiet, Date.now(), renews);
   }
 
   updateDevice(

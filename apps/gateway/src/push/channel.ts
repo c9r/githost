@@ -114,10 +114,15 @@ export function vapidOf(env: Env): Vapid | undefined {
   };
   if (typeof k.publicKey !== "string" || typeof k.privateKey !== "string")
     throw new Error("VAPID_KEYS: expected {publicKey, privateKey}");
+  // RFC 8292 §2.1: a mailto: or https: contact, and push services refuse anything else. By
+  // default the instance's own origin, when it is https; otherwise a mailto: at its host.
+  const origin = new URL(env.PUBLIC_ORIGIN ?? "https://githost.invalid");
   const subject =
     env.VAPID_SUBJECT !== undefined && env.VAPID_SUBJECT !== ""
       ? env.VAPID_SUBJECT
-      : `${env.PUBLIC_ORIGIN ?? "https://githost.invalid"}/`;
+      : origin.protocol === "https:"
+        ? `${origin.origin}/`
+        : `mailto:githost@${origin.hostname}`;
   return { publicKey: k.publicKey, privateKey: k.privateKey, subject };
 }
 
@@ -170,14 +175,17 @@ export const webPush: Channel = {
     let res: Response;
     try {
       res = await fetch(req, { redirect: "manual" });
-    } catch {
+    } catch (e) {
+      console.warn(`push to ${new URL(sub.endpoint).host} failed: ${String(e)}`);
       return { kind: "retry", after: now + 60_000 };
     }
     await res.body?.cancel();
     if (res.status >= 200 && res.status < 300) return { kind: "sent" };
     if (res.status === 404 || res.status === 410) return { kind: "gone" };
-    if (res.status === 429 || res.status >= 500)
+    if (res.status === 429 || res.status >= 500) {
+      console.warn(`push to ${new URL(sub.endpoint).host}: ${res.status}, retrying`);
       return { kind: "retry", after: retryAfter(res, now) };
+    }
     return { kind: "refused", status: res.status };
   },
 };

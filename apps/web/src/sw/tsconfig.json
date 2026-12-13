@@ -1,0 +1,13 @@
+{
+  // The service worker: a worker global, not the DOM, so its own lib (src/sw/sw.ts).
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "webworker"],
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["sw.ts"]
+}

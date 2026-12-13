@@ -1,0 +1,227 @@
+---
+import Button from "../../components/Button.astro";
+import Confirm from "../../components/Confirm.astro";
+import Flash from "../../components/Flash.astro";
+import Icon from "../../components/Icon.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Time from "../../components/Time.astro";
+import ThisDevice from "../../islands/ThisDevice";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { ApiError, type PushDevice } from "../../lib/api";
+import { settingsPath } from "../../lib/format";
+import { flash } from "../../lib/page";
+
+// Settings › Notifications: where a person's notifications reach them. This device (turn
+// notifications on), every device with its quiet hours, a test and Remove; Watching is its own
+// page, linked here. Everything works as plain forms; only turning on needs the browser, so only
+// that is an island (islands/ThisDevice.tsx). docs/api/push.md has the API behind it.
+
+const { api } = Astro.locals;
+const here = settingsPath("notifications");
+const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = str(form, "action");
+  const id = str(form, "id");
+  const name = str(form, "name");
+  try {
+    if (action === "subscribe") {
+      let subscription: unknown;
+      try {
+        subscription = JSON.parse(str(form, "subscription"));
+      } catch {
+        return Astro.redirect(withQ({ failed: "The browser didn't give a subscription. Try again." }), 303);
+      }
+      const d = await api.addPushDevice({ subscription, name: name !== "" ? name : "This device" });
+      return Astro.redirect(withQ({ done: `Notifications are on for ${d.name}.` }), 303);
+    }
+    if (action === "save" && id !== "") {
+      const quiet = form.get("quiet") === "on";
+      const zone = str(form, "zone");
+      const d = await api.updatePushDevice(id, {
+        ...(name !== "" ? { name } : {}),
+        quiet_hours: quiet ? { start: str(form, "start"), end: str(form, "end"), time_zone: zone !== "" ? zone : "UTC" } : null,
+      });
+      return Astro.redirect(withQ({ done: `Saved ${d.name}.` }), 303);
+    }
+    if (action === "test" && id !== "") {
+      const r = await api.testPushDevice(id);
+      const msg =
+        r.result === "sent"
+          ? `Sent a test to ${name}. It should appear within a few seconds.`
+          : r.result === "gone"
+            ? `${name} no longer takes notifications (the browser unsubscribed), so it was removed.`
+            : `${name}'s push service didn't take the test. Try again in a minute.`;
+      return Astro.redirect(withQ(r.result === "sent" || r.result === "gone" ? { done: msg } : { failed: msg }), 303);
+    }
+    if (action === "remove" && id !== "") {
+      await api.removePushDevice(id);
+      return Astro.redirect(withQ({ done: `Removed ${name}. It gets no more notifications.` }), 303);
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
+  }
+}
+
+let devices: PushDevice[];
+let enabled: boolean;
+let key: string | null;
+let max: number;
+let watches: number;
+try {
+  const [info, list, w] = await Promise.all([api.pushInfo(), api.pushDevices(), api.myWatches()]);
+  devices = list;
+  enabled = info.enabled;
+  key = info.application_server_key;
+  max = info.max_devices;
+  watches = w.length;
+} catch (e) {
+  if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
+  throw e;
+}
+const note = flash(Astro.url);
+const editing = devices.find((d) => d.id === Astro.url.searchParams.get("edit"));
+const confirming =
+  Astro.url.searchParams.get("confirm") === "remove" ? devices.find((d) => d.id === Astro.url.searchParams.get("id")) : undefined;
+const mobile = (d: PushDevice) => /iphone|ipad|android|phone|pixel|galaxy/i.test(d.name);
+---
+<SettingsLayout title="Notifications" current="notifications">
+  <PageHeader title="Notifications">
+    <Fragment slot="description">
+      Where your notifications reach you. githost pushes once a subject settles, one notification per subject, only for reasons that are yours, and never in a device's quiet hours. Reading it anywhere clears it everywhere.
+    </Fragment>
+  </PageHeader>
+
+  <div class="stack-lg">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    <section aria-labelledby="this-h" class="set-sec">
+      <div class="set-head"><h2 id="this-h">This device</h2></div>
+      <div class="set-sheet">
+        <div class="set-body">
+          {!enabled || key === null ? (
+            <p class="set-row-d">Push notifications aren't set up on this instance yet. Whoever runs it turns them on with a VAPID key (<a href="/docs/selfhost/push">how</a>). Your notifications are still in your <a href="/notifications">inbox</a>.</p>
+          ) : devices.length >= max ? (
+            <p class="set-row-d">You have {max} devices, the most githost keeps. Remove one below to add this one.</p>
+          ) : (
+            <ThisDevice client:load applicationServerKey={key} action={here} />
+          )}
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="devices-h" class="set-sec">
+      <div class="set-head">
+        <h2 id="devices-h">Devices</h2>
+        {devices.length > 0 && <p class="set-count">{devices.length} of {max}</p>}
+      </div>
+      <div class="set-sheet">
+        {devices.length === 0 ? (
+          <p class="set-empty"><Icon name="device-mobile" /> No devices yet. Turn on notifications above, on each phone or computer you want them on.</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="devices-h">
+            {devices.map((d) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <span class="set-icon" aria-hidden="true"><Icon name={mobile(d) ? "device-mobile" : "device-desktop"} /></span>
+                    <div class="set-row-main">
+                      <p class="set-row-h">{d.name}</p>
+                      <p class="set-row-d">
+                        {d.last_used_at !== null ? <>Last used <Time at={Date.parse(d.last_used_at)} /></> : "Not used yet"}
+                        {" · "}
+                        {d.quiet_hours !== null ? <>Quiet {d.quiet_hours.start}–{d.quiet_hours.end} <span class="dev-zone">({d.quiet_hours.time_zone})</span></> : "No quiet hours"}
+                      </p>
+                    </div>
+                  </div>
+                  {editing !== d && confirming !== d && (
+                    <div class="set-row-side dev-actions">
+                      <form method="post" action={here}>
+                        <input type="hidden" name="id" value={d.id} />
+                        <input type="hidden" name="name" value={d.name} />
+                        <Button type="submit" size="sm" name="action" value="test" aria-label={`Send a test to ${d.name}`}>Send a test</Button>
+                      </form>
+                      <Button size="sm" href={withQ({ edit: d.id })} aria-label={`Edit ${d.name}`}>Edit</Button>
+                      <Button size="sm" href={withQ({ confirm: "remove", id: d.id })} aria-label={`Remove ${d.name}`}>Remove…</Button>
+                    </div>
+                  )}
+                </div>
+                {editing === d && (
+                  <form method="post" action={here} class="dev-edit" aria-label={`Edit ${d.name}`}>
+                    <input type="hidden" name="id" value={d.id} />
+                    <div class="field">
+                      <label for="dev-name">Name</label>
+                      <input id="dev-name" name="name" type="text" required maxlength="60" value={d.name} autocomplete="off" />
+                    </div>
+                    <fieldset class="dev-quiet">
+                      <legend>Quiet hours</legend>
+                      <label class="dev-check"><input type="checkbox" name="quiet" checked={d.quiet_hours !== null} /> No notifications on this device between</label>
+                      <div class="dev-times">
+                        <label for="dev-start" class="sr-only">From</label>
+                        <input id="dev-start" name="start" type="time" value={d.quiet_hours?.start ?? "22:00"} />
+                        <span aria-hidden="true">and</span>
+                        <label for="dev-end" class="sr-only">Until</label>
+                        <input id="dev-end" name="end" type="time" value={d.quiet_hours?.end ?? "07:00"} />
+                      </div>
+                      <input type="hidden" name="zone" value={d.quiet_hours?.time_zone ?? ""} data-browser-zone />
+                      <span class="hint">In the device's time zone{d.quiet_hours !== null ? <>, {d.quiet_hours.time_zone}</> : ", this browser's"}. What settles meanwhile arrives when they end, one notification per subject.</span>
+                    </fieldset>
+                    <div class="dev-foot">
+                      <Button href={here}>Cancel</Button>
+                      <Button type="submit" variant="primary" name="action" value="save">Save</Button>
+                    </div>
+                  </form>
+                )}
+                {confirming === d && (
+                  <Confirm id="remove" title={`Remove “${d.name}”?`} action={here} value="remove" confirm="Yes, remove it" cancel={here}>
+                    It gets no more notifications. To have them there again, turn them on from that device.
+                    <Fragment slot="fields">
+                      <input type="hidden" name="id" value={d.id} />
+                      <input type="hidden" name="name" value={d.name} />
+                    </Fragment>
+                  </Confirm>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+
+    <section aria-labelledby="watch-h" class="set-sec">
+      <div class="set-head"><h2 id="watch-h">Watching</h2></div>
+      <div class="set-sheet">
+        <div class="set-row">
+          <div class="set-who">
+            <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
+            <div class="set-row-main">
+              <p class="set-row-h">{watches === 0 ? "You aren't watching any paths" : watches === 1 ? "1 watch" : `${watches}${watches >= 100 ? "+" : ""} watches`}</p>
+              <p class="set-row-d">Paths you hear about when someone else changes them.</p>
+            </div>
+          </div>
+          <div class="set-row-side"><Button size="sm" href={settingsPath("watching")}>Manage watches</Button></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</SettingsLayout>
+<script>
+  // Quiet hours are kept in the device's own time zone; a device that has none yet takes this browser's.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  for (const el of document.querySelectorAll<HTMLInputElement>("input[data-browser-zone]")) if (el.value === "") el.value = zone;
+</script>
+<style>
+  .dev-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
+  .dev-zone { color: var(--fg-muted); }
+  .dev-edit { display: grid; gap: var(--space-4); padding: var(--space-4); border-top: 1px solid var(--border-muted); }
+  .dev-quiet { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+  .dev-quiet legend { font-weight: var(--fw-semibold); padding: 0; margin-bottom: var(--space-2); }
+  .dev-check { display: flex; gap: var(--space-2); align-items: center; }
+  .dev-times { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+  .dev-foot { display: flex; gap: var(--space-2); justify-content: flex-end; }
+  :global(.device-on) { display: grid; gap: var(--space-3); justify-items: start; }
+  :global(.device-on .field) { width: min(100%, 20rem); }
+</style>

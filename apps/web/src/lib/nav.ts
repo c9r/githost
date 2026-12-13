@@ -399,6 +399,13 @@ export function userSettingsNav(
       enabled: true,
     },
     {
+      key: "notifications",
+      label: "Notifications",
+      icon: "device-mobile",
+      href: settingsPath("notifications"),
+      enabled: true,
+    },
+    {
       key: "sign-in",
       label: "Sign-in methods",
       icon: "shield-lock",

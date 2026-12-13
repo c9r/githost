@@ -14,6 +14,7 @@
 // - GET /messages/:id → what reached that subscription, oldest first
 // - POST /gone/:id → the subscription answers 410 from now on (the browser unsubscribed)
 // - GET /stats → {received}: pushes taken (any answer), for counting subrequests
+// - GET /refusals → why each refused push was refused
 
 import {
   createServer,
@@ -74,6 +75,8 @@ export class PushService {
   private subs = new Map<string, Sub>();
   private next = 1;
   received = 0;
+  /** Why each refused push was refused, newest last (GET /refusals). */
+  refusals: string[] = [];
 
   readonly origin: string;
   constructor(origin: string) {
@@ -130,8 +133,13 @@ export class PushService {
       return Response.json({ received: this.received });
     if (req.method === "POST" && route === "push" && id !== undefined) {
       this.received++;
-      return this.push(id, req);
+      const r = await this.push(id, req);
+      if (r.status >= 400)
+        this.refusals.push(`${id}: ${r.status} ${await r.clone().text()}`);
+      return r;
     }
+    if (req.method === "GET" && route === "refusals")
+      return Response.json(this.refusals);
     return fail(404, "no such route");
   }
 
@@ -300,6 +308,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   const server = createServer((req, res) => {
     serve(req, res).catch((e: unknown) => {
+      console.error(`push service: ${req.method} ${req.url}: ${String(e)}`);
       res.writeHead(500);
       res.end(String(e));
     });
