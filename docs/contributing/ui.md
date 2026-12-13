@@ -388,6 +388,13 @@ clipped, so its menus still open out. The gate's `squareRule` flags any sheet th
 the parts of a whole (steps joined edge to edge, a full-bleed bar) and controls, which keep their
 own radius.
 
+A control's words sit in its middle: the middle of their cap height is the middle of the box inside
+its border. Centering the line box isn't the same thing (a font's ascent is taller than its
+descent), and a fixed height over a short line rides the words to the top. The gate's
+`centerRule` measures every painted control (a border, or a fill of its own) on one line against the
+font's own metrics, and flags one more than 1.5px off. Layout is in CSS pixels, so what it reads at
+1x holds at 2x and 3x.
+
 **Spacing.** Every padding, margin and gap is one of the levels in `tokens.css`: `--space-pair` (an
 icon and its own word), `--space-inline` (between things in a line), `--pad-row` (inside a row, which
 centers its content), `--pad-sheet` (a sheet's head, body and foot), `--gap-rows` (between items in a
