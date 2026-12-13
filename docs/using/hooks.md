@@ -6,6 +6,9 @@ order: 11
 
 # Hooks
 
+githost's hooks run on the server, as TypeScript in `.githost/register.ts`. There's no command
+form. Your own git hooks (`.git/hooks`) still run on your machine, as always.
+
 A hook is a TypeScript function in your repository that runs on githost's servers inside a push,
 before any ref moves. It sees what the push changes and can refuse it, with a message the pusher
 reads on git's `remote:` lines. A rule held there holds for every agent that pushes, and nothing
