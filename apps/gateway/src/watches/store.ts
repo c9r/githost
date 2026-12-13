@@ -17,7 +17,12 @@
 //   unread; an unread one only widens its range and paths, keeping its time. So a watch rings
 //   once and then holds until its thread is read, whatever marks it read (PATCH thread, PUT
 //   /notifications), with no read-back to this DO.
+// - Reordering is quiet: an issue file (the record's issue index) whose change touched only the
+//   board's order key (`board.order`, e.g. rank) rings no watch, so a board drag that reorders
+//   cards is heard by nobody, while a move to another column rings as any edit does. The step
+//   waits (≤ QUIET_WAIT_MS) for the index to read the push, which tells it which keys changed.
 import type { Emit, Pusher } from "../overlap/store";
+import { hasIssueFiles, issuesTip, reorderedOnly } from "../repo/record";
 import { ZERO_ID } from "../wire";
 
 /** Globs one watch holds at most. */
@@ -32,6 +37,8 @@ const PENDING_PATHS = 400;
 export const NAMED_PATHS = 5;
 /** Pending rows one watch step pages (one event each). */
 const STEP_ROWS = 4;
+/** How long a push of issue files waits for the issue index to read it before ringing anyway. */
+export const QUIET_WAIT_MS = 30_000;
 /** A watch's id: what the caller names it by in the URL. */
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -267,7 +274,7 @@ export function pend(
     )
       continue;
     sql.exec(
-      "INSERT INTO watch_pending (ref, watch_ref, before, oid, paths, actor, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO watch_pending (ref, watch_ref, before, oid, paths, actor, at, log_seq) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) FROM ref_log WHERE ref = ?))",
       ref,
       k,
       before,
@@ -280,6 +287,7 @@ export function pend(
         owner: p.owner ?? null,
       }),
       now,
+      ref,
     );
     wrote = true;
   }
@@ -302,6 +310,7 @@ type Pending = {
   after: string;
   page: number;
   at: number;
+  log_seq: number;
 };
 
 /** A watch a push matched: who, which, and the changed paths its globs match. */
@@ -370,8 +379,10 @@ export function step(
   sql: SqlStorage,
   emit: Emit,
   repo: string,
+  head: string | null,
   now: number,
 ): number | null {
+  let waiting = false;
   const rows = sql
     .exec<Pending>(
       "SELECT * FROM watch_pending ORDER BY seq LIMIT ?",
@@ -380,7 +391,14 @@ export function step(
     .toArray();
   for (const w of rows) {
     const p = JSON.parse(w.actor) as Pusher;
-    const paths = JSON.parse(w.paths) as string[];
+    const quiet = reorders(sql, w, head, now);
+    if (quiet === "wait") {
+      waiting = true;
+      continue;
+    }
+    const paths = (JSON.parse(w.paths) as string[]).filter(
+      (x) => !quiet.has(x),
+    );
     // Your own commits never ring you.
     const all = matchesOf(sql, w.watch_ref, paths, w.after).filter(
       (m) => m.login !== p.name.toLowerCase(),
@@ -433,7 +451,42 @@ export function step(
       now,
     );
   }
-  return due(sql) ? now + 1000 : null;
+  return waiting || due(sql) ? now + 1000 : null;
+}
+
+/**
+ * The issue files among a pending push's paths whose change only reordered them (repo/record.ts
+ * reorderedOnly), once the issue index has read the push: its tip for the ref is this push's
+ * ref log entry's or a later one's. "wait" while it hasn't, up to QUIET_WAIT_MS; then none.
+ */
+function reorders(
+  sql: SqlStorage,
+  w: Pending,
+  head: string | null,
+  now: number,
+): Set<string> | "wait" {
+  const branch =
+    w.ref === head
+      ? null
+      : w.ref.startsWith("refs/heads/")
+        ? w.ref.slice("refs/heads/".length)
+        : undefined;
+  if (branch === undefined) return new Set();
+  const paths = JSON.parse(w.paths) as string[];
+  if (!hasIssueFiles(sql, branch, paths)) return new Set();
+  const tip = issuesTip(sql, branch);
+  const read =
+    tip !== undefined &&
+    sql
+      .exec(
+        "SELECT 1 FROM ref_log WHERE ref = ? AND seq >= ? AND new = ? LIMIT 1",
+        w.ref,
+        w.log_seq,
+        tip,
+      )
+      .toArray().length > 0;
+  if (read) return reorderedOnly(sql, branch, paths);
+  return now - w.at < QUIET_WAIT_MS ? "wait" : new Set();
 }
 
 /**

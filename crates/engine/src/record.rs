@@ -1310,6 +1310,11 @@ mod tests {
         let i = ask(json!({"from": from, "sig": sig}));
         assert_eq!(i["mode"], "diff");
         assert_eq!(i["files"], json!([{"path": "issues/a.md", "project": "", "kind": "issue", "title": "Fix the header", "front": {"state": "todo", "rank": "a1"}, "changed_keys": ["rank"]}]));
+        // A reorder with an edit: the body changed too (`#body`), so it isn't only a reorder.
+        let from = i["built_from"].as_str().unwrap().to_string();
+        r.commit("issues/a.md", "---\nstate: todo\nrank: a2\n---\n# Fix the header\n\nAnd the footer.\n", "reorder and edit");
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["files"][0]["changed_keys"], json!(["#body", "rank"]));
         // A deletion.
         let from = i["built_from"].as_str().unwrap().to_string();
         r.git(&["rm", "-q", "projects/web/issues/b.md"]);

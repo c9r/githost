@@ -304,7 +304,8 @@ belongs reads as its first item.
 
 **The issue index.** The record pass keeps an index of every issue file's front matter in the
 Repo DO, with no engine call of its own: each push's diff updates it (at most 500 issue files,
-each with the front-matter keys it changed, so a watch can tell a reorder from a move), and a
+each with the front-matter keys it changed, and `#body` first when the text after the front
+matter changed too, so a watch can tell a reorder from a move or an edit), and a
 larger push, a new `issues:` folder, a change in the projects, or a project gaining or losing its
 branch rebuilds it in pages of 500 files, one alarm turn each (`pending` meanwhile). A push to a
 project's branch updates the index the same way, by a diff of that project's folder from the
@@ -483,7 +484,12 @@ Each watch is one thread. The first match makes it unread. Later matches while i
 widen it (the range runs from the first unread change to the latest, and the paths are added),
 keeping its `updated_at`, so the watch rings once however many pushes follow. Reading the thread
 (`PATCH /notifications/threads/{id}`, or `PUT /notifications`) re-arms it, and the next change
-rings it again. Your own commits never ring your watches: a push's pusher is skipped. A watch on
+rings it again. Your own commits never ring your watches: a push's pusher is skipped.
+Reordering is quiet: an issue file whose change touched only the board's order key
+(`board.order` in `.githost/config`, such as `rank`) rings no watch, so dragging cards up and down
+a board is heard by nobody, while moving one to another column rings as any edit does. For a push
+of issue files, the notification waits for the issue index to read the push (the record pass,
+about two seconds), and at most 30 seconds before ringing anyway. A watch on
 a branch counts what each push changed against that branch's old tip. The thread carries
 githost's `watch`: `{id, ref, before, after, paths (≤ 5), total}`.
 
