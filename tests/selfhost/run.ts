@@ -16,13 +16,7 @@
 //
 //   node tests/selfhost/run.ts [--no-build]
 import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -307,10 +301,11 @@ await check(
         `${d.binding}: id ${d.database_id} isn't ${d.database_name}'s`,
       );
     }
+    const route = gw.routes[0];
     assert(
       gw.name === "acme-gateway" &&
-        gw.routes[0].pattern === "code.acme.dev" &&
-        gw.routes[0].custom_domain,
+        route?.pattern === "code.acme.dev" &&
+        route.custom_domain,
       `name/route: ${gw.name} ${JSON.stringify(gw.routes)}`,
     );
     assert(gw.workers_dev === false, "workers_dev isn't off");
@@ -472,7 +467,9 @@ const setRecord = (
   value: Deployed | null,
 ) => {
   const st = JSON.parse(readFileSync(stateFile, "utf8")) as State;
-  const objects = (st.r2[bucket].objects ??= {});
+  const b = st.r2[bucket];
+  if (!b) throw new Error(`${stateFile}: no R2 bucket ${bucket}`);
+  const objects = (b.objects ??= {});
   if (value) objects["selfhost/deployed.json"] = JSON.stringify(value);
   else delete objects["selfhost/deployed.json"];
   writeFileSync(stateFile, JSON.stringify(st));

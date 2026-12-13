@@ -53,7 +53,7 @@ const API_FIRST = "accounts,search,limits,plans";
 /** A suite: its command, and when and how it runs. */
 interface Suite {
   name: string;
-  cmd: string[];
+  cmd: [string, ...string[]];
   /** Its shard group (`--only api` runs them all). */
   group?: string;
   /** false: starts beside the build, needing none of it. */
@@ -457,7 +457,8 @@ function runSuiteNow(s: Suite): Promise<Result> {
     else delete env.GITHOST_PREBUILT;
     if (s.name === "cargo" && cargoJobs) env.CARGO_BUILD_JOBS = cargoJobs;
     const out = createWriteStream(log);
-    const c = spawn(s.cmd[0], s.cmd.slice(1), {
+    const [cmd, ...args] = s.cmd;
+    const c = spawn(cmd, args, {
       cwd: root,
       env,
       stdio: ["ignore", "pipe", "pipe"],

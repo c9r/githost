@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
-import type { Helpers, Resp } from "./types.ts";
+import { must, type Helpers, type Resp } from "./types.ts";
 
 interface Repo {
   full_name: string;
@@ -293,7 +293,7 @@ export async function run(t: Helpers) {
       eq(await git(c, "rev-parse", "HEAD"), p3, "side in the fork");
       await fsck(c);
       const log = await ok<LogEntry[]>("GET", LOG(fork));
-      const last = log[log.length - 1];
+      const last = must(log.at(-1), "the log's last entry");
       eq(
         [last.agent, last.ref, last.new],
         [rita.name, "refs/heads/side", p3],

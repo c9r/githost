@@ -1,7 +1,13 @@
 // Issues and pull requests (docs/API.md "Issues" and "Pull requests"), run by tests/api/run.ts.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { CollabRepo, Helpers, Principal, Resp } from "./types.ts";
+import {
+  must,
+  type CollabRepo,
+  type Helpers,
+  type Principal,
+  type Resp,
+} from "./types.ts";
 
 // The API shapes this file reads (only the fields it reads).
 interface User {
@@ -265,9 +271,14 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         remote(R, alice),
         "HEAD:refs/for/main",
       );
-      const [rv] = await ok<Pull[]>("GET", api("/pulls?state=all"), {
-        auth: bearer(rita),
-      });
+      const rv = must(
+        (
+          await ok<Pull[]>("GET", api("/pulls?state=all"), {
+            auth: bearer(rita),
+          })
+        )[0],
+        "the pull request the push opened",
+      );
       n1 = rv.number;
       eq(rv.waiting_on, { kind: "reviewers", logins: [] }, "waiting_on");
       const ls = await git(work, "ls-remote", remote(R, rita));
@@ -1044,14 +1055,15 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       const lc = await ok<PullComment[]>("GET", api(`/pulls/${n}/comments`), {
         auth: bearer(rita),
       });
+      const lc0 = must(lc[0], "the line comment");
       eq(
         [
           lc.length,
-          lc[0].path,
-          lc[0].line,
-          lc[0].side,
-          lc[0].pull_request_review_id,
-          lc[0].commit_id,
+          lc0.path,
+          lc0.line,
+          lc0.side,
+          lc0.pull_request_review_id,
+          lc0.commit_id,
         ],
         [1, "b.txt", 2, "RIGHT", rc.id, pr.head.sha],
         "line comment",
@@ -1074,19 +1086,19 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       );
       const rep = await ok<PullComment>(
         "POST",
-        api(`/pulls/${n}/comments/${lc[0].id}/replies`),
+        api(`/pulls/${n}/comments/${lc0.id}/replies`),
         { auth: bearer(alice), body: { body: "for the bees" } },
       );
       eq(
         [rep.in_reply_to_id, rep.path, rep.line],
-        [lc[0].id, "b.txt", 2],
+        [lc0.id, "b.txt", 2],
         "reply",
       );
       const rep2 = await ok<PullComment>("POST", api(`/pulls/${n}/comments`), {
         auth: bearer(walt),
         body: { body: "ok", in_reply_to: rep.id },
       });
-      eq(rep2.in_reply_to_id, lc[0].id, "reply to a reply joins the thread");
+      eq(rep2.in_reply_to_id, lc0.id, "reply to a reply joins the thread");
       eq(
         (
           await call("POST", api(`/pulls/${n}/comments`), {
@@ -1262,9 +1274,13 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         ],
         "threads",
       );
-      const [mine, walts] = ts;
+      const mine = must(ts[0], "rita's thread"),
+        walts = must(ts[1], "walt's thread");
       eq(
-        [mine.comments[0].user.login, walts.comments[0].user.login],
+        [
+          must(mine.comments[0], "rita's thread's first comment").user.login,
+          must(walts.comments[0], "walt's thread's first comment").user.login,
+        ],
         [rita.name, walt.name],
         "thread authors",
       );
@@ -1626,17 +1642,22 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [200, "squash"],
         `squash ${sq.text}`,
       );
-      const [top] = await ok<
-        {
-          oid: string;
-          parents: string[];
-          message: string;
-          author: { name: string };
-          committer: { name: string };
-        }[]
-      >("GET", `/api/repos/${R}/commits?ref=main&limit=1`, {
-        auth: bearer(rita),
-      });
+      const top = must(
+        (
+          await ok<
+            {
+              oid: string;
+              parents: string[];
+              message: string;
+              author: { name: string };
+              committer: { name: string };
+            }[]
+          >("GET", `/api/repos/${R}/commits?ref=main&limit=1`, {
+            auth: bearer(rita),
+          })
+        )[0],
+        "main's head commit",
+      );
       eq(
         [
           top.oid,
@@ -1649,11 +1670,12 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         "squash commit",
       );
       // Subrequest budget on the expensive ones.
-      for (const [mth, path] of [
+      const expensive: [method: string, path: string][] = [
         ["GET", api(`/pulls/${o.number}`)],
         ["GET", api(`/pulls/${o.number}/files`)],
         ["GET", api("/pulls?state=all&per_page=100")],
-      ]) {
+      ];
+      for (const [mth, path] of expensive) {
         const r = await call(mth, path, { auth: bearer(walt) });
         const k = Number(r.headers.get("x-githost-subrequests"));
         expect(
@@ -2451,7 +2473,11 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         want,
         `pull commits ${JSON.stringify(cs.map((c) => [c.commit.author.email, c.author?.login]))}`,
       );
-      eq(cs[0].author!.id, aliceId, "the account's id");
+      eq(
+        must(cs[0], "the first pull commit").author!.id,
+        aliceId,
+        "the account's id",
+      );
       const cmp = await ok<{ commits: PullCommit[] }>(
         "GET",
         `${V}/compare/main...people`,
@@ -2722,6 +2748,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         eq(o.status, 201, `open fy${k} ${o.text}`);
         nums.push(o.json.number);
       }
+      const fy = (k: number) => must(nums[k], `pull fy${k}`);
       eq(
         (
           await call("DELETE", `/api/repos/${encodeURIComponent(fork)}`, {
@@ -2738,10 +2765,10 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
           })
         ).find((e) => e.event === "head_ref_deleted")?.actor?.login ?? null;
       let by!: string | null;
-      for (let i = 0; i < 60 && !(by = await deletedBy(nums[0])); i++)
+      for (let i = 0; i < 60 && !(by = await deletedBy(fy(0))); i++)
         await new Promise((res) => setTimeout(res, 500));
       eq(by, rita.name, "the event marks the first, attributed to the deleter");
-      eq(await deletedBy(nums[5]), null, "the sixth is past the event's list");
+      eq(await deletedBy(fy(5)), null, "the sixth is past the event's list");
       // Made again under the same name: another repository, not the pull requests' head.
       eq(
         (
@@ -2753,7 +2780,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         202,
         "fork again under the name",
       );
-      const orphan = await ok<Pull>("GET", api(`/pulls/${nums[5]}`), {
+      const orphan = await ok<Pull>("GET", api(`/pulls/${fy(5)}`), {
         auth: bearer(walt),
       });
       eq(
@@ -2761,22 +2788,16 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         [null, `${rita.name}:fy5`, heads[5], "open"],
         `deleted fork, found when read ${JSON.stringify(orphan.head)}`,
       );
-      expect(
-        (await deletedBy(nums[5])) !== null,
-        "head_ref_deleted once found",
-      );
+      expect((await deletedBy(fy(5))) !== null, "head_ref_deleted once found");
       eq(
-        (
-          await ok<Pull>("GET", api(`/pulls/${nums[0]}`), {
-            auth: bearer(walt),
-          })
-        ).head.repo,
+        (await ok<Pull>("GET", api(`/pulls/${fy(0)}`), { auth: bearer(walt) }))
+          .head.repo,
         null,
         "the first stays unknown too",
       );
       const v3orphan = await ok<Pull>(
         "GET",
-        `/api/v3/repos/acceptance/${R}/pulls/${nums[6]}`,
+        `/api/v3/repos/acceptance/${R}/pulls/${fy(6)}`,
         { auth: bearer(walt) },
       );
       eq(
@@ -2785,12 +2806,12 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         `v3 finds the fork gone too ${JSON.stringify(v3orphan.head)}`,
       );
       expect(
-        (await deletedBy(nums[6])) !== null,
+        (await deletedBy(fy(6))) !== null,
         "head_ref_deleted once v3 found it",
       );
       const pg = await ok<{ pull: { status: number; body: Pull } }>(
         "GET",
-        api(`/pulls/${nums[7]}/page`),
+        api(`/pulls/${fy(7)}/page`),
         { auth: bearer(walt) },
       );
       eq(
@@ -2799,7 +2820,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         `the page bundle finds the fork gone too ${JSON.stringify(pg.pull.body.head)}`,
       );
       expect(
-        (await deletedBy(nums[7])) !== null,
+        (await deletedBy(fy(7))) !== null,
         "head_ref_deleted once the page found it",
       );
       await git(
@@ -2807,15 +2828,15 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         "fetch",
         "-q",
         remote(R, walt),
-        `refs/pull/${nums[5]}/head:refs/remotes/pr/${nums[5]}`,
+        `refs/pull/${fy(5)}/head:refs/remotes/pr/${fy(5)}`,
       );
       eq(
-        await git(bw, "rev-parse", `refs/remotes/pr/${nums[5]}`),
+        await git(bw, "rev-parse", `refs/remotes/pr/${fy(5)}`),
         heads[5],
         "refs/pull/<n>/head after the fork is gone",
       );
       const files2 = (
-        await ok<PullFile[]>("GET", api(`/pulls/${nums[5]}/files`), {
+        await ok<PullFile[]>("GET", api(`/pulls/${fy(5)}/files`), {
           auth: bearer(walt),
         })
       ).map((x) => x.filename);
@@ -2902,7 +2923,12 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         (
           await call("GET", `${V}/pulls/${pr.number}`, {
             auth: bearer(alice),
-            headers: { "if-none-match": tags[`/pulls/${pr.number}`] },
+            headers: {
+              "if-none-match": must(
+                tags[`/pulls/${pr.number}`],
+                "the pull's tag",
+              ),
+            },
           })
         ).status,
         200,
@@ -2917,7 +2943,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         ]) {
           const r = await call("GET", V + path, {
             auth: bearer(walt),
-            headers: { "if-none-match": tags[path] },
+            headers: { "if-none-match": must(tags[path], `${path}'s tag`) },
           });
           eq(r.status, 200, `${path} after ${what}`);
           expect(
@@ -3017,22 +3043,24 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         .split(/^From [0-9a-f]{40} Mon Sep 17 00:00:00 2001$/m)
         .slice(1);
       eq(mails.length, 2, `two patches: ${p.text.slice(0, 400)}`);
+      const mail1 = must(mails[0], "the first patch"),
+        mail2 = must(mails[1], "the second patch");
       expect(
-        /^Subject: \[PATCH 1\/2\] text: add a$/m.test(mails[0]) &&
-          /With a body line\./.test(mails[0]) &&
-          /^\+beta$/m.test(mails[0]),
-        `first patch ${mails[0]}`,
+        /^Subject: \[PATCH 1\/2\] text: add a$/m.test(mail1) &&
+          /With a body line\./.test(mail1) &&
+          /^\+beta$/m.test(mail1),
+        `first patch ${mail1}`,
       );
       expect(
-        /^Subject: \[PATCH 2\/2\] text: change a, add b$/m.test(mails[1]) &&
-          /^-beta\n\+BETA$/m.test(mails[1]) &&
-          /^new file mode 100644$/m.test(mails[1]),
-        `second patch ${mails[1]}`,
+        /^Subject: \[PATCH 2\/2\] text: change a, add b$/m.test(mail2) &&
+          /^-beta\n\+BETA$/m.test(mail2) &&
+          /^new file mode 100644$/m.test(mail2),
+        `second patch ${mail2}`,
       );
       expect(
-        /^From: .+ <.+>$/m.test(mails[0]) &&
+        /^From: .+ <.+>$/m.test(mail1) &&
           /^Date: \w{3}, \d{1,2} \w{3} \d{4} \d\d:\d\d:\d\d [+-]\d{4}$/m.test(
-            mails[0],
+            mail1,
           ),
         "From and Date headers",
       );

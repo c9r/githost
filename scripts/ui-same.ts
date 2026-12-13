@@ -18,7 +18,7 @@
 // Exit 0: every page view the same (each failure prints its diff, actual and base PNGs). Long:
 // ~2 × 100 pages × 4 views; run it under a time bound (program's projects/web/tools/bounded.sh).
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 

@@ -46,6 +46,15 @@ export interface SeedRepo {
   mergeSha?: string;
 }
 
+/** A repository's CI as seeded: its commit's statuses and check runs, and the workflow runs on it. */
+export interface SeedCi {
+  sha: string;
+  statuses: number[];
+  checkRuns: number[];
+  workflowRuns: number[];
+  runSha?: string;
+}
+
 /** What seed() made, as snapshot.ts and the other checks read it. */
 export interface Manifest {
   base: string;
@@ -70,16 +79,7 @@ export interface Manifest {
     string,
     { published: number; draft: number; asset: number; assetName: string }
   >;
-  ci?: Record<
-    string,
-    {
-      sha: string;
-      statuses: number[];
-      checkRuns: number[];
-      workflowRuns: number[];
-      runSha?: string;
-    }
-  >;
+  ci?: Record<string, SeedCi>;
   hooks?: Record<string, number[]>;
   incomplete?: string;
   seedMs?: number;
@@ -141,7 +141,7 @@ export async function seed({
       },
       body:
         body === undefined
-          ? undefined
+          ? null
           : body instanceof Buffer
             ? body
             : JSON.stringify(body),
@@ -713,14 +713,13 @@ export async function seed({
     },
     botA.token,
   );
-  m.ci = {
-    upa: {
-      sha: c3,
-      statuses: [st1.id, st2.id],
-      checkRuns: [cr.id],
-      workflowRuns: [],
-    },
+  const upaCi: SeedCi = {
+    sha: c3,
+    statuses: [st1.id, st2.id],
+    checkRuns: [cr.id],
+    workflowRuns: [],
   };
+  m.ci = { upa: upaCi };
 
   // ---- A webhook to a dead local URL (deliveries fail quietly and retry; only its config is snapshot) ----
   const hook = await call(
@@ -766,8 +765,8 @@ export async function seed({
       if (run?.status === "completed") break;
     }
     if (run?.status === "completed") {
-      m.ci.upa.workflowRuns.push(run.id);
-      m.ci.upa.runSha = run.head_sha;
+      upaCi.workflowRuns.push(run.id);
+      upaCi.runSha = run.head_sha;
       if (run.conclusion !== "success")
         m.notes.push(`workflow run ${run.id} concluded ${run.conclusion}`);
       log(
@@ -776,11 +775,10 @@ export async function seed({
     } else {
       // Recorded anyway if it exists, so the snapshot still covers whatever state it reached... but a
       // run still moving would make two snapshots differ: leave it out and say so.
-      m.notes.push(
-        `workflow run not completed within ${CI_WAIT_MS / 1000} s (last: ${run ? `${run.id} ${run.status}` : "none"}); check runs and statuses only`,
-      );
-      m.incomplete = m.notes.at(-1);
-      log(m.notes.at(-1)!);
+      const note = `workflow run not completed within ${CI_WAIT_MS / 1000} s (last: ${run ? `${run.id} ${run.status}` : "none"}); check runs and statuses only`;
+      m.notes.push(note);
+      m.incomplete = note;
+      log(note);
     }
   }
   m.seedMs = Date.now() - t0;

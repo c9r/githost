@@ -125,7 +125,7 @@ async function ok<T = unknown>(
       authorization: auth,
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   if (res.status >= 300)
@@ -226,13 +226,12 @@ async function main() {
         });
         const fk = await net(fork);
         eq(fk.packs, [shared], "the fork lists the parent's pack");
+        expect(shared, "the parent's pack");
         // The ledger names holders by storage key (r<id>), which renames don't change.
         const pk = (await net(parent)).key;
-        eq(
-          [...(await net(parent)).holders[shared]].sort(),
-          [fk.key, pk].sort(),
-          "ledger holders",
-        );
+        const holders = (await net(parent)).holders[shared];
+        expect(holders, `ledger holders of ${shared}`);
+        eq([...holders].sort(), [fk.key, pk].sort(), "ledger holders");
 
         // Repack the parent with the clock 20 minutes behind: 9 more packs make 10 > 8.
         await ok("PUT", "/api/dev/clock", {
@@ -264,11 +263,10 @@ async function main() {
         const h = (await net(fork)).holders;
         eq(h[shared], [fk.key], "shared pack held by the fork alone");
         const p = await net(parent);
-        for (const k of doomed)
-          expect(
-            !(k in p.holders) || p.holders[k].length === 0,
-            `${k} still held`,
-          );
+        for (const k of doomed) {
+          const held = p.holders[k];
+          expect(held === undefined || held.length === 0, `${k} still held`);
+        }
       },
     );
 
@@ -305,6 +303,7 @@ async function main() {
         const forkFull = `${rita.name}/df-${R}`;
         const fk = await net(forkFull);
         eq(fk.packs, [shared], "the fork lists the parent's pack");
+        expect(shared, "the parent's pack");
         // A pack only the parent holds: pushed after the fork.
         writeFileSync(join(pw, "b.txt"), "b\n");
         await git(pw, "add", ".");
@@ -425,8 +424,7 @@ async function main() {
                 ? { "content-type": "application/json" }
                 : {}),
             },
-            body:
-              raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+            body: raw ?? (body === undefined ? null : JSON.stringify(body)),
           });
           const text = await res.text();
           if (res.status >= 300)

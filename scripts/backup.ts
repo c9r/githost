@@ -24,7 +24,6 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -156,8 +155,8 @@ export function client(base: string, token: string): Client {
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
           ...headers,
         },
-        body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
-        duplex: raw ? "half" : undefined,
+        body: raw ?? (body === undefined ? null : JSON.stringify(body)),
+        ...(raw ? { duplex: "half" } : {}),
       });
       // Busy (503, 429): wait as told and try again, a few times.
       if ((r.status === 503 || r.status === 429) && attempt < 5 && !raw) {
@@ -370,11 +369,12 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
     for (let i = 0; i < lines.length;) {
       const rows: unknown[] = [];
       let bytes = 0;
-      while (
-        i < lines.length &&
-        (rows.length === 0 || bytes + lines[i].length < PAGE)
+      for (
+        let line = lines[i];
+        line !== undefined && (rows.length === 0 || bytes + line.length < PAGE);
+        line = lines[++i]
       )
-        ((bytes += lines[i].length), rows.push(JSON.parse(lines[i++])));
+        ((bytes += line.length), rows.push(JSON.parse(line)));
       await c.json(
         "POST",
         `${api}/restore/${id}/tables/${encodeURIComponent(t.name)}`,
@@ -507,8 +507,9 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
             `${org}/members?limit=500&after=${encodeURIComponent(after)}`,
           );
           a.members.push(...ms);
-          if (ms.length < 500) break;
-          after = ms[ms.length - 1].login;
+          const last = ms.at(-1);
+          if (ms.length < 500 || last === undefined) break;
+          after = last.login;
         }
         a.teams = [];
         for (const t of await c.json<{ slug: string; name: string }[]>(
@@ -971,6 +972,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       log(`exported ${await exportAccounts(need(), resolve(a))} accounts`);
     else if (
       cmd === "pitr" &&
+      a !== undefined &&
       ["repo", "account", "registry"].includes(a) &&
       (b || a === "registry")
     ) {

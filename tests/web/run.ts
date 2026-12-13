@@ -78,6 +78,11 @@ async function check(name: string, fn: () => void | Promise<void>) {
 function expect(c: unknown, msg: string): asserts c {
   if (!c) throw new Error(msg);
 }
+/** `v`, which the test needs to be there (a list's first item, a regex capture, a map's entry): missing fails the check. */
+function must<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`${what}: missing`);
+  return v;
+}
 
 function sh(
   cmd: string,
@@ -117,7 +122,7 @@ async function api<T = unknown>(
       authorization: auth,
       ...(body ? { "content-type": "application/json" } : {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   if (res.status >= 300)
@@ -484,7 +489,7 @@ try {
     body: {
       tag_name: "v1.0.0",
       name: "Atlas 1.0",
-      body: `## Highlights\n\n- **Quote-aware** parsing (#${r1.number}, ${commits[0].oid.slice(0, 7)}, thanks @builder)\n- <script>alert(1)</script>tables\n- \`#${r1.number}\` in code stays text; #99999 doesn't exist\n`,
+      body: `## Highlights\n\n- **Quote-aware** parsing (#${r1.number}, ${must(commits[0], "atlas's first commit").oid.slice(0, 7)}, thanks @builder)\n- <script>alert(1)</script>tables\n- \`#${r1.number}\` in code stays text; #99999 doesn't exist\n`,
     },
   });
   {
@@ -644,10 +649,11 @@ try {
     await api("GET", `/api/repos/mq/pulls/${p.number}`);
     mqPulls.push(p);
   }
-  await api("PUT", `${MQV}/pulls/${mqPulls[0].number}/queue`, {
-    auth: asBuilder,
-    body: {},
-  });
+  await api(
+    "PUT",
+    `${MQV}/pulls/${must(mqPulls[0], "the first mq pull").number}/queue`,
+    { auth: asBuilder, body: {} },
+  );
   const pages: PageChecks = [
     // The Overview asks for a view ("Weigh in", to the pull request's review); it doesn't press a one-click verdict.
     ["/", ["Overview", "Describe the parser", "Weigh in"]],
@@ -716,7 +722,10 @@ try {
       ],
     ],
     ["/acceptance/atlas/commits", ["Initial commit", "Builder Bot"]],
-    [`/acceptance/atlas/commit/${commits[0].oid}`, ["Initial commit"]],
+    [
+      `/acceptance/atlas/commit/${must(commits[0], "atlas's first commit").oid}`,
+      ["Initial commit"],
+    ],
     ["/acceptance/atlas/tree", ["README.md"]],
     [
       "/acceptance/atlas/blob?ref=main&path=README.md",
@@ -785,7 +794,7 @@ try {
       ],
     ],
     [
-      `/acceptance/mq/pull/${mqPulls[0].number}`,
+      `/acceptance/mq/pull/${must(mqPulls[0], "the first mq pull").number}`,
       [
         "in line for main",
         "On its merge group",
@@ -796,7 +805,7 @@ try {
       ],
     ],
     [
-      `/acceptance/mq/pull/${mqPulls[1].number}`,
+      `/acceptance/mq/pull/${must(mqPulls[1], "the second mq pull").number}`,
       ["Ready for the merge queue", "Merge when ready"],
     ],
     ["/acceptance/mq/pulls", ["View the main queue"]],
@@ -854,7 +863,7 @@ try {
       );
       expect(
         one.html.includes(
-          `href="/acceptance/atlas/commit/${commits[0].oid}" class="commit-link"><code>${commits[0].oid.slice(0, 7)}</code></a>`,
+          `href="/acceptance/atlas/commit/${must(commits[0], "atlas's first commit").oid}" class="commit-link"><code>${must(commits[0], "atlas's first commit").oid.slice(0, 7)}</code></a>`,
         ),
         "a commit id links to the commit",
       );
@@ -993,7 +1002,7 @@ try {
   };
   const ci = {} as CiSeed;
   await check("Actions: a run seeded through the runner contract", async () => {
-    const main = commits[0].oid;
+    const main = must(commits[0], "atlas's first commit").oid;
     const dispatch = async () => {
       await api("POST", `${V3}/actions/workflows/ci.yml/dispatches`, {
         auth: `Bearer ${ada.token}`,
@@ -1017,12 +1026,14 @@ try {
     };
     const t = (s: number) => new Date(Date.now() - s * 1000).toISOString();
     const done = await dispatch();
+    const doneBuild = must(done.jobIds.build, "the first run's build job"),
+      doneTest = must(done.jobIds.test, "the first run's test job");
     const J = (id: number) => `/internal/ci/jobs/acceptance/atlas/${id}`;
     const L = (id: number, seq?: number) =>
       `/internal/ci/logs/acceptance/atlas/${id}${seq === undefined ? "" : `/${seq}`}`;
     const buildLog = `${t(60)} ##[group]Run make\n${t(60)} make\n${t(60)} ##[endgroup]\n${t(59)} compiled 12 files\n`;
-    await internal("PUT", L(done.jobIds.build), undefined, buildLog);
-    await internal("POST", J(done.jobIds.build), {
+    await internal("PUT", L(doneBuild), undefined, buildLog);
+    await internal("POST", J(doneBuild), {
       status: "completed",
       conclusion: "success",
       startedAt: t(60),
@@ -1039,8 +1050,8 @@ try {
       ],
     });
     const testLog = `${t(49)} ##[group]Run make test\n${t(49)} make test\n${t(49)} ##[endgroup]\n${t(48)} \x1b[1;31mFAIL\x1b[0m parser_test: quoted comma\n${t(47)} ##[error]Process completed with exit code 2.\n`;
-    await internal("PUT", L(done.jobIds.test), undefined, testLog);
-    await internal("POST", J(done.jobIds.test), {
+    await internal("PUT", L(doneTest), undefined, testLog);
+    await internal("POST", J(doneTest), {
       status: "completed",
       conclusion: "failure",
       startedAt: t(49),
@@ -1057,7 +1068,8 @@ try {
       ],
     });
     const live = await dispatch();
-    await internal("POST", J(live.jobIds.build), {
+    const liveBuild = must(live.jobIds.build, "the live run's build job");
+    await internal("POST", J(liveBuild), {
       status: "in_progress",
       startedAt: t(5),
       steps: [
@@ -1066,7 +1078,7 @@ try {
     });
     await internal(
       "POST",
-      L(live.jobIds.build, 0),
+      L(liveBuild, 0),
       undefined,
       `${t(5)} ##[group]Run make\n${t(4)} compiling 3 of 12\n`,
     );
@@ -1705,20 +1717,22 @@ try {
             await page.keyboard.down(" ");
             const r = await el.evaluate((e: PageNode) => {
               const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
-              const lum = ([r, g, b]: number[]) =>
-                [r, g, b]
-                  .map((v) => {
-                    v /= 255;
-                    return v <= 0.03928
-                      ? v / 12.92
-                      : ((v + 0.055) / 1.055) ** 2.4;
-                  })
-                  .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+              const lin = (v: number) => {
+                v /= 255;
+                return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+              };
+              const lum = ([r, g, b]: number[]) => {
+                if (r === undefined || g === undefined || b === undefined)
+                  throw new Error(
+                    `not an rgb colour: ${JSON.stringify([r, g, b])}`,
+                  );
+                return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+              };
               // The fill: the button's own background, or the first opaque one behind it.
               let bg: number[] | null = null;
               for (let n: PageNode | null = e; n && !bg; n = n.parentElement) {
                 const c = rgb(getComputedStyle(n).backgroundColor);
-                if (c.length === 3 || c[3] > 0) bg = c;
+                if (c.length === 3 || (c[3] ?? 0) > 0) bg = c;
               }
               const fg = rgb(getComputedStyle(e).color);
               const [a, b] = [lum(fg), lum(bg ?? [255, 255, 255])];
@@ -1799,14 +1813,15 @@ try {
       await api("POST", "/acceptance/repos", {
         body: { name: "blank", writers: ["builder"], readers: [] },
       });
-      for (const [path, text] of [
+      const blanks: [path: string, text: string][] = [
         ["/acceptance/blank", "git push"],
         ["/acceptance/blank/commits", "No commits yet"],
         ["/acceptance/blank/tree", "empty"],
         ["/acceptance/blank/log", "No ref updates"],
         ["/acceptance/blank/pulls", "No open pull requests"],
         ["/acceptance/blank/issues", "No open issues"],
-      ]) {
+      ];
+      for (const [path, text] of blanks) {
         const r = await b.get(path);
         expect(r.status === 200, `${path}: status ${r.status}`);
         expect(r.html.includes(text), `${path}: missing "${text}"`);
@@ -2019,10 +2034,11 @@ try {
         ),
         "the repo header doesn't link its owner",
       );
-      for (const [path, html] of [
+      const audited: [path: string, html: string][] = [
         ["/agents/ada-bot", r.html],
         ["/acceptance", org.html],
-      ]) {
+      ];
+      for (const [path, html] of audited) {
         const v = await audit(path, html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
       }
@@ -2219,7 +2235,10 @@ try {
         ...page.html.matchAll(
           /name="id" value="(\d+)"[^>]*>\s*<input type="hidden" name="invitee" value="([^"]+)"/g,
         ),
-      ].map((m) => ({ id: m[1], who: m[2] }));
+      ].map((m) => ({
+        id: must(m[1], "an invitation's id"),
+        who: must(m[2], "an invitation's invitee"),
+      }));
       const own = ids.find((x) => x.who === "ada");
       const bot = ids.find((x) => x.who === "ada-bot");
       expect(
@@ -2439,6 +2458,8 @@ try {
     "merge queue: Merge when ready and Remove from queue through the PR page's forms; a reader is told why; the queue page empties as it lands; axe-clean",
     async () => {
       const [q1, q2] = mqPulls.map((p) => `/acceptance/mq/pull/${p.number}`);
+      if (q1 === undefined || q2 === undefined)
+        throw new Error(`two mq pulls wanted, ${mqPulls.length} made`);
       let r = await b.post(q2, { action: "enqueue" });
       expect(
         outcome(r).get("done") ===
@@ -2458,10 +2479,11 @@ try {
             list.html.indexOf("Queue: add b.txt"),
         "queue page order",
       );
-      for (const [path, html] of [
+      const queued: [path: string, html: string][] = [
         [q2, page.html],
         ["/acceptance/mq/queue/main", list.html],
-      ]) {
+      ];
+      for (const [path, html] of queued) {
         const v = await audit(path, html);
         expect(v.length === 0, v.join("\n    "));
       }
@@ -2504,11 +2526,15 @@ try {
       );
       await api(
         "POST",
-        `${MQV}/statuses/${g.entries[0].merge_group!.head_sha}`,
+        `${MQV}/statuses/${must(g.entries[0], "the queue's first entry").merge_group!.head_sha}`,
         { auth: asBuilder, body: { state: "success", context: "ci" } },
       );
       await until(
-        () => api<Pull>("GET", `${MQV}/pulls/${mqPulls[0].number}`),
+        () =>
+          api<Pull>(
+            "GET",
+            `${MQV}/pulls/${must(mqPulls[0], "the first mq pull").number}`,
+          ),
         (p) => p.merged,
         "#1 lands",
       );
@@ -3712,11 +3738,14 @@ try {
       expect(r.status === 200, `got ${r.status}`);
       const syntax = /<span class="t-[a-z]+"[^>]*>/;
       // The diff table (after any outdated threads, which come first): its lines up to the first thread row.
-      const [before, after = ""] = r.html.split("Changes to x.ts</caption>");
+      const [before = "", after = ""] = r.html.split(
+        "Changes to x.ts</caption>",
+      );
+      const [lines = ""] = after.split('class="note"');
       expect(
         /^<table class="code hl"/.test(
           before.slice(before.lastIndexOf("<table")),
-        ) && syntax.test(after.split('class="note"')[0]),
+        ) && syntax.test(lines),
         "the diff's lines carry no syntax classes",
       );
       const hunk =
@@ -3727,8 +3756,9 @@ try {
       );
       const sugg =
         r.html.split('class="suggestion"')[1]?.split("</figure>")[0] ?? "";
+      const [removed = ""] = sugg.split('class="add"');
       expect(
-        syntax.test(sugg.split('class="add"')[0]),
+        syntax.test(removed),
         "the suggestion's removed line carries no syntax classes",
       );
       expect(
@@ -3856,7 +3886,7 @@ try {
   await check(
     "URLs: /r/<name>/… redirects to /acceptance/<name>/… keeping path and query",
     async () => {
-      for (const [from, to] of [
+      const moved: [from: string, to: string][] = [
         ["/r/atlas", "/acceptance/atlas"],
         ["/r/atlas/pulls?state=closed", "/acceptance/atlas/pulls?state=closed"],
         [
@@ -3864,7 +3894,8 @@ try {
           "/acceptance/atlas/blame?ref=main&path=README.md",
         ],
         ["/r/atlas/compare", "/acceptance/atlas/compare"],
-      ]) {
+      ];
+      for (const [from, to] of moved) {
         const r = await b.get(from);
         expect(
           r.status === 301 && r.location === to,
@@ -4644,8 +4675,9 @@ try {
         "no Agents tab on guild's pages",
       );
       // An org isn't in the agents directory: the global header marks no section current there.
+      const [header = ""] = r.html.split("<main");
       expect(
-        !r.html.split("<main")[0].includes('aria-current="page"'),
+        !header.includes('aria-current="page"'),
         "the global header marks a section current on an org page",
       );
       let v = await audit(page, r.html);

@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { must } from "./types.ts";
 import type { CollabRepo, Helpers, Principal, Resp } from "./types.ts";
 
 interface Reviews {
@@ -493,10 +494,8 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ],
         `blockers ${JSON.stringify(p.merge_blockers)}`,
       );
-      expect(
-        p.merge_blockers[0].hint.includes("2 more approving reviews"),
-        `hint ${p.merge_blockers[0].hint}`,
-      );
+      const b0 = must(p.merge_blockers[0], "merge_blockers[0]");
+      expect(b0.hint.includes("2 more approving reviews"), `hint ${b0.hint}`);
       eq(
         p.merge_blockers.map((b) => b.scope),
         ["pull", "pull", "you"],
@@ -721,10 +720,11 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ["approval required"],
         `pat pushed ${JSON.stringify(p.merge_blockers)}`,
       );
+      const b0 = must(p.merge_blockers[0], "merge_blockers[0]");
       expect(
-        p.merge_blockers[0].hint.includes(`other than ${pat.name}`) &&
-          p.merge_blockers[0].hint.includes("1 more"),
-        `hint ${p.merge_blockers[0].hint}`,
+        b0.hint.includes(`other than ${pat.name}`) &&
+          b0.hint.includes("1 more"),
+        `hint ${b0.hint}`,
       );
       await rule({
         reviews: {
@@ -842,11 +842,10 @@ export async function protection(t: Helpers, c: CollabRepo) {
         ],
         `blocked ${JSON.stringify(p.merge_blockers)}`,
       );
+      const b0 = must(p.merge_blockers[0], "merge_blockers[0]");
       expect(
-        p.merge_blockers[0].hint.startsWith(
-          "2 review conversations are unresolved",
-        ),
-        `hint ${p.merge_blockers[0].hint}`,
+        b0.hint.startsWith("2 review conversations are unresolved"),
+        `hint ${b0.hint}`,
       );
       const m = await call<Refused>("PUT", api(`/pulls/${pr.number}/merge`), {
         auth: bearer(walt),
@@ -1103,7 +1102,10 @@ export async function protection(t: Helpers, c: CollabRepo) {
         [{ agent: walt.name, ref: "refs/heads/main", old: main0, new: ff }],
         "acceptance log shape unchanged",
       );
-      const [last] = await ok<LogEntry[]>("GET", api("/log?limit=1"));
+      const last = must(
+        (await ok<LogEntry[]>("GET", api("/log?limit=1")))[0],
+        "log entry",
+      );
       eq(
         [last.agent, last.ref, last.reason],
         [walt.name, "refs/heads/main", "bypass"],
@@ -1499,7 +1501,12 @@ export async function protection(t: Helpers, c: CollabRepo) {
         { auth: bearer(rita) },
       );
       eq(
-        [r1.status, r1.json.length, r1.json[0].filename, r1.json[99].filename],
+        [
+          r1.status,
+          r1.json.length,
+          r1.json[0]?.filename,
+          r1.json[99]?.filename,
+        ],
         [200, 100, "many-000.txt", "many-099.txt"],
         "page 1",
       );
@@ -1513,7 +1520,7 @@ export async function protection(t: Helpers, c: CollabRepo) {
         api(`/pulls/${pr.number}/files?per_page=100&page=2`),
         { auth: bearer(rita) },
       );
-      eq([r2.length, r2[19].filename], [20, "many-119.txt"], "page 2");
+      eq([r2.length, r2[19]?.filename], [20, "many-119.txt"], "page 2");
       eq(
         (
           await ok<PullFile[]>(

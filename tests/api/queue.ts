@@ -6,7 +6,7 @@
 // tests/api/run.ts in the collab part, on a repository of its own.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Helpers, Principal, Resp } from "./types.ts";
+import { must, type Helpers, type Principal, type Resp } from "./types.ts";
 
 interface Pull {
   id: number;
@@ -161,9 +161,12 @@ export async function mergeQueue(t: Helpers) {
   const pull = (n: number) =>
     ok<Pull>("GET", api(`/pulls/${n}`), { auth: bearer(bob) });
   const tip = async () =>
-    (await git(work, "ls-remote", remote(R, bob), "refs/heads/main"))
-      .split("\t")[0]
-      .trim();
+    must(
+      (await git(work, "ls-remote", remote(R, bob), "refs/heads/main")).split(
+        "\t",
+      )[0],
+      "main's sha",
+    ).trim();
   /** Play CI on every built group still waiting: `verdict(entry)` says success or failure. */
   const groupOf = async (n: number) =>
     (
@@ -407,10 +410,9 @@ export async function mergeQueue(t: Helpers) {
         queue,
         (q) =>
           q.entries.length === 2 &&
-          q.entries[1].merge_group &&
-          q.entries[1].merge_group.base_sha === ga.head_sha,
+          q.entries[1]?.merge_group?.base_sha === ga.head_sha,
         "#c rebuilt",
-      ).then((q) => q.entries[1].merge_group!);
+      ).then((q) => must(q.entries[1], "#c's entry").merge_group!);
       expect(gc2.head_sha !== gc.head_sha, "a new group for #c");
       const pb = await pull(b.number);
       eq(

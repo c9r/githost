@@ -111,6 +111,12 @@ function byLogin(snap: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/** `s` up to its first `sep` (all of it when there's none). */
+function upTo(s: string, sep: string): string {
+  const i = s.indexOf(sep);
+  return i < 0 ? s : s.slice(0, i);
+}
+
 function differences(
   want: Record<string, unknown>,
   got: Record<string, unknown>,
@@ -118,7 +124,7 @@ function differences(
   want = byLogin(want);
   got = byLogin(got);
   return compare({ repos: { upa: want } }, { repos: { upa: got } }).filter(
-    (d) => !DIFFERS.some((re) => re.test(d.split(":")[0])),
+    (d) => !DIFFERS.some((re) => re.test(upTo(d, ":"))),
   );
 }
 
@@ -169,11 +175,13 @@ export async function exportRestoreCheck({
         `/api/repos/${name}/grants/${who}`,
         { body: { role } },
       );
-      if (r?.invitation)
-        await client(at, principals[who].token).json(
-          "PATCH",
-          `/api/v3/user/repository_invitations/${r.invitation.id}`,
-        );
+      if (!r?.invitation) continue;
+      const invited = principals[who];
+      if (!invited) throw new Error(`the manifest has no principal ${who}`);
+      await client(at, invited.token).json(
+        "PATCH",
+        `/api/v3/user/repository_invitations/${r.invitation.id}`,
+      );
     }
   };
 
@@ -186,6 +194,7 @@ export async function exportRestoreCheck({
     manifest: aimed(manifest, "upa-copy"),
     work: join(work, "snap-copy"),
   });
+  if (!want) throw new Error("the original's snapshot has no upa");
   for (const d of differences(want, asOriginal(same, "upa-copy")))
     problems.push(`restored on the same instance: ${d}`);
 
@@ -219,7 +228,9 @@ export async function exportRestoreCheck({
   // tr-lead, its agent tr-kid with a grant on upa alone, and uporg's agent tr-org that hal made.
   // bot-b (hal's, from the baseline) got hal as creator from its alarm; wait for that, so the
   // backup says so.
-  const halC = client(base, manifest.principals.hal.token);
+  const hal = manifest.principals.hal;
+  if (!hal) throw new Error("the manifest has no principal hal");
+  const halC = client(base, hal.token);
   await halC.json("POST", "/api/v3/user/agents", {
     body: { login: "tr-lead" },
   });
@@ -339,7 +350,7 @@ export async function exportRestoreCheck({
       );
 
     const head = (f: string): AccountLine["signin"] =>
-      JSON.parse(readFileSync(f, "utf8").split("\n")[0]).signin;
+      JSON.parse(upTo(readFileSync(f, "utf8"), "\n")).signin;
     const [was, is] = [
       head(join(all, "accounts.jsonl")),
       head(join(work, "accounts-other.jsonl")),
@@ -384,7 +395,9 @@ export async function exportRestoreCheck({
       manifest: aimed(manifest, "upa", principals),
       work: join(work, "snap-other"),
     });
-    for (const d of differences(want, there.repos.upa))
+    const thereUpa = there.repos.upa;
+    if (!thereUpa) throw new Error("the other instance's snapshot has no upa");
+    for (const d of differences(want, thereUpa))
       problems.push(`restored on another instance: ${d}`);
     // An org repository's team grant came back by slug (regrant).
     const svc = await o.json<{ repo: string }[]>(

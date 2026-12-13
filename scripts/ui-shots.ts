@@ -652,6 +652,8 @@ async function stateShots(
   sessionId: string,
   sha: string,
 ): Promise<number> {
+  const base = BASE;
+  if (base === undefined) throw new Error("stateShots: BASE is not set");
   const sdir = join(dir, "states");
   mkdirSync(sdir, { recursive: true });
   let bad = 0;
@@ -667,13 +669,13 @@ async function stateShots(
         reducedMotion: "reduce",
       });
       await ctx.addCookies([
-        { name: "githost_session", value: sessionId, url: BASE },
+        { name: "githost_session", value: sessionId, url: base },
       ]);
       for (const t of STATE_TARGETS.filter((t) => (t.width ?? 1440) === width))
         for (const state of STATES) {
           const page = await ctx.newPage();
           try {
-            await page.goto(BASE + t.path, { waitUntil: "load" });
+            await page.goto(base + t.path, { waitUntil: "load" });
             await page.evaluate(() => document.fonts.ready);
             await page.mouse.move(width - 1, width < 600 ? 843 : 899);
             if (t.open) await page.locator(t.open).first().click();
@@ -773,7 +775,9 @@ async function stateShots(
             .map((c) => c!.img.height),
         );
         const c = document.createElement("canvas");
-        c.width = gap + (w + gap) * rows[0].length;
+        const first = rows[0];
+        if (!first) throw new Error("state sheet: no rows");
+        c.width = gap + (w + gap) * first.length;
         c.height = gap + (h + lh + gap) * rows.length;
         const g = c.getContext("2d")!;
         g.fillStyle = "#888";
@@ -823,6 +827,8 @@ async function rowShots(
   sha: string,
   all: Shot[],
 ): Promise<number> {
+  const base = BASE;
+  if (base === undefined) throw new Error("rowShots: BASE is not set");
   const rdir = join(dir, "rows");
   mkdirSync(rdir, { recursive: true });
   let bad = 0;
@@ -837,7 +843,7 @@ async function rowShots(
           reducedMotion: "reduce",
         });
         await ctx.addCookies([
-          { name: "githost_session", value: sessionId, url: BASE },
+          { name: "githost_session", value: sessionId, url: base },
         ]);
         for (const t of ROW_TARGETS.filter(
           (t) => !ROW_IDS || ROW_IDS.includes(t.id),
@@ -846,7 +852,7 @@ async function rowShots(
           const page = await ctx.newPage();
           try {
             if (!path) throw new Error(`no shot "${t.shot}"`);
-            await page.goto(BASE + path, { waitUntil: "load" });
+            await page.goto(base + path, { waitUntil: "load" });
             await page.evaluate(() => document.fonts.ready);
             await page.mouse.move(width - 1, 1);
             // Sticky headers would cover a row scrolled under them.
@@ -924,7 +930,13 @@ async function readmeImages(dir: string, sha: string) {
   const webp = async (from: string, to: string, maxHeight?: number) => {
     const b64 = readFileSync(join(dir, from)).toString("base64");
     const url = await page.evaluate(
-      async ({ b64, maxHeight }: { b64: string; maxHeight?: number }) => {
+      async ({
+        b64,
+        maxHeight,
+      }: {
+        b64: string;
+        maxHeight?: number | undefined;
+      }) => {
         const img = new Image();
         img.src = `data:image/png;base64,${b64}`;
         await img.decode();

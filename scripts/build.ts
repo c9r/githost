@@ -154,8 +154,10 @@ export async function buildNative({
   if (built) return;
   // From the cache: at cargo's own paths too, where the gate and the tests look for them.
   for (const n of NATIVE) {
+    const from = paths[n];
+    if (from === undefined) throw new Error(`bin cache: no path for ${n}`);
     const to = join(targetDir, "release", n);
-    install(paths[n], to);
+    install(from, to);
     log(`${n} from the bin cache (${since(t0)})`);
     onBinary?.(n, to);
   }
@@ -181,7 +183,8 @@ async function cargoNative(
         try {
           m = JSON.parse(l) as CargoMessage;
         } catch {
-          return say("[cargo]", l);
+          say("[cargo]", l);
+          return;
         }
         const name = m.target?.name;
         if (
@@ -278,10 +281,11 @@ export async function buildWasm(): Promise<void> {
     "-p",
     "githost-commit",
   ]);
-  for (const [crate, file] of [
+  const wasm: readonly (readonly [crate: string, file: string])[] = [
     ["githost_wire", "wire.wasm"],
     ["githost_commit", "commit.wasm"],
-  ]) {
+  ];
+  for (const [crate, file] of wasm) {
     const built = join(
       targetDir,
       `wasm/wasm32-unknown-unknown/release/${crate}.wasm`,

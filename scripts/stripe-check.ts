@@ -122,7 +122,7 @@ async function stripeApi(
       authorization: `Bearer ${KEY}`,
       "content-type": "application/x-www-form-urlencoded",
     },
-    body: method === "GET" ? undefined : body,
+    body: method === "GET" ? null : body,
   });
   const v = (await res.json()) as StripeObject;
   if (!res.ok)
@@ -282,7 +282,7 @@ async function http(
       ...(auth ? { authorization: auth } : {}),
       ...(body ? { "content-type": "application/json" } : {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   let json: Reply | null = null;
