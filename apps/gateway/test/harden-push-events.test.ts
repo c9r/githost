@@ -31,7 +31,7 @@ describe("events per push", () => {
     expect(
       quietRefs(
         [...refs("refs/heads/b", 30), { ref: "refs/heads/main" }],
-        null,
+        undefined,
       ).has("refs/heads/main"),
     ).toBe(false);
     expect(
