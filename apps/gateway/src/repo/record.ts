@@ -273,10 +273,19 @@ async function people(
   };
 }
 
+/** A project's branch pattern, as record.rs reads it: `project/{name}` by default. */
+function branchOf(p: Parsed): string | null {
+  if (p.error) return null;
+  if (p.keys?.["branch"] === undefined) return "project/{name}";
+  const b = listOf(p, "branch")[0];
+  return b?.includes("{name}") ? b : null;
+}
+
 /** A key's value as a list (config.rs `list`; "top.nested" for a nested key). */
 function listOf(p: Parsed, key: string): string[] {
   if (p.error) return [];
-  const [top, nested] = key.split(".");
+  // split always yields a first element; the default is never taken.
+  const [top = "", nested] = key.split(".");
   let v: unknown = p.keys?.[top];
   if (nested !== undefined)
     v =
@@ -321,7 +330,8 @@ function shape(raw: Raw, who: (a: RawAuthor) => Who): Shaped {
         plan: listOf(parsed, "plan"),
         include: listOf(parsed, "projects.include"),
         exclude: listOf(parsed, "projects.exclude"),
-        branch: listOf(parsed, "branch")[0] ?? null,
+        // project/{name} unless the config names one; one without {name} turns it off.
+        branch: branchOf(parsed),
       },
       config_error: parsed.error ?? null,
       config_warnings: parsed.warnings ?? [],

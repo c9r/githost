@@ -42,7 +42,7 @@ describe("record scheduling", () => {
     );
     expect(await armed(stub)).toBeNull();
     const r = await stub.recordSummary(viewer);
-    expect(r && r.pending).toBe(true);
+    expect(r !== null && r !== "no-project" && r.pending).toBe(true);
     const due = await armed(stub);
     expect(due).not.toBeNull();
     expect(due! - Date.now()).toBeLessThanOrEqual(2_000);
