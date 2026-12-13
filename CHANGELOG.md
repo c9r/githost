@@ -11,7 +11,11 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-- **Development:** githost's scripts need Node 24 (24.15 or later) or 26 (`engines.node`: `^24.15.0 || >=26.0.0`; v0.5.1 needed 26). The repository pins pnpm 12.29.0 (`packageManager`), the version its lockfile is installed and gated with. No action needed.
+## v0.5.2 (2026-12-12, 9a2e2ff2)
+
+- **UI:** a repository with `.githost/` opens on its Record home: where it stands (its status), its projects with their plans and what each has not yet merged, the latest changes grouped by project and author, recent notes, and the lines its status sets aside for you, beside who's doing what. Its files are under the Files tab. Built on v0.5.1's record summary; no action needed.
+- **UI:** a long file path wraps after a "/" instead of widening the page on a phone. An empty Repositories page offers New repository to anyone.
+- **Development:** githost's scripts need Node 24 (24.15 or later) or 26 (`engines.node`: `^24.15.0 || >=26.0.0`; v0.5.1 needed 26). The repository pins pnpm 12.29.0 (`packageManager`), the version its lockfile is installed and gated with. Every test is TypeScript but four UI scripts, `apps/web/astro.config.ts` included; `pnpm lint` (oxlint) and `pnpm fmt:check` (oxfmt) are pinned, not yet gated. Built engine and runner binaries can be shared between checkouts with `GITHOST_BIN_CACHE` (opt-in; share the folder only with those you trust). No action needed.
 
 ## v0.5.1 (2026-12-12, 4a2b3236)
 
