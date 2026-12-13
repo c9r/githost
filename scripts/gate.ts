@@ -342,11 +342,12 @@ chosen = chosen.filter((s) => {
     );
     process.exit(1);
   }
-  // TypeScript only (scripts/sources.ts): no .js, .mjs, .cjs, .jsx, .mts or .cts outside node_modules.
+  // TypeScript only, held to its checks (scripts/sources.ts): no .js, .mjs, .cjs, .jsx, .mts or .cts
+  // outside node_modules, and in code no double cast through unknown and no lint or compiler directive.
   const sources = checkSources(root);
   if (sources.length > 0) {
     console.error(
-      `error: not TypeScript (Node runs .ts directly; see scripts/sources.ts):\n  ${sources.slice(0, 50).join("\n  ")}`,
+      `error: not TypeScript, or TypeScript with its checks turned off (see scripts/sources.ts):\n  ${sources.slice(0, 50).join("\n  ")}`,
     );
     process.exit(1);
   }
