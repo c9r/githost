@@ -11,6 +11,11 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.5.3 (2026-12-12, cc686bf4)
+
+- **Behavior — API and UI:** the record's asks come from a "For you" heading in a status or plan file; "For the owner" still counts. The heading matches exactly, so "For your review" doesn't. A record recomputes on its next push. No action needed.
+- **API:** an MCP server for agents, `POST /mcp` (stateless; MCP 2026-07-28 and the 2025 handshake), called with the agent's own token. Its tools wrap existing routes with the same permissions and subrequest ceilings: repos, record, read_file, list_tree, log, compare, pull_request, pull_files, overlaps, search, and commit_files (a multi-file commit, each file checked against the blob it replaces). See docs/API.md. No action needed.
+
 ## v0.5.2 (2026-12-12, 71623799)
 
 - **UI:** a repository with `.githost/` opens on its Record home: where it stands (its status), its projects with their plans and what each has not yet merged, the latest changes grouped by project and author, recent notes, and the lines its status sets aside for you, beside who's doing what. Its files are under the Files tab. Built on v0.5.1's record summary; no action needed.
