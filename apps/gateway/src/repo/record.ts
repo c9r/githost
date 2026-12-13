@@ -753,6 +753,8 @@ function metaSet(sql: SqlStorage, k: string, v: string | undefined): void {
 function clearIssues(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_issues");
   sql.exec("DELETE FROM record_issues_next");
+  sql.exec("DELETE FROM record_schema_keys");
+  sql.exec("DELETE FROM record_schema_values");
   for (const k of [
     "issues_from",
     "issues_sig",
@@ -981,9 +983,21 @@ function applyIssues(
   const sources = JSON.stringify(i.sources);
   if (i.mode === "diff") {
     for (const f of i.files) {
+      // The inferred schema follows each issue: its old front matter out, its new one in.
+      const was = sql
+        .exec<{ project: string; front: string }>(
+          "SELECT project, front FROM record_issues WHERE path = ? AND kind = 'issue'",
+          f.path,
+        )
+        .toArray()[0];
+      if (was !== undefined)
+        schemaAdjust(sql, was.project, JSON.parse(was.front) as Front, -1);
       if ("deleted" in f)
         sql.exec("DELETE FROM record_issues WHERE path = ?", f.path);
-      else put("record_issues", f);
+      else {
+        put("record_issues", f);
+        if (f.kind === "issue") schemaAdjust(sql, f.project, f.front, 1);
+      }
     }
     metaSet(sql, "issues_from", i.built_from);
     metaSet(sql, "issues_sig", i.sig);
@@ -1011,12 +1025,253 @@ function applyIssues(
   sql.exec("DELETE FROM record_issues");
   sql.exec("INSERT INTO record_issues SELECT * FROM record_issues_next");
   sql.exec("DELETE FROM record_issues_next");
+  schemaRebuild(sql);
   metaSet(sql, "issues_cursor", undefined);
   metaSet(sql, "issues_build", undefined);
   metaSet(sql, "issues_build_sources", undefined);
   metaSet(sql, "issues_from", i.built_from);
   metaSet(sql, "issues_sig", i.sig);
   metaSet(sql, "issues_sources", sources);
+}
+
+// ---- the inferred schema (docs/api/record.md "Schema"; migrations/record/0010-schema.sql) ----
+
+/** A front-matter value's type, as the schema reports it. */
+export type SchemaType = "string" | "number" | "date" | "list";
+/** Distinct values kept per key, and the longest value counted (longer ones are free text). */
+export const SCHEMA_VALUES_KEPT = 100;
+export const SCHEMA_VALUE_CHARS = 100;
+/** Keys a schema read lists, and values per key. */
+export const SCHEMA_KEYS = 50;
+export const SCHEMA_VALUES = 50;
+
+/** A scalar's type: a date (`YYYY-MM-DD`, a time allowed after it), a number, or a string. */
+export function schemaTypeOf(v: string | string[]): SchemaType {
+  if (Array.isArray(v)) return "list";
+  if (/^\d{4}-\d{2}-\d{2}([T ][^\n]*)?$/.test(v)) return "date";
+  if (/^-?\d+(\.\d+)?$/.test(v)) return "number";
+  return "string";
+}
+
+/** The values of one key a schema counts: each list item, or the value, when short enough. */
+function countedValues(v: string | string[]): string[] {
+  const all = Array.isArray(v) ? v : [v];
+  return [
+    ...new Set(
+      all.filter((x) => x.trim() !== "" && x.length <= SCHEMA_VALUE_CHARS),
+    ),
+  ];
+}
+
+/**
+ * One issue's front matter in (`by` 1) or out (-1) of its project's schema: a few indexed
+ * statements per key. A new value is kept while its key has fewer than SCHEMA_VALUES_KEPT.
+ */
+function schemaAdjust(
+  sql: SqlStorage,
+  project: string,
+  front: Front,
+  by: 1 | -1,
+): void {
+  for (const [key, v] of Object.entries(front)) {
+    sql.exec(
+      `INSERT INTO record_schema_keys (project, key, type, n) VALUES (?, ?, ?, ?)
+       ON CONFLICT (project, key, type) DO UPDATE SET n = n + excluded.n`,
+      project,
+      key,
+      schemaTypeOf(v),
+      by,
+    );
+    for (const value of countedValues(v)) {
+      if (by === 1) {
+        const kept = sql
+          .exec<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM record_schema_values WHERE project = ? AND key = ?",
+            project,
+            key,
+          )
+          .one().n;
+        sql.exec(
+          kept < SCHEMA_VALUES_KEPT
+            ? `INSERT INTO record_schema_values (project, key, value, n) VALUES (?, ?, ?, 1)
+               ON CONFLICT (project, key, value) DO UPDATE SET n = n + 1`
+            : "UPDATE record_schema_values SET n = n + 1 WHERE project = ? AND key = ? AND value = ?",
+          project,
+          key,
+          value,
+        );
+      } else
+        sql.exec(
+          "UPDATE record_schema_values SET n = n - 1 WHERE project = ? AND key = ? AND value = ?",
+          project,
+          key,
+          value,
+        );
+    }
+  }
+  if (by === -1) {
+    sql.exec(
+      "DELETE FROM record_schema_keys WHERE project = ? AND n <= 0",
+      project,
+    );
+    sql.exec(
+      "DELETE FROM record_schema_values WHERE project = ? AND n <= 0",
+      project,
+    );
+  }
+}
+
+/** The schema from the whole index, after a rebuild: counted here, then written once. */
+function schemaRebuild(sql: SqlStorage): void {
+  sql.exec("DELETE FROM record_schema_keys");
+  sql.exec("DELETE FROM record_schema_values");
+  const keys = new Map<string, number>();
+  const values = new Map<string, Map<string, number>>();
+  const at = (project: string, key: string) => JSON.stringify([project, key]);
+  for (const r of sql.exec<{ project: string; front: string }>(
+    "SELECT project, front FROM record_issues WHERE kind = 'issue'",
+  )) {
+    for (const [key, v] of Object.entries(JSON.parse(r.front) as Front)) {
+      const k = JSON.stringify([r.project, key, schemaTypeOf(v)]);
+      keys.set(k, (keys.get(k) ?? 0) + 1);
+      let m = values.get(at(r.project, key));
+      if (m === undefined)
+        values.set(at(r.project, key), (m = new Map<string, number>()));
+      for (const value of countedValues(v))
+        m.set(value, (m.get(value) ?? 0) + 1);
+    }
+  }
+  for (const [k, n] of keys) {
+    const [project, key, type] = JSON.parse(k) as [string, string, string];
+    sql.exec(
+      "INSERT INTO record_schema_keys (project, key, type, n) VALUES (?, ?, ?, ?)",
+      project,
+      key,
+      type,
+      n,
+    );
+  }
+  for (const [k, m] of values) {
+    const [project, key] = JSON.parse(k) as [string, string];
+    // The most used SCHEMA_VALUES_KEPT, as the diffs would have kept had they seen them first.
+    const top = [...m.entries()]
+      .sort((a, b) => (b[1] !== a[1] ? b[1] - a[1] : a[0] < b[0] ? -1 : 1))
+      .slice(0, SCHEMA_VALUES_KEPT);
+    for (const [value, n] of top)
+      sql.exec(
+        "INSERT INTO record_schema_values (project, key, value, n) VALUES (?, ?, ?, ?)",
+        project,
+        key,
+        value,
+        n,
+      );
+  }
+}
+
+/** One key of a project's issues' front matter, as the schema infers it. */
+export type SchemaKey = {
+  key: string;
+  /** How many of the project's issues use it. */
+  count: number;
+  /** How many use it as each type. */
+  types: Partial<Record<SchemaType, number>>;
+  /** Its values in use, most used first (list items counted one by one), at most SCHEMA_VALUES. */
+  values: { value: string; count: number }[];
+  /** False when the key has more distinct values than are kept (SCHEMA_VALUES_KEPT): free text, or ids. Values longer than SCHEMA_VALUE_CHARS are never counted. */
+  values_complete: boolean;
+};
+/** A project's issue folder's inferred schema (docs/api/record.md "Schema"). */
+export type Schema = {
+  project: string;
+  /** The project's own issues (not those of projects below it). */
+  issues: number;
+  /** Keys in use, most used first, at most SCHEMA_KEYS. */
+  keys: SchemaKey[];
+  /** The issue index is being rebuilt: this is its last complete build. */
+  pending: boolean;
+};
+
+/**
+ * GET …/record/schema?project=: what a project's issues' front matter holds. Three indexed reads
+ * of the schema tables; null without a record, "no-project", or "no-issues" without `issues:`.
+ */
+export function readSchema(
+  sql: SqlStorage,
+  page = "",
+): Schema | null | "no-project" | "no-issues" {
+  const row = sql
+    .exec<{ githost: number; config: string | null }>(
+      "SELECT githost, config FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+  if (row === undefined || row.githost === 0) return null;
+  if (
+    page !== "" &&
+    sql.exec("SELECT 1 FROM record_projects WHERE path = ?", page).toArray()
+      .length === 0
+  )
+    return "no-project";
+  if (listOf(storedConfig(row.config), "issues").length === 0)
+    return "no-issues";
+  const issues = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM record_issues WHERE kind = 'issue' AND project = ?",
+      page,
+    )
+    .one().n;
+  const typed = sql
+    .exec<{ key: string; type: string; n: number }>(
+      "SELECT key, type, n FROM record_schema_keys WHERE project = ?",
+      page,
+    )
+    .toArray();
+  const byKey = new Map<string, SchemaKey>();
+  for (const t of typed) {
+    let k = byKey.get(t.key);
+    if (k === undefined)
+      byKey.set(
+        t.key,
+        (k = {
+          key: t.key,
+          count: 0,
+          types: {},
+          values: [],
+          values_complete: true,
+        }),
+      );
+    k.count += t.n;
+    if (
+      t.type === "string" ||
+      t.type === "number" ||
+      t.type === "date" ||
+      t.type === "list"
+    )
+      k.types[t.type] = t.n;
+  }
+  const keys = [...byKey.values()]
+    .sort((a, b) =>
+      b.count !== a.count ? b.count - a.count : a.key < b.key ? -1 : 1,
+    )
+    .slice(0, SCHEMA_KEYS);
+  const vals = sql
+    .exec<{ key: string; value: string; n: number; kept: number }>(
+      `SELECT key, value, n, kept FROM (
+         SELECT key, value, n, COUNT(*) OVER (PARTITION BY key) AS kept,
+           ROW_NUMBER() OVER (PARTITION BY key ORDER BY n DESC, value) AS rn
+         FROM record_schema_values WHERE project = ? AND key IN (SELECT value FROM json_each(?))
+       ) WHERE rn <= ? ORDER BY key, rn`,
+      page,
+      JSON.stringify(keys.map((k) => k.key)),
+      SCHEMA_VALUES,
+    )
+    .toArray();
+  for (const v of vals) {
+    const k = byKey.get(v.key);
+    if (k === undefined) continue;
+    k.values.push({ value: v.value, count: v.n });
+    if (v.kept >= SCHEMA_VALUES_KEPT) k.values_complete = false;
+  }
+  return { project: page, issues, keys, pending: issuesBuilding(sql) };
 }
 
 /**

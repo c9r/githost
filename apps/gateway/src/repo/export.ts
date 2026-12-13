@@ -87,6 +87,10 @@ export const NOT_EXPORTED: Record<string, string> = {
   record_issues: "derived: rebuilt from git by the next record pass",
   record_issues_next:
     "derived: a rebuild in progress, started over after the restore",
+  record_schema_keys:
+    "derived: recomputed by the next rebuild of the issue index",
+  record_schema_values:
+    "derived: recomputed by the next rebuild of the issue index",
 };
 /** Meta keys that belong to the repository a restore lands in, not to the export. */
 const IDENTITY_META = [

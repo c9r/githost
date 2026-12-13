@@ -317,6 +317,33 @@ branch rebuilds it in pages of 500 files, one alarm turn each (`pending` meanwhi
 project's branch updates the index the same way, by a diff of that project's folder from the
 branch's last tip. Issue files aren't notes.
 
+### Schema: `GET /api/repos/:repo/record/schema[?project=<path>]`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most). There's no declared schema. The index infers one per project's issue folder: every
+front-matter key the project's own issues use, how many use it and as what, and the values in use
+with their counts. It's for filters, a composer's suggestions, and telling an agent what's already
+there ("issues here usually have state: todo, doing or done"). It's not validation: a push with a
+new key or value is accepted, and widens it.
+
+```ts
+type Schema = {
+  project: string;
+  issues: number;            // the project's own issues (not those of projects below it)
+  keys: { key: string;
+          count: number;     // issues using the key
+          types: { string?: number; number?: number; date?: number; list?: number };
+          values: { value: string; count: number }[];   // most used first, ≤ 50; a list's items one by one
+          values_complete: boolean;  // false past 100 distinct values: free text or ids
+        }[];                 // most used first, ≤ 50
+  pending: boolean;
+};
+```
+
+A date is `YYYY-MM-DD`, with a time allowed after it. A number is digits, with an optional sign and
+decimals. Values longer than 100 characters are never counted. Each push's diff updates the schema
+with no extra read: an issue's old front matter goes out and its new front matter comes in. A
+rebuild recomputes it. 404 without a record or `issues:`, or when `project` names no project.
+
 ### Conversations: `GET /api/repos/:repo/record/conversation?path=<issue path>[&cursor=<path>]`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
 most). An issue's comments are files beside it: `issues/<slug>.md` is the issue, and each `*.md`

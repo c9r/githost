@@ -60,6 +60,18 @@ interface Card {
   last_comment: Asker | null;
   activity: string;
 }
+/** GET …/record/schema (docs/api/record.md "Schema"). */
+interface Schema {
+  project: string;
+  issues: number;
+  keys: {
+    key: string;
+    count: number;
+    types: Record<string, number>;
+    values: { value: string; count: number }[];
+    values_complete: boolean;
+  }[];
+}
 /** GET …/record/conversation (docs/api/record.md "Conversations"). */
 interface Entry {
   path: string;
@@ -952,6 +964,71 @@ export async function run(t: Helpers) {
         404,
         "an outsider doesn't read it",
       );
+    },
+  );
+
+  await check(
+    "record: the issue folder's inferred schema: the keys its issues use, as what, and their values",
+    async () => {
+      const schema = (p?: string) =>
+        call<Schema>(
+          "GET",
+          `${path}/schema${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+        );
+      const root = (await schema()).json;
+      const key = (x: Schema, k: string) => x.keys.find((y) => y.key === k);
+      eq(root.issues, 2, "the root's own issues");
+      eq(
+        [key(root, "state")?.count, key(root, "state")?.types],
+        [2, { string: 2 }],
+        "state: both issues, as a string",
+      );
+      eq(
+        key(root, "state")
+          ?.values.map((v) => [v.value, v.count])
+          .sort(),
+        [
+          ["doing", 1],
+          ["todo", 1],
+        ],
+        "its values, after the drag moved root-1 to doing",
+      );
+      eq(
+        [key(root, "assignees")?.types, key(root, "assignees")?.values],
+        [{ list: 1 }, [{ value: "ana", count: 1 }]],
+        "a list, its items counted",
+      );
+      // A push changes it by its diff: a new key, and a value leaving.
+      await git(work, "checkout", "-q", "main");
+      put(
+        "issues/root-2.md",
+        "---\nstate: done\nrank: a0\nassignees: [ana]\nlabels: ui\ndue: 2026-12-20\n---\n# Pick the palette\n",
+      );
+      const s1 = await commit("root-2 done, with a due date", bot);
+      await git(work, "push", "-q", remote(R, sync), "main");
+      await poll(
+        () => call<Board>("GET", `${path}/board`),
+        (x) => x.status === 200 && x.json.built_from === s1,
+        "the push indexed",
+      );
+      const after = (await schema()).json;
+      eq(
+        key(after, "state")
+          ?.values.map((v) => [v.value, v.count])
+          .sort(),
+        [
+          ["doing", 1],
+          ["done", 1],
+        ],
+        "todo is gone, done arrived",
+      );
+      eq(key(after, "due")?.types, { date: 1 }, "a date");
+      eq(
+        (await schema("projects/beta")).json.keys.map((k) => k.key).sort(),
+        ["assignees", "rank", "state"],
+        "beta's own issues' keys",
+      );
+      eq((await schema("projects/nope")).status, 404, "no such project");
     },
   );
 
