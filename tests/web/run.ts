@@ -6161,7 +6161,12 @@ try {
         first.status === 200 && first.cache === "miss",
         `first: ${first.status} ${first.cache}`,
       );
-      const second = await stranger();
+      // The miss stores its copy after answering (waitUntil): give it a moment.
+      let second = await stranger();
+      for (let i = 0; i < 10 && second.cache !== "hit"; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        second = await stranger();
+      }
       expect(
         second.status === 200 &&
           second.cache === "hit" &&
@@ -6182,6 +6187,16 @@ try {
       expect(
         own.status === 200 && own.headers.get("x-githost-cache") === null,
         `signed in: ${own.status} ${own.headers.get("x-githost-cache")}`,
+      );
+      // Signed out but carrying any cookie at all: a render may read it, so no cache either way.
+      const crumbs = await fetch(`${BASE}/ada/kiosk`, {
+        headers: { "cf-connecting-ip": `198.51.100.${++ip}`, cookie: "x=1" },
+        redirect: "manual",
+      });
+      await crumbs.text();
+      expect(
+        crumbs.status === 200 && crumbs.headers.get("x-githost-cache") === null,
+        `with a cookie: ${crumbs.status} ${crumbs.headers.get("x-githost-cache")}`,
       );
       // Made private, strangers stop reading it within the TTL.
       await api("PATCH", `/api/repos/${encodeURIComponent("ada/kiosk")}`, {
