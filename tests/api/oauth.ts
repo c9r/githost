@@ -88,6 +88,9 @@ function directoryFailures(t: ListedTool): string[] {
   return out.map((f) => `${t.name}: ${f}`);
 }
 
+/** The test client's name as githost shows it: one line, no controls or format characters. */
+const SHOWN = "Test chat Co-authored-by: Mallory <m@example.com> evil";
+
 const b64url = (b: Buffer) =>
   b
     .toString("base64")
@@ -142,7 +145,10 @@ export async function run(t: Helpers): Promise<void> {
   const redirect = `${cbase}/callback`;
   docs.set("/client.json", {
     client_id: clientId,
-    client_name: "Test chat",
+    // A stranger's name, with a newline, a forged trailer, a line separator and a bidi override:
+    // githost shows and writes it as one plain line (SHOWN).
+    client_name:
+      "Test\r\n chat\nCo-authored-by: Mallory <m@example.com>\u2028\u202Eevil",
     redirect_uris: [redirect],
     token_endpoint_auth_method: "none",
   });
@@ -454,7 +460,9 @@ export async function run(t: Helpers): Promise<void> {
       const html = await page.text();
       eq(page.status, 200, "the consent page");
       expect(
-        html.includes("Test chat") && html.includes("Unverified"),
+        html.includes(SHOWN.replace("<", "&lt;").replace(">", "&gt;")) &&
+          html.includes("Unverified") &&
+          !html.includes("\u202E"),
         "names the client, unverified",
       );
       eq(
@@ -684,7 +692,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       eq(
         commit.commit.message,
-        "Decided: a\n\nVia: claude-chat\nVia-Client: Test chat",
+        `Decided: a\n\nVia: claude-chat\nVia-Client: ${SHOWN}`,
         "labeled as made through the app",
       );
       await until(
@@ -808,7 +816,7 @@ export async function run(t: Helpers): Promise<void> {
       });
       const mine = list.find((x) => x.client_id === clientId);
       expect(
-        mine !== undefined && mine.client_name === "Test chat",
+        mine !== undefined && mine.client_name === SHOWN,
         `listed: ${JSON.stringify(list)}`,
       );
       eq(
