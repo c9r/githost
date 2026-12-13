@@ -11,15 +11,15 @@ const MAX_DOMAINS = 50;
 const DEFAULT_NAME = "githost";
 const MAX_NAME = 60;
 
-/** An instance name as an administrator may set it: trimmed, 1 to 60 characters, no control characters; null if not. */
-function normalizeName(n: string): string | null {
+/** An instance name as an administrator may set it: trimmed, 1 to 60 characters, no control characters; undefined if not. */
+function normalizeName(n: string): string | undefined {
   const s = n.trim().replace(/\s+/g, " ");
   // No control, zero-width or direction-changing characters (they'd make the name read as something else).
   return s.length >= 1 &&
     s.length <= MAX_NAME &&
     !/[\p{Cc}\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(s)
     ? s
-    : null;
+    : undefined;
 }
 
 function setName(sql: SqlStorage, name: string): SignIn.Settings {
@@ -60,26 +60,27 @@ function setPolicy(sql: SqlStorage, p: PolicyChange): SignIn.Settings {
   return settings(sql);
 }
 
-/** A domain as an administrator may list it: `example.com`, lowercased; null if it isn't one. */
-function normalizeDomain(d: string): string | null {
+/** A domain as an administrator may list it: `example.com`, lowercased; undefined if it isn't one. */
+function normalizeDomain(d: string): string | undefined {
   const s = d.trim().toLowerCase().replace(/^@/, "");
   return /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
     s,
   )
     ? s
-    : null;
+    : undefined;
 }
 
-function normalizeEmail(e: string): string | null {
+/** An email address, trimmed and lowercased, ASCII, at a valid domain; undefined if it isn't one. */
+function normalizeEmail(e: string): string | undefined {
   const s = e.trim().toLowerCase();
   const at = s.lastIndexOf("@");
   // ASCII only: Unicode lookalikes (U+212A lowercases to "k") must not match a domain or an invite.
   return at > 0 &&
     s.length <= 254 &&
     /^[\x21-\x7e]+$/.test(s) &&
-    normalizeDomain(s.slice(at + 1))
+    normalizeDomain(s.slice(at + 1)) !== undefined
     ? s
-    : null;
+    : undefined;
 }
 
 /** The login an identity is linked to (recording the sign-in), or null. */
@@ -102,16 +103,20 @@ function admit(
   const s = settings(sql);
   if (s.join === "open" && !s.verifiedEmail)
     return { ok: true, email: ext.email };
-  if (!ext.emails.length) return { ok: false, reason: "email_unverified" };
+  if (ext.emails.length === 0) return { ok: false, reason: "email_unverified" };
   if (s.join === "open") return { ok: true, email: ext.email };
   if (s.join === "domains") {
     const hit = ext.emails.find((e) =>
       s.domains.includes(e.slice(e.lastIndexOf("@") + 1)),
     );
-    return hit ? { ok: true, email: hit } : { ok: false, reason: "domain" };
+    return hit !== undefined
+      ? { ok: true, email: hit }
+      : { ok: false, reason: "domain" };
   }
   const inv = SignInSql.selectOpenInvite(sql, ext.emails);
-  return inv ? { ok: true, email: inv.email } : { ok: false, reason: "invite" };
+  return inv !== undefined
+    ? { ok: true, email: inv.email }
+    : { ok: false, reason: "invite" };
 }
 
 /**
@@ -126,7 +131,7 @@ function link(
   at?: { createdAt?: number; lastUsedAt?: number | null },
 ): "ok" | "already" | "other" | "full" {
   const had = SignInSql.selectIdentity(sql, ext);
-  if (had)
+  if (had !== undefined)
     return had.login.toLowerCase() === login.toLowerCase()
       ? "already"
       : "other";
@@ -142,7 +147,8 @@ function link(
     email,
     ...at,
   });
-  if (email) SignInSql.useInvite(sql, { email }, login);
+  if (email !== null && email !== "")
+    SignInSql.useInvite(sql, { email }, login);
   return "ok";
 }
 
@@ -164,7 +170,7 @@ function unlink(
   const it = mine.find(
     (i) => i.provider === ref.provider && i.subject === ref.subject,
   );
-  if (!it) return "missing";
+  if (it === undefined) return "missing";
   if (usable(it) && mine.filter((i) => i !== it && usable(i)).length === 0)
     return "last";
   SignInSql.deleteIdentity(sql, it);
@@ -179,7 +185,7 @@ interface UnlinkRef {
 
 /** Mark the instance claimed by `login`; false if someone already has. */
 function claim(sql: SqlStorage, login: string): boolean {
-  if (settings(sql).claimed) return false;
+  if (settings(sql).claimed !== null) return false;
   SignInSql.upsertSetting(sql, "claimed", {
     login,
     at: Date.now(),
@@ -192,7 +198,7 @@ function invite(
   def: SignIn.InviteDef & Partial<SignIn.InviteVal>,
 ): "ok" | "exists" | "full" {
   if (SignInSql.countInvites(sql) >= SignInSql.MAX_INVITES) return "full";
-  return SignInSql.insertInvite(sql, def) ? "ok" : "exists";
+  return SignInSql.insertInvite(sql, def) !== undefined ? "ok" : "exists";
 }
 
 export type { UnlinkRef };

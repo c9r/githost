@@ -14,31 +14,39 @@ export interface StripeConfig {
   webhookSecret: string;
   /** https://api.stripe.com, or stripe-mock (tests) through STRIPE_API_BASE. */
   apiBase: string;
-  /** A customer portal configuration (bpc_…), or null: the account's default configuration. */
-  portalConfiguration: string | null;
+  /** A customer portal configuration (bpc_…), or undefined: the account's default configuration. */
+  portalConfiguration: string | undefined;
   plans: Plans;
 }
 
 /**
  * Billing is on only when the operator configured all of it: the two Stripe secrets and a plans
- * block with at least one plan that has a Stripe price. Otherwise null, and every billing route
- * answers 404 as if it didn't exist.
+ * block with at least one plan that has a Stripe price. Otherwise undefined, and every billing
+ * route answers 404 as if it didn't exist.
  */
-export function stripeConfig(env: Env): StripeConfig | null {
-  const secretKey = env.STRIPE_SECRET_KEY?.trim();
-  const webhookSecret = env.STRIPE_WEBHOOK_SECRET?.trim();
-  if (!secretKey || !webhookSecret) return null;
+export function stripeConfig(env: Env): StripeConfig | undefined {
+  // Unset and empty (or blank) are the same: not configured.
+  const secretKey = (env.STRIPE_SECRET_KEY ?? "").trim();
+  const webhookSecret = (env.STRIPE_WEBHOOK_SECRET ?? "").trim();
+  if (secretKey === "" || webhookSecret === "") return undefined;
   const plans = plansOf(env);
-  if (!plans || !Object.values(plans.plans).some((p) => p.stripePrice))
-    return null;
+  if (
+    plans === null ||
+    !Object.values(plans.plans).some(
+      (p) => p.stripePrice !== undefined && p.stripePrice !== "",
+    )
+  )
+    return undefined;
+  const apiBase = (env.STRIPE_API_BASE ?? "").trim();
+  const portal = (env.STRIPE_PORTAL_CONFIGURATION ?? "").trim();
   return {
     secretKey,
     webhookSecret,
-    apiBase: (env.STRIPE_API_BASE?.trim() || "https://api.stripe.com").replace(
+    apiBase: (apiBase !== "" ? apiBase : "https://api.stripe.com").replace(
       /\/+$/,
       "",
     ),
-    portalConfiguration: env.STRIPE_PORTAL_CONFIGURATION?.trim() || null,
+    portalConfiguration: portal !== "" ? portal : undefined,
     plans,
   };
 }
@@ -93,16 +101,16 @@ export async function stripe<T>(
   };
   let url = `${cfg.apiBase}${path}`;
   let body: string | null = null;
+  const key = idempotencyKey ?? "";
   if (method === "POST") {
     headers["content-type"] = "application/x-www-form-urlencoded";
-    if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
+    if (key !== "") headers["idempotency-key"] = key;
     body = formEncode(params);
   } else {
     // GET and DELETE carry their params in the query string.
-    if (method === "DELETE" && idempotencyKey)
-      headers["idempotency-key"] = idempotencyKey;
+    if (method === "DELETE" && key !== "") headers["idempotency-key"] = key;
     const q = formEncode(params);
-    if (q) url += `?${q}`;
+    if (q !== "") url += `?${q}`;
   }
   let res: Response;
   try {
@@ -151,8 +159,18 @@ export interface StripeSubscription {
   metadata: Record<string, string> | null;
   cancel_at_period_end: boolean;
   cancel_at: number | null;
-  created: number;
-  items: { data: { price: { id: string }; current_period_end?: number }[] };
+  /** Read defensively, as optional: Stripe always sends these, but a missing one isn't trusted to be there. */
+  created?: number | undefined;
+  items?:
+    | {
+        data?:
+          | {
+              price?: { id: string } | undefined;
+              current_period_end?: number | undefined;
+            }[]
+          | undefined;
+      }
+    | undefined;
 }
 
 export const idOf = (
