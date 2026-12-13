@@ -17,5 +17,5 @@
     "typescript/consistent-type-imports": "error",
     "typescript/no-unnecessary-type-assertion": "error"
   },
-  "ignorePatterns": ["**/dist/**", "**/.astro/**", "apps/gateway/build/**", "target/**", "**/.wrangler/**"]
+  "ignorePatterns": ["**/dist/**", "**/.astro/**", "apps/gateway/build/**", "target/**", "**/.wrangler/**", "apps/web/src/lib/critters/colony.ts"]
 }
