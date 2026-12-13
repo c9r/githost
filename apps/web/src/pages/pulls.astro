@@ -10,6 +10,7 @@ import SubNav from "../components/SubNav.astro";
 import ListSheet from "../components/collab/ListSheet.astro";
 import PullRow from "../components/collab/PullRow.astro";
 import Layout from "../layouts/Layout.astro";
+import { shownOwner } from "../lib/collab";
 import { pullPath, pullsPath } from "../lib/format";
 import { waitOf } from "../lib/pull-row";
 
@@ -48,7 +49,7 @@ const caption = `${view === "all" ? "All" : view === "open" ? "Open" : "Closed"}
             merged={r.state === "merged"}
             author={r.author}
             authorKind={r.authorKind}
-            forWhom={r.authorOwner ?? undefined}
+            forWhom={shownOwner(r.authorOwner)}
             when={{ verb: r.state === "merged" ? "merged" : r.state === "closed" ? "closed" : "updated", at: r.updatedAt }}
             base={base}
             revision={r.revision}
