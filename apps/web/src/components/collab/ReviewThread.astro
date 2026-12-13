@@ -104,7 +104,10 @@ const replyId = `reply-${t.id}`;
   .thread-comments { list-style: none; margin: 0; padding: 0; }
   .thread-comment { padding: var(--space-3) var(--space-4); font-size: var(--text-body); line-height: var(--lh-body); border-top: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
   .thread-comment:first-child { border-top: 0; }
-  .tc-head { margin: 0; font-size: var(--text-sm); line-height: var(--lh-normal); }
+  /* Its links are 24px targets (WCAG 2.5.8): a 25px line keeps the name's padded box off the time
+     on the next line when a narrow thread wraps, and the name wraps whole rather than clipping. */
+  .tc-head { margin: 0; font-size: var(--text-sm); line-height: 1.5625rem; }
+  .tc-head > :global(.who) { flex-wrap: wrap; }
   .tc-head > a.muted { text-decoration: none; }
   .apply { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
   .thread-reply { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-muted); background: var(--bg-subtle); }

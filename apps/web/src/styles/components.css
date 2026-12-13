@@ -1014,7 +1014,9 @@ legend {
   overflow-wrap: anywhere;
 }
 .who > a {
-  min-width: 0;
+  /* 24px at the least, so a short name ("ada") is still a whole target (WCAG 2.5.8); a long one
+     shrinks to that before its ellipsis. */
+  min-width: 1.5rem;
   /* clip, not hidden: a box that clips without being a scroll container keeps its text's
      baseline, so the ellipsis needs no vertical-align. */
   overflow: clip;
