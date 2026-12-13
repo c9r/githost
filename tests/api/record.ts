@@ -27,6 +27,9 @@ interface Project {
   authors: Author[];
   branch: ProjectBranch | null;
 }
+/** GET /api/repos/:repo/record/board (docs/API.md "The board"). */
+interface Card { path: string; project: string; title: string; rank: string | null; assignees: string[]; labels: string[] }
+interface Board { column: string; order: string; pending: boolean; built_from: string | null; columns: { value: string | null; count: number; cards: Card[] }[] }
 interface ForYou { path: string; branch: string; project: string | null; line: number; text: string; last: Last }
 /** GET /api/repos/:repo/record (docs/API.md "Record"). */
 interface Record_ {
@@ -209,11 +212,11 @@ export async function run(t: Helpers) {
   });
 
   await check("record: a board reads the issue index, by column and rank, rolled up from the projects below", async () => {
-    const board = (p, auth) => call("GET", `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`, auth ? { auth } : undefined);
+    const board = (p?: string, auth?: string) => call<Board>("GET", `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`, auth ? { auth } : undefined);
     eq((await board()).status, 404, "no board: without `issues:` and `board:`");
     await git(work, "checkout", "-q", "main");
     put(".githost/config", "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, review, done]\n");
-    const issue = (p, front, body = "") => put(p, `---\n${front}\n---\n${body}`);
+    const issue = (p: string, front: string, body = "") => put(p, `---\n${front}\n---\n${body}`);
     issue("issues/root-1.md", "title: Name the host\nstate: todo\nrank: a1", "# ignored: the title wins\n");
     issue("issues/root-2.md", "state: todo\nrank: a0\nassignees: [ana]\nlabels: ui", "# Pick the palette\n");
     issue("projects/beta/issues/b-1.md", "state: doing\nrank: a0", "# Measure the gauge\n");
@@ -221,9 +224,9 @@ export async function run(t: Helpers) {
     issue("projects/beta/issues/b-2.md", "rank: a0", "# No state yet\n");
     const i1 = await commit("issues", stranger);
     await git(work, "push", "-q", remote(R, sync), "main");
-    const b = (await poll(() => board(), (x) => x.status === 200 && x.json.built_from === i1, "the board")).json;
+    const b = (await poll(() => board(), (x) => x.status === 200 && x.json!.built_from === i1, "the board")).json!;
     eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
-    const cols = (x) => x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
+    const cols = (x: Board) => x.columns.map((c) => [c.value, c.count, c.cards.map((k) => k.title)]);
     eq(cols(b), [
       [null, 1, ["No state yet"]],
       ["todo", 2, ["Pick the palette", "Name the host"]],
@@ -234,7 +237,7 @@ export async function run(t: Helpers) {
     ], "No state first, the listed columns in order (even empty), then values in use; cards by rank");
     const card = b.columns[1].cards[0];
     eq([card.path, card.project, card.rank, card.assignees, card.labels], ["issues/root-2.md", "", "a0", ["ana"], ["ui"]], "a card");
-    const beta = (await board("projects/beta")).json;
+    const beta = (await board("projects/beta")).json!;
     eq(cols(beta).filter((c) => c[1]).map((c) => c[2]), [["No state yet"], ["Measure the gauge"], ["Calibrate"]], "beta's board rolls up the gauge's issues, not the root's");
     eq((await board("projects/nope")).status, 404, "no such project");
     eq((await board(undefined, bearer(kim))).status, 200, "a reader reads it");
@@ -243,9 +246,9 @@ export async function run(t: Helpers) {
     issue("issues/root-1.md", "title: Name the host\nstate: doing\nrank: Zz");
     const i2 = await commit("move: name the host", bot);
     await git(work, "push", "-q", remote(R, sync), "main");
-    const b2 = (await poll(() => board(), (x) => x.status === 200 && x.json.built_from === i2, "after the drag")).json;
-    eq(b2.columns.find((c) => c.value === "doing").cards.map((k) => k.title), ["Name the host", "Measure the gauge"], "moved, and ranked first (Zz < a0)");
-    eq(b2.columns.find((c) => c.value === "todo").cards.map((k) => k.title), ["Pick the palette"], "gone from todo");
+    const b2 = (await poll(() => board(), (x) => x.status === 200 && x.json!.built_from === i2, "after the drag")).json!;
+    eq(b2.columns.find((c) => c.value === "doing")!.cards.map((k) => k.title), ["Name the host", "Measure the gauge"], "moved, and ranked first (Zz < a0)");
+    eq(b2.columns.find((c) => c.value === "todo")!.cards.map((k) => k.title), ["Pick the palette"], "gone from todo");
     expect(!(await rec()).notes.some((n) => n.path.includes("/issues/") || n.path.startsWith("issues/")), "issues aren't notes");
   });
 }
