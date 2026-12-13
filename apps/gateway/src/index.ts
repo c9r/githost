@@ -33,6 +33,7 @@ import { ciConsumer } from "./ci/consumer";
 import { collabConsumer } from "./pulls/consumer";
 import type { QueueBody } from "./events/emit";
 import { BOOKMARK_HEADER, bookmark, withReads } from "./d1";
+import { mcp } from "./mcp/mcp";
 export { Engine, EngineEgress } from "./container";
 export { Runner, RunnerEgress } from "./ci/runner";
 
@@ -202,6 +203,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (isAcceptanceApi(req.method, path)) return acceptance(req, env, url);
     if (path === "/api/dev/clock") return devClock(req, env, isAdminRequest(req, env));
     if (path === "/api/dev/r2" && req.method === "GET") return devR2(url, env, isAdminRequest(req, env));
+    // githost's MCP server (mcp/mcp.ts): each tool is a route here, called in-process, inside one meter.
+    if (path === "/mcp") return mcp(req, env, url, { route: (r) => route(r, env), limited });
     // Every /api/v3 path: GitHub's REST shapes, one router (api/v3.ts).
     if (path === "/api/v3" || path.startsWith("/api/v3/")) return v3(req, env, url);
     // GraphQL: the subset gh sends, bounded before it runs (api/graphql/).

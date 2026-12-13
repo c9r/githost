@@ -31,6 +31,7 @@
     "fmt:check": "oxfmt --check"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
     "@types/node": "24.19.5",
