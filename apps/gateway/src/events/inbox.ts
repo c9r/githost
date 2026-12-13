@@ -22,8 +22,16 @@ import {
   fireSlot,
   lookSlot,
   nextDue,
+  ackDelivery,
+  type AgentDelivery,
+  LEASE_MS,
+  leaseLines,
+  nextLeaseEnd,
+  readSlot,
   readSlots,
+  readyLines,
   type Settled,
+  WAIT_MAX_S,
   settleOf,
   slotKey,
   type SlotState,
@@ -265,6 +273,8 @@ export function pruneThreads(sql: SqlStorage, now: number): number | null {
 
 export class Inbox extends DurableObject<Env> {
   private sql: SqlStorage;
+  /** Takes waiting for a slot to settle (in this instance's memory: a waiting call keeps it). */
+  private waiters = new Set<() => void>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -458,6 +468,8 @@ export class Inbox extends DurableObject<Env> {
     });
     // The push pass sends them, at most PUSH_PER_TURN fetches an alarm turn.
     if (fired.length > 0) await retainBy(this.ctx.storage, "push", t);
+    // Whoever is waiting for a delivery (take) looks again.
+    if (fired.length > 0) for (const w of [...this.waiters]) w();
     if (fired.length > 0)
       await retainBy(
         this.ctx.storage,
@@ -871,6 +883,86 @@ export class Inbox extends DurableObject<Env> {
         )
         .one().n,
     };
+  }
+
+  /**
+   * The agents' channel (events/slots.ts): what settled and wasn't acknowledged, as one delivery
+   * leased for LEASE_MS, or null. With nothing ready it waits up to `waitS` (≤ WAIT_MAX_S) for a
+   * slot to settle or a lease to lapse, in this one call. No subrequests.
+   */
+  async take(waitS: number): Promise<{ delivery: AgentDelivery | null }> {
+    const deadline =
+      Date.now() + Math.min(Math.max(waitS, 0), WAIT_MAX_S) * 1000;
+    for (;;) {
+      const t = Date.now();
+      const ready = readyLines(this.sql, t);
+      if (ready.lines.length > 0) {
+        const pairs = ready.lines
+          .map((l): [string, string] => [l.thread, l.token])
+          .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(JSON.stringify(pairs)),
+        );
+        const id = [...new Uint8Array(digest).slice(0, 8)]
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+        // Looked again after the await: another take may have leased them meanwhile.
+        const now = readyLines(this.sql, Date.now());
+        if (
+          now.lines.length === ready.lines.length &&
+          now.lines.every((l, i) => l.token === ready.lines[i]?.token)
+        ) {
+          leaseLines(this.sql, id, now.lines, Date.now() + LEASE_MS);
+          return {
+            delivery: {
+              id,
+              lease_s: LEASE_MS / 1000,
+              lines: now.lines.map(({ key: _k, token: _t, ...line }) => line),
+              more: now.more,
+            },
+          };
+        }
+        continue;
+      }
+      if (t >= deadline) return { delivery: null };
+      const lapse = nextLeaseEnd(this.sql, t);
+      const until = Math.min(deadline, lapse ?? deadline) - t;
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          this.waiters.delete(wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, Math.max(until, 0));
+        this.waiters.add(wake);
+      });
+    }
+  }
+
+  /** The agent took delivery `id` in: its slots still at the tokens it carried are delivered. */
+  ack(id: string): { acked: true } {
+    ackDelivery(this.sql, id);
+    return { acked: true };
+  }
+
+  /**
+   * The recipient opened the subject itself (MCP issue or pull_request): its slot's `seen` moves
+   * to `now`, nothing is pending, and its thread is read.
+   */
+  readSubject(key: string): void {
+    this.ctx.storage.transactionSync(() => {
+      // The caller names the repository as it typed it: keys match without case.
+      readSlot(this.sql, key);
+      if (
+        this.sql.exec(
+          "UPDATE threads SET unread = 0, last_read_at = ? WHERE key = ? COLLATE NOCASE AND unread = 1 AND done = 0",
+          Date.now(),
+          key,
+        ).rowsWritten > 0
+      )
+        this.touch();
+    });
   }
 
   /** Read: the thread, and its slot's `seen` moves to `now` (events/slots.ts). */

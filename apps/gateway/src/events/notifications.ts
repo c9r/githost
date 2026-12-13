@@ -141,6 +141,48 @@ async function markAll(c: V3Ctx, repo: string | undefined): Promise<Response> {
   return ghJson({ message: "Notifications marked as read." }, 202);
 }
 
+/**
+ * `GET /notifications?wait=<s>` (ours): what settled for the caller since its last acknowledged
+ * delivery, as one delivery leased for two minutes, or `{"delivery": null}` after waiting up to
+ * `wait` seconds (≤ 50) for something to settle. One Inbox call, which holds the wait itself.
+ */
+async function take(c: V3Ctx): Promise<Response> {
+  const w = Number(c.url.searchParams.get("wait"));
+  if (!Number.isFinite(w) || w < 0)
+    return ghFail(422, "wait must be a number of seconds, 0 to 50");
+  return ghJson(await inboxStub(c.env, c.subject.login).take(w));
+}
+
+const deliveryId = (v: string | undefined): string =>
+  v !== undefined && /^[0-9a-f]{16}$/.test(v) ? v : ghFail(404, "Not Found");
+
+/**
+ * `POST /notifications/read` `{"repo": "owner/name", "type": "Issue" | "PullRequest", "number"}`
+ * (ours): the caller opened the subject (MCP issue, pull_request), so its pending notification
+ * closes and its thread is read. → 204. One Inbox call; nothing is said of the subject itself.
+ */
+async function readSubject(c: V3Ctx): Promise<Response> {
+  const raw = await c.req.json<Json>().catch(() => undefined);
+  const b: JsonObject = isJsonObject(raw) ? raw : {};
+  const { repo, type, number } = b;
+  if (
+    typeof repo !== "string" ||
+    !/^[^/\s]+\/[^/\s]+$/.test(repo) ||
+    (type !== "Issue" && type !== "PullRequest") ||
+    typeof number !== "number" ||
+    !Number.isInteger(number) ||
+    number < 1
+  )
+    return ghFail(
+      422,
+      'body must be {"repo": "owner/name", "type": "Issue" | "PullRequest", "number"}',
+    );
+  await inboxStub(c.env, c.subject.login).readSubject(
+    `${repo}|${type}|${number}`,
+  );
+  return new Response(null, { status: 204 });
+}
+
 const threadId = (c: V3Ctx) => {
   const n = Number(c.params.thread_id);
   return Number.isInteger(n) && n > 0 ? n : ghFail(404, "Not Found");
@@ -194,7 +236,26 @@ export const routes: Route[] = [
     method: "GET",
     pattern: "/notifications",
     action: "user",
-    handler: (c) => list(c, undefined),
+    // `?wait=<s>` (ours): the agents' channel, one leased delivery (events/slots.ts).
+    handler: (c) =>
+      c.url.searchParams.has("wait") ? take(c) : list(c, undefined),
+  },
+  {
+    method: "POST",
+    pattern: "/notifications/deliveries/:delivery_id/ack",
+    action: "user",
+    handler: async (c) =>
+      ghJson(
+        await inboxStub(c.env, c.subject.login).ack(
+          deliveryId(c.params.delivery_id),
+        ),
+      ),
+  },
+  {
+    method: "POST",
+    pattern: "/notifications/read",
+    action: "user",
+    handler: readSubject,
   },
   {
     method: "PUT",

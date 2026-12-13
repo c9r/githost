@@ -726,3 +726,117 @@ describe("slots with mutes and the people channels (events/mutes.ts, channels.ts
     );
   });
 });
+
+describe("the agents' channel: take, lease, ack", () => {
+  const comment = (login: string, n: number, who = "bo"): Delivery => ({
+    login,
+    event: `c:${login}:${n}`,
+    repo: REPO,
+    subject: ISSUE,
+    reason: "comment",
+    actor: by(who),
+    state: {
+      v: n,
+      now: { comments: String(n) },
+      was: { comments: String(n - 1) },
+    },
+    at: Date.now(),
+  });
+
+  it("offers what settled once, leased, until it's acknowledged; a lapsed lease offers the same id again", async () => {
+    const { login, stub, run } = inbox();
+    expect(await stub.take(0)).toEqual({ delivery: null });
+    // NOTIFY_SETTLE=0: it settles as it arrives.
+    await stub.deliver(comment(login, 1));
+    const first = (await stub.take(0)).delivery;
+    expect(first).toMatchObject({
+      lease_s: 120,
+      more: 0,
+      lines: [
+        {
+          reason: "comment",
+          subject: {
+            type: "issue",
+            repo: "acme/web",
+            number: 12,
+            title: "Tabs",
+          },
+          change: "1 comment by bo",
+        },
+      ],
+    });
+    expect(first?.id).toMatch(/^[0-9a-f]{16}$/);
+    // Leased: a second taker gets nothing.
+    expect(await stub.take(0)).toEqual({ delivery: null });
+    // The lease lapses unacknowledged: the same content, the same id.
+    await run((sql) => sql.exec("UPDATE slots SET lease_until = 1"));
+    expect((await stub.take(0)).delivery?.id).toBe(first?.id);
+    expect(await stub.ack(first!.id)).toEqual({ acked: true });
+    await run((sql) => sql.exec("UPDATE slots SET lease_until = 1"));
+    expect(await stub.take(0)).toEqual({ delivery: null });
+    // Acknowledging again, or an id never given, changes nothing.
+    expect(await stub.ack(first!.id)).toEqual({ acked: true });
+    expect(await stub.ack("0123456789abcdef")).toEqual({ acked: true });
+  });
+
+  it("a waiting take answers when a slot settles", async () => {
+    const { login, stub } = inbox();
+    const waiting = stub.take(30);
+    await stub.deliver(comment(login, 1));
+    const got = await waiting;
+    expect(got.delivery?.lines.map((l) => l.change)).toEqual([
+      "1 comment by bo",
+    ]);
+  });
+
+  it("an acknowledged subject comes back when it rings again, not when it only folds in", async () => {
+    const { login, stub } = inbox();
+    await stub.deliver(comment(login, 1));
+    await stub.ack((await stub.take(0)).delivery!.id);
+    // A second comment folds into the unread thread: nothing new to offer.
+    await stub.deliver(comment(login, 2, "cy"));
+    expect(await stub.take(0)).toEqual({ delivery: null });
+    // A review request rings: offered again, with the whole net since the read.
+    await stub.deliver({
+      ...comment(login, 3, "ana"),
+      reason: "review_requested",
+      state: { v: 3, now: { review: "1" }, was: { review: "0" } },
+    });
+    const again = (await stub.take(0)).delivery;
+    expect(again?.lines.map((l) => [l.reason, l.change])).toEqual([
+      ["review_requested", "2 comments, review requested by bo, cy, ana"],
+    ]);
+  });
+
+  it("opening the subject reads it: nothing to offer, and the next change counts from there", async () => {
+    const { login, stub, run } = inbox();
+    await stub.deliver(comment(login, 1));
+    // The repository as the agent typed it.
+    await stub.readSubject("ACME/web|Issue|12");
+    expect(await stub.take(0)).toEqual({ delivery: null });
+    await run((sql) =>
+      expect(threads(sql)).toEqual([
+        { key: KEY, reason: "comment", unread: 0 },
+      ]),
+    );
+    await stub.deliver(comment(login, 2, "cy"));
+    expect((await stub.take(0)).delivery?.lines.map((l) => l.change)).toEqual([
+      "1 comment by cy",
+    ]);
+  });
+
+  it("at most 20 lines a delivery; `more` counts the rest", async () => {
+    const { login, stub } = inbox();
+    for (let n = 1; n <= 23; n++)
+      await stub.deliver({
+        ...comment(login, 1),
+        event: `m:${n}`,
+        subject: { ...ISSUE, number: n },
+      });
+    const d = (await stub.take(0)).delivery;
+    expect([d?.lines.length, d?.more]).toEqual([20, 3]);
+    await stub.ack(d!.id);
+    const rest = (await stub.take(0)).delivery;
+    expect([rest?.lines.length, rest?.more]).toEqual([3, 0]);
+  });
+});
