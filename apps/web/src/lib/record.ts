@@ -121,6 +121,14 @@ export type Decision = {
   /** The newest commit that grew "## Feedback", by someone other than the asker, while it's open; the asker's next change clears it. */
   feedback: DecisionAuthor | null;
 };
+/** A folder's README.md, describing an issue or decision folder (never a card or a decision). */
+export type Description = {
+  path: string;
+  markdown: string;
+  truncated: boolean;
+  /** The branch it was read from; null: the default branch. */
+  branch: string | null;
+};
 /** On the record summary's pages; null without `decisions:` in .githost/config. */
 export type Decisions = {
   open: Decision[];
@@ -128,7 +136,40 @@ export type Decisions = {
   /** Of the open ones, those asking this viewer. */
   for_you: Decision[];
   decided: Decision[];
+  /** The page's decision folder's README. */
+  description: Description | null;
 };
+/** An issue file on a board (docs/api/record.md "Board"). */
+export type Card = {
+  path: string;
+  project: string;
+  title: string;
+  column: string | null;
+  rank: string | null;
+  assignees: string[];
+  labels: string[];
+  /** When the index last saw it change. */
+  updated: string;
+  /** Read from its project's branch; null: the default branch. */
+  branch: string | null;
+};
+/** GET /api/repos/:repo/record/board[?project=<path>]: a project's issues by column, rolled up from the projects below it. */
+export type Board = {
+  project: string;
+  /** The front-matter key it groups by, and the one it orders by. */
+  column: string;
+  order: string;
+  /** The index is being rebuilt: the cards are its last complete build. */
+  pending: boolean;
+  built_from: string | null;
+  /** "No state" (value null) first when any card lacks the key, then the listed columns, then others in use. At most 50 cards each; `count` is the column's size. */
+  columns: { value: string | null; count: number; cards: Card[] }[];
+  /** The page's issue folder's README. */
+  description: Description | null;
+};
+/** A project's board: /<owner>/<repo>/board, or /board/<project>. */
+export const boardPath = (repo: string, project = "") =>
+  `${repoPath(repo)}/board${project !== "" ? `/${project.split("/").map(encodeURIComponent).join("/")}` : ""}`;
 /** GET /api/repos/:repo/decisions/<path>. */
 export type DecisionPage = Decision & {
   /** The file's blob: the `base` of the commit that decides. */
@@ -171,6 +212,8 @@ export type Record = {
   activity: RecordActivity[];
   for_you: RecordForYou[];
   decisions: Decisions | null;
+  /** Open issues assigned to this viewer, here and below; null without `issues:` in .githost/config. */
+  issues: { for_you: Card[] } | null;
 };
 
 /** The record of the repository's root, or of the project at `project`; null when there's none

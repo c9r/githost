@@ -3973,6 +3973,108 @@ try {
   );
 
   await check(
+    "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and For you lists yours",
+    async () => {
+      const { url: burl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "brd", writers: ["builder"], readers: [] } },
+      );
+      const bremote = burl.replace(
+        "://",
+        `://builder:${encodeURIComponent(builder.token)}@`,
+      );
+      const bw = join(tmp, "brd");
+      await git(tmp, "init", "-q", "-b", "main", bw);
+      for (const d of [".githost", "launch/issues", "launch/web/issues"])
+        mkdirSync(join(bw, d), { recursive: true });
+      writeFileSync(
+        join(bw, ".githost", "config"),
+        "status: STATUS.md\nissues: issues/\nboard:\n  column: state\n  order: rank\n  columns: [todo, doing, done]\n",
+      );
+      writeFileSync(join(bw, "STATUS.md"), "# Status\n\nOne launch.\n");
+      writeFileSync(join(bw, "launch", "STATUS.md"), "# Launch\n\nSoon.\n");
+      writeFileSync(
+        join(bw, "launch", "web", "STATUS.md"),
+        "# Web\n\nPages.\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "issues", "README.md"),
+        "# Launch issues\n\nWhat stands between us and the launch.\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "issues", "tiles.md"),
+        "---\nstate: doing\nrank: a\nassignees: [ada]\nlabels: [ui]\n---\n# Warm the tiles\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "issues", "copy.md"),
+        "---\nstate: todo\nrank: b\n---\n# Write the launch copy\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "issues", "old.md"),
+        "---\nstate: done\n---\n# Pick a date\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "web", "issues", "nav.md"),
+        "---\nstate: todo\nrank: a\nassignees: [builder]\n---\n# Fix the nav\n",
+      );
+      await git(bw, "add", ".");
+      await git(bw, "commit", "-qm", "File four issues");
+      await git(bw, "push", "-q", bremote, "main");
+      for (let i = 0; i < 80; i++) {
+        const s = await api<{ pending: boolean; columns: unknown[] }>(
+          "GET",
+          "/api/repos/brd/record/board?project=launch",
+        ).catch(() => null);
+        if (s && !s.pending && s.columns.length > 0) break;
+        await new Promise((ok) => setTimeout(ok, 250));
+      }
+      const page = "/acceptance/brd/board/launch";
+      const r = await b.get(page);
+      expect(r.status === 200, `the board: ${r.status}`);
+      const col = (name: string, n: number) =>
+        new RegExp(`>${name} <span[^>]*>${n}</span>`).test(r.html);
+      expect(
+        col("todo", 2) && col("doing", 1) && col("done", 1),
+        `the columns and their counts: ${(r.html.match(/board-col-h[^>]*>[^<]*<span[^>]*>\d+/g) ?? []).join(" | ")}`,
+      );
+      expect(
+        r.html.includes("Warm the tiles") &&
+          r.html.includes("Fix the nav") &&
+          r.html.includes("Pick a date") &&
+          !r.html.includes(">Launch issues</a>"),
+        "every issue, the sub-project's too, and the README isn't a card",
+      );
+      expect(
+        r.html.includes("What stands between us and the launch."),
+        "the issue folder's README says what the board is for",
+      );
+      expect(
+        /<details[^>]*class="board-col[^"]*"[^>]*>\s*<summary[^>]*>\s*<h2[^>]*>done/.test(
+          r.html,
+        ),
+        "done folds to its count",
+      );
+      expect(
+        r.html.includes(
+          'href="/acceptance/brd/blob?ref=main&amp;path=launch%2Fissues%2Ftiles.md"',
+        ) && /· web<\/span>/.test(r.html),
+        "a card links its file, and one from below names its project",
+      );
+      const v = await audit(page, r.html);
+      expect(v.length === 0, v.join("\n    "));
+      const rec = await b.get("/acceptance/brd/record/launch");
+      expect(
+        rec.html.includes('href="/acceptance/brd/board/launch"') &&
+          rec.html.includes("Warm the tiles"),
+        "the project's Record links its board, and For you lists the issue assigned to ada",
+      );
+      const none = await b.get("/acceptance/brd/board/nowhere");
+      expect(none.status === 404, `a board for no project: ${none.status}`);
+    },
+  );
+
+  await check(
     "the Files tab highlights code: diff lines, an outdated thread's hunk and a suggestion's removed line carry syntax classes, as text",
     async () => {
       const { url: hurl } = await api<{ url: string }>(
