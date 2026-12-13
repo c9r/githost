@@ -1633,6 +1633,22 @@ await orbit(
   },
   2 * D + 20 * H,
 );
+// The rule that makes the Links run count: every project branch requires "links" from githost's
+// runner (app_id 15368), so a status an agent posts for itself shows but isn't counted. No
+// pull request is required, so the agents still push to their project's branch.
+await api(
+  "PUT",
+  `/api/v3/repos/acceptance/orbit/branches/${encodeURIComponent("project/*")}/protection`,
+  {
+    required_status_checks: {
+      strict: false,
+      checks: [{ context: "links", app_id: 15368 }],
+    },
+    required_pull_request_reviews: null,
+    enforce_admins: true,
+    restrictions: null,
+  },
+);
 // old-indexer clears the old import before it's revoked: its issue is done, and stays credited to it.
 await orbit(
   oldIndexer,
