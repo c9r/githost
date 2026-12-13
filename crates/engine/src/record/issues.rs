@@ -17,9 +17,13 @@
 //! - **A page of a rebuild** otherwise: every issue file at the tip, in path order after `cursor`,
 //!   at most MAX_FILES, and the cursor for the next page (null on the last).
 //!
+//! A project's issues are read at its branch's tip (`Sources`: `project/{name}`) when it has one,
+//! as its status is; the root's issues and every decision at the default branch's. A README in a
+//! folder is the folder's description (`issue_readme`, `decision_readme`), never an issue.
+//!
 //! Every tree read counts against the record's budgets (`Rec::entries`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
@@ -60,12 +64,19 @@ impl Kind {
     }
 }
 
-/// The places an index is built for: a change makes the next pass a rebuild.
-pub(super) fn sig(places: &[(Kind, String)], projects: &[String]) -> String {
+/// Where a project's issues are read when it has a branch (`project/{name}`): project → (branch
+/// name, tip). Projects without one, the root and every decision are read at the default branch.
+pub(super) type Sources = BTreeMap<String, (String, ObjectId)>;
+
+/// The places an index is built for, and which projects read their issues from a branch: a change
+/// makes the next pass a rebuild.
+pub(super) fn sig(places: &[(Kind, String)], projects: &[String], sources: &Sources) -> String {
     // FNV-1a, 64 bits: a fingerprint, not a secret. An issues-only index keeps its old fingerprint.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let names = places.iter().flat_map(|(k, d)| (if *k == Kind::Decision { "decisions:" } else { "" }).bytes().chain(d.bytes()).chain([0]));
-    for b in names.chain(projects.iter().flat_map(|p| p.bytes().chain([0]))) {
+    // Without branches, the fingerprint is what it was before them.
+    let branched = sources.iter().flat_map(|(p, (b, _))| p.bytes().chain([b'=']).chain(b.bytes()).chain([0]));
+    for b in names.chain(projects.iter().flat_map(|p| p.bytes().chain([0]))).chain(branched) {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -92,12 +103,16 @@ pub(super) fn place_of<'a>(path: &str, places: &[(Kind, String)], projects: &'a 
 
 impl Rec<'_> {
     /// The index's answer for this pass: a diff from `from`, or a page of a rebuild.
-    pub(super) fn issues(&mut self, head: ObjectId, places: &[(Kind, String)], projects: &[String], from: Option<ObjectId>, prev_sig: Option<&str>, cursor: Option<&str>) -> Res<Value> {
-        let now_sig = sig(places, projects);
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn issues(&mut self, head: ObjectId, places: &[(Kind, String)], projects: &[String], sources: &Sources, from: Option<ObjectId>, prev_sig: Option<&str>, prev_sources: &HashMap<String, ObjectId>, cursor: Option<&str>) -> Res<Value> {
+        let now_sig = sig(places, projects, sources);
+        // The branch tips this answer read, for the next pass's diff.
+        let read: Map<String, Value> = sources.values().map(|(b, t)| (b.clone(), json!(t.to_string()))).collect();
+        let branch_of = |kind: Kind, project: &str| if kind == Kind::Issue { sources.get(project).map(|(b, _)| b.clone()) } else { None };
         let at = self.g.find_commit(head)?.time().map(|t| t.seconds).unwrap_or(0) * 1000;
         if let (Some(old), Some(s), None) = (from, prev_sig, cursor)
             && s == now_sig
-            && let Some(files) = self.issue_diff(head, old, places, projects)?
+            && let Some(files) = self.issue_diff(head, old, places, projects, sources, prev_sources)?
         {
             let mut out = Vec::new();
             for (path, project, kind, new, old) in files {
@@ -110,9 +125,12 @@ impl Rec<'_> {
                 if old.is_none() {
                     f["new"] = json!(true);
                 }
+                if let Some(b) = branch_of(kind, &project) {
+                    f["branch"] = json!(b);
+                }
                 // A changed decision: did this change add text under "## Feedback"? One more read
                 // of the old blob, for decisions only.
-                if kind == Kind::Decision && f.get("deleted").is_none() {
+                if f["kind"] == "decision" && f.get("deleted").is_none() {
                     let before = match old {
                         Some(id) => self.blob(id)?.map(|b| feedback(front_matter(&String::from_utf8_lossy(&b)).1)).unwrap_or_default(),
                         None => String::new(),
@@ -134,46 +152,72 @@ impl Rec<'_> {
                 }
             }
             self.setters(head, Some(old), &mut out, &Seek { added, grew, changed })?;
-            return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "at": at, "files": out}));
+            return Ok(json!({"mode": "diff", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out}));
         }
-        // A page of a rebuild: every issue file at the tip, in path order.
+        // A page of a rebuild: every issue file at its source's tip (the default branch, or its
+        // project's branch), in path order.
         let tree = self.tree_of(head)?;
-        let mut all: Vec<(String, String, ObjectId)> = Vec::new();
+        let mut all: Vec<(String, String, Kind, ObjectId)> = Vec::new();
         let mut truncated = false;
-        for (_, d) in places {
+        for (k, d) in places {
             for p in projects {
                 let dir = folder(p, d);
-                match self.entry_path(Some(tree), &dir)? {
-                    Some((m, id)) if m.is_tree() => truncated |= !self.list_md(id, &dir, &mut all)?,
+                let at_tree = match (k, sources.get(p)) {
+                    (Kind::Issue, Some((_, tip))) => self.tree_of(*tip)?,
+                    _ => tree,
+                };
+                let mut listed = Vec::new();
+                match self.entry_path(Some(at_tree), &dir)? {
+                    Some((m, id)) if m.is_tree() => truncated |= !self.list_md(id, &dir, &mut listed)?,
                     _ => {}
+                }
+                // Each file's kind and project: the deepest whose folder holds it, read where that project's are.
+                for (path, _, id) in listed {
+                    if let Some((pk, pp)) = place_of(&path, places, projects)
+                        && pp == p.as_str()
+                        && pk == *k
+                    {
+                        all.push((path, p.clone(), pk, id));
+                    }
                 }
             }
         }
-        // Each file's kind and project: the deepest whose folder holds it (a file under two folders is listed twice).
-        let mut all: Vec<(String, String, Kind, ObjectId)> = all.into_iter().filter_map(|(path, _, id)| place_of(&path, places, projects).map(|(k, p)| (path.clone(), p.to_string(), k, id))).collect();
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all.dedup_by(|a, b| a.0 == b.0);
         let rest: Vec<_> = all.into_iter().filter(|f| cursor.is_none_or(|c| f.0.as_str() > c)).collect();
         let more = rest.len() > MAX_FILES;
         let mut out = Vec::new();
         for (path, project, kind, id) in rest.into_iter().take(MAX_FILES) {
-            out.push(self.file(&path, &project, kind, id)?);
+            let mut f = self.file(&path, &project, kind, id)?;
+            if let Some(b) = branch_of(kind, &project) {
+                f["branch"] = json!(b);
+            }
+            out.push(f);
         }
         let next = if more { out.last().map(|f| f["path"].clone()) } else { None };
         // A rebuild knows nothing of who asked: find each decision's adding commit in history.
         let added: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision").filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
         self.setters(head, None, &mut out, &Seek { added, ..Seek::default() })?;
-        Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "at": at, "files": out, "next": next, "truncated": truncated}))
+        Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "next": next, "truncated": truncated}))
     }
 
-    /// The issue files that differ between two commits, folder by folder: (path, project, new
-    /// blob, old blob). None when there are more than MAX_FILES or the budget ran out: rebuild.
+    /// The issue files that differ between the last pass and this one, folder by folder, each
+    /// folder at its source (the default branch, or its project's branch): (path, project, new
+    /// blob, old blob). None when there are more than MAX_FILES, the budget ran out, or a branch's
+    /// previous tip is unknown: rebuild.
     #[allow(clippy::type_complexity)]
-    fn issue_diff(&mut self, head: ObjectId, old: ObjectId, places: &[(Kind, String)], projects: &[String]) -> Res<Option<Vec<(String, String, Kind, Option<ObjectId>, Option<ObjectId>)>>> {
-        let (nt, ot) = (self.tree_of(head)?, self.tree_of(old)?);
+    fn issue_diff(&mut self, head: ObjectId, old: ObjectId, places: &[(Kind, String)], projects: &[String], sources: &Sources, prev_sources: &HashMap<String, ObjectId>) -> Res<Option<Vec<(String, String, Kind, Option<ObjectId>, Option<ObjectId>)>>> {
+        let (ht, hot) = (self.tree_of(head)?, self.tree_of(old)?);
         let mut out = Vec::new();
-        for (p, d) in projects.iter().flat_map(|p| places.iter().map(move |(_, d)| (p, d))) {
+        for (p, k, d) in projects.iter().flat_map(|p| places.iter().map(move |(k, d)| (p, *k, d))) {
             let dir = folder(p, d);
+            let (nt, ot) = match (k, sources.get(p)) {
+                (Kind::Issue, Some((b, tip))) => {
+                    let Some(was) = prev_sources.get(b) else { return Ok(None) };
+                    (self.tree_of(*tip)?, self.tree_of(*was)?)
+                }
+                _ => (ht, hot),
+            };
             let sub = |e: Option<(gix::objs::tree::EntryMode, ObjectId)>| e.filter(|(m, _)| m.is_tree()).map(|(_, id)| id);
             let (n, o) = (sub(self.entry_path(Some(nt), &dir)?), sub(self.entry_path(Some(ot), &dir)?));
             if n == o {
@@ -181,11 +225,12 @@ impl Rec<'_> {
             }
             for (rel, nb, ob) in self.diff(n, o)? {
                 let path = format!("{dir}/{rel}");
-                if let Some((k, q)) = place_of(&path, places, projects)
+                if let Some((pk, q)) = place_of(&path, places, projects)
                     && q == p.as_str()
+                    && pk == k
                     && !out.iter().any(|o: &(String, String, Kind, Option<ObjectId>, Option<ObjectId>)| o.0 == path)
                 {
-                    out.push((path, p.clone(), k, nb, ob));
+                    out.push((path, p.clone(), pk, nb, ob));
                 }
             }
             // diff() stops at DIFF_FILES and at the budget: either may have hidden files.
@@ -222,13 +267,25 @@ impl Rec<'_> {
     fn file(&self, path: &str, project: &str, kind: Kind, id: ObjectId) -> Res<Value> {
         let (heading, mut front) = self.front(id)?;
         let t = title(&front, heading, path);
+        // A README describes its folder: never a card or a decision; its body is the description.
+        if is_readme(path) {
+            let (body, truncated) = self.body(id)?;
+            let kind = if kind == Kind::Issue { "issue_readme" } else { "decision_readme" };
+            return Ok(json!({"path": path, "project": project, "kind": kind, "title": t, "front": front, "body": body, "body_truncated": truncated}));
+        }
         if kind == Kind::Issue {
             return Ok(json!({"path": path, "project": project, "kind": "issue", "title": t, "front": front}));
         }
         if let Some(Value::Array(a)) = front.get_mut("options") {
             a.truncate(OPTIONS);
         }
-        let (body, truncated) = match self.blob(id)? {
+        let (body, truncated) = self.body(id)?;
+        Ok(json!({"path": path, "project": project, "kind": "decision", "title": t, "front": front, "oid": id.to_string(), "body": body, "body_truncated": truncated}))
+    }
+
+    /// A file's text after its front matter, at most BODY_BYTES, and whether it was cut.
+    fn body(&self, id: ObjectId) -> Res<(String, bool)> {
+        Ok(match self.blob(id)? {
             Some(b) => {
                 let text = String::from_utf8_lossy(&b).into_owned();
                 let body = front_matter(&text).1.to_string();
@@ -236,8 +293,7 @@ impl Rec<'_> {
                 (if cut { body[..body.floor_char_boundary(BODY_BYTES)].to_string() } else { body }, cut)
             }
             None => (String::new(), true),
-        };
-        Ok(json!({"path": path, "project": project, "kind": "decision", "title": t, "front": front, "oid": id.to_string(), "body": body, "body_truncated": truncated}))
+        })
     }
 
     /// Finds, for decision files in `out`, the commits that matter to the record, each as
@@ -407,6 +463,11 @@ impl Rec<'_> {
     }
 }
 
+/// Whether an index file is its folder's README (`README.md`, any case).
+fn is_readme(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("readme.md"))
+}
+
 /// The paths whose commits `setters` looks for, besides who decided.
 #[derive(Default)]
 struct Seek {
@@ -544,8 +605,11 @@ mod tests {
         assert_eq!(project_of("issues/x.txt", "issues", &projects), None);
         let issues = [(Kind::Issue, "issues".to_string())];
         let both = [(Kind::Issue, "issues".to_string()), (Kind::Decision, "decisions".to_string())];
-        assert_ne!(sig(&issues, &projects), sig(&issues, &projects[..1]));
-        assert_ne!(sig(&issues, &projects), sig(&both, &projects), "adding decisions: rebuilds");
+        let none = Sources::new();
+        assert_ne!(sig(&issues, &projects, &none), sig(&issues, &projects[..1], &none));
+        assert_ne!(sig(&issues, &projects, &none), sig(&both, &projects, &none), "adding decisions: rebuilds");
+        let branched: Sources = [("projects/web".to_string(), ("project/web".to_string(), ObjectId::null(gix::hash::Kind::Sha1)))].into();
+        assert_ne!(sig(&issues, &projects, &none), sig(&issues, &projects, &branched), "a project gaining a branch: rebuilds");
         assert_eq!(place_of("projects/web/decisions/d.md", &both, &projects), Some((Kind::Decision, "projects/web")));
         assert_eq!(place_of("issues/x.md", &both, &projects), Some((Kind::Issue, "")));
     }

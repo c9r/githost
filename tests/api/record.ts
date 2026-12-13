@@ -55,6 +55,13 @@ interface Card {
   rank: string | null;
   assignees: string[];
   labels: string[];
+  branch: string | null;
+}
+interface Description {
+  path: string;
+  markdown: string;
+  truncated: boolean;
+  branch: string | null;
 }
 interface Board {
   column: string;
@@ -62,6 +69,7 @@ interface Board {
   pending: boolean;
   built_from: string | null;
   columns: { value: string | null; count: number; cards: Card[] }[];
+  description: Description | null;
 }
 /** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
 interface Decision {
@@ -647,6 +655,8 @@ export async function run(t: Helpers) {
         "# Calibrate\n",
       );
       issue("projects/beta/issues/b-2.md", "rank: a0", "# No state yet\n");
+      // A README describes its folder: it's never a card (it has no state, so it would be one).
+      put("issues/README.md", "# Filing\n\nOne file per issue.\n");
       const i1 = await commit("issues", stranger);
       await git(work, "push", "-q", remote(R, sync), "main");
       const b = (
@@ -657,6 +667,11 @@ export async function run(t: Helpers) {
         )
       ).json;
       eq([b.column, b.order, b.pending], ["state", "rank", false], "its keys");
+      eq(
+        [b.description?.path, b.description?.markdown, b.description?.branch],
+        ["issues/README.md", "# Filing\n\nOne file per issue.\n", null],
+        "the root folder's README is the board's description",
+      );
       const assigned = async (auth?: string, p?: string) =>
         (
           await ok<Record_>(
@@ -756,6 +771,37 @@ export async function run(t: Helpers) {
           (n) => n.path.includes("/issues/") || n.path.startsWith("issues/"),
         ),
         "issues aren't notes",
+      );
+      // An issue filed on a project's branch is on the board as soon as it's pushed, read from there.
+      await git(work, "checkout", "-q", "project/alpha");
+      issue(
+        "projects/alpha/issues/a-1.md",
+        "state: todo\nrank: a0",
+        "# Filed on the branch\n",
+      );
+      await commit("file a-1", bot);
+      await git(work, "push", "-q", remote(R, sync), "project/alpha");
+      await git(work, "checkout", "-q", "main");
+      const alphaCards = (
+        await poll(
+          () => board("projects/alpha"),
+          (x) =>
+            x.status === 200 && x.json.columns.some((c) => c.cards.length > 0),
+          "the branch's issue",
+        )
+      ).json.columns.flatMap((c) => c.cards);
+      eq(
+        alphaCards.map((k) => [k.path, k.column, k.branch]),
+        [["projects/alpha/issues/a-1.md", "todo", "project/alpha"]],
+        "read from project/alpha, without a merge",
+      );
+      eq(
+        (await board()).json.columns
+          .flatMap((c) => c.cards)
+          .filter((k) => k.project === "projects/alpha")
+          .map((k) => k.branch),
+        ["project/alpha"],
+        "and rolled up into the root's board",
       );
     },
   );
