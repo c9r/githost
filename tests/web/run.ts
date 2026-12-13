@@ -4457,6 +4457,67 @@ try {
         headers: { origin: BASE, cookie: b.cookie },
       });
       expect(bare.status === 400, `a post that isn't a form: ${bare.status}`);
+
+      // By assignee: a lane each, by name, then nobody's; each lane its queue (furthest along
+      // first), its top card Now, each card saying its state; Reassign moves a card to a lane.
+      const byWho = `${page}?by=assignees`;
+      const lanes = await b.get(byWho);
+      // Where a lane's head is, counting from the lanes (the page's header names the viewer too).
+      const lane = (html: string, who: string) => {
+        const from = html.indexOf('class="board-cols');
+        const at = html.indexOf(
+          who === "" ? ">No one assigned<" : `>${who}</`,
+          from,
+        );
+        return from >= 0 && at >= 0 ? at : -1;
+      };
+      expect(
+        lanes.status === 200 &&
+          lane(lanes.html, "ada") >= 0 &&
+          lane(lanes.html, "ada") < lane(lanes.html, "builder") &&
+          lane(lanes.html, "builder") < lane(lanes.html, "") &&
+          !lanes.html.includes("Pick a date</a>") &&
+          />Now</.test(lanes.html) &&
+          /board-state">Doing ·/.test(lanes.html) &&
+          /aria-current="page"[^>]*>By assignee|By assignee<\/a>/.test(
+            lanes.html,
+          ),
+        `lanes by name, nobody's last, done left out, Now on top, each card's state: ${lanes.status}`,
+      );
+      const menu = lanes.html.slice(
+        lanes.html.indexOf("Move “Write the launch copy”"),
+      );
+      expect(
+        !/name="to" value="top"/.test(menu.slice(0, menu.indexOf("</form>"))) &&
+          /name="assignee" value="ada"[^>]*>Move to ada/.test(menu),
+        "a lane's Move menu changes state or reassigns, and leaves rank to the board by state",
+      );
+      const lv = await audit(byWho, lanes.html);
+      expect(lv.length === 0, lv.join("\n    "));
+      const given = await b.post(byWho, {
+        path: "launch/issues/copy.md",
+        assignee: "ada",
+        from: "",
+      });
+      const now = await b.get(given.location ?? byWho);
+      expect(
+        given.status === 303 &&
+          (given.location ?? "").includes("by=assignees") &&
+          now.html.includes("Reassigned to ada:") &&
+          now.html.lastIndexOf("Write the launch copy") >
+            lane(now.html, "ada") &&
+          lane(now.html, "ada") >= 0 &&
+          !now.html.includes(">No one assigned<"),
+        `Reassign commits and the lanes come back with the card in its new lane: ${given.status} ${given.location}`,
+      );
+      const given2 = await api<{ content: string }>(
+        "GET",
+        "/api/repos/brd/blob?path=launch%2Fissues%2Fcopy.md",
+      );
+      expect(
+        /\nassignees: \[ada\]\n/.test(given2.content),
+        `the commit wrote assignees: ${JSON.stringify(given2.content)}`,
+      );
     },
   );
 

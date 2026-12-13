@@ -267,3 +267,68 @@ export const closedOf = (board: { closed: string | null }): string | null =>
 /** A column's value as a title ("todo" → "Todo"); the files keep their values. */
 export const titleOf = (v: string | null): string =>
   v === null ? "No state" : v.charAt(0).toUpperCase() + v.slice(1);
+
+/** An assignee as written ("@ada" is "ada"). */
+const login = (a: string): string => a.replace(/^@/, "");
+const same = (a: string, b: string): boolean =>
+  login(a).toLowerCase() === login(b).toLowerCase();
+
+/**
+ * The board by assignee: a lane for each person or agent with open cards, by name, then "No one
+ * assigned" (`who` null) when any card has nobody. Each lane is its assignee's queue: the open
+ * column nearest the closed one first (finish what's started before starting more), then the
+ * others back to the first, "No state" last; by rank within each. A card with several assignees
+ * is in each of their lanes. The closed column's cards aren't queued.
+ */
+export function lanesOf<C extends Card & { assignees: string[] }>(board: {
+  columns: { value: string | null; cards: C[] }[];
+  closed: string | null;
+}): { who: string | null; cards: C[] }[] {
+  const open = board.columns.filter((c) => c.value !== board.closed);
+  const queue = [
+    ...open.filter((c) => c.value !== null).reverse(),
+    ...open.filter((c) => c.value === null),
+  ].flatMap((c) => ordered(c.cards));
+  const names = new Map<string, string>();
+  for (const k of queue)
+    for (const a of k.assignees)
+      if (!names.has(login(a).toLowerCase()))
+        names.set(login(a).toLowerCase(), login(a));
+  const lanes = [...names.values()]
+    .sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }))
+    .map((who) => ({
+      who: who as string | null,
+      cards: queue.filter((k) => k.assignees.some((a) => same(a, who))),
+    }));
+  const nobody = queue.filter((k) => k.assignees.length === 0);
+  return nobody.length > 0 ? [...lanes, { who: null, cards: nobody }] : lanes;
+}
+
+/**
+ * The assignees after moving a card from `from`'s lane (null: "No one assigned") to `to`'s: `from`
+ * gives way to `to`, everyone else stays. Undefined when it changes nothing.
+ */
+export function reassigned(
+  assignees: string[],
+  from: string | null,
+  to: string,
+): string[] | undefined {
+  if (assignees.some((a) => same(a, to))) return undefined;
+  const kept =
+    from === null ? assignees : assignees.filter((a) => !same(a, from));
+  return [...kept.map(login), login(to)];
+}
+
+/** The board with one card's assignees as a commit just wrote them, for the page drawn straight after. */
+export function withAssignees<
+  C extends Card & { assignees: string[] },
+  B extends { columns: { cards: C[] }[] },
+>(board: B, path: string, assignees: string[]): B {
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({
+      ...c,
+      cards: c.cards.map((k) => (k.path === path ? { ...k, assignees } : k)),
+    })),
+  };
+}

@@ -26,3 +26,10 @@ it("replaces a list under a key, and quotes what the reader would misread", () =
 it("is undefined without front matter", () => {
   expect(withKeys("# Just text\n", { rank: "a" })).toBeUndefined();
 });
+
+it("writes a list as one bracketed line, replacing the old list", () => {
+  const text = "---\nstate: todo\nassignees:\n  - ada\n---\nBody\n";
+  expect(withKeys(text, { assignees: ["bo", "cy"] })).toBe(
+    "---\nstate: todo\nassignees: [bo, cy]\n---\nBody\n",
+  );
+});

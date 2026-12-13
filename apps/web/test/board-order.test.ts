@@ -5,8 +5,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   inOrder,
+  lanesOf,
   place,
   rankBetween,
+  reassigned,
   slot,
   withMoved,
 } from "../src/lib/board-order.ts";
@@ -232,4 +234,45 @@ void test("the page drawn after a move shows the card where it went, in its new 
     [4, 2, 0],
   );
   assert.equal(withMoved(b, "nope", "todo", null, "1"), b);
+});
+
+void test("lanes by assignee: each one's queue, doing before todo, a shared card in both, nobody's last", () => {
+  const k = (
+    path: string,
+    column: string,
+    rank: string,
+    assignees: string[],
+  ) => ({ ...card(path, column, rank), assignees });
+  const bd = {
+    closed: "done",
+    columns: [
+      {
+        value: "todo",
+        count: 3,
+        cards: [
+          k("t1", "todo", "1", ["ada"]),
+          k("t2", "todo", "2", ["@Bo", "ada"]),
+          k("t3", "todo", "3", []),
+        ],
+      },
+      { value: "doing", count: 1, cards: [k("d1", "doing", "1", ["bo"])] },
+      { value: "done", count: 1, cards: [k("x", "done", "1", ["ada"])] },
+    ],
+  };
+  const lanes = lanesOf(bd);
+  assert.deepEqual(
+    lanes.map((l) => [l.who, l.cards.map((c) => c.path)]),
+    [
+      ["ada", ["t1", "t2"]],
+      ["bo", ["d1", "t2"]],
+      [null, ["t3"]],
+    ],
+  );
+});
+
+void test("reassigning swaps the lane's assignee for the new one and keeps the rest", () => {
+  assert.deepEqual(reassigned(["ada", "bo"], "ada", "cy"), ["bo", "cy"]);
+  assert.deepEqual(reassigned(["@ada"], "ADA", "bo"), ["bo"]);
+  assert.deepEqual(reassigned([], null, "bo"), ["bo"]);
+  assert.equal(reassigned(["ada", "bo"], "ada", "Bo"), undefined);
 });
