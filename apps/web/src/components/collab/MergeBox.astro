@@ -271,7 +271,7 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
         <fieldset class="stack-sm">
           <legend>Merge method</legend>
           {methods.map((x) => (
-            <label class="choice"><input type="radio" name="method" value={x.m} checked={method === x.m} disabled={conflictIn(x.m)} />{x.label} <span class="hint">{why(x.m) ?? x.hint}</span></label>
+            <label class="choice"><input type="radio" name="method" value={x.m} checked={method === x.m} disabled={conflictIn(x.m)} /><span class="mb-choice-t">{x.label} <span class="hint">{why(x.m) ?? x.hint}</span></span></label>
           ))}
         </fieldset>
         <details>
@@ -342,7 +342,8 @@ const reviewHead = q === null && !can.ok && !conflict && !failing && (changes.le
   .mb-open .mb-form, .mb-open .mb-why { padding: var(--space-4) var(--card-pad); }
   /* No checks on the head: no row for them (the slot renders nothing). */
   .mb-open > .mb-checks > li.mb-checkrow:not(:has(*)) { display: none; }
-  .mb-form .choice { flex-wrap: wrap; }
+  /* The label and its description wrap together, under the label, never under the radio. */
+  .mb-choice-t { min-width: 0; }
   .mb-msg { padding-top: var(--space-2); }
   .mb-why { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--fg-muted); font-size: var(--text-meta); border-top: 1px solid var(--border-muted); padding-top: var(--space-3); }
   .mb-queue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
