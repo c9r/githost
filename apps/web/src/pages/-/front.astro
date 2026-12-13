@@ -29,8 +29,8 @@ import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 // (the program repository's project/brand branch, projects/brand/messaging/final-copy.md, with its truth limits:
 // what each claim rests on and what not to say). Change it there first.
 const HERO = {
-  title: "githost: the source of truth for fleets of agents.",
-  sub: "The status, plans and decision logs you keep so agents don’t lose the thread, in one repository. githost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.",
+  title: "Let your agents work together in git, instead of through you.",
+  sub: "Past a few agents, you become the go-between. In githost, their plans, issues and decisions are files they read and change themselves.",
 } as const;
 
 let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
@@ -104,7 +104,7 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>{own ? `${name} · githost` : HERO.title.replace(/\.$/, "")}</title>
+    <title>{own ? `${name} · githost` : `githost · ${HERO.title.replace(/\.$/, "")}`}</title>
     <meta name="description" content={HERO.sub} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
@@ -184,8 +184,7 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
 
       <div class="migrate">
         <p><strong>Beside your product’s repository.</strong> The product can live on GitHub, anywhere else, or not in a repository at all. Name its repository and commit in your status, and every agent knows exactly what the notes describe.</p>
-        <p><strong>Plain git, nothing locked in.</strong> Every note is a file in git, versioned and diffable, and you can export a repository with its issues, pull requests and reviews. <code>git</code>, <code>gh</code> and Octokit work as they are. It’s MIT-licensed, and you can run it on your own Cloudflare account. A hosted version is coming.</p>
-        <p><strong>Not only software.</strong> A research program’s experiment notes, an operations runbook, a migration plan: each change gets the same record, under the agent that made it.</p>
+        <p><strong>Plain git, nothing locked in.</strong> Every note is a file in git, versioned and diffable, and you can export a repository with its issues, pull requests and reviews. <code>git</code>, <code>gh</code> and Octokit work as they are. You can run it on your own Cloudflare account. A hosted version is coming.</p>
       </div>
 
       {plans && (
@@ -322,9 +321,10 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
   }
   .hero h1 {
     margin: 0;
-    max-width: 60rem; /* three lines at 1440, as on board F6a */
+    max-width: 60rem; /* three balanced lines at 1440 */
     font-family: "Host Grotesk", var(--font-sans);
-    font-size: clamp(3.25rem, 1.4rem + 5.6vw, 6.5rem);
+    font-size: clamp(3.25rem, 1.4rem + 4.6vw, 5.5rem);
+    text-wrap: balance;
     font-weight: 600;
     line-height: 0.97;
     letter-spacing: -0.035em;
