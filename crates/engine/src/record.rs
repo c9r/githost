@@ -1420,6 +1420,42 @@ mod tests {
     }
 
     #[test]
+    fn an_issue_folders_schema_file_is_indexed_beside_its_issues() {
+        let r = Repo::new("record-schema-file");
+        r.write(".githost/config", "status: STATUS.md\nissues: issues/\ndecisions: decisions/\n");
+        r.write("issues/a.md", "---\nstate: todo\n---\n# A\n");
+        r.write("issues/schema.yaml", "properties:\n  state:\n    enum: [todo, doing, done]\n");
+        r.write("issues/sub/schema.yaml", "nested: not a schema file\n");
+        r.write("decisions/schema.yaml", "not in an issue folder\n");
+        r.commit("projects/web/STATUS.md", "# Web\n", "one");
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips: Vec<Value> = r
+                .git(&["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"])
+                .lines()
+                .map(|l| {
+                    let (n, o) = l.split_once(' ').unwrap();
+                    json!([n, o])
+                })
+                .collect();
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v, "summary": false})).unwrap()["issues"].clone()
+        };
+        let i = ask(Value::Null);
+        let kinds: Vec<(String, String)> = i["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["kind"].as_str().unwrap().into())).collect();
+        assert_eq!(kinds, vec![("issues/a.md".into(), "issue".into()), ("issues/schema.yaml".into(), "issue_schema".into())], "only the folder's own schema file, and only in issue folders");
+        assert_eq!(i["files"][1]["body"], "properties:\n  state:\n    enum: [todo, doing, done]\n", "its text, whole");
+        // It changes in the same diff as the issues, and a project's own file is its own.
+        let (from, sig) = (i["built_from"].as_str().unwrap().to_string(), i["sig"].as_str().unwrap().to_string());
+        r.write("issues/schema.yaml", "properties:\n  state:\n    enum: [todo, done]\n");
+        r.commit("projects/web/issues/schema.json", "{}\n", "two");
+        let i = ask(json!({"from": from, "sig": sig}));
+        assert_eq!(i["mode"], "diff");
+        let changed: Vec<(String, String, String)> =
+            i["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["project"].as_str().unwrap().into(), f["kind"].as_str().unwrap().into())).collect();
+        assert_eq!(changed, vec![("issues/schema.yaml".into(), "".into(), "issue_schema".into()), ("projects/web/issues/schema.json".into(), "projects/web".into(), "issue_schema".into())]);
+    }
+
+    #[test]
     fn the_issue_index_rebuilds_then_follows_diffs() {
         let r = Repo::new("record-issues");
         r.write(".githost/config", "status: STATUS.md\nissues: issues/\n");

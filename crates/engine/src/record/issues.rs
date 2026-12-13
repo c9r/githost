@@ -76,8 +76,8 @@ impl Kind {
 /// name, tip). Projects without one, the root and every decision are read at the default branch.
 pub(super) type Sources = BTreeMap<String, (String, ObjectId)>;
 
-/// How index files are read: change it when a file reads differently (2: empty front-matter lists kept).
-const READING: &str = "2\0";
+/// How index files are read: change it when a file reads differently (2: empty front-matter lists kept; 3: schema files).
+const READING: &str = "3\0";
 
 /// The places an index is built for, and which projects read their issues from a branch: a change
 /// makes the next pass a rebuild.
@@ -125,17 +125,42 @@ fn folder(project: &str, issues: &str) -> String {
     if project.is_empty() { issues.to_string() } else { format!("{project}/{issues}") }
 }
 
-/// The project whose issues folder holds `path` (the deepest), if `path` is an issue file.
+/// An issue folder's schema file names (program product notebooks/conversations-2026-12-13.md,
+/// "Issue schemas and the board"), directly in the folder: the gateway picks the first present.
+pub(super) const SCHEMA_NAMES: [&str; 3] = ["schema.yaml", "schema.yml", "schema.json"];
+/// A schema file's text kept, at most (bytes; past it the gateway reads it as malformed).
+const SCHEMA_BYTES: usize = 64 * 1024;
+
+/// The project whose issues folder holds `path` (the deepest), if `path` is an index file: a
+/// `*.md` at any depth, or a schema file directly in the folder.
 pub(super) fn project_of<'a>(path: &str, issues: &str, projects: &'a [String]) -> Option<&'a str> {
-    if !path.ends_with(".md") || hidden(path) {
+    if hidden(path) {
         return None;
     }
-    projects.iter().filter(|p| path.starts_with(&format!("{}/", folder(p, issues)))).max_by_key(|p| p.len()).map(String::as_str)
+    let md = path.ends_with(".md");
+    projects
+        .iter()
+        .filter(|p| {
+            let f = folder(p, issues);
+            path.strip_prefix(&f).and_then(|r| r.strip_prefix('/')).is_some_and(|rest| md || SCHEMA_NAMES.contains(&rest))
+        })
+        .max_by_key(|p| p.len())
+        .map(String::as_str)
 }
 
-/// The kind and project of an index file under any of `places`: the deepest project wins.
+/// Whether `path` is a schema file (by name; project_of says whether it sits in an issue folder).
+fn is_schema(path: &str) -> bool {
+    SCHEMA_NAMES.contains(&path.rsplit('/').next().unwrap_or(path))
+}
+
+/// The kind and project of an index file under any of `places`: the deepest project wins. Schema
+/// files belong to issue folders only.
 pub(super) fn place_of<'a>(path: &str, places: &[(Kind, String)], projects: &'a [String]) -> Option<(Kind, &'a str)> {
-    places.iter().filter_map(|(k, d)| project_of(path, d, projects).map(|p| (*k, p))).max_by_key(|(_, p)| p.len())
+    places
+        .iter()
+        .filter(|(k, _)| *k == Kind::Issue || path.ends_with(".md"))
+        .filter_map(|(k, d)| project_of(path, d, projects).map(|p| (*k, p)))
+        .max_by_key(|(_, p)| p.len())
 }
 
 impl Rec<'_> {
@@ -236,6 +261,7 @@ impl Rec<'_> {
         let mut on: HashMap<String, String> = HashMap::new();
         for (path, project, kind, _) in &all {
             if *kind == Kind::Issue
+                && path.ends_with(".md")
                 && let Some(issue) = comment_of(path, |c| Ok(issues_here.contains(&(c.to_string(), project.clone()))))?
             {
                 on.insert(path.clone(), issue);
@@ -294,7 +320,7 @@ impl Rec<'_> {
             if k == Kind::Issue {
                 // A present file's kind at the new tip: a comment when its issue file is there.
                 for i in first..out.len() {
-                    if out[i].new.is_some() {
+                    if out[i].new.is_some() && out[i].path.ends_with(".md") {
                         let issue = comment_of(&out[i].path, |c| Ok(self.entry_path(Some(nt), c)?.is_some_and(|(m, _)| m.is_blob())))?;
                         out[i].issue = issue;
                     }
@@ -303,7 +329,7 @@ impl Rec<'_> {
                 // or went with it.
                 for i in first..out.len() {
                     let (path, came) = (out[i].path.clone(), out[i].old.is_none());
-                    if out[i].new.is_some() == out[i].old.is_some() || is_readme(&path) {
+                    if out[i].new.is_some() == out[i].old.is_some() || is_readme(&path) || !path.ends_with(".md") {
                         continue;
                     }
                     let folder = path.trim_end_matches(".md");
@@ -346,7 +372,8 @@ impl Rec<'_> {
                 if !self.list_md(id, &path, out)? {
                     return Ok(false);
                 }
-            } else if mode.is_blob() && path.ends_with(".md") {
+            } else if mode.is_blob() && (path.ends_with(".md") || is_schema(&path)) {
+                // A schema file below the folder's top is no index file: project_of leaves it out.
                 // The project is filled in by the caller (project_of).
                 out.push((path, String::new(), id));
             }
@@ -358,6 +385,14 @@ impl Rec<'_> {
     /// matter, ≤ BODY_BYTES); a decision also its blob id and at most OPTIONS options; a comment
     /// (`issue`: the issue it is on) its issue's path.
     fn file(&self, path: &str, project: &str, kind: Kind, id: ObjectId, issue: Option<&str>) -> Res<Value> {
+        // An issue folder's schema file: its text, whole up to SCHEMA_BYTES, for the gateway to parse.
+        if kind == Kind::Issue && is_schema(path) && !path.ends_with(".md") {
+            let (text, truncated) = match self.blob(id)? {
+                Some(b) if b.len() <= SCHEMA_BYTES => (String::from_utf8_lossy(&b).into_owned(), false),
+                _ => (String::new(), true),
+            };
+            return Ok(json!({"path": path, "project": project, "kind": "issue_schema", "title": "", "front": {}, "body": text, "body_truncated": truncated}));
+        }
         let (heading, mut front) = self.front(id)?;
         let t = title(&front, heading, path);
         // In a comment folder everything is a comment, a README included.
