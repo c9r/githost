@@ -141,23 +141,28 @@ export async function verifyDispatchToken(
     ))
   )
     return undefined;
-  let c: DispatchClaims;
+  let parsed: unknown;
   try {
-    c = JSON.parse(new TextDecoder().decode(raw)) as DispatchClaims;
+    parsed = JSON.parse(new TextDecoder().decode(raw));
   } catch {
     return undefined;
   }
-  if (
-    typeof c !== "object" ||
-    c === null ||
-    c.v !== 1 ||
-    typeof c.repo !== "string" ||
-    typeof c.d !== "string" ||
-    c.d === ""
-  )
-    return undefined;
-  if (!Number.isSafeInteger(c.exp) || c.exp <= now) return undefined;
-  return c;
+  const c = claimsOf(parsed);
+  return c !== undefined && c.exp > now ? c : undefined;
+}
+
+/** A signed body's claims, if it has their shape: anything else (null, an array, another version) is none. */
+export function claimsOf(v: unknown): DispatchClaims | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const c = v as Record<string, unknown>;
+  return c.v === 1 &&
+    typeof c.repo === "string" &&
+    typeof c.d === "string" &&
+    c.d !== "" &&
+    typeof c.exp === "number" &&
+    Number.isSafeInteger(c.exp)
+    ? { v: 1, repo: c.repo, d: c.d, exp: c.exp }
+    : undefined;
 }
 
 /**

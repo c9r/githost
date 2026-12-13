@@ -3566,7 +3566,7 @@ async function ciOpRaw(
     }
     case "jobUpdate": {
       const out = s.jobUpdate(n("id"), args.update as never);
-      if (isErr(out) || !("mint" in out) || out.mint === undefined) return out;
+      if (isErr(out) || !("mint" in out)) return out;
       const token = await mintJobToken(env, out.mint);
       return token !== undefined
         ? { cancel: out.cancel, token }
