@@ -22,6 +22,19 @@ export interface Session {
   expiresAt: number;
   me: Me;
 }
+/** A watch: hear when someone else changes these paths on this branch (docs/api/record.md "Watches"). */
+export interface Watch {
+  id: string;
+  repository: { full_name: string; default_branch: string };
+  paths: string[];
+  /** The branch it follows, as given; null: the default branch, whichever it is. */
+  ref: string | null;
+  branch: string | null;
+  created_at: string;
+  updated_at: string;
+  /** When its thread last turned unread; only in the viewer's list of every watch. */
+  last_rang_at?: string | null;
+}
 /** Sign-in (gateway src/signin/api.ts). */
 export interface SignInInfo {
   name?: string;
@@ -1320,6 +1333,20 @@ export function api(
           { at },
         )
       ).previous,
+
+    /** The viewer's watches in one repository (docs/api/record.md "Watches"): one Repo DO read. */
+    watches: (r: string) => call<Watch[]>("GET", `${v3(r)}/watches`),
+    /** Make or replace the viewer's watch `id` in a repository: up to 10 path globs, on `ref` (else the default branch). */
+    putWatch: (
+      r: string,
+      id: string,
+      body: { paths: string[]; ref?: string },
+    ) => call<Watch>("PUT", `${v3(r)}/watches/${seg(id)}`, undefined, body),
+    unwatch: (r: string, id: string) =>
+      call<void>("DELETE", `${v3(r)}/watches/${seg(id)}`),
+    /** The viewer's watches everywhere, by repository then id, each with when it last rang. */
+    myWatches: (page = 1) =>
+      call<Watch[]>("GET", "/v3/user/watches", { per_page: 100, page }),
 
     repos: () => call<RepoSummary[]>("GET", "/repos"),
     /** Code search (`GET /api/v3/search/code`), with text matches. */
