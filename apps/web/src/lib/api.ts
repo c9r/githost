@@ -1447,12 +1447,11 @@ export function api(
         edits: { path: string; content: string; base: string }[];
       },
     ) =>
-      call<{ commit: { sha: string } }>(
-        "POST",
-        `${v3(r)}/files`,
-        undefined,
-        body,
-      ),
+      // `files`: each edited path's new blob (null where it was deleted).
+      call<{
+        commit: { sha: string };
+        files?: { [path: string]: string | null };
+      }>("POST", `${v3(r)}/files`, undefined, body),
     /** The file as highlighted HTML lines (text escaped by the engine); `lines: null` if not highlighted. */
     highlight: (r: string, q: { ref?: string; path: string }) =>
       call<Highlight>("GET", `${repo(r)}/highlight`, q),

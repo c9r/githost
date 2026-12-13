@@ -4026,7 +4026,7 @@ try {
       writeFileSync(join(dw, "STATUS.md"), "# Status\n\nShipping soon.\n");
       writeFileSync(
         join(dw, "decisions", "ship.md"),
-        "---\noptions: [friday, monday]\nrecommend: friday\nfor: [ada]\n---\n# Ship on Friday?\n\nThe tiles are warm.\n\n## friday\nShip before the weekend.\n\n## monday\nShip with everyone around.\n",
+        "---\noptions: [friday, monday]\nrecommend: friday\nfor: [ada]\n---\n# Ship on Friday?\n\nThe tiles are warm.\n\n## friday\nShip before the weekend.\n\nThe rollback takes four minutes.\n\n## monday\nShip with everyone around.\n\n## Risks\nFewer people are around on Friday.\n",
       );
       writeFileSync(
         join(dw, "decisions", "font.md"),
@@ -4057,9 +4057,23 @@ try {
           ) &&
           /Recommended: <strong[^>]*>friday<\/strong>/.test(r.html) &&
           r.html.includes("The tiles are warm.") &&
+          r.html.indexOf("The tiles are warm.") < r.html.indexOf("Options") &&
           />For </.test(r.html),
-        "the question, the recommendation with its reason, a button per option saying what it means, the file's text",
+        "the question, its context under the title, the recommendation, a button per option saying what it means",
       );
+      expect(
+        r.html.split("Ship before the weekend.").length === 2 &&
+          /More about friday<\/summary>[\s\S]{0,200}The rollback takes four minutes\./.test(
+            r.html,
+          ) &&
+          !r.html.includes("More about monday") &&
+          r.html.includes("Fewer people are around on Friday.") &&
+          r.html.indexOf("Fewer people") > r.html.indexOf('value="monday"'),
+        "each option's first paragraph once, on its button; the rest of its section under More about; other sections after the options",
+      );
+      // Every action is taken against the blob the page was drawn from (its forms' base).
+      const baseOf = (html: string) =>
+        /name="base" value="([0-9a-f]+)"/.exec(html)?.[1] ?? "";
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
       const home = await b.get("/acceptance/dec/record");
@@ -4070,7 +4084,11 @@ try {
           ),
         "For you lists the open decision asking ada",
       );
-      const tap = await b.post(page, { action: "decide", answer: "friday" });
+      const tap = await b.post(page, {
+        action: "decide",
+        answer: "friday",
+        base: baseOf(r.html),
+      });
       expect(
         tap.status === 303 &&
           (tap.location ?? "").startsWith(`${page}?decided=friday`),
@@ -4093,10 +4111,31 @@ try {
         (await blob()).includes("\ndecided: friday\n"),
         "decided: friday is in the file",
       );
-      const undo = await b.post(page, { action: "undo", answer: "" });
+      const undo = await b.post(page, {
+        action: "undo",
+        answer: "",
+        base: baseOf(after.html),
+      });
       expect(
-        undo.status === 303 && (undo.location ?? "").endsWith("?undone=1"),
+        undo.status === 303 && (undo.location ?? "").includes("?undone=1"),
         `undo: ${undo.status} ${undo.location}`,
+      );
+      const reopened = await b.get(undo.location ?? page);
+      expect(
+        />Open</.test(reopened.html) && !/>Decided</.test(reopened.html),
+        "the page after Undo shows what was committed: open again, whether or not the index has caught up",
+      );
+      const stale = await b.post(page, {
+        action: "decide",
+        answer: "monday",
+        base: baseOf(after.html),
+      });
+      expect(
+        stale.status === 200 &&
+          stale.html.includes(
+            "Someone changed this decision since the page loaded",
+          ),
+        `a tap on a page drawn before the file changed is refused: ${stale.status}`,
       );
       expect(
         !(await blob()).includes("decided:"),
@@ -4105,9 +4144,10 @@ try {
       const fb = await b.post(page, {
         action: "feedback",
         note: "Friday is the freeze; ask again Monday.",
+        base: baseOf(reopened.html),
       });
       expect(
-        fb.status === 303 && (fb.location ?? "").endsWith("?sent=feedback"),
+        fb.status === 303 && (fb.location ?? "").includes("?sent=feedback"),
         `feedback: ${fb.status} ${fb.location}`,
       );
       const withNote = await blob();
@@ -4117,10 +4157,15 @@ try {
         ) && !withNote.includes("decided:"),
         "feedback goes under ## Feedback, and it stays open",
       );
-      const hand = await b.post(page, { action: "hand", to: "builder" });
+      const sentPage = await b.get(fb.location ?? page);
+      const hand = await b.post(page, {
+        action: "hand",
+        to: "builder",
+        base: baseOf(sentPage.html),
+      });
       expect(
         hand.status === 303 &&
-          (hand.location ?? "").endsWith("?handed=builder"),
+          (hand.location ?? "").includes("?handed=builder"),
         `hand to: ${hand.status} ${hand.location}`,
       );
       expect(
