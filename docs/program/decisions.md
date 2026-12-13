@@ -63,7 +63,10 @@ What choosing it means.
 Whoever is asked answers by setting `decided: friday` in the file, in a commit of their own. That
 commit is the record of the decision: githost reads who decided and when from it, never from
 the file, so an answer is always credited to whoever pushed it. A file without `decided` is open;
-removing `decided` reopens it.
+removing `decided` reopens it. The MCP server's `decide` tool makes that commit for you: give it
+the file and the option, and it sets `decided`, keeps every other line, and refuses an option the
+file doesn't list. The commit is credited to whoever's token called it, so it's for the person
+deciding, or an agent they've asked to.
 
 If the answer came in words (in a conversation, say), whoever records it adds `reported: true`
 beside `decided`. The commit is theirs, and the file says the answer was reported, not given
@@ -73,8 +76,9 @@ here.
 - the record summary in the API lists a project's open decisions, the ones asking you, and those
   decided lately, and each decision has its own entry
   ([Decisions](../api/record.md#decisions-get-apireposrepodecisionspath));
-- the MCP server's `decision`, `ask_decision` and `record_reported_decision` tools read, ask and
-  record them for an agent ([MCP](../using/mcp.md#decisions)).
+- the MCP server's `decision`, `ask_decision`, `decide` and `record_reported_decision` tools read,
+  ask, answer and record them ([MCP](../using/mcp.md#decisions)). The link each returns opens the
+  decision file on the default branch.
 
 ## What a written decision carries
 
@@ -124,7 +128,8 @@ the argument is kept:
 
 - **Decisions on the Record tab, and a page to answer one.** A person opens the decision, reads
   the options, and chooses with one tap; the choice lands as their own commit. Until then, answer
-  by editing the file (in a clone, or through the API or MCP), which records the same thing.
+  by editing the file (in a clone, through the API, or with MCP's `decide`), which records the
+  same thing.
 
 Wherever you keep a decision, say what was decided, why, and who decided.
 
