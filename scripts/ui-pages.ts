@@ -13,6 +13,8 @@ export interface Seed {
     main: string;
     runs: Record<string, string | number | undefined>;
     jobs: Record<string, string | number | undefined>;
+    /** orbit's Links runs (seed-ci): the failing run, its job, and the run that passes. */
+    links?: Record<string, number | undefined>;
   };
 }
 
@@ -708,6 +710,17 @@ export function shots(s: Seed): Shot[] {
             id: "job-cancelled",
             title: "Job log, cancelled, with a warning",
             path: `/acceptance/atlas/actions/jobs/${s.ci.jobs.cancelled}`,
+          },
+          {
+            id: "run-links",
+            title:
+              "orbit's Links check failing on project/geocoding (a broken link in a note)",
+            path: `/acceptance/orbit/actions/runs/${s.ci.links?.failed}`,
+          },
+          {
+            id: "job-links",
+            title: "orbit's Links job log, the broken link named",
+            path: `/acceptance/orbit/actions/jobs/${s.ci.links?.job}`,
           },
           {
             id: "commit-checks",

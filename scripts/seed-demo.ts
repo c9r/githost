@@ -980,7 +980,7 @@ await api(
 git(A, "checkout", "-q", "-B", "perf/labels", "stable");
 commit(
   A,
-  builder,
+  docs,
   "Draw street labels above the tile layer",
   { "src/labels.ts": "export const LABEL_LAYER = 2;\n" },
   ago(88),
@@ -996,7 +996,7 @@ const satisfied = await api(
     base: "stable",
     body: "Labels drawn under the tiles vanish at zoom 15; drawing them last keeps them readable.",
   },
-  builder.token,
+  docs.token,
 );
 await api(
   "POST",
@@ -1265,7 +1265,7 @@ commit(
   ago(8),
 );
 git(A, "push", "-q", "origin", "HEAD:refs/heads/docs/folding");
-await api(
+const folding = await api(
   "POST",
   "/api/repos/atlas/pulls",
   {
@@ -1361,6 +1361,42 @@ const queued: number[] = [];
     await new Promise((ok) => setTimeout(ok, 250));
   }
 }
+// atlas's older pull requests are someone else's move by the end of its part of the story, so what
+// asks ines (the Overview's Open questions) is the program's: rhea answers builder-7's and planner's,
+// and ines approves docs-writer's, which is then hers to merge.
+await clock(7);
+for (const [n, body] of [
+  [
+    reported.number,
+    "The gate on stable has to be githost's own run: yours doesn't count. Push again and let it run.",
+  ],
+  [satisfied.number, "Approved above. Merge it once the release is cut."],
+  ...queued.map((q): [number, string] => [
+    q,
+    "Fine by me. The queue takes it from here.",
+  ]),
+] as [number, string][])
+  await api(
+    "POST",
+    `/api/repos/atlas/pulls/${n}/reviews`,
+    { event: "COMMENT", body },
+    rhea.token,
+  );
+await clock(6);
+await api(
+  "POST",
+  `/api/repos/atlas/pulls/${folding.number}/reviews`,
+  { event: "APPROVE", body: "One sentence, and it's right." },
+  ines.token,
+);
+// docs-writer is rhea's agent, so ines approves the labels too: the release's change waits in her
+// Ready to merge, not in her questions.
+await api(
+  "POST",
+  `/api/repos/atlas/pulls/${satisfied.number}/reviews`,
+  { event: "APPROVE", body: "Readable at 15 now. Merge it with the release." },
+  ines.token,
+);
 // ---- orbit, the program's repository, over the week (program repo
 // projects/product/notebooks/demo-seed-2026-12-13.md). Its .githost/config names its places, so it has a
 // Record home; its projects hold their plans, statuses, issues (files, with a schema in billing),
@@ -1415,7 +1451,23 @@ async function orbit(
   else if (has("main")) git(O, "checkout", "-q", "-B", branch, "origin/main");
   commit(O, who, msg, files, ago(m + 3));
   await clock(m);
+  const before = await recordAt();
   git(O, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+  // The index dates each change when it sees it: wait for it (bounded) before the clock moves on, so
+  // every issue reads its own event's time.
+  for (let i = 0; i < 40; i++) {
+    const now = await recordAt();
+    if (now !== null && now !== before) break;
+    await new Promise((ok) => setTimeout(ok, 150));
+  }
+}
+/** When orbit's record summary was last computed; null while one is pending or there's none. */
+async function recordAt(): Promise<number | null> {
+  const r = await api<{ pending: boolean; computed_at: number | null }>(
+    "GET",
+    "/api/repos/orbit/record",
+  ).catch(() => null);
+  return r === null || r.pending ? null : r.computed_at;
 }
 const GA = "/issues/reverse-ga.md";
 const geo = "projects/geocoding";
@@ -1667,6 +1719,19 @@ await api(
   },
   ines.token,
 );
+git(A, "checkout", "-q", "feat/radius");
+commit(
+  A,
+  builder,
+  "Scan only the tiles the radius touches",
+  {
+    "src/radius.ts":
+      'import type { Place } from "./geocode";\nimport { tilesWithin } from "./tiles";\n\nconst R = 6371;\n/** Distance in km between two points, by the haversine formula. */\nexport function km(a: Place, b: Place): number {\n  const rad = (d: number) => (d * Math.PI) / 180;\n  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);\n  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;\n  return 2 * R * Math.asin(Math.sqrt(h));\n}\n\n/** The nearest named place within `radius` km, and its distance in meters: only the tiles the radius touches are read. */\nexport function nearest(at: Place, index: Map<string, Place[]>, radius = 2): { place: Place; meters: number } | null {\n  let best: { place: Place; meters: number } | null = null;\n  for (const tile of tilesWithin(at, radius))\n    for (const p of index.get(tile) ?? []) {\n      const d = km(at, p);\n      if (d <= radius && (best === null || d * 1000 < best.meters)) best = { place: p, meters: Math.round(d * 1000) };\n    }\n  return best;\n}\n',
+  },
+  ago(2 * D + 2 * H),
+);
+await clock(2 * D + H);
+git(A, "push", "-q", "origin", "HEAD:refs/heads/feat/radius");
 // 4. builder-7 asks ines how far reverse lookups reach; ines answers the TTL from her phone, and
 // builder-7's next push follows the answer.
 const RADIUS =
@@ -1711,6 +1776,18 @@ await orbit(
       "# Radius search\n\n*builder-7.*\n\nHow far to look, and what it costs: see [last week's numbers](latency-old.md).\n\nA 2 km radius touches at most 4 tiles at zoom 14; 5 km touches 16.\n",
   },
   D + 12 * H,
+);
+// builder-7 also reports "links" passed on that commit itself: the run githost makes (seed-ci) says otherwise.
+git(O, "fetch", "-q", "origin", "project/geocoding");
+await api(
+  "POST",
+  `/api/v3/repos/acceptance/orbit/statuses/${git(O, "rev-parse", "FETCH_HEAD")}`,
+  {
+    state: "success",
+    context: "links",
+    description: "Checked locally: all links resolve",
+  },
+  builder.token,
 );
 await orbit(
   builder,
@@ -1870,7 +1947,7 @@ await orbit(
   "main",
   "Status: where the launch stands",
   {
-    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## For you\n\n- Decide how far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
+    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Waiting on ines\n\n- Decide how far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
   },
   30,
 );

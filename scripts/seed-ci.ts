@@ -9,6 +9,8 @@
 //   Docs #1 on main: canceled
 //   CI #3 on main: running now, test's log still live (the job page tails it)
 //   plus a check run an agent posted itself (license-scan) and two commit statuses on main.
+//   And in orbit, the program's repository: Links on project/geocoding, failing on builder-7's note
+//   with a broken link, then passing on the push that fixes it (the pushes dispatched both).
 //
 // Returns ids for the shot list: { runs: {ok, failed, cancelled, live}, jobs: {failed, live, ok} }.
 // Each part is a step: one that can't succeed warns on stderr and the rest go on (its ids are
@@ -99,6 +101,12 @@ export interface SeedCiIds {
     live: number | undefined;
     cancelled: number | undefined;
   };
+  /** orbit's Links runs: the failing one and its job, and the one that passes. */
+  links: {
+    failed: number | undefined;
+    job: number | undefined;
+    fixed: number | undefined;
+  };
   main: string;
 }
 
@@ -163,9 +171,10 @@ export async function seedCi({
       body,
       raw,
     });
-  const J = (id: number) => `/internal/ci/jobs/acceptance/atlas/${id}`;
-  const L = (id: number, seq?: number) =>
-    `/internal/ci/logs/acceptance/atlas/${id}${seq === undefined ? "" : `/${seq}`}`;
+  const J = (id: number, repo = "atlas") =>
+    `/internal/ci/jobs/acceptance/${repo}/${id}`;
+  const L = (id: number, seq?: number, repo = "atlas") =>
+    `/internal/ci/logs/acceptance/${repo}/${id}${seq === undefined ? "" : `/${seq}`}`;
 
   const refs = await req<Ref[]>("GET", "/api/repos/atlas/refs", {
     headers: bearer(admin),
@@ -307,8 +316,13 @@ export async function seedCi({
   // the whole second of its job's end: any write under 0.95 s reads the same second every seed.
   // (At the job's own end, 21.4 s, a slow write crossed into 22 s; at 20.8 s a fast one read 20 s.)
   const settled = (ms: number) => Math.floor(ms / 1000) * 1000 + 50;
-  async function finish(jobId: number, st: Story, conclusion: string) {
-    await internal("POST", J(jobId), {
+  async function finish(
+    jobId: number,
+    st: Story,
+    conclusion: string,
+    repo = "atlas",
+  ) {
+    await internal("POST", J(jobId, repo), {
       status: "in_progress",
       startedAt: iso(st.start),
       steps: st.steps.map((s) => ({
@@ -318,10 +332,10 @@ export async function seedCi({
         completedAt: null,
       })),
     });
-    await internal("POST", L(jobId, 0), undefined, st.text);
-    await internal("PUT", L(jobId), undefined, st.text);
+    await internal("POST", L(jobId, 0, repo), undefined, st.text);
+    await internal("PUT", L(jobId, undefined, repo), undefined, st.text);
     await clock((T0 - settled(st.end)) / 60_000);
-    await internal("POST", J(jobId), {
+    await internal("POST", J(jobId, repo), {
       status: "completed",
       conclusion,
       completedAt: iso(st.end),
@@ -826,6 +840,109 @@ export async function seedCi({
     );
     return r;
   });
+  // orbit's Links check (program repo projects/product/notebooks/demo-seed-2026-12-13.md, event 5):
+  // .github/workflows/links.yml runs on pushes to project/**, so builder-7's pushes dispatched it.
+  // The run for its note with a broken link fails; the run for the push that fixes the link passes.
+  const links = await step("orbit's Links runs", async () => {
+    const commits = await req<{ sha: string; commit: { message: string } }[]>(
+      "GET",
+      "/api/v3/repos/acceptance/orbit/commits?sha=project/geocoding&per_page=100",
+      { headers: bearer(admin) },
+    );
+    const shaOf = (subject: string): string => {
+      const c = commits.find((x) => x.commit.message.startsWith(subject));
+      if (c === undefined) throw new Error(`no orbit commit "${subject}"`);
+      return c.sha;
+    };
+    const linksJob: JobSpec[] = [{ key: "links", name: "links", needs: [] }];
+    const register = async (sha: string, m: number): Promise<Run> => {
+      // The push dispatched it, but a dispatch the alarm hasn't sent before the seed's clock moved
+      // on by more than the dispatch horizon fails unsent (the week is dated days back). The seed
+      // is the runner here, so it registers the run for the push itself when none arrived.
+      const d: Dispatch = runner.dispatches.find(
+        (x) =>
+          x.repo === "acceptance/orbit" && x.event === "push" && x.sha === sha,
+      ) ?? {
+        dispatchId: crypto.randomUUID(),
+        repo: "acceptance/orbit",
+        workflow: ".github/workflows/links.yml",
+        sha,
+        ref: "refs/heads/project/geocoding",
+        event: "push",
+        actor: "builder-7",
+      };
+      await clock(m);
+      return internal("POST", "/internal/ci/runs", {
+        dispatchId: d.dispatchId,
+        repo: d.repo,
+        workflowPath: ".github/workflows/links.yml",
+        workflowName: "Links",
+        sha: d.sha,
+        ref: d.ref,
+        event: "push",
+        actor: d.actor,
+        jobs: linksJob,
+      });
+    };
+    const orbitCheckout = {
+      ...checkout,
+      lines: [
+        "From http://127.0.0.1/orbit",
+        " * branch            HEAD       -> FETCH_HEAD",
+        "HEAD is now at the pushed commit.",
+      ],
+    };
+    const D = 24 * 60;
+    const bad = await register(
+      shaOf("geocoding: notes on radius search"),
+      D + 12 * 60,
+    );
+    await finish(
+      jobId(bad, "links"),
+      story(
+        "links",
+        [
+          orbitCheckout,
+          {
+            name: "Check links",
+            run: "node scripts/check-links.ts",
+            lines: [
+              `${C(31, "projects/geocoding/notebooks/radius.md")}: latency-old.md doesn't resolve`,
+              "Checked 41 links in 23 notes: 1 broken.",
+            ],
+            secs: 2,
+            conclusion: "failure",
+          },
+        ],
+        D + 12 * 60,
+      ),
+      "failure",
+      "orbit",
+    );
+    const good = await register(
+      shaOf("geocoding: link the latency notebook that exists"),
+      D + 10 * 60,
+    );
+    await finish(
+      jobId(good, "links"),
+      story(
+        "links",
+        [
+          orbitCheckout,
+          {
+            name: "Check links",
+            run: "node scripts/check-links.ts",
+            lines: ["Checked 41 links in 23 notes: all resolve."],
+            secs: 2,
+          },
+        ],
+        D + 10 * 60,
+      ),
+      "success",
+      "orbit",
+    );
+    return { bad, good };
+  });
   await clock(holdClock ? 0 : null);
   return {
     runs: {
@@ -840,6 +957,11 @@ export async function seedCi({
       failed: bad2?.jobIds.test,
       live: live?.jobIds.test,
       cancelled: docs?.jobIds.site,
+    },
+    links: {
+      failed: links?.bad.runId,
+      job: links?.bad.jobIds.links,
+      fixed: links?.good.runId,
     },
     main,
   };
