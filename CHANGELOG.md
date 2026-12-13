@@ -25,6 +25,8 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 - **Development:** the TypeScript is stricter: one base tsconfig carries `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noImplicitReturns` and `noUnusedLocals` for every project, including the gateway's tests, and the gateway's source has no `any` and no `as unknown as`. No action needed.
 - **Setup:** before it deploys over an instance, `pnpm selfhost` refuses when an account holds a login the release reserves, naming each one, since githost treats a reserved login as no account's (404 everywhere, no sign-in). `--accept-reserved` deploys anyway, once you've moved what those accounts need. See docs/SELFHOST.md, "Logins a release reserves".
 - **API:** in the record summary, a project is a directory with its own status document, nested as deep as it goes, and `GET /api/repos/:repo/record?project=<path>` is a project's page: its status and plan, the projects below it, and its activity on any branch. Walks are bounded, and a summary that stopped early says so (`projects_truncated`). **Migrations:** Repo migration record/2. No action needed. A "For you" heading may also be followed by a colon or a space ("For you: review").
+- **Behavior — API and UI:** a project's branch defaults to `project/{name}` when `.githost/config` has no `branch:`; `branch: none` turns it off. A record recomputes on its next push. No action needed.
+- **API:** a branch's ahead and behind say which walk stopped early (`ahead_capped`, `behind_capped`; `capped` is still either), so a branch far behind the default branch shows its own count. No action needed.
 
 ## v0.5.3 (2026-12-12, f06599e1)
 
