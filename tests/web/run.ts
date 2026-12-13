@@ -4295,11 +4295,11 @@ try {
       );
       writeFileSync(
         join(bw, "launch", "issues", "tiles.md"),
-        "---\nstate: doing\nrank: a\nassignees: [ada]\nlabels: [ui]\n---\n# Warm the tiles\n",
+        "---\nstate: doing\nrank: 1\nassignees: [ada]\nlabels: [ui]\n---\n# Warm the tiles\n",
       );
       writeFileSync(
         join(bw, "launch", "issues", "copy.md"),
-        "---\nstate: todo\nrank: b\n---\n# Write the launch copy\n",
+        "---\nstate: todo\nrank: 2\n---\n# Write the launch copy\n",
       );
       writeFileSync(
         join(bw, "launch", "issues", "old.md"),
@@ -4307,7 +4307,7 @@ try {
       );
       writeFileSync(
         join(bw, "launch", "web", "issues", "nav.md"),
-        "---\nstate: todo\nrank: a\nassignees: [builder]\n---\n# Fix the nav\n",
+        "---\nstate: todo\nrank: 1\nassignees: [builder]\n---\n# Fix the nav\n",
       );
       await git(bw, "add", ".");
       await git(bw, "commit", "-qm", "File four issues");
@@ -4362,6 +4362,79 @@ try {
       );
       const none = await b.get("/acceptance/brd/board/nowhere");
       expect(none.status === 404, `a board for no project: ${none.status}`);
+
+      // Steering: a writer's cards each carry a Move menu offering only what it will do; a move
+      // commits the card's rank (and column) as them, and the page drawn after shows it there.
+      expect(
+        /aria-label="Move “Write the launch copy”"/.test(r.html) &&
+          /name="to" value="top"(?![^>]*disabled)[^>]*>Move to top/.test(
+            r.html.slice(r.html.indexOf("Move “Write the launch copy”")),
+          ) &&
+          /name="to" value="up" disabled[^>]*>Move up/.test(
+            r.html.slice(r.html.indexOf("Move “Fix the nav”")),
+          ) &&
+          r.html.includes("Saved as a commit by you.") &&
+          />Next</.test(r.html),
+        "a writer gets a Move menu on each card, its impossible moves disabled, and each open column's top card says Next",
+      );
+      const outsider = await browser().get(page);
+      expect(
+        !outsider.html.includes('aria-label="Move “'),
+        "someone signed out gets no Move menu",
+      );
+      const moved = await b.post(page, {
+        path: "launch/issues/copy.md",
+        to: "top",
+      });
+      expect(
+        moved.status === 303 && (moved.location ?? "").includes("rank=0"),
+        `Move to top commits and comes back: ${moved.status} ${moved.location}`,
+      );
+      const after = await b.get(moved.location ?? page);
+      const todo = after.html.slice(
+        after.html.indexOf(">Todo <"),
+        after.html.indexOf(">Doing <"),
+      );
+      expect(
+        after.html.includes("Moved to the top:") &&
+          todo.indexOf("Write the launch copy") < todo.indexOf("Fix the nav") &&
+          todo.indexOf("Write the launch copy") >= 0,
+        "the page drawn after the move shows the card at the top, before the index has read it",
+      );
+      const file = await api<{ content: string }>(
+        "GET",
+        "/api/repos/brd/blob?path=launch%2Fissues%2Fcopy.md",
+      );
+      expect(
+        file.content ===
+          "---\nstate: todo\nrank: 0\n---\n# Write the launch copy\n",
+        `the commit wrote rank: in place, and nothing else: ${JSON.stringify(file.content)}`,
+      );
+      const across = await b.post(page, {
+        path: "launch/issues/copy.md",
+        column: "doing",
+      });
+      const there = await b.get(across.location ?? page);
+      expect(
+        across.status === 303 &&
+          there.html.includes("Moved to Doing:") &&
+          there.html.lastIndexOf("Write the launch copy") >
+            there.html.indexOf(">Doing <"),
+        `a move to another column writes its state: ${across.status}`,
+      );
+      const stuck = await b.post(page, {
+        path: "launch/issues/old.md",
+        to: "down",
+      });
+      expect(
+        stuck.status === 200 && stuck.html.includes("Not moved."),
+        `a move that goes nowhere is refused, and nothing is written: ${stuck.status}`,
+      );
+      const bare = await fetch(BASE + page, {
+        method: "POST",
+        headers: { origin: BASE, cookie: b.cookie },
+      });
+      expect(bare.status === 400, `a post that isn't a form: ${bare.status}`);
     },
   );
 

@@ -1,0 +1,272 @@
+/**
+ * A board's order, as people steer it. Each issue file's rank (`rank:`, the board's order key) is a
+ * number, lower first, as someone would write it by hand ("rank: 3"). Cards with a number come
+ * first in a column, by number; cards without one (or with something that isn't a number) follow,
+ * in the order the board gave them, and have no place of their own: a move puts a card among the
+ * numbered ones. A move writes the shortest number that fits between the card's new neighbors, so
+ * it rewrites one file. When none fits (the same gap split some fifty times), it spreads the card
+ * and at most two neighbors on each side evenly over the gap around them: a few more files in the
+ * same commit, never a count that grows with the column.
+ */
+/** What ordering reads of a card (lib/record.ts `Card` has these and more). */
+type Card = { path: string; column: string | null; rank: string | null };
+/** What ordering reads of a board (lib/record.ts `Board`): its columns, each with its cards. */
+type Columns<C extends Card> = {
+  columns: { value: string | null; count: number; cards: C[] }[];
+};
+
+/** A rank as a number, or undefined when it isn't one ("3", "-1", "2.5" are; "a", "1e3" aren't). */
+export const rankNumber = (rank: string | null): number | undefined =>
+  rank !== null && /^-?\d+(\.\d+)?$/.test(rank.trim())
+    ? Number(rank)
+    : undefined;
+
+/** `x` to `d` decimal places, as a person writes it: no trailing zeros, no "-0". */
+function decimal(x: number, d: number): string {
+  const s =
+    d === 0 ? x.toFixed(0) : x.toFixed(d).replace(/0+$/, "").replace(/\.$/, "");
+  return s === "-0" ? "0" : s;
+}
+/** The most decimal places a written rank gets: past this, the gap is spread instead. */
+const PLACES = 12;
+
+/**
+ * The shortest rank strictly between `a` and `b` (undefined: no bound on that side), nearest their
+ * middle: a whole number when one fits (between 1 and 5, 3; above 1, 0; below 4, 5), else the
+ * fewest decimals (between 3 and 4, 3.5). Undefined when `a` isn't below `b` or nothing short fits.
+ */
+export function rankBetween(
+  a: number | undefined,
+  b: number | undefined,
+): string | undefined {
+  if (a === undefined)
+    return b === undefined ? "1" : decimal(Math.ceil(b) - 1, 0);
+  if (b === undefined) return decimal(Math.floor(a) + 1, 0);
+  if (!(a < b)) return undefined;
+  for (let d = 0; d <= PLACES; d++) {
+    const s = decimal((a + b) / 2, d);
+    const v = Number(s);
+    if (a < v && v < b) return s;
+  }
+  return undefined;
+}
+
+/** `n` ranks evenly over the gap between `lo` and `hi` (undefined: open), each as short as all allow. */
+function spread(
+  lo: number | undefined,
+  hi: number | undefined,
+  n: number,
+): string[] | undefined {
+  const from = lo ?? (hi !== undefined ? Math.ceil(hi) - n - 1 : 0);
+  const to = hi ?? from + n + 1;
+  const at = Array.from(
+    { length: n },
+    (_, j) => from + ((to - from) * (j + 1)) / (n + 1),
+  );
+  for (let d = 0; d <= PLACES; d++) {
+    const s = at.map((x) => decimal(x, d));
+    const v = s.map(Number);
+    const rising = v.every((x, j) =>
+      j === 0 ? lo === undefined || lo < x : (v[j - 1] ?? x) < x,
+    );
+    if (rising && (hi === undefined || (v.at(-1) ?? hi) < hi)) return s;
+  }
+  return undefined;
+}
+
+/** How many neighbors on each side a crowded move may renumber. */
+const SPREAD = 2;
+
+/**
+ * The rank for a card going to position `to` among `ranks` (the other numbered cards' ranks, in
+ * order), and any neighbors renumbered to make room, by index into `ranks`. Undefined when even a
+ * spread finds no room.
+ */
+export function slot(
+  ranks: number[],
+  to: number,
+): { rank: string; renumber: { index: number; rank: string }[] } | undefined {
+  const rank = rankBetween(ranks[to - 1], ranks[to]);
+  if (rank !== undefined) return { rank, renumber: [] };
+  const first = Math.max(0, to - SPREAD);
+  const end = Math.min(ranks.length, to + SPREAD);
+  const s = spread(ranks[first - 1], ranks[end], end - first + 1);
+  const mine = s?.[to - first];
+  if (s === undefined || mine === undefined) return undefined;
+  const renumber: { index: number; rank: string }[] = [];
+  for (let i = first; i < end; i++) {
+    const r = s[i < to ? i - first : i - first + 1];
+    if (r !== undefined) renumber.push({ index: i, rank: r });
+  }
+  return { rank: mine, renumber };
+}
+
+/** A column's cards in the board's order: numbered ones by number (then path), then the rest as given. */
+export function ordered<C extends Card>(cards: C[]): C[] {
+  const numbered = cards
+    .flatMap((c) => {
+      const n = rankNumber(c.rank);
+      return n !== undefined ? [{ c, n }] : [];
+    })
+    .sort((x, y) =>
+      x.n !== y.n
+        ? x.n - y.n
+        : x.c.path < y.c.path
+          ? -1
+          : x.c.path > y.c.path
+            ? 1
+            : 0,
+    )
+    .map((x) => x.c);
+  return [
+    ...numbered,
+    ...cards.filter((c) => rankNumber(c.rank) === undefined),
+  ];
+}
+const numberedOf = <C extends Card>(cards: C[]) =>
+  ordered(cards).filter((c) => rankNumber(c.rank) !== undefined);
+
+/** The board with each column in the board's order (the index may order by an older rule for a while). */
+export function inOrder<C extends Card, B extends Columns<C>>(board: B): B {
+  return {
+    ...board,
+    columns: board.columns.map((c) => ({ ...c, cards: ordered(c.cards) })),
+  };
+}
+
+/** Where a move sends a card: up or down one, to either end of its column's numbered cards, or to another column. */
+export type Move =
+  | { to: "top" | "up" | "down" | "bottom" }
+  | { column: string };
+
+/**
+ * A move worked out: the card's column and rank to write, neighbors renumbered to make room (in
+ * the same commit), the card it now follows (null: the top), and what the menu says it did.
+ */
+export type Placed = {
+  column: string | null;
+  rank: string;
+  renumber: { path: string; rank: string }[];
+  after: string | null;
+  said: string;
+};
+
+/**
+ * What a move writes, from the board as it was read: undefined when the card isn't on it, the move
+ * goes nowhere (the top card moving up), or there's no room for it.
+ */
+export function place(
+  board: Columns<Card>,
+  path: string,
+  move: Move,
+): Placed | undefined {
+  const from = board.columns.find((c) => c.cards.some((k) => k.path === path));
+  const card = from?.cards.find((k) => k.path === path);
+  if (from === undefined || card === undefined) return undefined;
+  if ("column" in move) {
+    if (move.column === card.column) return undefined;
+    // To the end of that column's numbered cards: its order is explicit, and nobody else moves.
+    const into = board.columns.find((c) => c.value === move.column);
+    const last = into !== undefined ? numberedOf(into.cards).at(-1) : undefined;
+    const rank = rankBetween(
+      last !== undefined ? rankNumber(last.rank) : undefined,
+      undefined,
+    );
+    return rank !== undefined
+      ? {
+          column: move.column,
+          rank,
+          renumber: [],
+          after: last?.path ?? null,
+          said: `Moved to ${titleOf(move.column)}`,
+        }
+      : undefined;
+  }
+  const mine = rankNumber(card.rank) !== undefined;
+  // A card without a number has nowhere to go down to.
+  if (!mine && (move.to === "down" || move.to === "bottom")) return undefined;
+  const others = numberedOf(from.cards.filter((k) => k.path !== path));
+  // Where it stands among the numbered cards: its index, or, without a number, just past the last
+  // of them when it's the first card without one (so up passes that last one), else further on.
+  const at = mine
+    ? numberedOf(from.cards).findIndex((k) => k.path === path)
+    : ordered(from.cards).findIndex((k) => k.path === path) === others.length
+      ? others.length
+      : others.length + 1;
+  const to =
+    move.to === "top"
+      ? 0
+      : move.to === "bottom"
+        ? others.length
+        : move.to === "up"
+          ? Math.max(0, at - 1)
+          : Math.min(others.length, at + 1);
+  if (to === at) return undefined;
+  const room = slot(
+    others.map((k) => rankNumber(k.rank) ?? 0),
+    to,
+  );
+  if (room === undefined) return undefined;
+  const said =
+    move.to === "top"
+      ? "Moved to the top"
+      : move.to === "bottom"
+        ? "Moved to the bottom"
+        : move.to === "up"
+          ? "Moved up"
+          : "Moved down";
+  return {
+    column: card.column,
+    rank: room.rank,
+    renumber: room.renumber.flatMap((r) => {
+      const k = others[r.index];
+      return k !== undefined ? [{ path: k.path, rank: r.rank }] : [];
+    }),
+    after: others[to - 1]?.path ?? null,
+    said,
+  };
+}
+
+/**
+ * The board with one card moved as a commit just wrote it, for the page drawn straight after: the
+ * index reads the commit moments later, and until then it still has the card where it was. The card
+ * goes after `after` in `column` (null: first). Unchanged when the card isn't on the board.
+ */
+export function withMoved<C extends Card, B extends Columns<C>>(
+  board: B,
+  path: string,
+  column: string | null,
+  after: string | null,
+  rank: string,
+): B {
+  const card = board.columns
+    .flatMap((c) => c.cards)
+    .find((k) => k.path === path);
+  if (card === undefined) return board;
+  const moved: C = { ...card, column, rank };
+  const columns = board.columns.map((c) => {
+    const had = c.cards.some((k) => k.path === path);
+    const cards = ordered(c.cards.filter((k) => k.path !== path));
+    if (c.value !== column)
+      return had ? { ...c, cards, count: c.count - 1 } : c;
+    const i = after === null ? 0 : cards.findIndex((k) => k.path === after) + 1;
+    const at = i > 0 || after === null ? i : numberedOf(cards).length;
+    return {
+      ...c,
+      cards: [...cards.slice(0, at), moved, ...cards.slice(at)],
+      count: had ? c.count : c.count + 1,
+    };
+  });
+  return { ...board, columns };
+}
+
+/**
+ * The column that means closed: the last state value, the board's last column. The one place the
+ * web decides it, until the board API says which.
+ */
+export const closedOf = (board: Columns<Card>): string | null =>
+  board.columns.at(-1)?.value ?? null;
+
+/** A column's value as a title ("todo" → "Todo"); the files keep their values. */
+export const titleOf = (v: string | null): string =>
+  v === null ? "No state" : v.charAt(0).toUpperCase() + v.slice(1);

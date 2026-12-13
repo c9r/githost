@@ -119,6 +119,37 @@ export function withFor(text: string, logins: string[]): string | undefined {
 }
 
 /**
+ * The file with each of `values` set as a plain top-level key: in place where the key is already
+ * there (any list under it dropped), else added at the end, so a diff shows only what changed. A
+ * board's Move writes its order key and column key this way. Undefined without front matter.
+ */
+export function withKeys(
+  text: string,
+  values: { [key: string]: string },
+): string | undefined {
+  const front = frontOf(text);
+  if (front === null) return undefined;
+  const keys = Object.keys(values);
+  const set = new Set<string>();
+  const lines: string[] = [];
+  let dropping = false;
+  for (const l of front.lines) {
+    if (!/^\s/.test(l) && !l.startsWith("- ")) {
+      const k = keyOf(l);
+      dropping = k !== undefined && keys.includes(k);
+      if (k !== undefined && dropping && !set.has(k)) {
+        set.add(k);
+        lines.push(`${k}: ${yamlValue(values[k] ?? "")}`);
+      }
+    }
+    if (!dropping) lines.push(l);
+  }
+  for (const k of keys)
+    if (!set.has(k)) lines.push(`${k}: ${yamlValue(values[k] ?? "")}`);
+  return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
+}
+
+/**
  * The file with `note` added under its "## Feedback" section (made at the end when there's none).
  * The note carries no name or date: the commit says who and when. The decision stays open.
  */

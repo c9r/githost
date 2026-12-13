@@ -2,19 +2,28 @@
 /**
  * A project's board: /<owner>/<repo>/board for the root, /board/<project> for a project. Its issue
  * files by column (`board.column` in .githost/config, such as `state`), rolled up from the projects
- * below it, each column in its order (docs/api/record.md "Board"). Read only: an issue moves when
- * its file does, by whoever works on it, so the page shows where things stand and links each card
- * to its file. The issue folder's README, when there is one, says what the board is for. On a phone
- * the columns stack; "done" folds to its count everywhere, since it only grows.
+ * below it, each column in its order (docs/api/record.md "Board"). Each card links its file, and the
+ * issue folder's README, when there is one, says what the board is for. On a phone the columns
+ * stack; the last listed column (done) folds to its count, since it only grows.
+ *
+ * Order is priority, and whoever may write here steers it: each card's Move menu posts back to this
+ * page, which reads the board afresh, works out the card's new rank between its new neighbors
+ * (lib/board-order.ts), and commits that one file as them (`rank:`, and the column key for a move
+ * to another column) on the branch the card was read from. The page that comes back draws the card
+ * where the commit put it, since the index reads the commit a moment later.
  */
 import { nested } from "../../../../lib/nest";
 import Layout from "../../../../layouts/Layout.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
-import BoardCard from "../../../../components/record/BoardCard.astro";
+import BoardColumns from "../../../../components/record/BoardColumns.astro";
 import Breadcrumbs from "../../../../components/Breadcrumbs.astro";
 import Unset from "../../../../components/record/Unset.astro";
+import Flash from "../../../../components/Flash.astro";
 import { ApiError, type Readme } from "../../../../lib/api";
+import { place, rankNumber, withMoved, type Move } from "../../../../lib/board-order";
+import { viewerCan } from "../../../../lib/can";
 import { blobPath, repoParam, treePath } from "../../../../lib/format";
+import { withKeys } from "../../../../../../gateway/src/repo/front-matter";
 import { load } from "../../../../lib/page";
 import { loadRecord, recordPath, shortRef, type Board } from "../../../../lib/record";
 
@@ -33,13 +42,77 @@ const data = await load(Astro, () =>
   ]),
 );
 if (data instanceof Response) return data;
-const [repo, board] = data as [Awaited<ReturnType<typeof api.repo>>, Board | null];
-if (board === null && (await loadRecord(api, name, project)) === null) return Astro.rewrite("/404");
+const [repo, read] = data as [Awaited<ReturnType<typeof api.repo>>, Board | null];
+if (read === null && (await loadRecord(api, name, project)) === null) return Astro.rewrite("/404");
 
 const base = shortRef(repo.defaultBranch ?? "main");
+const me = Astro.locals.me?.name;
+const here = Astro.url.pathname;
+// Steering: someone who may write here moves cards, each move one commit to the card's file.
+const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
+let error: string | undefined;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData().catch(() => null);
+  if (form === null) return new Response("Send the board's Move form: application/x-www-form-urlencoded or multipart/form-data.\n", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const path = String(form.get("path") ?? "");
+  const to = String(form.get("to") ?? "");
+  const column = form.get("column");
+  const move: Move | undefined =
+    typeof column === "string" && column !== "" ? { column }
+    : to === "top" || to === "up" || to === "down" || to === "bottom" ? { to }
+    : undefined;
+  const card = read?.columns.flatMap((c) => c.cards).find((k) => k.path === path);
+  const placed = read !== null && move !== undefined ? place(read, path, move) : undefined;
+  if (read === null || !canSteer) error = "You can't reorder this board.";
+  else if (card === undefined || move === undefined) error = "That card isn't on this board now. Here it is as it stands.";
+  else if (placed === undefined) error = `“${card.title}” can't go there from where it is now.`;
+  else {
+    const branch = card.branch !== null ? shortRef(card.branch) : base;
+    // The card, and any neighbors a crowded gap renumbers: one commit, so all on the card's branch.
+    const cards = read.columns.flatMap((c) => c.cards);
+    const edits = [
+      { path, keys: { [read.order]: placed.rank, ...("column" in move ? { [read.column]: move.column } : {}) } },
+      ...placed.renumber.map((r) => ({ path: r.path, keys: { [read.order]: r.rank } })),
+    ];
+    if (!placed.renumber.every((r) => cards.find((k) => k.path === r.path)?.branch === card.branch))
+      error = `There's no room for “${card.title}” there without renumbering cards on another branch. Change their rank: by hand.`;
+    else {
+      try {
+        const blobs = await Promise.all(edits.map((e) => api.blob(name, { ref: branch, path: e.path })));
+        const files = edits.flatMap((e, i) => {
+          const blob = blobs[i];
+          const content = blob !== undefined && blob.content !== null ? withKeys(blob.content, e.keys) : undefined;
+          return blob !== undefined && content !== undefined ? [{ path: e.path, content, base: blob.oid }] : [];
+        });
+        if (files.length < edits.length) error = `${path} has no front matter, so there's nowhere to write its place.`;
+        else {
+          await api.commitFiles(name, { message: `${placed.said}: ${card.title}`, ...(card.branch !== null ? { branch } : {}), edits: files });
+          const q = new URLSearchParams({ moved: path, rank: placed.rank, said: placed.said, ...(placed.column !== null ? { column: placed.column } : {}), ...(placed.after !== null ? { after: placed.after } : {}) });
+          return Astro.redirect(`${here}?${q}`, 303);
+        }
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+        error = e.status === 409 ? `Someone changed “${card.title}” since the board loaded. Here it is as it stands.` : e.message;
+      }
+    }
+  }
+}
+// Just moved here: the card drawn where the commit put it, until the index reads the commit.
+const params = Astro.url.searchParams;
+const moved = params.get("moved") ?? undefined;
+const movedRank = params.get("rank") ?? "";
+const saidRaw = params.get("said") ?? "";
+// What the menu said it did, only as it says it ("Moved up", "Moved to Review"), never other text.
+const said = /^Moved (up|down|to the top|to the bottom|to [^<>]{1,60})$/.test(saidRaw) ? saidRaw : "";
+const movedCard = moved !== undefined ? read?.columns.flatMap((c) => c.cards).find((k) => k.path === moved) : undefined;
+const after = params.get("after");
+const known = (p: string | null) => p === null || (read?.columns.some((c) => c.cards.some((k) => k.path === p)) ?? false);
+// The board with the card just moved where it went (BoardColumns puts each column in rank order).
+const board =
+  read === null ? null
+  : (movedCard !== undefined && error === undefined && rankNumber(movedRank) !== undefined && known(after) ? withMoved(read, movedCard.path, params.get("column") ?? movedCard.column, after, movedRank) : read);
 const rootName = name.split("/").pop() ?? name;
 const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : rootName;
-const me = Astro.locals.me?.name;
 const description = board?.description ?? null;
 const about: Readme | null =
   description !== null
@@ -47,9 +120,7 @@ const about: Readme | null =
     : null;
 const columns = board?.columns ?? [];
 const total = columns.reduce((n, c) => n + c.count, 0);
-// A column's value as a title ("todo" → "Todo"); the files keep their values.
-const label = (v: string | null) => (v === null ? "No state" : v.charAt(0).toUpperCase() + v.slice(1));
-const folded = (v: string | null) => v === "done";
+const steer = canSteer ? { action: here, focus: error === undefined ? movedCard?.path : undefined } : undefined;
 const crumbs = [
   { label: "Record", href: recordPath(name) },
   ...(project !== "" ? [{ label: projectName, href: recordPath(name, project) }] : []),
@@ -72,6 +143,8 @@ const crumbs = [
       <Unset key="board" example="{ column: state, order: rank }" what="Board: issue files grouped by a front-matter key (with issues: naming each project's issue folder)" />
     ) : (
       <>
+        {error !== undefined && <Flash variant="danger" title="Not moved." focus>{error}</Flash>}
+        {movedCard !== undefined && error === undefined && said !== "" && <Flash variant="success" title={`${said}:`}>{movedCard.title}</Flash>}
         {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         {description !== null && (
           <section class="board-about" aria-label="About this board">
@@ -83,28 +156,7 @@ const crumbs = [
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, base, project)}>Browse {project !== "" ? project : "the files"}</a>
           </Blankslate>
         ) : (
-          <div class="board-cols">
-            {columns.map((c, i) => {
-              const id = `col-${i}`;
-              const cards = (
-                <>
-                  <ol class="board-list" aria-labelledby={id}>{c.cards.map((card) => <BoardCard repo={name} card={card} base={base} page={project} me={me} />)}</ol>
-                  {c.count > c.cards.length && <p class="small muted">and {c.count - c.cards.length} more</p>}
-                </>
-              );
-              return folded(c.value) && c.count > 0 ? (
-                <details class="board-col">
-                  <summary><h2 id={id} class="board-col-h">{label(c.value)} <span class="count">{c.count}</span></h2></summary>
-                  {cards}
-                </details>
-              ) : (
-                <section class="board-col" aria-labelledby={id}>
-                  <h2 id={id} class="board-col-h">{label(c.value)} <span class="count">{c.count}</span></h2>
-                  {c.count === 0 ? <p class="small muted">None</p> : cards}
-                </section>
-              );
-            })}
-          </div>
+          <BoardColumns repo={name} board={board} base={base} me={me} steer={steer} />
         )}
       </>
     )}
@@ -119,17 +171,4 @@ const crumbs = [
   .board-about :global(.markdown > h1:first-child) { display: none; }
   .board-about :global(.markdown > :first-child), .board-about :global(.markdown > h1:first-child + *) { margin-top: 0; }
   .board-about :global(.markdown > :last-child) { margin-bottom: 0; }
-  /* Side by side where there's room, each column its own height; stacked on a phone. */
-  .board-cols { display: grid; gap: var(--space-4); align-items: start; }
-  @media (min-width: 720px) {
-    .board-cols { grid-auto-flow: column; grid-auto-columns: minmax(16rem, 1fr); overflow-x: auto; padding-bottom: var(--space-2); }
-  }
-  .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
-  .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
-  .board-col-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
-  details.board-col > summary { cursor: pointer; }
-  details.board-col > summary .board-col-h { display: inline; }
-  details.board-col[open] > summary { margin-bottom: var(--space-2); }
-  .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-  .board-col > p { margin: 0; }
 </style>

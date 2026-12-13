@@ -5,6 +5,7 @@
  * keeps each heading's id unique.
  */
 import Time from "../Time.astro";
+import { titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
 import { boardPath, decisionPath, plain, shortRef, type Card, type Decision, type RecordForYou } from "../../lib/record";
 
@@ -47,7 +48,7 @@ const file = (p: string) => p.split("/").pop() ?? p;
         {issues.map((c) => (
           <li>
             <a class="fy-text" href={blobPath(repo, c.branch !== null ? shortRef(c.branch) : base, c.path)}>{c.title}</a>
-            <div class="small muted">{c.column !== null && <>{c.column} · </>}{c.project !== "" && c.project !== project && <>{c.project} · </>}<a href={boardPath(repo, project)}>Board</a></div>
+            <div class="small muted">{c.column !== null && <>{titleOf(c.column)} · </>}{c.project !== "" && c.project !== project && <>{c.project} · </>}<a href={boardPath(repo, project)}>Board</a></div>
           </li>
         ))}
         {head.map((f) => (
