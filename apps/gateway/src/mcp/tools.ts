@@ -973,9 +973,12 @@ const askDecision: Tool = {
       return failed(status, data, "ask_decision");
     const d = data as { commit?: { sha?: string } };
     const page = decisionPage(ctx, r, path);
+    // The place isn't checked (that would be a second route): say where to look if it doesn't show.
+    const note =
+      "The record lists it within seconds. If `decision` or the page answers 404, the file isn't in the folder `decisions:` names (the record's `places`): move it there.";
     return toolResult(
       false,
-      { path, commit: d.commit?.sha ?? null, page },
+      { path, commit: d.commit?.sha ?? null, page, note },
       `asked: ${page}`,
     );
   },
