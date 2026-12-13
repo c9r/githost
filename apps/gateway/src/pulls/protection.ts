@@ -143,7 +143,7 @@ export function listRules(
     rows.set(r.pattern, r);
   return protectedPatterns.map((pattern) => {
     const r = rows.get(key(pattern));
-    return r
+    return r !== undefined
       ? {
           pattern,
           rule: { ...MIGRATED, ...(JSON.parse(r.rule) as Rule) },
@@ -172,7 +172,7 @@ export function putRule(
 ): string[] {
   const k = key(pattern);
   const rest = protectedPatterns.filter((p) => key(p) !== k);
-  if (!rule) {
+  if (rule === null) {
     sql.exec("DELETE FROM protection WHERE pattern = ?", k);
     return rest;
   }
@@ -184,7 +184,7 @@ export function putRule(
     now,
   );
   const existing = protectedPatterns.find((p) => key(p) === k);
-  return existing ? protectedPatterns : [...rest, pattern];
+  return existing !== undefined ? protectedPatterns : [...rest, pattern];
 }
 
 /** `PUT /protected` replaced the list: forget the rules of patterns no longer on it. */
@@ -232,9 +232,10 @@ const bool = (v: unknown, field: string): boolean =>
     : typeof v === "boolean"
       ? v
       : fail(422, `${field} must be a boolean`);
-const obj = (v: unknown, field: string): Record<string, unknown> | null =>
+/** A body's object field: absent and null are both undefined. */
+const obj = (v: unknown, field: string): Record<string, unknown> | undefined =>
   v === undefined || v === null
-    ? null
+    ? undefined
     : typeof v === "object" && !Array.isArray(v)
       ? (v as Record<string, unknown>)
       : fail(422, `${field} must be an object or null`);
@@ -278,7 +279,7 @@ function grouping(v: unknown, field: string): "ALLGREEN" {
 /** GitHub's `merge_queue` rule parameters (all seven required, as in a ruleset), or null. */
 export function parseQueue(v: unknown): QueueConfig | null {
   const q = obj(v, "merge_queue");
-  if (!q) return null;
+  if (q === undefined) return null;
   const f = (k: string) => `merge_queue.${k}`;
   return {
     timeout: intIn(
@@ -324,7 +325,7 @@ export function queueParams(q: QueueConfig) {
  * apps: an agent's report is told apart by naming a context only that agent posts.
  */
 function requiredCheck(
-  x: Record<string, unknown> | null,
+  x: Record<string, unknown> | undefined,
   field: string,
 ): { context: string; runner: boolean } {
   const ctx = x?.context;
@@ -351,7 +352,11 @@ export function requiredChecks(
   const runner = [
     ...new Set(checks.filter((c) => c.runner).map((c) => c.context)),
   ];
-  return { strict, contexts: all, ...(runner.length ? { runner } : {}) };
+  return {
+    strict,
+    contexts: all,
+    ...(runner.length > 0 ? { runner } : {}),
+  };
 }
 
 /** The contexts of `checks` githost's runner must produce. */
@@ -379,9 +384,9 @@ export function parseRule(v: Record<string, unknown>): Rule {
   const sc = obj(v.required_status_checks, "required_status_checks");
   const rs = obj(v.restrictions, "restrictions");
   if (
-    rs &&
+    rs !== undefined &&
     ["users", "teams", "apps"].some(
-      (k) => names(rs[k], `restrictions.${k}`).length,
+      (k) => names(rs[k], `restrictions.${k}`).length > 0,
     )
   )
     fail(
@@ -390,7 +395,7 @@ export function parseRule(v: Record<string, unknown>): Rule {
     );
   let reviews: Reviews | null = null;
   let bypass: string[] = [];
-  if (rv) {
+  if (rv !== undefined) {
     const count = rv.required_approving_review_count ?? 1;
     if (
       !Number.isInteger(count) ||
@@ -401,11 +406,10 @@ export function parseRule(v: Record<string, unknown>): Rule {
         422,
         "required_approving_review_count must be an integer from 0 to 6",
       );
+    const dismissal = obj(rv.dismissal_restrictions, "dismissal_restrictions");
     if (
-      obj(rv.dismissal_restrictions, "dismissal_restrictions") &&
-      Object.values(rv.dismissal_restrictions as object).some(
-        (x) => Array.isArray(x) && x.length,
-      )
+      dismissal !== undefined &&
+      Object.values(dismissal).some((x) => Array.isArray(x) && x.length > 0)
     )
       fail(422, "dismissal_restrictions aren't supported");
     const allow = obj(
@@ -413,21 +417,22 @@ export function parseRule(v: Record<string, unknown>): Rule {
       "bypass_pull_request_allowances",
     );
     if (
-      allow &&
-      names(allow.teams, "bypass_pull_request_allowances.teams").length
+      allow !== undefined &&
+      names(allow.teams, "bypass_pull_request_allowances.teams").length > 0
     )
       fail(
         422,
         "bypass_pull_request_allowances.teams isn't supported yet: list users or apps",
       );
-    bypass = allow
-      ? [
-          ...new Set([
-            ...names(allow.users, "bypass_pull_request_allowances.users"),
-            ...names(allow.apps, "bypass_pull_request_allowances.apps"),
-          ]),
-        ]
-      : [];
+    bypass =
+      allow !== undefined
+        ? [
+            ...new Set([
+              ...names(allow.users, "bypass_pull_request_allowances.users"),
+              ...names(allow.apps, "bypass_pull_request_allowances.apps"),
+            ]),
+          ]
+        : [];
     reviews = {
       count: count as number,
       dismissStale: bool(rv.dismiss_stale_reviews, "dismiss_stale_reviews"),
@@ -446,7 +451,7 @@ export function parseRule(v: Record<string, unknown>): Rule {
     };
   }
   let checks: Rule["checks"] = null;
-  if (sc) {
+  if (sc !== undefined) {
     if (
       sc.checks !== undefined &&
       sc.checks !== null &&
@@ -495,7 +500,7 @@ export function protectionJson(
     url,
     pattern: s.pattern,
     migrated: s.migrated,
-    ...(r.checks && {
+    ...(r.checks !== null && {
       required_status_checks: {
         url: `${url}/required_status_checks`,
         strict: r.checks.strict,
@@ -504,7 +509,7 @@ export function protectionJson(
         contexts_url: `${url}/required_status_checks/contexts`,
       },
     }),
-    ...(r.reviews && {
+    ...(r.reviews !== null && {
       required_pull_request_reviews: {
         url: `${url}/required_pull_request_reviews`,
         required_approving_review_count: r.reviews.count,
@@ -528,7 +533,7 @@ export function protectionJson(
     lock_branch: on(r.lock),
     allow_fork_syncing: on(false),
     // githost: the branch's merge queue as the ruleset rule's parameters, or null.
-    merge_queue: r.mergeQueue ? queueParams(r.mergeQueue) : null,
+    merge_queue: r.mergeQueue !== null ? queueParams(r.mergeQueue) : null,
     updated_by: s.updatedBy,
     updated_at: iso(s.updatedAt),
   };
@@ -548,7 +553,7 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
   if (!r.deletions) out.push({ type: "deletion", ...src });
   if (!r.forcePushes) out.push({ type: "non_fast_forward", ...src });
   if (r.linearHistory) out.push({ type: "required_linear_history", ...src });
-  if (r.reviews)
+  if (r.reviews !== null)
     out.push({
       type: "pull_request",
       parameters: {
@@ -562,7 +567,7 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
       },
       ...src,
     });
-  if (r.checks)
+  if (r.checks !== null)
     out.push({
       type: "required_status_checks",
       parameters: {
@@ -574,7 +579,7 @@ export function branchRulesJson(c: Pick<CollabCtx, "repo">, s: StoredRule) {
       },
       ...src,
     });
-  if (r.mergeQueue)
+  if (r.mergeQueue !== null)
     out.push({
       type: "merge_queue",
       parameters: queueParams(r.mergeQueue),
@@ -607,7 +612,7 @@ async function getProtection(c: PCtx): Promise<Response> {
     rules.find(
       (r) => normalizePattern(r.pattern) === normalizePattern(c.branch),
     ) ?? effectiveRule(rules, refOf(c.branch));
-  return s
+  return s !== null
     ? reply(protectionJson(c, c.branch, s))
     : fail(404, "Branch not protected");
 }
@@ -627,7 +632,7 @@ async function deleteProtection(c: PCtx): Promise<Response> {
 
 async function branchRules(c: PCtx): Promise<Response> {
   const s = effectiveRule(await c.stub.protectionRules(), refOf(c.branch));
-  return reply(s ? branchRulesJson(c, s) : []);
+  return reply(s !== null ? branchRulesJson(c, s) : []);
 }
 
 const pctx = (c: CollabCtx): PCtx => {

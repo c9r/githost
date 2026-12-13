@@ -70,7 +70,7 @@ export interface Who {
   /** Repository admin (or site admin). */
   admin: boolean;
   /** Set when auto-merge merges as its enabler: one a merge decision turned on must still hold. */
-  auto?: boolean;
+  auto?: boolean | undefined;
 }
 
 const short = (s: string) => s.slice(0, 7);
@@ -107,32 +107,35 @@ export function gate(
       n,
     )
     .toArray()[0];
-  if (!r) return null;
+  if (r === undefined) return null;
   const s = ruleFor(sql, r.target);
   const rule: Rule | null = s?.rule ?? null;
+  // The rule's parts, null when the base has no rule or the rule hasn't the part.
+  const reviews = rule?.reviews ?? null;
+  const checks = rule?.checks ?? null;
   const blockers: Blocker[] = [];
   const add = (b: Blocker) => blockers.push(b);
 
-  if (!methods && r.checked) {
+  if (methods === null && r.checked !== null) {
+    // repo.ts Check: methods absent or null when the engine wasn't asked for them.
     const c = JSON.parse(r.checked) as {
       head: string;
       tip: string;
-      methods?: Methods;
-      mergeable?: string;
+      methods?: Methods | null | undefined;
     };
-    if (c.head === r.head && c.tip === (tip ?? ZERO_ID) && c.methods)
-      methods = c.methods;
+    if (c.head === r.head && c.tip === (tip ?? ZERO_ID))
+      methods = c.methods ?? null;
   }
-  const checked = methods !== null || !tip;
+  const checked = methods !== null || tip === null;
 
-  if (r.draft)
+  if (r.draft !== 0)
     add({
       rule: "draft",
       reason: "draft",
       hint: "mark it ready for review first",
       scope: "pull",
     });
-  if (rule?.lock)
+  if (rule?.lock === true)
     add({
       rule: "lock_branch",
       reason: "locked",
@@ -165,7 +168,7 @@ export function gate(
   /** Approvals given under delegation that don't count here (the author rule on this base). */
   const refusedDelegated: string[] = [];
   let required = 0;
-  if (!rule?.reviews) {
+  if (reviews === null) {
     // No review rule: still show approvals of the current revision given under delegation
     // (≤20 rows, one bounded SELECT: the gate's cost doesn't grow with reviews).
     for (const v of sql.exec<{ by: string; via: string }>(
@@ -175,8 +178,8 @@ export function gate(
     ))
       delegated[v.by] = JSON.parse(v.via);
   }
-  if (rule?.reviews) {
-    const rv = rule.reviews;
+  if (reviews !== null) {
+    const rv = reviews;
     required = rv.count;
     const pusher = rv.lastPush
       ? (sql
@@ -213,7 +216,7 @@ export function gate(
           v.by !== r.author &&
           // The author rule by canDecide (the author and the author's own Bots never count).
           // ≤100 verdicts, each a few indexed single-row reads in this DO: no subrequests.
-          (v.byId == null
+          (v.byId === null
             ? legacyVerdictCounts(
                 { login: v.by, kind: v.byKind, owner: v.byOwner },
                 { login: r.author },
@@ -224,21 +227,21 @@ export function gate(
                 type: v.byKind === "agent" ? "Bot" : "User",
                 owner: v.byOwner,
                 ownerId: v.byOwnerId,
-                ...(v.byChain
+                ...(v.byChain !== null
                   ? { chainIds: JSON.parse(v.byChain) as number[] }
                   : {}),
                 role: "write",
               }).ok) &&
           (!rv.dismissStale || v.revision === r.revision) &&
-          (!pusher || v.by !== pusher),
+          (pusher === null || v.by !== pusher),
       )
       .map((v) => v.by)
       .sort();
     for (const v of latest)
-      if (v.via && approvals.includes(v.by))
+      if (v.via !== null && approvals.includes(v.by))
         delegated[v.by] = JSON.parse(v.via);
       else if (
-        v.via &&
+        v.via !== null &&
         v.state === "APPROVED" &&
         (!rv.dismissStale || v.revision === r.revision)
       )
@@ -246,7 +249,7 @@ export function gate(
     const changes = latest
       .filter((v) => v.state === "CHANGES_REQUESTED")
       .map((v) => v.by);
-    if (changes.length)
+    if (changes.length > 0)
       add({
         rule: "required_pull_request_reviews",
         reason: "changes requested",
@@ -258,13 +261,13 @@ export function gate(
       add({
         rule: "required_pull_request_reviews",
         reason: "approval required",
-        hint: `${branch(r.target)} is protected: it needs ${more} more approving review${more === 1 ? "" : "s"} of head ${short(r.head)} from someone with write access${pusher ? ` other than ${pusher}, who pushed it` : ""}${
-          Object.keys(delegated).length
+        hint: `${branch(r.target)} is protected: it needs ${more} more approving review${more === 1 ? "" : "s"} of head ${short(r.head)} from someone with write access${pusher !== null ? ` other than ${pusher}, who pushed it` : ""}${
+          Object.keys(delegated).length > 0
             ? `; counted: ${Object.entries(delegated)
                 .map(([b, c]) => via(b, c))
                 .join(", ")}`
             : ""
-        }${refusedDelegated.length ? `; not counted on ${branch(r.target)}: ${refusedDelegated.join(", ")}, the author's side (delegation never approves a change for its author here)` : ""}`,
+        }${refusedDelegated.length > 0 ? `; not counted on ${branch(r.target)}: ${refusedDelegated.join(", ")}, the author's side (delegation never approves a change for its author here)` : ""}`,
         scope: "pull",
       });
     }
@@ -285,7 +288,7 @@ export function gate(
           hint: "the change touches more code-owner sets than githost checks (over 50, or too large to match): split it, or someone on the rule's bypass list merges",
           scope: "pull",
         });
-      else if (o.needed.length)
+      else if (o.needed.length > 0)
         add({
           rule: "require_code_owner_reviews",
           reason: "code owner review required",
@@ -301,9 +304,9 @@ export function gate(
   }
 
   // Every review conversation resolved (GitHub counts all revisions', outdated ones too).
-  if (rule?.conversationResolution) {
+  if (rule?.conversationResolution === true) {
     const k = unresolvedThreads(sql, n);
-    if (k)
+    if (k > 0)
       add({
         rule: "required_conversation_resolution",
         reason: "conversations unresolved",
@@ -312,21 +315,21 @@ export function gate(
       });
   }
 
-  if (rule?.checks?.contexts.length) {
+  if (checks !== null && checks.contexts.length > 0) {
     const c = requiredChecksState(
       sql,
       r.head,
-      rule.checks.contexts,
-      runnerContexts(rule.checks),
+      checks.contexts,
+      runnerContexts(checks),
     );
-    if (c.failing.length)
+    if (c.failing.length > 0)
       add({
         rule: "required_status_checks",
         reason: "checks failing",
         hint: `required checks failed at ${short(r.head)}: ${c.failing.join(", ")}; fix and push`,
         scope: "pull",
       });
-    else if (c.missing.length || c.pending.length) {
+    else if (c.missing.length > 0 || c.pending.length > 0) {
       const waiting = [...c.missing, ...c.pending];
       add({
         rule: "required_status_checks",
@@ -337,7 +340,7 @@ export function gate(
     }
     // The rule wants githost's runner (app_id 15368) and only a report of the context exists:
     // someone posted it through the API. It's shown, and it doesn't count.
-    if (!c.failing.length && c.reported.length) {
+    if (c.failing.length === 0 && c.reported.length > 0) {
       const rep = c.checks.filter((x) => x.state === "reported");
       const names = rep.map((x) => x.context).join(", ");
       const who = [...new Set(rep.map((x) => x.reported_by!.login))].join(", ");
@@ -351,11 +354,11 @@ export function gate(
   }
   // Strict: the head must contain the base's tip (its merge would be a fast-forward).
   const behind =
-    !!tip &&
-    !!methods &&
+    tip !== null &&
+    methods !== null &&
     methods.merge.state !== "fast-forward" &&
     methods.merge.state !== "up-to-date";
-  if (rule?.checks?.strict && behind)
+  if (checks?.strict === true && behind)
     add({
       rule: "strict",
       reason: "behind",
@@ -365,8 +368,8 @@ export function gate(
 
   // This caller: whoever merges must have approved (githost's rule), so never the author.
   if (
-    rule?.reviews?.mergerApproval &&
-    who.name &&
+    reviews?.mergerApproval === true &&
+    who.name !== null &&
     !approvals.includes(who.name)
   )
     add(
@@ -388,7 +391,7 @@ export function gate(
   // A merge queue on the base: it merges, not this caller (pulls/queue.ts). Scope `you`, so
   // mergeable_state stays what the rest says (gh reads CLEAN and enqueues); admins skip it
   // unless admins are enforced, as GitHub's --admin does.
-  if (rule?.mergeQueue)
+  if (rule !== null && rule.mergeQueue !== null)
     add({
       rule: "merge_queue",
       reason: "merge queue required",
@@ -398,7 +401,8 @@ export function gate(
 
   // Bypass: listed actors skip the review requirements; admins skip everything unless enforced.
   const adminSkips = who.admin && rule !== null && !rule.enforceAdmins;
-  const listed = !!who.name && !!rule?.bypass.includes(who.name);
+  const listed =
+    who.name !== null && rule !== null && rule.bypass.includes(who.name);
   const skippable = (b: Blocker) =>
     b.rule !== "draft" &&
     b.rule !== "conflict" &&
@@ -411,29 +415,30 @@ export function gate(
   const bypassed = blockers.filter(skippable);
 
   // GitHub's unstable: checks that aren't required are failing at the head.
-  const required_ = new Set(rule?.checks?.contexts ?? []);
+  const required_ = new Set(checks?.contexts ?? []);
   const failing = failingChecks(sql, r.head).filter((x) => !required_.has(x));
 
   const pull = blockers.filter((b) => b.scope === "pull");
-  const mergeableState: Gate["mergeableState"] = r.draft
-    ? "draft"
-    : pull.some((b) => b.rule === "conflict")
-      ? "dirty"
-      : pull.some((b) => b.rule !== "strict")
-        ? "blocked"
-        : pull.length
-          ? "behind"
-          : !checked
-            ? "unknown"
-            : failing.length
-              ? "unstable"
-              : "clean";
+  const mergeableState: Gate["mergeableState"] =
+    r.draft !== 0
+      ? "draft"
+      : pull.some((b) => b.rule === "conflict")
+        ? "dirty"
+        : pull.some((b) => b.rule !== "strict")
+          ? "blocked"
+          : pull.length > 0
+            ? "behind"
+            : !checked
+              ? "unknown"
+              : failing.length > 0
+                ? "unstable"
+                : "clean";
   return {
     pattern: s?.pattern ?? null,
     approvals,
     delegated,
     required,
-    strict: !!rule?.checks?.strict,
+    strict: checks?.strict === true,
     checked,
     bypassed,
     blockers: blockers.filter((b) => !skippable(b)),
@@ -457,5 +462,5 @@ function failingChecks(sql: SqlStorage, sha: string): string[] {
   } catch {
     return []; // no CI tables yet
   }
-  return names.length ? requiredChecksState(sql, sha, names).failing : [];
+  return names.length > 0 ? requiredChecksState(sql, sha, names).failing : [];
 }
