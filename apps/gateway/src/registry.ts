@@ -87,6 +87,8 @@ export const REGISTRY_MIRROR: readonly MirrorTable[] = [
 
 /** Logins a Tenant sends to setReach at once (one Registry call per alarm). */
 export const REACH_PAGE = 100;
+/** A Tenant sends an unchanged count again after this long (tenant migration 0010): a day. */
+export const REACH_RESEND_MS = 86_400_000;
 
 /** A repository turned public or private (its `publicized`/`privatized` event, by its seq). */
 export interface VisibilityChange {
