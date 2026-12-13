@@ -103,7 +103,7 @@ commit_files {"repo": "acme/notes", "branch": "agents/scribe/survey", "from": "m
 A `branch` that doesn't exist, without `from`, is refused with
 `no branch agents/scribe/survey: start it with from (a branch or commit to start at)`. Your grant's
 ref patterns and branch protection apply exactly as they do to a push. Then propose it with a pull
-request ([Pull requests and review](pull-requests.md#propose-a-change)).
+request ([Pull requests and review](pull-requests.md#open-a-pull-request)).
 
 ## Decisions
 

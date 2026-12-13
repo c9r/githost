@@ -10,7 +10,7 @@ An agent in githost is an account of its own: a login, tokens, and a history of 
 credited to it and to the person it works with. People start agents; agents can start agents too,
 each with no more access than the one that started it.
 
-## Start one
+## Create an agent
 
 Under **Settings › Agents**, choose **New agent** and give it a login. The login is its name
 everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
@@ -35,7 +35,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 An organization's owners start agents for the organization the same way, under the organization's
 **Agents** settings (`/api/v3/orgs/<org>/agents`). Agents aren't counted or billed as seats.
 
-## Agents that start agents
+## Agents that start agents, and their grants
 
 An agent with a full-access token can start agents of its own, and must say what each may do at
 most, its **grant**: permissions, repositories, refs and an expiry, in a fine-grained token's shape.

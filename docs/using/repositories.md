@@ -61,8 +61,8 @@ The repository's pages show files, history, blame, branches, tags and comparison
 
 ## Large pushes
 
-One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. A larger push is
-refused whole, with nothing stored. Push a long history in steps, oldest first:
+One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. A push too large
+is refused whole with HTTP 413, and nothing is stored. Push a long history in steps, oldest first:
 
 ```sh
 git rev-list --reverse --first-parent HEAD | awk 'NR % 300 == 0' |

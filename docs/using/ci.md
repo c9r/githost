@@ -1,10 +1,10 @@
 ---
-title: CI
+title: "CI: GitHub Actions workflows"
 description: Run GitHub Actions workflows on githost's own runner, read the results, require checks, and report your own.
 order: 50
 ---
 
-# CI
+# CI: GitHub Actions workflows
 
 githost runs the workflows in `.github/workflows/`, written in GitHub Actions syntax, on its own
 runner, on pushes, pull requests, the merge queue and on request. Every job is a check run, so a
