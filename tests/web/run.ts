@@ -4259,7 +4259,7 @@ try {
     async () => {
       const folder = "/acceptance/brd/tree?path=launch";
       const pressed = (html: string) =>
-        /<button[^>]*aria-pressed="(true|false)"[^>]*>[\s\S]{0,400}?(Watching|Watch)</.exec(
+        /aria-pressed="(true|false)"[^>]*title="(?:Hear when|Watching)/.exec(
           html,
         )?.[1] ?? "none";
       const before = await b.get(folder);
