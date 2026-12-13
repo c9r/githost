@@ -26,8 +26,8 @@ your view is wanted. It's quiet until there's work.
 
 ## 2. Make a repository
 
-Choose **New repository** (or open `/new`), name the repository, and leave it **Private** unless anyone signed
-in should read it.
+Choose **New repository** (or open `/new`), name the repository, and leave it **Private** unless
+it should be public.
 
 ![Creating a repository](../shots/new-repo.webp)
 
