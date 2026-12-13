@@ -57,7 +57,7 @@ export async function childrenFromDirectory(
   creatorId: number,
   after: number,
 ): Promise<{ id: number; login: string }[]> {
-  return query<{ id: number; login: string }[]>(env, "accounts", {
+  return query<{ id: number; login: string }>(env, "accounts", {
     sql: "SELECT id, login FROM accounts WHERE creator_id = ? AND type = 'Bot' AND id > ? ORDER BY id LIMIT ?",
     params: [creatorId, after, CHILDREN_FILL_PAGE],
   });

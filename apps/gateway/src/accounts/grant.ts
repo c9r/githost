@@ -74,7 +74,7 @@ export async function repoIds(
   names: string[],
 ): Promise<Map<string, number>> {
   if (!names.length) return new Map();
-  const rows = await query<{ id: number; full_name_lc: string }[]>(
+  const rows = await query<{ id: number; full_name_lc: string }>(
     env,
     "accounts",
     {
@@ -91,7 +91,7 @@ export async function repoNames(
   ids: number[],
 ): Promise<Map<number, string>> {
   if (!ids.length) return new Map();
-  const rows = await query<{ id: number; owner: string; name: string }[]>(
+  const rows = await query<{ id: number; owner: string; name: string }>(
     env,
     "accounts",
     {

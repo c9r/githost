@@ -72,26 +72,34 @@ const isHttps = (u: unknown, issuer: string): u is string => {
 export async function discover(issuer: string): Promise<Discovery> {
   const hit = discoveries.get(issuer);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.doc;
-  const doc = (await getJson(
+  const doc = await getJson(
     `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`,
-  )) as Record<string, unknown>;
+  );
+  const field = (k: string): unknown =>
+    typeof doc === "object" && doc !== null ? Reflect.get(doc, k) : undefined;
   // Discovery §4.3: the document's issuer is exactly the one configured.
-  if (doc.issuer !== issuer)
+  if (field("issuer") !== issuer)
     throw new SignInError(
       "provider",
-      `discovery says issuer ${String(doc.issuer)}, configured ${issuer}`,
+      `discovery says issuer ${String(field("issuer"))}, configured ${issuer}`,
     );
-  for (const k of [
-    "authorization_endpoint",
-    "token_endpoint",
-    "jwks_uri",
-  ] as const)
-    if (!isHttps(doc[k], issuer))
+  const endpoint = (
+    k: "authorization_endpoint" | "token_endpoint" | "jwks_uri",
+  ): string => {
+    const u = field(k);
+    if (!isHttps(u, issuer))
       throw new SignInError(
         "provider",
         `discovery's ${k} is missing or not https`,
       );
-  const d = doc as unknown as Discovery;
+    return u;
+  };
+  const d: Discovery = {
+    issuer,
+    authorization_endpoint: endpoint("authorization_endpoint"),
+    token_endpoint: endpoint("token_endpoint"),
+    jwks_uri: endpoint("jwks_uri"),
+  };
   discoveries.set(issuer, { at: Date.now(), doc: d });
   return d;
 }

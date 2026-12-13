@@ -39,14 +39,14 @@ function selectIdentitiesOf(
   login: string,
 ): SignIn.IdentityVal[] {
   return sql
-    .exec(
+    .exec<SignIn.IdentityVal>(
       "SELECT " +
         IDENTITY_COLUMNS +
         " FROM SignInIdentity WHERE loginLc = ? ORDER BY createdAt LIMIT " +
         MAX_IDENTITIES,
       login.toLowerCase(),
     )
-    .toArray() as unknown as SignIn.IdentityVal[];
+    .toArray();
 }
 
 /** Does any identity sign in with one of these (verified, lowercased) emails? */
@@ -71,7 +71,7 @@ function insertIdentity(
 ): SignIn.IdentityVal {
   const now = Date.now();
   return sql
-    .exec(
+    .exec<SignIn.IdentityVal>(
       "INSERT INTO SignInIdentity (provider, issuer, subject, login, loginLc, email, createdAt, lastUsedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         IDENTITY_COLUMNS,
       p.provider,
@@ -83,7 +83,7 @@ function insertIdentity(
       p.createdAt ?? now,
       p.lastUsedAt ?? now,
     )
-    .next().value as unknown as SignIn.IdentityVal;
+    .one();
 }
 
 /** A sign-in with this identity: when, and the provider's latest verified email (if it sent one). */
@@ -137,13 +137,13 @@ function upsertSetting(sql: SqlStorage, key: string, value: unknown): void {
 
 function selectInvites(sql: SqlStorage): SignIn.InviteVal[] {
   return sql
-    .exec(
+    .exec<SignIn.InviteVal>(
       "SELECT " +
         INVITE_COLUMNS +
         " FROM SignInInvite ORDER BY createdAt DESC, email LIMIT " +
         MAX_INVITES,
     )
-    .toArray() as unknown as SignIn.InviteVal[];
+    .toArray();
 }
 
 function countInvites(sql: SqlStorage): number {

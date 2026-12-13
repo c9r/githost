@@ -4,7 +4,7 @@
 import { repoHtmlUrl } from "../accounts/names";
 import { nodeId as gqlNodeId, type NodeType } from "../api/graphql/ids";
 
-export interface RunRow {
+export type RunRow = {
   id: number;
   workflow_id: number;
   workflow_path: string;
@@ -34,9 +34,9 @@ export interface RunRow {
   dispatch_tries?: number | null;
   dispatch_next_at?: number | null;
   dispatch_error?: string | null;
-}
+};
 
-export interface CheckRow {
+export type CheckRow = {
   id: number;
   kind: "job" | "check";
   run_id: number | null;
@@ -76,7 +76,7 @@ export interface CheckRow {
   run_attempt?: number | null;
   /** Joined from ci_summaries: the job's GITHUB_STEP_SUMMARY, if it wrote one. */
   summary_bytes?: number | null;
-}
+};
 
 export interface SuiteRow {
   id: number;
@@ -92,7 +92,7 @@ export interface SuiteRow {
   updated_at: number;
 }
 
-export interface StatusRow {
+export type StatusRow = {
   id: number;
   sha: string;
   context: string;
@@ -103,15 +103,15 @@ export interface StatusRow {
   creator_type: string;
   created_at: number;
   updated_at: number;
-}
+};
 
-export interface WorkflowRow {
+export type WorkflowRow = {
   id: number;
   path: string;
   name: string;
   created_at: number;
   updated_at: number;
-}
+};
 
 /** Where URLs point: the API base for the repository, and its page in the UI. */
 export interface Base {

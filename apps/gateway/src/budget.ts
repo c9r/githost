@@ -199,21 +199,26 @@ function countedStatement(
   budget: Budget,
   label: string,
 ): D1PreparedStatement {
-  const s = st as unknown as Record<string, unknown>;
+  // Reflect.set is the assignment `st[m] = ...`, typed for a wrapper of any of the four.
   for (const m of D1_RUNS) {
-    const f = st[m] as (...a: unknown[]) => unknown;
-    s[m] = (...a: unknown[]) => (
-      budget.spend(`${label}.${m}`),
-      Reflect.apply(f, st, a)
+    const f = st[m];
+    Reflect.set(
+      st,
+      m,
+      (...a: unknown[]) => (
+        budget.spend(`${label}.${m}`),
+        Reflect.apply(f, st, a)
+      ),
     );
   }
   const bind = st.bind;
-  s.bind = (...a: unknown[]) =>
+  Reflect.set(st, "bind", (...a: unknown[]) =>
     countedStatement(
       Reflect.apply(bind, st, a) as D1PreparedStatement,
       budget,
       label,
-    );
+    ),
+  );
   return st;
 }
 

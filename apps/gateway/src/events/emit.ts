@@ -9,6 +9,7 @@
 // that a repository keeps its newest REPO_EVENTS_MAX for up to 90 days (GET /repos/:o/:r/events).
 
 import { prunePrefix, retain, retainBy } from "../retention";
+import type { JsonObject } from "../json";
 import { type Involved, itemOf } from "../search/involve";
 
 /** GitHub's account type, plus `kind` (ours: agent, human or admin) for today's feed. */
@@ -19,7 +20,9 @@ export interface EventActor {
   kind?: string;
 }
 
-export interface NotifySpec {
+// A type alias, not an interface: a feed row carries it as JSON (events/feed.ts feedRow), and only
+// an alias's fields satisfy JsonObject's index signature.
+export type NotifySpec = {
   // "AccountNotice": githost's, about the account itself (a plan's warning, billing), with no
   // repository; it never appears in GitHub's notifications list (events/notifications.ts).
   subject: {
@@ -59,7 +62,7 @@ export interface NotifySpec {
      *  about the other branch); the event's `subject` otherwise. */
     subject?: NotifySpec["subject"];
   }[];
-}
+};
 
 export interface RepoRef {
   id: number;
@@ -78,7 +81,8 @@ export interface RepoEvent {
   action: string | null;
   actor: EventActor;
   at: string;
-  payload: Record<string, unknown>;
+  /** JSON (stored as text, and Serializable across DO RPC: Repo.event). */
+  payload: JsonObject;
   notify?: NotifySpec;
   /** The issue or pull request's snapshot as the event is sent, for involvement search (search/involve.ts); beside notify, never in payload. */
   involved?: Involved;

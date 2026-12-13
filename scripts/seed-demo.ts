@@ -1421,13 +1421,11 @@ await api(
   await clock(1);
   // The summary is computed after ref updates; wait for it (bounded) so the shots show the record.
   for (let i = 0; i < 40; i++) {
-    const r = (await api("GET", "/api/repos/orbit/record").catch(
-      () => null,
-    )) as unknown as {
+    const r = await api<{
       pending: boolean;
       computed_at: number | null;
       branches: { name: string }[];
-    } | null;
+    }>("GET", "/api/repos/orbit/record").catch(() => null);
     if (
       r &&
       !r.pending &&

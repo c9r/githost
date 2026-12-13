@@ -767,13 +767,8 @@ export async function regrantAgents(
   return failed;
 }
 
-/** A row of the collaborators or team_grants table of an export. */
-interface GrantRow {
-  login: string;
-  slug: string;
-  role: string;
-  refs: string | null;
-}
+/** A row of an export's table, by column name: values as the JSONL holds them. */
+type ExportRow = Record<string, unknown>;
 
 /**
  * Grant a restored repository's export's collaborators and teams again, by login and slug, on
@@ -785,23 +780,35 @@ export async function regrant(
   full: string,
 ): Promise<Failure[]> {
   const failed: Failure[] = [];
-  const rows = (t: string): GrantRow[] => {
+  const rows = (t: string): ExportRow[] => {
     const f = join(dir, "tables", `${t}.jsonl`);
     if (!existsSync(f)) return [];
     const [h, ...ls] = readFileSync(f, "utf8").split("\n").filter(Boolean);
     const { columns } = JSON.parse(h!) as { columns: string[] };
-    return ls.map(
-      (l) =>
-        Object.fromEntries(
-          (JSON.parse(l) as unknown[]).map((v, i): [string, unknown] => [
-            columns[i]!,
-            v,
-          ]),
-        ) as unknown as GrantRow,
+    return ls.map((l) =>
+      Object.fromEntries(
+        (JSON.parse(l) as unknown[]).map((v, i): [string, unknown] => [
+          columns[i]!,
+          v,
+        ]),
+      ),
     );
   };
+  // The grant columns read: text (refs may be null or absent), or the export isn't one this tool wrote.
+  const text = (r: ExportRow, k: string): string => {
+    const v = r[k];
+    if (typeof v === "string") return v;
+    throw new Error(`${full}: an exported grant's ${k} isn't text`);
+  };
+  const textOrNull = (r: ExportRow, k: string): string | null =>
+    (r[k] ?? null) === null ? null : text(r, k);
   const api = repoPath(full);
-  for (const g of rows("collaborators"))
+  for (const r of rows("collaborators")) {
+    const g = {
+      login: text(r, "login"),
+      role: text(r, "role"),
+      refs: textOrNull(r, "refs"),
+    };
     await c
       .json(
         "PUT",
@@ -811,7 +818,9 @@ export async function regrant(
       .catch((e: unknown) =>
         failed.push({ grant: g.login, error: (e as Error).message }),
       );
-  for (const g of rows("team_grants"))
+  }
+  for (const r of rows("team_grants")) {
+    const g = { slug: text(r, "slug"), role: text(r, "role") };
     await c
       .json("PUT", `${api}/teams/${encodeURIComponent(g.slug)}`, {
         body: { role: g.role },
@@ -819,6 +828,7 @@ export async function regrant(
       .catch((e: unknown) =>
         failed.push({ team: g.slug, error: (e as Error).message }),
       );
+  }
   return failed;
 }
 
