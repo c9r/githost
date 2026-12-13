@@ -7,9 +7,9 @@ docs:
   href: "/docs/program/issues"
 shot:
   name: board
-  alt: "The orbit program's board: a Todo column of seven issues and a Doing column of four, each card with its title, its assignee's critter and name, its project, and its label."
-  width: 1360
-  height: 850
+  alt: "The orbit program's board: a Todo column of seven issues and a Doing column of four, each card with its title, its assignee's critter and name, its project, and its label; Done is folded, with four."
+  width: 2048
+  height: 1968
 ---
 
 A project's issue files appear as a board, in columns by state and in the order their files set.
