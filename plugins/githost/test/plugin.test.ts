@@ -341,6 +341,35 @@ void describe("delivery, against githost's wire", () => {
     assert.equal(s.acks.length, 1);
   });
 
+  void test("an ack githost refuses is tried five times, said once, and left to the lease", async () => {
+    const s = await stub();
+    const session = new Session();
+    const logs: string[] = [];
+    let acks = 0;
+    let offered = false;
+    const c = new Courier({
+      ...port(host(s, session, logs)),
+      take: () => {
+        const first = !offered;
+        offered = true;
+        return Promise.resolve({
+          delivery: first ? { id: "d1", lines: [issue(1)], more: 0 } : null,
+        });
+      },
+      ack: () => {
+        acks++;
+        return Promise.reject(new Error("403 fine-grained tokens can't"));
+      },
+    });
+    for (let i = 0; i < 10; i++) await c.tick();
+    assert.equal(session.submitted, 1);
+    assert.equal(acks, 5);
+    assert.equal(c.unacked.size, 0);
+    assert.deepEqual(logs, [
+      "githost plugin: githost refused an acknowledgment: Error: 403 fine-grained tokens can't",
+    ]);
+  });
+
   void test("githost unreachable: the loop backs off, says so once, and recovers", async () => {
     const s = await stub();
     const session = new Session();
