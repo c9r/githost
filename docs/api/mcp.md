@@ -165,7 +165,8 @@ A client that draws views (MCP Apps) also sees two more tools, and a page:
 - **`view_decide(binding, option)`** is the view's button, hidden from the model
   (`_meta.ui.visibility: ["app"]`). It commits `decided: <option>` to the file the view showed, as
   you, with the message `Decided: <option>` and the trailers `Via: view` and `Via-Client: <the app>`.
-  It answers `{decided, commit, page}`.
+  It answers `{decided, commit, page, binding}`: `binding` is a new one for the file as it now
+  is, with the same options, so the view can change the answer without showing it again.
 - **What's decided is what was shown.** The binding is sealed by githost over the connection, the
   repository, the file, its blob as shown, and the options shown, for 15 minutes. Nothing is stored. A
   binding githost didn't make, or one that's expired, is refused, and so is an option the view didn't

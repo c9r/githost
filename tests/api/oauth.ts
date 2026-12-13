@@ -1031,6 +1031,20 @@ export async function run(t: Helpers): Promise<void> {
         "stale",
         "a replay is stale: the file isn't what was shown",
       );
+      // The tap's answer binds the file as it now is: the view can change the answer with it.
+      const rebound = String(done?.result?.structuredContent.binding);
+      expect(
+        rebound !== "" && rebound !== binding,
+        "a new binding after the tap",
+      );
+      const changed = await tap(rebound, "a");
+      expect(
+        changed?.result?.isError !== true &&
+          changed?.result?.structuredContent.decided === "a",
+        `changing the answer with the new binding: ${changed?.result?.content[0]?.text}`,
+      );
+      const again = await refused(rebound, "b", "the new binding, used");
+      eq(again.reason, "stale", "used once, it's stale too");
 
       // Changed after it was shown: the owner never decides on text they didn't see.
       await ask("decisions/moved.md");
