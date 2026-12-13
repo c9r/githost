@@ -80,7 +80,7 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these (
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
 - `GET …/export/:id/object?path=<path>` → the bytes of a pack (`packs/{key}/…`) or an object.
 - `DELETE …/export/:id` → `204`.
-- `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer GitHost answers `422`.
+- `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer githost answers `422`.
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
 - `PUT …/restore/:id/object?path=` with the bytes (at most 64 MiB), or in parts: `POST …/restore/:id/uploads?path=` → `{upload, partSize}`, then `PUT …/uploads/:upload/parts/:n?path=` → `{partNumber, etag}`, then `POST …/uploads/:upload/complete?path=` `{parts}`.
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
@@ -105,13 +105,13 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these (
   `pattern`; `[]` if unprotected. Ask this before pushing.
 - **A required check's source** is GitHub's `app_id` on `checks` (`integration_id` in the
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
-  id, means GitHost's runner: only the check run GitHost's runner made for a workflow job of
+  id, means githost's runner: only the check run githost's runner made for a workflow job of
   that name counts. Its `app.id` is 15368, it carries the job's run, and only the runner can
   change it. A check run or commit status posted through the API is *reported*: it is shown,
   with who posted it, and doesn't count. That includes a check run a workflow step posts with
   its `GITHUB_TOKEN`. `null` (or absent, or -1, or a name in the legacy `contexts` list) means
   any source, which was the only behavior before 15368, and is still the default for API
-  callers. Any other id is refused with 422: GitHost has no other apps. To require one agent's
+  callers. Any other id is refused with 422: githost has no other apps. To require one agent's
   report, name a context only that agent posts. When only a report exists for a context whose
   rule wants 15368, the merge is blocked by `required_check_source`, whose hint names the
   context and its reporter. The merge queue applies the same rule to a group's checks. Use

@@ -29,10 +29,10 @@ The names are yours: `.githost/config` says which files are the status and the p
 [Running a program](index.md)). Notes need no key: any Markdown file is one, and the Record tab
 lists those changed recently.
 
-**How GitHost reads them.** The Record tab shows the root status in full and, for each project,
+**How githost reads them.** The Record tab shows the root status in full and, for each project,
 its **status line**: the first line of its status file that isn't empty, a heading or a byline
 (a line in `*…*` or `(…)`). So the first sentence of a project's status is the one most people
-will read. Write it for them. When a project has a branch named `project/<name>`, GitHost also
+will read. Write it for them. When a project has a branch named `project/<name>`, githost also
 shows the status line as that branch has it, since that's often where it's fresh, and how much of the
 branch isn't on the default branch yet.
 
@@ -45,7 +45,7 @@ when it's answered, delete the line. The list is what the files say, never guess
 
 ## A worked example
 
-The collab project's status in the GitHost program opens with where it stands, in two sentences:
+The collab project's status in the githost program opens with where it stands, in two sentences:
 
 ```markdown
 # Collab

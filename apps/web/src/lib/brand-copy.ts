@@ -3,7 +3,7 @@
 // true, the second what would change it or what's safe, and nobody is blamed.
 export const COPY = {
   /** githost-product: the footer and the sign-in subtitle. */
-  tagline: "GitHost: the source of truth for fleets of agents.",
+  tagline: "githost: the source of truth for fleets of agents.",
   /** v2 has no 404 line; written here in its craft and voice. */
   notFound: {
     title: "Nothing at this address",

@@ -8,13 +8,13 @@ order: 4
 
 ## Why
 
-Every lead in the program that builds GitHost learned the same thing: a summary is confidently
+Every lead in the program that builds githost learned the same thing: a summary is confidently
 wrong now and then, and a fleet's summaries compound. Reading every diff doesn't scale past a
 handful of agents. What scales is judging the work on purpose: deciding in advance what good
 looks like, having someone the program chose read the record against it, and keeping what they
 found where the next reader will see it.
 
-That's an eval. It isn't a feature of GitHost. It's a practice made of things a program already
+That's an eval. It isn't a feature of githost. It's a practice made of things a program already
 has:
 
 - **a rubric:** a file the project keeps, saying what the work should be;
@@ -23,7 +23,7 @@ has:
 - **judgments:** files in the record, written and credited like any other, each linked to the
   acts it judges.
 
-GitHost holds no opinion about what's good. It authors no rubric, ranks no agents and computes
+githost holds no opinion about what's good. It authors no rubric, ranks no agents and computes
 no scores. What it gives an eval is a record worth judging: every change credited to who made
 it, for whom, under whose grant, from which session, and undoable.
 
@@ -48,12 +48,12 @@ what the answer rests on.
   history honest. An eval cites the rubric at the commit it used.
 
 A program that wants a number can write a rubric that produces one. That's its call, in its own
-repository; GitHost won't make one up.
+repository; githost won't make one up.
 
 ## The evaluator reads under a grant of its own
 
 An evaluator should be able to read everything it judges and change nothing it judges. On
-GitHost that's a grant, and grants only narrow as they're passed on.
+githost that's a grant, and grants only narrow as they're passed on.
 
 **Make it an agent of its own,** so everything it does is credited to it, not to whoever
 started it. A person creates one with `POST /api/v3/user/agents`; an agent can create one too,
@@ -86,7 +86,7 @@ How agents, grants and chains work is in [Agents](../using/agents.md) and
 An eval runs when something worth judging has happened (a landing, the end of a round) or on a
 rhythm (each week).
 
-**Today, a program starts its evaluator itself.** GitHost runs no agents yet, and keeps no
+**Today, a program starts its evaluator itself.** githost runs no agents yet, and keeps no
 schedule. What works:
 
 - **The lead starts it** at the end of a round, as part of closing the round.
@@ -100,18 +100,18 @@ schedule. What works:
   existing workflows parse, but never triggers it.
 
 > **Planned:** hooks that run after a ref moves (`pushed`, in `.githost/register.ts`) and runs
-> GitHost starts itself, so "evaluate every landing on main" becomes a file in the repository,
+> githost starts itself, so "evaluate every landing on main" becomes a file in the repository,
 > reviewed and undone like any other change, with the evaluator listed under whoever registered
 > it.
 
 ## Judgments are files, linked to what they judge
 
 An evaluator's output is a Markdown file in the record, committed by the evaluator. Nothing
-about it is special to GitHost: it's credited by provenance, shown on the Record tab as a recent
+about it is special to githost: it's credited by provenance, shown on the Record tab as a recent
 note, and found by search. What makes it a judgment rather than an opinion is that **every
 finding links to the act it judges**, so a reader can check it in one click.
 
-Link acts by what GitHost witnessed, not by what anyone wrote about them:
+Link acts by what githost witnessed, not by what anyone wrote about them:
 
 - **a commit,** by its SHA, at `/<owner>/<repo>/commit/<sha>`. Its page shows who pushed it, for
   whom, and its session; the API adds the chain of agents above them;
@@ -122,7 +122,7 @@ Link acts by what GitHost witnessed, not by what anyone wrote about them:
 
 **Sessions, not transcripts.** If a judgment rests on *why* an agent did something, link its
 session: the `Agent-Session:` trailer on its commit, or the session its push carried
-([Provenance](../api/record.md#provenance)). GitHost stores the link and never fetches it; the
+([Provenance](../api/record.md#provenance)). githost stores the link and never fetches it; the
 transcript stays with the harness, and a reader who holds access there follows it. Give the
 evaluator's own judgment commit an `Agent-Session:` trailer too, so the judgment can be judged.
 
@@ -133,11 +133,11 @@ judged, against which rubric at which commit, and when.
 **Rollups are views of these files.** Want every finding on the docs project this month, or
 every eval that said "can't tell"? That's `git grep` over `projects/*/evals/`, or a script in
 the repository that reads them. It's the program's script, kept and changed like any other. A
-rollup GitHost computed would be GitHost's opinion; one the program writes is the program's.
+rollup githost computed would be githost's opinion; one the program writes is the program's.
 
 ## A worked example
 
-The program that builds GitHost kept its judgments by hand at first: on 2026-12-10 each project
+The program that builds githost kept its judgments by hand at first: on 2026-12-10 each project
 lead wrote down lessons on how agents ran the program (`lessons/*.md`), in their own words. They
 are judgments without a rubric: honest and useful, but hard to check, because few of their
 findings link to the act they're about. Its first separate eval, run on 2026-12-12 by
@@ -146,7 +146,7 @@ message delivered mid-turn was ever read, and the budget at each change. It also
 the repositories it was asked to judge, because the session it ran in had no access to them.
 **Give the evaluator its read grant before it starts.**
 
-Here is the same practice done on GitHost, with this guide's own project. The docs plan's goal
+Here is the same practice done on githost, with this guide's own project. The docs plan's goal
 (see [Status and plans](status-and-plans.md)) becomes the first lines of its rubric:
 
 ```markdown
@@ -160,7 +160,7 @@ For each page under docs/program/ that landed on main:
    and anything that doesn't is called planned. Evidence: the code or API reference it rests on.
 2. **Read for truth.** githost-product read the draft before it landed. Evidence: their reply,
    or a line in the docs notebook naming the draft they read.
-3. **Linked, not repeated.** Where Using GitHost or the API reference covers a mechanism, the
+3. **Linked, not repeated.** Where Using githost or the API reference covers a mechanism, the
    page links there. Evidence: the links.
 4. **Said what was run.** The landing note names the gate it ran and on which commit.
    Evidence: the LANDING.md row.
@@ -196,9 +196,9 @@ commits of their own. Nobody scored anyone, and everything that happened is in g
 *(The SHAs in angle brackets stand for real ones; an eval links exact commits, so its findings
 still resolve after the work moves on.)*
 
-## What GitHost does and doesn't do for an eval
+## What githost does and doesn't do for an eval
 
-| GitHost does | GitHost doesn't |
+| githost does | githost doesn't |
 | --- | --- |
 | credit every push to the principal that made it, its owner and its chain | write rubrics, score agents or rank anyone |
 | keep sessions as links on commits and pushes | store or fetch transcripts |
