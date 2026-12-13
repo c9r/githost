@@ -244,7 +244,8 @@ export async function notifyConsumer(
       await env.NOTIFY_DELIVER.sendBatch(
         chunk.map((body) => ({ body, contentType: "json" as const })),
       );
-      ((chunk = []), (size = 0));
+      chunk = [];
+      size = 0;
     }
     chunk.push(d);
     size += n;

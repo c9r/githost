@@ -16,6 +16,7 @@ import { param } from "../api/param";
 import { apiAnnotations } from "./annotations";
 import { artifactRoutes } from "./artifacts";
 import { cacheRoutes } from "./cache";
+import { repoCi } from "./dispatchtoken";
 import { liveKey, logKey } from "./names";
 import { cancelRun, trySend } from "./runner";
 import { type ZipEntry, zipStream } from "./zip";
@@ -101,13 +102,19 @@ const full = (c: CiCtx) => `${c.params.owner}/${c.params.repo}`;
 /** The repository's storage key (`r<id>`): CI's R2 prefix. The router sets it on every repository route. */
 const rkey = (c: CiCtx): string => c.key ?? fail(404, "Not Found");
 
+/** Characters a zip entry's name can't carry: path separators, Windows-reserved punctuation, control characters. */
+const UNSAFE_ENTRY_CHARS = new RegExp(
+  `[\\\\/:*?"<>|${String.fromCharCode(0)}-${String.fromCharCode(0x1f)}]`,
+  "g",
+);
+
 /** One Repo DO call; a CiError becomes the HTTP error. */
 async function op<T>(
   c: CiCtx,
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<T> {
-  const v = await c.repo.ci(name, { repo: full(c), ...args });
+  const v = await repoCi(c.repo, name, { repo: full(c), ...args });
   if (isErr(v)) fail((v as CiError).$error, (v as CiError).message);
   return v as T;
 }
@@ -237,11 +244,10 @@ const optTime = (v: unknown, field: string): number | null => {
  */
 async function send(c: CiCtx, d: Dispatch): Promise<void> {
   // The repository has its most dispatches in flight: this one waits for the alarm (one call).
-  if (d.held)
-    return void (await op(c, "dispatchFailed", {
-      id: d.dispatchId,
-      error: d.held,
-    }));
+  if (d.held) {
+    await op(c, "dispatchFailed", { id: d.dispatchId, error: d.held });
+    return;
+  }
   const error = await trySend(c.env, d);
   if (error !== null && typeof error === "object")
     await op(c, "dispatchRefused", {
@@ -321,7 +327,9 @@ async function liveText(
   const objs = await Promise.all(
     seqs.map((s) => c.env.PACKS.get(liveKey(rkey(c), info.job, s))),
   );
-  const texts = await Promise.all(objs.map((o) => (o ? o.text() : "")));
+  const texts = await Promise.all(
+    objs.map((o) => (o ? o.text() : Promise.resolve(""))),
+  );
   return { text: texts.join(""), next: Math.max(from, to) };
 }
 
@@ -462,7 +470,7 @@ async function runLogs(c: CiCtx): Promise<Response> {
     const o = objs[i];
     if (o)
       entries.push({
-        name: `${i + 1}_${j.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")}.txt`,
+        name: `${i + 1}_${j.name.replace(UNSAFE_ENTRY_CHARS, "_")}.txt`,
         size: o.size,
         body: o.body,
       });

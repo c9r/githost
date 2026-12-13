@@ -348,12 +348,17 @@ function list(
 ) {
   const where = ["status = 'ready'"];
   const args: unknown[] = [];
-  if (typeof a.ref === "string" && a.ref)
-    (where.push("scope = ?"), args.push(a.ref));
-  if (typeof a.key === "string" && a.key)
-    (where.push("key >= ? AND key < ?"),
-      args.push(a.key, `${a.key}\u{10ffff}`));
-  const sort = SORTS[String(a.sort ?? "last_accessed_at")] ?? "accessed_at";
+  if (typeof a.ref === "string" && a.ref) {
+    where.push("scope = ?");
+    args.push(a.ref);
+  }
+  if (typeof a.key === "string" && a.key) {
+    where.push("key >= ? AND key < ?");
+    args.push(a.key, `${a.key}\u{10ffff}`);
+  }
+  const sort =
+    SORTS[typeof a.sort === "string" ? a.sort : "last_accessed_at"] ??
+    "accessed_at";
   const dir = a.direction === "asc" ? "ASC" : "DESC";
   const w = where.join(" AND ");
   const total = s.sql
@@ -490,7 +495,7 @@ export async function cacheOp(
           (bytes as number) > MAX_CACHE_BYTES
         )
           return err(422, `the limit is 1..${MAX_CACHE_BYTES} bytes`);
-        s.setMeta("cache_max_bytes", String(bytes));
+        s.setMeta("cache_max_bytes", String(bytes as number));
       }
       const b = capOf(s);
       return {

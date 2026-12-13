@@ -247,7 +247,7 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
       actor(c),
     );
     if (r === "no branch")
-      ghFail(422, `${branch} is not a branch of this repository`, {
+      ghFail(422, `${branch as string} is not a branch of this repository`, {
         errors: [
           { resource: "Repository", field: "default_branch", code: "invalid" },
         ],
@@ -712,33 +712,34 @@ function eventShape(c: V3Ctx, e: OutEvent, actors: Map<string, AccountRef>) {
   let type: string;
   let payload: Record<string, unknown> = data;
   if (t === "ref.updated") {
-    const ref = String(data.ref ?? "");
+    const ref = typeof data.ref === "string" ? data.ref : "";
     const refType = ref.startsWith("refs/tags/") ? "tag" : "branch";
-    if (data.new === ZERO)
-      ((type = "DeleteEvent"),
-        (payload = {
-          ref: short(ref),
-          ref_type: refType,
-          pusher_type: "user",
-        }));
-    else if (data.old === ZERO)
-      ((type = "CreateEvent"),
-        (payload = {
-          ref: short(ref),
-          ref_type: refType,
-          master_branch: null,
-          description: null,
-          pusher_type: "user",
-        }));
-    else
-      ((type = "PushEvent"),
-        (payload = {
-          repository_id: c.policy!.id,
-          push_id: id,
-          ref,
-          head: data.new,
-          before: data.old,
-        }));
+    if (data.new === ZERO) {
+      type = "DeleteEvent";
+      payload = {
+        ref: short(ref),
+        ref_type: refType,
+        pusher_type: "user",
+      };
+    } else if (data.old === ZERO) {
+      type = "CreateEvent";
+      payload = {
+        ref: short(ref),
+        ref_type: refType,
+        master_branch: null,
+        description: null,
+        pusher_type: "user",
+      };
+    } else {
+      type = "PushEvent";
+      payload = {
+        repository_id: c.policy!.id,
+        push_id: id,
+        ref,
+        head: data.new,
+        before: data.old,
+      };
+    }
   } else type = `${pascal(t)}Event`;
   const a = e.agent_id
     ? {
@@ -786,9 +787,9 @@ async function repoEvents(c: V3Ctx): Promise<Response> {
   const p = paging(c.url);
   const from = (p.page - 1) * p.perPage;
   if (from >= REPO_EVENTS_MAX) return pageResponse(c, p, [], false);
-  const { top, events } = (await c.repo.recentEvents(from, p.perPage + 1, [
+  const { top, events } = await (c.repo.recentEvents(from, p.perPage + 1, [
     ...NOT_IN_FEED,
-  ])) as ReturnType<typeof recentEvents>;
+  ]) as Promise<ReturnType<typeof recentEvents>>);
   // The newest event fixes every page: a client that has it gets 304.
   const cond = await conditional(
     c,

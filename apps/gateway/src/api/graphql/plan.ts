@@ -324,7 +324,7 @@ export function planOf(
             plan.errors.push(
               err(
                 "EXCESSIVE_PAGINATION",
-                `Requesting ${v} records on the \`${name}\` connection exceeds the \`${k}\` limit of ${MAX_PAGE} records.`,
+                `Requesting ${typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v)} records on the \`${name}\` connection exceeds the \`${k}\` limit of ${MAX_PAGE} records.`,
                 f,
                 fieldPath,
               ),

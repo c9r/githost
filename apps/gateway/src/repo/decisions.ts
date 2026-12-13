@@ -127,8 +127,7 @@ const p = (id: unknown, login: unknown, type: unknown): PrincipalRef => ({
   login: String(login),
   type: type === "Bot" ? "Bot" : "User",
 });
-const kindToType = (k: Kind | string | undefined) =>
-  k === "agent" ? "Bot" : "User";
+const kindToType = (k: string | undefined) => (k === "agent" ? "Bot" : "User");
 
 // Frozen: version 1 of the Repo DO's "decisions" migrations (repo/schema.ts), with DECISIONS_SCHEMA.
 // Change these tables with a new migration there, never here (src/migrate.ts, docs/UPGRADING.md).
@@ -535,8 +534,14 @@ export function listDecisions(
     );
     args.push(f.holder.id, f.holder.login.toLowerCase());
   }
-  if (f.kind) (where.push("kind = ?"), args.push(f.kind));
-  if (f.subject != null) (where.push("subject = ?"), args.push(f.subject));
+  if (f.kind) {
+    where.push("kind = ?");
+    args.push(f.kind);
+  }
+  if (f.subject != null) {
+    where.push("subject = ?");
+    args.push(f.subject);
+  }
   const w = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const per = Math.min(Math.max(f.perPage, 1), PAGE_MAX);
   const head = sql

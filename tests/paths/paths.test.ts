@@ -13,7 +13,7 @@ const H = "/" + "home/";
 const P = "." + "agent-programs";
 const RUN = "capstone" + "-2026-12-09T14-28";
 
-test("hits: real home paths and this program's machine markers", () => {
+void test("hits: real home paths and this program's machine markers", () => {
   const cases: readonly (readonly [line: string, what: string])[] = [
     [`cd ${U}ana/src/githost`, "home path"],
     [`CARGO_TARGET_DIR=${H}ci/target`, "home path"],
@@ -28,7 +28,7 @@ test("hits: real home paths and this program's machine markers", () => {
     assert.deepEqual(pathHits(line), [what], line);
 });
 
-test("non-hits: placeholders, URL paths, the marker", () => {
+void test("non-hits: placeholders, URL paths, the marker", () => {
   for (const line of [
     `${U}<name>/githost`,
     `${H}$USER/githost`,
@@ -44,7 +44,7 @@ test("non-hits: placeholders, URL paths, the marker", () => {
     assert.deepEqual(pathHits(line), [], line);
 });
 
-test("the scan: the tracked tree and the commits being landed, by file:line and by commit", () => {
+void test("the scan: the tracked tree and the commits being landed, by file:line and by commit", () => {
   const dir = mkdtempSync(join(tmpdir(), "paths-"));
   const git = (...a: string[]): string =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {

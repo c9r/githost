@@ -79,7 +79,10 @@ function engine(g: Map<string, Node>, calls: number[]) {
       let bt = -Infinity;
       for (const [i, h] of heap.entries()) {
         const t = node(h).t;
-        if (t > bt) ((bt = t), (bi = i));
+        if (t > bt) {
+          bt = t;
+          bi = i;
+        }
       }
       const [id] = heap.splice(bi, 1);
       if (id === undefined) throw new Error("empty heap");
@@ -92,7 +95,11 @@ function engine(g: Map<string, Node>, calls: number[]) {
         committer: sig,
         message: `commit ${id.slice(-6)}`,
       } as EngineCommit);
-      for (const p of c.parents) if (!seen.has(p)) (seen.add(p), heap.push(p));
+      for (const p of c.parents)
+        if (!seen.has(p)) {
+          seen.add(p);
+          heap.push(p);
+        }
     }
     calls.push(out.length);
     return Response.json(out);
@@ -185,7 +192,10 @@ describe("search commit walk (#102)", () => {
         maxSub = Math.max(maxSub, await h.step());
         steps++;
         // The next push lands mid-walk, every 7 invocations, as pushes arrive during a long index.
-        if (p < PUSHES && steps % 7 === 0) (h.setTip(extend(N / PUSHES)), p++);
+        if (p < PUSHES && steps % 7 === 0) {
+          h.setTip(extend(N / PUSHES));
+          p++;
+        }
         expect(steps).toBeLessThan(10_000);
       }
       const total = g.size;

@@ -42,8 +42,14 @@ const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
 // other than the basic 16 are dropped; every other escape sequence and control byte is removed.
 
 /** CSI (ESC [ … final), OSC/DCS/APC/PM strings (to BEL or ST), two-byte escapes, C0 controls but tab. */
-const ESCAPES =
-  /\x1b\[([0-9;:?<=>]*)[ -\/]*([@-~])|\x1b[\]P^_X][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -\/]*[0-~]?|[\x00-\x08\x0b-\x1f\x7f]/g;
+const ESC = "\u001b";
+const BEL = "\u0007";
+const CONTROLS = "\u0000-\u0008\u000b-\u001f\u007f";
+const HAS_CONTROL = new RegExp(`[${CONTROLS}]`);
+const ESCAPES = new RegExp(
+  `${ESC}\\[([0-9;:?<=>]*)[ -/]*([@-~])|${ESC}[\\]P^_X][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)?|${ESC}[ -/]*[0-~]?|[${CONTROLS}]`,
+  "g",
+);
 const BASIC = [
   "muted",
   "red",
@@ -80,14 +86,20 @@ function applySgr(st: Sgr, params: string): Sgr {
   for (let k = 0; k < ps.length; k++) {
     const p = ps[k];
     if (p === undefined) break;
-    if (p === 0)
-      (delete out.fg, delete out.b, delete out.dim, delete out.i, delete out.u);
-    else if (p === 1) out.b = true;
+    if (p === 0) {
+      delete out.fg;
+      delete out.b;
+      delete out.dim;
+      delete out.i;
+      delete out.u;
+    } else if (p === 1) out.b = true;
     else if (p === 2) out.dim = true;
     else if (p === 3) out.i = true;
     else if (p === 4) out.u = true;
-    else if (p === 22) (delete out.b, delete out.dim);
-    else if (p === 23) delete out.i;
+    else if (p === 22) {
+      delete out.b;
+      delete out.dim;
+    } else if (p === 23) delete out.i;
     else if (p === 24) delete out.u;
     else if ((p >= 30 && p <= 37) || (p >= 90 && p <= 97)) setFg(out, p % 10);
     else if (p === 39) delete out.fg;
@@ -136,7 +148,7 @@ export function ansi(
       if (final === "m" && params !== undefined) st = applySgr(st, params);
     raw = raw.slice(cr + 1);
   }
-  if (!raw.includes("\x1b") && !/[\x00-\x08\x0b-\x1f\x7f]/.test(raw)) {
+  if (!raw.includes("\x1b") && !HAS_CONTROL.test(raw)) {
     const c = classOf(st);
     return c && raw
       ? { text: raw, spans: [{ text: raw, c }], st }

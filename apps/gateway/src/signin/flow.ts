@@ -504,7 +504,7 @@ function refusedUrl(reason: string, ext: External): string {
   const as =
     reason === "email_unverified" ? ext.suggest.slice(0, 254) : shownAs(ext);
   if (as) q.set("as", as);
-  return `/signin/refused?${q}`;
+  return `/signin/refused?${q.toString()}`;
 }
 
 /** The username page: suggested login, who they signed in as, and an error if any. */
@@ -520,7 +520,7 @@ function usernameUrl(
   if (as) q.set("as", as);
   if (claim) q.set("claim", "1");
   if (error) q.set("error", error);
-  return `/signin/username?${q}`;
+  return `/signin/username?${q.toString()}`;
 }
 
 const sessionCookie = (session: string, origin: string) =>

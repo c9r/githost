@@ -96,8 +96,8 @@ function byLogin(snap: Record<string, unknown>): Record<string, unknown> {
       out[k] = out[k]
         .map(
           ({
-            id,
-            node_id,
+            id: _id,
+            node_id: _nodeId,
             ...rest
           }: {
             id: unknown;

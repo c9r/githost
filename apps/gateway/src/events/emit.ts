@@ -104,7 +104,7 @@ export interface StateMessage {
   id: string;
   repo: RepoRef;
   v: number;
-  summary: unknown | null;
+  summary: unknown;
   reviews: {
     id: number;
     kind: string;
@@ -561,8 +561,10 @@ export class Outbox {
       bodies.push(ev);
       bytes += n;
       sentThrough = r.seq;
-      if (it && "involved" in ev && ev.involved)
-        (attached.push(it), items.delete(it.number));
+      if (it && "involved" in ev && ev.involved) {
+        attached.push(it);
+        items.delete(it.number);
+      }
     }
     const more =
       sentThrough !== (rows[rows.length - 1]?.seq ?? 0) ||

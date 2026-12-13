@@ -207,6 +207,11 @@ export async function mcp(
   else version = "2025-03-26"; // a 2025 client that sends no header: the spec's assumption
   const modern = version === MODERN;
   if (modern) {
+    const named = params.name ?? params.uri ?? "";
+    const bodyName =
+      typeof named === "string" || typeof named === "number"
+        ? String(named)
+        : "";
     const mismatch =
       mv !== hv
         ? "MCP-Protocol-Version doesn't match _meta's protocolVersion"
@@ -215,8 +220,7 @@ export async function mcp(
           : (method === "tools/call" ||
                 method === "resources/read" ||
                 method === "prompts/get") &&
-              headerValue(req.headers.get("mcp-name")) !==
-                String(params.name ?? params.uri ?? "")
+              headerValue(req.headers.get("mcp-name")) !== bodyName
             ? "Mcp-Name doesn't match the body's name"
             : null;
     if (mismatch) return rpcError(400, id, -32020, mismatch);

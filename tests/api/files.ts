@@ -9,6 +9,7 @@
 // - the record summary (GET /api/repos/:repo/record) shows such a commit with its agent as author.
 import { writeFileSync } from "node:fs";
 
+import { defaultOrder } from "./order.ts";
 import type { CallOpts, Helpers, Principal, Resp } from "./types.ts";
 
 /** One edit as POST /files takes it. */
@@ -458,7 +459,11 @@ export async function run(t: Helpers): Promise<void> {
       );
       // Without bases, only the first lands; with bases, all do. Both are right: check each.
       const landed = rs.filter((r) => r.status === 201).length;
-      eq(landed, 1, `no bases: one lands (${rs.map((r) => r.status)})`);
+      eq(
+        landed,
+        1,
+        `no bases: one lands (${rs.map((r) => r.status).join(",")})`,
+      );
       const now = await fetchMain();
       const withBases = await Promise.all(
         Array.from({ length: 8 }, async (_, i) =>
@@ -496,7 +501,7 @@ export async function run(t: Helpers): Promise<void> {
         ),
       );
       eq(
-        same.map((r) => r.status).sort(),
+        same.map((r) => r.status).sort(defaultOrder),
         [201, 409, 409, 409],
         "one file: one lands",
       );

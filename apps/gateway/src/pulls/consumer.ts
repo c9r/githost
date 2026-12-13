@@ -213,7 +213,10 @@ async function queueStep(env: Env, e: RepoEvent): Promise<void> {
   if (!rn) return;
   const stub = repoStub(env, rn.full);
   const actor = actorOf(e, rn.handle);
-  if (p.op === "tick") return void (await stub.queueTick(p.base));
+  if (p.op === "tick") {
+    await stub.queueTick(p.base);
+    return;
+  }
   if (p.op === "enqueue") {
     const r = await stub.queueStepEnqueue(actor, p.number, p.head);
     if ("error" in r)

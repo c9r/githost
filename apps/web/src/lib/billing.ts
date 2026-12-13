@@ -2,6 +2,7 @@
 // return to the page says. Shown only where the host has billing (Me.billing), and only to the
 // account's person or its org's owners: the API refuses everyone else.
 import type { Api } from "./api";
+import { formText } from "./form";
 
 /** The form actions BillingBox posts: `billing-checkout` (with `plan`) and `billing-portal`. */
 export const BILLING_ACTIONS = ["billing-checkout", "billing-portal"] as const;
@@ -19,8 +20,7 @@ export async function billingRedirect(
   form: FormData,
 ): Promise<string> {
   if (action === "billing-portal") return (await api.billing.portal(login)).url;
-  return (await api.billing.checkout(login, String(form.get("plan") ?? "")))
-    .url;
+  return (await api.billing.checkout(login, formText(form, "plan"))).url;
 }
 
 /** What `?checkout=done|canceled` (Stripe's return) says, as the page's flash. */

@@ -269,7 +269,8 @@ function startNative(
     });
     createInterface({ input: c.stdout! }).once("line", (l) => {
       listening = /listening on (\S+)/.test(l);
-      listening ? resolve() : reject(new Error(`${name}: ${l}`));
+      if (listening) resolve();
+      else reject(new Error(`${name}: ${l}`));
       forward(c.stdout!, `[${name}]`);
     });
   });

@@ -26,17 +26,25 @@ export function reposQueries(
     : "";
   if (s.q.match) args.push(s.q.match);
   const w: string[] = [];
-  if (s.readable)
-    (w.push("r.handle IN (SELECT value FROM json_each(?))"),
-      args.push(JSON.stringify(s.readable)));
-  if (s.q.owners)
-    (w.push("lower(r.owner) IN (SELECT lower(value) FROM json_each(?))"),
-      args.push(JSON.stringify(s.q.owners)));
+  if (s.readable) {
+    w.push("r.handle IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(s.readable));
+  }
+  if (s.q.owners) {
+    w.push("lower(r.owner) IN (SELECT lower(value) FROM json_each(?))");
+    args.push(JSON.stringify(s.q.owners));
+  }
   for (const [col, r] of Object.entries(s.q.ranges)) {
     const c = RANGES[col];
     if (!c) continue;
-    if (r.lo !== null) (w.push(`${c} >= ?`), args.push(r.lo));
-    if (r.hi !== null) (w.push(`${c} < ?`), args.push(r.hi));
+    if (r.lo !== null) {
+      w.push(`${c} >= ?`);
+      args.push(r.lo);
+    }
+    if (r.hi !== null) {
+      w.push(`${c} < ?`);
+      args.push(r.hi);
+    }
   }
   const from = `FROM repo_facts f JOIN repos r ON r.id = f.id ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
   const dir = s.order === "asc" ? "ASC" : "DESC";

@@ -472,8 +472,10 @@ export async function authorizeAll(
   });
   if (!again.some(Boolean)) return out;
   const fresh = await Promise.all(
-    repos.map((r, i) =>
-      again[i] ? repoStub(env, r.full).access(login, true, {}, chain) : null,
+    repos.map(async (r, i) =>
+      again[i]
+        ? await repoStub(env, r.full).access(login, true, {}, chain)
+        : null,
     ),
   );
   return out.map((a, i) => {

@@ -563,7 +563,7 @@ import type { CiConclusion, CiStatus, CiStep } from "./ci";
 export type { CiConclusion, CiStatus, CiStep } from "./ci";
 export interface CiUser {
   login: string;
-  type: "Bot" | "User" | string;
+  type: string; // "Bot" or "User", but open to other kinds
 }
 export interface CiWorkflow {
   id: number;

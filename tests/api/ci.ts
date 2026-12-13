@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AddressInfo } from "node:net";
 import { staleBinary } from "../../scripts/build.ts";
 import { must } from "./types.ts";
+import { defaultOrder } from "./order.ts";
 import type { Helpers, Principal, Resp } from "./types.ts";
 
 // The API shapes this part reads (only the fields it checks), named where the JSON edge is crossed.
@@ -1579,7 +1580,7 @@ export async function ciChecks(t: Helpers) {
       eq(
         checks.check_runs
           .map((c) => [c.name, c.status, c.conclusion, c.app.slug])
-          .sort(),
+          .sort(defaultOrder),
         [
           ["build", "completed", "success", "github-actions"],
           ["test", "completed", "failure", "github-actions"],
@@ -1613,7 +1614,9 @@ export async function ciChecks(t: Helpers) {
       );
       // Ours, on job check runs: the workflow's name and the run's event (GraphQL's checkSuite.workflowRun).
       eq(
-        checks.check_runs.map((c) => [c.name, c.workflow_name, c.event]).sort(),
+        checks.check_runs
+          .map((c) => [c.name, c.workflow_name, c.event])
+          .sort(defaultOrder),
         [
           ["build", "CI", "workflow_dispatch"],
           ["test", "CI", "workflow_dispatch"],
@@ -4699,7 +4702,8 @@ export async function ciChecks(t: Helpers) {
     const addr = await new Promise<string>((resolve, reject) => {
       createInterface({ input: real.stdout }).once("line", (l) => {
         const at = /listening on (\S+)/.exec(l)?.[1];
-        at !== undefined ? resolve(at) : reject(new Error(`runner: ${l}`));
+        if (at !== undefined) resolve(at);
+        else reject(new Error(`runner: ${l}`));
       });
       real.once("exit", (c) => reject(new Error(`runner exited ${c}`)));
     });
@@ -4846,7 +4850,7 @@ export async function ciChecks(t: Helpers) {
           })
         ).jobs;
         eq(
-          jobs.map((j) => [j.name, j.conclusion]).sort(),
+          jobs.map((j) => [j.name, j.conclusion]).sort(defaultOrder),
           [
             ["after", "failure"],
             ["hello", "success"],
@@ -4927,7 +4931,7 @@ export async function ciChecks(t: Helpers) {
           })
         ).check_runs;
         eq(
-          checks.map((c) => [c.name, c.conclusion]).sort(),
+          checks.map((c) => [c.name, c.conclusion]).sort(defaultOrder),
           [
             ["after", "failure"],
             ["hello", "success"],
@@ -5061,7 +5065,7 @@ export async function ciChecks(t: Helpers) {
           !must(probes("envnames")[0], "probe:envnames").includes(
             "GITHOST_INTERNAL_SECRET",
           ),
-          `the runner holds no INTERNAL_SECRET: ${probes("envnames")}`,
+          `the runner holds no INTERNAL_SECRET: ${probes("envnames").join(",")}`,
         );
         // What the same listing shows from a fresh shell on this machine (stdio, and ls's own
         // handles, which differ by platform), plus the shell's script (bash may hold it at 255).
@@ -5076,7 +5080,7 @@ export async function ciChecks(t: Helpers) {
           .filter(Boolean);
         expect(
           fds.every((f) => base.includes(f) || f === "255"),
-          `no file descriptors past a fresh shell's (${base}): ${fds}`,
+          `no file descriptors past a fresh shell's (${base.join(",")}): ${fds.join(",")}`,
         );
         eq(
           probes("runner"),
@@ -5090,7 +5094,7 @@ export async function ciChecks(t: Helpers) {
         ];
         expect(
           opened.length >= 3 && opened.every((c) => c === "403" || c === "404"),
-          `nothing the job holds opens /internal: ${opened}`,
+          `nothing the job holds opens /internal: ${opened.join(",")}`,
         );
         expect(
           log.includes("is not isolated"),
@@ -5149,7 +5153,7 @@ export async function ciChecks(t: Helpers) {
           })
         ).jobs;
         eq(
-          jobs.map((j) => [j.name, j.conclusion]).sort(),
+          jobs.map((j) => [j.name, j.conclusion]).sort(defaultOrder),
           [
             ["after", "failure"],
             ["hello", "success"],
@@ -5506,7 +5510,7 @@ export async function ciChecks(t: Helpers) {
           );
         });
         eq(
-          done.map((r) => [r.run_number, r.conclusion]).sort(),
+          done.map((r) => [r.run_number, r.conclusion]).sort(defaultOrder),
           [
             [1, "cancelled"],
             [2, "success"],
@@ -5668,7 +5672,7 @@ export async function ciChecks(t: Helpers) {
             "      - run: |",
             `          curl -sf ${auth} "$GITHUB_API_URL/repos/\${{ github.repository }}" | grep -q '"full_name"' && echo api-ok`,
             "      - run: |",
-            `          echo "secrets=$(curl -s -o /dev/null -w '%{http_code}' -X PUT ${auth} -d '{\"value\":\"x\"}' "$GITHUB_API_URL/repos/\${{ github.repository }}/actions/secrets/X")"`,
+            `          echo "secrets=$(curl -s -o /dev/null -w '%{http_code}' -X PUT ${auth} -d '{"value":"x"}' "$GITHUB_API_URL/repos/\${{ github.repository }}/actions/secrets/X")"`,
             '      - run: echo "token=${{ github.token }}"',
             "",
           ].join("\n"),
@@ -5760,7 +5764,7 @@ export async function ciChecks(t: Helpers) {
             '      - run: echo "secret=[${{ secrets.E2E_TOKEN }}] fork=${{ github.event.pull_request.head.repo.fork }}"',
             "      - run: |",
             `          curl -sf ${auth} "$GITHUB_API_URL/repos/\${{ github.repository }}" | grep -q '"full_name"' && echo read-ok`,
-            `          echo "issue=$(curl -s -o /dev/null -w '%{http_code}' -X POST ${auth} -d '{\"title\":\"from a fork\"}' "$GITHUB_API_URL/repos/\${{ github.repository }}/issues")"`,
+            `          echo "issue=$(curl -s -o /dev/null -w '%{http_code}' -X POST ${auth} -d '{"title":"from a fork"}' "$GITHUB_API_URL/repos/\${{ github.repository }}/issues")"`,
             "",
           ].join("\n"),
         );

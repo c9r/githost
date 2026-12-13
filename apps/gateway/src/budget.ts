@@ -207,13 +207,8 @@ function countedStatement(
       Reflect.apply(f, st, a)
     );
   }
-  const bind = st.bind;
-  s.bind = (...a: unknown[]) =>
-    countedStatement(
-      Reflect.apply(bind, st, a) as D1PreparedStatement,
-      budget,
-      label,
-    );
+  const bind = st.bind.bind(st);
+  s.bind = (...a: unknown[]) => countedStatement(bind(...a), budget, label);
   return st;
 }
 

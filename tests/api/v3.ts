@@ -17,6 +17,7 @@ import { Octokit } from "@octokit/rest";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { must, type Helpers } from "./types.ts";
+import { defaultOrder } from "./order.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const GH_VERSION = "2.106.1";
@@ -1644,7 +1645,7 @@ export async function v3Checks(t: Helpers) {
             e.type === "PushEvent" &&
             (e.payload as { ref?: string }).ref?.startsWith("refs/"),
         ),
-        `no PushEvent in ${[...new Set(all.map((e) => e.type))]}`,
+        `no PushEvent in ${[...new Set(all.map((e) => e.type))].join(",")}`,
       );
       expect(
         all.every((e, i) => {
@@ -1843,7 +1844,7 @@ export async function v3Checks(t: Helpers) {
       });
       const rels = [...(p2.headers.link ?? "").matchAll(/rel="(\w+)"/g)]
         .map((m) => m[1])
-        .sort();
+        .sort(defaultOrder);
       eq(
         (
           await asUma.rest.repos.removeCollaborator({
@@ -1922,7 +1923,7 @@ export async function v3Checks(t: Helpers) {
       });
       expect(
         !left.some((r) => r.name === "a3"),
-        `a3 still on ops: ${left.map((r) => r.name)}`,
+        `a3 still on ops: ${left.map((r) => r.name).join(",")}`,
       );
       // Fine-grained tokens (ours: no Octokit method, so octokit.request with the route).
       const made = (
@@ -2240,7 +2241,7 @@ export async function v3Checks(t: Helpers) {
           404,
           "gone",
         );
-        expect(got.includes("ping"), `the receiver saw ${got}`);
+        expect(got.includes("ping"), `the receiver saw ${got.join(",")}`);
       } finally {
         recv.close();
       }

@@ -7,6 +7,7 @@ import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
 import { queueOwns, type RepoPolicy } from "../src/auth/can";
 import { parseQueue } from "../src/pulls/protection";
+import { repoCi } from "../src/ci/dispatchtoken";
 
 const Z = "0".repeat(40);
 const sha = (c: string) => c.repeat(40);
@@ -107,7 +108,7 @@ async function seed(
 }
 
 const status = (stub: Stub, repo: string, at: string, state: string) =>
-  stub.ci("createStatus", {
+  repoCi(stub, "createStatus", {
     repo,
     sha: at,
     status: { state, context: "ci", target_url: null, description: null },
