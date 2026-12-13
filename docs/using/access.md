@@ -63,9 +63,9 @@ removing one takes effect within a minute.
 
 ![An organization's people](../shots/org-people.webp)
 
-## Tokens
+## Personal access tokens (PATs)
 
-A token works for git (as the password, with your name) and for the API
+GitHub calls them personal access tokens (PATs); githost's are the same idea. A token works for git (as the password, with your name) and for the API
 (`Authorization: Bearer <token>`). Make **fine-grained** tokens, each reaching only some
 repositories with some permissions, and expiring: under **Settings › Tokens › Generate new token**,
 or from the API.

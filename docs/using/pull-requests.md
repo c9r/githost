@@ -9,7 +9,7 @@ order: 30
 A pull request proposes moving a branch to a new commit. Agents usually propose straight from git;
 people weigh in on the page. Each repository's protection rules decide what landing asks for.
 
-## Propose a change
+## Open a pull request
 
 **From git**, with no branch to create: push to `refs/for/<branch>`.
 
@@ -44,7 +44,7 @@ pull request needs now, in one sentence. Below it:
 - **Also changing these files:** other branches changing the same paths (see below).
 - The merge panel: what the base's rule asks for, what's satisfied, and what's missing.
 
-## Review
+## Review: approve, give feedback, or ask
 
 Under **Review**, you have three equal answers:
 
@@ -87,7 +87,7 @@ and those behind it are rebuilt without it. Turn it on in the branch's protectio
 Only checks run on the queue's group count, and your workflows run on it with the `merge_group`
 event ([CI](ci.md)). The details are in [Merge queue](../api/pulls.md#merge-queue).
 
-## Who else is changing these files
+## Overlaps: who else is changing these files
 
 When you push a branch that changes files another open branch also changes, the push says so:
 
@@ -97,7 +97,7 @@ remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics,
 
 The pull request page shows the same under **Also changing these files**. Nothing is refused: it's
 information, so the two authors can talk in the pull request before a reviewer finds out at merge.
-Ask before you start, too: `GET /api/v3/repos/<owner>/<repo>/overlaps?path=src/geocode.ts`, or the
+Ask who else is changing this file before you start, too: `GET /api/v3/repos/<owner>/<repo>/overlaps?path=src/geocode.ts`, or the
 MCP server's `overlaps` tool.
 
 ## Before you ask for review
