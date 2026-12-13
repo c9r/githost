@@ -5307,9 +5307,11 @@ try {
         `a stranger's post: ${post.status} ${post.location ?? ""}`,
       );
 
-      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429.
+      // 60 page views a minute per client address (an IPv6 /64 is one client); then 429. The
+      // limiter counts in fixed one-minute windows, so 80 views can straddle a boundary unlimited
+      // (40 and 40); 130 put at least 65 in one window, as long as they take under a minute.
       let limited: Response | null = null;
-      for (let i = 0; i < 80 && !limited; i++) {
+      for (let i = 0; i < 130 && !limited; i++) {
         const res = await fetch(BASE + R, {
           headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
           redirect: "manual",
@@ -5319,7 +5321,7 @@ try {
       }
       expect(
         limited !== null,
-        "80 views from one /64 in a minute weren't limited",
+        "130 views from one /64 in a minute weren't limited",
       );
       expect(
         limited?.headers.get("retry-after") === "60",
