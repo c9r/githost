@@ -122,7 +122,7 @@ const MAX_BRANCHES: usize = 100_000;
 const MAX_BRANCH_COUNT: usize = 1_000;
 
 /// `{base: oid|null, default: name|null, tips: [[name, oid]], page?, perPage?}` → `{total,
-/// branches: [{name, oid, author, committedAt, ahead, behind, countsCapped}]}`: the default
+/// branches: [{name, oid, author, committedAt, ahead, behind, countsCapped, aheadCapped, behindCapped}]}`: the default
 /// branch first, then the most recently committed, one page (≤ 100), with ahead/behind against
 /// `base` (null without one) counted to MAX_BRANCH_COUNT.
 fn branches(g: &gix::Repository, o: &Value) -> Res<Value> {
@@ -156,17 +156,17 @@ fn branches(g: &gix::Repository, o: &Value) -> Res<Value> {
     for (name, id, at) in tips.iter().skip((page - 1) * per_page).take(per_page) {
         let c = g.find_commit(*id)?;
         let d = c.decode()?;
-        let (ahead, behind, capped) = match base {
+        let (ahead, behind, ac, bc) = match base {
             Some(b) if b != *id => {
                 let (a, ac) = count(*id, b)?;
                 let (be, bc) = count(b, *id)?;
-                (json!(a), json!(be), ac || bc)
+                (json!(a), json!(be), ac, bc)
             }
-            Some(_) => (json!(0), json!(0), false),
-            None => (Value::Null, Value::Null, false),
+            Some(_) => (json!(0), json!(0), false, false),
+            None => (Value::Null, Value::Null, false, false),
         };
         out.push(json!({"name": name, "oid": id.to_string(), "author": api::sig(d.author()?), "committedAt": at * 1000,
-            "ahead": ahead, "behind": behind, "countsCapped": capped}));
+            "ahead": ahead, "behind": behind, "countsCapped": ac || bc, "aheadCapped": ac, "behindCapped": bc}));
     }
     Ok(json!({"total": tips.len(), "page": page, "perPage": per_page, "branches": out}))
 }
