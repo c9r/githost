@@ -1807,7 +1807,7 @@ export class Repo extends DurableObject<Env> {
     const at = await this.ctx.storage.getAlarm();
     if (at === null || at > t) await this.ctx.storage.setAlarm(t);
   }
-  exportManifest(id: string): exp.ExportManifest | null {
+  exportManifest(id: string): exp.ExportManifest | undefined {
     return exp.exportManifest(this.sql, id);
   }
   /** One page of a snapshot table; null when the export or table is unknown. */

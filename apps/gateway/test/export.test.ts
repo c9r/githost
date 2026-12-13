@@ -54,7 +54,7 @@ describe("repository export and restore (DO side)", () => {
     const pages = await runInDurableObject(a, (r: Repo) =>
       m.tables.map((t) => {
         const page = r.exportRows(m.id, t.name, 0);
-        if (page === null || "gone" in page)
+        if (page === undefined || "gone" in page)
           throw new Error(
             `no export page for ${t.name}: ${JSON.stringify(page)}`,
           );
