@@ -7,7 +7,7 @@
 // host was served with GITHOST_DEV_CLOCK=1 (scripts/ui-shots.ts does; apps/gateway/src/devclock.ts). Without it the
 // seed still works, and those times all read "just now".
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 const BASE = process.env.BASE!,
   ADMIN = process.env.ACCEPTANCE_TOKEN,
@@ -62,8 +62,18 @@ const env = {
   GIT_CONFIG_NOSYSTEM: "1",
   HOME: WORK,
 };
+// git itself, found once. On macOS /usr/bin/git is xcrun's shim, which looks git up on every call and
+// caches the answer under the temp dir; with HOME moved (above) and where that cache can't be written
+// (a sandbox), each lookup costs about 0.2 s, and the seed makes some 300 git calls.
+const GIT = ((): string => {
+  const real = join(
+    execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
+    "git",
+  );
+  return existsSync(real) ? real : "git";
+})();
 const git = (cwd: string, ...a: string[]) =>
-  execFileSync("git", a, {
+  execFileSync(GIT, a, {
     cwd,
     env,
     encoding: "utf8",
@@ -86,7 +96,7 @@ function commit(
 ) {
   write(dir, files);
   git(dir, "add", "-A");
-  execFileSync("git", ["commit", "-qm", msg], {
+  execFileSync(GIT, ["commit", "-qm", msg], {
     cwd: dir,
     env: {
       ...env,
