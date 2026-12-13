@@ -7,12 +7,14 @@
 //                 [--acceptance | --no-acceptance] [--new-claim] [--rotate NAME]... [--dry-run]
 //                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //                 [--prune [--yes]]    (delete the D1 databases and queues this release no longer uses)
+//                 [--accept-reserved]  (deploy although accounts hold logins this release reserves)
 //
 // Every step finds what exists before creating anything, so rerunning is safe, and rerunning after
 // `git pull` is the upgrade. In order:
 //   1. the instance's settings (githost.config.jsonc: asked for once, then read)
 //   2. the Cloudflare account (wrangler whoami), and the version the instance runs: refuses to go
-//      past a required stop it hasn't run (scripts/selfhost/stops.ts)
+//      past a required stop it hasn't run (scripts/selfhost/stops.ts), or over accounts whose
+//      logins this release reserves (scripts/selfhost/reserved.ts)
 //   3. build what deploys: wire.wasm and the web UI
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/wrangler.production.jsonc, so a binding added there is created next run)
@@ -89,6 +91,12 @@ import {
   gitIn,
   type Stop,
 } from "./selfhost/stops.ts";
+import {
+  reservedQuery,
+  reservedRefusal,
+  reservedTaken,
+  rowsOf,
+} from "./selfhost/reserved.ts";
 import {
   isNotFound,
   realWrangler,
@@ -169,6 +177,7 @@ const { values: flags } = parseArgs({
     "no-build": { type: "boolean", default: false },
     deployed: { type: "string" },
     prune: { type: "boolean", default: false },
+    "accept-reserved": { type: "boolean", default: false },
     yes: { type: "boolean", short: "y", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -411,6 +420,28 @@ try {
   });
   for (const n of verdict.notes ?? []) say(`  ${n}`);
   if (!verdict.ok) fail(verdict.message);
+  // Accounts that hold a login this release reserves: one D1 query on the accounts read copy.
+  const accountsDb = res.d1.find((d) => d.binding === "DB_ACCOUNTS");
+  if (instanceExists && accountsDb) {
+    const q = await wr.run([
+      "d1",
+      "execute",
+      rn(accountsDb.name),
+      "--remote",
+      "--json",
+      "--command",
+      reservedQuery(),
+    ]);
+    if (q.code === 0) {
+      const refusal = reservedRefusal(reservedTaken(rowsOf(q.stdout)));
+      if (refusal !== null && !flags["accept-reserved"]) fail(refusal);
+      if (refusal !== null)
+        say(`  ⚠ --accept-reserved: ${refusal.split("\n")[0]}`);
+    } else if (!isNotFound(q))
+      fail(
+        `wrangler d1 execute ${rn(accountsDb.name)} (accounts holding reserved logins) failed:\n${q.stderr || q.stdout}`,
+      );
+  }
   const short = (v: string) => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 12) : v);
   say(
     `  ${short(target.version)}${!instanceExists ? " (a new instance)" : deployed ? ` over ${short(deployed.version)}` : " over a version nothing recorded"}`,

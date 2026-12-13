@@ -12,6 +12,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **Behavior — git:** a push's overlap lines (`remote: … is also changed by …`) leave out the pusher's own other branches; `GET …/overlaps` still lists them. A mirror's sync identity, which pushes every branch, no longer hears about its own. No action needed.
+- **Setup:** before it deploys over an instance, `pnpm selfhost` refuses when an account holds a login the release reserves, naming each one, since githost treats a reserved login as no account's (404 everywhere, no sign-in). `--accept-reserved` deploys anyway, once you've moved what those accounts need. See docs/SELFHOST.md, "Logins a release reserves".
 
 ## v0.5.3 (2026-12-12, 08ff19c9)
 
