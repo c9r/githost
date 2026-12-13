@@ -37,6 +37,8 @@ const MAX_TIPS: usize = 10_000;
 const DEFAULT_BRANCH: &str = "project/{name}";
 /// Ahead and behind stop counting here, per side: lower bounds past it (`capped`).
 const MAX_COUNT: usize = 1_000;
+/// Commits of the default branch's history marked before counting a branch against it (`Reach`).
+const MARK_COUNT: usize = 10 * MAX_COUNT;
 /// Commits the default branch's walk reads (status, projects, notes).
 const SCAN: usize = 3_000;
 /// Projects detected and summarized, at most (by path); `projects_truncated` past it.
@@ -101,7 +103,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             .collect()
     };
     let head_name = o.get("head").and_then(Value::as_str).map(str::to_string);
-    let mut r = Rec { g, commits: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET };
+    let mut r = Rec { g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET };
     // Tips with their commit times; ones that don't read as commits are left out.
     let mut tips: Vec<(String, ObjectId, i64)> = Vec::new();
     for (name, id) in pairs("tips") {
@@ -233,7 +235,8 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         let branch = match branch_name.as_ref().and_then(|b| tip_of.get(format!("refs/heads/{b}").as_str()).map(|t| (b, *t))) {
             Some((bname, tip)) => {
                 let (ahead, behind, ac, bc) = r.ahead_behind(tip, head)?;
-                let blast = r.commit(r.own_last(tip, head)?.unwrap_or(tip))?;
+                let own = r.own_last(tip, head)?.unwrap_or(tip);
+                let blast = r.commit(own)?;
                 let line = match r.first_file(tip, &p.path, &status_names)? {
                     Some(f) => r.status_line(tip, &f)?,
                     None => None,
@@ -414,9 +417,18 @@ struct DefaultWalk {
 struct Rec<'a> {
     g: &'a gix::Repository,
     commits: HashMap<ObjectId, Value>,
+    /// What a base reaches (`reach`), kept for the pass: every branch is counted against the same one.
+    reaches: HashMap<ObjectId, std::rc::Rc<Reach>>,
     /// Tree reads left, and tree entries left (`limits` sets both for each phase).
     budget: usize,
     entry_budget: usize,
+}
+
+/// What a base reaches (`Rec::reach`): its commits in the order reached, each with its parents.
+struct Reach {
+    order: Vec<ObjectId>,
+    parents: HashMap<ObjectId, Vec<ObjectId>>,
+    complete: bool,
 }
 
 impl Rec<'_> {
@@ -558,41 +570,104 @@ impl Rec<'_> {
         Ok(json!({"path": path, "branch": branch, "markdown": String::from_utf8_lossy(&b[..end]), "truncated": truncated, "last": last}))
     }
 
-    /// Ahead and behind `base` in non-merge commits (a merge of main into a branch is no work of
-    /// the branch's), each counted to MAX_COUNT commits walked.
-    /// `(ahead, behind, ahead_capped, behind_capped)`: each side says whether its own walk stopped.
-    fn ahead_behind(&self, tip: ObjectId, base: ObjectId) -> Res<(usize, usize, bool, bool)> {
+    /// The commits `base` reaches, breadth first by parents, never by date, at most MARK_COUNT:
+    /// each with its parents, in the order reached. Commit dates can't be trusted to order history
+    /// (a clock behind, or rewritten history): a walk that hides `base` by date can count shared
+    /// commits as a branch's own. Marking what `base` reaches first, then walking the branch
+    /// against the marks, can't. `complete` is false when the cap stopped it.
+    fn reach(&mut self, base: ObjectId) -> Res<std::rc::Rc<Reach>> {
+        if let Some(r) = self.reaches.get(&base) {
+            return Ok(r.clone());
+        }
+        let mut reach = Reach { order: Vec::new(), parents: HashMap::new(), complete: true };
+        let mut queue = std::collections::VecDeque::from([base]);
+        while let Some(id) = queue.pop_front() {
+            if reach.parents.contains_key(&id) {
+                continue;
+            }
+            if reach.order.len() >= MARK_COUNT {
+                reach.complete = false;
+                break;
+            }
+            let parents: Vec<ObjectId> = self.g.find_commit(id)?.parent_ids().map(|p| p.detach()).collect();
+            queue.extend(parents.iter().filter(|p| !reach.parents.contains_key(*p)));
+            reach.order.push(id);
+            reach.parents.insert(id, parents);
+        }
+        let reach = std::rc::Rc::new(reach);
+        self.reaches.insert(base, reach.clone());
+        Ok(reach)
+    }
+
+    /// The commits `tip` reaches that `hidden` doesn't, breadth first (nearest the tip first), each
+    /// with its parents, at most `limit`; the marked commits where the walk stopped (where the
+    /// histories meet); and whether `limit` stopped it.
+    #[allow(clippy::type_complexity)]
+    fn beyond(&self, tip: ObjectId, hidden: &Reach, limit: usize) -> Res<(Vec<(ObjectId, Vec<ObjectId>)>, Vec<ObjectId>, bool)> {
+        let (mut own, mut meet) = (Vec::new(), Vec::new());
+        let mut seen: HashSet<ObjectId> = HashSet::new();
+        let mut queue = std::collections::VecDeque::from([tip]);
+        while let Some(id) = queue.pop_front() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if hidden.parents.contains_key(&id) {
+                meet.push(id);
+                continue;
+            }
+            if own.len() >= limit {
+                return Ok((own, meet, true));
+            }
+            let parents: Vec<ObjectId> = self.g.find_commit(id)?.parent_ids().map(|p| p.detach()).collect();
+            queue.extend(parents.iter().copied());
+            own.push((id, parents));
+        }
+        Ok((own, meet, false))
+    }
+
+    /// A branch's commits ahead of `base` and behind it (non-merge commits, each count ≤ MAX_COUNT,
+    /// with whether the cap stopped it), without trusting commit dates (`reach`).
+    fn ahead_behind(&mut self, tip: ObjectId, base: ObjectId) -> Res<(usize, usize, bool, bool)> {
         if tip == base {
             return Ok((0, 0, false, false));
         }
-        let count = |from: ObjectId, hide: ObjectId| -> Res<(usize, bool)> {
-            let (mut n, mut walked) = (0, 0);
-            for info in self.g.rev_walk([from]).with_hidden([hide]).all()? {
-                let info = info?;
-                if walked >= MAX_COUNT {
-                    return Ok((n, true));
-                }
-                walked += 1;
-                if info.parent_ids.len() <= 1 {
-                    n += 1;
-                }
-            }
-            Ok((n, false))
-        };
-        let (a, ac) = count(tip, base)?;
-        let (b, bc) = count(base, tip)?;
-        Ok((a, b, ac, bc))
-    }
-
-    /// A branch's newest non-merge commit of its own (not in `base`; ≤ MAX_COUNT walked).
-    fn own_last(&self, tip: ObjectId, base: ObjectId) -> Res<Option<ObjectId>> {
-        for info in self.g.rev_walk([tip]).with_hidden([base]).all()?.take(MAX_COUNT) {
-            let info = info?;
-            if info.parent_ids.len() <= 1 {
-                return Ok(Some(info.id));
+        let marked = self.reach(base)?;
+        let (own, meet, mut ac) = self.beyond(tip, &marked, MAX_COUNT)?;
+        let ahead = own.iter().filter(|(_, p)| p.len() <= 1).count();
+        // Marks cut short that the branch's walk never met: it may have gone on into shared history.
+        ac |= !marked.complete && meet.is_empty();
+        // Behind: what `base` reaches that the branch doesn't, which is the marks less what the meeting
+        // commits reach (every path from the tip into the marks passes one).
+        let mut shared: HashSet<ObjectId> = HashSet::new();
+        let mut stack = meet;
+        while let Some(id) = stack.pop() {
+            if shared.insert(id)
+                && let Some(ps) = marked.parents.get(&id)
+            {
+                stack.extend(ps.iter().filter(|p| !shared.contains(*p)));
             }
         }
-        Ok(None)
+        let (mut behind, mut bc) = (0, false);
+        for id in marked.order.iter().filter(|id| !shared.contains(*id)) {
+            let ps = &marked.parents[id];
+            if ps.len() <= 1 {
+                if behind >= MAX_COUNT {
+                    bc = true;
+                    break;
+                }
+                behind += 1;
+            }
+            // Marks that stop short of history the branch doesn't reach: more may be behind.
+            bc |= !marked.complete && ps.iter().any(|p| !marked.parents.contains_key(p));
+        }
+        Ok((ahead, behind, ac, bc))
+    }
+
+    /// A branch's commit of its own nearest its tip that isn't a merge (not reached by `base`; ≤ MAX_COUNT walked).
+    fn own_last(&mut self, tip: ObjectId, base: ObjectId) -> Res<Option<ObjectId>> {
+        let marked = self.reach(base)?;
+        let (own, _, _) = self.beyond(tip, &marked, MAX_COUNT)?;
+        Ok(own.into_iter().find(|(_, p)| p.len() <= 1).map(|(id, _)| id))
     }
 
     /// Work on other branches: their non-merge commits not on the default branch, each once (labeled
@@ -609,25 +684,26 @@ impl Rec<'_> {
             if *tip == head {
                 continue;
             }
-            for info in self.g.rev_walk([*tip]).with_hidden([head]).all()?.take(MAX_COUNT) {
-                let info = info?;
-                if !seen.insert(info.id) || info.parent_ids.len() > 1 {
+            let marked = self.reach(head)?;
+            let (own, _, _) = self.beyond(*tip, &marked, MAX_COUNT)?;
+            for (id, parent_ids) in own {
+                if !seen.insert(id) || parent_ids.len() > 1 {
                     continue;
                 }
                 if scanned >= BRANCH_SCAN || self.budget == 0 || self.entry_budget == 0 {
                     break 'branches;
                 }
                 scanned += 1;
-                let c = self.g.find_commit(info.id)?;
+                let c = self.g.find_commit(id)?;
                 let tree = Some(c.tree_id()?.detach());
-                let parent_tree = match info.parent_ids.first() {
+                let parent_tree = match parent_ids.first() {
                     Some(p) => Some(self.tree_of(*p)?),
                     None => None,
                 };
                 let changed = self.diff(tree, parent_tree)?;
                 for i in places.hit(&changed) {
                     if hits[i].len() < PROJECT_COMMITS {
-                        hits[i].push((info.id, bi));
+                        hits[i].push((id, bi));
                     }
                 }
             }
@@ -1102,7 +1178,7 @@ mod tests {
         r.commit("STATUS.md", "# root\n", "many");
         let g = open(&r);
         let head = g.head_id().unwrap().detach();
-        let mut rec = Rec { g: &g, commits: HashMap::new(), budget: 0, entry_budget: 0 };
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: 0, entry_budget: 0 };
         let markers = vec!["STATUS.md".to_string()];
         let none = (Vec::new(), Vec::new());
         rec.limits(1_000, 1_000);
@@ -1205,6 +1281,54 @@ mod tests {
         let budget = file(&i, "decisions/budget.md");
         assert_eq!((budget.get("asked_by"), budget.get("feedback_by"), budget["feedback_added"].clone()), (None, None, json!(false)));
         assert_eq!(budget["changed_by"]["subject"], "recommend c");
+    }
+
+    /// A commit at `date` (committer and author), on the checked-out branch.
+    fn commit_at(r: &Repo, path: &str, msg: &str, date: &str) -> ObjectId {
+        r.write(path, msg);
+        r.git(&["add", "-A"]);
+        let out = std::process::Command::new("git")
+            .args(["commit", "-q", "-m", msg])
+            .current_dir(&r.dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "alice")
+            .env("GIT_AUTHOR_EMAIL", "alice@example")
+            .env("GIT_COMMITTER_NAME", "alice")
+            .env("GIT_COMMITTER_EMAIL", "alice@example")
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        r.head()
+    }
+
+    #[test]
+    fn ahead_and_behind_dont_trust_commit_dates() {
+        // Shared history, then a default branch whose clock ran years behind, and a branch with
+        // one commit of its own: a date-ordered walk reaches the shared commits from the branch
+        // before the base's old-dated commits hide them.
+        let r = Repo::new("record-skew");
+        commit_at(&r, "a", "root", "2020-01-01T00:00:00Z");
+        commit_at(&r, "b", "shared 1", "2020-06-01T00:00:00Z");
+        commit_at(&r, "c", "shared 2", "2020-07-01T00:00:00Z");
+        r.git(&["checkout", "-q", "-b", "project/web"]);
+        let tip = commit_at(&r, "d", "own", "2020-08-01T00:00:00Z");
+        r.git(&["checkout", "-q", "main"]);
+        // More old-dated base commits than Git's date heuristic allows for (five).
+        let mut base = tip;
+        for i in 1..=8 {
+            base = commit_at(&r, &format!("e{i}"), &format!("base {i}"), &format!("1999-0{}-01T00:00:00Z", i.min(9)));
+        }
+        let g = open(&r);
+        let mut rec = Rec { g: &g, commits: HashMap::new(), reaches: HashMap::new(), budget: TREE_BUDGET, entry_budget: ENTRY_BUDGET };
+        assert_eq!(rec.ahead_behind(tip, base).unwrap(), (1, 8, false, false), "one commit ahead, eight behind");
+        assert_eq!(rec.own_last(tip, base).unwrap(), Some(tip));
+        // The other way round: the branch's clock behind.
+        r.git(&["checkout", "-q", "-b", "late", "project/web~1"]);
+        let late = commit_at(&r, "g", "late own", "1990-01-01T00:00:00Z");
+        assert_eq!(rec.ahead_behind(late, base).unwrap(), (1, 8, false, false));
     }
 
     #[test]

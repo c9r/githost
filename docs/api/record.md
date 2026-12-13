@@ -226,7 +226,10 @@ type Record = {
 `ahead` and `behind` count non-merge commits (merging the default branch into a branch is not
 the branch's work), walking at most 1000 each way. Past that a count is a lower bound:
 `ahead_capped` and `behind_capped` say which walk stopped, and `capped` is either. A branch
-far behind still has an exact `ahead`. On the root's page, an activity
+far behind still has an exact `ahead`. The counts never trust commit dates, which a clock behind
+or rewritten history can get wrong: the engine first marks what the default branch reaches,
+following parents (at most 10,000 commits, once a pass), then walks each branch against those
+marks. A history too wide for the marks to reach where a branch meets it shows as capped. On the root's page, an activity
 row's `branch` is the default branch for its recent history, else the first branch whose walk
 reached the commit. A project's page lists the commits counted toward it and its sub-projects
 (each project keeps its newest 20), each once, labeled with their branch. A commit counts on the

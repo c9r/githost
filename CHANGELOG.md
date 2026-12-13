@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **API:** a branch's `ahead` and `behind` (the record's branches and project branches), and the commits counted as a branch's own, no longer trust commit dates: shared commits no longer count as a branch's own when the default branch's commits are dated older than the branch's. No action needed.
 ## v0.7.3 (2026-12-13, c9c755aa)
 
 - **API — MCP:** connect an app such as a Claude chat to githost's MCP server as yourself. githost is its own OAuth 2.1 authorization server: discovery metadata, clients identified by their metadata documents, a consent page, PKCE codes, rotating refresh tokens. A connection's tokens work only at `/mcp`, and you end one under Settings → Connections. **Migrations:** Account migration 9 (connections, their codes and tokens). Nothing else to do: `AUTH_SECRET`, which `pnpm selfhost` already sets, signs the consent request.
