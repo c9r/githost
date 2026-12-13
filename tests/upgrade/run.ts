@@ -3,23 +3,23 @@
 // served by this code, is all still there and still works; and the older githost can still serve it
 // afterwards (expand, then contract: rolling back is an operator's first move on a bad day).
 //
-//   node tests/upgrade/run.mjs            (the gate runs it; GITHOST_PREBUILT is honored for this code)
+//   node tests/upgrade/run.ts            (the gate runs it; GITHOST_PREBUILT is honored for this code)
 //
 // 1. The baseline (tests/upgrade/baseline.json: a githost commit) is checked out with `git archive`
 //    into <cache>/<commit>, installed offline and built, once per machine per baseline, under a lock.
 //    <cache> is GITHOST_UPGRADE_CACHE, else <cargo target>/upgrade.
 // 2. Also once: the baseline is served with a fresh state, seeded through its API and git
-//    (seed.mjs), and read back (snapshot.mjs). The state, the manifest and the snapshot are kept.
+//    (seed.ts), and read back (snapshot.ts). The state, the manifest and the snapshot are kept.
 // 3. Every run: a copy of that state is served by this code. The snapshot must match (nothing seeded
 //    missing or changed; new fields are fine).
 // 4. The baseline then serves the state this code migrated, and its snapshot must match again.
-// 5. This code serves it once more: it must still take writes (exercise.mjs); a seeded repository's
-//    export must restore whole on this instance and on a second, empty one (export-check.mjs); and
+// 5. This code serves it once more: it must still take writes (exercise.ts); a seeded repository's
+//    export must restore whole on this instance and on a second, empty one (export-check.ts); and
 //    the objects it makes now, restored ones too, must have the same schema as the ones it upgraded
-//    (schema.mjs).
+//    (schema.ts).
 //
 // Re-pinning when a release is tagged: put the tag's commit in baseline.json. The next run builds and
-// seeds it. seed.mjs may only use what the baseline serves.
+// seeds it. seed.ts may only use what the baseline serves.
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,11 +28,11 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createHash, randomBytes } from "node:crypto";
 import { servePort } from "../port.ts";
-import { seed } from "./seed.mjs";
-import { snapshot, compare } from "./snapshot.mjs";
-import { exercise } from "./exercise.mjs";
-import { schemaDrift } from "./schema.mjs";
-import { exportRestoreCheck } from "./export-check.mjs";
+import { seed } from "./seed.ts";
+import { snapshot, compare } from "./snapshot.ts";
+import { exercise } from "./exercise.ts";
+import { schemaDrift } from "./schema.ts";
+import { exportRestoreCheck } from "./export-check.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -156,12 +156,12 @@ function killGroup(c, sig) {
 
 /**
  * The baseline's seeded state, manifest and snapshot: once per machine per baseline and per
- * version of seed.mjs and snapshot.mjs (an edit to either seeds again, rather than comparing
+ * version of seed.ts and snapshot.ts (an edit to either seeds again, rather than comparing
  * against a snapshot the edited code didn't take).
  */
 async function seeded() {
   const h = createHash("sha256");
-  for (const f of ["seed.mjs", "snapshot.mjs"]) h.update(readFileSync(join(here, f)));
+  for (const f of ["seed.ts", "snapshot.ts"]) h.update(readFileSync(join(here, f)));
   const dir = join(old, `seeded-${h.digest("hex").slice(0, 12)}`);
   // A seed taken while its workflow run was still moving would differ from every later snapshot
   // (its waiting_for_runner tries, its check run's status): never trust one, seed again.

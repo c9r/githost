@@ -2,7 +2,7 @@
 // The pinned GitHub CLI for tests/gh: fetch it from GitHub's release downloads once, verify it
 // against the SHA-256 pinned here, and keep it in a cache outside the checkout.
 //
-//   node tests/gh/fetch-gh.mjs            # prints the path of the verified `gh` binary
+//   node tests/gh/fetch-gh.ts            # prints the path of the verified `gh` binary
 //
 // Cache: $GITHOST_GH_CACHE, else $XDG_CACHE_HOME/githost-gh, else ~/.cache/githost-gh; the binary
 // is <cache>/<version>/<asset>/bin/gh. A cached binary is used only if the archive it came from

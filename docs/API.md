@@ -2010,7 +2010,7 @@ A conditional request that answers 200 makes one more call, the late charge. The
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
 its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`.
 
-**Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.mjs` downloads it from GitHub's release
+**Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.ts` downloads it from GitHub's release
 downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
 else `$XDG_CACHE_HOME/githost-gh`, else `~/.cache/githost-gh`, and never committed.
 
@@ -2100,7 +2100,7 @@ and the resulting state over REST:
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends
 anything not in the catalog. `/api/graphql` serves this subset of GitHub's schema, so a gh upgrade
 that changes a query shows up as a failing test, not as a surprise in use. To move the pin, change
-`tests/gh/fetch-gh.mjs`, run `node tests/gh/run.mjs --serve --record`, and review the catalog diff.
+`tests/gh/fetch-gh.ts`, run `node tests/gh/run.ts --serve --record`, and review the catalog diff.
 
 ### Not supported
 

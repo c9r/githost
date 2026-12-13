@@ -14,7 +14,7 @@
 // 5. Image tags: the hash covers every input of each Dockerfile, and the workflow builds every
 //    image the template names.
 //
-//   node tests/selfhost/run.mjs [--no-build]
+//   node tests/selfhost/run.ts [--no-build]
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

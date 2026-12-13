@@ -15,5 +15,5 @@
     "allowImportingTsExtensions": true,
     "isolatedModules": true
   },
-  "include": ["scripts", "tests"]
+  "include": ["scripts", "tests", "apps/web/test"]
 }

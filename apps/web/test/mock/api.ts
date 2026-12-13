@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { collab } from "./collab.js";
+import { collab } from "./collab.ts";
 
 // Mock of docs/API.md with fixed fixtures. Accepts the session "s-ada" (admin human) and
 // signs in name "ada" with token "secret". Write endpoints record into memory.

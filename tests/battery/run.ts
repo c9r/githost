@@ -3,9 +3,9 @@
 // Node built-ins only. Drives the host through its charter interface with the
 // real git binary. Knows nothing of the host's internals.
 //
-//   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.mjs
-//   [PORT=<port>] [ACCEPTANCE_TOKEN=...] node tests/battery/run.mjs --serve   (a free port unless PORT)
-//   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.mjs
+//   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.ts
+//   [PORT=<port>] [ACCEPTANCE_TOKEN=...] node tests/battery/run.ts --serve   (a free port unless PORT)
+//   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.ts
 //     (a deployed instance, as docs/SELFHOST.md's staging check runs it)
 //
 // --serve starts `pnpm acceptance:serve` from the repo root, waits for a line
@@ -30,7 +30,7 @@ const SERVE = process.argv.includes('--serve');
 // unless one is given. Without --serve, both name the host already running.
 const URL_ = process.env.BATTERY_URL?.replace(/\/+$/, '');
 if (!SERVE && (!(process.env.PORT || URL_) || !process.env.ACCEPTANCE_TOKEN)) {
-  console.error('usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.mjs\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.mjs --serve');
+  console.error('usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.ts --serve');
   process.exit(2);
 }
 // A quieter machine first: timings under heavy load mean nothing (tests/load.ts).

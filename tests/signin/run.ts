@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sign-in end to end (docs/SIGNIN.md), against the real host and a local identity provider that
-// speaks real OIDC and GitHub's OAuth (tests/signin/mock-idp.mjs):
+// speaks real OIDC and GitHub's OAuth (tests/signin/mock-idp.ts):
 //   - in a real browser ($PROGRAM_BROWSER; skipped without one): the first administrator claims
 //     the instance through the claim link, chooses a username and sets the join policy; a person
 //     joins with GitHub; links Google; every page on the way is axe-clean;
@@ -8,7 +8,7 @@
 //     or forged ID token, unverified email, a disallowed domain, invite only, a second claim, a
 //     cross-site start, linking someone else's identity, unlinking the last method, and that
 //     tokens (agents', and people's fallback) still work.
-//   node tests/signin/run.mjs --serve      (starts the host on PORT or a free port)
+//   node tests/signin/run.ts --serve      (starts the host on PORT or a free port)
 import { spawn } from "node:child_process";
 import { createWriteStream, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
-import { startMockIdp } from "./mock-idp.mjs";
+import { startMockIdp } from "./mock-idp.ts";
 
 const PORT = process.argv.includes("--serve") ? await servePort() : Number(process.env.PORT || 8795);
 const TOKEN = process.env.ACCEPTANCE_TOKEN || "signin-test-token";

@@ -1,12 +1,12 @@
-// The upgrade test's reader (tests/upgrade/run.mjs): read back everything seed.mjs made, as a plain
+// The upgrade test's reader (tests/upgrade/run.ts): read back everything seed.ts made, as a plain
 // object, so two serves of the same state (old code, new code) can be compared.
 //
 //   snapshot({ base, admin, manifest, work }) → object
 //   compare(before, after) → [difference] (human-readable strings; [] when nothing seeded was lost)
 //
 // CLI (debugging):
-//   node tests/upgrade/snapshot.mjs <base> <admin> <manifest.json> <work>   → the snapshot on stdout
-//   node tests/upgrade/snapshot.mjs --compare <before.json> <after.json>    → differences, exit 1 if any
+//   node tests/upgrade/snapshot.ts <base> <admin> <manifest.json> <work>   → the snapshot on stdout
+//   node tests/upgrade/snapshot.ts --compare <before.json> <after.json>    → differences, exit 1 if any
 //
 // What differs legitimately between two serves is normalized here: the origin inside URLs is
 // replaced with <BASE> (and host:port with <HOST>), arrays of objects are sorted (and compared) by
@@ -267,9 +267,9 @@ export const RULES = [
   // Tenants step 4b: the admin's /api/agents list names principals without their repositories,
   // which agent.<name>.repos (GET /api/agents/:name) still checks one by one.
   { re: /^agents\.[^.]+\.repos$/, kind: "ignore", why: "the agents list carries no repos since tenants 4b; agent.<name> does" },
-  // collab queue polish (afdde3e5): a merged pull request keeps its commit count in the list,
+  // collab queue polish (95abda4d): a merged pull request keeps its commit count in the list,
   // where 0.1.0 answered null once it merged.
-  { re: /^repos\.[^.]+\.pulls?\.\d+(\.one)?\.commits$/, kind: "filled", why: "a merged pull request keeps its commit count since queue polish afdde3e5 (was null)" },
+  { re: /^repos\.[^.]+\.pulls?\.\d+(\.one)?\.commits$/, kind: "filled", why: "a merged pull request keeps its commit count since queue polish 95abda4d (was null)" },
   // v0.3.1 (agent-owner): `agent_owner` is {login, type} everywhere; v0.3.0 gave most a bare login.
   { re: /\.agent_owner$/, kind: "login", why: "agent_owner is {login, type} since v0.3.1 (was the login)" },
   // collab/check-source: githost's runner answers as GitHub Actions' app id, 15368 (it was 0), so a
@@ -333,7 +333,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(d.length ? 1 : 0);
   }
   const [base, admin, manifestPath, work] = args;
-  if (!base || !admin || !manifestPath || !work) { console.error("usage: node tests/upgrade/snapshot.mjs <base> <admin> <manifest.json> <work> | --compare <a.json> <b.json>"); process.exit(2); }
+  if (!base || !admin || !manifestPath || !work) { console.error("usage: node tests/upgrade/snapshot.ts <base> <admin> <manifest.json> <work> | --compare <a.json> <b.json>"); process.exit(2); }
   mkdirSync(work, { recursive: true });
   const t = Date.now();
   const snap = await snapshot({ base, admin, manifest: JSON.parse(readFileSync(manifestPath, "utf8")), work });
