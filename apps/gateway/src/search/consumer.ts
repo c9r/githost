@@ -32,7 +32,7 @@ export const LOG_PAGES = 2;
 
 // States here come from Repo.stateFor([]): HEAD, its row, packs and key; not every ref.
 const tipOf = (st: RepoState) =>
-  st.head ? st.refs.find((r) => r.name === st.head)?.oid : undefined;
+  st.head !== null ? st.refs.find((r) => r.name === st.head)?.oid : undefined;
 
 /** Index `repo`'s code at its current default-branch tip, if the index isn't there already. */
 export async function indexRepo(
@@ -41,11 +41,11 @@ export async function indexRepo(
 ): Promise<{ outcome: IndexOutcome; st: RepoState }> {
   const stub = repoStub(env, repoFullName(repo));
   const [here, st] = await Promise.all([
-    stub.codeManifest() as Promise<Manifest | null>,
+    stub.codeManifest() as Promise<Manifest | undefined>,
     stub.stateFor([]),
   ]);
   const tip = tipOf(st);
-  if (!tip) return { outcome: "empty", st };
+  if (tip === undefined) return { outcome: "empty", st };
   if (here?.indexed === tip) return { outcome: "current", st };
   // Compare-and-swap against what the Repo DO holds; none yet (a new repository, or one indexed
   // only by the Search DO of earlier releases): a full build.
@@ -76,7 +76,7 @@ export async function indexRepo(
     throw new Error(
       `engine index ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`,
     );
-  const out = (await res.json()) as IndexResult;
+  const out = await res.json<IndexResult>();
   const before = new Set((base?.segments ?? []).map((s) => s.key));
   const fresh = out.segments.map((s) => s.key).filter((k) => !before.has(k));
   // The invocation's subrequests so far, counting the swap, kept for GET /api/v3/search/index.
@@ -90,14 +90,15 @@ export async function indexRepo(
     out.drop,
     fresh,
   );
-  if (r.garbage.length) await env.PACKS.delete(r.garbage);
+  if (r.garbage.length > 0) await env.PACKS.delete(r.garbage);
   return { outcome: r.swapped ? "indexed" : "raced", st };
 }
 
 /** Code, then start the commit walk if there's a branch. */
 async function indexAll(env: SearchEnv, repo: string): Promise<IndexOutcome> {
   const { outcome, st } = await indexRepo(env, repo);
-  if (tipOf(st)) await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
+  if (tipOf(st) !== undefined)
+    await env.SEARCH_INDEX?.send({ repo, kind: "commits" });
   return outcome;
 }
 
@@ -115,9 +116,11 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
   const tip = tipOf(st);
   let walk = walk0;
   for (let i = 0; i < LOG_PAGES; i++) {
-    if (!walk.walkTip) {
-      if (!tip || tip === walk.indexedTip) return;
-      walk = { ...walk, walkTip: tip, frontier: [tip] };
+    let walkTip = walk.walkTip;
+    if (walkTip === null) {
+      if (tip === undefined || tip === walk.indexedTip) return;
+      walkTip = tip;
+      walk = { ...walk, walkTip, frontier: [tip] };
     }
     const res = await engineFetch(
       env,
@@ -139,12 +142,8 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
       throw new Error(
         `engine log ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`,
       );
-    const page = (await res.json()) as EngineCommit[];
-    const r = await stub.addCommitPage(
-      walk.walkTip as string,
-      walk.frontier,
-      page,
-    );
+    const page = await res.json<EngineCommit[]>();
+    const r = await stub.addCommitPage(walkTip, walk.frontier, page);
     if (!r.ok) return; // another consumer took this step; it carries the walk on
     walk = r.walk;
   }

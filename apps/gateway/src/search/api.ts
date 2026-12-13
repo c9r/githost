@@ -77,14 +77,14 @@ export async function searchApi(
   if (page === null || perPage === null)
     return invalid("page and per_page must be positive integers");
   const per = Math.min(perPage, 100);
-  if (!q.trim())
+  if (q.trim() === "")
     return invalid("Validation Failed", [
       { resource: "Search", field: "q", code: "missing" },
     ]);
   if ((page - 1) * per >= MAX_RESULTS)
     return invalid("Only the first 1000 search results are available");
   const parsed = parseQuery(q);
-  if (!parsed.text.trim())
+  if (parsed.text.trim() === "")
     return invalid("Validation Failed", [
       {
         resource: "Search",
@@ -97,26 +97,28 @@ export async function searchApi(
   // Which repositories: those named by repo: (each must be readable, as GitHub); one Repo DO call
   // each, which checks access and returns the code index's manifest. Forks named by repo: are
   // searched; fork:only keeps only those (fork:true is accepted: a named fork is searched anyway).
-  if (!parsed.repos) return missingScope("code");
+  if (parsed.repos === undefined) return missingScope("code");
   const asked = await askRepos(env, req, parsed.repos, () => ({
     kind: "code",
   }));
   if (asked instanceof Response) return asked;
-  const answers = asked.results.filter((r) => parsed.fork !== "only" || r.fork);
+  const answers = asked.results.filter(
+    (r) => parsed.fork !== "only" || r.fork === true,
+  );
   // The engine knows a repository by its storage key (`r<id>`), the middle of its segment keys.
   const engineKey = (m: Manifest) =>
     /^search\/([^/]+)\//.exec(m.segments[0]?.key ?? "")?.[1] ?? null;
-  const indexed = answers.filter(
-    (r) => r.manifest && engineKey(r.manifest) !== null,
-  );
-  const manifests = indexed.map((r) => ({
-    repo: handleOf(r.repo),
-    ...r.manifest!,
-  }));
-  const handleByKey = new Map(manifests.map((m) => [engineKey(m)!, m.repo]));
+  // Every indexed manifest has an engine key.
+  const manifests = answers.flatMap((r) => {
+    const key = r.manifest !== undefined ? engineKey(r.manifest) : null;
+    return r.manifest !== undefined && key !== null
+      ? [{ repo: handleOf(r.repo), key, ...r.manifest }]
+      : [];
+  });
+  const handleByKey = new Map(manifests.map((m) => [m.key, m.repo]));
   // Repositories with code but no current index yet (named in the answer, our addition).
   const unindexed = answers
-    .filter((r) => !r.empty && !r.manifest)
+    .filter((r) => r.empty !== true && r.manifest === undefined)
     .map((r) => handleOf(r.repo));
   const behind = answers.some((r) => r.incomplete);
   let result: EngineQueryResult = {
@@ -126,9 +128,7 @@ export async function searchApi(
   };
   {
     // Always asked, even with nothing indexed, so an unreadable query is a 422 either way.
-    // Every indexed manifest has an engine key.
-    const [first] = manifests;
-    const at = (first ? engineKey(first) : null) ?? "r0";
+    const at = manifests[0]?.key ?? "r0";
     const res = await engineFetch(
       env,
       `${env.ENGINE_URL}/repos/${encodeURIComponent(at)}/search/query`,
@@ -140,7 +140,7 @@ export async function searchApi(
         },
         body: JSON.stringify({
           repos: manifests.map((m) => ({
-            repo: engineKey(m),
+            repo: m.key,
             commit: m.indexed,
             segments: m.segments.map((s) => s.key),
           })),
@@ -161,7 +161,7 @@ export async function searchApi(
         { message: `search engine unavailable (${res.status})` },
         503,
       );
-    result = (await res.json()) as EngineQueryResult;
+    result = await res.json<EngineQueryResult>();
     result.items = result.items.map((it) => ({
       ...it,
       repo: handleByKey.get(it.repo) ?? it.repo,
@@ -175,7 +175,7 @@ export async function searchApi(
     // Also incomplete while a named repository's index is missing or behind its default branch.
     incomplete_results:
       result.incomplete_results || behind || unindexed.length > 0,
-    ...(unindexed.length ? { unindexed: unindexed.map(fullOf) } : {}),
+    ...(unindexed.length > 0 ? { unindexed: unindexed.map(fullOf) } : {}),
     items: result.items.map((it) => {
       const api = apiUrl(origin, it.repo);
       const ref = commits.get(it.repo) ?? "";
@@ -220,7 +220,7 @@ export async function searchApi(
     per,
     Math.min(result.total_count, MAX_RESULTS),
   );
-  if (link) res.headers.set("link", link);
+  if (link !== null) res.headers.set("link", link);
   return req.method === "HEAD" ? new Response(null, res) : res;
 }
 
@@ -243,7 +243,7 @@ export function links(
   if (page < last)
     out.push(`${at(page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
   if (page > 1) out.push(`${at(1)}; rel="first"`);
-  return out.length ? out.join(", ") : null;
+  return out.length > 0 ? out.join(", ") : null;
 }
 
 /**
@@ -261,12 +261,13 @@ async function indexStatus(
   if (asked instanceof Response)
     return asked.status === 422 ? json({ message: "Not Found" }, 404) : asked;
   const [r] = asked.results;
-  if (!r) throw new Error("askRepos answers each repository asked");
-  const m = r.manifest ?? null;
+  if (r === undefined)
+    throw new Error("askRepos answers each repository asked");
+  const m = r.manifest;
   return json({
     repository: fullOf(name),
     indexed: m?.indexed ?? null,
-    updated_at: m ? new Date(m.updatedAt).toISOString() : null,
+    updated_at: m !== undefined ? new Date(m.updatedAt).toISOString() : null,
     segments: m?.segments.length ?? 0,
     documents: m?.segments.reduce((n, s) => n + s.docs, 0) ?? 0,
     bytes: m?.segments.reduce((n, s) => n + s.bytes, 0) ?? 0,

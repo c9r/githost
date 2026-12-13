@@ -29,13 +29,13 @@ export const INDEX_DELAY_S = 10;
 /** The request's ExecutionContext, so a send can leave the response path (`waitUntil`). */
 const requestCtx = new AsyncLocalStorage<ExecutionContext>();
 export function withCtx<T>(ctx: ExecutionContext | undefined, fn: () => T): T {
-  return ctx ? requestCtx.run(ctx, fn) : fn();
+  return ctx !== undefined ? requestCtx.run(ctx, fn) : fn();
 }
 
 /** Keep `p` running after the response (the rate limit's late charge, api/v3.ts); awaited where there's no ctx. */
 export function afterResponse(p: Promise<unknown>): Promise<unknown> | null {
   const ctx = requestCtx.getStore();
-  if (!ctx) return p;
+  if (ctx === undefined) return p;
   ctx.waitUntil(
     p.catch((e) => console.error(`afterResponse: ${(e as Error).message}`)),
   );
@@ -86,12 +86,12 @@ export async function authorizeHandles(
 ) {
   const names = repos.map((n) => (n.startsWith("\0") ? null : parseRepo(n)));
   const valid = names.filter((n) => n !== null);
-  const auth = valid.length ? await authorizeAll(env, req, valid) : [];
+  const auth = valid.length > 0 ? await authorizeAll(env, req, valid) : [];
   const who: Authenticated = auth[0] ?? (await authenticate(env, req));
   let i = 0;
   // authorizeAll answers each valid handle, in order.
   const all = names.map((n) => {
-    if (!n) return null;
+    if (n === null) return null;
     const a = auth[i++];
     if (a === undefined)
       throw new Error("authorizeAll gave fewer answers than handles");
@@ -132,9 +132,14 @@ export async function canReposEach(
 }> {
   const { all, anonymous, who } = await authorizeHandles(env, req, repos);
   const allowed = new Map<Action, string[]>(
-    actions.map((act) => [act, repos.filter((_, i) => all[i]?.can(act).ok)]),
+    actions.map((act) => [
+      act,
+      repos.filter((_, i) => all[i]?.can(act).ok === true),
+    ]),
   );
-  const ok = repos.every((_, i) => actions.some((act) => all[i]?.can(act).ok));
+  const ok = repos.every((_, i) =>
+    actions.some((act) => all[i]?.can(act).ok === true),
+  );
   return { anonymous, ok, allowed, who };
 }
 
@@ -146,13 +151,13 @@ export async function canReposEach(
  */
 export async function enqueueIndex(env: Env, repo: string): Promise<void> {
   const q = (env as SearchEnv).SEARCH_INDEX;
-  if (!q) return;
+  if (q === undefined) return;
   const sent = q
     .send({ repo, at: Date.now() }, { delaySeconds: INDEX_DELAY_S })
     .catch((e: Error) =>
       console.error(`search: enqueue ${repo}: ${e.message}`),
     );
   const ctx = requestCtx.getStore();
-  if (ctx) ctx.waitUntil(sent);
+  if (ctx !== undefined) ctx.waitUntil(sent);
   else await sent;
 }

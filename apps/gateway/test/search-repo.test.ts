@@ -24,7 +24,7 @@ const ADMIN = {
   authorization: "Bearer test-admin",
   "content-type": "application/json",
 };
-const page = { offset: 0, limit: 50, sort: null, order: "desc" as const };
+const page = { offset: 0, limit: 50, sort: undefined, order: "desc" as const };
 const both = { issues: true, pulls: true };
 const q = (s: string) =>
   parseMeta(s, ISSUE_FIELDS, ["title", "body", "comments"]);

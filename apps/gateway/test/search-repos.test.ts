@@ -44,13 +44,13 @@ const idOf = async (handle: string) =>
     .first<{ id: number }>())!.id;
 const search = (
   text: string,
-  readable: string[] | null = null,
-  sort: string | null = null,
+  readable: string[] | "all" = "all",
+  sort?: string,
 ) => {
   const q = parseMeta(text, REPO_FIELDS, ["name", "description"]);
   return searchRepos(e, {
     readable,
-    q: { ...q, repos: null },
+    q: { ...q, repos: undefined },
     sort,
     order: "desc",
     offset: 0,
