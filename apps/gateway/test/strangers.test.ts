@@ -66,6 +66,10 @@ describe("forStranger", () => {
     ).toEqual({
       full_name: "a/b",
       owner: { login: "a", type: "User" },
+      grants: null,
+      teams: null,
+      role: "reader",
+      permissions: { pull: true },
       statuses: [{ state: "success", creator: { login: "ci" } }],
       milestone: { title: "m", creator: { login: "a" } },
       user: { login: "bot" },
@@ -151,11 +155,11 @@ describe("a stranger on a public repository", () => {
     expect(anon.text).not.toContain("agent_owner");
     expect(anon.text).not.toContain("st-guild");
 
-    const repo = await call("GET", "/api/v3/repos/st-ina/site");
+    const repo = await call("GET", "/api/repos/st-ina%2Fsite");
     expect(repo.status).toBe(200);
     expect(field(repo.json, "full_name")).toBe("st-ina/site");
-    for (const k of ["grants", "teams", "role", "permissions"])
-      expect(field(repo.json, k), k).toBeUndefined();
+    expect(field(repo.json, "grants")).toBeNull();
+    expect(field(repo.json, "teams")).toBeNull();
 
     // A private repository answers a stranger exactly as one that doesn't exist.
     const den = await call("GET", "/api/v3/repos/st-ina/den");
@@ -168,5 +172,72 @@ describe("a stranger on a public repository", () => {
     expect((await call("GET", notes)).status).toBe(401);
     expect((await call("PUT", notes, {})).status).toBe(401);
     expect((await call("GET", notes, undefined, ina)).status).toBe(200);
+  });
+});
+
+describe("a signed-in outsider on a public repository", () => {
+  it("sees the owner, not who else has access; anyone in the repository keeps the list", async () => {
+    const own = await user("so-own");
+    const out = await user("so-out");
+    const rdr = await user("so-rdr");
+    await ok("POST", "/api/orgs", { login: "so-org" }, own);
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "so-org", name: "lib", visibility: "public" },
+      own,
+    );
+    const inv = await ok(
+      "PUT",
+      "/api/v3/repos/so-org/lib/collaborators/so-rdr",
+      { permission: "pull" },
+      own,
+    );
+    await ok(
+      "PATCH",
+      `/api/v3/user/repository_invitations/${String(field(inv, "id"))}`,
+      undefined,
+      rdr,
+    );
+    const detail = (who: string) =>
+      ok("GET", "/api/repos/so-org%2Flib", undefined, who);
+    const names = (v: Json | undefined) =>
+      Array.isArray(v) ? v.map((g) => String(field(g, "name"))) : v;
+
+    // The outsider reads the repository but not its access lists.
+    const o = await detail(out);
+    expect(field(o, "full_name")).toBe("so-org/lib");
+    expect(field(o, "grants")).toBeNull();
+    expect(field(o, "teams")).toBeNull();
+    const collab = await call(
+      "GET",
+      "/api/v3/repos/so-org/lib/collaborators",
+      undefined,
+      out,
+    );
+    expect(collab.status).toBe(403);
+    expect(field(collab.json, "message")).toBe(
+      "Must have push access to view repository collaborators.",
+    );
+
+    // An explicit reader is in the repository: direct grants, but not the org's teams.
+    const r = await detail(rdr);
+    expect(names(field(r, "grants"))).toEqual(["so-rdr"]);
+    expect(field(r, "teams")).toBeNull();
+    expect(
+      (
+        await call(
+          "GET",
+          "/api/v3/repos/so-org/lib/collaborators",
+          undefined,
+          rdr,
+        )
+      ).status,
+    ).toBe(200);
+
+    // The owner sees both.
+    const w = await detail(own);
+    expect(names(field(w, "grants"))).toEqual(["so-rdr"]);
+    expect(Array.isArray(field(w, "teams"))).toBe(true);
   });
 });

@@ -186,6 +186,16 @@ export function ownRole(s: Subject, r: RepoPolicy): Role | null {
   return maxRole(inheritedRole(s, r), direct);
 }
 
+/**
+ * Whether the subject is in the repository: it would hold a role there were the repository
+ * private (an owner, a site administrator, a grant, an org's base role or a team, a job for it).
+ * Anyone else reads it only because it's public, and sees its owner but not who else has access
+ * (githost-product, 2026-12-12).
+ */
+export function inRepository(s: Subject, r: RepoPolicy): boolean {
+  return roleOf(s, { ...r, visibility: "private" }) !== null;
+}
+
 /** An ancestor as a subject of its own (V2): its login, its membership here; never a site administrator's reach. */
 function ancestorSubject(a: ChainLink, r: RepoPolicy): Subject {
   const m = r.chainOrgs?.[lc(a.login)] ?? null;

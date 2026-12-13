@@ -8,6 +8,7 @@ import { ACCEPTANCE_ORG, validLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import {
   chainCap,
+  inRepository,
   ownRole,
   type RepoPolicy,
   roleOf,
@@ -372,6 +373,10 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
   // caller's standing came with authorize().
   if (c.subject.type === "Anonymous") ghFail(401, "Requires authentication");
   const pol = c.policy!;
+  // Reading only because it's public, you see the owner, not who else has access (githost-product,
+  // 2026-12-12); GitHub's answer without push access.
+  if (!inRepository(c.subject, pol))
+    ghFail(403, "Must have push access to view repository collaborators.");
   const inOrg = Object.keys(c.subject.orgs ?? {}).some(
     (o) => o.toLowerCase() === pol.owner.toLowerCase(),
   );
