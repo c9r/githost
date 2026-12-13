@@ -1224,7 +1224,8 @@ type DecisionPage = Decision & {
   body: string; body_truncated: boolean;   // after the front matter, ≤ 16 KiB
   built_from: string | null;      // the default branch's commit the index was read at
   viewer: {
-    can_decide: boolean;   // is asked (named in `for`, or an administrator when it names nobody) and may write
+    can_decide: boolean;   // is asked (named in `for`, or an administrator when it names nobody) and may write;
+                           // decided ones too: a later commit that changes `decided` re-decides, and becomes decided_by
     reason: "not_asked" | "no_write" | null;   // why not: a page can say "asked of you, but you can't write here"
   };
 };
