@@ -31,6 +31,8 @@ function nth<T>(xs: readonly T[], i: number): T {
     throw new RangeError(`colony: index ${i} of ${xs.length}`);
   return x;
 }
+/** `x || 1` for a number, said as what it tests: a zero (or NaN) divisor or length becomes 1. */
+const or1 = (x: number): number => (x === 0 || Number.isNaN(x) ? 1 : x);
 type Common = { label?: string | undefined; id?: string | undefined };
 
 /** One loop of the living colony, in seconds: the light runs head to tail once. Bells beat once a second, in turn. */
@@ -41,7 +43,7 @@ export const STILL = { mark: 0.35, hero: 1.5 };
 
 // ——— seeded randomness ———
 export function rng(seed: number) {
-  let s = seed >>> 0 || 1;
+  let s = seed >>> 0 === 0 ? 1 : seed >>> 0;
   return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
 }
 export function hash(s: string) {
@@ -62,14 +64,15 @@ const esc = (s: string) =>
   );
 function svgOpen(
   viewBox: string,
-  size: number | [number, number],
+  size: number | [number | string, number | string],
   o: Common,
   extra = "",
 ) {
   const [w, h] = typeof size === "number" ? [size, size] : size;
-  const a11y = o.label
-    ? `role="img" aria-label="${esc(o.label)}"`
-    : 'aria-hidden="true" focusable="false"';
+  const a11y =
+    o.label !== undefined && o.label !== ""
+      ? `role="img" aria-label="${esc(o.label)}"`
+      : 'aria-hidden="true" focusable="false"';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${w}" height="${h}" ${a11y}${extra}>`;
 }
 const blur = (id: string, std: number) =>
@@ -90,7 +93,7 @@ export function squircle(
       c = Math.cos(t),
       s = Math.sin(t);
     d +=
-      (i ? "L" : "M") +
+      (i !== 0 ? "L" : "M") +
       f(cx + a * Math.sign(c) * Math.abs(c) ** (2 / n)) +
       "," +
       f(cy + b * Math.sign(s) * Math.abs(s) ** (2 / n));
@@ -165,8 +168,8 @@ export function spine(ctrl: Pt[]) {
     while (j < L.length - 1 && nth(L, j) < d) j++;
     const a = nth(raw, j - 1),
       b = nth(raw, j),
-      s = (d - nth(L, j - 1)) / (nth(L, j) - nth(L, j - 1) || 1);
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      s = (d - nth(L, j - 1)) / or1(nth(L, j) - nth(L, j - 1));
+    const l = or1(Math.hypot(b[0] - a[0], b[1] - a[1]));
     return {
       p: [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s],
       t: [(b[0] - a[0]) / l, (b[1] - a[1]) / l],
@@ -193,7 +196,7 @@ export function swim(ctrl: Pt[], t: number, amp: number, drift: Pt = [0, 0]) {
       b = nth(ctrl, Math.min(n - 1, i + 1));
     const dx = b[0] - a[0],
       dy = b[1] - a[1],
-      l = Math.hypot(dx, dy) || 1;
+      l = or1(Math.hypot(dx, dy));
     const k =
       Math.pow(i / (n - 1), 1.1) *
       amp *
@@ -243,16 +246,16 @@ export function colony(o: Body, mode: Mode, id: string) {
     !day ? c : /^#ff/i.test(c) ? CREATURE.day.person : CREATURE.day.agent;
   const glass = `url(#${id}g)`;
   const sp0 = spine(o.ctrl),
-    sp = o.coarse ? { ...sp0, d: sp0.coarse } : sp0;
-  const g = o.coarse ? (n: number) => n.toFixed(1) : f;
+    sp = o.coarse === true ? { ...sp0, d: sp0.coarse } : sp0;
+  const g = o.coarse === true ? (n: number) => n.toFixed(1) : f;
   const headEnd = o.headEnd ?? 0.2;
   let back = "",
     bells = "",
     stemParts = "",
     lights = "",
     glowParts = "";
-  if (o.taper) {
-    const N = o.coarse ? 40 : 120,
+  if (o.taper === true) {
+    const N = o.coarse === true ? 40 : 120,
       L: Pt[] = [],
       R: Pt[] = [];
     for (let i = 0; i <= N; i++) {
@@ -281,7 +284,7 @@ export function colony(o: Body, mode: Mode, id: string) {
   for (let i = 0; i < o.bells; i++) {
     const u = 0.02 + (i / Math.max(1, o.bells - 1)) * (headEnd - 0.035);
     const { p, t } = sp.at(u);
-    const side = i % 2 ? 1 : -1,
+    const side = i % 2 !== 0 ? 1 : -1,
       nx = -t[1],
       ny = t[0];
     const k = Math.sin(Math.PI * (0.3 + (0.7 * (i + 0.5)) / o.bells));
@@ -295,12 +298,14 @@ export function colony(o: Body, mode: Mode, id: string) {
       (Math.atan2(t[1], t[0]) * 180) / Math.PI -
       90 +
       side * (8 + r() * 6) * 2.2;
-    const cup = o.soft
-      ? `M0,${f(-h * 0.55)} C${f(w * 0.42)},${f(-h * 0.55)} ${f(w * 0.56)},${f(-h * 0.05)} ${f(w * 0.44)},${f(h * 0.5)} Q0,${f(h * 0.36)} ${f(-w * 0.44)},${f(h * 0.5)} C${f(-w * 0.56)},${f(-h * 0.05)} ${f(-w * 0.42)},${f(-h * 0.55)} 0,${f(-h * 0.55)}Z`
-      : `M${f(-w * 0.36)},${f(-h * 0.5)} Q0,${f(-h * 0.62)} ${f(w * 0.36)},${f(-h * 0.5)} Q${f(w * 0.52)},${f(-h * 0.4)} ${f(w * 0.5)},${f(h * 0.1)} L${f(w * 0.46)},${f(h * 0.5)} L${f(-w * 0.46)},${f(h * 0.5)} L${f(-w * 0.5)},${f(h * 0.1)} Q${f(-w * 0.52)},${f(-h * 0.4)} ${f(-w * 0.36)},${f(-h * 0.5)}Z`;
-    const lip = o.soft
-      ? `M${f(-w * 0.44)},${f(h * 0.5)} Q0,${f(h * 0.36)} ${f(w * 0.44)},${f(h * 0.5)}`
-      : `M${f(-w * 0.46)},${f(h * 0.5)} L${f(w * 0.46)},${f(h * 0.5)}`;
+    const cup =
+      o.soft === true
+        ? `M0,${f(-h * 0.55)} C${f(w * 0.42)},${f(-h * 0.55)} ${f(w * 0.56)},${f(-h * 0.05)} ${f(w * 0.44)},${f(h * 0.5)} Q0,${f(h * 0.36)} ${f(-w * 0.44)},${f(h * 0.5)} C${f(-w * 0.56)},${f(-h * 0.05)} ${f(-w * 0.42)},${f(-h * 0.55)} 0,${f(-h * 0.55)}Z`
+        : `M${f(-w * 0.36)},${f(-h * 0.5)} Q0,${f(-h * 0.62)} ${f(w * 0.36)},${f(-h * 0.5)} Q${f(w * 0.52)},${f(-h * 0.4)} ${f(w * 0.5)},${f(h * 0.1)} L${f(w * 0.46)},${f(h * 0.5)} L${f(-w * 0.46)},${f(h * 0.5)} L${f(-w * 0.5)},${f(h * 0.1)} Q${f(-w * 0.52)},${f(-h * 0.4)} ${f(-w * 0.36)},${f(-h * 0.5)}Z`;
+    const lip =
+      o.soft === true
+        ? `M${f(-w * 0.44)},${f(h * 0.5)} Q0,${f(h * 0.36)} ${f(w * 0.44)},${f(h * 0.5)}`
+        : `M${f(-w * 0.46)},${f(h * 0.5)} L${f(w * 0.46)},${f(h * 0.5)}`;
     const pulse = Math.pow(
       Math.max(0, Math.sin(2 * Math.PI * (T / BEAT) - i * 0.9)),
       3,
@@ -326,7 +331,7 @@ export function colony(o: Body, mode: Mode, id: string) {
     const u = headEnd + 0.03 + (tail - headEnd - 0.05) * Math.pow(q, 0.9);
     const { p, t } = sp.at(u);
     const size = S * (1 - 0.55 * q),
-      side = i % 2 ? 1 : -1;
+      side = i % 2 !== 0 ? 1 : -1;
     const ba =
       (Math.atan2(t[1], t[0]) * 180) / Math.PI - 90 + side * (40 + r() * 25);
     if (o.bracts !== false)
@@ -449,7 +454,7 @@ export type MarkOpts = Common & {
 export function mark(mode: Mode, size: number, o: MarkOpts = {}) {
   const day = mode === "day",
     tile = o.tile ?? !day,
-    small = o.detail ? o.detail === "small" : size < 40;
+    small = o.detail !== undefined ? o.detail === "small" : size < 40;
   const id = o.id ?? idFor("mark", mode, size, tile, o.bleed, o.t, small);
   const base: Body = { ...MARK, ...(small ? MARK_SMALL : {}) };
   const t = o.t ?? STILL.mark;
@@ -486,7 +491,7 @@ export function mark(mode: Mode, size: number, o: MarkOpts = {}) {
         : size >= 100
           ? 2
           : 1.2;
-  const shape = o.bleed ? "M0,0H100V100H0Z" : squircle();
+  const shape = o.bleed === true ? "M0,0H100V100H0Z" : squircle();
   const ground = !tile
     ? ""
     : day
@@ -495,7 +500,7 @@ export function mark(mode: Mode, size: number, o: MarkOpts = {}) {
   const tileEl = !tile
     ? ""
     : day
-      ? `<path d="${shape}" fill="url(#${id}t)"${o.bleed ? "" : ` stroke="${CREATURE.day.tileEdge}" stroke-width="${f(100 / size)}"`}/>`
+      ? `<path d="${shape}" fill="url(#${id}t)"${o.bleed === true ? "" : ` stroke="${CREATURE.day.tileEdge}" stroke-width="${f(100 / size)}"`}/>`
       : `<path d="${shape}" fill="${CREATURE.night.tile}"/>`;
   return `${svgOpen("0 0 100 100", size, o, tile ? "" : ' overflow="visible"')}<defs>${blur(id + "b", std)}${ground}</defs>${tileEl}<g transform="${fit}">${colony(body, mode, id)}</g></svg>`;
 }
@@ -566,7 +571,12 @@ export function individual(
   const reroll = v(),
     alt = (["flask", "bell", "berries"] as const)[Math.floor(v() * 3)];
   const agentTraits = kind === "agent"; // people were never alike enough to need it; their faces stay as first drawn
-  if (agentTraits && !o.morph && morph === "palpon" && reroll < 0.5)
+  if (
+    agentTraits &&
+    o.morph === undefined &&
+    morph === "palpon" &&
+    reroll < 0.5
+  )
     morph = alt;
   const lights = agentTraits ? 1 + Math.floor(v() * 3) : 0,
     place = agentTraits ? v() : -1,
@@ -599,7 +609,7 @@ export function individual(
       pw = (6 + r() * 3) * k * girth,
       bend = (r() - 0.5) * 30;
     body = `<path d="M${f(-pw)},${f(-pl / 2)} Q${f(-pw + bend)},0 ${f(-pw * 0.4)},${f(pl / 2)} Q0,${f(pl / 2 + pw)} ${f(pw * 0.4)},${f(pl / 2)} Q${f(pw + bend)},0 ${f(pw)},${f(-pl / 2)}Z" ${glass}/>`;
-    const n = lights || (small ? 2 : 3);
+    const n = lights !== 0 ? lights : small ? 2 : 3;
     for (let i = 0; i < n; i++) {
       const q =
         place < 0
@@ -635,10 +645,10 @@ export function individual(
   } else if (morph === "berries") {
     let n = small ? 3 : 4 + Math.floor(r() * 3);
     // an agent's berries: how many, and which of them are lit, follow its light traits, so two agents of this form differ
-    if (lights) n = small ? 2 + lights : n;
+    if (lights !== 0) n = small ? 2 + lights : n;
     const cls = place < 0.4 ? 0 : place < 0.7 ? 1 : 2;
     const lit = (i: number) =>
-      !lights ||
+      lights === 0 ||
       (cls === 0
         ? i < lights
         : cls === 1
@@ -648,7 +658,7 @@ export function individual(
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + r(),
         d = i === 0 ? 0 : 9 + r() * 4;
-      const R = small ? (lights ? 9 - n * 0.6 : 9) : 7 + r() * 3;
+      const R = small ? (lights !== 0 ? 9 - n * 0.6 : 9) : 7 + r() * 3;
       const x = Math.cos(a) * d,
         y = 12 + Math.sin(a) * d * 0.9;
       body +=
@@ -674,9 +684,9 @@ export function individual(
     body = `<path d="${d}" fill="none" stroke="${lc}" stroke-opacity=".75" stroke-width="${small ? 3.2 : 1.6}" stroke-linecap="round"/>`;
     let n = small ? 2 : 4 + Math.floor(r() * 3);
     // an agent's coil: its beads of light follow its traits, in count and in where along the spring they sit
-    if (lights) n = small ? lights : lights + 2;
+    if (lights !== 0) n = small ? lights : lights + 2;
     const at = (i: number) =>
-      lights
+      lights !== 0
         ? place < 0.4
           ? 0.12 + i * 0.16
           : place < 0.7
@@ -706,7 +716,7 @@ export function individual(
     .replace(
       /200%/g,
       "260%",
-    )}${!glow ? "" : `<radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${lc}" stop-opacity=".2"/><stop offset="1" stop-color="${lc}" stop-opacity="0"/></radialGradient>`}</defs><g clip-path="url(#${id}c)">${ground === "none" ? "" : `<rect width="100" height="100" fill="${ground}"/>`}${o.tint ? `<rect width="100" height="100" fill="${day ? (kind === "person" ? "rgba(255,154,20,.045)" : "rgba(20,174,230,.04)") : kind === "person" ? "rgba(255,214,160,.09)" : "rgba(170,225,255,.08)"}"/>` : ""}${!glow ? "" : `<rect width="100" height="100" fill="url(#${id}r)"/>`}<g transform="translate(50,${f(small ? 50 : 54)}) rotate(${f(tilt)}) scale(${small ? 1.22 : 1.08})">${stem}${body}</g></g></svg>`;
+    )}${!glow ? "" : `<radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${lc}" stop-opacity=".2"/><stop offset="1" stop-color="${lc}" stop-opacity="0"/></radialGradient>`}</defs><g clip-path="url(#${id}c)">${ground === "none" ? "" : `<rect width="100" height="100" fill="${ground}"/>`}${o.tint === true ? `<rect width="100" height="100" fill="${day ? (kind === "person" ? "rgba(255,154,20,.045)" : "rgba(20,174,230,.04)") : kind === "person" ? "rgba(255,214,160,.09)" : "rgba(170,225,255,.08)"}"/>` : ""}${!glow ? "" : `<rect width="100" height="100" fill="url(#${id}r)"/>`}<g transform="translate(50,${f(small ? 50 : 54)}) rotate(${f(tilt)}) scale(${small ? 1.22 : 1.08})">${stem}${body}</g></g></svg>`;
 }
 
 // ——— repositories and organizations ———
@@ -798,7 +808,7 @@ export function repository(
   const part = full.slice(0, Math.max(3, Math.round(full.length * grown)));
   const half = 17 + 9 * grown;
   const ctrl = fit(part, 50 - half, 50 + half);
-  const n = Math.max(3, Math.min(14, roster.length || 1));
+  const n = Math.max(3, Math.min(14, or1(roster.length)));
   const members = Array.from({ length: n }, (_, i) =>
     roster[Math.floor((i / n) * roster.length)] === "person" ? PERSON : AGENT,
   );
@@ -851,7 +861,7 @@ export function organization(
   const heading = (r() - 0.5) * 0.6 + (r() > 0.5 ? Math.PI : 0);
   let out = "";
   for (let i = 0; i < n; i++) {
-    const depth = i / (n - 1 || 1);
+    const depth = i / or1(n - 1);
     const sc = 0.62 - depth * 0.28 + r() * 0.06;
     const len = 34 + r() * 16;
     const base: Pt[] = Array.from({ length: 6 }, (_, k) => {
@@ -859,8 +869,8 @@ export function organization(
         w = Math.sin(q * Math.PI * 1.6 + r() * 0.3 + i) * 5;
       return [-q * len, w] as Pt;
     });
-    const cx = 50 + (i % 2 ? 12 : -10) + (r() - 0.5) * 14,
-      cy = 24 + i * (52 / (n - 1 || 1)) + (r() - 0.5) * 4;
+    const cx = 50 + (i % 2 !== 0 ? 12 : -10) + (r() - 0.5) * 14,
+      cy = 24 + i * (52 / or1(n - 1)) + (r() - 0.5) * 4;
     const c = Math.cos(heading),
       sn = Math.sin(heading);
     const ctrl = base.map(
@@ -1007,7 +1017,7 @@ export function hero(
     o.background === false
       ? ""
       : `<rect width="1440" height="560" fill="${day ? CREATURE.day.ground : CREATURE.night.deep}"/>`;
-  return `${svgOpen("0 0 1440 560", [o.width ?? "100%", o.height ?? "100%"] as any, o, ' preserveAspectRatio="xMidYMid slice"')}<defs>${blur(id + "b", 10)}<filter id="${id}f1"><feGaussianBlur stdDeviation="${day ? 1.4 : 2.2}"/></filter><filter id="${id}f2"><feGaussianBlur stdDeviation="${day ? 1.4 : 1.2}"/></filter></defs>${bg}
+  return `${svgOpen("0 0 1440 560", [o.width ?? "100%", o.height ?? "100%"], o, ' preserveAspectRatio="xMidYMid slice"')}<defs>${blur(id + "b", 10)}<filter id="${id}f1"><feGaussianBlur stdDeviation="${day ? 1.4 : 2.2}"/></filter><filter id="${id}f2"><feGaussianBlur stdDeviation="${day ? 1.4 : 1.2}"/></filter></defs>${bg}
 ${far(
   1,
   51,
