@@ -322,6 +322,8 @@ export async function run(t: Helpers): Promise<void> {
     route: string,
     pick: (out: S) => unknown,
     pickRoute: (j: J) => unknown,
+    /** Routes the tool calls before its read: opening a subject reads it (POST /notifications/read, 2). */
+    before = 0,
   ) => {
     const { out, cost } = await tool<S>(rd, toolName, args);
     expect(
@@ -337,8 +339,8 @@ export async function run(t: Helpers): Promise<void> {
     );
     eq(
       cost,
-      Number(direct.headers.get("x-githost-subrequests")),
-      `${toolName} costs what ${route} costs`,
+      Number(direct.headers.get("x-githost-subrequests")) + before,
+      `${toolName} costs what ${route} costs${before > 0 ? ` and ${before} for reading its notification` : ""}`,
     );
   };
   await check(
@@ -935,6 +937,7 @@ export async function run(t: Helpers): Promise<void> {
         `${R}/pulls/${pull.number}`,
         (o: Pull) => [o.number, o.title, o.head.ref],
         (j: Pull) => [j.number, j.title, j.head.ref],
+        2,
       );
       await same(
         "pull_files",
