@@ -1060,7 +1060,7 @@ export function h1Rule(): Inset[] {
     {
       selector: h1s.length === 0 ? "no h1" : `${h1s.length} h1s`,
       text: h1s
-        .map((h) => `"${(h.textContent ?? "").trim().slice(0, 32)}"`)
+        .map((h) => `"${h.textContent.trim().slice(0, 32)}"`)
         .join(", "),
       offset: h1s.length - 1,
     },
