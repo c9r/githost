@@ -57,9 +57,11 @@
 }
 /* A head over a sheet: the h2 (or SectionHead), its description and its actions are inset like the
    sheet's content, so the words start where the sheet's words start and the actions end where its
-   content ends (the owner, 2026-12-12). The sheets aren't outdented: a phone has no gutter for it. */
+   content ends (the owner, 2026-12-12). The sheets aren't outdented: a phone has no gutter for it.
+   A sheet an island draws (a live job's log) counts too: the island's element is box-less. */
 :where(.sec-head, .section-head, .set-head, .sec-sub, .set-sub, .lede, .ct-h, .pf-head, .rp-recent-head, .stage-title, .set-sec > h2, .set-sec > h3, section > h2, section > h3):has(
-    ~ :is(.box, .panel, .sheet, .set-sheet, .ct-list, .ag-sheet, .ct, .stages, .stage-jobs, .job-log, .sheet-stack, .feed, .diff-tree, .confirm, .pf-stats, .pf-creds)
+    ~ :is(.box, .panel, .sheet, .set-sheet, .ct-list, .ag-sheet, .ct, .stages, .stage-jobs, .job-log, .sheet-stack, .feed, .diff-tree, .confirm, .pf-stats, .pf-creds),
+    ~ astro-island > :is(.box, .panel, .sheet, .set-sheet, .ct-list, .ag-sheet, .ct, .stages, .stage-jobs, .job-log, .sheet-stack, .feed, .diff-tree, .confirm, .pf-stats, .pf-creds)
   ) {
   padding-inline: var(--head-inset);
 }
