@@ -1,6 +1,6 @@
 ---
 title: Decisions
-description: What was chosen, by whom, and why — as acts githost records, or as lines in the program's files.
+description: What was chosen, by whom, and why — as actions githost records, or as lines in the program's files.
 order: 3
 ---
 
@@ -15,9 +15,9 @@ decisions down, with who and why, can change its mind deliberately instead of by
 
 ## Two kinds, two records
 
-**A decision that is an act on githost** is recorded by the act itself. Merging a pull request,
+**A decision that is an action on githost** is recorded by the action itself. Merging a pull request,
 approving a review, approving a run from a fork: each is made with the decider's own
-credential, and the record is the act's own (the ref log, the review, the decision and its
+credential, and its record is that action's own (the ref log, the review, the decision and its
 events). There's no extra file to keep.
 
 Where githost asks someone for such a decision, they have three equal answers: approve, send
@@ -81,7 +81,7 @@ the argument is kept:
 
 ## What's planned
 
-- A `decisions:` place in `.githost/config`, so the Record tab can show decisions the way it
+- A `decisions:` key in `.githost/config`, so the Record tab can show decisions the way it
   shows status and plans. A `decisions:` key today only earns a config warning; no view reads it.
 - **A decision file with its options in front matter.** A lead writes the question as a file:
   what's asked, the options, its recommendation. The person answers with one tap in a view, and

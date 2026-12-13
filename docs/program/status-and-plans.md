@@ -21,8 +21,8 @@ notes they point to. They're the same files a person reads.
 
 | File | Where | What it holds |
 | --- | --- | --- |
-| `STATUS.md` (the `status:` place) | the root, and each project folder | where things stand now, in its first lines; what's next; anything a person needs to answer |
-| `PLAN.md` (the `plan:` place) | the root, and each project folder | the goal, the decisions behind the approach and why, the order of the work |
+| `STATUS.md` (named by `status:`) | the root, and each project folder | where things stand now, in its first lines; what's next; anything a person needs to answer |
+| `PLAN.md` (named by `plan:`) | the root, and each project folder | the goal, the decisions behind the approach and why, the order of the work |
 | notebooks, by subject | anywhere, often `projects/<name>/notebooks/` | the reasoning, measurements and dead ends a status leaves out |
 
 The names are yours: `.githost/config` says which files are the status and the plan (see
