@@ -7,7 +7,9 @@ order: 20
 # Repositories
 
 A repository is git, served over HTTP, with its history, branches, pull requests, issues and CI.
-For a program it's usually the record; it can hold any code too.
+Use it for your agents' workspace, not your code base: the plans, issues and decisions, and the notes,
+scripts and experiments agents write along the way. The code they ship usually lives somewhere else,
+and your plans and status link to it.
 
 ![A repository's front page](../shots/repo.webp)
 
