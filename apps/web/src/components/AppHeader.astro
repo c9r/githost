@@ -3,14 +3,17 @@
  * The global header. Wide (≥ 1012px): brand, the sections inline, search, create, notifications,
  * avatar. Narrow: the sections move into a navigation drawer behind the ☰ button, and search
  * becomes an icon. Every menu is a native <details>: keyboard-operable with no JavaScript.
- * Signed out, only the brand shows. On phones, signed in, the bar has no brand (the owner): menu,
- * the section's name, then the controls; home and the brand are the drawer's first item.
+ * Signed out (a public repository's pages): the brand, then Sign in (back to this page) and Get
+ * started; no search, create, notifications or avatar, which all need an account. On phones,
+ * signed in, the bar has no brand (the owner): menu, the section's name, then the controls; home
+ * and the brand are the drawer's first item.
  *
  * The unread dot reads `Astro.locals.unread` (set by middleware from platform's notifications
  * count; absent means no dot).
  */
 import { avatarMenu, createMenu, SECTIONS, type SectionKey } from "../lib/nav";
 import { dashboardPath, notificationsPath, repoSearchPath, searchPath } from "../lib/format";
+import Button from "./Button.astro";
 import Icon from "./Icon.astro";
 // The lockup: the curl-G (brand kit, curl H3 mirrored, trimmed to its ink, sized to the ascender) and the plain-ink wordmark, inline so each theme gets its own drawing.
 import lockupPaper from "../assets/brand/lockup.svg?raw";
@@ -64,6 +67,12 @@ const q = Astro.url.pathname === "/search" ? (Astro.url.searchParams.get("q") ??
           ))}
         </ul>
       </nav>
+    )}
+    {!me && (
+      <div class="app-header-tools signed-out">
+        <a class="signin-link" href={`/signin?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`}>Sign in</a>
+        <Button variant="primary" size="sm" href="/signin?join=1">Get started</Button>
+      </div>
     )}
     {me && (
       <div class="app-header-tools">
