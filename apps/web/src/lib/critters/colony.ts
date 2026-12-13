@@ -240,10 +240,11 @@ export type GroundOpts = Common & {
   ground?: string;
 };
 /** A person or an agent: one individual of the colony, alone in its round. Warm light for people, cool for agents. */
-export function individual(name: string, kind: Kind, mode: Mode, size: number, o: GroundOpts & { morph?: (typeof MORPHS)[number]; /** A faint ground tinted by kind (day 10–11%, night a lighter step), filling the shape: no outline. */ tint?: boolean; /** Default: round for a person, slab for an agent. */ shape?: 'round' | 'slab' } = {}) {
+export function individual(name: string, kind: Kind, mode: Mode, size: number, o: GroundOpts & { morph?: (typeof MORPHS)[number]; /** A faint ground tinted by kind, as faint by day as by night (about 4%), filling the shape: no outline. */ tint?: boolean; /** Default: round for a person, slab for an agent. */ shape?: 'round' | 'slab'; /** Night only. false skips the radial glow that fills the round, for a UI's own dark ground (githost's warm charcoal), where it reads as a tinted box. Default true. */ glow?: boolean } = {}) {
   const day = mode === 'day';
   const r = rng(hash(name + '/' + kind));
-  const id = o.id ?? idFor('individual', name, kind, mode, size, o.ground, o.morph, o.tint);
+  const id = o.id ?? (o.glow === false ? idFor('individual', name, kind, mode, size, o.ground, o.morph, o.tint, 'noglow') : idFor('individual', name, kind, mode, size, o.ground, o.morph, o.tint));
+  const glow = !day && o.glow !== false;
   // a second stream for the traits that tell neighbors apart (form, light count and place); it never disturbs the first
   const v = rng(hash(name + '/' + kind + '/traits'));
   const small = size < 28;
@@ -305,7 +306,7 @@ export function individual(name: string, kind: Kind, mode: Mode, size: number, o
   const side = Math.cos(sa) > 0 ? 1 : -1, sag = 6 + r() * 10, sc = day ? '#c9772f' : CREATURE.night.body;
   const stem = small ? '' : `<path d="M${f(-80 * side)},${f(cy - 30 - sag)} Q${f(-20 * side)},${f(cy - 4)} 0,${f(cy - 3)} T${f(80 * side)},${f(cy - 34 + sag)}" fill="none" stroke="${sc}" stroke-opacity=".55" stroke-width="1.7" stroke-linecap="round"/><path d="M0,${f(cy - 3)} L0,${f(cy + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="1.4"/>`;
   const ground = o.ground ?? (day ? CREATURE.day.ground : CREATURE.night.tile);
-  return `${svgOpen('0 0 100 100', size, o)}<defs><clipPath id="${id}c">${kind === 'agent' && o.shape !== 'round' ? '<rect width="100" height="100" rx="24"/>' : '<circle cx="50" cy="50" r="50"/>'}</clipPath>${blur(id + 'b', small ? 2.2 : 3).replace('-50%', '-80%').replace('-50%', '-80%').replace(/200%/g, '260%')}${day ? '' : `<radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${lc}" stop-opacity=".2"/><stop offset="1" stop-color="${lc}" stop-opacity="0"/></radialGradient>`}</defs><g clip-path="url(#${id}c)">${ground === 'none' ? '' : `<rect width="100" height="100" fill="${ground}"/>`}${o.tint ? `<rect width="100" height="100" fill="${day ? (kind === 'person' ? 'rgba(255,154,20,.11)' : 'rgba(20,174,230,.10)') : kind === 'person' ? 'rgba(255,214,160,.09)' : 'rgba(170,225,255,.08)'}"/>` : ''}${day ? '' : `<rect width="100" height="100" fill="url(#${id}r)"/>`}<g transform="translate(50,${f(small ? 50 : 54)}) rotate(${f(tilt)}) scale(${small ? 1.22 : 1.08})">${stem}${body}</g></g></svg>`;
+  return `${svgOpen('0 0 100 100', size, o)}<defs><clipPath id="${id}c">${kind === 'agent' && o.shape !== 'round' ? '<rect width="100" height="100" rx="24"/>' : '<circle cx="50" cy="50" r="50"/>'}</clipPath>${blur(id + 'b', small ? 2.2 : 3).replace('-50%', '-80%').replace('-50%', '-80%').replace(/200%/g, '260%')}${!glow ? '' : `<radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${lc}" stop-opacity=".2"/><stop offset="1" stop-color="${lc}" stop-opacity="0"/></radialGradient>`}</defs><g clip-path="url(#${id}c)">${ground === 'none' ? '' : `<rect width="100" height="100" fill="${ground}"/>`}${o.tint ? `<rect width="100" height="100" fill="${day ? (kind === 'person' ? 'rgba(255,154,20,.045)' : 'rgba(20,174,230,.04)') : kind === 'person' ? 'rgba(255,214,160,.09)' : 'rgba(170,225,255,.08)'}"/>` : ''}${!glow ? '' : `<rect width="100" height="100" fill="url(#${id}r)"/>`}<g transform="translate(50,${f(small ? 50 : 54)}) rotate(${f(tilt)}) scale(${small ? 1.22 : 1.08})">${stem}${body}</g></g></svg>`;
 }
 
 // ——— repositories and organizations ———

@@ -1010,7 +1010,7 @@ legend {
   gap: 3px;
   border-color: transparent;
   background: var(--bg-neutral);
-  color: var(--fg-muted);
+  color: var(--fg-agent); /* the kind's ink */
   font-weight: var(--fw-medium);
   border-radius: var(--radius-sm);
 }
@@ -1050,8 +1050,7 @@ legend {
 /* Critters (lib/critters): the creature is drawn by brand's kit, clipped round for a person and to a
    slab for an agent, in both moods; CSS shows the page's. Its ground is the mark's own box, barely
    distinct from the page, in the same shape. The letter stays, unseen, as the mark's baseline. */
-.mark.critter { position: relative; background: var(--critter-ground-agent); box-shadow: none; color: transparent; }
-.mark.critter.round { background: var(--critter-ground-person); }
+.mark.critter { position: relative; background: var(--critter-ground); box-shadow: none; color: transparent; }
 .mark.critter.square { border-radius: calc(var(--size) * 0.24); } /* spacing: the kit's slab (rx 24 of 100) */
 .mark.critter svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mark.critter .critter-l { visibility: hidden; }
@@ -1065,6 +1064,10 @@ legend {
 [data-scheme="light"] .mark.critter .cr-night { display: none; }
 [data-scheme="dark"] .mark.critter .cr-day { display: none; }
 [data-scheme="dark"] .mark.critter .cr-night { display: block; }
+
+/* A profile's kind label (ProfileLayout) in its kind's ink. */
+.kind-agent { color: var(--fg-agent); }
+.kind-person { color: var(--fg-person); }
 
 /* ---- Ref, Oid */
 .ref {
@@ -1093,6 +1096,13 @@ legend {
 }
 .ref > .octicon {
   align-self: center;
+}
+/* Blue means followable: a ref that links is follow-colored mono text, with no chip; one that
+   doesn't link keeps the neutral chip. */
+a.ref {
+  color: var(--fg-accent);
+  background: none;
+  padding: 0;
 }
 a.ref:hover {
   text-decoration: underline;
