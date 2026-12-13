@@ -203,6 +203,44 @@ describe("settling", () => {
     });
   });
 
+  it("unassigning yourself is a look: nothing to tell, and being assigned again is news", async () => {
+    const { login, run } = inbox();
+    // issues/store.ts record: the actor's own facets ride on its look (NotifySpec.look).
+    const self: NotifySpec = {
+      subject: ISSUE,
+      participants: [],
+      state: { now: {}, was: {} },
+      look: { now: { assigned: "0" }, was: { assigned: "1" } },
+    };
+    await run((sql) => {
+      deliverSlot(
+        sql,
+        d(login, "assign", 1, { assigned: "1" }, { assigned: "0" }),
+        T,
+        SETTLE,
+      );
+      expect(
+        lookSlot(
+          sql,
+          KEY,
+          stateFor(self, { state: self.look }, "acme:2", 2),
+          T + 1_000,
+        ),
+      ).toBeUndefined();
+      expect(fireDue(sql, T + 60_000)).toEqual([]);
+      expect(threads(sql)).toEqual([]);
+      deliverSlot(
+        sql,
+        d(login, "assign", 3, { assigned: "1" }, { assigned: "0" }),
+        T + 70_000,
+        SETTLE,
+      );
+      expect(fireDue(sql, T + 100_000).map((s) => s.change.text)).toEqual([
+        "assigned to you by ana",
+      ]);
+    });
+  });
+
   it("a look older than what's pending leaves the newer change pending", async () => {
     const { login, run } = inbox();
     await run((sql) => {
