@@ -1232,7 +1232,7 @@ try {
       expect(
         runner.dispatches.length === before + 1 &&
           d!.rerun?.runId === ci.done.runId &&
-          d!.rerun!.jobs?.join() === "test",
+          d!.rerun.jobs?.join() === "test",
         `dispatch ${JSON.stringify(d?.rerun)}`,
       );
       const c = await b.post(

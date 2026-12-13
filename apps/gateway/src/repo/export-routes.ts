@@ -180,12 +180,7 @@ export async function restoreRoutes(
         `body must be {columns, rows}, at most ${2 * PAGE_BYTES} bytes`,
       );
     return result(
-      await who.stub.restoreRows(
-        id,
-        arg,
-        b.columns as string[],
-        b.rows as unknown[][],
-      ),
+      await who.stub.restoreRows(id, arg, b.columns, b.rows as unknown[][]),
       (staged) => json({ staged }),
     );
   }
@@ -236,7 +231,7 @@ export async function restoreRoutes(
     if (sub === "complete" && m === "POST") {
       const b = await jsonBody(req, 1 << 20);
       const parts = Array.isArray(b?.parts)
-        ? (b!.parts as { partNumber: number; etag: string }[])
+        ? (b.parts as { partNumber: number; etag: string }[])
         : null;
       if (!parts?.length)
         return err(400, "body must be {parts: [{partNumber, etag}]}");

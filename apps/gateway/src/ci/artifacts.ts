@@ -839,11 +839,11 @@ export function artifactRoutes(h: ApiHelpers, R: string): Route[] {
     if (!obj) h.fail(404, "the artifact's archive is missing");
     const headers: Record<string, string> = {
       "content-type": "application/zip",
-      "content-length": String(obj!.size),
+      "content-length": String(obj.size),
       "content-disposition": `attachment; filename="${a.name.replace(/[^\x20-\x7e]|"/g, "_")}.zip"; filename*=UTF-8''${encodeURIComponent(a.name)}.zip`,
     };
     if (a.digest) headers["x-githost-digest"] = a.digest;
-    return new Response(obj!.body, { headers });
+    return new Response(obj.body, { headers });
   }
 
   async function remove(c: CiCtx): Promise<Response> {
@@ -863,10 +863,10 @@ export function artifactRoutes(h: ApiHelpers, R: string): Route[] {
     });
     const obj = await c.env.PACKS.get(r.key);
     if (!obj) h.fail(404, "this job wrote no summary");
-    return new Response(obj!.body, {
+    return new Response(obj.body, {
       headers: {
         "content-type": "text/markdown; charset=utf-8",
-        "content-length": String(obj!.size),
+        "content-length": String(obj.size),
       },
     });
   }

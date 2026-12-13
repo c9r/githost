@@ -56,7 +56,7 @@ export function collabCtxV3(c: V3Ctx): CollabCtx {
         // The repository's direct collaborators (bounded: accessInfo lists at most 500).
         const out = (i?.collaborators ?? []).map((g) => ({
           login: g.login,
-          kind: kindOf(g.type) as Kind,
+          kind: kindOf(g.type),
         }));
         const me = c.actor.name;
         if (me && !out.some((x) => x.login.toLowerCase() === me.toLowerCase()))

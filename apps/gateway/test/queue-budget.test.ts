@@ -307,10 +307,10 @@ describe("queue consumers: worst-case subrequests per invocation, held to fixed 
     }));
     // The POST is counted as production's global fetch is (src/budget.ts patches it).
     const used = await count(Q.hookDeliveries, msgs, (b, e, budget) =>
-      deliveryConsumer(b, e, (async () => {
+      deliveryConsumer(b, e, async () => {
         budget.spend("fetch hook");
         return new Response("ok");
-      }) as typeof fetch),
+      }),
     );
     hold(Q.hookDeliveries, used);
   });

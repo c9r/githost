@@ -102,7 +102,7 @@ export class Committer {
     };
     const edits = input.edits.map((e, i) => ({
       ...e,
-      content: contents[i] ? put(contents[i]!) : null,
+      content: contents[i] ? put(contents[i]) : null,
     }));
     const rawIndex = Object.entries(raw).map(([d, b]) => [d, ...put(b)]);
     const json = enc.encode(JSON.stringify({ ...input, edits, raw: rawIndex }));

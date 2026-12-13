@@ -819,7 +819,7 @@ function roleRules(
   item: Issue | Pull,
   reviews: PullReview[],
 ): Abilities {
-  const pull = "review_state" in item ? (item as Pull) : null;
+  const pull = "review_state" in item ? item : null;
   const admin =
     !!me && (me.admin || me.kind === "admin" || repo.role === "admin");
   const writer = admin || repo.role === "writer";

@@ -80,7 +80,7 @@ function linkText(t: string, r: Resolved): string {
       .map((m, k) => (m ? { m, k } : null))
       .filter((x) => x !== null);
     if (!hits.length) break;
-    hits.sort((x, y) => x!.m.index - y!.m.index);
+    hits.sort((x, y) => x.m.index - y.m.index);
     const { m, k } = hits[0]!;
     let link: string | null = null;
     if (k === 0) {

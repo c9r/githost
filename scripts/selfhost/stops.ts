@@ -129,7 +129,7 @@ export function checkStops({
   if (floor && !isAncestor(floor, target.commit))
     return {
       ok: false,
-      message: downMessage(deployed!, target, deployed!.floor!.version),
+      message: downMessage(deployed, target, deployed.floor!.version),
     };
   for (const entry of stops) {
     const { stop, contract } = parseStop(entry);
@@ -148,7 +148,7 @@ export function checkStops({
       return {
         ok: false,
         message: downMessage(
-          deployed!,
+          deployed,
           target,
           contract ?? `the release after ${stop}`,
         ),

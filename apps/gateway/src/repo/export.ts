@@ -386,7 +386,7 @@ function scrub(table: string, cols: string[], row: unknown[]): unknown[] {
   const i = cols.indexOf("config");
   if (i < 0 || typeof row[i] !== "string") return row;
   try {
-    const c = JSON.parse(row[i] as string);
+    const c = JSON.parse(row[i]);
     if (c && typeof c === "object" && "secret" in c) {
       delete c.secret;
       row[i] = JSON.stringify(c);
@@ -604,8 +604,8 @@ export function restoreCommit(
       if (r.tbl === "sqlite_sequence") {
         sql.exec(
           "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
-          vals[cols.indexOf("name")] as string,
-          vals[cols.indexOf("seq")] as number,
+          vals[cols.indexOf("name")],
+          vals[cols.indexOf("seq")],
         );
         continue;
       }
@@ -681,7 +681,7 @@ export function restoreCommit(
           if (cols.includes(c))
             sql.exec(
               `UPDATE access_meta SET ${q(c)} = ?`,
-              vals[cols.indexOf(c)] as SqlStorageValue,
+              vals[cols.indexOf(c)],
             );
       }
     }

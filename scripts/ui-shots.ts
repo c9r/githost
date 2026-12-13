@@ -556,7 +556,7 @@ try {
     };
     for (const theme of THEMES)
       for (const width of WIDTHS) {
-        const ctx = await browser!.newContext({
+        const ctx = await browser.newContext({
           viewport: { width, height: width < 600 ? 844 : 900 },
           colorScheme: theme,
           reducedMotion: "reduce",

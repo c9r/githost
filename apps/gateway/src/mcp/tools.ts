@@ -77,9 +77,7 @@ export function toolResult(
 
 const REPO = /^([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9._-]+)$/;
 const str = (a: Args, k: string): string | undefined =>
-  typeof a[k] === "string" && (a[k] as string) !== ""
-    ? (a[k] as string)
-    : undefined;
+  typeof a[k] === "string" && a[k] !== "" ? a[k] : undefined;
 const int = (
   a: Args,
   k: string,
@@ -376,7 +374,7 @@ const listTree: Tool = {
       return failed(status, data, "list_tree");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(data as object),
+      ...data,
       page: `${ctx.links}${r.page}/tree${qs({ ref: str(a, "ref"), path: cleanPath(str(a, "path")) || undefined })}`,
     });
   },
@@ -509,7 +507,7 @@ const pullRequest: Tool = {
       return failed(status, data, "pull_request");
     const r = repoOf(a) as Exclude<ReturnType<typeof repoOf>, string>;
     return toolResult(false, {
-      ...(data as object),
+      ...data,
       page: `${ctx.links}${r.page}/pull/${a.number as number}`,
     });
   },
@@ -777,7 +775,7 @@ const commitFiles: Tool = {
     return toolResult(
       false,
       {
-        ...(data as object),
+        ...data,
         page: `${ctx.links}${r.page}/commit/${d.commit?.sha ?? ""}`,
       },
       `committed ${d.commit?.sha ?? ""}`,

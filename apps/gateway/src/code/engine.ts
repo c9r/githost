@@ -71,7 +71,7 @@ export function resolveRef(
   // Abbreviated commit ids that a ref points at (refs only: no object lookup here).
   if (/^[0-9a-f]{7,39}$/.test(ref)) {
     const hits = new Set(
-      s.refs.map((x) => x.peeled ?? x.oid).filter((o) => o.startsWith(ref!)),
+      s.refs.map((x) => x.peeled ?? x.oid).filter((o) => o.startsWith(ref)),
     );
     const [oid] = hits;
     if (hits.size === 1 && oid !== undefined) return { ref, oid };

@@ -253,8 +253,8 @@ export function reviewCheck(
 export function decisionDbOf(db: Db): DecisionDb {
   return {
     sql: db.sql,
-    emit: (a, t, d, at) => db.emit(a as never, t, d, at),
-    timeline: (a, n, e, d, now) => issueTimeline(db, a as never, n, e, d, now),
+    emit: (a, t, d, at) => db.emit(a, t, d, at),
+    timeline: (a, n, e, d, now) => issueTimeline(db, a, n, e, d, now),
   };
 }
 
@@ -351,7 +351,7 @@ export function withdrawReview(
     db.sql.exec(
       "UPDATE decisions SET state = 'taken_back', updated_at = ? WHERE id = ?",
       now,
-      r.id as number,
+      r.id,
     );
     const d = getDecision(db.sql, r.id as number)!;
     emitDecision(
@@ -596,7 +596,7 @@ function emitDecision(
           url: `/api/v3/repos/${a.repo}/actions/runs/${d.subject}`,
         }
       : {
-          type: subjectType as "Issue" | "PullRequest",
+          type: subjectType,
           number: d.subject,
           title: d.title,
         };

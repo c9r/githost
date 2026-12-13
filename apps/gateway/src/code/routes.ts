@@ -221,8 +221,8 @@ export function parseRanges(v: string | null): [number, number][] | null {
     const m =
       /^(\d+)(?:-(\d+))?$/.exec(r.trim()) ??
       fail(400, "ranges must look like 1-10,20-30");
-    const a = Number(m![1]);
-    const b = m![2] ? Number(m![2]) : a;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
     return a >= 1 && b >= a
       ? ([a, b] as [number, number])
       : fail(400, "ranges are 1-based, start <= end");

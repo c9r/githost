@@ -3,15 +3,12 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { resolveRef } from "../src/code/engine";
-import type { Repo } from "../src/repo";
 
 const hex = (i: number) => i.toString(16).padStart(40, "0");
 
 describe("Repo.stateFor", () => {
   it("resolves every kind of name as the full state does, holding only the rows it needs", async () => {
-    const stub = env.REPO.get(
-      env.REPO.idFromName("statefor"),
-    ) as DurableObjectStub<Repo>;
+    const stub = env.REPO.get(env.REPO.idFromName("statefor"));
     await runInDurableObject(stub, (_o, state) => {
       const sql = state.storage.sql;
       for (let i = 0; i < 100_000; i++)

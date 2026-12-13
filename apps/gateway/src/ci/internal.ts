@@ -84,7 +84,7 @@ async function jsonBody(
 }
 
 const out = (v: unknown, ok = 200) =>
-  isErr(v) ? bad((v as CiError).$error, (v as CiError).message) : json(v, ok);
+  isErr(v) ? bad(v.$error, v.message) : json(v, ok);
 
 const STATUSES = ["queued", "in_progress", "completed"];
 const isTime = (v: unknown) =>
@@ -251,7 +251,7 @@ export async function ciInternal(
       "event",
       "actor",
     ])
-      if (typeof v[k] !== "string" || !(v[k] as string).length)
+      if (typeof v[k] !== "string" || !v[k].length)
         return bad(400, `${k} is required`);
     if (!/^[0-9a-f]{40}$/.test(v.sha as string))
       return bad(400, "sha must be a commit id");

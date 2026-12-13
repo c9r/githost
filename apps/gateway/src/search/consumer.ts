@@ -9,7 +9,7 @@
 import { budgetOf, engineFetch } from "../budget";
 import { repoStub } from "../env";
 import type { EngineCommit } from "./meta";
-import type { CommitWalk, Manifest, Segment } from "./repo";
+import type { Manifest, Segment } from "./repo";
 import { type IndexMessage, work } from "./message";
 import { type SearchEnv, repoFullName } from "./seam";
 
@@ -113,7 +113,7 @@ export async function walkCommits(env: SearchEnv, repo: string): Promise<void> {
   const stub = repoStub(env, repoFullName(repo));
   const [st, walk0] = await Promise.all([stub.stateFor([]), stub.commitWalk()]);
   const tip = tipOf(st);
-  let walk = walk0 as CommitWalk;
+  let walk = walk0;
   for (let i = 0; i < LOG_PAGES; i++) {
     if (!walk.walkTip) {
       if (!tip || tip === walk.indexedTip) return;
