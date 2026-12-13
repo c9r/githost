@@ -636,6 +636,38 @@ export function listPulls(
   };
 }
 
+/**
+ * The pull requests associated with commit `sha` (GET …/commits/:sha/pulls): those that landed as
+ * it (merged_oid: the merge commit, the squash commit, or a rebase's tip) and the open ones whose
+ * head it is, newest first. Two indexed lookups (reviews_merged_oid, reviews_head) under one
+ * UNION, so the cost doesn't grow with the repository's pull requests.
+ */
+export function commitPulls(
+  sql: SqlStorage,
+  sha: string,
+  p: { page: number; perPage: number },
+  load: (rows: { number: number }[]) => IssueData[],
+): { items: PullData[]; total: number } {
+  const ids = `SELECT id FROM reviews WHERE merged_oid = ? UNION SELECT id FROM reviews WHERE head = ? AND state NOT IN ('merged', 'closed')`;
+  const rows = sql
+    .exec<Raw<PullRow>>(
+      `SELECT ${PULL_COLS} FROM ${REVIEW_FROM} WHERE r.id IN (${ids}) ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+      sha,
+      sha,
+      p.perPage,
+      (p.page - 1) * p.perPage,
+    )
+    .toArray()
+    .map((r) => parseRow<PullRow>(r));
+  const total = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM (${ids})`, sha, sha)
+    .one().n;
+  return {
+    items: pullData(sql, rows, load(rows.map((r) => ({ number: r.id })))),
+    total,
+  };
+}
+
 // ---- opening and updating ----
 
 export interface Open {
