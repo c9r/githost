@@ -484,9 +484,11 @@ export async function run(t: Helpers) {
         to: kim.name,
         note: "kim owns naming",
       });
+      // The notification is the event: it reaches kim through the events, notify and deliver
+      // queues, which a loaded gate shares with every suite, so the ceiling is a minute, not 15 s.
       const t0 = Date.now();
       let got: Notification | undefined;
-      while (Date.now() - t0 < 15000 && got === undefined) {
+      while (Date.now() - t0 < 60_000 && got === undefined) {
         const ns = await ok<Notification[]>(
           "GET",
           "/api/v3/notifications?all=true",
@@ -498,7 +500,10 @@ export async function run(t: Helpers) {
         );
         if (got === undefined) await new Promise((r) => setTimeout(r, 300));
       }
-      expect(got !== undefined, "kim's notification");
+      expect(
+        got !== undefined,
+        `kim's notification, not after ${Date.now() - t0} ms`,
+      );
       const tl = await ok<TimelineEvent[]>(
         "GET",
         `${V}/issues/${pr}/timeline`,

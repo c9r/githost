@@ -463,19 +463,16 @@ export async function overlap(t: Helpers) {
         /remote: src\/geo\.ts is also changed by /.test(out),
         `bot2's push: ${out}`,
       );
-      const rows = await ok<Hit[]>(
-        "GET",
-        `${V}/overlaps?ref=bot2/fix`,
-        as(pia),
-      );
-      expect(
-        rows.some(
-          (h) =>
-            h.branch === "bot/fix" &&
-            h.agent.login === botLogin &&
-            h.on_behalf_of?.login === ana.name,
-        ),
-        `bot2/fix's overlaps: ${JSON.stringify(rows.map((h) => h.branch))}`,
+      // bot2/fix's own paths are indexed by the Repo DO's alarm after the push, so its overlaps
+      // appear when that runs: under a loaded gate, not yet at the push's return.
+      const ofBot = (h: Hit) =>
+        h.branch === "bot/fix" &&
+        h.agent.login === botLogin &&
+        h.on_behalf_of?.login === ana.name;
+      await poll(
+        () => ok<Hit[]>("GET", `${V}/overlaps?ref=bot2/fix`, as(pia)),
+        (rows) => rows.some(ofBot),
+        "bot2/fix's overlaps name bot/fix for ana",
       );
       const pair = (e: FeedEvent) =>
         e.type === "collab.overlap" &&
@@ -498,6 +495,13 @@ export async function overlap(t: Helpers) {
         ev[0]?.notify.participants.map((p) => p.login).sort(),
         [botLogin, bot2Login].sort(),
         "both agents are told, and only they",
+      );
+      // Nothing for ana is an absence, so wait for the event's delivery first: once bot2's thread is
+      // in, the event has gone through the notify queues, and anything it meant for ana with it.
+      await poll(
+        () => inbox(bot2),
+        (l) => overlapThread("bot2/fix")(l) !== undefined,
+        "bot2's collab.overlap thread",
       );
       const mine = (
         await ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(ana))
