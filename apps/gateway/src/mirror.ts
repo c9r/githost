@@ -39,6 +39,12 @@ export interface MirrorTable {
    * both). Its entry stays, because the prune cursor names a table by its place in the list.
    */
   retired?: true | undefined;
+  /**
+   * Drained ahead of every other table's keys, so no backlog (a migration's re-queue, a remirror)
+   * holds them back: a read that trusts D1's copy for something a write takes away (sign-in reads
+   * identities from D1, so an unlink must reach it first).
+   */
+  first?: true | undefined;
 }
 
 export const MIRROR_KEYS = 500;
@@ -342,12 +348,29 @@ export class Mirror {
     bookmark: string | null;
   }> {
     const sql = this.ctx.storage.sql;
-    const page = sql
-      .exec<{ n: number; tbl: string; k: string }>(
-        "SELECT n, tbl, k FROM mirror_outbox ORDER BY n LIMIT ?",
-        MIRROR_KEYS,
-      )
-      .toArray();
+    // The `first` tables' keys, in order, then everyone's (the outbox's (tbl, k) index finds them).
+    const first = this.tables
+      .filter((t) => t.first === true && t.retired !== true)
+      .map((t) => t.name);
+    const ahead =
+      first.length > 0
+        ? sql
+            .exec<{ n: number; tbl: string; k: string }>(
+              "SELECT n, tbl, k FROM mirror_outbox WHERE tbl IN (SELECT value FROM json_each(?)) ORDER BY n LIMIT ?",
+              JSON.stringify(first),
+              MIRROR_KEYS,
+            )
+            .toArray()
+        : [];
+    const page =
+      ahead.length > 0
+        ? ahead
+        : sql
+            .exec<{ n: number; tbl: string; k: string }>(
+              "SELECT n, tbl, k FROM mirror_outbox ORDER BY n LIMIT ?",
+              MIRROR_KEYS,
+            )
+            .toArray();
     if (page.length === 0) return { empty: true, bookmark: null };
     await this.ready();
     // Writes go to the primary whatever the session; the session gives the write's bookmark.

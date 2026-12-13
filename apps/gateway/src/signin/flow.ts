@@ -37,7 +37,8 @@ import {
   type ProviderId,
 } from "./providers";
 import { safeNext } from "./next";
-import { registryWrite } from "../registry-client";
+import { registryWrite, signinUnchanged } from "../registry-client";
+import type { SignInResolved } from "../registry";
 import { randomToken, seal, sha256b64url, unseal } from "./seal";
 
 const FLOW_COOKIE = "githost_signin";
@@ -367,7 +368,13 @@ async function callback(
   // The claim code was checked at the start; again here, in case it was rotated or removed since.
   if (claim && !(await claimCurrent(env, flow.c)))
     return redirect(errorPage("claim", "code"), [done]);
-  const r = await registryWrite(env, (g) => g.signinResolve(ext, { claim }));
+  // A returning sign-in with nothing to record reads D1 alone: the Registry is written only when
+  // something changes (a new identity, a claim, a day-old stamp, a new email).
+  const known = claim ? null : await signinUnchanged(env.DB_ACCOUNTS, ext);
+  const r: SignInResolved =
+    known !== null
+      ? { login: known, claimed: false }
+      : await registryWrite(env, (g) => g.signinResolve(ext, { claim }));
   if (r.login !== null) {
     if (claim && !r.claimed)
       return redirect(errorPage("claim", "claimed"), [done]);

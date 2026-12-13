@@ -351,6 +351,45 @@ export async function signinSettings(
   });
 }
 
+/** How long a sign-in leaves its identity's lastUsedAt before stamping it again: a day. */
+export const LAST_USED_STEP_MS = 86_400_000;
+
+/**
+ * A returning sign-in that needs no write: its identity is in D1, used within LAST_USED_STEP_MS,
+ * and the provider's email (if it sent one) is the one recorded. The login, or null when the
+ * Registry must answer (a new identity, a stale stamp, a changed email, or no copy yet). One D1
+ * query on the primary, which every Registry write reaches before it returns (each awaits its
+ * mirror's flush), so a link or unlink just made is already there.
+ */
+export async function signinUnchanged(
+  db: D1Database,
+  ext: Pick<SignIn.External, "provider" | "issuer" | "subject" | "email">,
+  now = Date.now(),
+): Promise<string | null> {
+  try {
+    const row = await db
+      .withSession("first-primary")
+      .prepare(
+        "SELECT login, email, lastUsedAt FROM SignInIdentity WHERE provider = ? AND issuer = ? AND subject = ?",
+      )
+      .bind(ext.provider, ext.issuer, ext.subject)
+      .first<{
+        login: string;
+        email: string | null;
+        lastUsedAt: number | null;
+      }>();
+    if (row === null) return null;
+    if (row.lastUsedAt === null || now - row.lastUsedAt >= LAST_USED_STEP_MS)
+      return null;
+    if (ext.email !== null && ext.email !== row.email) return null;
+    return row.login;
+  } catch (e) {
+    // The Registry hasn't made DB_ACCOUNTS's tables yet: the Registry answers.
+    if (/no such table/i.test(errorText(e))) return null;
+    throw e;
+  }
+}
+
 /** A person's linked identities from D1's copy, oldest first (the Registry's until the copy is marked mirrored). One D1 batch. */
 export async function signinIdentities(
   env: Parameters<typeof registry>[0],
