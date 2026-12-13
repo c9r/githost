@@ -6,9 +6,9 @@ order: 5
 
 # How long githost keeps things
 
-This page is for whoever runs an instance: what GitHost keeps, for how long, and how you'll see a store growing before it's full.
+This page is for whoever runs an instance: what githost keeps, for how long, and how you'll see a store growing before it's full.
 
-Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anything that grows forever eventually fills its object. So GitHost follows one rule:
+Each Durable Object's storage, and each D1 database, holds at most 10 GB. Anything that grows forever eventually fills its object. So githost follows one rule:
 
 - **The record of who did what, and the work itself, are kept forever.** That covers the ref log and its attribution, issues, pull requests, reviews, comments, releases, and run records.
 - **What only notifies or helps debug expires.** When it's gone, the answer says so. Nothing goes silently missing.
