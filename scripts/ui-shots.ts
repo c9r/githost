@@ -87,6 +87,12 @@ const settleModule = "../tests/ui/settle.ts";
 interface PageElement {
   style: { position: string };
   scrollIntoView(o: { block: string }): void;
+  getBoundingClientRect(): {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  };
 }
 interface PageImage {
   src: string;
@@ -134,6 +140,7 @@ declare const document: {
   createElement(tag: "canvas"): PageCanvas;
 };
 declare const Image: { new (): PageImage };
+declare const scrollTo: (x: number, y: number) => void;
 declare const requestAnimationFrame: (cb: () => void) => number;
 declare const getComputedStyle: (el: PageElement) => { position: string };
 
@@ -889,7 +896,7 @@ try {
           )) {
             const clip = await page.evaluate(
               ({ el, pad, width }) => {
-                window.scrollTo(0, 0);
+                scrollTo(0, 0);
                 const boxes = [...document.querySelectorAll(el)].map((e) =>
                   e.getBoundingClientRect(),
                 );
