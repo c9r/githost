@@ -759,8 +759,8 @@ What is checked, and where:
   tokens' contrast pairs (text 4.5:1, controls and focus ring 3:1, `apps/web/test/contrast.test.ts`);
   a visible focus indicator on every stop of the first 30 Tabs and on the skip link; pressed
   buttons keep 4.5:1 text. Run `pnpm test:web` with `$PROGRAM_BROWSER` set before landing UI changes.
-- **No sideways scrolling:** no page is wider than its viewport, on the gate's pages at both widths
-  and, with `--all-pages`, on every page in `scripts/ui-pages.ts` (`tests/ui/rule.ts`
+- **No sideways scrolling:** no page is wider than its viewport, on every page in `scripts/ui-pages.ts`
+  at both widths (`tests/ui/rule.ts`
   `overflowRule`, which names the deepest elements past the edge). `pnpm test:web` checks it too.
 - **Things on their line** (`tests/ui/rule.ts` `baselineRule`, measured from Range rects and the
   fonts' metrics): text in a sentence shares the line's baseline, and a box beside text sits on
@@ -782,36 +782,18 @@ pages), `pnpm ui:rule --only needs-you,pull`, or `pnpm ui:rule --paths /pulls,/a
 (any paths, on the seeded host); `--rule baseline` or `--rule overflow` runs one; `--debug` lists
 every measurement, passing or not. It serves and seeds, then reads the DOM: no captures.
 
-### The UI gate: visual regressions and layout defects (`pnpm test:ui`)
+### The UI gate: layout defects on every page (`pnpm test:ui`)
 
-`pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.ts`); `pnpm test:ui` runs it alone
-(`--only ui,code` for some pages). It serves githost, seeds it with `scripts/seed-demo.ts` and
-`seed-ci.ts` at a fixed `SEED_NOW` (2026-12-01 12:00 UTC: commit ids and every recorded time
-repeat run to run), signs in as the seeded admin and, for /-/ui, the Overview, a PR's conversation
-and files, the Code tab, a pull request list, Actions, notifications and settings, light and dark,
-1440 and 390:
-
-1. **Visual diff.** A full-page shot at 1x, compared with `tests/ui/baselines/<page>.<theme>.<width>.png`
-   (pixelmatch, exact colors (threshold 0), anti-aliased pixels ignored, 0 differing pixels allowed apart from isolated raster noise: clusters of ≤ 3 pixels each ≤ 16 off) on full pages stitched from viewport-height strips. Before the
-   shot, relative times are read at `SEED_NOW`, the serve's port, commit ids and a running job's
-   elapsed time are fixed (`tests/ui/shoot.ts` `normalize`), and text is drawn without smoothing:
-   same layout and glyphs, no anti-aliasing noise, PNGs five times smaller. A failure prints, per
-   page, the number of pixels and the paths of `<page>.diff.png` (red: what changed), `.actual.png`
-   and `.baseline.png` (in `ui-diff/` beside the gate's logs, or a temp dir run alone).
-2. **Layout defects.** On the same page views, the overflow check as the page loads, then, with
-   every `<details>` open (menus, the phone drawer), the line checks above. With `--all-pages` (as
-   `pnpm test:ui` and the gate run it), every other page in `scripts/ui-pages.ts` must load with
-   its expected status and fit its width: add a new page there. A failure names page, theme, width
-   and the element, e.g. `pulls (/acceptance/atlas/pulls) light 390: 512px wide in a 390px viewport`
-   followed by the elements past the edge.
-3. **Self-test.** Every run first proves itself on fixtures (`tests/ui/selftest.ts`): a name 3px
-   low, a ref whose ellipsis box drops its baseline, and a mark, count and icon 3px off their text
-   must fail the line checks while a clean line passes; a page wider than its viewport must fail
-   the overflow check, with the element named, while clean controls pass; a box moved 1px and a
-   faint background change must fail the diff; a planted late raster (text drawn after the first
-   frame) must be retaken and come out complete; and a page that changes after every frame must
-   fail the capture. `pnpm test:ui --plant shift|baseline|overflow` plants one of these in every
-   real page to see a failing run.
+`pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.ts --rule all --every-page`); `pnpm test:ui`
+runs it alone. It serves githost, seeds it with `scripts/seed-demo.ts` and `seed-ci.ts` at a fixed
+`SEED_NOW`, signs in as the seeded admin and opens every page `scripts/ui-pages.ts` lists, light and
+dark, 1440 and 390. Each must answer its expected status and pass the checks in the DOM: the overflow
+check as the page loads, then, with every `<details>` open, the line checks and the inset rule above.
+A failure names page, theme, width and the element. It compares no pixels and takes no images, so a
+visual change costs no retake and no commit of images: look at your pages with `pnpm ui:shots`, and
+prove a refactor moves nothing with `pnpm ui:same` (below). `pnpm test:ui --plant baseline|overflow`
+plants a violation in every page to see a failing run. web's `apps/web/test/ui.test.ts` runs axe
+(WCAG 2.2 AA) on its pages at 1440 and 390, light and dark.
 
 **Captures and the owner's display.** `Page.captureScreenshot` makes Chromium take a macOS
 "Capturing" display-sleep assertion for its duration (`WebContentsImpl::IncrementCapturerCount` with
@@ -834,8 +816,7 @@ the flakes a loaded machine makes are handled inside one run, never by rerunning
   the second time.
 - *A screencast that sends nothing* is restarted once.
 
-A run prints `ui: N captures (F frames, R retaken until two agreed)`. `ui` also runs in
-gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
+`ui` runs in gate:quick only when the change touches `apps/web`, `tests/ui` or the seeds, and otherwise passes as
 "skipped". `node tests/ui/run.ts --dry-run` prints the plan with no browser. In gate:quick, `web`'s
 in-browser axe pass and `unit`'s in-browser checks (axe and keyboard, in the platform browser) run only
 when the change touches `apps/web`, `tests/web` or `tests/ui`; otherwise no Chrome starts
@@ -860,11 +841,5 @@ always returns to your branch), and before shooting it opens every open pull req
 lists show mergeability as last computed. It takes about twenty minutes a tree: run it under a
 time bound.
 
-**When your change moves pixels on purpose** (tokens, components, a page): run
-`pnpm ui:baselines` (it rewrites only the PNGs whose pixels changed and removes ones no page makes),
-open the changed PNGs (`git status tests/ui/baselines`), and commit them in the same commit as the
-change, saying in the message which pages moved and why. Reviewers see the before and after in the
-diff. Baselines come from the platform browser (`$PROGRAM_BROWSER`; `manifest.json` records its
-version, and a check on another version warns); shoot them on this machine, never by hand. A new key
-page: add it to `PAGES` in `tests/ui/run.ts` and run `pnpm ui:baselines`. They cost ~4 MB in
-the tree, and each refresh adds only the pages that changed to the history.
+**When your change moves pixels on purpose** (tokens, components, a page): there is nothing to
+retake. Look at the pages it moves (`pnpm ui:shots`) and show them in your report.

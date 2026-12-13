@@ -28,6 +28,8 @@ const playwright = () =>
 // What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
 interface PageElement {
   open: boolean;
+  tagName: string;
+  children: Iterable<PageElement>;
 }
 interface AxeNode {
   target: string[];
@@ -48,7 +50,10 @@ declare const document: {
     forEach(cb: (el: PageElement) => void): void;
   };
 };
-declare const getComputedStyle: (el: unknown) => { outlineStyle: string };
+declare const getComputedStyle: (el: unknown) => {
+  outlineStyle: string;
+  position: string;
+};
 declare const axe: {
   run(context: unknown, options: object): Promise<AxeResult>;
 };
@@ -577,10 +582,11 @@ void describe("in a browser", () => {
 
   async function signedIn(
     colorScheme: "light" | "dark",
+    width = 1280,
   ): Promise<BrowserContext> {
     const ctx = await browser!.newContext({
       colorScheme,
-      viewport: { width: 1280, height: 900 },
+      viewport: { width, height: width < 600 ? 844 : 900 },
     });
     const url = new URL(base);
     await ctx.addCookies([
@@ -595,61 +601,76 @@ void describe("in a browser", () => {
     return ctx;
   }
 
-  for (const scheme of ["light", "dark"] as const) {
-    void test(`every page is axe-clean (${scheme})`, async (t) => {
-      if (!browser) return t.skip(browserError);
-      const ctx = await signedIn(scheme);
-      const page = await ctx.newPage();
-      const failures: string[] = [];
-      for (const [path, heading] of PAGES) {
-        // "load", not "networkidle": the activity island long-polls, so the network is never idle.
-        await page.goto(base + path, { waitUntil: "load" });
-        const h1 = (await page.locator("h1").first().innerText()).trim();
-        if (!h1.includes(heading))
-          failures.push(`${path}: h1 is "${h1}", expected "${heading}"`);
-        // Open collapsed content so it's audited too.
-        await page.evaluate(() =>
-          document.querySelectorAll("details").forEach((d) => (d.open = true)),
-        );
-        await page.addScriptTag({ content: axeSource });
-        const result = await page.evaluate(
-          (off: string[]) =>
-            // eslint-disable-next-line no-undef
-            axe.run(document, {
-              runOnly: {
-                type: "tag",
-                values: [
-                  "wcag2a",
-                  "wcag2aa",
-                  "wcag21a",
-                  "wcag21aa",
-                  "wcag22aa",
-                  "best-practice",
-                ],
-              },
-              rules: Object.fromEntries(
-                off.map((id) => [id, { enabled: false }]),
-              ),
-            }),
-          AXE_OFF,
-        );
-        for (const v of result.violations)
-          failures.push(
-            `${path} [${scheme}] ${v.id} (${v.impact}): ${v.help}\n    ${v.nodes
-              .slice(0, 3)
-              .map(
-                (n) =>
-                  n.target.join(" ") +
-                  " — " +
-                  n.failureSummary.replace(/\n/g, " "),
-              )
-              .join("\n    ")}`,
+  // A desktop and a phone: target size and reflow faults often show at one width only.
+  for (const scheme of ["light", "dark"] as const)
+    for (const width of [1280, 390]) {
+      void test(`every page is axe-clean (${scheme}, ${width})`, async (t) => {
+        if (!browser) return t.skip(browserError);
+        const ctx = await signedIn(scheme, width);
+        const page = await ctx.newPage();
+        const failures: string[] = [];
+        for (const [path, heading] of PAGES) {
+          // "load", not "networkidle": the activity island long-polls, so the network is never idle.
+          await page.goto(base + path, { waitUntil: "load" });
+          const h1 = (await page.locator("h1").first().innerText()).trim();
+          if (!h1.includes(heading))
+            failures.push(`${path}: h1 is "${h1}", expected "${heading}"`);
+          // Open collapsed content so it's audited too. An overlay (a menu or picker whose panel is
+          // positioned over the page) opens alone in use and covers what's under it by design;
+          // opened all at once they'd cover each other's neighbors, so those close again (their
+          // markup is audited in jsdom above).
+          await page.evaluate(() => {
+            const all: PageElement[] = [];
+            document.querySelectorAll("details").forEach((d) => all.push(d));
+            for (const d of all) d.open = true;
+            for (const d of all) {
+              const overlay = [...d.children].some(
+                (c) =>
+                  c.tagName !== "SUMMARY" &&
+                  ["absolute", "fixed"].includes(getComputedStyle(c).position),
+              );
+              if (overlay) d.open = false;
+            }
+          });
+          await page.addScriptTag({ content: axeSource });
+          const result = await page.evaluate(
+            (off: string[]) =>
+              // eslint-disable-next-line no-undef
+              axe.run(document, {
+                runOnly: {
+                  type: "tag",
+                  values: [
+                    "wcag2a",
+                    "wcag2aa",
+                    "wcag21a",
+                    "wcag21aa",
+                    "wcag22aa",
+                    "best-practice",
+                  ],
+                },
+                rules: Object.fromEntries(
+                  off.map((id) => [id, { enabled: false }]),
+                ),
+              }),
+            AXE_OFF,
           );
-      }
-      await ctx.close();
-      assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
-    });
-  }
+          for (const v of result.violations)
+            failures.push(
+              `${path} [${scheme} ${width}] ${v.id} (${v.impact}): ${v.help}\n    ${v.nodes
+                .slice(0, 3)
+                .map(
+                  (n) =>
+                    n.target.join(" ") +
+                    " — " +
+                    n.failureSummary.replace(/\n/g, " "),
+                )
+                .join("\n    ")}`,
+            );
+        }
+        await ctx.close();
+        assert.deepEqual(failures, [], `\n${failures.join("\n")}`);
+      });
+    }
 
   void test("keyboard: the first Tab reaches a visible skip link that moves focus to the content", async (t) => {
     if (!browser) return t.skip(browserError);
