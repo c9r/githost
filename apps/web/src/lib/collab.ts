@@ -349,8 +349,12 @@ export interface CommitProvenance {
 }
 /** An agent's owner as a row says it ("builder-7 for ines"), or undefined when it says nothing.
  * The built-in acceptance org owns every agent the battery makes: "for acceptance" tells no one anything. */
-export const shownOwner = (owner: string | null | undefined): string | undefined =>
-  owner === null || owner === undefined || owner === "acceptance" ? undefined : owner;
+export const shownOwner = (
+  owner: string | null | undefined,
+): string | undefined =>
+  owner === null || owner === undefined || owner === "acceptance"
+    ? undefined
+    : owner;
 /** Whom each agent that pushed acts for, by login (from a pull's provenance; 0 calls). */
 export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
   new Map<string, string>(
