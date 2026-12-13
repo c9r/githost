@@ -4350,10 +4350,10 @@ try {
         "done folds to its count",
       );
       expect(
-        /href="\/acceptance\/brd\/blob\?ref=main&(amp;)?path=launch%2Fissues%2Ftiles\.md"/.test(
+        /href="\/acceptance\/brd\/issues\/file\/launch\/issues\/tiles\.md"/.test(
           r.html,
         ) && /· web\s*<\/span>/.test(r.html),
-        `a card links its file, and one from below names its project: ${/href="[^"]*tiles[^"]*"/.exec(r.html)?.[0] ?? "no link"} ${/<span[^>]*>· [^<]*<\/span>/.exec(r.html)?.[0] ?? "no project"}`,
+        `a card opens its issue page, and one from below names its project: ${/href="[^"]*tiles[^"]*"/.exec(r.html)?.[0] ?? "no link"} ${/<span[^>]*>· [^<]*<\/span>/.exec(r.html)?.[0] ?? "no project"}`,
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
@@ -4529,6 +4529,90 @@ try {
           facts,
         ),
         `the status's facts: ${/Written by[\s\S]{0,900}?<\/p>/.exec(facts)?.[0].replace(/<[^>]*>/g, "") ?? "none"}`,
+      );
+
+      // An issue file's page: the issue it's part of, its children by state with how many are
+      // done, and, once its assignee closes it with a comment, that comment marked as their account.
+      await git(bw, "pull", "-q", "--rebase", bremote, "main");
+      writeFileSync(
+        join(bw, "launch", "issues", "goal.md"),
+        "---\nstate: doing\nassignees: [builder]\n---\n# Ship the docs\n\nA newcomer starts from them.\n\n## Done when\n\n- the start page exists\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "issues", "start.md"),
+        "---\nstate: done\nparent: goal.md\nassignees: [builder]\n---\n# Write the start page\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "issues", "shots.md"),
+        "---\nstate: todo\nparent: goal.md\nassignees: [ada]\n---\n# Take the screenshots\n",
+      );
+      writeFileSync(
+        join(bw, "launch", "issues", "stray.md"),
+        "---\nstate: todo\nparent: gone.md\n---\n# A stray\n",
+      );
+      await git(bw, "add", ".");
+      await git(bw, "commit", "-qm", "A goal and its children");
+      await git(bw, "push", "-q", bremote, "main");
+      const issue = "/acceptance/brd/issues/file/launch/issues/goal.md";
+      let g = await b.get(issue);
+      for (let i = 0; i < 40 && !g.html.includes("1 of 2 done"); i++) {
+        await new Promise((ok) => setTimeout(ok, 250));
+        g = await b.get(issue);
+      }
+      expect(
+        g.status === 200 &&
+          /<h1[^>]*>Ship the docs<\/h1>/.test(g.html) &&
+          g.html.includes("1 of 2 done") &&
+          g.html.includes(
+            'href="/acceptance/brd/issues/file/launch/issues/shots.md"',
+          ) &&
+          g.html.indexOf("Take the screenshots") <
+            g.html.indexOf("Write the start page") &&
+          />Done when</.test(g.html),
+        `the issue page: its title, its text, its children open first with how many are done: ${g.status}`,
+      );
+      const kid = await b.get(
+        "/acceptance/brd/issues/file/launch/issues/shots.md",
+      );
+      const stray = await b.get(
+        "/acceptance/brd/issues/file/launch/issues/stray.md",
+      );
+      expect(
+        /Part of\s*<a href="\/acceptance\/brd\/issues\/file\/launch\/issues\/goal\.md">Ship the docs<\/a>/.test(
+          kid.html,
+        ) &&
+          /launch\/issues\/gone\.md<\/code>\s*<span>\(not found\)/.test(
+            stray.html,
+          ),
+        "a child names the issue it's part of; a parent that isn't there reads as its path, not found",
+      );
+      const gv = await audit(issue, g.html);
+      expect(gv.length === 0, gv.join("\n    "));
+      const closed = await b.post(issue, {
+        markdown: "Landed the start page; timed it twice.",
+        action: "close",
+      });
+      let c = await b.get(closed.location ?? issue);
+      for (let i = 0; i < 40 && !c.html.includes("The assignee"); i++) {
+        await new Promise((ok) => setTimeout(ok, 250));
+        c = await b.get(issue);
+      }
+      expect(
+        closed.status === 303 &&
+          c.html.includes("Landed the start page") &&
+          /The assignee(&#39;|&#x27;|')s account/.test(c.html) &&
+          c.html.includes("githost ran no check named in") &&
+          c.html.includes("Reopen with comment"),
+        `closed with a comment by its assignee: that comment is their account, and Reopen is offered: ${closed.status} ${closed.location}`,
+      );
+      const cv = await audit(issue, c.html);
+      expect(cv.length === 0, cv.join("\n    "));
+      const fromBoard = await b.get(page);
+      expect(
+        fromBoard.html.includes(
+          'href="/acceptance/brd/issues/file/launch/issues/tiles.md"',
+        ),
+        "a card on the board opens its issue page",
       );
     },
   );

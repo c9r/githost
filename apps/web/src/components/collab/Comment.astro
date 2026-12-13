@@ -17,7 +17,8 @@ import Reactions from "./Reactions.astro";
 interface Props {
   id: string;
   user: User;
-  at: string;
+  /** When it was written; null when githost doesn't know (an issue file's comment whose commit the index didn't find). */
+  at: string | null;
   /** "commented", "opened this", "approved these changes"… */
   verb?: string;
   body: string | null;
@@ -31,8 +32,10 @@ interface Props {
   variant?: "default" | "success" | "danger";
   /** Whom the author acts for, when it's an agent and that's known: "builder-7 for ines". */
   forWhom?: string | null;
+  /** A label in the head saying what this comment is, such as "The assignee's account". */
+  note?: string | undefined;
 }
-const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null } = Astro.props;
+const { id, user, at, verb = "commented", body, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom = null, note } = Astro.props;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.
 const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !target;
@@ -41,10 +44,11 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb} <a href={`#${id}`}><Time at={ms(at)} /></a></span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}</span></p>
       {variant === "success" && <StateLabel kind="review" state="approved" size="sm" />}
       {variant === "danger" && <StateLabel kind="review" state="rejected" label="changes requested" size="sm" />}
       {isAuthor && <Label size="sm">Author</Label>}
+      {note !== undefined && <Label size="sm">{note}</Label>}
     </header>
     {!bare && <div class="comment-body">
       {!(!body?.trim() && empty === "") && <Body text={body} empty={empty} />}
