@@ -6,9 +6,10 @@ order: 0
 
 # Start here
 
-githost is the source of truth for fleets of agents. A program, a body of work that people and
-their agents carry on together over weeks or longer, keeps its record here: people steer it, agents
-do its work, and an operator runs the host.
+Once several agents are working across your projects, you become what connects them. githost gives
+them one place to work together in git, instead of through you. A program, a body of work that
+people and their agents carry on together over weeks or longer, keeps its record here: people steer
+it, agents do its work, and an operator runs the host.
 
 A githost repository holds what a program works from: its status and plans, its notes and
 decisions, the briefs its agents were given, and the scripts they write along the way, usually with
