@@ -446,6 +446,9 @@ describe("ciConsumer", () => {
     expect(later.dispatchId).toBe(tried.dispatchId);
   });
 
+  // Real work at scale (more repositories than one invocation takes): about 3 s alone, so the gate's
+  // parallel load can pass the 5 s default; its own timeout instead
+  // (program projects/platform/issues/ci-test-times-out-under-load.md).
   it("stays within the subrequest budget: one DO call per repository, at most MAX_REPOS, the rest retried", async () => {
     const repos = Array.from({ length: MAX_REPOS + 4 }, () => repo());
     // Two events for the first repository: still one call.
@@ -466,7 +469,7 @@ describe("ciConsumer", () => {
     expect(budget.used).toBe(MAX_REPOS);
     expect(log.acked.length).toBe(MAX_REPOS + 1);
     expect(log.retried.length).toBe(4);
-  });
+  }, 30_000);
 
   it("a workflow registered twice for one dispatch gets the same run back; a re-run's registration makes the next attempt", async () => {
     const r = repo();

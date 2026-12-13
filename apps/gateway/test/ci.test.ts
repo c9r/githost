@@ -1048,45 +1048,56 @@ describe("approval for runs from forks", () => {
     r.approval === "required" &&
     Object.keys(r.jobIds).length === 0;
 
-  it("who waits, decided live from this repository's grants: readers and outsiders do; the owner and direct writers don't", async () => {
-    expect(held((await forkRun(fresh(), PR)).reg)).toBe(true);
-    expect(held((await forkRun(fresh(), PR, [["mallory", "read"]])).reg)).toBe(
-      true,
-    );
-    expect(
-      held((await forkRun(fresh(), PR, [["mallory", "triage"]])).reg),
-    ).toBe(true);
-    expect(held((await forkRun(fresh(), PR, [["mallory", "write"]])).reg)).toBe(
+  // One case each (each a fresh Repo DO and a run, about 300 ms): together they took 3 s of one
+  // case's 5 s, and timed out under the gate's parallel load (projects/platform/issues/
+  // ci-test-times-out-under-load.md).
+  const { fork: _fork, ...SAME_REPO } = PR;
+  it.each<
+    [
+      string,
+      NonNullable<Dispatch["pr"]> & { association?: string },
+      [string, Role][],
+      boolean,
+    ]
+  >([
+    ["an outsider waits", PR, [], true],
+    ["a reader waits", PR, [["mallory", "read"]], true],
+    ["triage waits", PR, [["mallory", "triage"]], true],
+    ["a direct writer doesn't", PR, [["mallory", "write"]], false],
+    [
+      "maintain doesn't, whatever the login's case",
+      PR,
+      [["Mallory", "maintain"]],
       false,
-    );
-    expect(
-      held((await forkRun(fresh(), PR, [["Mallory", "maintain"]])).reg),
-    ).toBe(false);
-    expect(held((await forkRun(fresh(), PR, [["mallory", "admin"]])).reg)).toBe(
-      false,
-    );
-    expect(
-      held((await forkRun(fresh(), { ...PR, author: "acceptance" })).reg),
-    ).toBe(false);
+    ],
+    ["an admin doesn't", PR, [["mallory", "admin"]], false],
+    ["the owner doesn't", { ...PR, author: "acceptance" }, [], false],
     // author_association (collab: as of the PR's opening, display-only) doesn't decide.
-    expect(
-      held(
-        (await forkRun(fresh(), { ...PR, association: "COLLABORATOR" })).reg,
-      ),
-    ).toBe(true);
-    expect(
-      held(
-        (
-          await forkRun(fresh(), { ...PR, association: "NONE" }, [
-            ["mallory", "write"],
-          ])
-        ).reg,
-      ),
-    ).toBe(false);
+    [
+      "COLLABORATOR association alone still waits",
+      { ...PR, association: "COLLABORATOR" },
+      [],
+      true,
+    ],
+    [
+      "a writer with association NONE doesn't",
+      { ...PR, association: "NONE" },
+      [["mallory", "write"]],
+      false,
+    ],
     // A pull request from the same repository never waits.
-    const { fork: _fork, ...sameRepo } = PR;
-    expect(held((await forkRun(fresh(), sameRepo)).reg)).toBe(false);
-  });
+    [
+      "a pull request from the same repository never waits",
+      SAME_REPO,
+      [],
+      false,
+    ],
+  ])(
+    "who waits, decided live from this repository's grants: %s",
+    async (_what, pr, grants, waits) => {
+      expect(held((await forkRun(fresh(), pr, grants)).reg)).toBe(waits);
+    },
+  );
 
   it("an agent author is capped by its chain (V2): a narrowed agent's fork pull request is held", async () => {
     const chain = [{ id: 5, login: "mal-person", type: "User" }];
