@@ -35,7 +35,12 @@ import type { Env } from "../env";
 import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
 import type { ApiHelpers } from "./artifacts";
-import { type DispatchScope, scopeCovers, scopedCi } from "./dispatchtoken";
+import {
+  type DispatchScope,
+  internalSecret,
+  scopeCovers,
+  scopedCi,
+} from "./dispatchtoken";
 import { fullName, repoDoName } from "./names";
 import { iso } from "./shape";
 import * as PlansCi from "../plans/plans-ci";
@@ -540,9 +545,14 @@ async function mac(
   id: number,
   jobId: number,
 ): Promise<string> {
+  // No secret, no MAC: one under the empty key is anyone's. Unreachable today (no dispatch token
+  // is signed without the secret), and refused here too rather than relying on that.
+  const secret = internalSecret(env);
+  if (secret === undefined)
+    throw new Error("cache upload MAC: no INTERNAL_SECRET");
   const k = await crypto.subtle.importKey(
     "raw",
-    enc.encode(env.INTERNAL_SECRET ?? ""),
+    enc.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],

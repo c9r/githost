@@ -89,7 +89,9 @@ export const isDispatchToken = (s: string | null | undefined): s is string =>
   typeof s === "string" && s.startsWith(DISPATCH_TOKEN_PREFIX);
 
 /** INTERNAL_SECRET, read once: unset and empty both mean there is none (no tokens to sign or check). */
-function internalSecret(env: Pick<Env, "INTERNAL_SECRET">): string | undefined {
+export function internalSecret(
+  env: Pick<Env, "INTERNAL_SECRET">,
+): string | undefined {
   const s = env.INTERNAL_SECRET;
   return s === undefined || s === "" ? undefined : s;
 }

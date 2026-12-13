@@ -30,6 +30,7 @@ import type { Env } from "../env";
 import { json, timingSafeEqual } from "../env";
 import type { CiCtx, Route } from "./api";
 import {
+  internalSecret,
   type DispatchScope,
   type ScopeNames,
   scopeCovers,
@@ -93,9 +94,14 @@ async function uploadMac(
   id: number,
   jobId: number,
 ): Promise<string> {
+  // No secret, no MAC: one under the empty key is anyone's. Unreachable today (no dispatch token
+  // is signed without the secret), and refused here too rather than relying on that.
+  const secret = internalSecret(env);
+  if (secret === undefined)
+    throw new Error("artifact upload MAC: no INTERNAL_SECRET");
   const k = await crypto.subtle.importKey(
     "raw",
-    enc.encode(env.INTERNAL_SECRET ?? ""),
+    enc.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
