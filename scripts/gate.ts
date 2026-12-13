@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { build, stopBuilds, targetDir } from "./build.ts";
 import { checkPaths } from "./paths.ts";
 import { checkSources } from "./sources.ts";
+import { env } from "./env.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
@@ -55,18 +56,18 @@ interface Suite {
   name: string;
   cmd: [string, ...string[]];
   /** Its shard group (`--only api` runs them all). */
-  group?: string;
+  group?: string | undefined;
   /** false: starts beside the build, needing none of it. */
-  build?: boolean;
+  build?: boolean | undefined;
   /** Runs against the built binaries and web UI (GITHOST_PREBUILT). */
-  prebuilt?: boolean;
-  env?: () => Record<string, string | undefined>;
-  /** Why it has nothing to check (it passes as skipped), or null. */
-  skip?: () => string | null;
+  prebuilt?: boolean | undefined;
+  env?: (() => Record<string, string | undefined>) | undefined;
+  /** Why it has nothing to check (it passes as skipped), or undefined. */
+  skip?: (() => string | undefined) | undefined;
   /** Whether this checkout has it. */
-  when?: () => boolean;
+  when?: (() => boolean) | undefined;
   /** The suite it starts after. */
-  after?: string;
+  after?: string | undefined;
 }
 
 /** A suite's outcome, as the summary prints it. */
@@ -180,7 +181,8 @@ const SUITES: Suite[] = [
     name: "ui",
     cmd: [node, "tests/ui/run.ts", "--serve", "--rule", "all", "--every-page"],
     prebuilt: true,
-    skip: () => (touches(UI_PATHS) ? null : "no apps/web or tests/ui changes"),
+    skip: () =>
+      touches(UI_PATHS) ? undefined : "no apps/web or tests/ui changes",
   },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
   // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/dist): after unit.
@@ -223,11 +225,7 @@ function touches(paths: string[]): boolean {
     });
   try {
     const files = [
-      git(
-        "diff",
-        "--name-only",
-        `${process.env.GATE_BASE || "origin/main"}...HEAD`,
-      ),
+      git("diff", "--name-only", `${gateBase}...HEAD`),
       git("diff", "--name-only", "HEAD"),
       git("ls-files", "--others", "--exclude-standard"),
     ]
@@ -242,10 +240,15 @@ function touches(paths: string[]): boolean {
   }
 }
 
+/** What the changes are measured against (touches, checkPaths). */
+const gateBase = env("GATE_BASE") ?? "origin/main";
+
 const args = process.argv.slice(2);
+/** A flag's value; an empty one ("") reads as not given. */
 const opt = (k: string): string | undefined => {
   const i = args.indexOf(k);
-  return i >= 0 ? args[i + 1] : undefined;
+  const v = i >= 0 ? args[i + 1] : undefined;
+  return v === "" ? undefined : v;
 };
 if (args.includes("--help") || args.includes("-h")) {
   console.log(
@@ -255,7 +258,7 @@ if (args.includes("--help") || args.includes("-h")) {
   console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
   process.exit(0);
 }
-const available = SUITES.filter((s) => !s.when || s.when());
+const available = SUITES.filter((s) => s.when === undefined || s.when());
 if (args.includes("--list")) {
   for (const s of available)
     console.log(`${s.name}\t${s.cmd.join(" ").replace(node, "node")}`);
@@ -263,21 +266,21 @@ if (args.includes("--list")) {
 }
 let chosen = available;
 const only = opt("--only");
-if (only) {
+if (only !== undefined) {
   const names = only
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
   const is = (s: Suite, n: string): boolean => s.name === n || s.group === n;
   const unknown = names.filter((n) => !SUITES.some((s) => is(s, n)));
-  if (unknown.length) {
+  if (unknown.length > 0) {
     console.error(
       `error: unknown suite ${unknown.join(", ")} (suites: ${SUITES.map((s) => s.name).join(", ")})`,
     );
     process.exit(2);
   }
   const absent = names.filter((n) => !available.some((s) => is(s, n)));
-  if (absent.length) {
+  if (absent.length > 0) {
     console.error(`error: ${absent.join(", ")} is not in this checkout`);
     process.exit(2);
   }
@@ -296,7 +299,7 @@ async function slot(): Promise<() => void> {
   else await new Promise<void>((r) => queued.push(r));
   return () => {
     const next = queued.shift();
-    if (next) next();
+    if (next !== undefined) next();
     else active--;
   };
 }
@@ -304,14 +307,14 @@ async function slot(): Promise<() => void> {
 const skipped: Result[] = [];
 chosen = chosen.filter((s) => {
   const why = s.skip?.();
-  if (why)
+  if (why !== undefined)
     skipped.push({
       name: s.name,
       ok: true,
       secs: "0",
       log: `skipped (${why})`,
     });
-  return !why;
+  return why === undefined;
 });
 
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
@@ -324,7 +327,7 @@ chosen = chosen.filter((s) => {
     maxBuffer: 1 << 28,
   }).split("\0");
   const bad = tracked.filter((p) => p.split("/").includes("node_modules"));
-  if (bad.length) {
+  if (bad.length > 0) {
     console.error(
       `error: tracked paths under node_modules (git rm --cached them):\n  ${bad.slice(0, 20).join("\n  ")}`,
     );
@@ -332,8 +335,8 @@ chosen = chosen.filter((s) => {
   }
   // No machine paths (scripts/paths.ts): the tracked tree, and the messages of the commits being
   // landed. A line that must show a real shape carries `paths-ok`; prefer <checkout> or $ROOT.
-  const paths = checkPaths(root, process.env.GATE_BASE || "origin/main");
-  if (paths.length) {
+  const paths = checkPaths(root, gateBase);
+  if (paths.length > 0) {
     console.error(
       `error: machine paths (use a placeholder such as <checkout> or $ROOT, or mark a line that must show one with paths-ok):\n  ${paths.slice(0, 50).join("\n  ")}`,
     );
@@ -341,7 +344,7 @@ chosen = chosen.filter((s) => {
   }
   // TypeScript only (scripts/sources.ts): no .js, .mjs, .cjs, .jsx, .mts or .cts outside node_modules.
   const sources = checkSources(root);
-  if (sources.length) {
+  if (sources.length > 0) {
     console.error(
       `error: not TypeScript (Node runs .ts directly; see scripts/sources.ts):\n  ${sources.slice(0, 50).join("\n  ")}`,
     );
@@ -379,9 +382,9 @@ function stopAll(code: number): void {
         } catch {}
       process.exit(code);
     },
-    live.size ? 12_000 : 0,
+    live.size > 0 ? 12_000 : 0,
   ).unref?.();
-  if (!live.size) process.exit(code);
+  if (live.size === 0) process.exit(code);
 }
 for (const [sig, code] of [
   ["SIGINT", 130],
@@ -398,7 +401,7 @@ process.on("exit", () => {
 
 const results: Result[] = [...skipped];
 for (const r of skipped) say(`${r.name}: ${r.log}`);
-if (!chosen.length) finish();
+if (chosen.length === 0) finish();
 
 // 1. One build. Suites that don't need it (cargo test: its own target dir) start now, beside it.
 const early = chosen.filter((s) => s.build === false).map(runSuite);
@@ -427,7 +430,7 @@ if (chosen.some((s) => s.build !== false)) {
   }
 }
 mkdirSync(bin);
-if (chosen.some((s) => s.prebuilt)) {
+if (chosen.some((s) => s.prebuilt === true)) {
   for (const n of ["githost-engine", "githost-runner"])
     copyFileSync(join(targetDir, "release", n), join(bin, n));
   cpSync(join(root, "apps/web/dist"), join(bin, "web"), { recursive: true });
@@ -456,9 +459,10 @@ function runSuiteNow(s: Suite): Promise<Result> {
       ...(s.env?.() ?? {}),
     };
     delete env.PORT;
-    if (s.prebuilt) env.GITHOST_PREBUILT = bin;
+    if (s.prebuilt === true) env.GITHOST_PREBUILT = bin;
     else delete env.GITHOST_PREBUILT;
-    if (s.name === "cargo" && cargoJobs) env.CARGO_BUILD_JOBS = cargoJobs;
+    if (s.name === "cargo" && cargoJobs !== undefined)
+      env.CARGO_BUILD_JOBS = cargoJobs;
     const out = createWriteStream(log);
     const [cmd, ...args] = s.cmd;
     const c = spawn(cmd, args, {
@@ -495,8 +499,11 @@ function runSuiteNow(s: Suite): Promise<Result> {
 }
 const started = new Map<string, Promise<Result>>();
 for (const s of chosen.filter((s) => s.build !== false)) {
-  const dep = s.after && started.get(s.after);
-  started.set(s.name, dep ? dep.then(() => runSuite(s)) : runSuite(s));
+  const dep = s.after === undefined ? undefined : started.get(s.after);
+  started.set(
+    s.name,
+    dep !== undefined ? dep.then(() => runSuite(s)) : runSuite(s),
+  );
 }
 results.push(...(await Promise.all([...early, ...started.values()])));
 finish();
@@ -513,8 +520,8 @@ function finish(): never {
     .filter((s) => !chosen.includes(s))
     .map((s) => s.name);
   console.log(
-    `\n${failed.length ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
-      (skipped.length ? ` (not run: ${skipped.join(", ")})` : ""),
+    `\n${failed.length > 0 ? `FAILED: ${failed.map((r) => r.name).join(", ")}` : "all passed"} in ${wall}s` +
+      (skipped.length > 0 ? ` (not run: ${skipped.join(", ")})` : ""),
   );
   // In a CI job (GITHUB_ACTIONS), the run dir goes with the job's directory: put each failed
   // suite's last lines in the job's log, folded, so the failure can be read where it's reported.
@@ -529,7 +536,7 @@ function finish(): never {
       console.log(
         `::group::${r.name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
       );
-      if (fails.length) console.log(`${fails.join("\n")}\n----`);
+      if (fails.length > 0) console.log(`${fails.join("\n")}\n----`);
       console.log(lines.slice(-150).join("\n"));
       console.log("::endgroup::");
       console.log(
@@ -538,5 +545,5 @@ function finish(): never {
     }
   }
   rmSync(bin, { recursive: true, force: true });
-  process.exit(failed.length ? 1 : 0);
+  process.exit(failed.length > 0 ? 1 : 0);
 }

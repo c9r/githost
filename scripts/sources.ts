@@ -30,7 +30,7 @@ export function checkSources(root: string): string[] {
   const out: string[] = [];
   for (const p of tracked) {
     const why = sourceRefusal(p);
-    if (why) out.push(`${p}: ${why}`);
+    if (why !== null) out.push(`${p}: ${why}`);
   }
   return out;
 }

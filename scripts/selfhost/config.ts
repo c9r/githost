@@ -70,16 +70,16 @@ export function interactive(): boolean {
 
 export async function ask(
   question: string,
-  { fallback }: { fallback?: string } = {},
+  { fallback = "" }: { fallback?: string | undefined } = {},
 ): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const a = (
       await rl.question(
-        fallback ? `${question} [${fallback}] ` : `${question} `,
+        fallback !== "" ? `${question} [${fallback}] ` : `${question} `,
       )
     ).trim();
-    return a || fallback || "";
+    return a !== "" ? a : fallback;
   } finally {
     rl.close();
   }

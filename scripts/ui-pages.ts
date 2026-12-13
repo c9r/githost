@@ -129,7 +129,7 @@ export function shots(s: Seed): Shot[] {
       path: "/settings/instance/sign-in",
     },
     // Plans exist only on a host served with GITHOST_PLANS; elsewhere the page is a 404, so it is listed only then.
-    ...(process.env.GITHOST_PLANS
+    ...((process.env.GITHOST_PLANS ?? "") !== ""
       ? [
           {
             id: "settings-plan",
@@ -601,7 +601,7 @@ export function shots(s: Seed): Shot[] {
       title: "Notifications: inbox zero in one repository",
       path: "/notifications?view=participating&repo=acceptance%2Fledger",
     },
-    ...(s.ci
+    ...(s.ci !== undefined
       ? [
           {
             id: "actions",

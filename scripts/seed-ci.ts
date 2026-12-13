@@ -28,7 +28,7 @@ export interface Dispatch {
   ref: string;
   event: string;
   actor: string;
-  rerun?: { runId: number };
+  rerun?: { runId: number } | undefined;
 }
 /** The runner's side as the seed uses it: the gateway's INTERNAL_SECRET and what it has been sent. */
 export interface Runner {
@@ -59,10 +59,10 @@ interface JobSpec {
 interface Step {
   name: string;
   run: string;
-  lines?: string[];
-  secs?: number;
-  conclusion?: string;
-  running?: boolean;
+  lines?: string[] | undefined;
+  secs?: number | undefined;
+  conclusion?: string | undefined;
+  running?: boolean | undefined;
 }
 interface ShapedStep {
   number: number;
@@ -104,9 +104,8 @@ export async function seedCi({
   human,
   runner,
 }: SeedCiArgs): Promise<SeedCiIds> {
-  const T0 = process.env.SEED_NOW
-    ? Date.parse(process.env.SEED_NOW)
-    : Date.now();
+  const seedNow = process.env.SEED_NOW ?? ""; // "" reads as unset
+  const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now();
   const at = (m: number) => T0 - m * 60_000;
   const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
   async function req<T = Run>(
@@ -134,7 +133,7 @@ export async function seedCi({
     if (!r.ok)
       throw new Error(`seed-ci: ${method} ${path} -> ${r.status} ${t}`);
     try {
-      return (t ? JSON.parse(t) : null) as T;
+      return (t !== "" ? JSON.parse(t) : null) as T;
     } catch {
       return t as T;
     }
@@ -194,7 +193,7 @@ export async function seedCi({
       await new Promise((r) => setTimeout(r, 50))
     ) {
       const d = runner.dispatches.slice(from).find(match);
-      if (d) return d;
+      if (d !== undefined) return d;
     }
     throw new Error(`no dispatch for ${what} within 10 s`);
   }
@@ -220,7 +219,7 @@ export async function seedCi({
       (x) =>
         x.event === "workflow_dispatch" &&
         x.workflow === `.github/workflows/${workflow}` &&
-        !x.rerun,
+        x.rerun === undefined,
       workflow,
     );
     // The wait above is wall-clock time (the host's clock runs on from `m`): back to `m`, so the
@@ -278,14 +277,14 @@ export async function seedCi({
       t += (s.secs ?? 3) * 1000;
       if (s.conclusion === "failure")
         out(`##[error]Process completed with exit code 1.`);
-      const c = s.running ? null : (s.conclusion ?? "success");
+      const c = s.running === true ? null : (s.conclusion ?? "success");
       shaped.push({
         number: i + 1,
         name: s.name,
-        status: c ? "completed" : "in_progress",
+        status: c !== null ? "completed" : "in_progress",
         conclusion: c,
         startedAt: iso(started),
-        completedAt: c ? iso(t) : null,
+        completedAt: c !== null ? iso(t) : null,
       });
     }
     return {
@@ -537,79 +536,84 @@ export async function seedCi({
     return r;
   });
   const bad2 =
-    bad &&
-    (await step("CI #2's re-run of failed jobs", async () => {
-      // Only a run that has finished failing can re-run its failed jobs: wait for its conclusion.
-      let c: string | null = null;
-      for (
-        const t = Date.now();
-        Date.now() - t < 10_000 && c !== "failure";
-        await new Promise((r) => setTimeout(r, 100))
-      )
-        c = (
-          await req<{ conclusion: string }>(
-            "GET",
-            `${V3}/actions/runs/${bad.runId}`,
-            { headers: bearer(human.token) },
+    bad === null
+      ? null
+      : await step("CI #2's re-run of failed jobs", async () => {
+          // Only a run that has finished failing can re-run its failed jobs: wait for its conclusion.
+          let c: string | null = null;
+          for (
+            const t = Date.now();
+            Date.now() - t < 10_000 && c !== "failure";
+            await new Promise((r) => setTimeout(r, 100))
           )
-        ).conclusion;
-      if (c !== "failure")
-        throw new Error(`run ${bad.runId} concluded ${c}, not failure`);
-      await clock(2 * 60);
-      const from = runner.dispatches.length;
-      await req("POST", `${V3}/actions/runs/${bad.runId}/rerun-failed-jobs`, {
-        headers: bearer(human.token),
-      });
-      const rd = await dispatched(
-        from,
-        (x) => x.rerun?.runId === bad.runId,
-        "the re-run",
-      );
-      await clock(2 * 60); // as run(): the re-run starts at a fixed offset, not after the wait
-      const r = await internal("POST", "/internal/ci/runs", {
-        dispatchId: rd.dispatchId,
-        repo: rd.repo,
-        workflowPath: ".github/workflows/ci.yml",
-        workflowName: "CI",
-        sha: rd.sha,
-        ref: rd.ref,
-        event: rd.event,
-        actor: rd.actor,
-        runId: bad.runId,
-        jobs: CI_JOBS,
-      });
-      await finish(
-        jobId(r, "test"),
-        story(
-          "test",
-          [
-            checkout,
-            install,
+            c = (
+              await req<{ conclusion: string }>(
+                "GET",
+                `${V3}/actions/runs/${bad.runId}`,
+                { headers: bearer(human.token) },
+              )
+            ).conclusion;
+          if (c !== "failure")
+            throw new Error(`run ${bad.runId} concluded ${c}, not failure`);
+          await clock(2 * 60);
+          const from = runner.dispatches.length;
+          await req(
+            "POST",
+            `${V3}/actions/runs/${bad.runId}/rerun-failed-jobs`,
             {
-              name: "Test",
-              run: "pnpm test",
-              lines: testsBad,
-              secs: 7,
-              conclusion: "failure",
+              headers: bearer(human.token),
             },
-            {
-              name: "Upload coverage",
-              run: "pnpm coverage:upload",
-              conclusion: "skipped",
-            },
-          ],
-          2 * 60 - 1,
-        ),
-        "failure",
-      );
-      await internal("POST", J(jobId(r, "package")), {
-        status: "completed",
-        conclusion: "skipped",
-        completedAt: iso(at(2 * 60 - 2)),
-        steps: [],
-      });
-      return r;
-    }));
+          );
+          const rd = await dispatched(
+            from,
+            (x) => x.rerun?.runId === bad.runId,
+            "the re-run",
+          );
+          await clock(2 * 60); // as run(): the re-run starts at a fixed offset, not after the wait
+          const r = await internal("POST", "/internal/ci/runs", {
+            dispatchId: rd.dispatchId,
+            repo: rd.repo,
+            workflowPath: ".github/workflows/ci.yml",
+            workflowName: "CI",
+            sha: rd.sha,
+            ref: rd.ref,
+            event: rd.event,
+            actor: rd.actor,
+            runId: bad.runId,
+            jobs: CI_JOBS,
+          });
+          await finish(
+            jobId(r, "test"),
+            story(
+              "test",
+              [
+                checkout,
+                install,
+                {
+                  name: "Test",
+                  run: "pnpm test",
+                  lines: testsBad,
+                  secs: 7,
+                  conclusion: "failure",
+                },
+                {
+                  name: "Upload coverage",
+                  run: "pnpm coverage:upload",
+                  conclusion: "skipped",
+                },
+              ],
+              2 * 60 - 1,
+            ),
+            "failure",
+          );
+          await internal("POST", J(jobId(r, "package")), {
+            status: "completed",
+            conclusion: "skipped",
+            completedAt: iso(at(2 * 60 - 2)),
+            steps: [],
+          });
+          return r;
+        });
 
   // The gate on perf/labels, a pull request into stable whose rule asks githost to run it (app_id
   // 15368): the job's check run satisfies it, so the pull request is ready to merge.

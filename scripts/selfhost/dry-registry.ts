@@ -21,7 +21,7 @@ export async function startRegistry({
   tokenBasic,
 }: {
   auth: "bearer" | { basic: string };
-  tokenBasic?: string;
+  tokenBasic?: string | undefined;
 }): Promise<{
   base: string;
   counts: { blobPuts: number; manifestPuts: number };
@@ -48,7 +48,7 @@ export async function startRegistry({
     };
     if (
       url.pathname === "/token" &&
-      tokenBasic &&
+      tokenBasic !== undefined &&
       req.headers.authorization !==
         `Basic ${Buffer.from(tokenBasic).toString("base64")}`
     )
@@ -81,7 +81,7 @@ export async function startRegistry({
       req.on("end", () => r(Buffer.concat(parts)));
     });
     let m: RegExpExecArray | null;
-    if ((m = /^\/v2\/(.+)\/manifests\/(.+)$/.exec(url.pathname))) {
+    if ((m = /^\/v2\/(.+)\/manifests\/(.+)$/.exec(url.pathname)) !== null) {
       const key = `${m[1]}@${m[2]}`;
       if (req.method === "PUT") {
         const v = { bytes: body, type: req.headers["content-type"] };
@@ -91,13 +91,15 @@ export async function startRegistry({
         return send(201, "", { "docker-content-digest": sha(body) });
       }
       const v = manifests.get(key);
-      if (!v) return send(404);
+      if (v === undefined) return send(404);
       return send(200, req.method === "HEAD" ? "" : v.bytes, {
         "content-type": v.type,
         "docker-content-digest": sha(v.bytes),
       });
     }
-    if ((m = /^\/v2\/(.+)\/blobs\/uploads\/(\d*)$/.exec(url.pathname))) {
+    if (
+      (m = /^\/v2\/(.+)\/blobs\/uploads\/(\d*)$/.exec(url.pathname)) !== null
+    ) {
       if (req.method === "POST") {
         const id = String(++n);
         uploads.set(id, true);
@@ -114,10 +116,13 @@ export async function startRegistry({
       }
       return send(404);
     }
-    if ((m = /^\/v2\/(.+)\/blobs\/(sha256:[a-f0-9]{64})$/.exec(url.pathname))) {
+    if (
+      (m = /^\/v2\/(.+)\/blobs\/(sha256:[a-f0-9]{64})$/.exec(url.pathname)) !==
+      null
+    ) {
       const digest = m[2];
       const b = digest === undefined ? undefined : blobs.get(digest);
-      if (!b) return send(404);
+      if (b === undefined) return send(404);
       return send(200, req.method === "HEAD" ? "" : b, {
         "content-length": String(b.length),
       });

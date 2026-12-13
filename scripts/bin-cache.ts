@@ -209,7 +209,7 @@ export async function cachedBuild(
 ): Promise<CacheResult> {
   const { staleMs = STALE_MS, waitMs = 60 * 60_000, pollMs = 2000 } = o;
   const hit = lookup(o);
-  if (hit) return { paths: hit, built: false };
+  if (hit !== null) return { paths: hit, built: false };
   const id = createHash("sha256")
     .update(o.names.map((n) => `${n}:${keyOf(o, n)}`).join("\n"))
     .digest("hex")
@@ -220,7 +220,7 @@ export async function cachedBuild(
   let said = false;
   while (!tryLock(lock)) {
     const done = lookup(o);
-    if (done) return { paths: done, built: false };
+    if (done !== null) return { paths: done, built: false };
     if (stale(lock, staleMs)) {
       o.log(`bin cache: taking over a stale build lock (${lock})`);
       rmSync(lock, { recursive: true, force: true });
@@ -243,7 +243,7 @@ export async function cachedBuild(
   try {
     // Published while this one was taking the lock.
     const done = lookup(o);
-    if (done) return { paths: done, built: false };
+    if (done !== null) return { paths: done, built: false };
     const built = await build();
     const each = o.names.map((n): [string, string] => {
       const p = built[n];
@@ -254,7 +254,7 @@ export async function cachedBuild(
     const wrong = each
       .map(([n, p]) => o.verify?.(n, p))
       .find((w) => w !== undefined && w !== null);
-    if (wrong !== undefined && wrong !== null) {
+    if (wrong !== undefined) {
       o.log(`bin cache: not publishing: ${wrong}`);
       return { paths: built, built: true };
     }
