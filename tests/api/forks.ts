@@ -209,13 +209,13 @@ export async function run(t: Helpers) {
     "forks: a fork of the fork shares packs across the network",
     async () => {
       const inv = // invitation: only when alice must accept one.
-      (
-        await ok<{ invitation?: { id: number } | undefined }>(
-          "PUT",
-          `/api/repos/${encodeURIComponent(fork)}/grants/${alice.name}`,
-          { body: { role: "reader" } },
-        )
-      ).invitation;
+        (
+          await ok<{ invitation?: { id: number } | undefined }>(
+            "PUT",
+            `/api/repos/${encodeURIComponent(fork)}/grants/${alice.name}`,
+            { body: { role: "reader" } },
+          )
+        ).invitation;
       if (inv !== undefined)
         await ok("PATCH", `/api/v3/user/repository_invitations/${inv.id}`, {
           auth: bearer(alice),
