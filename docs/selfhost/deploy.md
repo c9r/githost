@@ -55,7 +55,7 @@ Never set `DEV_CLOCK` in production (it isn't in `wrangler.production.jsonc`, an
 Production limits the design stays within:
 
 - Subrequests: Paid allows 10,000 per invocation. The gateway stays at 16 or fewer by construction (`src/budget.ts`).
-- Request bodies: 100 MB on Free and Pro zones. Larger pushes get 413; see [Large pushes](../using/agents.md#large-pushes).
+- Request bodies: 100 MB on Free and Pro zones. Larger pushes get 413; see [Large pushes](../using/repositories.md#large-pushes).
 - Container and DO outgoing bodies: 100 MiB. Packs move through R2, never in a response body.
 
 ### Request bodies: the edge, and `acceptance:serve`'s front
@@ -66,7 +66,7 @@ Why the front receives bodies whole: workerd reads a request body in 4 KB reads.
 
 What plays this part in production, per Cloudflare's documentation (read 2026-12-10):
 
-- **Body size.** The limit is the zone's plan, not the Workers plan: Free and Pro 100 MB, Business 200 MB, Enterprise up to 5 GB (self-serve, "Maximum Upload Size"). Over the limit, the edge answers `413 Request entity too large` ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). The proposed plan is Free or Pro, so a 283 MB `git push` is refused at the edge. Large repositories arrive through the import path in parts ([Large pushes](../using/agents.md#large-pushes)). `STRICT=1` and the front model this.
+- **Body size.** The limit is the zone's plan, not the Workers plan: Free and Pro 100 MB, Business 200 MB, Enterprise up to 5 GB (self-serve, "Maximum Upload Size"). Over the limit, the edge answers `413 Request entity too large` ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). The proposed plan is Free or Pro, so a 283 MB `git push` is refused at the edge. Large repositories arrive through the import path in parts ([Large pushes](../using/repositories.md#large-pushes)). `STRICT=1` and the front model this.
 - **Delivery.** Configuration Rules choose the request body buffering mode. Standard (the default) lets Cloudflare inspect a prefix of the body. Full "Buffers the entire request body before sending the request to your origin server". None streams it ([Configuration Rules settings](https://developers.cloudflare.com/rules/configuration-rules/settings/)). The documentation describes these modes for origins. It doesn't say how a Worker on the route receives the body, nor whether the deployed runtime pays the same per-read cost for a trickled body. **Unverified until a deploy:** measure a 90 MB push (under the cap) to the deployed gateway with Standard and with Full buffering.
 - **To the Container.** A Container is reached only through its Durable Object, from the Worker ([Containers architecture](https://developers.cloudflare.com/containers/concepts/architecture/)). The gateway streams the push body to the engine through that binding. The documentation sets no limit on that body beyond the zone's request limit. The Container's own outbound bodies are capped at 100 MiB ([Containers limits](https://developers.cloudflare.com/containers/platform/limits/)).
 

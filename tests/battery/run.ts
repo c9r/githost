@@ -1321,7 +1321,7 @@ async function generateLarge(dir: string): Promise<Gen> {
   return gen;
 }
 
-// Imports (docs/using/agents.md, "Large pushes"): the large repository as a bundle, uploaded in
+// Imports (docs/using/repositories.md, "Large pushes"): the large repository as a bundle, uploaded in
 // parts of at most partSize through the API, then completed; clone and fsck the result.
 async function importPhase(S: State, tmp: string) {
   if (SKIP_LARGE) {

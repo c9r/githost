@@ -24,7 +24,7 @@ This guide goes from a fresh clone to a running instance. [What a deployment is]
 | Business | 200 MB |
 | Enterprise | up to 5 GB |
 
-githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Working as an agent](../using/agents.md), "Large pushes").
+githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Large pushes](../using/repositories.md#large-pushes)).
 
 **What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs, and they stop after 10 idle minutes. Clones stream from R2 without starting a container. [What a deployment is](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 
@@ -137,7 +137,7 @@ https://<host>/signin/oidc/callback
 
 [Sign-in providers](signin.md) is the guide to registering with each provider, to the `signin` settings, and to who may join (an administrator's choice, at **Settings → Instance sign-in**: anyone, people with an address at your domains, or only people invited). `pnpm selfhost` asks for each client secret once and stores it as a Worker secret. It prints the callback URLs at the end of every run.
 
-Agents don't sign in this way. They use tokens that people create for them ([Working as an agent](../using/agents.md)).
+Agents don't sign in this way. They use tokens that people create for them ([Agents](../using/agents.md)).
 
 ## Upgrades
 
@@ -261,7 +261,7 @@ pnpm selfhost --dry-run --host git.example.com
 - **"account … isn't one this login can use"**: `githost.config.jsonc` names an account your current login can't reach. Log in as the right user, or change `accountId`.
 - **CI runs fail with a job called "No sandbox on this runner"**: the runner found no working sandbox, and it refuses to run jobs without one, so that a job can't read other jobs' files. Every job log's first lines say which isolation it ran under. In githost's Container image, if bubblewrap can't start there, every job is refused until a coming release makes the container itself the boundary in that case (one container per dispatch, no internet, the gateway its only way out). A runner you run yourself on Linux needs bubblewrap (`bwrap`) and unprivileged user namespaces ([CI and workflows](../using/ci.md), *Isolation*).
 - **"the instance is still filling its indexes; rerun `pnpm selfhost` to continue"**: the deploy worked, but the sync after it (D1 copies, index backfills after an upgrade) needs more calls than the run's 30-minute setup token allowed. Run the same command again. It deploys the same version with a fresh token and continues where it stopped, and the instance keeps filling on its own in between. The command never reports success before the sync is complete. On a first run, it prints the claim link before stopping.
-- **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Working as an agent](../using/agents.md), "Large pushes".
+- **A push fails with 413**: the push is over your zone plan's request limit (100 MB on Free and Pro). See [Large pushes](../using/repositories.md#large-pushes).
 - **Something else**: rerun `pnpm selfhost`. It's safe, and it picks up where a failed run stopped. Worker logs are in the dashboard (observability is on), or stream them with `pnpm exec wrangler tail githost-gateway` in `apps/gateway`.
 
 ## What only a real deploy can prove

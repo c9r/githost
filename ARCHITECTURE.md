@@ -129,7 +129,7 @@ The DO sets an alarm, and the alarm calls the engine's `POST /repos/<repo>/repac
 
 ## Body caps (`src/limits.ts`)
 
-Production caps incoming Worker request bodies at 100 MB, and the bodies a DO or Container sends out at 100 MiB. No body that grows with the repository crosses a boundary. Packs move in parts of at most 64 MiB, or stream from R2 to the client. Local development doesn't enforce the caps unless `STRICT=1`, which serve.ts passes through. Then the gateway answers 413 to any request declaring more than 100 MB, and to a push whose streamed (chunked) body passes 100 MB; the engine sees a truncated pack and stores nothing. It also refuses an engine response over 100 MiB (502). `docs/using/agents.md` tells agents to push large histories in steps. The battery's single 283 MB push is the one test run outside strict mode.
+Production caps incoming Worker request bodies at 100 MB, and the bodies a DO or Container sends out at 100 MiB. No body that grows with the repository crosses a boundary. Packs move in parts of at most 64 MiB, or stream from R2 to the client. Local development doesn't enforce the caps unless `STRICT=1`, which serve.ts passes through. Then the gateway answers 413 to any request declaring more than 100 MB, and to a push whose streamed (chunked) body passes 100 MB; the engine sees a truncated pack and stores nothing. It also refuses an engine response over 100 MiB (502). `docs/using/repositories.md` tells agents to push large histories in steps. The battery's single 283 MB push is the one test run outside strict mode.
 
 ## Subrequest budget (`src/budget.ts`)
 
