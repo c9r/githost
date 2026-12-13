@@ -458,6 +458,12 @@ export function shots(s: Seed): Shot[] {
       path: PR("gated"),
     },
     {
+      id: "pull-radius",
+      title:
+        "Radius search: ines's comment on a line, builder-7's follow-up, CI green",
+      path: PR("radius"),
+    },
+    {
       id: "pull-satisfied",
       title: "Pull request whose required gate githost ran: ready to merge",
       path: PR("satisfied"),
