@@ -103,6 +103,8 @@ export function collabWants(b: QueueBody): boolean {
   if (b.type === "collab.auto_merge") return true;
   // The merge queue's steps (pulls/queue.ts): one entry each.
   if (b.type === "collab.queue") return true;
+  // Mergeability checks after a base moved (pulls/mergeable.ts): a page, or one pull request.
+  if (b.type === "collab.mergeable") return true;
   return (
     b.type === "collab.cross_reference_out" && b.repo.visibility === "public"
   );

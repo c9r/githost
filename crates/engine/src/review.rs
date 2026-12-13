@@ -588,6 +588,18 @@ mod tests {
             ["fast-forward", "clean", "fast-forward"]
         );
         assert_eq!(ask(topic, base)["rebase"]["state"], "up-to-date");
+        // `size: true`: merge-base(main, topic)..topic, one file with one line added, whatever main did.
+        let sized = match mergeability(
+            r.open(),
+            &json!({"ours": main.to_string(), "theirs": topic.to_string(), "methods": ["merge"], "size": true}),
+        )
+        .unwrap()
+        {
+            Out::Json(200, v) => v,
+            o => panic!("{o:?}"),
+        };
+        assert_eq!(sized["size"], json!({"files": 1, "additions": 1, "deletions": 0}));
+        assert!(sized.get("rebase").is_none());
     }
 
     use super::super::merge::tests::Repo;

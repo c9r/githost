@@ -561,7 +561,8 @@ fn store_pack(cfg: &Cfg, repo: &str, o: &Value, tip: ObjectId, common: &[ObjectI
 /// written. state: "up-to-date", "fast-forward", "clean" or "conflict". Squash conflicts exactly
 /// when a merge does (same merged tree), so they share one tree merge. With `owners: true`, also
 /// `owners`: the code owners the change needs, from CODEOWNERS at ours (see `owners.rs`). With
-/// `paths: N`, also `paths: {paths, truncated}`: the paths the change makes, at most N.
+/// `paths: N`, also `paths: {paths, truncated}`: the paths the change makes, at most N. With
+/// `size: true`, also `size: {files, additions, deletions}`: merge-base(ours, theirs)..theirs.
 pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
@@ -582,6 +583,21 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
             (owners, Some(json!({"paths": shown, "truncated": all.len() > n})))
         }
         None => (if want_owners { Some(super::owners::for_merge(&g, ours, theirs, None)?) } else { None }, None),
+    };
+    // `size: true`: the change's size, merge-base(ours, theirs)..theirs as the pull request's diff
+    // counts it (`diff` with `base` and `stats`), so one call answers mergeability and size.
+    let size = if o.get("size").and_then(Value::as_bool) == Some(true) {
+        let mb = g.merge_base(ours, theirs).ok().flatten().map(|i| i.detach());
+        let old_tree = match mb {
+            Some(c) => Some(g.find_commit(c)?.tree_id()?.detach()),
+            None => None,
+        };
+        let new_tree = g.find_commit(theirs)?.tree_id()?.detach();
+        let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
+        let (a, del) = d.stats.unwrap_or((0, 0));
+        Some(json!({"files": d.total, "additions": a, "deletions": del}))
+    } else {
+        None
     };
     let g = g.with_object_memory();
     let opts = |method| Opts {
@@ -627,6 +643,9 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value) -> Res<Out> {
     }
     if let Some(v) = paths {
         res.insert("paths".into(), v);
+    }
+    if let Some(v) = size {
+        res.insert("size".into(), v);
     }
     Ok(Out::Json(200, Value::Object(res)))
 }

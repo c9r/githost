@@ -14,7 +14,6 @@ import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, EventPage, GitEvent, IndexedReview, Kind } from "../lib/api";
-import type { Pull } from "../lib/collab";
 import { agentPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { FEED_MARK, flash } from "../lib/page";
@@ -27,30 +26,11 @@ const note = flash(Astro.url);
 const CAP = 30;
 const page = await api.reviewIndex({ state: "open,approved", order: "waiting", limit: CAP });
 const pending = page.pulls;
-// Mergeability and size are indexed once a review page computed them. Check a few unknown
-// ones here (a fixed number, so the page's cost doesn't grow with the backlog). Two, not three,
-// since the decisions asked of the viewer joined the page (ceiling 8, tests/web/budget.ts): a third
-// unchecked card shows "unchecked" until its own page or a later visit computes it.
-const CHECK = 2;
-const checked = new Map(
-  (
-    await Promise.all(
-      pending
-        .filter((r) => r.mergeable === "unknown" || !r.size)
-        .slice(0, CHECK)
-        .map((r) => api.pull(r.repo, r.id).then((d) => [`${r.repo}/${r.id}`, d] as const).catch(() => null)),
-    )
-  ).filter((x): x is readonly [string, Pull] => x !== null),
-);
+// Mergeability and size are kept current on write: checked when a pull request's head moves and
+// again when its base does (pulls/mergeable.ts), so the index row has them and this page checks
+// nothing. "unknown" is a check still pending: shown as "Checking", never placed as if clean.
 type Row = IndexedReview;
-const rows: Row[] = pending.map((r) => {
-  const d = checked.get(`${r.repo}/${r.id}`);
-  if (!d || d.head.sha !== r.head) return r;
-  // The pull request's own answer, in the index row's terms (its `mergeable` is GitHub's boolean).
-  const mergeable = d.conflicts?.length || d.mergeable === false ? "conflict" : d.mergeable ? "clean" : "unknown";
-  const size = d.changed_files === null ? r.size : { files: d.changed_files, additions: d.additions ?? 0, deletions: d.deletions ?? 0 };
-  return { ...r, mergeable, conflicts: d.conflicts, size };
-});
+const rows: Row[] = pending;
 const roleOf = new Map(pending.map((r) => [r.repo, r.role]));
 
 const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || viewerCan({ role: roleOf.get(r.repo) ?? null }, "pulls:review"));
@@ -60,7 +40,8 @@ const size = (r: Row) => r.size && { files: r.size.files, adds: r.size.additions
 const blocked = rows.filter((r) => r.mergeable === "conflict");
 // A failing required check blocks the merge whatever the verdicts.
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
-const ready = rows.filter((r) => r.mergeable !== "conflict" && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
+const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
+const ready = rows.filter((r) => merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
 // Whose move is it? The repository stores it with each review (`waitingOn`, docs/API.md):
 // "author" when changes were requested or a reviewer spoke since the last push. Those wait
 // on their author, not on a verdict. No extra call: the index row carries it.
@@ -280,7 +261,7 @@ const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". "
                 <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>· <Time at={r.updatedAt} /></span></p>
                 <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <div class="signals">
-                  <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "unchecked" }[r.mergeable]} />
+                  <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "Checking" }[r.mergeable]} />
                   {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
                   {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
                   {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}

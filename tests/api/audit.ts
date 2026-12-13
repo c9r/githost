@@ -289,7 +289,8 @@ export const CEILINGS: Record<string, number> = {
   "PUT {v3}/pulls/{n}/reviews/{n}": 5,
 };
 export const QUEUE_CEILINGS: Record<string, number> = {
-  // pull_request opened/reopened/synchronize: code owners (state, engine, Repo DO).
+  // pull_request opened/reopened/synchronize: mergeability, size, code owners and paths in one
+  // engine call (state, engine, Repo DO).
   "pull_request.opened": 3,
   "pull_request.reopened": 3,
   "pull_request.synchronize": 3,
@@ -314,6 +315,10 @@ export const QUEUE_CEILINGS: Record<string, number> = {
   "collab.queue.land": 5,
   "collab.queue.enqueue": 1,
   "collab.queue.tick": 1,
+  // Mergeability after a base moved (pulls/mergeable.ts): a page queues its checks (Repo DO 1,
+  // however many pull requests the base has); a pull's check is the job, engine, note (3).
+  "collab.mergeable.page": 1,
+  "collab.mergeable.pull": 3,
 };
 
 // Every collab route (issues/routes.ts, pulls/routes.ts, pulls/protection.ts, issues

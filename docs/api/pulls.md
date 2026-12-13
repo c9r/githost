@@ -59,8 +59,10 @@ Pull requests the caller holds a role on, across their orgs; with `repo=`, that 
 `all` or omitted: every state. `role` is the caller's role in that repository. `verdicts` is
 the latest review of each reviewer on the current revision (`{"by", "byKind", "verdict":
 "approve"|"reject", "revision", "at"}`). `mergeable`, `conflicts` and `size` (`{"files",
-"additions", "deletions"}`) are as last computed for the current head and base tip, else
-`"unknown"`, `null`, `null`.
+"additions", "deletions"}`) are kept current on write: computed when the pull request's head
+moves and again when its base branch moves or it's retargeted, without anyone opening it.
+`"unknown"`, `null`, `null` mean that check is still pending (a moment after a push; a base with
+many open pull requests is checked a page of 25 at a time).
 
 ## Issues and pull requests (GitHub's v3 shapes)
 
@@ -303,7 +305,8 @@ head commit whose replay conflicted). `mergeable` is GitHub's (the merge method 
 cleanly), `rebaseable` the same for rebase; `mergeable_state` is `dirty` on conflict,
 `blocked` while a protected base still needs an approval of this head, else `clean`. This
 endpoint computes mergeability and size now (three engine calls, one dry run for all three
-methods); lists show what was last computed (`null` / `"unknown"` until then).
+methods); lists show what was computed on write when the head or base last moved (`null` /
+`"unknown"` while that check is pending).
 
 **As text** (GitHub's; what `gh pr diff` and `gh pr diff --patch` ask for): with `Accept: application/vnd.github.v3.diff` (or `.diff`), the pull request's unified diff, merge-base..head as `git diff` writes it; with `application/vnd.github.v3.patch` (or `.patch`), one `git format-patch` mail per non-merge commit, oldest first, which `git am` applies. `text/plain; charset=utf-8`. The engine writes the text and the Worker streams it (3 subrequests after auth). Past 300 changed files, 250 commits or 3 MB the answer is GitHub's `406` (`Sorry, the diff exceeded the maximum number of files (300). …`, `errors: [{resource: "PullRequest", field: "diff", code: "too_large"}]`): list the files with `GET …/pulls/:number/files` or clone.
 
@@ -347,8 +350,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head, and the merger
-must be one who approved it (never the author).
+reviews rule holds: the pull request must be approved at its current head by someone other than
+its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
