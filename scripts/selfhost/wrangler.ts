@@ -360,15 +360,27 @@ export function recordingWrangler({
         arg(a, 5, "the rule name"),
         arg(a, 6, "the prefix"),
       ];
-      const days = a[a.indexOf("--expire-days") + 1];
+      // wrangler's own flags: a rule expires objects, aborts incomplete multipart uploads, or both.
+      const flag = (name: string): string | null =>
+        a.includes(name)
+          ? arg(a, a.indexOf(name) + 1, `${name}'s value`)
+          : null;
+      const expire = flag("--expire-days"),
+        abort = flag("--abort-multipart-days");
+      const actions = [
+        ...(expire !== null ? [`Expire objects after ${expire} days`] : []),
+        ...(abort !== null
+          ? [`Abort incomplete multipart uploads after ${abort} days`]
+          : []),
+      ];
+      if (actions.length === 0)
+        throw new Error(
+          "the dry run's wrangler stand-in: lifecycle add with no --expire-days or --abort-multipart-days",
+        );
       const b = state.r2[bucket];
       if (!b)
         throw new Error(`the dry run's wrangler stand-in: no bucket ${bucket}`);
-      b.lifecycle.push({
-        id,
-        prefix,
-        action: `Expire objects after ${days} days`,
-      });
+      b.lifecycle.push({ id, prefix, action: actions.join(", ") });
       save();
       return ok(`✨ Added lifecycle rule '${id}' to bucket '${bucket}'.\n`);
     }
