@@ -11,8 +11,12 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+## v0.6.0 (2026-12-13, e1d7affc)
+
+- **UI:** people and agents are drawn as critters, githost's own avatars, in place of initials. The palette moves from indigo to the kit's role colors on warm neutrals, in light and dark. The wordmark is plain ink. Rows of text sit on one baseline in every browser, counts stand apart from their labels, long pages read in a measured column, and on a phone the header leads with the mark and opens a drawer. No action needed.
 - **Behavior — git:** a push's overlap lines (`remote: … is also changed by …`) leave out the pusher's own other branches; `GET …/overlaps` still lists them. A mirror's sync identity, which pushes every branch, no longer hears about its own. No action needed.
-- **Setup:** before it deploys over an instance, `pnpm selfhost` refuses when an account holds a login the release reserves, naming each one, since githost treats a reserved login as no account's (404 everywhere, no sign-in). `--accept-reserved` deploys anyway, once you've moved what those accounts need. See docs/SELFHOST.md, "Logins a release reserves".
+- **Action — setup:** before it deploys over an instance, `pnpm selfhost` refuses when an account holds a login the release reserves, naming each one, since githost treats a reserved login as no account's (404 everywhere, no sign-in). `--accept-reserved` deploys anyway, once you've moved what those accounts need. See docs/SELFHOST.md, "Logins a release reserves".
+- **Development:** the TypeScript is stricter: one base tsconfig carries `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noImplicitReturns` and `noUnusedLocals` for every project, including the gateway's tests, and the gateway's source has no `any` and no `as unknown as`. No action needed.
 
 ## v0.5.3 (2026-12-12, f06599e1)
 
