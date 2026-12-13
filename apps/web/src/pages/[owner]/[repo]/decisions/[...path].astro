@@ -23,6 +23,7 @@ import { load } from "../../../../lib/page";
 import { decisionPath, recordPath, type DecisionPage } from "../../../../lib/record";
 import { withDecided, withFeedback, withFor } from "../../../../../../gateway/src/repo/front-matter";
 import { personOf } from "../../../../lib/people";
+import { consequence, decisionText } from "../../../../../../gateway/src/repo/decision-text";
 
 const name = repoParam(Astro.params);
 const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
@@ -111,6 +112,9 @@ const [doc, writers] = await Promise.all([
 // Two to four options are all buttons; past four, the recommended one leads and the rest fold under "Other options…".
 const shown = d.options.length <= 4 ? d.options : d.options.filter((o) => o === d.recommend || o === decided);
 const more = d.options.filter((o) => !shown.includes(o));
+// The reason (the intro's first paragraph) sits with the options, and each option says what it means.
+const text = decisionText(d.body);
+const detail = (o: string) => consequence(text, o);
 const crumbs = [
   { label: "Record", href: recordPath(name) },
   ...(project !== "" ? [{ label: project.split("/").at(-1) ?? project, href: recordPath(name, project) }] : []),
@@ -123,7 +127,7 @@ const crumbs = [
       <Breadcrumbs items={crumbs} />
       <p class="dc-state">
         {open ? <Label variant="attention">Open</Label> : <Label variant="done">Decided</Label>}
-        <span class="muted small">{asked ? <>Asked of {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "Asked of the repository's administrators"}{d.asked_by !== null && <> · asked by <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>} · updated <Time at={Date.parse(d.updated)} />{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
+        <span class="muted small">{asked ? <>For {asked.map((l, i) => <>{i > 0 && (i === asked.length - 1 ? " and " : ", ")}<Who name={l} size={16} /></>)}</> : "For the repository's administrators"}{d.asked_by !== null && <> · from <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /></>} · updated <Time at={Date.parse(d.updated)} />{open && d.feedback !== null && <> · feedback from <Who name={d.feedback.login ?? d.feedback.name} link={d.feedback.login !== null} size={16} /> <Time at={Date.parse(d.feedback.at)} /></>}</span>
       </p>
       <h1 id="decision-h" class="dc-title">{d.title}</h1>
     </header>
@@ -156,14 +160,20 @@ const crumbs = [
 
     <section class="dc-options" aria-labelledby="options-h">
       <h2 id="options-h" class="dc-h">{open ? "Options" : "The options"}</h2>
+      {(d.recommend !== null || text.intro !== undefined) && (
+        <div class="dc-why">
+          {d.recommend !== null && <p class="dc-rec">Recommended: <strong>{d.recommend}</strong></p>}
+          {text.intro !== undefined && <p class="dc-reason">{text.intro}</p>}
+        </div>
+      )}
       {d.viewer.can_decide && d.options.length > 0 ? (
         <form method="post" action={here} class="dc-choices">
           <input type="hidden" name="action" value="decide" />
-          {shown.map((o) => <DecisionChoice option={o} recommended={o === d.recommend} chosen={o === decided} open={open} />)}
+          {shown.map((o) => <DecisionChoice option={o} detail={detail(o)} recommended={o === d.recommend} chosen={o === decided} open={open} />)}
           {more.length > 0 && (
             <details class="dc-more">
               <summary class="small">Other options…</summary>
-              <div class="dc-choices">{more.map((o) => <DecisionChoice option={o} recommended={o === d.recommend} chosen={o === decided} open={open} />)}</div>
+              <div class="dc-choices">{more.map((o) => <DecisionChoice option={o} detail={detail(o)} recommended={o === d.recommend} chosen={o === decided} open={open} />)}</div>
             </details>
           )}
         </form>
@@ -176,7 +186,7 @@ const crumbs = [
         </form>
       ) : d.options.length > 0 ? (
         <ul class="dc-list">
-          {d.options.map((o) => <li class:list={{ chosen: o === decided }}>{o === decided && <Icon name="check" />}{o}{o === d.recommend && <span class="small muted"> · Recommended</span>}</li>)}
+          {d.options.map((o) => <li class:list={{ chosen: o === decided }}>{o === decided && <Icon name="check" />}{o}{o === d.recommend && <span class="small muted"> · Recommended</span>}{detail(o) !== undefined && <span class="dc-list-d small muted">{detail(o)}</span>}</li>)}
         </ul>
       ) : null}
       {d.viewer.reason === "no_write" && <p class="small muted">Asked of you, but you can't write to <code>{folder}</code> here. Ask an admin for write access.</p>}
@@ -210,7 +220,7 @@ const crumbs = [
     </section>
 
     {doc && (
-      <section class="dc-doc" aria-label="The question in full">
+      <section class:list={["dc-doc", { "has-why": text.intro !== undefined }]} aria-label="The question in full">
         <article class="markdown" set:html={doc.html} />
         {d.body_truncated && <p class="small muted">This decision is longer than the part shown. <a href={blobPath(name, branch, path)}>Read the whole file</a>.</p>}
       </section>
@@ -223,14 +233,18 @@ const crumbs = [
   .dc-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin: 0; }
   .dc-title { margin: 0; font-size: var(--text-2xl); line-height: 1.2; text-wrap: balance; }
   .dc-h { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
-  .dc-rec { margin: 0 0 var(--space-3); color: var(--fg-muted); }
-  .dc-rec strong { color: var(--fg-default); }
+  .dc-why { margin: 0 0 var(--space-3); }
+  .dc-rec { margin: 0; }
+  .dc-reason { margin: var(--space-1) 0 0; color: var(--fg-muted); }
+  .dc-list-d { display: block; }
   .dc-choices { display: flex; flex-direction: column; gap: var(--space-2); }
   .dc-list { margin: 0; padding-left: var(--space-4); }
   .dc-list .chosen { font-weight: var(--fw-semibold); }
   .dc-answer-h { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
   .dc-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); }
   .dc-doc :global(.markdown > h1:first-child) { display: none; }
+  /* The intro's first paragraph is shown with the options, so the file's text starts after it. */
+  .dc-doc.has-why :global(.markdown > h1:first-child + p), .dc-doc.has-why :global(.markdown > p:first-child) { display: none; }
   .dc-free input { max-width: 24rem; }
   .dc-more > summary { cursor: pointer; color: var(--fg-muted); padding-block: var(--space-2); }
   .dc-more > .dc-choices { margin-top: var(--space-2); }
