@@ -107,8 +107,12 @@ describe("GET /search/repositories at scale (one Tenant call)", () => {
       );
     });
     const stub = tenantStub(e, S);
-    const q = (match: string | null, sort: string | null, offset: number) => ({
-      readable: null,
+    const q = (
+      match: string | undefined,
+      sort: string | undefined,
+      offset: number,
+    ) => ({
+      readable: "all" as const,
       sort,
       order: "desc" as const,
       offset,
@@ -116,34 +120,36 @@ describe("GET /search/repositories at scale (one Tenant call)", () => {
       q: {
         match,
         words: [],
-        cols: null,
-        repos: null,
-        owners: null,
+        cols: undefined,
+        repos: undefined,
+        owners: undefined,
         eq: {},
         ranges: {},
-        merge: null,
+        merge: undefined,
         people: [],
         labels: [],
         is: [],
         no: [],
-        draft: null,
+        draft: undefined,
         nums: {},
         invalid: [],
       },
     });
     const m = reader("m0001");
     const best1 = await time(() =>
-      stub.searchRepos(m, q('"parser"*', null, 0)),
+      stub.searchRepos(m, q('"parser"*', undefined, 0)),
     );
     const best10 = await time(() =>
-      stub.searchRepos(m, q('"parser"*', null, 900)),
+      stub.searchRepos(m, q('"parser"*', undefined, 900)),
     );
     const recent10 = await time(() =>
       stub.searchRepos(m, q('"parser"*', "updated", 900)),
     );
-    const all10 = await time(() => stub.searchRepos(m, q(null, null, 900)));
+    const all10 = await time(() =>
+      stub.searchRepos(m, q(undefined, undefined, 900)),
+    );
     const outsider = await time(() =>
-      stub.searchRepos(reader("nobody"), q('"parser"*', null, 0)),
+      stub.searchRepos(reader("nobody"), q('"parser"*', undefined, 0)),
     );
     console.log(
       `search-scale: best match page 1 ${best1.ms} ms, page 10 ${best10.ms} ms, recency page 10 ${recent10.ms} ms, no text page 10 ${all10.ms} ms, outsider ${outsider.ms} ms (totals ${best1.r.total}, ${all10.r.total})`,

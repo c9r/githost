@@ -147,8 +147,8 @@ export async function searchHome(
   if (p === null || auth.subject.type === "Anonymous")
     return { anonymous: true };
   const reader = readerOf(p, auth.subject);
-  if (p.admin && s.readable !== null)
-    return { admin: true, ...(await searchNamed(env, reader, s)) };
+  if (p.admin && s.readable !== "all")
+    return { admin: true, ...(await searchNamed(env, reader, s, s.readable)) };
   const t = await homeTenant(env, reader);
   if (p.admin) {
     if (t === undefined) return { admin: true, total: 0, rows: [] };
@@ -170,8 +170,9 @@ async function searchNamed(
   env: Env,
   reader: Reader,
   s: MetaSearchInput,
+  named: string[],
 ): Promise<{ total: number; rows: (MetaRepoRow & { score: number })[] }> {
-  const names = (s.readable ?? []).slice(0, 5);
+  const names = named.slice(0, 5);
   const { results } = await env.DB_ACCOUNTS.prepare(
     "SELECT r.handle, t.tenant FROM repos r JOIN repo_tenants t ON t.id = r.id WHERE lower(r.handle) IN (SELECT lower(value) FROM json_each(?))",
   )

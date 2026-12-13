@@ -2263,7 +2263,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   /** The code index's manifest. */
-  codeManifest(): rs.Manifest | null {
+  codeManifest(): rs.Manifest | undefined {
     return rs.manifest(this.sql);
   }
 

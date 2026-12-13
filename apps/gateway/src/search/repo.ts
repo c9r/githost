@@ -3,6 +3,7 @@
 // each, and the code index's manifest. A query is one Repo DO call per repository, and the
 // access check runs in that call (Repo.search), so a search costs the caller's verify, ≤5 Repo
 // DO calls and at most one engine call.
+import type { RateState } from "../accounts/ratelimit";
 import type { EngineCommit } from "./meta";
 import type { MetaQuery, Range } from "./metaquery";
 
@@ -22,7 +23,7 @@ export type RepoSearchReq =
   /** The code index's manifest, for a query (asks for the index when it's behind) or the status endpoint. */
   | { kind: "code" | "index" };
 
-type Rate = import("../accounts/ratelimit").RateState | undefined;
+type Rate = RateState | undefined;
 export type RepoSearchRes =
   | { ok: false; anonymous: boolean; rate?: Rate }
   | {
@@ -37,7 +38,7 @@ export type RepoSearchRes =
       /** For the engine: the repository's storage key and packs (commits' display data, code). */
       key?: string | null;
       packs?: string[];
-      manifest?: Manifest | null;
+      manifest?: Manifest | undefined;
       /** Nothing pushed yet. */
       empty?: boolean;
       fork?: boolean;
@@ -106,8 +107,8 @@ export function ftsBackfill(sql: SqlStorage): boolean {
 /** After a restore replaced every row (repo/export.ts): rebuild both indexes from their tables. */
 export function ftsRebuild(sql: SqlStorage): void {
   if (
-    !sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'issues_fts'").toArray()
-      .length
+    sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'issues_fts'").toArray()
+      .length === 0
   )
     return;
   sql.exec("INSERT INTO issues_fts (issues_fts) VALUES ('rebuild')");
@@ -151,7 +152,7 @@ export interface Page {
   /** Rows to skip and to return, after sorting. A multi-repository search asks each for offset+limit from 0. */
   offset: number;
   limit: number;
-  sort: string | null;
+  sort: string | undefined;
   order: "asc" | "desc";
 }
 
@@ -159,13 +160,13 @@ export interface Page {
 const quote = (w: string) => `"${w.replace(/"/g, '""')}"*`;
 function matchOf(
   words: string[],
-  cols: string[] | null,
+  cols: string[] | undefined,
   here: string[],
-): string | null {
-  if (!words.length) return null;
-  const use = cols ? here.filter((c) => cols.includes(c)) : here;
-  if (!use.length) return null;
-  const scope = cols && use.length < here.length ? `{${use.join(" ")}} : ` : "";
+): string | undefined {
+  if (words.length === 0) return undefined;
+  const use = cols !== undefined ? here.filter((c) => cols.includes(c)) : here;
+  if (use.length === 0) return undefined;
+  const scope = use.length < here.length ? `{${use.join(" ")}} : ` : "";
   return words.map((w) => `${scope}${quote(w)}`).join(" AND ");
 }
 
@@ -189,12 +190,12 @@ const COLS: Record<string, string> = {
 
 /** One person qualifier as SQL: author:, assignee:, commenter:, mentions:, review-requested:, or involves: (any). */
 function personSql(
-  role: string | null,
+  role: string | undefined,
   login: string,
   args: unknown[],
 ): string {
   const parts: string[] = [];
-  const want = (r: string) => role === null || role === r;
+  const want = (r: string) => role === undefined || role === r;
   if (want("author")) {
     parts.push("lower(i.author) = ?");
     args.push(login);
@@ -232,11 +233,11 @@ function personSql(
 }
 
 function rangeSql(expr: string, r: Range, w: string[], args: unknown[]): void {
-  if (r.lo !== null) {
+  if (r.lo !== undefined) {
     w.push(`${expr} >= ?`);
     args.push(r.lo);
   }
-  if (r.hi !== null) {
+  if (r.hi !== undefined) {
     w.push(`${expr} < ?`);
     args.push(r.hi);
   }
@@ -259,31 +260,31 @@ export function searchIssues(
   if (!kinds.pulls) w.push("i.pull = 0");
   let join = "";
   const joinArgs: unknown[] = [];
-  const words = q.words ?? [];
-  const inMain = matchOf(words, q.cols ?? null, ["title", "body"]);
+  const words = q.words;
+  const inMain = matchOf(words, q.cols, ["title", "body"]);
   const inComments =
-    words.length && (!q.cols || q.cols.includes("comments"))
+    words.length > 0 && (q.cols === undefined || q.cols.includes("comments"))
       ? words.map(quote).join(" AND ")
-      : null;
-  if (words.length) {
+      : undefined;
+  if (words.length > 0) {
     // Every word in the title and body, or every word in one comment. Ranked by the title and body.
     const any: string[] = [];
-    if (inMain) {
+    if (inMain !== undefined) {
       join =
         "LEFT JOIN (SELECT rowid AS n, rank AS rank FROM issues_fts WHERE issues_fts MATCH ?) f ON f.n = i.number";
       joinArgs.push(inMain);
       any.push("f.n IS NOT NULL");
     }
-    if (inComments) {
+    if (inComments !== undefined) {
       any.push(
         "i.number IN (SELECT c.review FROM comments c WHERE c.id IN (SELECT rowid FROM comments_fts WHERE comments_fts MATCH ?))",
       );
       args.push(inComments);
     }
-    w.push(any.length ? `(${any.join(" OR ")})` : "0");
+    w.push(any.length > 0 ? `(${any.join(" OR ")})` : "0");
   }
   for (const person of q.people)
-    w.push(personSql(person.roles?.[0] ?? null, person.login, args));
+    w.push(personSql(person.roles?.[0], person.login, args));
   for (const l of q.labels) {
     w.push(
       "EXISTS (SELECT 1 FROM issue_labels il JOIN labels l ON l.id = il.label WHERE il.issue = i.number AND l.name = ? COLLATE NOCASE)",
@@ -311,7 +312,7 @@ export function searchIssues(
         ? "NOT EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue = i.number)"
         : "NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.issue = i.number)",
     );
-  if (q.draft !== undefined && q.draft !== null)
+  if (q.draft !== undefined)
     w.push(
       q.draft
         ? "coalesce(r.draft, 0) = 1"
@@ -321,7 +322,7 @@ export function searchIssues(
     rangeSql(COLS[col] ?? "NULL", r, w, args);
   for (const [col, r] of Object.entries(q.ranges))
     rangeSql(COLS[col] ?? "NULL", r, w, args);
-  const from = `FROM issues i LEFT JOIN reviews r ON r.id = i.number AND i.pull = 1 ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
+  const from = `FROM issues i LEFT JOIN reviews r ON r.id = i.number AND i.pull = 1 ${join} ${w.length > 0 ? `WHERE ${w.join(" AND ")}` : ""}`;
   const total = sql
     .exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...joinArgs, ...args)
     .one().n;
@@ -331,15 +332,17 @@ export function searchIssues(
     updated: UPDATED,
     comments: COMMENTS,
   };
+  const sorted = p.sort !== undefined ? SORT[p.sort] : undefined;
+  const ranked = inMain !== undefined;
   const order =
-    p.sort && SORT[p.sort]
-      ? `${SORT[p.sort]} ${dir}`
-      : join
+    sorted !== undefined
+      ? `${sorted} ${dir}`
+      : ranked
         ? `coalesce(f.rank, 0) ${p.order === "asc" ? "DESC" : "ASC"}, ${UPDATED} DESC`
         : `${UPDATED} ${dir}`;
   const rows = sql
     .exec<Omit<IssueRow, "labels" | "assignees">>(
-      `SELECT ${ROW_COLS}, ${join ? "coalesce(-f.rank, 0)" : "1.0"} AS score
+      `SELECT ${ROW_COLS}, ${ranked ? "coalesce(-f.rank, 0)" : "1.0"} AS score
        ${from} ORDER BY ${order}, i.number DESC LIMIT ? OFFSET ?`,
       ...joinArgs,
       ...args,
@@ -352,7 +355,7 @@ export function searchIssues(
 
 /** Issues and pull requests by number, as search shows them (search/involve.ts snapshots). */
 export function issueRows(sql: SqlStorage, numbers: number[]): IssueRow[] {
-  if (!numbers.length) return [];
+  if (numbers.length === 0) return [];
   const rows = sql
     .exec<Omit<IssueRow, "labels" | "assignees">>(
       `SELECT ${ROW_COLS}, 1.0 AS score FROM issues i LEFT JOIN reviews r ON r.id = i.number AND i.pull = 1
@@ -367,7 +370,7 @@ function withPeople(
   sql: SqlStorage,
   rows: Omit<IssueRow, "labels" | "assignees">[],
 ): IssueRow[] {
-  if (!rows.length) return [];
+  if (rows.length === 0) return [];
   const list = JSON.stringify(rows.map((r) => r.number));
   const labels = new Map<number, { name: string; color: string }[]>();
   for (const l of sql.exec<{ issue: number; name: string; color: string }>(
@@ -408,10 +411,10 @@ export function searchCommits(
 ): { total: number; rows: CommitHit[] } {
   const w: string[] = [];
   const args: unknown[] = [];
-  const m = matchOf(q.words ?? [], null, ["message"]);
+  const m = matchOf(q.words, undefined, ["message"]);
   let join = "";
   const joinArgs: unknown[] = [];
-  if (m) {
+  if (m !== undefined) {
     join =
       "JOIN (SELECT rowid AS n, rank AS rank FROM commits_fts WHERE commits_fts MATCH ?) f ON f.n = t.id";
     joinArgs.push(m);
@@ -428,8 +431,8 @@ export function searchCommits(
   for (const [col, r] of Object.entries(q.ranges))
     if (col === "author_date" || col === "committer_date")
       rangeSql(`t.${col}`, r, w, args);
-  if (q.merge !== null) w.push(`t.parents ${q.merge ? ">" : "<="} 1`);
-  const from = `FROM commit_index t ${join} ${w.length ? `WHERE ${w.join(" AND ")}` : ""}`;
+  if (q.merge !== undefined) w.push(`t.parents ${q.merge ? ">" : "<="} 1`);
+  const from = `FROM commit_index t ${join} ${w.length > 0 ? `WHERE ${w.join(" AND ")}` : ""}`;
   const total = sql
     .exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...joinArgs, ...args)
     .one().n;
@@ -438,15 +441,16 @@ export function searchCommits(
     "author-date": "t.author_date",
     "committer-date": "t.committer_date",
   };
+  const sorted = p.sort !== undefined ? SORT[p.sort] : undefined;
   const order =
-    p.sort && SORT[p.sort]
-      ? `${SORT[p.sort]} ${dir}`
-      : m
+    sorted !== undefined
+      ? `${sorted} ${dir}`
+      : m !== undefined
         ? `f.rank ${p.order === "asc" ? "DESC" : "ASC"}`
         : `t.committer_date ${dir}`;
   const rows = sql
     .exec<CommitHit>(
-      `SELECT t.oid, t.author_date, t.committer_date, ${m ? "-f.rank" : "1.0"} AS score ${from} ORDER BY ${order}, t.id DESC LIMIT ? OFFSET ?`,
+      `SELECT t.oid, t.author_date, t.committer_date, ${m !== undefined ? "-f.rank" : "1.0"} AS score ${from} ORDER BY ${order}, t.id DESC LIMIT ? OFFSET ?`,
       ...joinArgs,
       ...args,
       p.limit,
@@ -475,7 +479,7 @@ export function addCommits(
       c.committer.at,
       c.parents.length,
     ).rowsWritten;
-    if (!w) continue;
+    if (w === 0) continue;
     added.push(c);
     sql.exec(
       "INSERT INTO commits_fts (rowid, message) VALUES (last_insert_rowid(), ?)",
@@ -500,15 +504,19 @@ export function commitWalk(sql: SqlStorage): CommitWalk {
       frontier: string | null;
     }>("SELECT * FROM commit_walk WHERE id = 1")
     .toArray()[0];
-  let frontier: unknown = null;
+  let frontier: unknown;
   try {
-    frontier = r?.frontier ? JSON.parse(r.frontier) : null;
+    if (r?.frontier !== undefined && r.frontier !== null)
+      frontier = JSON.parse(r.frontier);
   } catch {}
-  const ok = r?.walk_tip && Array.isArray(frontier) && frontier.length > 0;
+  // A walk in progress has a tip and a frontier; anything less is no walk.
+  const walkTip = r?.walk_tip ?? null;
+  const walking =
+    walkTip !== null && Array.isArray(frontier) && frontier.length > 0;
   return {
     indexedTip: r?.indexed_tip ?? null,
-    walkTip: ok ? r.walk_tip : null,
-    frontier: ok ? (frontier as string[]) : [],
+    walkTip: walking ? walkTip : null,
+    frontier: walking ? (frontier as string[]) : [],
   };
 }
 
@@ -585,7 +593,7 @@ export const GRACE_MS = 15 * 60 * 1000;
 /** R2's batched delete takes at most 1000 keys. */
 const DELETE_MAX = 1000;
 
-export function manifest(sql: SqlStorage): Manifest | null {
+export function manifest(sql: SqlStorage): Manifest | undefined {
   const r = sql
     .exec<{
       indexed: string;
@@ -594,14 +602,17 @@ export function manifest(sql: SqlStorage): Manifest | null {
       stats: string | null;
     }>("SELECT * FROM code_index WHERE id = 1")
     .toArray()[0];
-  return r
+  return r !== undefined
     ? {
         indexed: r.indexed,
         segments: JSON.parse(r.segments) as Segment[],
         updatedAt: r.updated_at,
-        stats: r.stats ? JSON.parse(r.stats) : null,
+        stats:
+          r.stats !== null
+            ? (JSON.parse(r.stats) as Record<string, number>)
+            : null,
       }
-    : null;
+    : undefined;
 }
 
 /**
@@ -630,7 +641,7 @@ export function swapManifest(
       next.indexed,
       JSON.stringify(next.segments),
       now,
-      next.stats ? JSON.stringify(next.stats) : null,
+      next.stats !== null ? JSON.stringify(next.stats) : null,
     );
   for (const k of swapped ? drop : fresh)
     sql.exec(

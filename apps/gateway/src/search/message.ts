@@ -33,7 +33,7 @@ export type SearchMessage = IndexMessage | PushEnvelope;
 
 /** The work a message asks for, or null for one to acknowledge and drop. */
 export function work(body: unknown): IndexMessage | null {
-  if (!body || typeof body !== "object") return null;
+  if (typeof body !== "object" || body === null) return null;
   const b = body as Record<string, unknown>;
   if (typeof b.repo === "string")
     return b.kind === "issues" || b.kind === "deleted"
@@ -43,22 +43,23 @@ export function work(body: unknown): IndexMessage | null {
   if (typeof ev.type !== "string" || typeof ev.repo?.full_name !== "string")
     return null;
   const repo = handleOf(ev.repo.full_name);
-  const at = ev.at ? Date.parse(ev.at) || undefined : undefined;
-  const msg: IndexMessage = at !== undefined ? { repo, at } : { repo };
+  // An unreadable time is no time (the queue's delay then counts from now).
+  const at = typeof ev.at === "string" ? Date.parse(ev.at) : NaN;
+  const msg: IndexMessage = Number.isNaN(at) ? { repo } : { repo, at };
   if (ev.type === "repository") return ev.action === "created" ? msg : null;
   if (ev.type !== "push") return null;
   const ref = ev.payload?.ref;
   if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return null;
   // Deleting a branch never moves the default branch's tip.
   if (
-    ev.payload?.deleted ||
-    (ev.payload?.after && /^0{40}$/.test(ev.payload.after))
+    ev.payload?.deleted === true ||
+    (typeof ev.payload?.after === "string" && /^0{40}$/.test(ev.payload.after))
   )
     return null;
   const def = ev.payload?.default_branch;
   if (
     typeof def === "string" &&
-    def &&
+    def !== "" &&
     ref !== (def.startsWith("refs/") ? def : `refs/heads/${def}`)
   )
     return null;

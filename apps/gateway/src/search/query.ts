@@ -10,12 +10,12 @@ export const OWNER = "acceptance";
 export interface ParsedQuery {
   /** The query the engine sees: `q` minus repo:/org:/user: qualifiers. */
   text: string;
-  /** Repository names from `repo:` (owner stripped), or null when there were none. */
-  repos: string[] | null;
-  /** Owners from `org:` and `user:`, lowercased, or null when there were none. */
-  owners: string[] | null;
-  /** `fork:true` or `fork:only` (GitHub's), or null. Forks named by `repo:` are always searched. */
-  fork: "true" | "only" | null;
+  /** Repository names from `repo:` (owner stripped), or undefined when there were none. */
+  repos: string[] | undefined;
+  /** Owners from `org:` and `user:`, lowercased, or undefined when there were none. */
+  owners: string[] | undefined;
+  /** `fork:true` or `fork:only` (GitHub's), or undefined. Forks named by `repo:` are always searched. */
+  fork: "true" | "only" | undefined;
 }
 
 /** Split `q` into terms, keeping "quoted phrases" and /regex/ terms whole. */
@@ -26,12 +26,12 @@ export function terms(q: string): string[] {
     while (i < q.length && /\s/.test(q.charAt(i))) i++;
     if (i >= q.length) break;
     const start = i;
-    let quote: string | null = null;
+    let quote: string | undefined;
     while (i < q.length) {
       const c = q.charAt(i);
-      if (quote) {
+      if (quote !== undefined) {
         if (c === "\\" && quote === "/") i++;
-        else if (c === quote) quote = null;
+        else if (c === quote) quote = undefined;
       } else if (
         c === '"' ||
         (c === "/" && (i === start || q.charAt(i - 1) === ":"))
@@ -47,14 +47,14 @@ export function terms(q: string): string[] {
 
 export function parseQuery(q: string): ParsedQuery {
   const keep: string[] = [];
-  let repos: string[] | null = null;
-  let owners: string[] | null = null;
-  let fork: ParsedQuery["fork"] = null;
+  let repos: string[] | undefined;
+  let owners: string[] | undefined;
+  let fork: ParsedQuery["fork"];
   for (const t of terms(q)) {
     const f = /^fork:(true|only|false)$/i.exec(t)?.[1];
     if (f !== undefined) {
       const v = f.toLowerCase();
-      fork = v === "true" ? "true" : v === "only" ? "only" : null;
+      fork = v === "true" ? "true" : v === "only" ? "only" : undefined;
       continue;
     }
     const [, qualifier, value] = /^(repo|org|user):(.+)$/i.exec(t) ?? [];
