@@ -65,8 +65,9 @@ commit is the record of the decision: githost reads who decided and when from it
 the file, so an answer is always credited to whoever pushed it. A file without `decided` is open;
 removing `decided` reopens it. The MCP server's `decide` tool makes that commit for you: give it
 the file and the option, and it sets `decided`, keeps every other line, and refuses an option the
-file doesn't list. The commit is credited to whoever's token called it, so it's for the person
-deciding, or an agent they've asked to.
+file doesn't list. The commit is credited to whoever's token called it. It answers only for
+someone the decision asks (its `for:`, or the repository's administrators when `for:` names
+nobody) who can write to the repository; anyone else is refused, and told why.
 
 If the answer came in words (in a conversation, say), whoever records it adds `reported: true`
 beside `decided`. The commit is theirs, and the file says the answer was reported, not given
