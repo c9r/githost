@@ -4614,6 +4614,19 @@ try {
         ),
         "a card on the board opens its issue page",
       );
+      // On the board, a card names the goal it's part of under its title, and a goal says how
+      // many of its children are done; a parent that isn't there reads as its path, not found.
+      const goalCard = fromBoard.html.slice(
+        fromBoard.html.indexOf(">Ship the docs</a>"),
+      );
+      expect(
+        /Part of Ship the docs<\/p>/.test(fromBoard.html) &&
+          /1 of 2 done/.test(goalCard.slice(0, goalCard.indexOf("</li>"))) &&
+          /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
+            fromBoard.html,
+          ),
+        `cards name their parent and a goal its progress: ${/<p class="board-progress[^]*?<\/p>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
+      );
     },
   );
 

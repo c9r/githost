@@ -1,6 +1,7 @@
 ---
 /**
- * One issue file on a board: its title, linking to its issue page, then what a person scans for: whose it is, its labels, the
+ * One issue file on a board: its title, linking to its issue page, and the goal it's part of; a
+ * goal's children, how many are done; then what a person scans for: whose it is, its labels, the
  * project below the page's it comes from, the branch when it isn't the default, and when it last
  * changed. Yours are marked, so a person finds their own in a column at a glance. The whole card
  * is the link (its title stretched over it), so the names on it are text, not links of their own.
@@ -56,6 +57,7 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   {next && <p class="board-next"><span class="board-next-t">{nextWord}</span></p>}
   <a class="board-card-t" href={issueFilePath(repo, card.path)}>{card.title}</a>
   {mine && <span class="sr-only">(assigned to you)</span>}
+  {card.parent !== null && <p class="board-parent small muted">Part of {card.parent.title ?? <><code>{card.parent.path}</code> (not found)</>}</p>}
   <p class="board-card-m small muted">
     {stateWord !== undefined && <span class="board-state">{stateWord} ·</span>}
     {card.assignees.length > 0 ? card.assignees.map((a) => <Who name={a.replace(/^@/, "")} size={16} link={false} />) : <span>No one assigned</span>}
@@ -63,6 +65,12 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
     {branch !== null && <span>· on <code>{branch}</code></span>}
     {Number.isFinite(at) && <span>· <Time at={at} /></span>}
   </p>
+  {card.children !== null && card.children.total > 0 && (
+    <p class="board-progress small">
+      <span class="board-progress-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * card.children.closed) / card.children.total)}%`}></span></span>
+      <span>{card.children.closed} of {card.children.total} done</span>
+    </p>
+  )}
   {card.labels.length > 0 && <p class="board-card-l">{card.labels.map((l) => <Label size="sm">{l}</Label>)}</p>}
   {steer !== undefined && (
     <details class="board-move">
@@ -124,6 +132,11 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   .board-move-menu button:disabled { color: var(--fg-subtle); cursor: default; background: none; }
   .board-move-h { margin: var(--space-1) var(--space-3) 0; padding-top: var(--space-2); border-top: 1px solid var(--border-muted); }
   .board-move-h.first { margin-top: 0; padding-top: var(--space-1); border-top: 0; }
+  /* The goal a card is part of, under its title; a goal's own children, done of all, with a thin bar. */
+  .board-parent { margin: 0; overflow-wrap: anywhere; }
+  .board-progress { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; color: var(--fg-muted); }
+  .board-progress-bar { flex: 0 0 4rem; height: 4px; border-radius: var(--radius-full); background: var(--border-muted); overflow: hidden; }
+  .board-progress-bar > span { display: block; height: 100%; background: var(--fg-done); border-radius: inherit; }
   .board-state { color: var(--fg-default); }
   .board-move-note { margin: var(--space-1) var(--space-3) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 13rem; }
   /* Next: the column's top card, said in words above its title. */
