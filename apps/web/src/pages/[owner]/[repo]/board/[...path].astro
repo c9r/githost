@@ -7,6 +7,7 @@
  * to its file. The issue folder's README, when there is one, says what the board is for. On a phone
  * the columns stack; "done" folds to its count everywhere, since it only grows.
  */
+import { nested } from "../../../../lib/nest";
 import Layout from "../../../../layouts/Layout.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
 import BoardCard from "../../../../components/record/BoardCard.astro";
@@ -74,7 +75,7 @@ const crumbs = [
         {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         {description !== null && (
           <section class="board-about" aria-label="About this board">
-            {about !== null ? <article class="markdown" set:html={about.html} /> : <p class="small muted"><a href={blobPath(name, description.branch !== null ? shortRef(description.branch) : base, description.path)}>{description.path}</a> says what this board is for.</p>}
+            {about !== null ? <article class="markdown" set:html={nested(about.html)} /> : <p class="small muted"><a href={blobPath(name, description.branch !== null ? shortRef(description.branch) : base, description.path)}>{description.path}</a> says what this board is for.</p>}
           </section>
         )}
         {total === 0 ? (

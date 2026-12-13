@@ -1039,3 +1039,30 @@ export function centerRule({ tolerance = 1.5 } = {}): Inset[] {
   }
   return out;
 }
+
+// One h1 per page, its subject: the pull request, the issue, the file, the decision, or the
+// repository itself on its front page. A screen reader's "next heading" starts there, and the
+// page's outline starts with what you're looking at, not where you are. A heading counts at the
+// level assistive technology reads (an h1 a README brings takes aria-level 2: lib/nest.ts). One
+// hidden from everyone (display: none, a closed <details>, aria-hidden like /-/ui's night panes)
+// doesn't count; one that's only visually hidden does.
+export function h1Rule(): Inset[] {
+  const h1s = [
+    ...document.querySelectorAll("h1, [role='heading'][aria-level='1']"),
+  ].filter(
+    (h) =>
+      h.checkVisibility() &&
+      h.closest("[aria-hidden='true']") === null &&
+      (h.getAttribute("aria-level") ?? "1") === "1",
+  );
+  if (h1s.length === 1) return [];
+  return [
+    {
+      selector: h1s.length === 0 ? "no h1" : `${h1s.length} h1s`,
+      text: h1s
+        .map((h) => `"${(h.textContent ?? "").trim().slice(0, 32)}"`)
+        .join(", "),
+      offset: h1s.length - 1,
+    },
+  ];
+}
