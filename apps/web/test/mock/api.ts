@@ -429,6 +429,9 @@ const handler = {
         return json({ session: "s-ada", expiresAt: now + 7 * 24 * H, me }, 201);
       return json({ error: "bad credentials" }, 401);
     }
+    // A signed-out page view (the gateway's anonymous page limit): never limited here.
+    if (p === "/page-view" && req.method === "POST")
+      return new Response(null, { status: 204 });
     const auth = req.headers.get("authorization") ?? "";
     const cookie = /githost_session=([^;]+)/.exec(
       req.headers.get("cookie") ?? "",
