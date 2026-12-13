@@ -456,7 +456,7 @@ try {
       );
       server!.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
     });
-    // Just after "ready" the first requests can be cancelled while the web worker connects: warm up first.
+    // Just after "ready" the first requests can be canceled while the web worker connects: warm up first.
     for (let i = 0; i < 30; i++) {
       if (
         await fetch(`${BASE}/signin`).then(
@@ -729,7 +729,7 @@ async function stateShots(
         }
       await ctx.close();
     }
-  // A sheet per target: states across, light above dark, each labelled.
+  // A sheet per target: states across, light above dark, each labeled.
   const page = await browser!.newPage();
   for (const t of STATE_TARGETS) {
     const cells = THEMES.map((theme) =>
