@@ -49,9 +49,8 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/commits.astro": 8,
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 10,
-  "[owner]/[repo]/record/[...path].astro": 11, // repo, the record summary of the root or a project (one Repo DO read), the status rendered (readme), on a project with issues its plan rendered (readme) and its board, the viewer's read marker ("since you last looked", PUT /user/marks), the viewer's watches here (Watch), plus the shell's and header's fixed calls
+  "[owner]/[repo]/record/[...path].astro": 11, // an issue file (…/record/<path>.md): repo, its conversation, the file rendered, plus the shell's calls; a project: repo, the record summary of the root or a project (one Repo DO read), the status rendered (readme), on a project with issues its plan rendered (readme) and its board, the viewer's read marker ("since you last looked", PUT /user/marks), the viewer's watches here (Watch), plus the shell's and header's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
-  "[owner]/[repo]/issues/file/[...path].astro": 9, // the shell's calls, repo, the conversation (one Repo DO read), the file rendered (readme); a write adds a comment and a state commit before its redirect
   // The shell's and the repository's fixed calls, the board, then the issue folder's README (or,
   // with no board, the record, to tell a missing project from an unset board): 6. A Move adds the
   // card's blob read and the /files commit, and redirects before the README; a refused one renders.
