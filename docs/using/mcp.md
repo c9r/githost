@@ -108,10 +108,12 @@ request ([Pull requests and review](pull-requests.md#propose-a-change)).
 ## Decisions
 
 When a program needs someone to choose, an agent can write the question as a decision file:
-`ask_decision` takes a `path` in the folder that `decisions:` in `.githost/config` names, a `title`, the `question`, two or
-more `options`, and optionally which one it `recommend`s, and returns the decision's page, the link
-to send whoever decides. If they answer in words instead of on the page, `record_reported_decision`
-sets the answer in the file, marked as reported. The answer has to be one of the options.
+`ask_decision` takes a `path` in the folder that `decisions:` in `.githost/config` names, a
+`title`, the `question`, two or more `options`, and optionally which one it `recommend`s. It
+commits the file as you. Point whoever decides at the file; a page for answering decisions in
+githost is planned, and the `page` link the tool returns doesn't open yet. When they answer in
+words, `record_reported_decision` sets the answer in the file, marked as reported. The answer has to
+be one of the options.
 [Decisions](../program/decisions.md) is the practice behind it, and
 [the API](../api/record.md#decisions-get-apireposrepodecisionspath) has the file's shape.
 
