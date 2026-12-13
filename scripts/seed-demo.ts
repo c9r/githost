@@ -151,18 +151,19 @@ const mk = async (
     ...(owner !== undefined ? { owner } : {}),
   });
 // Provenance (docs/api/record.md "Provenance"): ines runs planner and builder-7, so their pushes read
-// "builder-7 for ines". rhea reviews and merges; she doesn't own them (the author rule would stop
-// her approving her own agents' work).
+// "builder-7 for ines". rhea reviews and merges their work; she doesn't own them (the author rule
+// would stop her approving her own agents' work). She runs docs-writer, whose work nobody approves
+// here, so the Overview shows more than one person's agents.
 const ines = await mk("ines", "human");
+const human = await mk("rhea", "human", true);
 const planner = await mk("planner", "agent", false, "ines"),
   builder = await mk("builder-7", "agent", false, "ines"),
-  docs = await mk("docs-writer");
+  docs = await mk("docs-writer", "agent", false, "rhea");
 await mk("auditor");
-const human = await mk("rhea", "human", true);
-// ines writes where her agents do: an agent does at most what its person can (V2).
+// ines and rhea write where their agents do: an agent does at most what its person can (V2).
 await api("POST", "/api/repos", {
   name: "atlas",
-  writers: ["planner", "builder-7", "docs-writer", "ines"],
+  writers: ["planner", "builder-7", "docs-writer", "ines", "rhea"],
   readers: ["auditor"],
 });
 await api("POST", "/api/repos", {
@@ -1447,8 +1448,9 @@ const byTopic = Object.fromEntries(
 );
 await clock(null);
 // A pull request that waits on a reviewer's view (the Overview's "Open questions"): docs-writer's
-// note on folded lookups, opened last.
-await clock(1);
+// note on folded lookups, an hour ago. The relay's queue follows, its pull requests 20, 14 and 2
+// minutes ago, so the Overview's agents read as a real morning, not all at once.
+await clock(60);
 git(A, "remote", "set-url", "origin", url("atlas", docs));
 git(A, "fetch", "-q", "origin", "main");
 git(A, "checkout", "-q", "-B", "docs/folding", "FETCH_HEAD");
@@ -1510,30 +1512,34 @@ await api(
       merge_method: "MERGE",
     },
   });
-  const qs: [Who, string, string, Record<string, string>][] = [
+  const qs: [Who, string, string, Record<string, string>, number][] = [
     [
       builder,
       "retry-backoff",
       "Back off between relay retries",
       { "src/retry.ts": "export const BACKOFF_MS = [100, 400, 1600];\n" },
+      20,
     ],
     [
       planner,
       "region-map",
       "Map eu-west to the Dublin relay",
       { "src/regions.ts": 'export const REGIONS = { "eu-west": "dub" };\n' },
+      14,
     ],
     [
       builder,
       "health-route",
       "Answer /healthz from the relay",
       { "src/health.ts": 'export const health = () => new Response("ok");\n' },
+      2,
     ],
   ];
-  for (const [i, [who, branch, title, files]] of qs.entries()) {
+  for (const [who, branch, title, files, minutes] of qs) {
+    await clock(minutes);
     git(Q, "remote", "set-url", "origin", url("relay", who));
     git(Q, "checkout", "-q", "-B", branch, "main");
-    commit(Q, who, title, files, ago(40 - i * 5));
+    commit(Q, who, title, files, ago(minutes + 5));
     git(Q, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
     const p = await api(
       "POST",
