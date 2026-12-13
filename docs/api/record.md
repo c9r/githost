@@ -289,7 +289,10 @@ leaves the list when its column becomes `done` or it's reassigned, on the next p
 ```ts
 type Card = { path: string; project: string; title: string; column: string | null; rank: string | null;
               assignees: string[]; labels: string[]; updated: string /* when the index last saw it change */;
-              branch: string | null /* read from its project's branch; null: the default branch */ };
+              branch: string | null /* read from its project's branch; null: the default branch */;
+              comments: number;            // its comments (Conversations, below)
+              last_comment: Asker | null;  // the newest comment's author and time; null without one, or unknown
+              activity: string };          // the later of `updated` and the newest comment's time
 type Description = { path: string; markdown: string; truncated: boolean; branch: string | null };
 type Board = {
   project: string; column: string; order: string;
@@ -313,6 +316,38 @@ larger push, a new `issues:` folder, a change in the projects, or a project gain
 branch rebuilds it in pages of 500 files, one alarm turn each (`pending` meanwhile). A push to a
 project's branch updates the index the same way, by a diff of that project's folder from the
 branch's last tip. Issue files aren't notes.
+
+### Conversations: `GET /api/repos/:repo/record/conversation?path=<issue path>[&cursor=<path>]`
+Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at
+most). An issue's comments are files beside it: `issues/<slug>.md` is the issue, and each `*.md`
+directly in `issues/<slug>/` is a comment on it, `issues/<slug>/<date>-<author>.md` by convention.
+A README there is a comment too. The rule is read at the tip alone. A folder with no issue file
+beside it holds issues, as any subfolder does, and gains or loses its comments when that file is
+added or removed. githost's own delete removes the issue and its folder together. A comment needs no
+front matter. Who wrote it and when come from the commit that added the file: its author, and the
+agent that pushed it where githost witnessed the push (`pushed_by`). The `<author>` in a name is for
+people reading the tree and is never trusted. When the index's bounded history walk doesn't find
+that commit, `author` is null: unknown, never guessed from another commit.
+
+```ts
+type Asker = { login: string | null; name: string; at: string; pushed_by: string | null };
+type Entry = { path: string; author: Asker | null; markdown: string /* ≤ 16 KiB, after any front matter */;
+               truncated: boolean /* the whole file is at `path` */ };
+type Conversation = {
+  path: string; project: string; title: string;
+  front: Record<string, string | string[]>;   // the issue's front matter, whole
+  branch: string | null; updated: string;
+  opening: Entry;            // the issue's own text, and who filed it
+  count: number;             // all its comments
+  comments: Entry[];         // after `cursor`, in file-name order (a date prefix orders them), ≤ 50
+  next: string | null;       // the cursor for the next page: the last comment's path; null on the last
+  pending: boolean;          // the index is being rebuilt: this is its last complete build
+};
+```
+
+400 without `path`; 404 when `path` isn't an issue file the index holds (a comment isn't one).
+Comments ride the issue index: a push that adds one is in that push's diff, with no engine call of
+its own. A comment is read where its issue is, at its project's branch when it has one.
 
 ### Decisions: `GET /api/repos/:repo/decisions/<path>`
 Readers of the repository. The repository's `authorize` plus one Repo DO read (4 subrequests at

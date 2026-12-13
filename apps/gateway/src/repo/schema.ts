@@ -43,6 +43,7 @@ import record0004 from "../../migrations/record/0004-decisions.sql";
 import record0005 from "../../migrations/record/0005-asks.sql";
 import record0006 from "../../migrations/record/0006-askers.sql";
 import record0007 from "../../migrations/record/0007-branches.sql";
+import record0008 from "../../migrations/record/0008-comments.sql";
 import { ACCESS_SCHEMA, migrateAccess } from "./access";
 import { migrateDecisions } from "./decisions";
 
@@ -211,6 +212,7 @@ export const REPO_MIGRATIONS: readonly Migration[] = [
   { aspect: "record", version: 5, name: "asks", sql: record0005 },
   { aspect: "record", version: 6, name: "askers", sql: record0006 },
   { aspect: "record", version: 7, name: "branches", sql: record0007 },
+  { aspect: "record", version: 8, name: "comments", sql: record0008 },
   { aspect: "core", version: 4, name: "merged-oid", sql: core0004 },
   { aspect: "watches", version: 1, name: "watches", sql: watches0001 },
   { aspect: "watches", version: 2, name: "reorders", sql: watches0002 },

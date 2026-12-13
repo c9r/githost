@@ -702,6 +702,20 @@ async function repoRoutes(
       );
     return json(r);
   }
+  if (a === "record" && b === "conversation" && m === "GET") {
+    // An issue file and a page of its comments (repo/record.ts readConversation, docs/api/record.md
+    // "Conversations"): one Repo DO read of the issue index.
+    need(c, "contents:read");
+    const path = (q.get("path") ?? "").replace(/^\/+/, "");
+    if (path === "") fail(400, "path is required: the issue file's path");
+    const r = await c.stub.recordConversation(path, q.get("cursor") ?? "");
+    if (r === null)
+      fail(
+        404,
+        `no issue at ${path}: an issue is a Markdown file in a folder \`issues:\` names in .githost/config`,
+      );
+    return json(r);
+  }
   if (a === "decisions" && rest.length >= 2 && m === "GET") {
     // One decision (repo/record.ts readDecision, docs/API.md "Decisions"): one Repo DO read of the
     // index: its keys, who decided (the commit, and its pusher where githost witnessed it), its

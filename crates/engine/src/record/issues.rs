@@ -21,6 +21,14 @@
 //! as its status is; the root's issues and every decision at the default branch's. A README in a
 //! folder is the folder's description (`issue_readme`, `decision_readme`), never an issue.
 //!
+//! Comments (shape C, program notebooks/issues-index.md): a `*.md` directly in `<dir>/<slug>/`
+//! is a comment on `<dir>/<slug>.md` exactly when that issue file exists at the same tip
+//! (`comment_of`), a README included; otherwise it is an issue in a subfolder, as before. A
+//! comment carries its issue's path, its body, and the commit that added it (`added_by`, null when
+//! the walks don't find it: its author is then unknown, never guessed); an issue its `added_by` too. Adding or removing an issue
+//! file whose folder holds files this push didn't add or remove with it turns them from issues into
+//! comments or back: a rebuild. Issues carry their body too, the conversation's opening entry.
+//!
 //! Every tree read counts against the record's budgets (`Rec::entries`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -83,6 +91,27 @@ pub(super) fn sig(places: &[(Kind, String)], projects: &[String], sources: &Sour
     format!("{h:016x}")
 }
 
+/// One index file a diff reports: path, project, kind, new and old blob, and for a comment its issue.
+struct Changed {
+    path: String,
+    project: String,
+    kind: Kind,
+    new: Option<ObjectId>,
+    old: Option<ObjectId>,
+    issue: Option<String>,
+}
+
+/// The issue `path` comments on, if it is a comment: a `*.md` directly in `<dir>/<slug>/` where
+/// `<dir>/<slug>.md` (not a README) exists, as `exists` says. Only for issue places' files.
+fn comment_of(path: &str, mut exists: impl FnMut(&str) -> Res<bool>) -> Res<Option<String>> {
+    let Some((dir, _)) = path.rsplit_once('/') else { return Ok(None) };
+    let issue = format!("{dir}.md");
+    if is_readme(&issue) || !exists(&issue)? {
+        return Ok(None);
+    }
+    Ok(Some(issue))
+}
+
 /// The folder an issue of `project` lives in.
 fn folder(project: &str, issues: &str) -> String {
     if project.is_empty() { issues.to_string() } else { format!("{project}/{issues}") }
@@ -115,10 +144,10 @@ impl Rec<'_> {
             && let Some(files) = self.issue_diff(head, old, places, projects, sources, prev_sources)?
         {
             let mut out = Vec::new();
-            for (path, project, kind, new, old) in files {
+            for Changed { path, project, kind, new, old, issue } in files {
                 let old_front = old.map(|id| self.front(id)).transpose()?;
                 let mut f = match new {
-                    Some(id) => self.file(&path, &project, kind, id)?,
+                    Some(id) => self.file(&path, &project, kind, id, issue.as_deref())?,
                     None => json!({"path": path, "project": project, "kind": kind.name(), "deleted": true}),
                 };
                 let mut keys = changed_keys(f["front"].as_object(), old_front.as_ref().map(|f| &f.1));
@@ -151,7 +180,8 @@ impl Rec<'_> {
             }
             // Who asked: the commit that added each new decision. Feedback: the commit whose
             // Feedback section grew, for each decision whose section grew in this push.
-            let added: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision" && f.get("deleted").is_none() && f["new"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+            // And the commit that added each new comment: its author and time.
+            let added: HashSet<String> = out.iter().filter(|f| (f["kind"] == "decision" || f["kind"] == "comment" || f["kind"] == "issue") && f.get("deleted").is_none() && f["new"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
             let grew: HashSet<String> = out.iter().filter(|f| f["feedback_added"] == true).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
             // And who changed each one last: an asker's revision answers the feedback.
             let changed: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision" && f.get("deleted").is_none()).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
@@ -193,11 +223,21 @@ impl Rec<'_> {
         }
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all.dedup_by(|a, b| a.0 == b.0);
+        // Comments: files beside an issue file of the same place and project, read at the same tip.
+        let issues_here: HashSet<(String, String)> = all.iter().filter(|f| f.2 == Kind::Issue).map(|f| (f.0.clone(), f.1.clone())).collect();
+        let mut on: HashMap<String, String> = HashMap::new();
+        for (path, project, kind, _) in &all {
+            if *kind == Kind::Issue
+                && let Some(issue) = comment_of(path, |c| Ok(issues_here.contains(&(c.to_string(), project.clone()))))?
+            {
+                on.insert(path.clone(), issue);
+            }
+        }
         let rest: Vec<_> = all.into_iter().filter(|f| cursor.is_none_or(|c| f.0.as_str() > c)).collect();
         let more = rest.len() > MAX_FILES;
         let mut out = Vec::new();
         for (path, project, kind, id) in rest.into_iter().take(MAX_FILES) {
-            let mut f = self.file(&path, &project, kind, id)?;
+            let mut f = self.file(&path, &project, kind, id, on.get(&path).map(String::as_str))?;
             if let Some(b) = branch_of(kind, &project) {
                 f["branch"] = json!(b);
             }
@@ -205,19 +245,19 @@ impl Rec<'_> {
         }
         let next = if more { out.last().map(|f| f["path"].clone()) } else { None };
         // A rebuild knows nothing of who asked: find each decision's adding commit in history.
-        let added: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision").filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+        // Nor who added each comment.
+        let added: HashSet<String> = out.iter().filter(|f| f["kind"] == "decision" || f["kind"] == "comment" || f["kind"] == "issue").filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
         self.setters(head, None, &mut out, &Seek { added, ..Seek::default() })?;
         Ok(json!({"mode": "page", "sig": now_sig, "built_from": head.to_string(), "sources": read, "at": at, "files": out, "next": next, "truncated": truncated}))
     }
 
     /// The issue files that differ between the last pass and this one, folder by folder, each
-    /// folder at its source (the default branch, or its project's branch): (path, project, new
-    /// blob, old blob). None when there are more than MAX_FILES, the budget ran out, or a branch's
-    /// previous tip is unknown: rebuild.
-    #[allow(clippy::type_complexity)]
-    fn issue_diff(&mut self, head: ObjectId, old: ObjectId, places: &[(Kind, String)], projects: &[String], sources: &Sources, prev_sources: &HashMap<String, ObjectId>) -> Res<Option<Vec<(String, String, Kind, Option<ObjectId>, Option<ObjectId>)>>> {
+    /// folder at its source (the default branch, or its project's branch), each comment with its
+    /// issue. None when there are more than MAX_FILES, the budget ran out, a branch's previous tip
+    /// is unknown, or an issue file came or went beside files that didn't: rebuild.
+    fn issue_diff(&mut self, head: ObjectId, old: ObjectId, places: &[(Kind, String)], projects: &[String], sources: &Sources, prev_sources: &HashMap<String, ObjectId>) -> Res<Option<Vec<Changed>>> {
         let (ht, hot) = (self.tree_of(head)?, self.tree_of(old)?);
-        let mut out = Vec::new();
+        let mut out: Vec<Changed> = Vec::new();
         for (p, k, d) in projects.iter().flat_map(|p| places.iter().map(move |(k, d)| (p, *k, d))) {
             let dir = folder(p, d);
             let (nt, ot) = match (k, sources.get(p)) {
@@ -232,14 +272,49 @@ impl Rec<'_> {
             if n == o {
                 continue;
             }
+            let first = out.len();
             for (rel, nb, ob) in self.diff(n, o)? {
                 let path = format!("{dir}/{rel}");
                 if let Some((pk, q)) = place_of(&path, places, projects)
                     && q == p.as_str()
                     && pk == k
-                    && !out.iter().any(|o: &(String, String, Kind, Option<ObjectId>, Option<ObjectId>)| o.0 == path)
+                    && !out.iter().any(|o| o.path == path)
                 {
-                    out.push((path, p.clone(), pk, nb, ob));
+                    out.push(Changed { path, project: p.clone(), kind: pk, new: nb, old: ob, issue: None });
+                }
+            }
+            if k == Kind::Issue {
+                // A present file's kind at the new tip: a comment when its issue file is there.
+                for i in first..out.len() {
+                    if out[i].new.is_some() {
+                        let issue = comment_of(&out[i].path, |c| Ok(self.entry_path(Some(nt), c)?.is_some_and(|(m, _)| m.is_blob())))?;
+                        out[i].issue = issue;
+                    }
+                }
+                // An issue file that came or went: its folder's files change kind unless each came
+                // or went with it.
+                for i in first..out.len() {
+                    let (path, came) = (out[i].path.clone(), out[i].old.is_none());
+                    if out[i].new.is_some() == out[i].old.is_some() || is_readme(&path) {
+                        continue;
+                    }
+                    let folder = path.trim_end_matches(".md");
+                    let Some((m, id)) = self.entry_path(Some(if came { nt } else { ot }), folder)? else { continue };
+                    if !m.is_tree() {
+                        continue;
+                    }
+                    let Some(es) = self.entries(id)? else { return Ok(None) };
+                    for (name, mode, _) in es {
+                        let name = name.to_str_lossy();
+                        if !mode.is_blob() || !name.ends_with(".md") || name.starts_with('.') {
+                            continue;
+                        }
+                        let child = format!("{folder}/{name}");
+                        let with = out.iter().any(|o| o.path == child && (if came { o.old.is_none() } else { o.new.is_none() }));
+                        if !with {
+                            return Ok(None);
+                        }
+                    }
                 }
             }
             // diff() stops at DIFF_FILES and at the budget: either may have hidden files.
@@ -271,11 +346,17 @@ impl Rec<'_> {
         Ok(true)
     }
 
-    /// One index file: path, project, kind, title, front matter; a decision also its blob id, its
-    /// body (after the front matter, ≤ BODY_BYTES) and at most OPTIONS options.
-    fn file(&self, path: &str, project: &str, kind: Kind, id: ObjectId) -> Res<Value> {
+    /// One index file: path, project, kind, title, front matter, and its body (after the front
+    /// matter, ≤ BODY_BYTES); a decision also its blob id and at most OPTIONS options; a comment
+    /// (`issue`: the issue it is on) its issue's path.
+    fn file(&self, path: &str, project: &str, kind: Kind, id: ObjectId, issue: Option<&str>) -> Res<Value> {
         let (heading, mut front) = self.front(id)?;
         let t = title(&front, heading, path);
+        // In a comment folder everything is a comment, a README included.
+        if let Some(issue) = issue {
+            let (body, truncated) = self.body(id)?;
+            return Ok(json!({"path": path, "project": project, "kind": "comment", "issue": issue, "title": t, "front": front, "body": body, "body_truncated": truncated}));
+        }
         // A README describes its folder: never a card or a decision; its body is the description.
         if is_readme(path) {
             let (body, truncated) = self.body(id)?;
@@ -283,7 +364,8 @@ impl Rec<'_> {
             return Ok(json!({"path": path, "project": project, "kind": kind, "title": t, "front": front, "body": body, "body_truncated": truncated}));
         }
         if kind == Kind::Issue {
-            return Ok(json!({"path": path, "project": project, "kind": "issue", "title": t, "front": front}));
+            let (body, truncated) = self.body(id)?;
+            return Ok(json!({"path": path, "project": project, "kind": "issue", "title": t, "front": front, "body": body, "body_truncated": truncated}));
         }
         if let Some(Value::Array(a)) = front.get_mut("options") {
             a.truncate(OPTIONS);
@@ -329,12 +411,14 @@ impl Rec<'_> {
         }
         let mut want: HashMap<String, Want> = HashMap::new();
         for f in out.iter_mut() {
-            if f["kind"] != "decision" || f.get("deleted").is_some() {
+            // Issues and comments are sought only for the commit that added them.
+            let comment = f["kind"] == "comment" || f["kind"] == "issue";
+            if (f["kind"] != "decision" && !comment) || f.get("deleted").is_some() {
                 continue;
             }
             let path = f["path"].as_str().unwrap_or_default().to_string();
-            let decided = decided_value(&f["front"]);
-            if decided.is_none() {
+            let decided = if comment { None } else { decided_value(&f["front"]) };
+            if decided.is_none() && !comment {
                 f["decided_by"] = Value::Null;
                 f["known"] = json!(true);
             }
@@ -427,6 +511,12 @@ impl Rec<'_> {
         }
         for f in out.iter_mut() {
             let Some(p) = f["path"].as_str().map(str::to_string) else { continue };
+            if (f["kind"] == "comment" || f["kind"] == "issue") && f.get("deleted").is_none() {
+                if seek.added.contains(&p) {
+                    f["added_by"] = found.remove(&(p.clone(), "asked_by")).unwrap_or(Value::Null);
+                }
+                continue;
+            }
             if f["kind"] != "decision" || f.get("deleted").is_some() {
                 continue;
             }
