@@ -23,7 +23,7 @@ const RADII = ["--radius-control", "--radius-container", "--radius-full"];
 const PROP = /^(?:(?:padding|margin|gap|row-gap|column-gap)(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?|border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius)$/;
 const args = new Set(process.argv.slice(2));
 
-function* files(dir) {
+function* files(dir: string): Generator<string> {
   for (const n of readdirSync(dir)) {
     const p = join(dir, n);
     if (statSync(p).isDirectory()) yield* files(p);
@@ -32,21 +32,24 @@ function* files(dir) {
 }
 
 // The CSS of a file, with each character's line: an .astro file contributes its <style> blocks.
-function css(path) {
+interface Chunk { code: string; offset: number; text: string }
+export interface Flag { file: string; line: number; sel: string; prop: string; value: string }
+
+function css(path: string): Chunk[] {
   const text = readFileSync(path, "utf8");
   if (path.endsWith(".css")) return [{ code: text, offset: 0, text }];
-  const out = [];
-  for (const m of text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) out.push({ code: m[1], offset: m.index + m[0].indexOf(">") + 1, text });
+  const out: Chunk[] = [];
+  for (const m of text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) out.push({ code: m[1] ?? "", offset: (m.index ?? 0) + m[0].indexOf(">") + 1, text });
   return out;
 }
 
-const lineOf = (text, i) => text.slice(0, i).split("\n").length;
+const lineOf = (text: string, i: number): number => text.slice(0, i).split("\n").length;
 
 /** Is the value built only from the levels, 0, auto and arithmetic? */
-export function ok(value, prop = "padding") {
+export function ok(value: string, prop = "padding"): boolean {
   const allowed = /radius/.test(prop) ? RADII : LEVELS;
   let v = value.replace(/!important/g, "");
-  v = v.replace(/var\(\s*(--[\w-]+)\s*(?:,[^()]*(?:\([^()]*\))?[^()]*)?\)/g, (all, name) => (allowed.includes(name) ? " L " : " X "));
+  v = v.replace(/var\(\s*(--[\w-]+)\s*(?:,[^()]*(?:\([^()]*\))?[^()]*)?\)/g, (_all: string, name: string) => (allowed.includes(name) ? " L " : " X "));
   if (/\bX\b/.test(v)) return false;
   // A nested corner is its container's less the inset between them (concentric): `L - 1px`.
   if (allowed === RADII) v = v.replace(/\bL\s*-\s*\d*\.?\d+(?:px|rem)\b/g, "L");
@@ -55,11 +58,11 @@ export function ok(value, prop = "padding") {
     .replace(/\b(?:calc|min|max|clamp)\(/g, "(")
     .split(/[\s(),*/+-]+/)
     .filter(Boolean)
-    .every((t) => t === "L" || t === "auto" || /^\d*\.?\d+$/.test(t));
+    .every((t: string) => t === "L" || t === "auto" || /^\d*\.?\d+$/.test(t));
 }
 
-export function scan() {
-  const flags = [];
+export function scan(): Flag[] {
+  const flags: Flag[] = [];
   for (const path of files(SRC)) {
     for (const { code, offset, text } of css(path)) {
       // Walk innermost blocks: a block's selector (or prelude) is what's between the last `;`, `{`
@@ -69,12 +72,12 @@ export function scan() {
       // Repeatedly peel innermost blocks so nested @media rules are seen too.
       for (let pass = 0; pass < 6; pass++) {
         let found = false;
-        src = src.replace(re, (all, prelude, body, at) => {
+        src = src.replace(re, (all: string, prelude: string, body: string, at: number) => {
           found = true;
           const ruleExempt = /spacing:/.test(prelude);
           let pos = at + prelude.length + 1;
           for (const decl of body.split(";")) {
-            const blank = decl.replace(/\/\*(?![\s\S]*spacing:)[\s\S]*?\*\//g, (c) => " ".repeat(c.length));
+            const blank = decl.replace(/\/\*(?![\s\S]*spacing:)[\s\S]*?\*\//g, (c: string) => " ".repeat(c.length));
             const m = /^\s*(?:\/\*[\s\S]*?\*\/\s*)*([\w-]+)\s*:\s*([\s\S]*?)\s*$/.exec(blank);
             if (m && PROP.test(m[1])) {
               const value = m[2].replace(/\/\*[\s\S]*?\*\//g, "").trim();
@@ -101,11 +104,11 @@ export function scan() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const flags = scan();
-  const byFile = new Map();
+  const byFile = new Map<string, Flag[]>();
   for (const f of flags) byFile.set(f.file, [...(byFile.get(f.file) ?? []), f]);
   if (args.has("--summary")) {
     for (const [file, fs] of [...byFile].sort((a, b) => b[1].length - a[1].length)) console.log(String(fs.length).padStart(4), file);
-    const byValue = new Map();
+    const byValue = new Map<string, number>();
     for (const f of flags) byValue.set(f.value, (byValue.get(f.value) ?? 0) + 1);
     console.log("\nby value:");
     for (const [v, n] of [...byValue].sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(String(n).padStart(4), v);
