@@ -32,7 +32,8 @@ A directory lists at most 1,000 entries, as GitHub's does. Past that the body is
 default branch if absent), whose author, committer and pusher is you; the log and the `push`
 event say so. `expect` is the branch tip you read (null only for an empty repository's first
 commit). `base` is the blob you read at that path, or null if it didn't exist. With every edit's
-`base` given, the commit goes on whatever the tip is now as long as those files are unchanged;
+`base` given, the commit goes on whatever the tip is now as long as those files are unchanged
+(and `expect` may be left out);
 otherwise `409 {"tip", "conflicts": [{"path", "sha"}]}` says what is there now, and nothing is
 written. Without `base`, the branch must still be at `expect`. Refused with 422: paths that
 aren't normalized or have a `.git` segment, a file where a directory is (or the reverse), a
