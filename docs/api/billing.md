@@ -24,7 +24,7 @@ else gets 404.
   already has a subscription (change it in the portal).
 - `POST /api/billing/accounts/:login/portal` → 201 `{url}`: a Stripe customer portal session. 409
   before the account's first Checkout.
-- `POST /api/billing/webhook`: Stripe's events, signed. It takes no GitHost credential.
+- `POST /api/billing/webhook`: Stripe's events, signed. It takes no githost credential.
   Responses: 400 for a bad signature, 200 for everything else, with `{received, outcome}`, where
   `outcome` is `queued`, `duplicate`, `ignored` or `refused`.
 
@@ -32,7 +32,7 @@ The plan changes asynchronously: a webhook is applied by the account's queue a m
 Stripe's delivery is answered, so after Checkout the billing page may show the old plan for a
 second or two.
 
-## Plan and usage (plans, a GitHost extension)
+## Plan and usage (plans, a githost extension)
 
 Off unless the operator configures plans (`PLANS`; [Plans and limits](../selfhost/deploy.md#plans-and-limits-off-by-default)). Without them, every route here answers 404 and nothing below ever happens: no limits, no metering, no warnings. With them, the account that owns repositories (a person or an org) has a plan. An agent's repositories and runs count against its owner. The built-in `acceptance` org has no plan.
 
@@ -41,7 +41,7 @@ What a plan limits, metered only at the moments that cost money (never per API r
 - **CI minutes**, per calendar month in UTC: each job's own run time, from its start to its end, rounded up to a minute per job, as GitHub counts Actions minutes. Charged when the run completes. The runner's idle tail is the operator's, not the account's.
 - **Storage**: one figure for everything kept for the account's repositories:
   - **Counted:** live packs, release assets, CI artifacts and CI cache entries. An upload in progress counts at its declared size for 6 hours, so concurrent reservations count; after that, an abandoned upload no longer does.
-  - **Not counted:** CI logs (kept 90 days, and nobody can predict their size), generated download archives (GitHost's own cache), records kept forever or archived to R2 (the ref log, issues, pull requests, reviews, run records), packs awaiting collection, and unfinished imports.
+  - **Not counted:** CI logs (kept 90 days, and nobody can predict their size), generated download archives (githost's own cache), records kept forever or archived to R2 (the ref log, issues, pull requests, reviews, run records), packs awaiting collection, and unfinished imports.
   - **Freeing it:** deleting a repository, a release, an asset, an artifact or a cache entry frees its bytes. Artifacts free them when they expire, and caches when they're evicted.
 - **Repositories and agents**: counted when one is created, if the plan limits them (exactly, with no grace).
 
@@ -53,7 +53,7 @@ Pushes are never charged or refused for time. Clones and fetches are never charg
 - in its repositories' headers, for their administrators (`plan_warnings` on `GET /api/repos/{repo}`);
 - in a `remote: githost: …` line on every push while it's over 80%, for example: `githost: storage 920 MB of 1 GB (92%) on the Free plan. Over 1.1 GB, pushes are refused. Free space or upgrade. https://…/settings/plan`.
 
-Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then GitHost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
+Refusing starts only past the plan's number times the operator's grace (default 1.1, so 110%: `refused_at` below). Then githost refuses what would cost more, and keeps everything else working: clones, fetches, the API and the UI. Nothing stored is ever deleted, and a CI job already running always finishes. Each refusal says what's over, the numbers, and the fixes: the largest repositories to delete, the plan page to upgrade on, or the UTC date the month resets. The words are the same in git, in the API and on a check run:
 
 - **Uploads** (storage). A release asset (`POST …/releases/{id}/assets`, or the multipart `…/assets/uploads`), a CI artifact or a CI cache entry is checked when it's reserved, at its declared size: past `refused_at_bytes`, it's refused before anything is stored. The asset gets a 403 with `plan_limit`. An artifact's upload step fails with the refusal's text. A cache save is refused with it, and actions/cache warns and the job goes on.
 - **Push** (storage only). Past `refused_at_bytes`, the push's discovery (`info/refs?service=git-receive-pack`) answers 403 `text/plain`, which git prints as `remote:` lines, before any pack is sent. A pack bigger than the room left is refused whole after it arrives: every ref gets `storage limit`, a `remote:` line says why, and nothing of it is kept.

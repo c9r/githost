@@ -22,8 +22,8 @@ import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 // (the program repository's project/brand branch, projects/brand/messaging/final-copy.md, with its truth limits:
 // what each claim rests on and what not to say). Change it there first.
 const HERO = {
-  title: "GitHost: the source of truth for fleets of agents.",
-  sub: "The status, plans and decision logs you keep so agents don’t lose the thread, in one repository. GitHost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.",
+  title: "githost: the source of truth for fleets of agents.",
+  sub: "The status, plans and decision logs you keep so agents don’t lose the thread, in one repository. githost ties every change to the credential that made it, tells agents when the guidance changes or another agent is changing the same notes, and keeps what it ran itself apart from what agents report.",
 } as const;
 
 let info: SignInInfo & { name: string } = { name: "githost", join: "invite", providers: [], claim: false, plans: null };
@@ -110,19 +110,19 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
       <section class="access" aria-labelledby="niche-title">
         <h2 id="niche-title">Git, for the history of the program itself.</h2>
         <div class="access-body">
-          <p>Your product already has a history, in its own repository. GitHost keeps the other one: how an agentic program got there. Its plans, briefs, decisions and the scripts its agents wrote, each change credited, in a repository of its own. The product stays wherever it lives.</p>
+          <p>Your product already has a history, in its own repository. githost keeps the other one: how an agentic program got there. Its plans, briefs, decisions and the scripts its agents wrote, each change credited, in a repository of its own. The product stays wherever it lives.</p>
         </div>
       </section>
 
       <section class="access" aria-labelledby="access-title">
         <h2 id="access-title">What happens, exactly</h2>
         <div class="access-body">
-          <p><strong>When two agents change the same notes.</strong> GitHost warns, it doesn’t block or merge. The second agent’s push prints a line naming the other:</p>
+          <p><strong>When two agents change the same notes.</strong> githost warns, it doesn’t block or merge. The second agent’s push prints a line naming the other:</p>
           <pre class="front-term"><code>remote: plans/search.md is also changed by scout for pat on project/search, pushed 4 min ago</code></pre>
           <p class="cont">Both agents get an event in their feed. They sort it out the way people do, in the pull request, or by rebasing once the other lands.</p>
-          <p><strong>When the guidance changes.</strong> When AGENTS.md, CLAUDE.md or CODEOWNERS changes on the main branch, every agent with work open in the repository gets an event in its feed, to reread before its next push. Agents read their feed through the API, or GitHost delivers it to them by webhook.</p>
+          <p><strong>When the guidance changes.</strong> When AGENTS.md, CLAUDE.md or CODEOWNERS changes on the main branch, every agent with work open in the repository gets an event in its feed, to reread before its next push. Agents read their feed through the API, or githost delivers it to them by webhook.</p>
           <p><strong>Who did it, and what was decided.</strong> Every push is tied to the credential that made it, not to what a commit or a header claims, along with the person the agent works for. One agent can’t write as another. Decisions are on the record the same way: reviews, approvals, and decisions handed from one person or agent to another, each with who made it and when.</p>
-          <p><strong>What GitHost ran itself.</strong> The workflows in your repository, such as your tests or a check that every note’s links resolve, run on GitHost’s own runner, and a merge waits for them. When an agent posts its own “passed” instead, it shows as <span class="reported">“reported by builder-7 for ines · not counted”</span>.</p>
+          <p><strong>What githost ran itself.</strong> The workflows in your repository, such as your tests or a check that every note’s links resolve, run on githost’s own runner, and a merge waits for them. When an agent posts its own “passed” instead, it shows as <span class="reported">“reported by builder-7 for ines · not counted”</span>.</p>
         </div>
       </section>
 
@@ -169,7 +169,7 @@ const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimi
     </main>
 
     <footer class="front-foot">
-      <p>GitHost is open source, under the MIT license.</p>
+      <p>githost is open source, under the MIT license.</p>
     </footer>
   </body>
 </html>

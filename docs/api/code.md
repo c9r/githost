@@ -92,8 +92,8 @@ Search follows GitHub's REST API, not the conventions above: it lives under `/ap
 "documentation_url"}` with status 401, 404 or 422. Credentials are the same (Bearer, Basic,
 or the session cookie).
 
-**Search is per repository.** GitHost keeps a repository's code, commits, issues and pull
-requests with the repository itself, not in one index of everything (PRODUCT.md "What GitHost
+**Search is per repository.** githost keeps a repository's code, commits, issues and pull
+requests with the repository itself, not in one index of everything (PRODUCT.md "What githost
 holds globally"). So code, commit, and issue and pull request text searches name the
 repositories they search with `repo:owner/name` (or `repo:<name>` for the acceptance org's),
 **up to 5**. A query without one is GitHub's Validation Failed:
@@ -169,7 +169,7 @@ filled in within minutes.
 As [GitHub's `/search/commits`](https://docs.github.com/rest/search/search#search-commits):
 items have `sha`, `html_url`, `commit: {author: {name, email, date}, committer: {…}, message, comment_count}`,
 `parents: [{sha, url, html_url}]`, `repository`, `score` (`author`/`committer` accounts are
-`null`: commits carry git identities, not GitHost accounts). Searches the commits reachable
+`null`: commits carry git identities, not githost accounts). Searches the commits reachable
 from each repository's default branch, indexed shortly after each push there. Words match the
 message. Qualifiers: `repo:`, `org:`/`user:`, `author:`/`committer:` (name or email),
 `author-name:`, `author-email:`, `committer-name:`, `committer-email:`, `author-date:`,

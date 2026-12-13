@@ -323,7 +323,7 @@ its `patch` (as compare's files), null where plain.
 A commit's `author` and `committer` (beside `commit.author`/`commit.committer`) are the accounts
 its emails name, as on GitHub, here and in the code API's commits and compare: a noreply address
 of this host, `<id>+<login>@users.noreply.<host>` (the id must be the account's) or
-`<login>@users.noreply.<host>`, or `<login>@githost`, which GitHost writes for merges, squashes and
+`<login>@users.noreply.<host>`, or `<login>@githost`, which githost writes for merges, squashes and
 suggestions. Any other email gives `null` (accounts keep no emails). For display only: a commit
 can carry any email, so these are claims, as on GitHub; `pushed_by` (code API) is the verified
 principal who pushed it.
@@ -466,9 +466,9 @@ branch's tip at the current revision) from the `@@` header of the hunk holding t
 that line, computed when the comment is made; replies share their thread's; `""` for file
 comments and lines outside the diff.
 Each review comment also carries `"thread_id"` (its thread's first comment) and
-`"thread_resolved"` (GitHost).
+`"thread_resolved"` (githost).
 
-#### `GET /api/repos/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (GitHost)
+#### `GET /api/repos/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
 Conversations: a line comment that replies to nothing starts a review thread, and its replies
 join it. GitHub resolves threads only through GraphQL (`resolveReviewThread`); here it's REST in
 the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "line",
@@ -483,7 +483,7 @@ Each change is attributed and emitted as GitHub's `pull_request_review_thread` e
 author is notified), and the timeline gets `review_thread_resolved` / `review_thread_unresolved`
 with the actor, `thread_id` and `path`.
 
-#### `POST /api/repos/:repo/pulls/:number/suggestions` (GitHost)
+#### `POST /api/repos/:repo/pulls/:number/suggestions` (githost)
 `{"comments": [review comment id], "commit_message"?}` (1 to 100) → `201 {"sha", "applied":
 [id], "revision"}`. Applies each comment's ```` ```suggestion ```` block (its lines replace the
 comment's `start_line`..`line` on the RIGHT side; an empty block deletes them) as **one commit**

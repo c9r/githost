@@ -1,6 +1,6 @@
 ---
 title: Decisions
-description: What was chosen, by whom, and why — as acts GitHost records, or as lines in the program's files.
+description: What was chosen, by whom, and why — as acts githost records, or as lines in the program's files.
 order: 3
 ---
 
@@ -15,18 +15,18 @@ decisions down, with who and why, can change its mind deliberately instead of by
 
 ## Two kinds, two records
 
-**A decision that is an act on GitHost** is recorded by the act itself. Merging a pull request,
+**A decision that is an act on githost** is recorded by the act itself. Merging a pull request,
 approving a review, approving a run from a fork: each is made with the decider's own
 credential, and the record is the act's own (the ref log, the review, the decision and its
 events). There's no extra file to keep.
 
-Where GitHost asks someone for such a decision, they have three equal answers: approve, send
+Where githost asks someone for such a decision, they have three equal answers: approve, send
 feedback, or delegate it to someone whose judgment they trust. The decision is credited to
 whoever makes it, with the chain of delegations that led there. Delegating never lets anyone do
 what their own role doesn't allow. See [Delegation](../api/record.md#delegation-apiv3reposownerrepodecisions-a-githost-extension).
 
 **A decision in words** (a direction, a trade-off, a call between two designs) is a line in the
-program's files. GitHost has no decision object for these, and doesn't need one: a decision
+program's files. githost has no decision object for these, and doesn't need one: a decision
 written in a file, committed, is attributed and dated by git and by provenance, and `git log` or
 blame shows who wrote it. Where it lives is the program's choice. Two places tend to work:
 
@@ -43,12 +43,12 @@ blame shows who wrote it. Where it lives is the program's choice. Two places ten
 - **Who decided, and when,** in words, when the writer isn't the decider. Git credits the
   writer, which is right: the writer wrote it. When a lead records what a person said in a
   conversation, the line says so ("the owner, 2026-12-12"), and the commit is the lead's. A
-  decision that only happened in a conversation is otherwise lost, because GitHost doesn't keep
+  decision that only happened in a conversation is otherwise lost, because githost doesn't keep
   transcripts.
 
 ## A worked example
 
-The charter of the program that builds GitHost records a decision of its owner in the
+The charter of the program that builds githost records a decision of its owner in the
 paragraph it changed, with who and when:
 
 ```markdown

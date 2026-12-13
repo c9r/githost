@@ -29,13 +29,13 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 
 So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. tests/api/graphql.ts holds measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
-A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a GitHost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
+A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a githost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
 - `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
 - `comments_last`: `{offset, body}`, at least the last 100 conversation comments, from `offset`;
 - `check_runs` and `status`: the head commit's, as `GET …/commits/{sha}/check-runs?per_page=100` (latest) and `…/status?per_page=100` answer them; null without `checks:read`;
 - `required_checks`: the base branch's required checks at the head, null without `checks:read`:
   `[{context, app_id, state, satisfied_by, reported_by}]`. `app_id` is the source the rule wants
-  (15368: GitHost's runner; null: any). `state` is one of `success`, `pending`, `failure`,
+  (15368: githost's runner; null: any). `state` is one of `success`, `pending`, `failure`,
   `missing`, or `reported`: the rule wants the runner and only a report exists. `satisfied_by` and
   `reported_by` are `{type: "check_run"|"status", id, app_id, login, run_id, url}` or null.
   `satisfied_by` is what made the check pass. `reported_by` is a report that didn't count.
@@ -56,4 +56,4 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 - check runs and statuses past a head commit's first 100 each;
 GitHub's REST API covers `gh run …`.
 
-**Totals:** collab's list routes now also send `x-total-count` (GitHost's addition, the list's size), which GraphQL uses for `totalCount`.
+**Totals:** collab's list routes now also send `x-total-count` (githost's addition, the list's size), which GraphQL uses for `totalCount`.
