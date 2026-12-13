@@ -76,13 +76,15 @@ function currentPlan(
   sql: SqlStorage,
   account: string,
 ): { name: string; plan: Plan; grace: number } {
-  const plans = plansOf(env)!;
-  const own = PlansSql.selectAccount(sql, lc(account))?.plan;
-  const mine = own ? plans.plans[own] : undefined;
-  if (own && mine) return { name: own, plan: mine, grace: plans.grace };
+  const plans = plansOf(env);
+  if (plans === undefined) throw new Error("PLANS is not set");
+  const own = PlansSql.selectAccount(sql, lc(account))?.plan ?? undefined;
+  const mine = own !== undefined ? plans.plans[own] : undefined;
+  if (own !== undefined && mine !== undefined)
+    return { name: own, plan: mine, grace: plans.grace };
   // plansOf checked that the default names one of the plans.
   const plan = plans.plans[plans.default];
-  if (!plan)
+  if (plan === undefined)
     throw new Error(`PLANS: default plan ${plans.default} is not defined`);
   return { name: plans.default, plan, grace: plans.grace };
 }
@@ -95,7 +97,7 @@ function applyPlan(
   change: PlanChange,
 ): PlanChangeResult {
   const plans = plansOf(env);
-  if (!plans || !plans.plans[change.plan])
+  if (plans === undefined || plans.plans[change.plan] === undefined)
     return { ok: false, error: "unknown plan" };
   const row = PlansSql.selectAccount(sql, lc(account));
   if (row?.plan === change.plan) return { ok: true, plan: change.plan };
@@ -123,10 +125,10 @@ function ciMeter(
   sql: SqlStorage,
   account: string,
   now: number,
-): Meter | null {
+): Meter | undefined {
   const { plan, grace } = currentPlan(env, sql, account);
   const included = plan.limits.ciMinutes;
-  if (included === undefined) return null;
+  if (included === undefined) return undefined;
   return {
     used: PlansSql.selectMinutes(sql, lc(account), periodOf(now)).ci,
     included,
@@ -138,10 +140,10 @@ function storageMeter(
   env: object,
   sql: SqlStorage,
   account: string,
-): Meter | null {
+): Meter | undefined {
   const { plan, grace } = currentPlan(env, sql, account);
   const included = plan.limits.storage;
-  if (included === undefined) return null;
+  if (included === undefined) return undefined;
   return {
     used: PlansSql.selectAccount(sql, lc(account))?.storage_bytes ?? 0,
     included,
@@ -189,18 +191,21 @@ function warningsOf(
   const { plan } = currentPlan(env, sql, account);
   const out: Warning[] = [];
   const s = storageMeter(env, sql, account);
-  if (s && levelOf(s)) out.push(storageWarning(s, plan.label));
+  if (s !== undefined && levelOf(s) !== 0)
+    out.push(storageWarning(s, plan.label));
   const c = ciMeter(env, sql, account, now);
-  if (c && levelOf(c)) out.push(ciWarning(c, plan.label, now));
+  if (c !== undefined && levelOf(c) !== 0)
+    out.push(ciWarning(c, plan.label, now));
   return out;
 }
 
 /** "Delete repositories you no longer need (largest: a/b 600 MB, a/c 300 MB)". */
 function freeSpace(sql: SqlStorage, account: string): string {
   const big = PlansSql.selectLargest(sql, lc(account), 3);
-  const list = big.length
-    ? ` (largest: ${big.map((r) => `${r.name} ${formatBytes(r.bytes)}`).join(", ")})`
-    : "";
+  const list =
+    big.length > 0
+      ? ` (largest: ${big.map((r) => `${r.name} ${formatBytes(r.bytes)}`).join(", ")})`
+      : "";
   return `free space by deleting repositories, releases, artifacts or caches you no longer need${list}, or upgrade`;
 }
 
@@ -217,12 +222,13 @@ function storageRefusalOf(
   use: StorageUse = "push",
 ): Refusal {
   const it = use === "push" ? "push" : `${use} upload`;
-  const message = adding
-    ? `This ${it} would add ${formatBytes(adding)} to ${account}'s ${formatBytes(m.used)} of storage, past ${formatBytes(m.refusedAt)}, ` +
-      `where the ${plan.label} plan (${formatBytes(m.included)}) refuses new storage. To store it, ${freeSpace(sql, account)}. Nothing of it was kept.`
-    : `${account}'s storage is ${formatBytes(m.used)} of the ${formatBytes(m.included)} the ${plan.label} plan includes (${pct(m.used, m.included)}%), ` +
-      `past ${formatBytes(m.refusedAt)}, so pushes and uploads are refused. To push again, ${freeSpace(sql, account)}. ` +
-      `Nothing stored has been removed; clones, fetches and the API keep working.`;
+  const message =
+    adding > 0
+      ? `This ${it} would add ${formatBytes(adding)} to ${account}'s ${formatBytes(m.used)} of storage, past ${formatBytes(m.refusedAt)}, ` +
+        `where the ${plan.label} plan (${formatBytes(m.included)}) refuses new storage. To store it, ${freeSpace(sql, account)}. Nothing of it was kept.`
+      : `${account}'s storage is ${formatBytes(m.used)} of the ${formatBytes(m.included)} the ${plan.label} plan includes (${pct(m.used, m.included)}%), ` +
+        `past ${formatBytes(m.refusedAt)}, so pushes and uploads are refused. To push again, ${freeSpace(sql, account)}. ` +
+        `Nothing stored has been removed; clones, fetches and the API keep working.`;
   return {
     code: "storage_limit",
     account,
@@ -292,12 +298,12 @@ function admitPush(
   now: number,
 ): PushAdmission {
   const refused = pushCheck(env, sql, account);
-  if (refused) return { ok: false, refusal: refused };
+  if (refused !== null) return { ok: false, refusal: refused };
   recordEngine(env, sql, account, repo, now);
   const s = storageMeter(env, sql, account);
   return {
     ok: true,
-    storageLeft: s ? s.refusedAt - s.used : null,
+    storageLeft: s !== undefined ? s.refusedAt - s.used : null,
     warnings: warningsOf(env, sql, account, now),
   };
 }
@@ -309,7 +315,7 @@ function pushCheck(
   account: string,
 ): Refusal | null {
   const s = storageMeter(env, sql, account);
-  if (!s || s.used < s.refusedAt) return null;
+  if (s === undefined || s.used < s.refusedAt) return null;
   const { name, plan } = currentPlan(env, sql, account);
   return storageRefusalOf(sql, account, name, plan, s);
 }
@@ -345,7 +351,7 @@ function storageRoom(
   use: StorageUse,
 ): Refusal | null {
   const s = storageMeter(env, sql, account);
-  if (!s || s.used + bytes <= s.refusedAt) return null;
+  if (s === undefined || s.used + bytes <= s.refusedAt) return null;
   return storageRefusal(env, sql, account, bytes, use);
 }
 
@@ -359,7 +365,7 @@ function admitCompute(
   now: number,
 ): Refusal | null {
   const c = ciMeter(env, sql, account, now);
-  if (!c || c.used < c.refusedAt) return null;
+  if (c === undefined || c.used < c.refusedAt) return null;
   const { name, plan } = currentPlan(env, sql, account);
   return ciRefusalOf(account, name, plan, c, now);
 }
@@ -379,15 +385,15 @@ function chargeCompute(
   for (const c of charges) {
     const minutes = Math.max(0, Math.ceil(c.minutes));
     if (!PlansSql.insertCharge(sql, lc(account), c.key, c.at)) continue;
-    if (minutes)
+    if (minutes > 0)
       PlansSql.addMinutes(sql, lc(account), periodOf(c.at), "ci", minutes);
     applied += minutes;
   }
   PlansSql.pruneCharges(sql, lc(account), now - CHARGE_KEEP_MS);
   const notices: Notice[] = [];
   const c = ciMeter(env, sql, account, now);
-  const level = c ? levelOf(c) : 0;
-  if (c && level) {
+  const level = c !== undefined ? levelOf(c) : 0;
+  if (c !== undefined && level !== 0) {
     // Both levels are recorded; only the highest new one is sent.
     const fresh = ([80, 100] as const).filter(
       (l) =>
@@ -399,7 +405,7 @@ function chargeCompute(
           now,
         ),
     );
-    if (fresh.length) {
+    if (fresh.length > 0) {
       const { plan } = currentPlan(env, sql, account);
       notices.push({
         key: `ci:${fresh[fresh.length - 1]}:${periodOf(now)}`,
@@ -429,7 +435,7 @@ function setRepoStorage(
   now: number,
 ): { total: number; notices: Notice[] } {
   const cur = PlansSql.selectRepoStorage(sql, lc(account), repo);
-  if (cur && seq <= cur.seq)
+  if (cur !== undefined && seq <= cur.seq)
     return {
       total: PlansSql.selectAccount(sql, lc(account))?.storage_bytes ?? 0,
       notices: [],
@@ -441,7 +447,7 @@ function setRepoStorage(
     bytes - (cur?.bytes ?? 0),
   );
   const s = storageMeter(env, sql, account);
-  if (!s) return { total, notices: [] };
+  if (s === undefined) return { total, notices: [] };
   const was = PlansSql.selectAccount(sql, lc(account))?.storage_level ?? 0;
   const now_ = levelOf(s);
   if (now_ > was) {
@@ -460,7 +466,7 @@ function setRepoStorage(
   // Falling: a level clears only well below it, so storage hovering at a line sends no stream of notices.
   let level = was;
   while (
-    level &&
+    level !== 0 &&
     s.used < HYSTERESIS * (level === 100 ? s.included : 0.8 * s.included)
   )
     level = level === 100 ? 80 : 0;
@@ -553,14 +559,15 @@ function usageView(
     ...(operator
       ? {
           engineMinutes: m.engine,
-          assignment: row?.plan
-            ? {
-                plan: row.plan,
-                source: row.source,
-                reason: row.reason,
-                changedAt: row.changed_at,
-              }
-            : null,
+          assignment:
+            row !== undefined && row.plan !== null
+              ? {
+                  plan: row.plan,
+                  source: row.source,
+                  reason: row.reason,
+                  changedAt: row.changed_at,
+                }
+              : null,
         }
       : {}),
   };

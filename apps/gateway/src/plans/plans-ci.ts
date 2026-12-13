@@ -37,7 +37,7 @@ function recordRun(
       r.attempt,
     )
     .one();
-  if (!jobs || !minutes) return;
+  if (jobs === 0 || minutes === null) return;
   sql
     .exec(
       "INSERT INTO plans_ci_charges (key, minutes, at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING RETURNING key",
@@ -58,14 +58,14 @@ async function flush(
   env: Env,
   owner: string | null,
 ): Promise<{ more: boolean; warnings: Warning[] | null }> {
-  if (!plansOn(env) || !owner) return { more: false, warnings: null };
+  if (!plansOn(env) || owner === null) return { more: false, warnings: null };
   const page = sql
     .exec<{ key: string; minutes: number; at: number }>(
       "SELECT key, minutes, at FROM plans_ci_charges ORDER BY at, key LIMIT ?",
       PAGE,
     )
     .toArray();
-  if (!page.length) return { more: false, warnings: null };
+  if (page.length === 0) return { more: false, warnings: null };
   const charges: ComputeCharge[] = page.map((c) => ({
     key: c.key,
     minutes: c.minutes,
@@ -104,9 +104,11 @@ async function uploadRefusal(
   const owner = sql
     .exec<{ owner: string }>("SELECT owner FROM access_meta LIMIT 1")
     .toArray()[0]?.owner;
-  if (!owner) return null;
+  if (owner === undefined) return null;
   const r = await accountStub(env, owner).storageRoom(bytes, use);
-  return r ? gitLine(r, env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "") : null;
+  return r !== null
+    ? gitLine(r, env.PUBLIC_ORIGIN?.replace(/\/+$/, "") ?? "")
+    : null;
 }
 
 export { recordRun, flush, uploadRefusal };

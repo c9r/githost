@@ -375,7 +375,7 @@ function view(access: Billing.Access): Billing.View {
     subscription: s
       ? {
           status: s.status,
-          plan: s.priceId ? planByPrice(env, s.priceId) : null,
+          plan: s.priceId ? (planByPrice(env, s.priceId) ?? null) : null,
           cancelAtPeriodEnd: !!s.cancelAtPeriodEnd,
           currentPeriodEnd: s.currentPeriodEnd,
         }

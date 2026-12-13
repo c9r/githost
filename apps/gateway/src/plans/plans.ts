@@ -8,7 +8,7 @@ export type { Limits, Plan, Plans } from "./plans-config";
 export interface PlanChange {
   readonly plan: string;
   readonly source: "stripe" | "admin";
-  readonly reason?: string;
+  readonly reason?: string | undefined;
   /** When the change was decided (ms); kept with the plan. */
   readonly at: number;
 }
@@ -39,7 +39,7 @@ export interface Refusal {
   /** What was hit, the numbers, and the fixes (the plan page's URL is added where it's shown). */
   readonly message: string;
   /** Where the account's plan and usage are shown (a path on the host), when known. */
-  readonly page?: string;
+  readonly page?: string | undefined;
 }
 
 /** A warning: usage past 80% or 100% of a plan's number, not yet refused. */
@@ -73,7 +73,7 @@ export type PushAdmission =
       readonly storageLeft: number | null;
       /** Lines for git's `remote:` (the account is past 80% of something), with the page. */
       readonly warnings: readonly Warning[];
-      readonly page?: string;
+      readonly page?: string | undefined;
     };
 
 /** A CI charge, applied once by key. */
@@ -112,7 +112,7 @@ export interface UsageView {
   readonly agents: { readonly count: number; readonly included: number | null };
   readonly warnings: readonly Warning[];
   /** Operators only (site administrators): git engine minutes this account's pushes kept running. */
-  readonly engineMinutes?: number;
+  readonly engineMinutes?: number | undefined;
   /** Operators only: the plan set for this account (null: the configured default), for backups. */
   readonly assignment?: {
     readonly plan: string;
