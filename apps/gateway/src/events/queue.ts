@@ -259,9 +259,7 @@ export async function indexConsumer(
         continue;
       }
       refetched++;
-      const full = (await repoStub(env, b.repo.full_name).event(
-        b.seq,
-      )) as unknown as RepoEvent | null;
+      const full = await repoStub(env, b.repo.full_name).event(b.seq);
       if (full) {
         fetched.push({ m, b: { ...b, payload: full.payload } });
         continue;

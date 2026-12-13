@@ -6,25 +6,27 @@
 // host stopped.
 import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 
-interface Master {
-  type: string;
-  name: string;
-  tbl_name: string;
-}
-interface Col {
-  name: string;
-  type: string;
-  nn: number;
-  d: string | null;
-  pk: number;
-}
 interface Obj {
   file: string;
   schema: string[];
 }
+type Row = Record<string, SQLOutputValue>;
 
+/** A column of a catalog row (sqlite_master, pragma_*), as the type SQLite documents for it. */
+function text(r: Row, k: string): string {
+  const v = r[k];
+  if (typeof v === "string") return v;
+  throw new Error(`schema: ${k} is ${typeof v}, not text`);
+}
+const textOrNull = (r: Row, k: string): string | null =>
+  r[k] === null ? null : text(r, k);
+function int(r: Row, k: string): number {
+  const v = r[k];
+  if (typeof v === "number") return v;
+  throw new Error(`schema: ${k} is ${typeof v}, not an integer`);
+}
 /** One object's schema: "table(col type notnull default pk, …)" and "index on table(cols)" lines, sorted. */
 function schemaOf(db: DatabaseSync): string[] {
   const out: string[] = [];
@@ -32,7 +34,12 @@ function schemaOf(db: DatabaseSync): string[] {
     .prepare(
       "SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_%' ESCAPE '\\'",
     )
-    .all() as unknown as Master[];
+    .all()
+    .map((r) => ({
+      type: text(r, "type"),
+      name: text(r, "name"),
+      tbl_name: text(r, "tbl_name"),
+    }));
   for (const o of objects) {
     if (o.type === "table") {
       // Column order isn't compared: an ADD COLUMN appends, a CREATE lists in place.
@@ -40,7 +47,14 @@ function schemaOf(db: DatabaseSync): string[] {
         .prepare(
           `SELECT name, type, "notnull" AS nn, dflt_value AS d, pk FROM pragma_table_info(?)`,
         )
-        .all(o.name) as unknown as Col[];
+        .all(o.name)
+        .map((r) => ({
+          name: text(r, "name"),
+          type: text(r, "type"),
+          nn: int(r, "nn"),
+          d: textOrNull(r, "d"),
+          pk: int(r, "pk"),
+        }));
       out.push(
         `table ${o.name}(${cols
           .map(
@@ -54,7 +68,7 @@ function schemaOf(db: DatabaseSync): string[] {
       const cols = db
         .prepare("SELECT name FROM pragma_index_info(?)")
         .all(o.name)
-        .map((c) => (c as { name: string | null }).name ?? "<expr>");
+        .map((c) => textOrNull(c, "name") ?? "<expr>");
       out.push(`index ${o.name} on ${o.tbl_name}(${cols.join(", ")})`);
     } else out.push(`${o.type} ${o.name}`);
   }

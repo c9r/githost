@@ -10,6 +10,37 @@ import type { Env } from "../../env";
 import { type Dispatcher, GqlFail, type RepoScope } from "./dispatch";
 import { nodeId, parseNodeId, type NodeType } from "./ids";
 import type { Plan } from "./plan";
+import {
+  type CheckRunJson,
+  checkRunJson,
+  type CommentJson,
+  commentJson,
+  type ConversationJson,
+  conversationJson,
+  isObj,
+  type LabelJson,
+  list,
+  type MergeQueueJson,
+  mergeQueueJson,
+  messageOf,
+  type MilestoneJson,
+  num,
+  obj,
+  type PullJson,
+  pullJson,
+  type PullView,
+  pullView,
+  type QueueEntryJson,
+  queueEntryJson,
+  type RepoJson,
+  repoJson,
+  type ReviewJson,
+  reviewJson,
+  type StatusJson,
+  statusJson,
+  str,
+  type UserJson,
+} from "./rest";
 
 export interface GqlCtx {
   env: Env;
@@ -22,7 +53,49 @@ export interface GqlCtx {
   plan: Plan;
 }
 
-type Args = Record<string, any>;
+// Field arguments, as the schema (schema.ts) declares them: graphql-js has coerced and validated
+// them before a resolver runs. An optional argument is absent or null.
+
+/** A connection's paging arguments. */
+interface PageArgs {
+  first?: number | null;
+  after?: string | null;
+  last?: number | null;
+  before?: string | null;
+}
+interface IssueOrder {
+  field: string;
+  direction: string;
+}
+interface IssueFilters {
+  assignee?: string | null;
+  createdBy?: string | null;
+  mentioned?: string | null;
+  labels?: string[] | null;
+  milestone?: string | null;
+  since?: string | null;
+}
+interface IssuesArgs extends PageArgs {
+  orderBy?: IssueOrder | null;
+  states?: string[] | null;
+  labels?: string[] | null;
+  filterBy?: IssueFilters | null;
+}
+interface PullsArgs extends PageArgs {
+  orderBy?: IssueOrder | null;
+  states?: string[] | null;
+  headRefName?: string | null;
+  baseRefName?: string | null;
+}
+interface IsRequiredArgs {
+  pullRequestId?: string | null;
+  pullRequestNumber?: number | null;
+}
+/** A mutation's one argument, `input`. */
+interface Input<T> {
+  input: T & { clientMutationId?: string | null };
+}
+
 const enc = encodeURIComponent;
 const up = (s: string | null | undefined) => (s ? s.toUpperCase() : null);
 
@@ -85,13 +158,14 @@ export class RepositoryNode {
   constructor(
     private ctx: GqlCtx,
     readonly scope: RepoScope | null,
-    private restData: any = null,
+    /** The REST repository object, when the caller has it (required without `scope`). */
+    private restData: RepoJson | null = null,
   ) {}
-  private rest(): Promise<any> {
+  private rest(): Promise<RepoJson> {
     if (this.restData) return Promise.resolve(this.restData);
     return this.ctx.dispatch
       .ok(this.scope!, "GET", "")
-      .then((r) => (this.restData = r));
+      .then((r) => (this.restData = repoJson(r)));
   }
   private get p() {
     if (this.scope) {
@@ -104,9 +178,11 @@ export class RepositoryNode {
       };
     }
     const r = this.restData;
-    const [o, n] = String(r.full_name ?? "/").split("/");
+    if (!r)
+      throw new Error("graphql: a repository with neither scope nor data");
+    const [o = "", n = ""] = (r.full_name ?? "/").split("/");
     return {
-      id: r.id,
+      id: r.id ?? 0,
       owner: r.owner?.login ?? o,
       name: r.name ?? n,
       visibility: r.visibility ?? (r.private ? "private" : "public"),
@@ -174,7 +250,7 @@ export class RepositoryNode {
     return (await this.rest()).description ?? null;
   }
   async defaultBranchRef() {
-    const b = (await this.rest()).default_branch as string | null;
+    const b = (await this.rest()).default_branch;
     return b
       ? {
           id: nodeId("Ref", this.p, `refs/heads/${b}`),
@@ -203,14 +279,16 @@ export class RepositoryNode {
   }
 
   // Issues and pull requests (collab's routes).
-  async issue(a: Args) {
-    const j = await this.ctx.dispatch
-      .ok(this.scope!, "GET", `/issues/${a.number}`)
-      .catch(
-        notFound(
-          `Could not resolve to an Issue with the number of ${a.number}.`,
+  async issue(a: { number: number }) {
+    const j = conversationJson(
+      await this.ctx.dispatch
+        .ok(this.scope!, "GET", `/issues/${a.number}`)
+        .catch(
+          notFound(
+            `Could not resolve to an Issue with the number of ${a.number}.`,
+          ),
         ),
-      );
+    );
     if (j.pull_request)
       throw new GqlFail(
         "NOT_FOUND",
@@ -218,27 +296,29 @@ export class RepositoryNode {
       );
     return new IssueNode(this.ctx, this.scope!, a.number, j);
   }
-  async issueOrPullRequest(a: Args) {
-    const j = await this.ctx.dispatch
-      .ok(this.scope!, "GET", `/issues/${a.number}`)
-      .catch(
-        notFound(
-          `Could not resolve to an issue or pull request with the number of ${a.number}.`,
+  async issueOrPullRequest(a: { number: number }) {
+    const j = conversationJson(
+      await this.ctx.dispatch
+        .ok(this.scope!, "GET", `/issues/${a.number}`)
+        .catch(
+          notFound(
+            `Could not resolve to an issue or pull request with the number of ${a.number}.`,
+          ),
         ),
-      );
+    );
     return j.pull_request
       ? new PullRequestNode(this.ctx, this.scope!, a.number, { issue: j })
       : new IssueNode(this.ctx, this.scope!, a.number, j);
   }
   /** A branch's merge queue (the default branch's without `branch`): no call until a field needs its data. */
-  mergeQueue(a: Args) {
+  mergeQueue(a: { branch?: string | null }) {
     return new MergeQueueNode(
       this.ctx,
       this.scope!,
       typeof a.branch === "string" ? a.branch : null,
     );
   }
-  async pullRequest(a: Args) {
+  async pullRequest(a: { number: number }) {
     const pr = new PullRequestNode(this.ctx, this.scope!, a.number, {});
     await pr
       .loadPage()
@@ -249,7 +329,7 @@ export class RepositoryNode {
       );
     return pr;
   }
-  async issues(a: Args) {
+  async issues(a: IssuesArgs) {
     const [state, ...others]: string[] = a.states ?? [];
     const q = new URLSearchParams({
       pulls: "false",
@@ -257,7 +337,7 @@ export class RepositoryNode {
         state !== undefined && !others.length ? state.toLowerCase() : "all",
     });
     order(q, a.orderBy);
-    const f = a.filterBy ?? {};
+    const f: IssueFilters = a.filterBy ?? {};
     if (f.assignee) q.set("assignee", f.assignee);
     if (f.createdBy) q.set("creator", f.createdBy);
     if (f.mentioned) q.set("mentioned", f.mentioned);
@@ -271,10 +351,11 @@ export class RepositoryNode {
       "/issues",
       q,
       a,
+      conversationJson,
       (j) => new IssueNode(this.ctx, this.scope!, j.number, j),
     );
   }
-  async pullRequests(a: Args) {
+  async pullRequests(a: PullsArgs) {
     const states: string[] = a.states ?? [];
     const mergedOnly = states.length === 1 && states[0] === "MERGED";
     const closedOnly = states.length > 0 && states.every((s) => s !== "OPEN");
@@ -291,7 +372,7 @@ export class RepositoryNode {
     order(q, a.orderBy);
     if (a.headRefName) q.set("head", a.headRefName);
     if (a.baseRefName) q.set("base", a.baseRefName);
-    const keep = (j: any) =>
+    const keep = (j: PullJson) =>
       mergedOnly
         ? !!j.merged_at
         : states.length === 2 && closedOnly
@@ -307,16 +388,14 @@ export class RepositoryNode {
       "/pulls",
       q,
       a,
+      pullJson,
       (j) => new PullRequestNode(this.ctx, this.scope!, j.number, { base: j }),
       keep,
     );
   }
 }
 
-function order(
-  q: URLSearchParams,
-  o: { field?: string; direction?: string } | undefined,
-) {
+function order(q: URLSearchParams, o: IssueOrder | null | undefined) {
   if (!o) return;
   q.set(
     "sort",
@@ -409,7 +488,7 @@ export function connection<T>(
 }
 
 /** A connection over items already in hand (labels, assignees, review requests). */
-export function sliceConnection<T>(all: T[], a: Args): Connection<T> {
+export function sliceConnection<T>(all: T[], a: PageArgs): Connection<T> {
   let offset = offsetAfter(a.after);
   let items = all.slice(offset);
   if (typeof a.first === "number") items = items.slice(0, a.first);
@@ -422,14 +501,16 @@ export function sliceConnection<T>(all: T[], a: Args): Connection<T> {
 }
 
 /** A connection over one REST list call (one page; `first` or `last` decides which). */
-async function listConnection<T>(
+async function listConnection<J, T>(
   ctx: GqlCtx,
   scope: RepoScope,
   path: string,
   q: URLSearchParams,
-  a: Args,
-  make: (j: any) => T,
-  keep: (j: any) => boolean = () => true,
+  a: PageArgs,
+  /** Reads one REST item. */
+  read: (v: unknown) => J,
+  make: (j: J) => T,
+  keep: (j: J) => boolean = () => true,
   knownTotal?: number,
 ): Promise<Connection<T>> {
   const n = a.first ?? a.last ?? 30;
@@ -447,9 +528,9 @@ async function listConnection<T>(
         : ans.status === 403
           ? "FORBIDDEN"
           : "UNPROCESSABLE",
-      ans.body?.message ?? "error",
+      str(messageOf(ans.body)) ?? "error",
     );
-  const items: any[] = Array.isArray(ans.body) ? ans.body : [];
+  const items = list(ans.body, read);
   const total =
     knownTotal ?? totalOf(ans.headers, offset, items.length, perPage);
   return connection(items.filter(keep).map(make), offset, total);
@@ -458,7 +539,7 @@ async function listConnection<T>(
 // ---- accounts ----
 
 /** An Actor (User, Bot or Organization) from a REST user object; null stays null. */
-export function actor(ctx: GqlCtx, u: any) {
+export function actor(ctx: GqlCtx, u: UserJson | null) {
   if (!u || !u.login) return null;
   return new ActorNode(ctx, u);
 }
@@ -467,15 +548,7 @@ export class ActorNode {
   readonly __typename: "User" | "Bot" | "Organization";
   constructor(
     private ctx: GqlCtx,
-    private u: {
-      login: string;
-      id?: number;
-      node_id?: string;
-      type?: string;
-      name?: string | null;
-      html_url?: string;
-      avatar_url?: string;
-    },
+    private u: UserJson,
   ) {
     this.__typename =
       u.type === "Bot"
@@ -541,28 +614,28 @@ const REACTIONS: [string, string][] = [
   ["rocket", "ROCKET"],
   ["eyes", "EYES"],
 ];
-function reactionGroups(r: Record<string, number> | null | undefined) {
+function reactionGroups(r: { readonly [k: string]: unknown } | null) {
   return REACTIONS.map(([k, content]) => ({
     content,
-    users: { totalCount: r?.[k] ?? 0 },
+    users: { totalCount: num(r?.[k]) ?? 0 },
     viewerHasReacted: false,
   }));
 }
 
 const emptyConnection = () => connection([], 0, 0);
 
-function label(scope: RepoScope, l: any) {
+function label(scope: RepoScope, l: LabelJson) {
   return {
-    id: nodeId("Label", repoKey(scope), l.name),
+    id: nodeId("Label", repoKey(scope), l.name ?? ""),
     name: l.name,
     description: l.description ?? null,
     color: l.color ?? "ededed",
   };
 }
-function milestone(scope: RepoScope, m: any) {
+function milestone(scope: RepoScope, m: MilestoneJson | null) {
   if (!m) return null;
   return {
-    id: nodeId("Milestone", repoKey(scope), m.number),
+    id: nodeId("Milestone", repoKey(scope), m.number ?? ""),
     number: m.number,
     title: m.title,
     description: m.description ?? null,
@@ -577,10 +650,10 @@ class CommentNode {
   constructor(
     private ctx: GqlCtx,
     private scope: RepoScope,
-    private j: any,
+    private j: CommentJson,
   ) {}
   id() {
-    return nodeId("IssueComment", repoKey(this.scope), this.j.id);
+    return nodeId("IssueComment", repoKey(this.scope), this.j.id ?? "");
   }
   databaseId() {
     return this.j.id;
@@ -620,7 +693,7 @@ class CommentNode {
   }
   viewerDidAuthor() {
     return (
-      this.j.user?.login?.toLowerCase() ===
+      this.j.user?.login.toLowerCase() ===
       this.ctx.auth.subject.login.toLowerCase()
     );
   }
@@ -634,7 +707,7 @@ abstract class Conversation {
     readonly number: number,
   ) {}
   /** The issue-level JSON (an issue's, or a pull's: the same names). */
-  protected abstract shared(): Promise<any>;
+  protected abstract shared(): Promise<ConversationJson>;
   protected abstract kind: NodeType;
   id() {
     return nodeId(this.kind, repoKey(this.scope), this.number);
@@ -675,19 +748,15 @@ abstract class Conversation {
   async milestone() {
     return milestone(this.scope, (await this.shared()).milestone);
   }
-  async assignees(a: Args) {
+  async assignees(a: PageArgs) {
     return sliceConnection(
-      ((await this.shared()).assignees ?? []).map((u: any) =>
-        actor(this.ctx, u),
-      ),
+      (await this.shared()).assignees.map((u) => actor(this.ctx, u)),
       a,
     );
   }
-  async labels(a: Args) {
+  async labels(a: PageArgs) {
     return sliceConnection(
-      ((await this.shared()).labels ?? []).map((l: any) =>
-        label(this.scope, l),
-      ),
+      (await this.shared()).labels.map((l) => label(this.scope, l)),
       a,
     );
   }
@@ -696,7 +765,7 @@ abstract class Conversation {
   }
   async viewerDidAuthor() {
     return (
-      (await this.shared()).user?.login?.toLowerCase() ===
+      (await this.shared()).user?.login.toLowerCase() ===
       this.ctx.auth.subject.login.toLowerCase()
     );
   }
@@ -704,7 +773,7 @@ abstract class Conversation {
     return new RepositoryNode(this.ctx, this.scope);
   }
   /** One GET …/issues/:n/comments page; the total is the conversation's own count. */
-  async comments(a: Args) {
+  async comments(a: PageArgs) {
     const total = (await this.shared()).comments ?? 0;
     return listConnection(
       this.ctx,
@@ -712,6 +781,7 @@ abstract class Conversation {
       `/issues/${this.number}/comments`,
       new URLSearchParams(),
       a,
+      commentJson,
       (j) => new CommentNode(this.ctx, this.scope, j),
       undefined,
       total,
@@ -729,16 +799,14 @@ export class IssueNode extends Conversation {
     ctx: GqlCtx,
     scope: RepoScope,
     number: number,
-    private j: any = null,
+    private j: ConversationJson | null = null,
   ) {
     super(ctx, scope, number);
   }
   protected async shared() {
     if (!this.j)
-      this.j = await this.ctx.dispatch.ok(
-        this.scope,
-        "GET",
-        `/issues/${this.number}`,
+      this.j = conversationJson(
+        await this.ctx.dispatch.ok(this.scope, "GET", `/issues/${this.number}`),
       );
     return this.j;
   }
@@ -791,23 +859,16 @@ const REVIEW_STATE: Record<string, string> = {
 export class PullRequestNode extends Conversation {
   readonly __typename = "PullRequest";
   protected kind: NodeType = "PullRequest";
-  private page: {
-    pull: any;
-    reviews: any;
-    review_comments: any;
-    comments: any;
-    comments_last: any;
-    check_runs: any;
-    status: any;
-    required_checks: { context: string }[] | null;
-  } | null = null;
-  private issue: any;
-  private base: any;
+  private page: PullView | null = null;
+  /** The issue JSON it was reached by. */
+  private issue: ConversationJson | null;
+  /** Its REST pull object, once known. */
+  private base: PullJson | null;
   constructor(
     ctx: GqlCtx,
     scope: RepoScope,
     number: number,
-    d: { issue?: any; base?: any },
+    d: { issue?: ConversationJson; base?: PullJson },
   ) {
     super(ctx, scope, number);
     this.issue = d.issue ?? null;
@@ -827,24 +888,16 @@ export class PullRequestNode extends Conversation {
       "GET",
       `/pulls/${this.number}/view`,
     );
-    const part = (p: any) => {
-      if (!p || p.status >= 400)
-        throw new GqlFail(
-          p?.status === 404 ? "NOT_FOUND" : "UNPROCESSABLE",
-          p?.body?.message ?? "pull request not found",
-        );
-      return p;
-    };
-    this.page = {
-      pull: part(b.pull).body,
-      reviews: b.reviews,
-      review_comments: b.review_comments,
-      comments: b.comments,
-      comments_last: b.comments_last,
-      check_runs: b.check_runs,
-      status: b.status,
-      required_checks: b.required_checks,
-    };
+    const v = isObj(b) ? b : {};
+    // The pull part: `{status, body}`, as GET pull answers.
+    const part = obj(v.pull);
+    const status = num(part?.status);
+    if (!part || (status !== null && status >= 400))
+      throw new GqlFail(
+        status === 404 ? "NOT_FOUND" : "UNPROCESSABLE",
+        str(messageOf(part?.body)) ?? "pull request not found",
+      );
+    this.page = pullView(v, pullJson(part.body));
     this.base = this.page.pull;
     return this.page;
   }
@@ -928,7 +981,7 @@ export class PullRequestNode extends Conversation {
   async mergeStateStatus() {
     const p = (await this.loadPage()).pull;
     if (p.merged) return "UNKNOWN";
-    return MERGE_STATE[p.mergeable_state] ?? "UNKNOWN";
+    return MERGE_STATE[p.mergeable_state ?? ""] ?? "UNKNOWN";
   }
   // The merge queue (pulls/queue.ts): REST's merge_queue_required and merge_queue_entry.
   async isInMergeQueue() {
@@ -963,7 +1016,7 @@ export class PullRequestNode extends Conversation {
    * The head commit only: gh asks `commits(last: 1)` for the head and `commits { totalCount }`.
    * Listing every commit is …/pulls/:n/commits (REST), not here.
    */
-  async commits(a: Args) {
+  async commits(a: PageArgs) {
     const p = (await this.loadPage()).pull;
     const total = p.commits ?? 1;
     const head = {
@@ -988,18 +1041,18 @@ export class PullRequestNode extends Conversation {
       total,
     );
   }
-  async reviewRequests(a: Args) {
+  async reviewRequests(a: PageArgs) {
     const p = (await this.loadPage()).pull;
-    const people = (p.requested_reviewers ?? []).map((u: any) => ({
+    const people = p.requested_reviewers.map((u) => ({
       id: nodeId(
         "PullRequestReview",
         repoKey(this.scope),
-        `rq:${this.number}:${u.login}`,
+        `rq:${this.number}:${u?.login}`,
       ),
       asCodeOwner: false,
       requestedReviewer: actor(this.ctx, u),
     }));
-    const teams = (p.requested_teams ?? []).map((t: any) => ({
+    const teams = p.requested_teams.map((t) => ({
       id: nodeId(
         "PullRequestReview",
         repoKey(this.scope),
@@ -1020,12 +1073,10 @@ export class PullRequestNode extends Conversation {
     return sliceConnection([...people, ...teams], a);
   }
   /** The page's first 100 reviews; past them (`after` beyond 100), GET …/reviews by page. */
-  async reviews(a: Args) {
+  async reviews(a: PageArgs) {
     const page = await this.loadPage();
-    const items: any[] = Array.isArray(page.reviews?.body)
-      ? page.reviews.body
-      : [];
-    const more = /rel="next"/.test(page.reviews?.link ?? "");
+    const items = page.reviews;
+    const more = /rel="next"/.test(page.reviewsLink);
     const offset = offsetAfter(a.after);
     if (offset >= items.length && more) {
       return listConnection(
@@ -1034,6 +1085,7 @@ export class PullRequestNode extends Conversation {
         `/pulls/${this.number}/reviews`,
         new URLSearchParams(),
         a,
+        reviewJson,
         (j) => new ReviewNode(this.ctx, this.scope, j),
       );
     }
@@ -1048,12 +1100,9 @@ export class PullRequestNode extends Conversation {
     }
     return conn;
   }
-  async latestReviews(a: Args) {
-    const page = await this.loadPage();
-    const items: any[] = Array.isArray(page.reviews?.body)
-      ? page.reviews.body
-      : [];
-    const latest = new Map<string, any>();
+  async latestReviews(a: PageArgs) {
+    const items = (await this.loadPage()).reviews;
+    const latest = new Map<string, ReviewJson>();
     for (const r of items)
       if (r.user?.login && r.state !== "COMMENTED")
         latest.set(r.user.login.toLowerCase(), r);
@@ -1066,22 +1115,19 @@ export class PullRequestNode extends Conversation {
    * By number, the view's comments: `first` (no cursor) from its first 100, `last` (no cursor) from its last
    * 100; past them (`after`/`before`), GET …/issues/:n/comments by page.
    */
-  override async comments(a: Args): Promise<Connection<CommentNode>> {
+  override async comments(a: PageArgs): Promise<Connection<CommentNode>> {
     if (!this.byNumber) return super.comments(a);
     const page = await this.loadPage();
-    const head: any[] | null = Array.isArray(page.comments?.body)
-      ? page.comments.body
-      : null;
-    const tail = page.comments_last;
+    const head = page.comments;
+    const tail = page.commentsLast;
     const total = page.pull.comments ?? head?.length ?? 0;
-    const make = (j: any): CommentNode =>
+    const make = (j: CommentJson): CommentNode =>
       new CommentNode(this.ctx, this.scope, j);
     if (head && !a.after && !a.before) {
       if (
         typeof a.last === "number" &&
         a.first == null &&
         tail &&
-        Array.isArray(tail.body) &&
         a.last <= tail.body.length
       ) {
         const items = tail.body.slice(tail.body.length - a.last);
@@ -1105,6 +1151,7 @@ export class PullRequestNode extends Conversation {
       `/issues/${this.number}/comments`,
       new URLSearchParams(),
       a,
+      commentJson,
       make,
       undefined,
       total,
@@ -1112,17 +1159,18 @@ export class PullRequestNode extends Conversation {
   }
   /** The base branch's required check names (the view's, from its rule). */
   async requiredChecks(): Promise<Set<string>> {
-    return new Set(
-      ((await this.loadPage()).required_checks ?? []).map((c) => c.context),
-    );
+    return new Set((await this.loadPage()).requiredChecks);
   }
   /** The head commit's latest check runs and combined status (the view's), or null without checks:read. */
-  async headChecks(): Promise<{ check_runs: any[]; statuses: any[] } | null> {
+  async headChecks(): Promise<{
+    check_runs: CheckRunJson[];
+    statuses: StatusJson[];
+  } | null> {
     const page = await this.loadPage();
-    if (!page.check_runs && !page.status) return null;
+    if (!page.checkRuns && !page.statuses) return null;
     return {
-      check_runs: page.check_runs?.check_runs ?? [],
-      statuses: page.status?.statuses ?? [],
+      check_runs: page.checkRuns ?? [],
+      statuses: page.statuses ?? [],
     };
   }
 }
@@ -1132,10 +1180,10 @@ class ReviewNode {
   constructor(
     private ctx: GqlCtx,
     private scope: RepoScope,
-    private j: any,
+    private j: ReviewJson,
   ) {}
   id() {
-    return nodeId("PullRequestReview", repoKey(this.scope), this.j.id);
+    return nodeId("PullRequestReview", repoKey(this.scope), this.j.id ?? "");
   }
   databaseId() {
     return this.j.id;
@@ -1150,7 +1198,7 @@ class ReviewNode {
     return this.j.body ?? "";
   }
   state() {
-    return REVIEW_STATE[this.j.state] ?? "COMMENTED";
+    return REVIEW_STATE[this.j.state ?? ""] ?? "COMMENTED";
   }
   submittedAt() {
     return this.j.submitted_at ?? null;
@@ -1179,7 +1227,7 @@ class ReviewNode {
 /** A branch's merge queue: GET …/merge-queue?branch= once a field needs it (sources.ts mergeQueue). */
 export class MergeQueueNode {
   readonly __typename = "MergeQueue";
-  private data: Promise<any> | null = null;
+  private data: Promise<MergeQueueJson | null> | null = null;
   constructor(
     private ctx: GqlCtx,
     private scope: RepoScope,
@@ -1193,7 +1241,7 @@ export class MergeQueueNode {
         "GET",
         `/merge-queue${this.branch ? `?branch=${encodeURIComponent(this.branch)}` : ""}`,
       )
-      .catch(() => null));
+      .then(mergeQueueJson, () => null));
   }
   id() {
     return nodeId("MergeQueue", repoKey(this.scope), this.branch ?? "");
@@ -1223,9 +1271,9 @@ export class MergeQueueNode {
       minimumEntriesToMergeWaitTime: c.min_entries_to_merge_wait_minutes,
     };
   }
-  async entries(a: Args) {
+  async entries(a: PageArgs) {
     const q = await this.load();
-    const all = ((q?.entries ?? []) as any[]).map(
+    const all = (q?.entries ?? []).map(
       (e) => new MergeQueueEntryNode(this.ctx, this.scope, e, null),
     );
     return sliceConnection(all, a);
@@ -1238,7 +1286,7 @@ export class MergeQueueEntryNode {
   constructor(
     private ctx: GqlCtx,
     private scope: RepoScope,
-    private e: any,
+    private e: QueueEntryJson,
     private pr: PullRequestNode | null,
   ) {}
   id() {
@@ -1342,9 +1390,9 @@ export class CommitNode {
         `/commits/${this.sha}/statuses?per_page=100`,
       ),
     ]);
-    const checks: any[] = runs?.check_runs ?? [];
-    const latest = new Map<string, any>();
-    for (const s of Array.isArray(statuses) ? statuses : [])
+    const checks = list(obj(runs)?.check_runs, checkRunJson);
+    const latest = new Map<string | null, StatusJson>();
+    for (const s of list(statuses, statusJson))
       if (!latest.has(s.context)) latest.set(s.context, s);
     const contexts = [
       ...checks.map((c) => new CheckRunNode(this.ctx, this.scope, c, this.pr)),
@@ -1373,8 +1421,8 @@ class RollupNode {
     private scope: RepoScope,
     private sha: string,
     private contexts_: (CheckRunNode | StatusContextNode)[],
-    private checks: any[],
-    private statuses: any[],
+    private checks: CheckRunJson[],
+    private statuses: StatusJson[],
   ) {}
   id() {
     return nodeId("Commit", repoKey(this.scope), `rollup:${this.sha}`);
@@ -1382,12 +1430,12 @@ class RollupNode {
   state() {
     const bad =
       this.checks.some(
-        (c) => c.status === "completed" && CHECK_BAD.has(c.conclusion),
+        (c) => c.status === "completed" && CHECK_BAD.has(c.conclusion ?? ""),
       ) ||
       this.statuses.some((s) => s.state === "failure" || s.state === "error");
     if (bad)
       return this.statuses.some((s) => s.state === "error") &&
-        !this.checks.some((c) => CHECK_BAD.has(c.conclusion))
+        !this.checks.some((c) => CHECK_BAD.has(c.conclusion ?? ""))
         ? "ERROR"
         : "FAILURE";
     const pending =
@@ -1395,7 +1443,7 @@ class RollupNode {
       this.statuses.some((s) => s.state === "pending");
     return pending ? "PENDING" : "SUCCESS";
   }
-  contexts(a: Args) {
+  contexts(a: PageArgs) {
     const conn = sliceConnection(this.contexts_, a) as Connection<unknown> &
       Record<string, unknown>;
     const by = (xs: string[]) =>
@@ -1435,8 +1483,8 @@ class RollupNode {
 /** isRequired(pullRequestId): only for the pull request the commit was reached from (its base's rules, one call). */
 async function isRequired(
   pr: PullRequestNode | null,
-  name: string,
-  a: Args,
+  name: string | null,
+  a: IsRequiredArgs,
 ): Promise<boolean> {
   if (!pr) return false;
   if (a.pullRequestId != null && a.pullRequestId !== pr.id())
@@ -1449,7 +1497,7 @@ async function isRequired(
       "UNPROCESSABLE",
       "isRequired answers for the pull request this commit was reached from",
     );
-  return (await pr.requiredChecks()).has(name);
+  return name !== null && (await pr.requiredChecks()).has(name);
 }
 
 class CheckRunNode {
@@ -1457,11 +1505,11 @@ class CheckRunNode {
   constructor(
     private ctx: GqlCtx,
     private scope: RepoScope,
-    private j: any,
+    private j: CheckRunJson,
     private pr: PullRequestNode | null,
   ) {}
   id() {
-    return nodeId("CheckRun", repoKey(this.scope), this.j.id);
+    return nodeId("CheckRun", repoKey(this.scope), this.j.id ?? "");
   }
   databaseId() {
     return this.j.id;
@@ -1511,7 +1559,7 @@ class CheckRunNode {
         : null,
     };
   }
-  isRequired(a: Args) {
+  isRequired(a: IsRequiredArgs) {
     return isRequired(this.pr, this.j.name, a);
   }
 }
@@ -1520,11 +1568,11 @@ class StatusContextNode {
   readonly __typename = "StatusContext";
   constructor(
     private scope: RepoScope,
-    private j: any,
+    private j: StatusJson,
     private pr: PullRequestNode | null,
   ) {}
   id() {
-    return nodeId("StatusContext", repoKey(this.scope), this.j.id);
+    return nodeId("StatusContext", repoKey(this.scope), this.j.id ?? "");
   }
   context() {
     return this.j.context;
@@ -1541,7 +1589,7 @@ class StatusContextNode {
   createdAt() {
     return this.j.created_at;
   }
-  isRequired(a: Args) {
+  isRequired(a: IsRequiredArgs) {
     return isRequired(this.pr, this.j.context, a);
   }
 }
@@ -1569,17 +1617,17 @@ const mutationFail = (op: string) => (e: unknown) => {
   throw e;
 };
 
-const MERGE_METHOD = (m: string | undefined) =>
+const MERGE_METHOD = (m: string | null | undefined) =>
   m === "SQUASH" ? "squash" : m === "REBASE" ? "rebase" : "merge";
 
 export const rootValue = {
-  repository(a: Args, ctx: GqlCtx) {
+  repository(a: { owner: string; name: string }, ctx: GqlCtx) {
     return new RepositoryNode(ctx, scopeOf(ctx, a.owner, a.name));
   },
-  viewer(_a: Args, ctx: GqlCtx) {
+  viewer(_a: unknown, ctx: GqlCtx) {
     return viewerOf(ctx);
   },
-  node(a: Args, ctx: GqlCtx) {
+  node(a: { id: string }, ctx: GqlCtx) {
     const { scope, type } = scopeOfNode(ctx, a.id);
     if (type === "Repository") return new RepositoryNode(ctx, scope);
     if (type === "Issue" || type === "PullRequest")
@@ -1591,7 +1639,18 @@ export const rootValue = {
   },
 
   // ---- mutations: each one v3 route ----
-  async createRepository({ input: i }: Args, ctx: GqlCtx) {
+  async createRepository(
+    {
+      input: i,
+    }: Input<{
+      name: string;
+      ownerId?: string | null;
+      description?: string | null;
+      visibility: string;
+      template?: boolean | null;
+    }>,
+    ctx: GqlCtx,
+  ) {
     if (i.ownerId && i.ownerId !== viewerOf(ctx).id())
       throw new GqlFail(
         "UNPROCESSABLE",
@@ -1611,10 +1670,23 @@ export const rootValue = {
     });
     return {
       clientMutationId: i.clientMutationId ?? null,
-      repository: new RepositoryNode(ctx, null, r),
+      repository: new RepositoryNode(ctx, null, repoJson(r)),
     };
   },
-  async createIssue({ input: i }: Args, ctx: GqlCtx) {
+  async createIssue(
+    {
+      input: i,
+    }: Input<{
+      repositoryId: string;
+      title: string;
+      body?: string | null;
+      assigneeIds?: string[] | null;
+      milestoneId?: string | null;
+      labelIds?: string[] | null;
+      projectIds?: string[] | null;
+    }>,
+    ctx: GqlCtx,
+  ) {
     const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
     if (i.assigneeIds?.length || i.projectIds?.length)
       throw new GqlFail(
@@ -1622,39 +1694,47 @@ export const rootValue = {
         "assigneeIds and projectIds are not supported here; set assignees with POST /repos/{owner}/{repo}/issues/{n}/assignees",
       );
     const labels = (i.labelIds ?? []).map(
-      (id: string) => scopeOfNode(ctx, id, ["Label"]).key,
+      (id) => scopeOfNode(ctx, id, ["Label"]).key,
     );
     const milestone = i.milestoneId
       ? Number(scopeOfNode(ctx, i.milestoneId, ["Milestone"]).key)
       : undefined;
-    const j = await ctx.dispatch
-      .ok(scope, "POST", "/issues", {
-        title: i.title,
-        body: i.body ?? "",
-        ...(labels.length ? { labels } : {}),
-        ...(milestone ? { milestone } : {}),
-      })
-      .catch(mutationFail("create the issue"));
+    const j = conversationJson(
+      await ctx.dispatch
+        .ok(scope, "POST", "/issues", {
+          title: i.title,
+          body: i.body ?? "",
+          ...(labels.length ? { labels } : {}),
+          ...(milestone ? { milestone } : {}),
+        })
+        .catch(mutationFail("create the issue")),
+    );
     return {
       clientMutationId: i.clientMutationId ?? null,
       issue: new IssueNode(ctx, scope, j.number, j),
     };
   },
-  async addComment({ input: i }: Args, ctx: GqlCtx) {
+  async addComment(
+    { input: i }: Input<{ subjectId: string; body: string }>,
+    ctx: GqlCtx,
+  ) {
     const subject = conversationOf(ctx, i.subjectId, ["Issue", "PullRequest"]);
     const j = await ctx.dispatch
       .ok(subject.scope, "POST", `/issues/${subject.number}/comments`, {
         body: i.body,
       })
       .catch(mutationFail("add the comment"));
-    const node = new CommentNode(ctx, subject.scope, j);
+    const node = new CommentNode(ctx, subject.scope, commentJson(j));
     return {
       clientMutationId: i.clientMutationId ?? null,
       commentEdge: { cursor: cursor(0), node },
       subject,
     };
   },
-  async closeIssue({ input: i }: Args, ctx: GqlCtx) {
+  async closeIssue(
+    { input: i }: Input<{ issueId: string; stateReason?: string | null }>,
+    ctx: GqlCtx,
+  ) {
     const s = conversationOf(ctx, i.issueId, ["Issue"]);
     const j = await ctx.dispatch
       .ok(s.scope, "PATCH", `/issues/${s.number}`, {
@@ -1666,30 +1746,48 @@ export const rootValue = {
       .catch(mutationFail("close the issue"));
     return {
       clientMutationId: i.clientMutationId ?? null,
-      issue: new IssueNode(ctx, s.scope, s.number, j),
+      issue: new IssueNode(ctx, s.scope, s.number, conversationJson(j)),
     };
   },
-  async reopenIssue({ input: i }: Args, ctx: GqlCtx) {
+  async reopenIssue({ input: i }: Input<{ issueId: string }>, ctx: GqlCtx) {
     const s = conversationOf(ctx, i.issueId, ["Issue"]);
     const j = await ctx.dispatch
       .ok(s.scope, "PATCH", `/issues/${s.number}`, { state: "open" })
       .catch(mutationFail("reopen the issue"));
     return {
       clientMutationId: i.clientMutationId ?? null,
-      issue: new IssueNode(ctx, s.scope, s.number, j),
+      issue: new IssueNode(ctx, s.scope, s.number, conversationJson(j)),
     };
   },
-  async closePullRequest({ input: i }: Args, ctx: GqlCtx) {
+  async closePullRequest(
+    { input: i }: Input<{ pullRequestId: string }>,
+    ctx: GqlCtx,
+  ) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
     const j = await ctx.dispatch
       .ok(s.scope, "PATCH", `/pulls/${s.number}`, { state: "closed" })
       .catch(mutationFail("close the pull request"));
     return {
       clientMutationId: i.clientMutationId ?? null,
-      pullRequest: new PullRequestNode(ctx, s.scope, s.number, { base: j }),
+      pullRequest: new PullRequestNode(ctx, s.scope, s.number, {
+        base: pullJson(j),
+      }),
     };
   },
-  async createPullRequest({ input: i }: Args, ctx: GqlCtx) {
+  async createPullRequest(
+    {
+      input: i,
+    }: Input<{
+      repositoryId: string;
+      baseRefName: string;
+      headRefName: string;
+      headRepositoryId?: string | null;
+      title: string;
+      body?: string | null;
+      draft?: boolean | null;
+    }>,
+    ctx: GqlCtx,
+  ) {
     const { scope } = scopeOfNode(ctx, i.repositoryId, ["Repository"]);
     const branch = String(i.headRefName).replace(/^[^:]*:/, "");
     // From a fork: POST …/pulls' fork path (head "owner:branch", head_repo naming the fork), which
@@ -1710,35 +1808,60 @@ export const rootValue = {
       // "owner:branch" alone: the owner's repository of the base's name, as REST takes it.
       fork = { head: String(i.headRefName) };
     }
-    const j = await ctx.dispatch
-      .ok(scope, "POST", "/pulls", {
-        title: i.title,
-        body: i.body ?? "",
-        head: branch,
-        ...fork,
-        base: i.baseRefName,
-        draft: !!i.draft,
-      })
-      .catch(mutationFail("create the pull request"));
+    const j = pullJson(
+      await ctx.dispatch
+        .ok(scope, "POST", "/pulls", {
+          title: i.title,
+          body: i.body ?? "",
+          head: branch,
+          ...fork,
+          base: i.baseRefName,
+          draft: !!i.draft,
+        })
+        .catch(mutationFail("create the pull request")),
+    );
     return {
       clientMutationId: i.clientMutationId ?? null,
       pullRequest: new PullRequestNode(ctx, scope, j.number, { base: j }),
     };
   },
-  async addPullRequestReview({ input: i }: Args, ctx: GqlCtx) {
+  async addPullRequestReview(
+    {
+      input: i,
+    }: Input<{
+      pullRequestId: string;
+      commitOID?: string | null;
+      body?: string | null;
+      event?: string | null;
+      comments?: unknown[] | null;
+      threads?:
+        | ({
+            path: string;
+            line: number;
+            side?: string | null;
+            startLine?: number | null;
+            body: string;
+          } | null)[]
+        | null;
+    }>,
+    ctx: GqlCtx,
+  ) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
     if (i.comments?.length)
       throw new GqlFail(
         "UNPROCESSABLE",
         "comments (by diff position) are not supported; use threads",
       );
-    const comments = (i.threads ?? []).map((t: any) => ({
-      path: t.path,
-      line: t.line,
-      ...(t.side ? { side: t.side } : {}),
-      ...(t.startLine ? { start_line: t.startLine } : {}),
-      body: t.body,
-    }));
+    const comments = (i.threads ?? []).map((t) => {
+      if (!t) throw new GqlFail("UNPROCESSABLE", "a review thread is null");
+      return {
+        path: t.path,
+        line: t.line,
+        ...(t.side ? { side: t.side } : {}),
+        ...(t.startLine ? { start_line: t.startLine } : {}),
+        body: t.body,
+      };
+    });
     const j = await ctx.dispatch
       .ok(s.scope, "POST", `/pulls/${s.number}/reviews`, {
         body: i.body ?? "",
@@ -1749,10 +1872,21 @@ export const rootValue = {
       .catch(mutationFail("add the review"));
     return {
       clientMutationId: i.clientMutationId ?? null,
-      pullRequestReview: new ReviewNode(ctx, s.scope, j),
+      pullRequestReview: new ReviewNode(ctx, s.scope, reviewJson(j)),
     };
   },
-  async mergePullRequest({ input: i }: Args, ctx: GqlCtx) {
+  async mergePullRequest(
+    {
+      input: i,
+    }: Input<{
+      pullRequestId: string;
+      commitHeadline?: string | null;
+      commitBody?: string | null;
+      expectedHeadOid?: string | null;
+      mergeMethod?: string | null;
+    }>,
+    ctx: GqlCtx,
+  ) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
     await ctx.dispatch
       .ok(s.scope, "PUT", `/pulls/${s.number}/merge`, {
@@ -1764,7 +1898,17 @@ export const rootValue = {
       .catch(mutationFail("merge the pull request"));
     return { clientMutationId: i.clientMutationId ?? null, pullRequest: s };
   },
-  async enablePullRequestAutoMerge({ input: i }: Args, ctx: GqlCtx) {
+  async enablePullRequestAutoMerge(
+    {
+      input: i,
+    }: Input<{
+      pullRequestId: string;
+      commitHeadline?: string | null;
+      commitBody?: string | null;
+      mergeMethod?: string | null;
+    }>,
+    ctx: GqlCtx,
+  ) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
     const j = await ctx.dispatch
       .ok(s.scope, "PUT", `/pulls/${s.number}/auto-merge`, {
@@ -1775,10 +1919,21 @@ export const rootValue = {
       .catch(mutationFail("enable auto-merge"));
     return {
       clientMutationId: i.clientMutationId ?? null,
-      pullRequest: new PullRequestNode(ctx, s.scope, s.number, { base: j }),
+      pullRequest: new PullRequestNode(ctx, s.scope, s.number, {
+        base: pullJson(j),
+      }),
     };
   },
-  async enqueuePullRequest({ input: i }: Args, ctx: GqlCtx) {
+  async enqueuePullRequest(
+    {
+      input: i,
+    }: Input<{
+      pullRequestId: string;
+      expectedHeadOid?: string | null;
+      jump?: boolean | null;
+    }>,
+    ctx: GqlCtx,
+  ) {
     const s = conversationOf(ctx, i.pullRequestId, [
       "PullRequest",
     ]) as PullRequestNode;
@@ -1790,20 +1945,33 @@ export const rootValue = {
       .catch(mutationFail("add the pull request to the merge queue"));
     return {
       clientMutationId: i.clientMutationId ?? null,
-      mergeQueueEntry: new MergeQueueEntryNode(ctx, s.scope, j, s),
+      mergeQueueEntry: new MergeQueueEntryNode(
+        ctx,
+        s.scope,
+        queueEntryJson(j),
+        s,
+      ),
     };
   },
-  async dequeuePullRequest({ input: i }: Args, ctx: GqlCtx) {
+  async dequeuePullRequest({ input: i }: Input<{ id: string }>, ctx: GqlCtx) {
     const s = conversationOf(ctx, i.id, ["PullRequest"]) as PullRequestNode;
     const j = await ctx.dispatch
       .ok(s.scope, "DELETE", `/pulls/${s.number}/queue`)
       .catch(mutationFail("remove the pull request from the merge queue"));
     return {
       clientMutationId: i.clientMutationId ?? null,
-      mergeQueueEntry: new MergeQueueEntryNode(ctx, s.scope, j, s),
+      mergeQueueEntry: new MergeQueueEntryNode(
+        ctx,
+        s.scope,
+        queueEntryJson(j),
+        s,
+      ),
     };
   },
-  async disablePullRequestAutoMerge({ input: i }: Args, ctx: GqlCtx) {
+  async disablePullRequestAutoMerge(
+    { input: i }: Input<{ pullRequestId: string }>,
+    ctx: GqlCtx,
+  ) {
     const s = conversationOf(ctx, i.pullRequestId, ["PullRequest"]);
     await ctx.dispatch
       .ok(s.scope, "DELETE", `/pulls/${s.number}/auto-merge`)

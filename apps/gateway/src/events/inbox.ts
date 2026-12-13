@@ -44,6 +44,23 @@ export interface Delivery {
   at: number;
 }
 
+/** A `notify-deliver` message's body is a Delivery: its required fields, checked as it's consumed. */
+export function isDelivery(b: unknown): b is Delivery {
+  return (
+    typeof b === "object" &&
+    b !== null &&
+    "login" in b &&
+    typeof b.login === "string" &&
+    "event" in b &&
+    typeof b.event === "string" &&
+    "subject" in b &&
+    typeof b.subject === "object" &&
+    b.subject !== null &&
+    "at" in b &&
+    typeof b.at === "number"
+  );
+}
+
 export interface Thread {
   id: number;
   /** null for an account notice. */

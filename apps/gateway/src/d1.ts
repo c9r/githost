@@ -108,36 +108,42 @@ const notYet = (e: unknown) =>
 const prepare = (s: D1DatabaseSession, q: Query<unknown>) =>
   s.prepare(q.sql).bind(...q.params);
 
-/** One query: its rows. One subrequest. */
-export async function query<T extends unknown[]>(
+/** One query: its rows (typed by the query, through D1's `all<R>()`). One subrequest. */
+export async function query<R>(
   env: object,
   db: Database,
-  q: Query<T>,
-): Promise<T> {
+  q: Query<R[]>,
+): Promise<R[]> {
   try {
-    return (await prepare(session(env, db), q).all()).results as T;
+    return (await prepare(session(env, db), q).all<R>()).results;
   } catch (e) {
-    if (notYet(e)) return [] as unknown as T;
+    if (notYet(e)) return [];
     throw e;
   }
 }
 
 type Rows<Q> = { [K in keyof Q]: Q[K] extends Query<infer T> ? T : never };
 
-/** Several queries in one batch (one subrequest): each one's rows, in order. */
+/**
+ * Several queries in one batch (one subrequest): each one's rows, in order. D1's batch<T> types
+ * every result alike; the overload gives each query its own rows, as `query` does through all<R>.
+ */
 export async function batch<const Q extends readonly Query<unknown[]>[]>(
   env: object,
   db: Database,
   qs: Q,
-): Promise<Rows<Q>> {
-  if (!qs.length) return [] as unknown as Rows<Q>;
+): Promise<Rows<Q>>;
+export async function batch(
+  env: object,
+  db: Database,
+  qs: readonly Query<unknown[]>[],
+): Promise<unknown> {
+  if (!qs.length) return [];
   const s = session(env, db);
   try {
-    return (await s.batch(qs.map((q) => prepare(s, q)))).map(
-      (r) => r.results,
-    ) as unknown as Rows<Q>;
+    return (await s.batch(qs.map((q) => prepare(s, q)))).map((r) => r.results);
   } catch (e) {
-    if (notYet(e)) return qs.map(() => []) as unknown as Rows<Q>;
+    if (notYet(e)) return qs.map(() => []);
     throw e;
   }
 }

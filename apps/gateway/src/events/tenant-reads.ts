@@ -33,7 +33,7 @@ export async function tenantOfLogin(
 ): Promise<number | null> {
   const lc = login.toLowerCase();
   if (lc === "acceptance") return ACCEPTANCE_TENANT;
-  const rows = await query<{ tenant: number }[]>(env, "accounts", {
+  const rows = await query<{ tenant: number }>(env, "accounts", {
     sql: "SELECT t.tenant FROM accounts a JOIN account_tenants t ON t.id = a.id WHERE a.login_lc = ?",
     params: [lc],
   });
@@ -83,9 +83,7 @@ export async function events(
   if (t === null) return { events: [], cursor: String(q.after) };
   const stub = tenantStub(env, t);
   const ask = async (qq: EventQuery) => {
-    const r = (await stub.eventsOrGone(t, p, qq)) as
-      | { events: OutEvent[]; cursor: string }
-      | { gone: number };
+    const r = await stub.eventsOrGone(t, p, qq);
     if ("gone" in r) throw new CursorGone(r.gone);
     return r;
   };
@@ -166,7 +164,7 @@ export async function principalsPage(
   const cursor = after.toLowerCase();
   if (p.admin && org === null && only === null) {
     const lim = Math.max(1, Math.min(limit, 500));
-    const rows = await query<PrincipalRow[]>(env, "accounts", {
+    const rows = await query<PrincipalRow>(env, "accounts", {
       sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) > ? ORDER BY lower(a.name) LIMIT ?`,
       params: [cursor, lim],
     });
@@ -177,7 +175,7 @@ export async function principalsPage(
     };
   }
   if (p.admin && org === null && only !== null) {
-    const [a] = await query<(PrincipalRow & { tenant: number | null })[]>(
+    const [a] = await query<PrincipalRow & { tenant: number | null }>(
       env,
       "accounts",
       {
@@ -211,7 +209,7 @@ export async function principalsPage(
   if (!res) return null;
   const byLogin = new Map(res.items.map((x) => [x.login, x.repos]));
   // Site administrators act everywhere, so everyone sees them: those in this page's range.
-  const rows = await query<PrincipalRow[]>(env, "accounts", {
+  const rows = await query<PrincipalRow>(env, "accounts", {
     sql: `SELECT ${PRINCIPAL_COLS} FROM agents a WHERE lower(a.name) IN (SELECT value FROM json_each(?))
             OR (a.admin = 1 AND lower(a.name) > ?${only !== null ? " AND lower(a.name) = ?" : res.next !== null ? " AND lower(a.name) <= ?" : ""})`,
     params: [

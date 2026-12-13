@@ -2,17 +2,12 @@
 // are rows of their own, which fold into the act they belong to, whom each agent acts for, and a
 // comment's excerpt as words. Pure: the React feed (islands/ActivityFeed.tsx) renders it on the
 // server and in the browser alike.
-import type { GitEvent } from "./api";
+import type { GitEvent, Provenance } from "./api";
 import { shown as feedShows } from "./feed";
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
-/** Provenance the feed rows carry on pushes (apps/gateway/src/events/feed.ts `feedRow`). */
-type Prov = {
-  on_behalf_of?: { login: string } | string | null;
-  session?: string | null;
-  sessions?: (string | { url: string })[] | null;
-};
-const prov = (e: GitEvent) => e as unknown as Prov;
+/** The provenance an event carries: only pushes (ref.updated rows) have any. */
+const prov = (e: GitEvent): Provenance => (e.type === "ref.updated" ? e : {});
 
 /** A feed row: one event, or a run of updates by one identity to one ref. */
 export type FeedRow = { one: GitEvent; at?: string } | { run: RefUpdate[] };

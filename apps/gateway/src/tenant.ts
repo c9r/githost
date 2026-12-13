@@ -1449,7 +1449,7 @@ export class Tenant extends DurableObject<Env> {
       .exec<{ n: number }>(`SELECT count(*) AS n ${from}`, ...candArgs, ...args)
       .one().n;
     const rows = this.sql
-      .exec(
+      .exec<SearchRepoRow & { score: number }>(
         `SELECT c.rid AS id, c.repo, c.owner, substr(c.repo, instr(c.repo, '/') + 1) AS name, c.description, CASE WHEN c.head LIKE 'refs/heads/%' THEN substr(c.head, 12) ELSE c.head END AS default_branch, c.created_at, c.updated_at AS pushed_at, ${s.q.match ? "-x.rank" : "1.0"} AS score
          ${from} ORDER BY ${order}, c.rid LIMIT ? OFFSET ?`,
         ...candArgs,
@@ -1457,7 +1457,7 @@ export class Tenant extends DurableObject<Env> {
         s.limit,
         s.offset,
       )
-      .toArray() as unknown as (SearchRepoRow & { score: number })[];
+      .toArray();
     return { total, rows };
   }
 

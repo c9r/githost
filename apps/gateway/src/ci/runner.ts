@@ -11,6 +11,7 @@
 // that dispatch alone, and the runner's own door takes a derived secret.
 
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { loopbackFetcher } from "../loopback";
 import type { Env } from "../env";
 import { internal } from "../internal";
 import { accountStub } from "../env";
@@ -182,15 +183,11 @@ export class Runner extends DurableObject<Env> {
   private async start(dispatchId: string): Promise<void> {
     const c = this.container();
     if (!c.running) {
-      const loopback = (
-        this.ctx.exports as unknown as Record<
-          string,
-          Fetcher | ((o: { props: object }) => Fetcher)
-        >
-      ).RunnerEgress;
-      const egress =
-        typeof loopback === "function" ? loopback({ props: {} }) : loopback;
-      if (!egress) throw new Error("Runner: no RunnerEgress in ctx.exports");
+      const egress = loopbackFetcher(
+        this.ctx.exports,
+        "RunnerEgress",
+        "Runner",
+      );
       await c.interceptOutboundHttp(RUNNER_EGRESS_HOST, egress);
       const image = c.images.runner;
       c.start({

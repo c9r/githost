@@ -333,6 +333,26 @@ export interface DeliveryMessage {
   redeliver?: number;
 }
 
+/** A `hook-deliveries` message's body is a DeliveryMessage: its required fields, checked as it's consumed. */
+export function isDeliveryMessage(b: unknown): b is DeliveryMessage {
+  return (
+    typeof b === "object" &&
+    b !== null &&
+    "repo" in b &&
+    typeof b.repo === "string" &&
+    "hook" in b &&
+    typeof b.hook === "number" &&
+    "seq" in b &&
+    (b.seq === null || typeof b.seq === "number") &&
+    "event" in b &&
+    typeof b.event === "string" &&
+    "action" in b &&
+    (b.action === null || typeof b.action === "string") &&
+    "guid" in b &&
+    typeof b.guid === "string"
+  );
+}
+
 /** A delivery GUID that's the same for every attempt of one event to one hook (idempotency). */
 export async function deliveryGuid(
   eventId: string,

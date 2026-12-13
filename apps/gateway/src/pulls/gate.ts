@@ -153,9 +153,15 @@ export function gate(
   /** Delegation: an approval's chain of delegators, by approver (the gate's reasons cite it). */
   const delegated: Record<string, string[]> = {};
   /** "kim (delegated by lee → bot2)": how the gate's reasons cite an approval's chain. */
-  // biome-ignore lint/suspicious/noExplicitAny: delegated_by holds logins (older rows) or users
-  const via = (by: string, chain: any[]) =>
-    `${by} (delegated by ${chain.map((x) => (typeof x === "string" ? x : x?.login)).join(" → ")})`;
+  // delegated_by holds logins (older rows) or users: a user is cited by its login.
+  const login = (x: unknown): unknown =>
+    typeof x === "string"
+      ? x
+      : typeof x === "object" && x !== null
+        ? Reflect.get(x, "login")
+        : undefined;
+  const via = (by: string, chain: readonly unknown[]) =>
+    `${by} (delegated by ${chain.map(login).join(" → ")})`;
   /** Approvals given under delegation that don't count here (the author rule on this base). */
   const refusedDelegated: string[] = [];
   let required = 0;

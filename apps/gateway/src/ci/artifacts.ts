@@ -154,7 +154,7 @@ export function validArtifactName(name: string): boolean {
   );
 }
 
-interface ArtifactRow {
+type ArtifactRow = {
   id: number;
   run_id: number;
   attempt: number;
@@ -169,7 +169,7 @@ interface ArtifactRow {
   expires_at: number;
   sha?: string;
   ref?: string;
-}
+};
 
 const SELECT = `SELECT a.*, r.sha AS sha, r.ref AS ref FROM ci_artifacts a JOIN ci_runs r ON r.id = a.run_id`;
 /** What the API shows: finished artifacts, expired ones included (as GitHub lists them). */
@@ -203,9 +203,7 @@ function shape(s: CiStore, a: ArtifactRow) {
 
 function row(s: CiStore, id: number): ArtifactRow | null {
   return (
-    (s.sql
-      .exec(`${SELECT} WHERE a.id = ?`, id)
-      .toArray()[0] as unknown as ArtifactRow) ?? null
+    s.sql.exec<ArtifactRow>(`${SELECT} WHERE a.id = ?`, id).toArray()[0] ?? null
   );
 }
 
@@ -383,13 +381,13 @@ function list(
     )
     .one().n;
   const rows = s.sql
-    .exec(
+    .exec<ArtifactRow>(
       `${SELECT}${w} ORDER BY a.id DESC LIMIT ? OFFSET ?`,
       ...args,
       limit,
       offset,
     )
-    .toArray() as unknown as ArtifactRow[];
+    .toArray();
   return { total_count: total, artifacts: rows.map((a) => shape(s, a)) };
 }
 
