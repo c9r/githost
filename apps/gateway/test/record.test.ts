@@ -27,7 +27,7 @@ describe("record scheduling", () => {
   it("a repository whose refs never moved arms nothing and has no record", async () => {
     const stub = await fresh();
     expect(await stub.recordSummary(viewer)).toBeNull();
-    expect((await stub.accessInfoWith(false)).record).toBe(false);
+    expect((await stub.accessInfoWith(false, false)).record).toBe(false);
     expect(await armed(stub)).toBeNull();
   });
 
@@ -56,7 +56,7 @@ describe("record scheduling", () => {
         "a".repeat(40),
       ),
     );
-    expect((await stub.accessInfoWith(false)).record).toBe(false);
+    expect((await stub.accessInfoWith(false, false)).record).toBe(false);
     expect(await armed(stub)).not.toBeNull();
     // And once: a second read finds it counted.
     const gen = await runInDurableObject(
@@ -66,7 +66,7 @@ describe("record scheduling", () => {
           .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'record_gen'")
           .one().v,
     );
-    await stub.accessInfoWith(false);
+    await stub.accessInfoWith(false, false);
     expect(
       await runInDurableObject(
         stub,

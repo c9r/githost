@@ -92,11 +92,11 @@ import {
   str,
 } from "./api/http";
 import { exportRoutes, restoreRoutes } from "./repo/export-routes";
-import { type CollabCtx, dispatch } from "./issues/http";
+import { assignableHere, type CollabCtx, dispatch } from "./issues/http";
 import { issueRoutes } from "./issues/routes";
 import { pullRoutes } from "./pulls/routes";
 import { permissionsOf } from "./api/permissions";
-import { protectionRoutes } from "./pulls/protection";
+import { MAX_RULES, protectionRoutes } from "./pulls/protection";
 import {
   accountPage,
   accountsForWrite,
@@ -107,6 +107,17 @@ import * as TenantReads from "./events/tenant-reads";
 import { tenantStub } from "./env";
 /** Page cap for name-keyed lists (`/api/repos`, `/api/agents`). */
 const PAGE = 500;
+
+/**
+ * A repository's protected patterns from a request: at most MAX_RULES (422 past it), as adding a
+ * rule one at a time is refused (repo.ts setProtectionRule), so every rule reaches can().
+ */
+const protectedList = (v: unknown, field: string): string[] => {
+  const pats = patterns(v, field);
+  return new Set(pats).size <= MAX_RULES
+    ? pats
+    : fail(422, `at most ${MAX_RULES} protected patterns`);
+};
 
 /** `?limit=`, at most `max`; missing or 0 asks for `def`. */
 const limitParam = (url: URL, def: number, max: number): number => {
@@ -374,8 +385,6 @@ export async function propose(
  * pulls:review / pulls:merge on the base ref.
  */
 function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
-  let collab: Promise<{ login: string; kind: Principal["kind"] }[]> | null =
-    null;
   const origin = publicOrigin(c.env, url);
   return {
     env: c.env,
@@ -395,20 +404,10 @@ function collabCtx(req: Request, c: Ctx, url: URL): Omit<CollabCtx, "params"> {
       matchesAny(ref, c.auth.policy?.protected ?? []),
     association: () => association(c.auth.subject, c.auth.policy),
     conditional: async () => ({ notModified: null, headers: {} }),
-    collaborators: () =>
-      (collab ??= c.stub.accessInfo().then((i) => {
-        // The repository's direct collaborators (bounded: accessInfo lists at most 500).
-        const out = (i?.collaborators ?? []).map((g) => ({
-          login: g.login,
-          kind: kindOf(g.type),
-        }));
-        if (
-          c.p.name !== "" &&
-          !out.some((x) => x.login.toLowerCase() === c.p.name.toLowerCase())
-        )
-          out.push({ login: c.p.name, kind: c.p.kind });
-        return out;
-      })),
+    ...assignableHere(
+      c.stub,
+      c.p.name !== "" ? { login: c.p.name, kind: c.p.kind } : null,
+    ),
     node: {
       id: c.auth.policy?.id ?? c.ref.id,
       owner: c.auth.policy?.owner ?? c.ref.owner,
@@ -446,13 +445,6 @@ async function repoRoutes(
   if (a === undefined && m === "GET") {
     // Reading the repository (every repository page does): start its engine (prewarm.ts).
     prewarm(env, c.key, c.auth.subject);
-    // Plans: the owner's warnings, for the repository's administrators (the header's banner),
-    // in the same Repo DO call: never a call to the owner's DO on a read.
-    const r = await c.stub.accessInfoWith(
-      plansOn(env) && c.auth.role() === "admin",
-    );
-    const info = r.info!;
-    const warnings = r.planWarnings;
     // Who has access: to those in the repository; someone reading only because it's public sees
     // the owner (null: hidden, not none). Teams, as on the collaborators list, only to the owning
     // org's members, the repository's writers and site administrators. The caller's standing came
@@ -460,6 +452,14 @@ async function repoRoutes(
     const pol = c.auth.policy!;
     const s = c.auth.subject;
     const inside = inRepository(s, pol);
+    // Plans: the owner's warnings, for the repository's administrators (the header's banner),
+    // in the same Repo DO call: never a call to the owner's DO on a read. The grants only when shown.
+    const r = await c.stub.accessInfoWith(
+      plansOn(env) && c.auth.role() === "admin",
+      inside,
+    );
+    const info = r.info!;
+    const warnings = r.planWarnings;
     const orgView =
       pol.ownerType !== "Organization" ||
       s.siteAdmin ||
@@ -485,14 +485,21 @@ async function repoRoutes(
       protected: info.protected,
       grants: !inside
         ? null
-        : info.collaborators.map((g) => ({
+        : r.grants.map((g) => ({
             name: g.login,
             kind: kindOf(g.type),
             role: legacyRole(g.role),
             permission: g.role,
             refs: g.refs,
           })),
-      teams: inside && orgView ? info.teams : null,
+      teams:
+        inside && orgView
+          ? r.teams.map((t) => ({ slug: t.slug, role: t.role }))
+          : null,
+      // The lists above hold the first LISTED_GRANTS (repo.ts); the rest page through
+      // GET /api/v3/repos/:owner/:repo/collaborators and /teams.
+      ...(inside && r.grantsMore ? { grantsMore: true } : {}),
+      ...(inside && orgView && r.teamsMore ? { teamsMore: true } : {}),
       ...(warnings.length > 0
         ? {
             plan_warnings: warnings,
@@ -615,7 +622,7 @@ async function repoRoutes(
   }
   if (a === "protected" && b === undefined && m === "PUT") {
     need(c, "settings:write");
-    const pats = patterns((await body(req)).patterns, "patterns");
+    const pats = protectedList((await body(req)).patterns, "patterns");
     await c.stub.setProtected(pats, actor(c));
     return json({ patterns: pats });
   }
@@ -996,7 +1003,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     m === "GET"
   ) {
     if (auth.account === null) fail(401, "authentication required");
-    return json(await accountStub(env, auth.account!.login).memberships());
+    // By org, `after` the last one; 500 when no limit is asked, all there was before paging.
+    return json(
+      await accountStub(env, auth.account!.login).memberships(
+        url.searchParams.get("after") ?? "",
+        limitParam(url, 500, 500),
+      ),
+    );
   }
   // `plans: true` only on a host with plans (the UI shows its Plan settings then), and
   // `billing: true` only where Stripe is configured too (the UI offers upgrades); absent otherwise.
@@ -1621,7 +1634,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       if (visibility === "public" && owner.toLowerCase() === ACCEPTANCE_ORG)
         fail(422, "acceptance repositories are always private");
       const prot =
-        v.protected === undefined ? [] : patterns(v.protected, "protected");
+        v.protected === undefined
+          ? []
+          : protectedList(v.protected, "protected");
       // Threat review H6: grants are added at once, so they may name only agents the creator or the
       // owner owns (checked in the Registry's write); others are invited once it exists. A site
       // admin's repository in the acceptance org is POST /acceptance/repos (docs/API.md), whose

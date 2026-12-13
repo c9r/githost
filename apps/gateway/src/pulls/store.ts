@@ -23,7 +23,14 @@ import {
   decisionDbOf,
   withdrawReview,
 } from "../repo/decisions";
-import { type Blocker, gate, type Methods, ruleFor, type Who } from "./gate";
+import {
+  type Blocker,
+  gate,
+  MAX_REVIEWERS,
+  type Methods,
+  ruleFor,
+  type Who,
+} from "./gate";
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
 import {
@@ -49,6 +56,7 @@ import {
   mustIssue,
   record,
   refuse,
+  refuseTrackingPast,
   assignIssue,
   closeFromPull,
   crossReference,
@@ -712,6 +720,7 @@ export function openPull(db: PullDb, a: Actor, p: Open, now: number): number {
         422,
         `a pull request already exists for ${p.headRef.replace(/^refs\/heads\//, "")}: #${dup.id}`,
       );
+    if (p.headRepo === undefined) refuseTrackingPast(db.sql, p.headRef);
   }
   const base = db.cur(p.target);
   const baseOrNull = base === ZERO_ID ? null : base;
@@ -930,7 +939,8 @@ export function trackBranch(
   if (!ref.startsWith("refs/heads/") || head === ZERO_ID) return;
   const open = db.sql
     .exec<{ id: number }>(
-      "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open' LIMIT 100",
+      // Every one: at most MAX_TRACKING (opening and reopening refuse past it, issues/store.ts).
+      "SELECT r.id FROM reviews r JOIN issues i ON i.number = r.id WHERE r.head_ref = ? AND r.head_repo IS NULL AND i.state = 'open'",
       ref,
     )
     .toArray();
@@ -1199,6 +1209,22 @@ export function submitReview(
       : p.event === "REQUEST_CHANGES"
         ? "CHANGES_REQUESTED"
         : "COMMENTED";
+  // The gate reads every reviewer's latest verdict: a new reviewer past MAX_REVIEWERS is refused
+  // here, rather than any verdict going unread there.
+  if (verdict !== "comment") {
+    const had = db.sql
+      .exec<{ n: number; mine: number }>(
+        "SELECT count(DISTINCT by) AS n, count(CASE WHEN by = ? THEN 1 END) AS mine FROM verdicts WHERE review = ? AND verdict IN ('approve', 'reject')",
+        a.name,
+        n,
+      )
+      .one();
+    if (had.mine === 0 && had.n >= MAX_REVIEWERS)
+      refuse(
+        422,
+        `at most ${MAX_REVIEWERS} people approve or request changes on one pull request; comment instead`,
+      );
+  }
   db.sql.exec(
     "INSERT INTO verdicts (review, by, by_kind, verdict, body, revision, at, state, commit_id, teams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     n,
@@ -1210,7 +1236,8 @@ export function submitReview(
     now,
     state,
     r.head,
-    listJson(p.teams?.slice(0, 100)),
+    // Every team: CODEOWNERS' team owners are matched against them (pulls/owners.ts).
+    listJson(p.teams),
   );
   const id = db.sql
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")

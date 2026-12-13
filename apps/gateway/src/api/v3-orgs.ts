@@ -30,6 +30,9 @@ import {
   ghBody,
   ghFail,
   ghJson,
+  keyPage,
+  keyPageResponse,
+  keyPaging,
   noContent,
   pageResponse,
   paging,
@@ -223,14 +226,12 @@ async function removeMember(c: V3Ctx): Promise<Response> {
 
 // ---- teams ----
 
-/** The team by slug, or 404. 1 call (≤ 500 teams). */
+/** The team by slug, or 404. 1 call (an indexed read). */
 async function findTeam(c: V3Ctx, v: View) {
   const slug = param(c, "team_slug");
-  const t = validTeamSlug(slug)
-    ? (await accountStub(c.env, v.org.login).teams()).find(
-        (x) => x.slug === slug,
-      )
-    : undefined;
+  const [t] = validTeamSlug(slug)
+    ? await accountStub(c.env, v.org.login).teamsNamed([slug])
+    : [];
   return t ?? ghFail(404, "Not Found");
 }
 
@@ -280,17 +281,22 @@ async function deleteTeam(c: V3Ctx): Promise<Response> {
     : ghFail(404, "Not Found");
 }
 
-/** `GET /orgs/:org/teams/:team_slug/members` (members). 4 calls; ≤ 500 rows. */
+/** `GET /orgs/:org/teams/:team_slug/members` (members), by login, a page read from the org (keyPaging). 4 calls. */
 async function teamMembers(c: V3Ctx): Promise<Response> {
   const v = await orgView(c, param(c, "org"));
   needMember(v);
   const slug = param(c, "team_slug");
-  const ms =
+  const p = keyPaging(c.url);
+  const rows =
     (validTeamSlug(slug)
-      ? await accountStub(c.env, v.org.login).teamMembers(slug)
+      ? await accountStub(c.env, v.org.login).teamMembers(
+          slug,
+          p.after,
+          p.perPage + 1,
+          p.offset,
+        )
       : null) ?? ghFail(404, "Not Found");
-  const p = paging(c.url);
-  const slice = ms.slice((p.page - 1) * p.perPage, p.page * p.perPage);
+  const { page: slice, next } = keyPage(rows, p, (m) => m.login.toLowerCase());
   const ids = new Map(
     (slice.length > 0
       ? await lookupAccounts(
@@ -300,7 +306,7 @@ async function teamMembers(c: V3Ctx): Promise<Response> {
       : []
     ).map((a) => [a.login.toLowerCase(), a]),
   );
-  return pageResponse(
+  return keyPageResponse(
     c,
     p,
     slice.map((m) => {
@@ -309,8 +315,7 @@ async function teamMembers(c: V3Ctx): Promise<Response> {
         ? simpleUser(c.origin, { login: m.login, type: "User" })
         : userOf(c, a);
     }),
-    false,
-    ms.length,
+    next,
   );
 }
 

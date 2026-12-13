@@ -86,9 +86,10 @@ import {
   type StoredRule,
 } from "./pulls/protection";
 import {
-  type AccessInfo,
-  accessInfo,
   type Collaborator,
+  collaboratorCount,
+  collaboratorsAfter,
+  collaboratorsNamed,
   initAccess,
   readMeta,
   policyFor,
@@ -100,6 +101,9 @@ import {
   setProtected,
   setTeamGrant,
   setVisibility,
+  type TeamGrant,
+  teamGrants,
+  teamGrantsAfter,
   collaboratorId,
   invite,
   invitations,
@@ -110,7 +114,13 @@ import {
 import { type Action, rank, type Role } from "./auth/actions";
 import { JOB_ACTOR } from "./auth/jobtoken";
 import { parseRepo, storageKey } from "./accounts/names";
-import { type Asker, decide, kindOf, subjectHere } from "./auth/authorize";
+import {
+  type Asker,
+  decide,
+  kindOf,
+  subjectHere,
+  viewTeams,
+} from "./auth/authorize";
 import { type Owners, ownersToRequest } from "./pulls/owners";
 import { ledgerName } from "./forks/store";
 import {
@@ -473,6 +483,9 @@ export const OWNER_FACTS_MS = 60_000;
 /** Subjects whose owner view one Repo DO keeps (memory only; the oldest goes first). */
 export const OWNER_FACTS_MAX = 1000;
 
+/** The most direct collaborators, and team grants, the repository's GET (/api/repos/:repo) lists; the rest page through /api/v3. */
+export const LISTED_GRANTS = 500;
+
 /** Plans (M6): how long an upload in progress counts toward storage (the CI cache's own stale window). */
 const STALE_RESERVATION_MS = 6 * 3600_000;
 
@@ -681,7 +694,9 @@ export class Repo extends DurableObject<Env> {
 
   /**
    * The access table's answer for `login` and the owner's view of them (org membership, teams,
-   * base role, bot owner), in one call: what authorize() needs for an account. The view comes
+   * base role, bot owner), in one call: what authorize() needs for an account. The policy's
+   * `teams` holds the grants of the teams the view names (theirs and their chain's), read here by
+   * team id once the view is known; the table's other team grants aren't read. The view comes
    * from this DO's cache when it's at most OWNER_FACTS_MS old, else from one call to the owner's
    * Account DO, made here rather than by the request (program reads.md, "org facts"). A busy
    * owner is then asked at most once a minute per repository and subject, not once a request.
@@ -716,7 +731,12 @@ export class Repo extends DurableObject<Env> {
       fresh,
       chain,
     );
-    return { part, owner: view, cached, ...extra };
+    return {
+      part: { ...part, teams: teamGrants(this.sql, viewTeams(view)) },
+      owner: view,
+      cached,
+      ...extra,
+    };
   }
 
   /** The owner's view of `login`, cached per subject for OWNER_FACTS_MS (access(), and search's subjectHere). */
@@ -757,16 +777,67 @@ export class Repo extends DurableObject<Env> {
     }
   }
 
-  accessInfo(): AccessInfo | null {
-    return accessInfo(this.sql);
+  /** The repository's access meta (owner, name, visibility, protected patterns); null: no such repository. */
+  accessInfo(): RepoMeta | null {
+    return readMeta(this.sql) ?? null;
   }
 
   /**
-   * accessInfo, and with `warnings` the owner's plan warnings as last cached here
-   * (setPlanWarnings): one call for the repository's GET.
+   * A page of the direct collaborators, by login: `limit` after the login `after` ("" from the
+   * first), skipping `offset` (repo/access.ts collaboratorsAfter). Ask one past the page to learn
+   * whether there's more.
    */
-  async accessInfoWith(warnings: boolean): Promise<{
-    info: AccessInfo | null;
+  collaboratorPage(after: string, limit: number, offset = 0): Collaborator[] {
+    return collaboratorsAfter(this.sql, after, limit, offset);
+  }
+
+  /** A page of the team grants, by slug, as collaboratorPage pages collaborators. */
+  teamGrantPage(after: string, limit: number, offset = 0): TeamGrant[] {
+    return teamGrantsAfter(this.sql, after, limit, offset);
+  }
+
+  /** Those of `logins` who may be assigned or requested as reviewers here: the direct collaborators among them (one indexed read). */
+  assignable(logins: readonly string[]): { login: string; kind: Kind }[] {
+    return collaboratorsNamed(this.sql, logins).map((c) => ({
+      login: c.login,
+      kind: kindOf(c.type),
+    }));
+  }
+
+  /**
+   * `GET /assignees`' page of the direct collaborators, by login (`limit` from `offset`), how many
+   * there are, and whether `login` is one of them (the caller is assignable either way).
+   */
+  assignees(
+    login: string,
+    offset: number,
+    limit: number,
+  ): { page: { login: string; kind: Kind }[]; total: number; listed: boolean } {
+    return {
+      page: collaboratorsAfter(this.sql, "", limit, offset).map((c) => ({
+        login: c.login,
+        kind: kindOf(c.type),
+      })),
+      total: collaboratorCount(this.sql),
+      listed: login !== "" && collaboratorsNamed(this.sql, [login]).length > 0,
+    };
+  }
+
+  /**
+   * The repository's access meta, the first LISTED_GRANTS of its direct collaborators and team
+   * grants when `people` (whether there are more, `grantsMore`/`teamsMore`), and with `warnings`
+   * the owner's plan warnings as last cached here (setPlanWarnings): one call for the
+   * repository's GET.
+   */
+  async accessInfoWith(
+    warnings: boolean,
+    people: boolean,
+  ): Promise<{
+    info: RepoMeta | null;
+    grants: Collaborator[];
+    grantsMore: boolean;
+    teams: TeamGrant[];
+    teamsMore: boolean;
     planWarnings: PlanWarningRow[];
     record: boolean;
   }> {
@@ -779,9 +850,20 @@ export class Repo extends DurableObject<Env> {
         "record",
         Date.now() + record.RECORD_DELAY_MS,
       );
+    // One past the listed, to say whether there are more.
+    const grants = people
+      ? collaboratorsAfter(this.sql, "", LISTED_GRANTS + 1)
+      : [];
+    const teams = people
+      ? teamGrantsAfter(this.sql, "", LISTED_GRANTS + 1)
+      : [];
     // `record`: the repository has a record summary (.githost/; repo/record.ts), for the Record tab.
     return {
-      info: accessInfo(this.sql),
+      info: readMeta(this.sql) ?? null,
+      grants: grants.slice(0, LISTED_GRANTS),
+      grantsMore: grants.length > LISTED_GRANTS,
+      teams: teams.slice(0, LISTED_GRANTS),
+      teamsMore: teams.length > LISTED_GRANTS,
       // setPlanWarnings stores none as "".
       planWarnings: v === undefined || v === "" ? [] : planWarningsOf(v),
       record: record.hasRecord(this.sql),
@@ -2223,7 +2305,12 @@ export class Repo extends DurableObject<Env> {
     );
     // The owner's view from this DO's cache; a refusal on it asks once more, fresh (access()).
     const here = (fresh: boolean) =>
-      subjectHere((o, l) => this.ownerFacts(o, l, fresh, chain), part, a);
+      subjectHere(
+        (o, l) => this.ownerFacts(o, l, fresh, chain),
+        (ids) => teamGrants(this.sql, ids),
+        part,
+        a,
+      );
     const allowed = (h: { subject: Subject; policy: RepoPolicy | null }) =>
       req.kind === "issues"
         ? decide(h.subject, h.policy, "issues:read").ok ||
@@ -4362,6 +4449,7 @@ export class Repo extends DurableObject<Env> {
     const part = this.policy(to.login, undefined, undefined, chain);
     const { subject, policy } = await subjectHere(
       (o, l) => this.ownerFacts(o, l, false, chain),
+      (ids) => teamGrants(this.sql, ids),
       part,
       { subject: to, job: null, meter: null },
     );

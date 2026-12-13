@@ -103,7 +103,12 @@ export interface RepoPolicy {
     string,
     { role: Role; refs: string[] | undefined }
   >;
-  /** Team grants, by the team's id (never reused; a recreated slug is a new team). */
+  /**
+   * The grants of the caller's teams in the owner org (and, asked with a chain, its ancestors'
+   * teams), by the team's id (never reused; a recreated slug is a new team): not every team the
+   * repository grants. Read once the owner's view says which teams those are (repo.ts access(),
+   * subjectHere); empty where no membership is in play.
+   */
   teams: Record<string, Role>;
   /** Protected ref patterns. */
   protected: string[];

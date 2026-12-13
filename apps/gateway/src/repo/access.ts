@@ -28,9 +28,11 @@ export interface Collaborator {
   id?: number | null;
 }
 
-export interface AccessInfo extends RepoMeta {
-  collaborators: Collaborator[];
-  teams: { slug: string; role: Role }[];
+/** A team's grant on the repository, by slug; `teamId` is the org's id for the team (absent on rows from before ids). */
+export interface TeamGrant {
+  slug: string;
+  role: Role;
+  teamId: number | undefined;
 }
 
 /** Policy without the owner's part (base role, Bot owner), which authorize() adds. */
@@ -175,7 +177,9 @@ export function initAccess(
 
 /**
  * The policy as `login` needs it: only their own collaborator row is loaded (bounded), and with
- * `chain` (V2: an agent's ancestors, ≤ 8) theirs too, which cap its role.
+ * `chain` (V2: an agent's ancestors, ≤ 8) theirs too, which cap its role. `teams` is empty: the
+ * caller's teams are the owner's to say, so the grants of those teams are read once they're known
+ * (teamGrants; repo.ts access()).
  */
 export function policyFor(
   sql: SqlStorage,
@@ -206,11 +210,6 @@ export function policyFor(
         role: c.role,
         refs: refsOf(c.refs) ?? undefined,
       });
-  const teams: Record<string, Role> = {};
-  for (const t of sql.exec<{ team_id: number; role: Role }>(
-    "SELECT team_id, role FROM team_grants WHERE team_id IS NOT NULL LIMIT 500",
-  ))
-    teams[String(t.team_id)] = t.role;
   return {
     id: m.id,
     owner: m.owner,
@@ -218,32 +217,108 @@ export function policyFor(
     name: m.name,
     visibility: m.visibility,
     collaborators,
-    teams,
+    teams: {},
     protected: m.protected,
     ownerId: m.ownerId ?? undefined,
   };
 }
 
-export function accessInfo(sql: SqlStorage): AccessInfo | null {
-  const m = readMeta(sql);
-  if (m === undefined) return null;
-  const collaborators = sql
-    .exec<{ login: string; type: string; role: Role; refs: string | null }>(
-      "SELECT login, type, role, refs FROM collaborators ORDER BY login_lc LIMIT 500",
+/**
+ * The grants of the teams `ids` (team ids as the owner's view gives them: OwnerView.membership.teams),
+ * by id: one indexed read, however many teams the repository grants.
+ */
+export function teamGrants(
+  sql: SqlStorage,
+  ids: readonly string[],
+): Record<string, Role> {
+  const out: Record<string, Role> = {};
+  if (ids.length === 0) return out;
+  for (const t of sql.exec<{ team_id: number; role: Role }>(
+    "SELECT team_id, role FROM team_grants WHERE team_id IN (SELECT value FROM json_each(?))",
+    JSON.stringify(ids.map(Number)),
+  ))
+    out[String(t.team_id)] = t.role;
+  return out;
+}
+
+type CollaboratorRow = {
+  login: string;
+  type: string;
+  role: Role;
+  refs: string | null;
+  account_id: number | null;
+};
+const toCollaborator = (c: CollaboratorRow): Collaborator => ({
+  login: c.login,
+  type: c.type,
+  role: c.role,
+  refs: refsOf(c.refs),
+  id: c.account_id,
+});
+
+/**
+ * A page of the direct collaborators, by login: `limit` of them after the login `after` ("" from
+ * the first), skipping `offset` more. Callers ask one past the page to learn whether there's more.
+ */
+export function collaboratorsAfter(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+  offset = 0,
+): Collaborator[] {
+  return sql
+    .exec<CollaboratorRow>(
+      "SELECT login, type, role, refs, account_id FROM collaborators WHERE login_lc > ? ORDER BY login_lc LIMIT ? OFFSET ?",
+      after.toLowerCase(),
+      limit,
+      offset,
     )
     .toArray()
-    .map((c) => ({
-      login: c.login,
-      type: c.type,
-      role: c.role,
-      refs: refsOf(c.refs),
-    }));
-  const teams = sql
-    .exec<{ slug: string; role: Role }>(
-      "SELECT slug, role FROM team_grants ORDER BY slug LIMIT 500",
+    .map(toCollaborator);
+}
+
+/** Those of `logins` who are direct collaborators (one indexed read). */
+export function collaboratorsNamed(
+  sql: SqlStorage,
+  logins: readonly string[],
+): Collaborator[] {
+  if (logins.length === 0) return [];
+  return sql
+    .exec<CollaboratorRow>(
+      "SELECT login, type, role, refs, account_id FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?)) ORDER BY login_lc",
+      JSON.stringify(logins.map((l) => l.toLowerCase())),
     )
-    .toArray();
-  return { ...m, collaborators, teams };
+    .toArray()
+    .map(toCollaborator);
+}
+
+/** How many direct collaborators the repository has. */
+export function collaboratorCount(sql: SqlStorage): number {
+  return sql
+    .exec<{ n: number }>("SELECT count(*) AS n FROM collaborators")
+    .one().n;
+}
+
+/** A page of the team grants, by slug, as collaboratorsAfter pages collaborators. */
+export function teamGrantsAfter(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+  offset = 0,
+): TeamGrant[] {
+  return sql
+    .exec<{ slug: string; role: Role; team_id: number | null }>(
+      "SELECT slug, role, team_id FROM team_grants WHERE slug > ? ORDER BY slug LIMIT ? OFFSET ?",
+      after,
+      limit,
+      offset,
+    )
+    .toArray()
+    .map((t) => ({
+      slug: t.slug,
+      role: t.role,
+      teamId: t.team_id ?? undefined,
+    }));
 }
 
 /** A collaborator's pinned account id, or null (not a collaborator, or granted before ids were kept). */

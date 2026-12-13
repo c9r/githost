@@ -30,6 +30,9 @@ import {
   ghBody,
   ghFail,
   ghJson,
+  keyPage,
+  keyPageResponse,
+  keyPaging,
   noContent,
   pageResponse,
   paging,
@@ -411,8 +414,10 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
         : ownerTenant !== 0 && !botOwned
           ? Promise.resolve(ownerTenant)
           : tenantOfRepo(c.env, c.full!.handle));
-  const [info, got] = await Promise.all([
-    aff === "outside" ? null : c.repo.accessInfo(),
+  // The direct grants past the cursor, one more than the page reaches: the page's share of them,
+  // and whether there are more, read by login from the Repo DO (never a capped whole list).
+  const [direct, got] = await Promise.all([
+    aff === "outside" ? null : c.repo.collaboratorPage(after, n + 1),
     // Trimmed, only direct grants show (the owner is an org, never listed): the Repo DO has them all,
     // so pages are full and there's one call fewer.
     aff === "direct" || trimmed
@@ -436,7 +441,7 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
     merged.set(x.login, { role: x.role, sources: x.sources, refs: x.refs });
   // The tenant's answer is complete through `through`; direct grants past it wait for the next page.
   const through = got === null ? null : got.through;
-  for (const d of info?.collaborators ?? []) {
+  for (const d of direct ?? []) {
     const l = d.login.toLowerCase();
     if (l <= after || (through !== null && l > through)) continue;
     const m = merged.get(l);
@@ -465,7 +470,6 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
       else Object.assign(x, { sources: seen, role: top.role_name });
     }
   const logins = [...merged.keys()].sort();
-  if (aff === "direct" && logins.length > 500) logins.length = 500;
   const page = logins.slice(skip, n);
   const nextAfter =
     logins.length > n ? lastLogin(page) : aff !== "direct" ? through : null;
@@ -523,8 +527,10 @@ async function listCollaborators(c: V3Ctx): Promise<Response> {
 }
 
 /**
- * A login's role on this repository from every source (roleOf()): its account, the Repo DO's
- * policy for it, and its standing with the owner. 3 calls, in parallel.
+ * A login's role on this repository from every source (roleOf()): its account, then the Repo DO's
+ * policy for it with its standing with the owner (access(), fresh: the owner asked now, as a
+ * request's re-ask is; the policy's teams are its own teams' grants). 2 calls, then up to 1 more
+ * from the Repo DO to the owner.
  */
 async function roleOfLogin(
   c: V3Ctx,
@@ -542,10 +548,7 @@ async function roleOfLogin(
     return { account: a ?? null, role: null };
   const chain = a.type === "Bot" ? a.chain : [];
   const links = chain.map((l) => l.login);
-  const [part, view] = await Promise.all([
-    c.repo.policy(login, undefined, undefined, links),
-    accountStub(c.env, owner).ownerView(login, links),
-  ]);
+  const { part, owner: view } = await c.repo.access(login, true, {}, links);
   if (part === null) return { account: a, role: null };
   const membership = view?.membership ?? null;
   const subject: Subject = {
@@ -663,45 +666,55 @@ async function deleteCollaborator(c: V3Ctx): Promise<Response> {
 
 // ---- teams ----
 
-/** `GET /repos/:owner/:repo/teams`: the teams granted it (org repositories). 2 calls; ≤ 500. */
+/**
+ * `GET /repos/:owner/:repo/teams`: the teams granted it (org repositories), by slug: a page of the
+ * Repo DO's grants (keyPaging) and the org's teams of those slugs. A grant whose team is gone (or
+ * made again under its slug, a new team) grants nothing and isn't listed, so a page may hold fewer
+ * than `per_page` and still link a next one. 3 calls.
+ */
 async function listRepoTeams(c: V3Ctx): Promise<Response> {
-  const p = paging(c.url);
+  const p = keyPaging(c.url);
   if (c.policy!.ownerType !== "Organization")
-    return pageResponse(c, p, [], false);
-  const [info, org] = await Promise.all([
-    c.repo.accessInfo(),
+    return keyPageResponse(c, p, [], null);
+  const [rows, org] = await Promise.all([
+    c.repo.teamGrantPage(p.after, p.perPage + 1, p.offset),
     accountStub(c.env, c.policy!.owner).profile(),
   ]);
-  if (info === null || org === null) return ghFail(404, "Not Found");
-  const teams = await accountStub(c.env, org.login).teams();
-  const bySlug = new Map(teams.map((t) => [t.slug, t]));
-  const granted = info.teams.filter((t) => bySlug.has(t.slug));
-  const slice = granted.slice((p.page - 1) * p.perPage, p.page * p.perPage);
-  return pageResponse(
+  if (org === null) return ghFail(404, "Not Found");
+  const { page, next } = keyPage(rows, p, (g) => g.slug);
+  const bySlug = new Map(
+    (page.length > 0
+      ? await accountStub(c.env, org.login).teamsNamed(page.map((g) => g.slug))
+      : []
+    ).map((t) => [t.slug, t]),
+  );
+  return keyPageResponse(
     c,
     p,
-    slice.map((g) => {
-      const t = bySlug.get(g.slug)!;
+    page.flatMap((g) => {
+      const t = bySlug.get(g.slug);
+      if (t === undefined || t.id !== g.teamId) return [];
       const api = `${c.origin}/api/v3/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`;
-      return {
-        id: teamId(org.id, t.id),
-        url: api,
-        html_url: `${c.origin}/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`,
-        name: t.name,
-        slug: t.slug,
-        description: null,
-        privacy: "closed",
-        notification_setting: "notifications_enabled",
-        permission: TO_GITHUB[g.role],
-        permissions: permissionsOf(g.role),
-        role_name: g.role,
-        members_url: `${api}/members{/member}`,
-        repositories_url: `${api}/repos`,
-        parent: null,
-      };
+      return [
+        {
+          id: teamId(org.id, t.id),
+          url: api,
+          html_url: `${c.origin}/orgs/${encodeURIComponent(org.login)}/teams/${encodeURIComponent(t.slug)}`,
+          name: t.name,
+          slug: t.slug,
+          description: null,
+          privacy: "closed",
+          notification_setting: "notifications_enabled",
+          permission: TO_GITHUB[g.role],
+          permissions: permissionsOf(g.role),
+          role_name: g.role,
+          members_url: `${api}/members{/member}`,
+          repositories_url: `${api}/repos`,
+          parent: null,
+        },
+      ];
     }),
-    false,
-    granted.length,
+    next,
   );
 }
 

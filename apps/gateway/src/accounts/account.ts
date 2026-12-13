@@ -302,6 +302,16 @@ export interface OwnerView {
   chain?: Record<string, OwnerView["membership"]>;
 }
 
+/** An org's team as its lists show it: `id` is the org's id for it (never reused), `members` how many it has. */
+export type Team = {
+  id: number;
+  slug: string;
+  name: string;
+  members: number;
+};
+const TEAM_COLUMNS =
+  "t.tid AS id, t.slug, t.name, (SELECT COUNT(*) FROM team_members m WHERE m.slug = t.slug) AS members";
+
 /** The most chain links ownerView answers for (an agent's chain is at most 8). */
 export const MAX_CHAIN = 8;
 
@@ -3055,11 +3065,30 @@ export class Account extends DurableObject<Env> {
     });
   }
 
-  teams(): { id: number; slug: string; name: string; members: number }[] {
+  /**
+   * A page of the org's teams, by slug: `limit` after the slug `after` ("" from the first),
+   * skipping `offset`. Callers ask one past the page to learn whether there's more.
+   */
+  teams(after: string, limit: number, offset = 0): Team[] {
     this.org();
     return this.sql
-      .exec<{ id: number; slug: string; name: string; members: number }>(
-        "SELECT t.tid AS id, t.slug, t.name, (SELECT COUNT(*) FROM team_members m WHERE m.slug = t.slug) AS members FROM teams t ORDER BY t.slug LIMIT 500",
+      .exec<Team>(
+        `SELECT ${TEAM_COLUMNS} FROM teams t WHERE t.slug > ? ORDER BY t.slug LIMIT ? OFFSET ?`,
+        after,
+        limit,
+        offset,
+      )
+      .toArray();
+  }
+
+  /** Those of `slugs` that name a team here (one indexed read). */
+  teamsNamed(slugs: readonly string[]): Team[] {
+    this.org();
+    if (slugs.length === 0) return [];
+    return this.sql
+      .exec<Team>(
+        `SELECT ${TEAM_COLUMNS} FROM teams t WHERE t.slug IN (SELECT value FROM json_each(?)) ORDER BY t.slug`,
+        JSON.stringify(slugs),
       )
       .toArray();
   }
@@ -3131,8 +3160,15 @@ export class Account extends DurableObject<Env> {
     });
   }
 
+  /**
+   * A page of team `slug`'s members, by login, as teams() pages teams (`after`: a login); null: no
+   * such team.
+   */
   teamMembers(
     slug: string,
+    after: string,
+    limit: number,
+    offset = 0,
   ): { login: string; role: "member" | "owner" }[] | null {
     this.org();
     if (
@@ -3142,8 +3178,11 @@ export class Account extends DurableObject<Env> {
       return null;
     return this.sql
       .exec<{ login: string; role: "member" | "owner" }>(
-        "SELECT m.login, m.role FROM team_members t JOIN members m ON m.login_lc = t.login_lc WHERE t.slug = ? ORDER BY m.login_lc LIMIT 500",
+        "SELECT m.login, m.role FROM team_members t JOIN members m ON m.login_lc = t.login_lc WHERE t.slug = ? AND t.login_lc > ? ORDER BY t.login_lc LIMIT ? OFFSET ?",
         slug,
+        after.toLowerCase(),
+        limit,
+        offset,
       )
       .toArray();
   }
@@ -3166,12 +3205,32 @@ export class Account extends DurableObject<Env> {
       );
   }
 
-  memberships(): { org: string; role: "member" | "owner" }[] {
+  /** A page of the orgs this account belongs to, by login, as teams() pages teams (`after`: an org's login). */
+  memberships(
+    after: string,
+    limit: number,
+    offset = 0,
+  ): { org: string; role: "member" | "owner" }[] {
     return this.sql
       .exec<{ org: string; role: "member" | "owner" }>(
-        "SELECT org, role FROM memberships ORDER BY org_lc LIMIT 500",
+        "SELECT org, role FROM memberships WHERE org_lc > ? ORDER BY org_lc LIMIT ? OFFSET ?",
+        after.toLowerCase(),
+        limit,
+        offset,
       )
       .toArray();
+  }
+
+  /** This account's own copy of its membership of `org` (one indexed read), or null. */
+  membership(org: string): { org: string; role: "member" | "owner" } | null {
+    return (
+      this.sql
+        .exec<{ org: string; role: "member" | "owner" }>(
+          "SELECT org, role FROM memberships WHERE org_lc = ?",
+          org.toLowerCase(),
+        )
+        .toArray()[0] ?? null
+    );
   }
 
   // ---- team repositories (orgs) ----

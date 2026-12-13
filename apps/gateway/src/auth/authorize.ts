@@ -539,6 +539,17 @@ function rememberChain(login: string, chain: string[]): void {
 const chainOf = (v: Verified | null): string[] =>
   v?.account.type === "Bot" ? v.account.chain.map((c) => c.login) : [];
 
+/**
+ * The teams the owner's view puts the caller in, and asked with a chain, each ancestor: the ids
+ * whose grants the repository's policy needs (repo/access.ts teamGrants).
+ */
+export function viewTeams(view: OwnerView | null): string[] {
+  const ids = new Set(view?.membership?.teams);
+  for (const m of Object.values(view?.chain ?? {}))
+    for (const t of m?.teams ?? []) ids.add(t);
+  return [...ids];
+}
+
 /** The repository's policy with the owner's view folded in, and the subject's org membership there (and, asked with a chain, its ancestors'). */
 export function withOwner(
   part: RepoPolicyPart | null,
@@ -741,7 +752,8 @@ export async function askerOf(
 /**
  * Inside a Repo DO: the subject and policy for `a`, from this repository's access table (`part`,
  * the Repo DO's own policy(), asked with the job if there is one) and, for an account, the owner's
- * view of it (`facts`: the Repo DO's ownerFacts(), cached up to OWNER_FACTS_MS, as access() is).
+ * view of it (`facts`: the Repo DO's ownerFacts(), cached up to OWNER_FACTS_MS, as access() is),
+ * with the grants of the teams that view names (`teams`: repo/access.ts teamGrants on this DO).
  * Then decide() as anywhere else. `cached`: the view came from the cache (a refusal may re-ask).
  */
 export async function subjectHere(
@@ -749,6 +761,7 @@ export async function subjectHere(
     owner: string,
     login: string,
   ) => Promise<{ view: OwnerView | null; cached: boolean }>,
+  teams: (ids: readonly string[]) => Record<string, Role>,
   part: RepoPolicyPart | null,
   a: Asker,
 ): Promise<{ subject: Subject; policy: RepoPolicy | null; cached: boolean }> {
@@ -771,7 +784,9 @@ export async function subjectHere(
       : { view: null, cached: false };
   const owner = got.view;
   const { policy } = withOwner(
-    part,
+    part !== null && owner !== null
+      ? { ...part, teams: teams(viewTeams(owner)) }
+      : part,
     owner,
     s.chain.map((c) => c.login),
   );
