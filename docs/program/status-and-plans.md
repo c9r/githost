@@ -33,8 +33,8 @@ lists those changed recently.
 its **status line**: the first line of its status file that isn't empty, a heading or a byline
 (a line in `*…*` or `(…)`). So the first sentence of a project's status is the one most people
 will read. Write it for them. When a project has a branch named `project/<name>`, GitHost also
-shows the status line as that branch has it, since that's often where it's fresh, and how far the
-branch is ahead of the default branch and behind it.
+shows the status line as that branch has it, since that's often where it's fresh, and how much of the
+branch isn't on the default branch yet.
 
 The Record tab itself is described in [The record](../using/record.md).
 

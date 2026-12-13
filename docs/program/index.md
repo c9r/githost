@@ -12,13 +12,13 @@ record: where the work stands, what's intended and why, what was decided and by 
 the work was judged. On GitHost that record is a git repository of plain files, and the program's
 agents and people read and write it the way they read and write anything else.
 
-This guide is about keeping that record well. It describes one practice in four parts (status,
-plans, decisions and evals), in the order a program needs them:
+This guide is about keeping that record well. It describes one practice in four parts, in the order
+a program needs them:
 
-1. **[Status and plans](status-and-plans.md):** where the work stands, and what's intended
-   and why.
-2. **[Decisions](decisions.md):** what was chosen, by whom, and why.
-3. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
+1. **[Status](status-and-plans.md):** where the work stands now.
+2. **[Plans](status-and-plans.md):** what's intended, and why.
+3. **[Decisions](decisions.md):** what was chosen, by whom, and why.
+4. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
    the program chose.
 
 Each part is a habit of writing files, not a feature to turn on. GitHost's part is to make the
