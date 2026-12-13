@@ -2,6 +2,7 @@
 // One issue: its description and conversation (comments and events in time order), reactions,
 // and the sidebar (assignees, labels, milestone). Every control shows only to someone who may use
 // it; where one is withheld, a line says why. A pull request's number redirects to its page.
+import Box from "../../../../components/Box.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import Time from "../../../../components/Time.astro";
@@ -84,12 +85,14 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
   <div class="stack-lg">
     <header class="issue-header stack">
       {editing ? (
-        <form method="post" class="stack" action={here}>
-          <input type="hidden" name="action" value="edit" />
-          <div class="field"><label for="edit-title">Title</label><input id="edit-title" name="title" type="text" required value={issue.title} maxlength="1024" /></div>
-          <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{issue.body ?? ""}</textarea></div>
-          <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
-        </form>
+        <Box title={`Edit issue #${issue.number}`} level={1}>
+          <form method="post" class="stack" action={here}>
+            <input type="hidden" name="action" value="edit" />
+            <div class="field"><label for="edit-title">Title</label><input id="edit-title" name="title" type="text" required value={issue.title} maxlength="1024" /></div>
+            <div class="field"><label for="edit-body">Description</label><textarea id="edit-body" name="body" rows="8">{issue.body ?? ""}</textarea></div>
+            <div class="btn-group"><Button type="submit" variant="primary">Save</Button><Button href={here}>Cancel</Button></div>
+          </form>
+        </Box>
       ) : (
         <div class="item-head-row">
           <h1 class="item-head-title title-with-number">{issue.title} <span class="muted num">#{issue.number}</span></h1>
@@ -120,7 +123,6 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
       {issue.locked && <Flash variant="attention" live={false}>The conversation is locked: {can.can_comment.ok ? "only people with write access can comment." : can.can_comment.why}</Flash>}
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     </header>
-    <Sidebar place="top" repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label} />
 
     <div class="cols">
       <div class="conv-col">
@@ -143,10 +145,10 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
       <Sidebar repo={name} issue={issue} labels={labels.items} milestones={milestones.items} assignees={people.items} can={can.can_label}>
         <section class="side-sec" aria-labelledby="side-dev">
           <h2 id="side-dev" class="side-h">Development</h2>
-          {pulls.length === 0 ? <p class="muted small">No linked pull requests</p> : (
+          {pulls.length === 0 ? <p class="muted small">No pull requests</p> : (
             <ul class="side-list roomy">
               {pulls.map(({ src, by }) => (
-                <li class="dev"><Icon name="git-pull-request" /><span class="dev-main"><a href={pullPath(name, src.number)}>{src.title}</a><span class="dev-meta">#{src.number} · {by}{owners.get(by) ? ` for ${owners.get(by)}` : ""}{pullWord(src) ? ` · ${pullWord(src)}` : ""}</span></span></li>
+                <li class:list={["dev", `dev-${pullWord(src) ?? "open"}`]}><Icon name={src.pull_request?.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request"} /><span class="dev-main"><a href={pullPath(name, src.number)}>{src.title}</a><span class="dev-meta">#{src.number} · {by}{owners.get(by) ? ` for ${owners.get(by)}` : ""}{pullWord(src) ? ` · ${pullWord(src)}` : ""}</span></span></li>
               ))}
             </ul>
           )}
@@ -164,6 +166,8 @@ const participants = [...new Map([issue.user, ...comments.items.map((c) => c.use
 <style>
   .dev { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
   .dev > :global(svg) { margin-top: 3px; color: var(--fg-success); }
+  .dev-merged > :global(svg) { color: var(--fg-done); }
+  .dev-closed > :global(svg) { color: var(--fg-danger); }
   .dev-main { display: flex; flex-direction: column; min-width: 0; }
   .dev-main a { color: var(--fg-default); font-weight: var(--fw-medium); overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }
   .dev-main a:hover { color: var(--fg-accent); }

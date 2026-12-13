@@ -5,10 +5,9 @@
  * disclosure holding a plain form (checkboxes / radios, then Apply); without, the values show
  * and one line says why they can't be changed.
  *
- * Pages render it twice: `place="top"` under the title (shown only below 63.25rem, where .cols
- * stacks, as a compact row; no landmark, ids prefixed) and the default `place="side"` beside the
- * conversation, whose assignees/labels/milestone hide below 63.25rem so they show once (its slot,
- * the reviewers, stays).
+ * Pages render it once, beside the conversation (`place="side"`, the default); where the columns
+ * stack it follows the conversation as one block. `place="top"` (a compact row under the title)
+ * is no longer rendered anywhere: split between the title and the foot, it read as two sidebars.
  *
  * @example <Sidebar repo={name} issue={issue} labels={labels} milestones={ms} assignees={people} can={can.can_label} />
  */
@@ -43,7 +42,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
   {!top && <slot />}
   <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-assignees")}>
     <h2 id={id("side-assignees")} class="side-h">Assignees</h2>
-    {issue.assignees.length === 0 ? <p class="muted small">No one</p> : (
+    {issue.assignees.length === 0 ? <p class="muted small">No one assigned</p> : (
       <ul class="side-list">{issue.assignees.map((a) => <li><Who name={a.login} kind={kindOf(a)} showKind /></li>)}</ul>
     )}
     {can.ok && people.length > 0 && (

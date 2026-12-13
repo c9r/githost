@@ -20,7 +20,7 @@ import ListRow from "../../../../components/collab/ListRow.astro";
 import ListSheet from "../../../../components/collab/ListSheet.astro";
 import RecentPushes from "../../../../components/collab/RecentPushes.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { kindOf, ms, names, ownersOf, type Pull } from "../../../../lib/collab";
+import { authorMove, kindOf, ms, names, ownersOf, type Pull } from "../../../../lib/collab";
 import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
 import { recentPushes } from "../../../../lib/propose";
@@ -59,12 +59,14 @@ const waits = (p: Pull) => {
   if (p.state !== "open") return null;
   // Already on its way: where it stands in its base's merge queue, before anyone's move.
   if (p.merge_queue_entry) return { text: `In the merge queue · ${ordinal(p.merge_queue_entry.position)}`, tone: "merger" as const, icon: "git-merge" as const, check: null };
+  // Conflicts with the base are the author's move first, whatever the reviews say.
+  if (p.mergeable === false) return { text: authorMove(p.user.login, p.base.ref, true), tone: "author" as const, icon: "x-circle" as const, check: null };
   if (!w || w.kind === "nobody") return null;
   if (w.kind === "author") {
     // Why: a failing required check names itself (linked to its run); else it's the author's move.
     const f = p.checks?.failing.find((c) => c.required);
     const url = f?.url && (f.url.startsWith("/") || /^https?:\/\//.test(f.url)) ? f.url : null;
-    return { text: f ? "" : `${p.user.login} is addressing review comments`, tone: (f ? "bad" : "author") as "bad" | "author", icon: (f ? "x-circle" : "pencil") as "x-circle" | "pencil", check: f ? { name: f.name, url } : null };
+    return { text: f ? "" : authorMove(p.user.login, p.base.ref, false), tone: (f ? "bad" : "author") as "bad" | "author", icon: (f ? "x-circle" : "pencil") as "x-circle" | "pencil", check: f ? { name: f.name, url } : null };
   }
   const me = Astro.locals.me?.name;
   // As the pull request page's Next band says it: named, or open to anyone who may review and didn't write it.

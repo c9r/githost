@@ -27,7 +27,7 @@ if (page instanceof Response) return page;
 // org), and never for a trimmed list: the people it leaves out aren't counted.
 const whole = after === undefined && page.next === undefined && !page.trimmed && !page.hidden;
 ---
-<Layout title={`People · ${name}`} repo={{ name, tab: "code" }}>
+<Layout title={`People · ${name}`} repo={{ name, tab: null }}>
   <PageHeader title="People">
     <Fragment slot="description">{whole ? `${plural(page.shown, "person or agent", "people and agents")} with a role here` : "People and agents with a role here"}, and where it comes from.</Fragment>
   </PageHeader>

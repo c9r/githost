@@ -11,7 +11,7 @@ import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
 import IssueState from "../components/collab/IssueState.astro";
 import Layout from "../layouts/Layout.astro";
-import { names } from "../lib/collab";
+import { authorMove, names } from "../lib/collab";
 import { pullPath, pullsPath, repoPath } from "../lib/format";
 
 const { api } = Astro.locals;
@@ -25,7 +25,9 @@ const next = page.cursor ? `${pullsPath(view === "open" ? undefined : view)}${vi
 const wait = (r: (typeof list)[number]) => {
   const w = r.waitingOn;
   if (r.state === "merged" || r.state === "closed" || !w || w.kind === "nobody") return null;
-  if (w.kind === "author") return { text: `${r.author} is addressing review comments`, attention: true };
+  // The author's move is a state, not an error: it reads in the row's own ink, like the others.
+  if (r.mergeable === "conflict") return { text: authorMove(r.author, r.base ?? r.target, true), attention: false };
+  if (w.kind === "author") return { text: authorMove(r.author, r.base ?? r.target, false), attention: false };
   if (w.kind === "reviewers") return { text: w.logins.length ? `Ready for review: ${names(w.logins)}` : "Ready for review", attention: false };
   return { text: w.logins.length ? `Ready to merge: ${names(w.logins)}` : "Ready to merge", attention: false };
 };

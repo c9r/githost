@@ -6,7 +6,7 @@ import Time from "../../../../components/Time.astro";
 import CommitWho from "../../../../components/CommitWho.astro";
 import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { bodyOf, commitPath, repoPath, short, subject, treePath, repoParam } from "../../../../lib/format";
+import { bodyOf, commitPath, pullPath, repoPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -19,11 +19,16 @@ const data = await load(Astro, () =>
 if (data instanceof Response) return data;
 const [c, checks, status] = data;
 const body = bodyOf(c.message);
+// A merge githost made says which pull request it lands ("Merge pull request #n", the merge's and
+// the queue's own words): link back to it by the title. (A squash or rebase merge says nothing; that
+// needs the API's commit-to-pull lookup.)
+const mergedIn = /^Merge pull request #(\d+)\b/.exec(c.message)?.[1];
 ---
 <Layout title={`${subject(c.message)} · ${short(c.oid)}`} repo={{ name, tab: "code", code: "commits" }}>
   <div class="stack-lg">
     <header class="ch">
       <h1 class="ch-title">{subject(c.message) || "(no message)"}</h1>
+      {mergedIn !== undefined && <p class="ch-merged"><Icon name="git-merge" size={16} />Merged in <a href={pullPath(name, Number(mergedIn))}>#{mergedIn}</a></p>}
       <div class="ch-card">
         <div class="ch-who">
           <p class="ch-k">Pushed by <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span></p>
@@ -50,6 +55,8 @@ const body = bodyOf(c.message);
      they act for and the session behind it) on the left, and its ids on the right; the claims
      (author, committer) under the pusher, quieter. The body reads as the author wrote it. */
   .ch { display: flex; flex-direction: column; gap: var(--space-4); }
+  .ch-merged { margin: 0; display: flex; align-items: baseline; gap: var(--space-1); color: var(--fg-muted); font-size: var(--text-sm); }
+  .ch-merged > :global(svg) { color: var(--fg-done); align-self: center; }
   .ch-title { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: -0.02em; line-height: 1.2; text-wrap: balance; }
   .ch-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-6); padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
   .ch-who { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }

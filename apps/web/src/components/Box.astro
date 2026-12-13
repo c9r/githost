@@ -9,8 +9,8 @@
  */
 interface Props {
   title?: string;
-  /** Heading level of the title. Default 2. */
-  level?: 2 | 3 | 4;
+  /** Heading level of the title. Default 2; 1 when the box is the page's subject (an edit form). */
+  level?: 1 | 2 | 3 | 4;
   /** No padding around the body. */
   flush?: boolean;
   /** For what can't be undone (a "Danger zone"): a danger border. */
@@ -19,7 +19,7 @@ interface Props {
   class?: string;
 }
 const { title, level = 2, flush = false, danger = false, id, class: cls } = Astro.props;
-const H = `h${level}` as "h2" | "h3" | "h4";
+const H = `h${level}` as "h1" | "h2" | "h3" | "h4";
 const hid = id ? `${id}-h` : undefined;
 const Tag = title ? "section" : "div";
 ---
