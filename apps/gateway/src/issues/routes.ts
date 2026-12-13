@@ -160,7 +160,7 @@ async function reactionRoutes(
   id: number,
 ): Promise<Response> {
   if (subject === "issue") await issueOr404(c, id);
-  else if ((await c.stub.commentById(id)) === null)
+  else if ((await c.stub.commentById(id)) === undefined)
     fail(404, "comment not found");
   if (c.req.method === "GET") {
     const p = paging(c.url);
@@ -218,7 +218,8 @@ export const issueRoutes: Route[] = [
     action: "issues:read",
     async handler(c) {
       const m = await c.stub.commentById(int(c.params.id, "comment"));
-      if (m === null || m.path !== null) return fail(404, "comment not found");
+      if (m === undefined || m.path !== null)
+        return fail(404, "comment not found");
       return reply(commentJson(c, m));
     },
   },
@@ -229,7 +230,8 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
-      if (m === null || m.path !== null) return fail(404, "comment not found");
+      if (m === undefined || m.path !== null)
+        return fail(404, "comment not found");
       if (m.author !== c.actor.name && !c.can("issues:triage"))
         fail(403, "only the comment's author or someone with triage access");
       const text = str((await body(c.req)).body, "body");
@@ -244,7 +246,8 @@ export const issueRoutes: Route[] = [
     async handler(c) {
       const id = int(c.params.id, "comment");
       const m = await c.stub.commentById(id);
-      if (m === null || m.path !== null) return fail(404, "comment not found");
+      if (m === undefined || m.path !== null)
+        return fail(404, "comment not found");
       if (m.author !== c.actor.name && !c.can("issues:triage"))
         fail(403, "only the comment's author or someone with triage access");
       unwrap(await write(c, { op: "deleteComment", id }));

@@ -163,12 +163,10 @@ const json = (v: unknown) => JSON.stringify(v);
 
 // ---- reads ----
 
-export function issueRow(sql: SqlStorage, n: number): IssueRow | null {
-  return (
-    sql
-      .exec<IssueRow>(`SELECT ${ISSUE_COLS} FROM issues WHERE number = ?`, n)
-      .toArray()[0] ?? null
-  );
+export function issueRow(sql: SqlStorage, n: number): IssueRow | undefined {
+  return sql
+    .exec<IssueRow>(`SELECT ${ISSUE_COLS} FROM issues WHERE number = ?`, n)
+    .toArray()[0];
 }
 
 export function mustIssue(sql: SqlStorage, n: number): IssueRow {
@@ -279,9 +277,9 @@ function pr(
     : { reviewState: p.state, mergedAt: p.mergedAt };
 }
 
-export function getIssue(sql: SqlStorage, n: number): IssueData | null {
+export function getIssue(sql: SqlStorage, n: number): IssueData | undefined {
   const r = issueRow(sql, n);
-  if (r === null) return null;
+  if (r === undefined) return undefined;
   const [d] = issueData(sql, [r]);
   if (d === undefined) throw new Error(`issueData gave nothing for issue ${n}`);
   return d;
@@ -1063,8 +1061,11 @@ export function commentRows(
   return rows.map((c) => ({ ...c, reactions: r.get(c.id)! }));
 }
 
-export function commentById(sql: SqlStorage, id: number): CommentData | null {
-  return commentRows(sql, "id = ?", [id], 1, 0)[0] ?? null;
+export function commentById(
+  sql: SqlStorage,
+  id: number,
+): CommentData | undefined {
+  return commentRows(sql, "id = ?", [id], 1, 0)[0];
 }
 
 export function issueComments(
@@ -1259,7 +1260,7 @@ export function unreact(
   const issueN =
     subject === "issue" ? id : (commentById(db.sql, id)?.issue ?? 0);
   const issue = issueRow(db.sql, issueN);
-  if (issue !== null)
+  if (issue !== undefined)
     record(
       db,
       a,
@@ -1326,15 +1327,13 @@ export function labels(sql: SqlStorage, page: number, perPage: number) {
   };
 }
 
-export function label(sql: SqlStorage, name: string): LabelRow | null {
-  return (
-    sql
-      .exec<LabelRow>(
-        "SELECT id, name, color, description FROM labels WHERE name = ?",
-        name,
-      )
-      .toArray()[0] ?? null
-  );
+export function label(sql: SqlStorage, name: string): LabelRow | undefined {
+  return sql
+    .exec<LabelRow>(
+      "SELECT id, name, color, description FROM labels WHERE name = ?",
+      name,
+    )
+    .toArray()[0];
 }
 
 const COLOR = /^[0-9a-fA-F]{6}$/;
@@ -1358,7 +1357,7 @@ export function saveLabel(
       : (label(db.sql, old) ?? refuse(404, "label not found"));
   const name = p.name ?? cur?.name ?? refuse(422, "name is required");
   const clash = label(db.sql, name);
-  if (clash !== null && clash.id !== cur?.id)
+  if (clash !== undefined && clash.id !== cur?.id)
     refuse(422, "label already exists");
   if (cur !== undefined)
     db.sql.exec(
@@ -1425,15 +1424,16 @@ export function milestones(
   };
 }
 
-export function milestone(sql: SqlStorage, n: number): MilestoneRow | null {
-  return (
-    sql
-      .exec<MilestoneRow>(
-        `SELECT ${MILESTONE_COLS} FROM milestones m WHERE number = ?`,
-        n,
-      )
-      .toArray()[0] ?? null
-  );
+export function milestone(
+  sql: SqlStorage,
+  n: number,
+): MilestoneRow | undefined {
+  return sql
+    .exec<MilestoneRow>(
+      `SELECT ${MILESTONE_COLS} FROM milestones m WHERE number = ?`,
+      n,
+    )
+    .toArray()[0];
 }
 
 export function saveMilestone(
@@ -1639,7 +1639,7 @@ export function crossReference(
     if (r.number === source.number) continue;
     const target = issueRow(db.sql, r.number);
     if (
-      target === null ||
+      target === undefined ||
       referenced(
         db.sql,
         target.number,
@@ -1688,7 +1688,7 @@ export function crossReferencedFrom(
   now: number,
 ): void {
   const target = issueRow(db.sql, n);
-  if (target === null) return;
+  if (target === undefined) return;
   const seen =
     db.sql
       .exec(
@@ -1739,7 +1739,7 @@ export function commitReferences(
     for (const r of references(c.message)) {
       if (!isLocal(r, full) || budget-- <= 0) continue;
       const issue = issueRow(db.sql, r.number);
-      if (issue === null) continue;
+      if (issue === undefined) continue;
       if (closes.has(r.number) && issue.pull === 0 && issue.state === "open") {
         setState(
           db,
@@ -1773,7 +1773,8 @@ export function closeFromPull(
   for (const r of closingReferences(pull.body)) {
     if (!isLocal(r, full) || r.number === pull.number) continue;
     const issue = issueRow(db.sql, r.number);
-    if (issue === null || issue.pull === 1 || issue.state !== "open") continue;
+    if (issue === undefined || issue.pull === 1 || issue.state !== "open")
+      continue;
     setState(db, a, issue, "closed", "completed", now, {
       commit_id: commit,
       pull_request: pull.number,

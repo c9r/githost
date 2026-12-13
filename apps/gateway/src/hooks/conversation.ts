@@ -50,8 +50,8 @@ export function conversationPayload(
     repo: handle,
     node: { id: ev.repo.id, owner, name },
   };
-  const row = commentById(sql, p.comment) ?? p.removed ?? null;
-  if (!row) return null;
+  const row = commentById(sql, p.comment) ?? p.removed;
+  if (row === undefined) return null;
   const comment = {
     ...row,
     body: typeof p.body === "string" ? p.body : row.body,
@@ -71,7 +71,7 @@ export function conversationPayload(
       : null;
   }
   const issue = getIssue(sql, p.number);
-  return issue
-    ? { ...head, comment: commentJson(c, comment), issue: issueJson(c, issue) }
-    : null;
+  return issue === undefined
+    ? null
+    : { ...head, comment: commentJson(c, comment), issue: issueJson(c, issue) };
 }
