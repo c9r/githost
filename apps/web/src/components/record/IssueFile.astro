@@ -161,7 +161,8 @@ const created = subject.created !== null ? Date.parse(subject.created) : NaN;
   @media (min-width: 64rem) { .issue-cols { grid-template-columns: minmax(0, 1fr) 16rem; } }
   .issue-main { min-width: 0; }
   .issue-doc :global(> :last-child) { margin-bottom: 0; }
-  .kids-head { display: flex; align-items: baseline; gap: var(--space-2); }
+  /* The head starts where the list's words do (its border, then --sheet-inset), as a box's title does. */
+  .kids-head { display: flex; align-items: baseline; gap: var(--space-2); padding-inline: var(--head-inset); }
   .kids-head h2 { margin: 0; font-size: var(--text-lg); }
   .kids-bar { height: 6px; border-radius: var(--radius-full); background: var(--bg-subtle); overflow: hidden; }
   .kids-bar > span { display: block; height: 100%; background: var(--fg-done); }
