@@ -11,7 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
-- **Docs:** the documentation is organized by reader in `docs/`: `index.md`, `using/`, `api/`, `selfhost/` and `contributing/`. `docs/API.md` is split by its sections into `docs/api/` (headings unchanged, so anchors hold), and what was `docs/API.md` now lists where each section went. `docs/SELFHOST.md` is `docs/selfhost/index.md`; DEPLOY, SIGNIN, UPGRADING, BACKUP and RETENTION moved beside it. A rendered Markdown file no longer shows a leading YAML front matter block. No action needed.
+- **Docs:** the documentation is organized by reader in `docs/`: `index.md`, `using/`, `api/`, `selfhost/` and `contributing/`. `docs/API.md` is split by its sections into `docs/api/` (headings unchanged, so anchors hold), and what was `docs/API.md` now lists where each section went. `docs/SELFHOST.md` is `docs/selfhost/index.md`; DEPLOY, SIGNIN, UPGRADING, BACKUP and RETENTION moved beside it. A rendered Markdown file shows a leading YAML front matter block as a table of its keys, as GitHub does, instead of as text. No action needed.
 
 ## v0.5.3 (2026-12-12, f06599e1)
 

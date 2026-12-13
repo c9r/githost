@@ -32,22 +32,23 @@ pub fn slug(text: &str) -> String {
 /// `#fragment`) to the URL to emit, or None to leave it as written.
 pub fn render(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>) -> String {
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_FOOTNOTES | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
-    // A leading `---` YAML block is front matter (docs/ pages carry title and description for
-    // /docs): it's data, not prose, so it isn't shown, as an Astro or Jekyll site wouldn't.
-    let mut meta = false;
-    let events: Vec<Event> = Parser::new_ext(src, opts)
-        .filter(|e| match e {
-            Event::Start(Tag::MetadataBlock(_)) => {
-                meta = true;
-                false
-            }
+    // A leading `---` YAML block is front matter (docs/ pages' title and description, a decision's
+    // options): shown as GitHub shows it, a one-row table of its keys above the body.
+    let mut meta: Option<String> = None;
+    let mut events: Vec<Event> = Vec::new();
+    for e in Parser::new_ext(src, opts) {
+        match e {
+            Event::Start(Tag::MetadataBlock(_)) => meta = Some(String::new()),
             Event::End(TagEnd::MetadataBlock(_)) => {
-                meta = false;
-                false
+                if let Some(table) = meta.take().as_deref().and_then(front_matter) {
+                    events.push(Event::Html(table.into()));
+                }
             }
-            _ => !meta,
-        })
-        .collect();
+            Event::Text(t) if meta.is_some() => meta.as_mut().unwrap().push_str(&t),
+            e if meta.is_some() => drop(e),
+            e => events.push(e),
+        }
+    }
     // Heading ids: collect each heading's text and give it a unique slug.
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<Event> = Vec::with_capacity(events.len());
@@ -96,6 +97,47 @@ pub fn render(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>) -> St
     let mut raw = String::with_capacity(src.len() * 3 / 2);
     html::push_html(&mut raw, labelled.into_iter());
     sanitize(&raw, resolve)
+}
+
+/// Front matter → GitHub's rendering: a table whose header row is the top-level keys and whose one
+/// row is their values, as written (quotes around a plain string dropped; a nested value's lines
+/// kept as text). None when there's nothing to show.
+fn front_matter(yaml: &str) -> Option<String> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for line in yaml.lines() {
+        let top = !line.starts_with([' ', '\t', '-', '#']);
+        match line.split_once(':') {
+            Some((k, v)) if top && !k.is_empty() && !k.contains(' ') => rows.push((k.to_owned(), v.trim().to_owned())),
+            _ => {
+                if let Some(last) = rows.last_mut() {
+                    if !line.trim().is_empty() {
+                        if !last.1.is_empty() {
+                            last.1.push('\n');
+                        }
+                        last.1.push_str(line.trim());
+                    }
+                }
+            }
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let unquote = |v: &str| -> String {
+        let q = v.len() >= 2 && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')));
+        if q { v[1..v.len() - 1].replace("\\\"", "\"") } else { v.to_owned() }
+    };
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\n', "<br>");
+    let mut out = String::from("<table>\n<thead><tr>");
+    for (k, _) in &rows {
+        out.push_str(&format!("<th>{}</th>", esc(k)));
+    }
+    out.push_str("</tr></thead>\n<tbody><tr>");
+    for (_, v) in &rows {
+        out.push_str(&format!("<td>{}</td>", esc(&unquote(v))));
+    }
+    out.push_str("</tr></tbody>\n</table>\n");
+    Some(out)
 }
 
 /// Plain text (a README without a Markdown extension) → `<pre>`.
@@ -283,10 +325,12 @@ mod tests {
     }
 
     #[test]
-    fn front_matter_is_not_shown() {
-        let html = render("---\ntitle: \"Rate limits\"\norder: 15\n---\n\n# Rate limits\n\nText.\n\n---\n\nMore.\n", &res);
-        assert!(!html.contains("title:") && !html.contains("order"), "{html}");
-        assert!(html.starts_with(r#"<h1 id="user-content-rate-limits">"#), "{html}");
+    fn front_matter_is_a_table() {
+        let html = render("---\ntitle: \"Rate <limits>\"\norder: 15\noptions:\n  - a\n  - b\n---\n\n# Rate limits\n\nText.\n\n---\n\nMore.\n", &res);
+        assert!(html.starts_with("<table>\n<thead><tr><th>title</th><th>order</th><th>options</th></tr></thead>"), "{html}");
+        assert!(html.contains("<td>Rate &lt;limits&gt;</td><td>15</td><td>- a<br>- b</td>"), "{html}");
+        assert!(!html.contains("title:"), "{html}");
+        assert!(html.contains(r#"<h1 id="user-content-rate-limits">"#), "{html}");
         assert!(html.contains("<hr>") && html.contains("More."), "{html}");
     }
 
