@@ -10,6 +10,7 @@
 
 import type { Env } from "../env";
 import { repoStub, tenantStub } from "../env";
+import type { SearchEnv } from "../search/seam";
 import { ACCEPTANCE_TENANT } from "../tenant";
 import { INDEX_DELAY_S } from "../search/seam";
 import {
@@ -39,9 +40,22 @@ export const Q = {
   search: "githost-search",
 } as const;
 
-/** A queue producer binding (search's lives in its SearchEnv). */
+/** The downstream queues the router produces to (search's lives in its SearchEnv). */
+type Binding =
+  | "INDEX_QUEUE"
+  | "CI_QUEUE"
+  | "COLLAB_QUEUE"
+  | "NOTIFY_QUEUE"
+  | "HOOKS_QUEUE"
+  | "SEARCH_INDEX";
+
+/** A route's queue producer binding, when this deployment has it. */
+function queueOf(env: SearchEnv, b: Binding): Queue<QueueBody> | undefined {
+  return env[b];
+}
+
 type Route = {
-  binding: string;
+  binding: Binding;
   wants: (b: QueueBody) => boolean;
   delaySeconds?: number;
 };
@@ -168,11 +182,11 @@ export function fitting<T>(
 /** `events`: one sendBatch per downstream queue, whatever the batch holds. */
 export async function router(
   batch: MessageBatch<QueueBody>,
-  env: Env,
+  env: SearchEnv,
 ): Promise<void> {
   const msgs = fitting(batch.messages);
   for (const r of ROUTES) {
-    const q = (env as unknown as Record<string, Queue | undefined>)[r.binding];
+    const q = queueOf(env, r.binding);
     if (!q) continue;
     // Org events (membership, teams, base role) are the index's alone.
     const bodies = msgs

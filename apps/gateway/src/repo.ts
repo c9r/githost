@@ -4124,7 +4124,10 @@ export class Repo extends DurableObject<Env> {
     };
   }
 
-  private decisionJson(d: dec.DecisionRecord, who: Decider | null) {
+  private decisionJson(
+    d: dec.DecisionRecord,
+    who: Decider | null,
+  ): dec.DecisionJson {
     const base = dec.withDelegators(d);
     if (!who) return base;
     return {
@@ -4169,7 +4172,7 @@ export class Repo extends DurableObject<Env> {
       asked_of: string;
       question: string | null;
     },
-  ): Promise<Result<{ decision: unknown; calls: number }>> {
+  ): Promise<Result<{ decision: dec.DecisionJson; calls: number }>> {
     const calls = { n: 0 };
     const issue = issues.issueRow(this.sql, q.subject);
     if (!issue)
@@ -4235,7 +4238,7 @@ export class Repo extends DurableObject<Env> {
       to?: string | null;
       note?: string | null;
     },
-  ): Promise<Result<{ decision: unknown; calls: number }>> {
+  ): Promise<Result<{ decision: dec.DecisionJson; calls: number }>> {
     const calls = { n: 0 };
     const d = dec.getDecision(this.sql, input.id);
     if (!d) return { error: "decision not found", status: 404 };
