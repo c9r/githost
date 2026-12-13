@@ -1,5 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { collab } from "./collab.ts";
+import { collab, numberOr } from "./collab.ts";
 import type { Review } from "./collab.ts";
 
 // Mock of docs/API.md with fixed fixtures. Accepts the session "s-ada" (admin human) and
@@ -444,12 +444,10 @@ const handler = {
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
     if (p === "/pulls") {
-      const states =
-        q.get("state") && q.get("state") !== "all"
-          ? q.get("state")!.split(",")
-          : null;
+      const state = q.get("state") ?? "";
+      const states = state !== "" && state !== "all" ? state.split(",") : null;
       const list = reviews
-        .filter((r) => !states || states.includes(r.state))
+        .filter((r) => states === null || states.includes(r.state))
         .map((r) => {
           const d = detail(r);
           const size = {
@@ -480,43 +478,48 @@ const handler = {
       return decodeURIComponent(g);
     };
     let t: RegExpExecArray | null;
-    if ((t = /^\/principals\/([^/]+)\/token$/.exec(p))) {
+    if ((t = /^\/principals\/([^/]+)\/token$/.exec(p)) !== null) {
       if (req.method === "POST")
         return json({ name: group(t, 1), token: "ghat_rotated_token" }, 201);
       if (req.method === "DELETE") return new Response(null, { status: 204 });
     }
     let m: RegExpExecArray | null;
-    if ((m = /^\/agents\/([^/]+)$/.exec(p))) {
+    if ((m = /^\/agents\/([^/]+)$/.exec(p)) !== null) {
       const who = group(m, 1);
       const a = principals.find((x) => x.name === who);
-      return a ? json(a) : json({ error: "not found" }, 404);
+      return a !== undefined ? json(a) : json({ error: "not found" }, 404);
     }
     const page = (list: typeof events) => {
-      const after = q.get("after");
-      const start = after ? list.findIndex((e) => e.cursor === after) + 1 : 0;
-      const last = Number(q.get("last")) || 0;
-      const out = last
-        ? list.slice(-last)
-        : list.slice(start, start + (Number(q.get("limit")) || 100));
+      const after = q.get("after") ?? "";
+      const start =
+        after !== "" ? list.findIndex((e) => e.cursor === after) + 1 : 0;
+      const last = numberOr(q.get("last"), 0);
+      const out =
+        last !== 0
+          ? list.slice(-last)
+          : list.slice(start, start + numberOr(q.get("limit"), 100));
       return json({
         events: out,
         cursor: (out.at(-1) ?? list.at(-1))?.cursor ?? "",
       });
     };
     if (p === "/events") {
-      if (q.get("wait") && q.get("after") === events.at(-1)!.cursor)
+      if (
+        (q.get("wait") ?? "") !== "" &&
+        q.get("after") === events.at(-1)!.cursor
+      )
         await new Promise((r) => setTimeout(r, 1000));
       return page(events);
     }
-    if ((m = /^\/agents\/([^/]+)\/activity$/.exec(p))) {
+    if ((m = /^\/agents\/([^/]+)\/activity$/.exec(p)) !== null) {
       const who = group(m, 1);
       return page(events.filter((e) => e.agent === who));
     }
-    if (!(m = /^\/repos\/([^/]+)(\/.*)?$/.exec(p)))
+    if ((m = /^\/repos\/([^/]+)(\/.*)?$/.exec(p)) === null)
       return json({ error: "not found" }, 404);
     const name = group(m, 1);
     const repo = repos.find((r) => r.name === name);
-    if (!repo) return json({ error: "not found" }, 404);
+    if (repo === undefined) return json({ error: "not found" }, 404);
     const rest = m[2] ?? "";
     const empty = repo.defaultBranch === null;
     if (rest === "")
@@ -570,10 +573,12 @@ const handler = {
       );
     if (rest === "/log") return json(empty ? [] : log);
     if (rest === "/commits") return json(empty ? [] : commits);
-    if ((m = /^\/commits\/([0-9a-f]{40})$/.exec(rest))) {
+    if ((m = /^\/commits\/([0-9a-f]{40})$/.exec(rest)) !== null) {
       const sha = m[1];
       const c = commits.find((x) => x.oid === sha);
-      return c ? json({ ...c, files }) : json({ error: "not found" }, 404);
+      return c !== undefined
+        ? json({ ...c, files })
+        : json({ error: "not found" }, 404);
     }
     if (rest === "/tree") {
       if (empty) return json({ error: "not found" }, 404);
@@ -643,7 +648,7 @@ const handler = {
       return json({ error: "not found" }, 404);
     }
     const c = collab({ now, oid, reviews, files, json, req, rest, q, empty });
-    if (c) return c;
+    if (c !== null) return c;
     // The old review routes (/api/reviews, /api/repos/:repo/reviews…) are gone (v0.3.0): 404, as the gateway answers.
     return json({ error: "not found" }, 404);
   },

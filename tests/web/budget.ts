@@ -138,8 +138,8 @@ export function pageRoutes(pagesDir: string) {
   const routes = files.map((file) => {
     const segs = file.replace(/\.(astro|ts)$/, "").split("/");
     if (segs.at(-1) === "index") segs.pop();
-    const parts = (rest: string) =>
-      segs
+    const parts = (rest: string) => {
+      const re = segs
         .map((s) =>
           s.startsWith("[...")
             ? rest
@@ -147,7 +147,9 @@ export function pageRoutes(pagesDir: string) {
               ? "/[^/]+"
               : "/" + s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"),
         )
-        .join("") || "/";
+        .join("");
+      return re === "" ? "/" : re;
+    };
     const rank = segs.map((s) =>
       s.startsWith("[...") ? 2 : s.startsWith("[") ? 1 : 0,
     );
@@ -216,7 +218,12 @@ export function budgetRecorder(pagesDir: string) {
         return;
       let h = res.headers.get(HEADER);
       const asset = match(url);
-      if (h === null && res.status === 200 && asset && PRERENDERED.has(asset))
+      if (
+        h === null &&
+        res.status === 200 &&
+        asset !== null &&
+        PRERENDERED.has(asset)
+      )
         h = "0";
       if (h === null || !/^\d+$/.test(h)) {
         missing.push(`${method} ${url} (${res.status})`);
@@ -227,7 +234,7 @@ export function budgetRecorder(pagesDir: string) {
       const file = docsMiss(url, res.status)
         ? "-/docs-missing.astro"
         : match(url);
-      if (!file) {
+      if (file === null) {
         unknown.add(url);
         return;
       }

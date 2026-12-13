@@ -42,7 +42,12 @@ interface CollabArgs {
 }
 
 const H = 3600_000;
-const iso = (ms: number | null) => (ms ? new Date(ms).toISOString() : null);
+/** A numeric query parameter, or `fallback` where it's missing, zero or not a number (as `Number(v) || fallback`). */
+export const numberOr = (v: string | null, fallback: number): number => {
+  const n = Number(v);
+  return n === 0 || Number.isNaN(n) ? fallback : n;
+};
+const iso = (ms: number) => new Date(ms).toISOString();
 const user = (login: string, kind: string) => ({
   login,
   type: kind === "agent" ? "Bot" : "User",
@@ -134,7 +139,7 @@ export function collab({
     number: r.id,
     state: r.state === "merged" || r.state === "closed" ? "closed" : "open",
     title: r.title,
-    body: r.description || null,
+    body: r.description === "" ? null : r.description,
     user: user(r.author, r.authorKind),
     labels: [],
     milestone: null,
@@ -147,7 +152,7 @@ export function collab({
     mergeable: r.state === "merged" ? null : r.mergeable !== "conflict",
     mergeable_state: r.mergeable === "conflict" ? "dirty" : "clean",
     merged_at: r.state === "merged" ? iso(r.updatedAt) : null,
-    merged_by: r.mergedBy ? user(r.mergedBy, "human") : null,
+    merged_by: r.mergedBy !== null ? user(r.mergedBy, "human") : null,
     merge_commit_sha: r.mergedOid,
     comments: 1,
     review_comments: 1,
@@ -195,27 +200,27 @@ export function collab({
         empty,
       });
       out[key] = {
-        status: r ? r.status : 404,
-        body: r ? await r.json() : { message: "Not Found" },
+        status: r !== null ? r.status : 404,
+        body: r !== null ? await r.json() : { message: "Not Found" },
         link: r?.headers.get("link") ?? null,
       };
     }
     return json(out);
   };
   const b = /^\/(issues|pulls)\/(\d+)\/(page|lists)$/.exec(rest);
-  if (b && b[1] === "issues" && b[3] === "page")
+  if (b?.[1] === "issues" && b[3] === "page")
     return bundle([
       ["issue", `/issues/${b[2]}`],
       ["comments", `/issues/${b[2]}/comments`],
       ["events", `/issues/${b[2]}/events`],
     ]);
-  if (b && b[1] === "issues" && b[3] === "lists")
+  if (b?.[1] === "issues" && b[3] === "lists")
     return bundle([
       ["labels", "/labels"],
       ["milestones", "/milestones"],
       ["assignees", "/assignees"],
     ]);
-  if (b && b[1] === "pulls" && b[3] === "page")
+  if (b?.[1] === "pulls" && b[3] === "page")
     return bundle([
       ["pull", `/pulls/${b[2]}`],
       ["reviews", `/pulls/${b[2]}/reviews`],
@@ -234,19 +239,18 @@ export function collab({
     if (req.method === "POST") return json({ ...issues[0], number: 9 }, 201);
     const state = q.get("state") ?? "open";
     const all = q.get("pulls") === "false" ? issues : issues;
+    const label = q.get("labels") ?? "";
     const items = all
       .filter((i) => state === "all" || i.state === state)
-      .filter(
-        (i) =>
-          !q.get("labels") || i.labels.some((l) => l.name === q.get("labels")),
-      );
-    return list(items.slice(0, Number(q.get("per_page")) || 30));
+      .filter((i) => label === "" || i.labels.some((l) => l.name === label));
+    return list(items.slice(0, numberOr(q.get("per_page"), 30)));
   }
-  if ((m = /^\/issues\/(\d+)(\/[\w/]+)?$/.exec(rest))) {
+  if ((m = /^\/issues\/(\d+)(\/[\w/]+)?$/.exec(rest)) !== null) {
     const n = Number(m[1]);
     const i = issues.find((x) => x.number === n);
     const r = reviews.find((x) => x.id === n);
-    if (!i && !r) return json({ message: "Not Found" }, 404);
+    if (i === undefined && r === undefined)
+      return json({ message: "Not Found" }, 404);
     const sub = m[2] ?? "";
     if (sub === "") {
       if (req.method === "PATCH")
@@ -324,13 +328,13 @@ export function collab({
       reviews
         .map(pull)
         .filter((p) => state === "all" || p.state === state)
-        .slice(0, Number(q.get("per_page")) || 30),
+        .slice(0, numberOr(q.get("per_page"), 30)),
     );
   }
-  if ((m = /^\/pulls\/(\d+)(\/[\w/]+)?$/.exec(rest))) {
+  if ((m = /^\/pulls\/(\d+)(\/[\w/]+)?$/.exec(rest)) !== null) {
     const num = m[1];
     const r = reviews.find((x) => String(x.id) === num);
-    if (!r) return json({ message: "Not Found" }, 404);
+    if (r === undefined) return json({ message: "Not Found" }, 404);
     const sub = m[2] ?? "";
     if (sub === "") return json(pull(r));
     if (sub === "/commits")
@@ -362,7 +366,7 @@ export function collab({
           additions: f.additions,
           deletions: f.deletions,
           changes: f.additions + f.deletions,
-          ...(f.patch ? { patch: f.patch } : {}),
+          ...(f.patch !== null ? { patch: f.patch } : {}),
         })),
       );
     if (sub === "/reviews") {

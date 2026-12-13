@@ -67,7 +67,7 @@ void test("group, error and warning markers come off the spans too", () => {
   const [g, e] = lines(
     `##[group]Run ${E}[1mpnpm test${E}[0m\n##[error]${E}[31mboom${E}[0m\n`,
   ).lines;
-  assert.ok(g && e);
+  assert.ok(g !== undefined && e !== undefined);
   assert.equal(g.text, "Run pnpm test");
   assert.deepEqual(g.spans, [
     { text: "Run " },

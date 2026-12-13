@@ -17,8 +17,8 @@ interface Size {
 /** Runs after each screencast frame, with its index (the self-test plants a late raster with it). */
 export type OnFrame = (i: number) => unknown;
 export interface CaptureOptions {
-  clip?: Clip;
-  onFrame?: OnFrame;
+  clip?: Clip | undefined;
+  onFrame?: OnFrame | undefined;
 }
 /** What compare() finds. */
 export interface Comparison {
@@ -59,7 +59,7 @@ export async function normalize(
   // islands wait to be seen, so each is scrolled to in turn; Astro drops `ssr` once it has hydrated.
   await page.evaluate(async () => {
     const islands = [...document.querySelectorAll("astro-island[ssr]")];
-    if (!islands.length) return;
+    if (islands.length === 0) return;
     const frame = () =>
       new Promise<void>((r) => requestAnimationFrame(() => r()));
     for (const el of islands) {
@@ -116,7 +116,7 @@ export async function normalize(
         document.body,
         NodeFilter.SHOW_TEXT,
       );
-      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      for (let n = walk.nextNode(); n !== null; n = walk.nextNode()) {
         const t = n as Text;
         const v = fix(t.data);
         if (v !== t.data) t.data = v;
@@ -145,8 +145,8 @@ export async function normalize(
       // (notebook gate.md). Shots are for machines; review pages with scripts/ui-shots.ts.
       style.textContent = `*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; -webkit-font-smoothing: none !important; }
       html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }
-      ${mask.length ? `${mask.join(", ")} { visibility: hidden !important; }` : ""}
-      ${hide.length ? `${hide.join(", ")} { display: none !important; }` : ""}`;
+      ${mask.length > 0 ? `${mask.join(", ")} { visibility: hidden !important; }` : ""}
+      ${hide.length > 0 ? `${hide.join(", ")} { display: none !important; }` : ""}`;
       document.head.append(style);
       // A mark that this document was normalized: a page that reloads itself afterwards loses it.
       document.documentElement.dataset.uiNormalized = String(now);
@@ -159,7 +159,7 @@ export async function normalize(
   // server's first mermaid chunk once came after 15 s, and the shot showed the diagram's source).
   await page
     .waitForFunction(
-      () => !document.querySelector('[aria-busy="true"]'),
+      () => document.querySelector('[aria-busy="true"]') === null,
       undefined,
       { timeout: 30000 },
     )
@@ -201,8 +201,10 @@ export async function capture(
 ): Promise<Buffer> {
   captures.n++;
   const vp = page.viewportSize();
-  if (!vp) throw new Error("capture: the page has no viewport size");
-  const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
+  if (vp === null) throw new Error("capture: the page has no viewport size");
+  const dpr = await page.evaluate(() =>
+    window.devicePixelRatio > 0 ? window.devicePixelRatio : 1,
+  );
   const W = Math.round(vp.width * dpr),
     H = Math.round(vp.height * dpr);
   let why = "no frame";
@@ -217,22 +219,23 @@ export async function capture(
         dpr,
         onFrame,
       );
-      if (png) return png;
+      if (png !== null) return png;
       why = `no frame at ${dpr}x`;
       throw null;
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       const img = await agreedFrame(page, cdp, onFrame);
-      if (!img) {
+      if (img === null) {
         why = "no two frames agreed, or none came";
         break;
       }
       // A window can't be narrower than 500px: a 390px viewport comes in a wider frame, the page at
       // its left. Crop to the viewport (or the clip).
       if (img.width >= W && img.height === H) {
-        const r = clip
-          ? clipRect(clip, vp, dpr)
-          : { x: 0, y: 0, width: W, height: H };
+        const r =
+          clip !== undefined
+            ? clipRect(clip, vp, dpr)
+            : { x: 0, y: 0, width: W, height: H };
         if (
           r.x === 0 &&
           r.y === 0 &&
@@ -315,8 +318,8 @@ async function zoomed(
     for (let ty = 0; ty < r.height; ty += th)
       for (let tx = 0; tx < r.width; tx += tw) {
         // The first tile learns the frame's size; later tiles fill it.
-        const w = tw || Math.min(r.width, 200),
-          h = th || Math.min(r.height, 100);
+        const w = tw !== 0 ? tw : Math.min(r.width, 200),
+          h = th !== 0 ? th : Math.min(r.height, 100);
         await cdp.send("Emulation.setDeviceMetricsOverride", {
           ...metrics,
           deviceScaleFactor: 1,
@@ -330,8 +333,8 @@ async function zoomed(
         });
         await settle(page);
         const img = await agreedFrame(page, cdp, onFrame);
-        if (!img) return null;
-        if (!tw) {
+        if (img === null) return null;
+        if (tw === 0) {
           tw = Math.floor(img.width / scale);
           th = Math.floor(img.height / scale);
           tx -= tw;
@@ -396,19 +399,19 @@ async function agreedFrame(
   for (let i = 0; i < AGREE_FRAMES; i++) {
     const img = await screencastFrame(page, cdp);
     captures.frames++;
-    if (!img) {
+    if (img === null) {
       if (++empty > 1) return null;
       i--;
       continue;
     }
     if (
-      prev &&
+      prev !== null &&
       prev.width === img.width &&
       prev.height === img.height &&
       prev.data.equals(img.data)
     )
       return img;
-    if (prev) captures.retakes++;
+    if (prev !== null) captures.retakes++;
     prev = img;
     await onFrame?.(i);
     await settle(page);
@@ -475,7 +478,7 @@ const QUIET = 250;
 /** A full-page PNG at the page's devicePixelRatio: one capture when the page fits the viewport, else strips stitched. */
 export async function fullShot(page: Page): Promise<Buffer> {
   const vp = page.viewportSize();
-  if (!vp) throw new Error("fullShot: the page has no viewport size");
+  if (vp === null) throw new Error("fullShot: the page has no viewport size");
   const vh = vp.height;
   const h = await page.evaluate(() =>
     Math.ceil(document.documentElement.scrollHeight),
@@ -491,7 +494,7 @@ async function stripShot(page: Page): Promise<Buffer> {
     h: Math.ceil(document.documentElement.scrollHeight),
     vh: window.innerHeight,
     w: window.innerWidth,
-    scale: window.devicePixelRatio || 1,
+    scale: window.devicePixelRatio > 0 ? window.devicePixelRatio : 1,
   }));
   await page.evaluate(() => {
     for (const el of document.querySelectorAll<HTMLElement>("body *"))
@@ -520,7 +523,7 @@ async function stripShot(page: Page): Promise<Buffer> {
       c.width = w * scale;
       c.height = h * scale;
       const g = c.getContext("2d");
-      if (!g) throw new Error("stripShot: no 2d canvas");
+      if (g === null) throw new Error("stripShot: no 2d canvas");
       for (const s of strips) {
         const img = new Image();
         img.src = `data:image/png;base64,${s.data}`;
@@ -565,7 +568,7 @@ export function compare(actualBuf: Buffer, baselineBuf: Buffer): Comparison {
     includeAA: false,
     alpha: 0.2,
   });
-  if (!flagged)
+  if (flagged === 0)
     return {
       ok: true,
       pixels: 0,
@@ -624,8 +627,8 @@ export function compare(actualBuf: Buffer, baselineBuf: Buffer): Comparison {
     ok: pixels <= MAX_DIFF_PIXELS,
     pixels,
     noise,
-    why: `${pixels} pixels differ${noise ? ` (+${noise} isolated noise pixels ignored)` : ""}`,
-    diff: pixels ? PNG.sync.write(diff) : null,
+    why: `${pixels} pixels differ${noise > 0 ? ` (+${noise} isolated noise pixels ignored)` : ""}`,
+    diff: pixels > 0 ? PNG.sync.write(diff) : null,
   };
 }
 

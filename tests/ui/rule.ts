@@ -50,10 +50,10 @@ export function overflowRule(): Overflow | null {
     const parts: string[] = [];
     for (
       let e: Element | null = el;
-      e && e !== document.body && parts.length < 4;
+      e !== null && e !== document.body && parts.length < 4;
       e = e.parentElement
     ) {
-      if (e.id) {
+      if (e.id !== "") {
         parts.unshift(`${e.tagName.toLowerCase()}#${e.id}`);
         break;
       }
@@ -117,9 +117,9 @@ export function baselineRule({
     scope !== undefined && scope !== ""
       ? document.querySelector(scope)
       : document.body;
-  if (!root) throw new Error(`baselineRule: no ${scope}`);
+  if (root === null) throw new Error(`baselineRule: no ${scope}`);
   const g = document.createElement("canvas").getContext("2d");
-  if (!g) throw new Error("baselineRule: no 2d canvas");
+  if (g === null) throw new Error("baselineRule: no 2d canvas");
   const ascents = new Map<string, number>();
   const ascent = (el: Element): number => {
     const s = getComputedStyle(el);
@@ -143,13 +143,13 @@ export function baselineRule({
         (t.nodeValue ?? "").trim() !== "" &&
         t.parentElement !== null &&
         t.parentElement.checkVisibility() &&
-        !t.parentElement.closest("script, style, template, svg")
+        t.parentElement.closest("script, style, template, svg") === null
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_REJECT,
     });
     const probes: { t: Text; p: HTMLElement }[] = [];
-    for (let t = w.nextNode(); t; t = w.nextNode())
-      if (t instanceof Text && t.parentElement)
+    for (let t = w.nextNode(); t !== null; t = w.nextNode())
+      if (t instanceof Text && t.parentElement !== null)
         probes.push({ t, p: t.parentElement });
     const placed = probes.map(({ t, p }) => {
       let wrap: HTMLSpanElement | null = null;
@@ -173,15 +173,16 @@ export function baselineRule({
       // A marker can stay at the end of the line before while its text wraps to the next: then it
       // isn't on the text's first line, and the canvas ascent stands in.
       const b = m.getBoundingClientRect().bottom;
-      if (q && b > q.top && b <= q.bottom) measured.set(t, b - q.top);
+      if (q !== undefined && b > q.top && b <= q.bottom)
+        measured.set(t, b - q.top);
     }
     for (const { t, m, wrap } of placed) {
       m.remove();
-      if (wrap) wrap.replaceWith(t);
+      if (wrap !== null) wrap.replaceWith(t);
     }
   }
   const ascentOf = (t: Text): number =>
-    measured.get(t) ?? (t.parentElement ? ascent(t.parentElement) : 0);
+    measured.get(t) ?? (t.parentElement !== null ? ascent(t.parentElement) : 0);
   // Boxes beside text with no text of their own, checked against the cap height below: icons only.
   // A count is text in the line (its figures on the baseline), checked as every inline component.
   const BOXES = ":not(*)";
@@ -189,10 +190,10 @@ export function baselineRule({
     const parts: string[] = [];
     for (
       let e: Element | null = el;
-      e && e !== document.body && parts.length < 4;
+      e !== null && e !== document.body && parts.length < 4;
       e = e.parentElement
     ) {
-      if (e.id) {
+      if (e.id !== "") {
         parts.unshift(`${e.tagName.toLowerCase()}#${e.id}`);
         break;
       }
@@ -220,14 +221,16 @@ export function baselineRule({
     const rect = [...r.getClientRects()].find(
       (q) => q.width > 0 && q.height > 0,
     );
-    return rect ? { rect, baseline: rect.top + ascentOf(t) } : null;
+    return rect !== undefined
+      ? { rect, baseline: rect.top + ascentOf(t) }
+      : null;
   };
   // Every fragment of a text node (one per line it runs over).
   const fragments = (t: Text): Fragment[] => {
     const r = document.createRange();
     r.selectNodeContents(t);
     const el = t.parentElement;
-    if (!el) return [];
+    if (el === null) return [];
     const a = ascentOf(t);
     return [...r.getClientRects()]
       .filter((q) => q.width > 0 && q.height > 0)
@@ -244,14 +247,22 @@ export function baselineRule({
       acceptNode: (n) => {
         const t = n as Text;
         return t.data.trim() !== "" &&
-          !t.parentElement?.closest(SKIP) &&
+          (t.parentElement === null ||
+            t.parentElement.closest(SKIP) === null) &&
           filter(t)
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_REJECT;
       },
     });
-    for (let t = w.nextNode(); t; t = w.nextNode()) out.push(t as Text);
+    for (let t = w.nextNode(); t !== null; t = w.nextNode())
+      out.push(t as Text);
     return out;
+  };
+  // A computed line-height in px, or 1.5 times the font size where it isn't a number ("normal") or is 0.
+  const lineHeight = (el: Element): number => {
+    const s = getComputedStyle(el);
+    const lh = parseFloat(s.lineHeight);
+    return Number.isNaN(lh) || lh === 0 ? parseFloat(s.fontSize) * 1.5 : lh;
   };
   const shown = (el: Element): boolean => {
     const r = el.getBoundingClientRect();
@@ -263,13 +274,20 @@ export function baselineRule({
   };
   const blockOf = (el: Element): Element | null => {
     let e = el.parentElement;
-    while (e && /^(inline|contents)$/.test(getComputedStyle(e).display))
+    while (
+      e !== null &&
+      /^(inline|contents)$/.test(getComputedStyle(e).display)
+    )
       e = e.parentElement;
     return e;
   };
   // The atomic inline a text node belongs to, below `block` (null: the block's own line text).
   const atomicOf = (t: Text, block: Element): Element | null => {
-    for (let e = t.parentElement; e && e !== block; e = e.parentElement)
+    for (
+      let e = t.parentElement;
+      e !== null && e !== block;
+      e = e.parentElement
+    )
       if (ATOMIC.test(getComputedStyle(e).display)) return e;
     return null;
   };
@@ -277,9 +295,9 @@ export function baselineRule({
   // The line around a component: the nearest fragment of its block's own text overlapping its middle.
   const lineAround = (el: Element, box: DOMRect): Fragment | null => {
     const block = blockOf(el);
-    if (!block) return null;
+    if (block === null) return null;
     let line = lineTexts.get(block);
-    if (!line) {
+    if (line === undefined) {
       line = texts(block, (t) => atomicOf(t, block) === null).flatMap(
         fragments,
       );
@@ -306,22 +324,20 @@ export function baselineRule({
   for (const el of root.querySelectorAll("*")) {
     if (
       !ATOMIC.test(getComputedStyle(el).display) ||
-      el.closest(SKIP) ||
+      el.closest(SKIP) !== null ||
       el.matches(BOXES) ||
       !shown(el)
     )
       continue;
     const own = texts(el, () => true)
       .map(fragment)
-      .find(Boolean);
-    if (!own) continue;
+      .find((f) => f !== null);
+    if (own === undefined) continue;
     const box = el.getBoundingClientRect();
-    const lh =
-      parseFloat(getComputedStyle(el).lineHeight) ||
-      parseFloat(getComputedStyle(el).fontSize) * 1.5;
+    const lh = lineHeight(el);
     if (box.height > 1.8 * lh + 8) continue; // wraps: more than one line
     const line = lineAround(el, box);
-    if (!line) continue;
+    if (line === null) continue;
     const offset = Math.round((own.baseline - line.baseline) * 100) / 100;
     if (debug || Math.abs(offset) > tolerance)
       out.push({
@@ -344,7 +360,7 @@ export function baselineRule({
     if (
       !/^(inline-)?flex$/.test(s.display) ||
       !s.flexDirection.startsWith("row") ||
-      row.closest(SKIP) ||
+      row.closest(SKIP) !== null ||
       !shown(row)
     )
       continue;
@@ -358,9 +374,9 @@ export function baselineRule({
     for (const c of row.childNodes) {
       if (c.nodeType === 3) {
         const t = c as Text;
-        if (!t.data.trim()) continue;
+        if (t.data.trim() === "") continue;
         const [only, ...more] = fragments(t);
-        if (only && more.length === 0)
+        if (only !== undefined && more.length === 0)
           items.push({
             rect: only.rect,
             baseline: only.baseline,
@@ -377,20 +393,18 @@ export function baselineRule({
         n.matches(BOXES) ||
         n.matches(CONTROL) ||
         n.matches("sup, sub") ||
-        n.querySelector(CONTROL) ||
+        n.querySelector(CONTROL) !== null ||
         !shown(n)
       )
         continue;
       const own = texts(n, () => true);
-      if (!own.length) continue;
+      if (own.length === 0) continue;
       const fs = own.flatMap(fragments);
       const first = fs[0];
       const box = n.getBoundingClientRect();
-      const lh =
-        parseFloat(getComputedStyle(n).lineHeight) ||
-        parseFloat(getComputedStyle(n).fontSize) * 1.5;
+      const lh = lineHeight(n);
       if (
-        !first ||
+        first === undefined ||
         box.height > 1.8 * lh + 8 ||
         fs.some((q) => Math.abs(q.baseline - first.baseline) > 1)
       )
@@ -413,11 +427,11 @@ export function baselineRule({
           it.rect.top < head.rect.bottom
         );
       });
-      if (line) line.push(it);
+      if (line !== undefined) line.push(it);
       else lines.push([it]);
     }
     for (const [head, ...rest] of lines) {
-      if (!head) continue;
+      if (head === undefined) continue;
       for (const it of rest) {
         const offset = Math.round((it.baseline - head.baseline) * 100) / 100;
         if (debug || Math.abs(offset) > tolerance)
@@ -451,23 +465,30 @@ export function baselineRule({
       (c) =>
         c !== mark && !c.matches(SKIP) && (c.textContent ?? "").trim() !== "",
     );
-    const t: Text | undefined = name ? texts(name, () => true)[0] : undefined;
-    const fs = t ? fragments(t) : [];
+    const t: Text | undefined =
+      name !== undefined ? texts(name, () => true)[0] : undefined;
+    const fs = t !== undefined ? fragments(t) : [];
     const f = fs.at(0);
     // A name that wraps: the mark goes with the whole block, not one line of it.
-    if (!f || fs.some((q) => Math.abs(q.rect.top - f.rect.top) > 1)) continue;
+    if (
+      f === undefined ||
+      fs.some((q) => Math.abs(q.rect.top - f.rect.top) > 1)
+    )
+      continue;
     // A mark with a letter sits by its letter: the letter on the name's baseline (docs/contributing/ui.md
     // "Baselines"), within `tolerance`. A mark without one (a picture) centers on the cap height.
-    const letter = [...mark.childNodes].length
-      ? (() => {
-          const w = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT);
-          for (let x = w.nextNode(); x; x = w.nextNode())
-            if (x instanceof Text && x.data.trim()) return x;
-          return null;
-        })()
-      : null;
-    const lf = letter && measured.has(letter) ? fragment(letter) : null;
-    if (lf) {
+    const letter =
+      mark.childNodes.length > 0
+        ? (() => {
+            const w = document.createTreeWalker(mark, NodeFilter.SHOW_TEXT);
+            for (let x = w.nextNode(); x !== null; x = w.nextNode())
+              if (x instanceof Text && x.data.trim() !== "") return x;
+            return null;
+          })()
+        : null;
+    const lf =
+      letter !== null && measured.has(letter) ? fragment(letter) : null;
+    if (lf !== null) {
       const offset = Math.round((lf.baseline - f.baseline) * 100) / 100;
       if (debug || Math.abs(offset) > tolerance)
         out.push({
@@ -497,15 +518,16 @@ export function baselineRule({
   // beside it. An icon with no text in its line (an icon-only button) has nothing to center on.
   const icons = [...root.querySelectorAll("svg")].filter(
     (svg) =>
-      !svg.parentElement?.closest("svg, .mark, .sr-only, [hidden]") &&
+      (svg.parentElement === null ||
+        svg.parentElement.closest("svg, .mark, .sr-only, [hidden]") === null) &&
       svg.getBoundingClientRect().height <= 24,
   );
   for (const box of [...root.querySelectorAll(BOXES), ...icons]) {
-    if (box.matches(BOXES) && box.closest(SKIP)) continue;
+    if (box.matches(BOXES) && box.closest(SKIP) !== null) continue;
     if (!shown(box)) continue;
     const b = box.getBoundingClientRect();
     const line = lineAround(box, b);
-    if (!line) continue;
+    if (line === null) continue;
     const offset =
       Math.round(
         ((b.top + b.bottom) / 2 - (line.baseline - capHeight(line.el) / 2)) *
@@ -534,10 +556,10 @@ export function marginsRule(): Margin[] {
     const parts: string[] = [];
     for (
       let e: Element | null = el;
-      e && e !== document.body && parts.length < 4;
+      e !== null && e !== document.body && parts.length < 4;
       e = e.parentElement
     ) {
-      if (e.id) {
+      if (e.id !== "") {
         parts.unshift(`${e.tagName.toLowerCase()}#${e.id}`);
         break;
       }
@@ -551,6 +573,11 @@ export function marginsRule(): Margin[] {
     }
     return parts.join(" > ");
   };
+  // A computed length in px, 0 where it isn't a number ("normal", "auto").
+  const px = (v: string): number => {
+    const n = parseFloat(v);
+    return Number.isNaN(n) ? 0 : n;
+  };
   const out: Margin[] = [];
   for (const parent of document.body.querySelectorAll("*")) {
     const s = getComputedStyle(parent);
@@ -558,8 +585,8 @@ export function marginsRule(): Margin[] {
       grid = /grid$/.test(s.display);
     if (!flex && !grid) continue;
     const column = grid || s.flexDirection.startsWith("column");
-    const gap = parseFloat(column ? s.rowGap : s.columnGap) || 0;
-    if (!gap) continue;
+    const gap = px(column ? s.rowGap : s.columnGap);
+    if (gap === 0) continue;
     const kids = [...parent.children].filter((k) => {
       const c = getComputedStyle(k);
       return (
@@ -570,12 +597,9 @@ export function marginsRule(): Margin[] {
     });
     kids.forEach((k, i) => {
       const c = getComputedStyle(k);
-      const before =
-        i > 0 ? parseFloat(column ? c.marginTop : c.marginLeft) || 0 : 0;
+      const before = i > 0 ? px(column ? c.marginTop : c.marginLeft) : 0;
       const after =
-        i < kids.length - 1
-          ? parseFloat(column ? c.marginBottom : c.marginRight) || 0
-          : 0;
+        i < kids.length - 1 ? px(column ? c.marginBottom : c.marginRight) : 0;
       const m = Math.max(before, after);
       if (m > 0)
         out.push({
@@ -655,9 +679,9 @@ export function insetRule({ tolerance = 0.5 } = {}): Inset[] {
       acceptNode: (t) =>
         (t.nodeValue ?? "").trim() !== "" &&
         t.parentElement !== null &&
-        !t.parentElement.closest(
+        t.parentElement.closest(
           ".sr-only, svg, .mark, [aria-hidden='true'], .swatch",
-        )
+        ) === null
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_REJECT,
     });

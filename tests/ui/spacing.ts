@@ -181,5 +181,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(
     `\nspacing: ${flags.length} declaration${flags.length === 1 ? "" : "s"} off the levels, in ${byFile.size} files${args.has("--strict") ? "" : " (report only)"}`,
   );
-  if (args.has("--strict") && flags.length) process.exit(1);
+  if (args.has("--strict") && flags.length > 0) process.exit(1);
 }

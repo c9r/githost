@@ -22,11 +22,16 @@ import { startFakeRunner } from "../api/fake-runner.ts";
 import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.ts";
 
+/** The environment variable `k`, or `fallback` where it's unset or empty. */
+const envOr = (k: string, fallback: string): string => {
+  const v = process.env[k] ?? "";
+  return v !== "" ? v : fallback;
+};
 // --serve: PORT if given (and free), else a free port; without --serve, the host already at PORT.
 const PORT = process.argv.includes("--serve")
   ? await servePort()
-  : Number(process.env.PORT || 8795);
-const TOKEN = process.env.ACCEPTANCE_TOKEN || "web-test-token";
+  : Number(envOr("PORT", "8795"));
+const TOKEN = envOr("ACCEPTANCE_TOKEN", "web-test-token");
 const BASE = `http://127.0.0.1:${PORT}`;
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(join(tmpdir(), "githost-web-"));
@@ -75,7 +80,7 @@ async function check(name: string, fn: () => void | Promise<void>) {
     console.log(`FAIL ${name}: ${(e as Error).message}`);
   }
 }
-function expect(c: unknown, msg: string): asserts c {
+function expect(c: boolean, msg: string): asserts c {
   if (!c) throw new Error(msg);
 }
 /** `v`, which the test needs to be there (a list's first item, a regex capture, a map's entry): missing fails the check. */
@@ -97,7 +102,7 @@ function sh(
         args,
         { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env } },
         (err, stdout, stderr) =>
-          resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr }),
+          resolve({ code: err !== null ? (err.code ?? 1) : 0, stdout, stderr }),
       ),
   );
 }
@@ -108,26 +113,29 @@ async function git(cwd: string, ...args: string[]) {
     GIT_COMMITTER_NAME: "Builder Bot",
     GIT_COMMITTER_EMAIL: "builder@agents.example",
   });
-  if (r.code) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
 async function api<T = unknown>(
   method: string,
   path: string,
-  { auth = `Bearer ${TOKEN}`, body }: { auth?: string; body?: unknown } = {},
+  {
+    auth = `Bearer ${TOKEN}`,
+    body,
+  }: { auth?: string | undefined; body?: object | undefined } = {},
 ): Promise<T> {
   const res = await fetch(BASE + path, {
     method,
     headers: {
       authorization: auth,
-      ...(body ? { "content-type": "application/json" } : {}),
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: body ? JSON.stringify(body) : null,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   if (res.status >= 300)
     throw new Error(`${method} ${path} → ${res.status} ${text}`);
-  return (text ? JSON.parse(text) : null) as T;
+  return (text !== "" ? JSON.parse(text) : null) as T;
 }
 
 /** A page the browser client fetched: status, redirect target, cookie it set, body. */
@@ -143,11 +151,17 @@ function browser() {
   let cookie = "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   const store = (res: Response) => {
-    const c = res.headers.get("set-cookie");
-    const m = c && /githost_session=([^;]*)/.exec(c);
-    if (m) cookie = m[1] ? `githost_session=${m[1]}` : "";
-    const bm = c && /githost_bookmark=([^;]*)/.exec(c);
-    if (bm) bookmark = bm[1] ? `githost_bookmark=${bm[1]}` : "";
+    const c = res.headers.get("set-cookie") ?? "";
+    const m = /githost_session=([^;]*)/.exec(c);
+    if (m !== null) {
+      const v = m[1] ?? "";
+      cookie = v !== "" ? `githost_session=${v}` : "";
+    }
+    const bm = /githost_bookmark=([^;]*)/.exec(c);
+    if (bm !== null) {
+      const v = bm[1] ?? "";
+      bookmark = v !== "" ? `githost_bookmark=${v}` : "";
+    }
   };
   const jar = () => [cookie, bookmark].filter(Boolean).join("; ");
   return {
@@ -159,7 +173,7 @@ function browser() {
     },
     async get(path: string): Promise<Page> {
       const res = await fetch(BASE + path, {
-        headers: jar() ? { cookie: jar() } : {},
+        headers: jar() !== "" ? { cookie: jar() } : {},
         redirect: "manual",
       });
       budget.record("GET", path, res);
@@ -178,7 +192,7 @@ function browser() {
         headers: {
           origin: BASE,
           "content-type": "application/x-www-form-urlencoded",
-          ...(jar() ? { cookie: jar() } : {}),
+          ...(jar() !== "" ? { cookie: jar() } : {}),
         },
         redirect: "manual",
       });
@@ -368,13 +382,13 @@ const child = process.argv.includes("--serve") ? await serve() : null;
 // returns (MODEL.md §5): wait for it to catch up before reading pages built from it.
 async function until<T>(
   f: () => Promise<T>,
-  okf: (v: T) => unknown,
+  okf: (v: T) => boolean,
   what = "index",
 ): Promise<T> {
   const t = Date.now();
   for (;;) {
     const v = await f().catch(() => null);
-    if (v && okf(v)) return v;
+    if (v !== null && okf(v)) return v;
     if (Date.now() - t > 15_000)
       throw new Error(`${what}: not caught up after 15 s`);
     await new Promise((r) => setTimeout(r, 25));
@@ -383,7 +397,7 @@ async function until<T>(
 
 const stop = () => {
   runner.close();
-  if (child)
+  if (child !== null)
     try {
       process.kill(-child.pid!, "SIGTERM");
     } catch {}
@@ -456,7 +470,7 @@ try {
   const r1 = pulls.find((r) => r.title === "Describe the parser");
   const r2 = pulls.find((r) => r.title !== "Describe the parser");
   expect(
-    r1 && r2,
+    r1 !== undefined && r2 !== undefined,
     `two pull requests seeded, got ${JSON.stringify(pulls.map((r) => r.title))}`,
   );
   const commits = await api<{ oid: string }[]>(
@@ -612,18 +626,16 @@ try {
         home.html,
       )?.[1];
       expect(island !== undefined, "no header island on /docs");
-      if (island !== undefined) {
-        // Unrecorded here: the audit keys a URL's cost by the URL, and signed in it costs the
-        // shell's two calls (recorded after sign-in, below).
-        const h = await fetch(BASE + island);
-        expect(
-          h.status === 200 &&
-            /Sign in/.test(await h.text()) &&
-            h.headers.get("x-githost-web-subrequests") === "0",
-          `island signed out: ${h.status}`,
-        );
-        docsIsland = island;
-      }
+      // Unrecorded here: the audit keys a URL's cost by the URL, and signed in it costs the
+      // shell's two calls (recorded after sign-in, below).
+      const h = await fetch(BASE + island);
+      expect(
+        h.status === 200 &&
+          /Sign in/.test(await h.text()) &&
+          h.headers.get("x-githost-web-subrequests") === "0",
+        `island signed out: ${h.status}`,
+      );
+      docsIsland = island;
       const miss = await b.get("/docs/no-such-page");
       expect(
         miss.status === 404 && /No docs page at this address/.test(miss.html),
@@ -635,7 +647,7 @@ try {
   await check("sign-in refuses a wrong token", async () => {
     const r = await b.post("/signin", { name: "ada", token: "wrong" });
     expect(
-      r.status === 401 && !b.cookie,
+      r.status === 401 && b.cookie === "",
       `got ${r.status}, cookie ${b.cookie}`,
     );
   });
@@ -652,7 +664,7 @@ try {
         `got ${r.status} ${r.location}`,
       );
       expect(
-        b.cookie && !b.cookie.includes(ada.token),
+        b.cookie !== "" && !b.cookie.includes(ada.token),
         "session cookie set, and it isn't the long-lived token",
       );
     },
@@ -903,8 +915,9 @@ try {
         const p = new URL(r.html_url).pathname;
         const page = await b.get(p);
         expect(page.status === 200, `${p}: ${page.status}`);
+        const name = r.name ?? "";
         expect(
-          page.html.includes(r.name || r.tag_name),
+          page.html.includes(name !== "" ? name : r.tag_name),
           `${p}: names the release`,
         );
       }
@@ -914,7 +927,7 @@ try {
         /href="([^"]*\/releases\/download\/v1\.0\.0\/atlas-linux\.tar\.gz)"/.exec(
           one.html,
         )?.[1];
-      expect(href, "asset link to browser_download_url");
+      expect(href !== undefined, "asset link to browser_download_url");
       const dl = await fetch(BASE + href, {
         headers: { authorization: asBuilder },
       });
@@ -1024,7 +1037,7 @@ try {
       const v = await audit("/notifications", r.html);
       expect(v.length === 0, v.join("\n    "));
       const id = /name="id" value="([^"]+)"/.exec(r.html)?.[1];
-      expect(id, "no thread id in a form");
+      expect(id !== undefined, "no thread id in a form");
       const p = await b.post("/notifications", {
         action: "done",
         id,
@@ -1068,7 +1081,7 @@ try {
     });
     const text = await res.text();
     if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${text}`);
-    return (text ? JSON.parse(text) : null) as T;
+    return (text !== "" ? JSON.parse(text) : null) as T;
   };
   const ci = {} as CiSeed;
   await check("Actions: a run seeded through the runner contract", async () => {
@@ -1215,7 +1228,8 @@ try {
       "no Actions tab",
     );
   });
-  for (const [path, texts] of ci.done ? ciPages() : []) {
+  // `ci` is filled in (Object.assign) only once its seeding check passes: presence, read with `in`.
+  for (const [path, texts] of "done" in ci ? ciPages() : []) {
     await check(`page ${path} renders CI and is axe-clean`, async () => {
       const r = await b.get(path);
       expect(r.status === 200, `status ${r.status} ${r.location ?? ""}`);
@@ -1246,7 +1260,7 @@ try {
       expect(
         new URL(p.location!, BASE).searchParams
           .get("failed")
-          ?.includes("aren't allowed"),
+          ?.includes("aren't allowed") === true,
         `reader re-ran: ${p.location}`,
       );
     },
@@ -1262,7 +1276,7 @@ try {
       expect(
         new URL(p.location!, BASE).searchParams
           .get("done")
-          ?.includes("Re-running the failed jobs"),
+          ?.includes("Re-running the failed jobs") === true,
         `rerun: ${p.location}`,
       );
       const d = runner.dispatches.at(-1);
@@ -1279,7 +1293,7 @@ try {
       expect(
         new URL(c.location!, BASE).searchParams
           .get("done")
-          ?.includes("Canceling"),
+          ?.includes("Canceling") === true,
         `cancel: ${c.location}`,
       );
       expect(
@@ -1326,13 +1340,13 @@ try {
       let d: Dispatch | undefined;
       for (
         const t0 = Date.now();
-        Date.now() - t0 < 30_000 && !d;
+        Date.now() - t0 < 30_000 && d === undefined;
         await new Promise((r) => setTimeout(r, 250))
       )
         d = runner.dispatches
           .slice(before)
           .find((x) => x.event === "pull_request" && x.sha === head);
-      expect(d, "the fork's pull request reached the runner");
+      expect(d !== undefined, "the fork's pull request reached the runner");
       const held = await internal<{
         cancelled: boolean;
         approval: string;
@@ -1384,7 +1398,7 @@ try {
       expect(
         new URL(refused.location!, BASE).searchParams
           .get("failed")
-          ?.includes("aren't allowed"),
+          ?.includes("aren't allowed") === true,
         `reader approved: ${refused.location}`,
       );
       // The PR's button posts to the run page, which approves and comes back to the run.
@@ -1393,7 +1407,7 @@ try {
       expect(
         new URL(ok.location!, BASE).searchParams
           .get("done")
-          ?.includes("Approved"),
+          ?.includes("Approved") === true,
         `approve: ${ok.location}`,
       );
       expect(
@@ -1486,7 +1500,7 @@ try {
               "GET",
               "/api/v3/search/index/critic/atlas-fork",
             )
-          ).indexed
+          ).indexed !== null
         )
           break;
         expect(Date.now() - t < 60_000, "critic/atlas-fork never indexed");
@@ -1676,14 +1690,15 @@ try {
   await check(
     "in a real browser: every page fits 390px and is axe-clean in light and dark",
     async () => {
-      if (!process.env.PROGRAM_BROWSER)
+      const programBrowser = envOr("PROGRAM_BROWSER", "");
+      if (programBrowser === "")
         return console.log(
           "SKIP real-browser checks: $PROGRAM_BROWSER is not set",
         );
       const { chromium } = createRequire(join(root, "package.json"))(
         "playwright-core",
       ) as typeof import("playwright-core");
-      const chrome = await chromium.connectOverCDP(process.env.PROGRAM_BROWSER);
+      const chrome = await chromium.connectOverCDP(programBrowser);
       const bad: string[] = [];
       const schemes: [number, "light" | "dark"][] = [
         [390, "light"],
@@ -1746,18 +1761,20 @@ try {
             await page.keyboard.press("Tab");
             const f = await page.evaluate(() => {
               const el = document.activeElement;
-              if (!el || el === document.body) return null;
+              if (el === null || el === document.body) return null;
               const cs = getComputedStyle(el);
               const ring =
                 (cs.outlineStyle !== "none" &&
                   parseFloat(cs.outlineWidth) > 0) ||
                 cs.boxShadow !== "none";
+              const label = el.getAttribute("aria-label") ?? "";
+              const name = label !== "" ? label : (el.textContent ?? "");
               return {
                 ring,
-                what: `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""} "${(el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30)}"`,
+                what: `${el.tagName.toLowerCase()}${el.id !== "" ? "#" + el.id : ""} "${name.trim().slice(0, 30)}"`,
               };
             });
-            if (f && !f.ring)
+            if (f !== null && !f.ring)
               bad.push(
                 `/acceptance/atlas ${colorScheme} ${width}: Tab ${i + 1} reaches ${f.what} with no focus ring`,
               );
@@ -1801,7 +1818,11 @@ try {
               };
               // The fill: the button's own background, or the first opaque one behind it.
               let bg: number[] | null = null;
-              for (let n: PageNode | null = e; n && !bg; n = n.parentElement) {
+              for (
+                let n: PageNode | null = e;
+                n !== null && bg === null;
+                n = n.parentElement
+              ) {
                 const c = rgb(getComputedStyle(n).backgroundColor);
                 if (c.length === 3 || (c[3] ?? 0) > 0) bg = c;
               }
@@ -2316,7 +2337,7 @@ try {
       const own = ids.find((x) => x.who === "ada");
       const bot = ids.find((x) => x.who === "ada-bot");
       expect(
-        own && bot,
+        own !== undefined && bot !== undefined,
         `the forms don't carry both invitations: ${JSON.stringify(ids)}`,
       );
       const acc = await b.post("/rhea/invited/invitations", {
@@ -2427,6 +2448,9 @@ try {
 
   const page = `/acceptance/atlas/pull/${r1.number}`;
   const outcome = (r: Page) => new URL(r.location!, BASE).searchParams;
+  /** The redirect's `done` or `failed` message, "" where there is none. */
+  const said = (r: Page, key: "done" | "failed"): string =>
+    outcome(r).get(key) ?? "";
 
   await check(
     "comment through the UI reaches the review and the author's feed",
@@ -2435,7 +2459,7 @@ try {
         action: "comment",
         body: "Mention RFC 4180 too.",
       });
-      expect(outcome(r).get("done"), `no success: ${r.location}`);
+      expect(said(r, "done") !== "", `no success: ${r.location}`);
       const cs = await api<Comment[]>(
         "GET",
         `/api/repos/atlas/issues/${r1.number}/comments`,
@@ -2469,7 +2493,7 @@ try {
   await check("reject, then approve, through the UI", async () => {
     let r = await b.post(page, { action: "reject" });
     expect(
-      outcome(r).get("failed")?.includes("Requesting changes takes a note"),
+      said(r, "failed").includes("Requesting changes takes a note"),
       `a reject without a reason was accepted: ${r.location}`,
     );
     r = await b.post(page, {
@@ -2477,14 +2501,14 @@ try {
       verdict: "reject",
       body: "Not yet.",
     });
-    expect(outcome(r).get("done"), `reject failed: ${r.location}`);
+    expect(said(r, "done") !== "", `reject failed: ${r.location}`);
     expect(
       (await api<Pull>("GET", `/api/repos/atlas/pulls/${r1.number}`))
         .review_state === "rejected",
       "not rejected",
     );
     r = await b.post(page, { action: "approve" });
-    expect(outcome(r).get("done"), `approve failed: ${r.location}`);
+    expect(said(r, "done") !== "", `approve failed: ${r.location}`);
     expect(
       (await api<Pull>("GET", `/api/repos/atlas/pulls/${r1.number}`))
         .review_state === "approved",
@@ -2595,7 +2619,7 @@ try {
             "GET",
             `${MQV}/merge-queue?branch=main`,
           ),
-        (q) => q.entries[0]?.merge_group,
+        (q) => (q.entries[0]?.merge_group ?? null) !== null,
         "merge group built",
       );
       await api(
@@ -2628,7 +2652,7 @@ try {
     async () => {
       const p2 = `/acceptance/atlas/pull/${r2.number}`;
       const a = await b.post(p2, { action: "verdict", verdict: "approve" });
-      expect(outcome(a).get("done"), `approve failed: ${a.location}`);
+      expect(said(a, "done") !== "", `approve failed: ${a.location}`);
       const m = await b.post(p2, { action: "merge" });
       const d = await api<Pull>("GET", `/api/repos/atlas/pulls/${r2.number}`);
       expect(!d.merged, "conflicting review merged");
@@ -2661,7 +2685,7 @@ try {
         body: "This conflicts with main in README.md. Please rebase onto main and push a new revision.",
       });
       expect(
-        r.location!.startsWith("/?") && outcome(r).get("done"),
+        r.location!.startsWith("/?") && said(r, "done") !== "",
         `got ${r.location}`,
       );
       const cs = await api<Comment[]>(
@@ -2721,12 +2745,12 @@ try {
       const r3 = (
         await api<Pull[]>("GET", "/api/repos/atlas/pulls?state=all")
       ).find((r) => r.title === "Add dialect notes");
-      expect(r3, "third review not opened");
+      expect(r3 !== undefined, "third review not opened");
       const section = (html: string, id: string) =>
         html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
       // The Overview reads the review index, which events reach through a queue: poll until it shows
       // the expected state (or 15 s), then assert on the last page read.
-      const homeWhen = async (ok: (h: Page) => unknown) => {
+      const homeWhen = async (ok: (h: Page) => boolean) => {
         let last: Page | undefined;
         await until(
           async () => (last = await b.get("/")),
@@ -2743,7 +2767,7 @@ try {
         action: "comment",
         body: "Which other dialects?",
       });
-      expect(outcome(asked).get("done"), `comment failed: ${asked.location}`);
+      expect(said(asked, "done") !== "", `comment failed: ${asked.location}`);
       home = await homeWhen(
         (h: Page) =>
           !awaiting(h) &&
@@ -2822,7 +2846,7 @@ try {
           });
         const section = (html: string, id: string) =>
           html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-        const homeWhen = async (ok: (h: Page) => unknown) => {
+        const homeWhen = async (ok: (h: Page) => boolean) => {
           let last: Page | undefined;
           await until(
             async () => (last = await b.get("/")),
@@ -2869,7 +2893,7 @@ try {
         const n = (
           await api<Pull[]>("GET", `${A}/pulls?state=open&per_page=100`)
         ).find((p) => p.title === "Turn lint on")?.number;
-        expect(n, "the lint pull request");
+        expect(n !== undefined, "the lint pull request");
         const pr = await b.get(`/acceptance/atlas/pull/${n}`);
         expect(
           pr.html.includes("Ready to merge") &&
@@ -2904,7 +2928,7 @@ try {
         action: "comment",
         body: "Rebase onto main, please.",
       });
-      expect(outcome(p).get("done"), `comment failed: ${p.location}`);
+      expect(said(p, "done") !== "", `comment failed: ${p.location}`);
     },
   );
 
@@ -2914,18 +2938,18 @@ try {
       let r = await b.get(`/acceptance/atlas/reviews/${r2.number}`);
       expect(
         r.status === 301 &&
-          r.location?.endsWith(`/acceptance/atlas/pull/${r2.number}`),
+          r.location?.endsWith(`/acceptance/atlas/pull/${r2.number}`) === true,
         `got ${r.status} ${r.location}`,
       );
       r = await b.get("/reviews?state=all");
       expect(
-        r.status === 301 && r.location?.endsWith("/pulls?state=all"),
+        r.status === 301 && r.location?.endsWith("/pulls?state=all") === true,
         `got ${r.status} ${r.location}`,
       );
       r = await b.get("/acceptance/atlas/reviews?state=merged");
       expect(
         r.status === 301 &&
-          r.location?.endsWith("/acceptance/atlas/pulls?state=closed"),
+          r.location?.endsWith("/acceptance/atlas/pulls?state=closed") === true,
         `got ${r.status} ${r.location}`,
       );
       const res = await fetch(`${BASE}/acceptance/atlas/reviews/${r2.number}`, {
@@ -2942,7 +2966,7 @@ try {
         res.status === 308 &&
           res.headers
             .get("location")
-            ?.endsWith(`/acceptance/atlas/pull/${r2.number}`),
+            ?.endsWith(`/acceptance/atlas/pull/${r2.number}`) === true,
         `POST got ${res.status}`,
       );
     },
@@ -3168,17 +3192,17 @@ try {
         action: "comment",
         body: "Reproduced with RFC 4180 sample 6.",
       });
-      expect(outcome(r).get("done"), `comment: ${r.location}`);
+      expect(said(r, "done") !== "", `comment: ${r.location}`);
       r = await b.post(page, { action: "labels", label: "", new_label: "bug" });
-      expect(outcome(r).get("done"), `labels: ${r.location}`);
+      expect(said(r, "done") !== "", `labels: ${r.location}`);
       r = await b.post(page, { action: "assignees", assignee: "builder" });
-      expect(outcome(r).get("done"), `assign: ${r.location}`);
+      expect(said(r, "done") !== "", `assign: ${r.location}`);
       r = await b.post(page, {
         action: "react",
         target: `issue:${issueN}`,
         content: "eyes",
       });
-      expect(outcome(r).get("done"), `react: ${r.location}`);
+      expect(said(r, "done") !== "", `react: ${r.location}`);
       let i = await api<Issue>("GET", `/api/repos/atlas/issues/${issueN}`);
       expect(
         i.comments === 1 &&
@@ -3250,14 +3274,14 @@ try {
         side: "RIGHT",
         body: "Say which dialect.",
       });
-      expect(outcome(r).get("done"), `line comment: ${r.location}`);
+      expect(said(r, "done") !== "", `line comment: ${r.location}`);
       const cs = await api<Comment[]>(
         "GET",
         `/api/repos/atlas/pulls/${r2.number}/comments`,
       );
       const root = cs.find((c) => c.body === "Say which dialect.");
       expect(
-        root && root.path === "README.md" && root.line === 3,
+        root !== undefined && root.path === "README.md" && root.line === 3,
         `comment ${JSON.stringify(cs)}`,
       );
       r = await b.post(`/acceptance/atlas/pull/${r2.number}`, {
@@ -3265,7 +3289,7 @@ try {
         comment: String(root.id),
         body: "RFC 4180.",
       });
-      expect(outcome(r).get("done"), `reply: ${r.location}`);
+      expect(said(r, "done") !== "", `reply: ${r.location}`);
       const cs2 = await api<Comment[]>(
         "GET",
         `/api/repos/atlas/pulls/${r2.number}/comments`,
@@ -3301,14 +3325,14 @@ try {
         side: "RIGHT",
         body: "Say both.\n\n```suggestion\nA fast, quote-aware CSV toolkit.\n```",
       });
-      expect(outcome(r).get("done"), `suggestion: ${r.location}`);
+      expect(said(r, "done") !== "", `suggestion: ${r.location}`);
       const s = (
         await api<Comment[]>(
           "GET",
           `/api/repos/atlas/pulls/${r2.number}/comments`,
         )
-      ).find((c) => c.body.startsWith("Say both."))!;
-      expect(s, "suggestion comment not stored");
+      ).find((c) => c.body.startsWith("Say both."));
+      expect(s !== undefined, "suggestion comment not stored");
       const page = await b.get(`/acceptance/atlas/pull/${r2.number}`);
       expect(
         page.html.includes("Apply suggestion") &&
@@ -3323,7 +3347,7 @@ try {
         head: before.head.sha,
       });
       expect(
-        outcome(r).get("done")?.startsWith("Suggestion applied"),
+        said(r, "done").startsWith("Suggestion applied"),
         `apply: ${r.location}`,
       );
       const after = await api<Pull>(
@@ -3339,7 +3363,7 @@ try {
         changed.some(
           (f) =>
             f.filename === "README.md" &&
-            f.patch?.includes("+A fast, quote-aware CSV toolkit."),
+            f.patch?.includes("+A fast, quote-aware CSV toolkit.") === true,
         ),
         `files: ${JSON.stringify(changed.map((f) => f.patch))}`,
       );
@@ -3701,7 +3725,7 @@ try {
           "/api/repos/rec/record",
         ).catch(() => null);
         if (
-          s &&
+          s !== null &&
           !s.pending &&
           s.branches.some((x) => /project\/maps$/.test(x.name))
         )
@@ -3765,7 +3789,7 @@ try {
           activity: { subject: string }[];
         }>("GET", "/api/repos/rec/record").catch(() => null);
         if (
-          s &&
+          s !== null &&
           !s.pending &&
           s.activity.some((x) => x.subject === "status: tiles warm")
         )
@@ -3835,7 +3859,7 @@ try {
           "GET",
           "/api/repos/dec/record",
         ).catch(() => null);
-        if (s && !s.pending && s.decisions !== null) break;
+        if (s !== null && !s.pending && s.decisions !== null) break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
       const r = await b.get(page);
@@ -4069,7 +4093,7 @@ try {
         action: "comment",
         body: "Seen it too.",
       });
-      expect(outcome(p).get("done"), `reader comment: ${p.location}`);
+      expect(said(p, "done") !== "", `reader comment: ${p.location}`);
     },
   );
 
@@ -4098,7 +4122,7 @@ try {
       expect(v.length === 0, v.join("\n    "));
       const r = await b.post("/agents/critic", { action: "revoke" });
       expect(
-        outcome(r).get("done")?.includes("revoked"),
+        said(r, "done").includes("revoked"),
         `revoke failed: ${r.location}`,
       );
       // The revoke wrote the registry: its answer hands the browser the write's bookmark, briefly,
@@ -4132,7 +4156,10 @@ try {
           await res.text(),
         );
       const fresh = token?.[1] ?? token?.[2];
-      expect(res.status === 200 && fresh, `no new token shown (${res.status})`);
+      expect(
+        res.status === 200 && fresh !== undefined,
+        `no new token shown (${res.status})`,
+      );
       expect(
         (await lsRemote(fresh)).code === 0,
         "rotated token doesn't work for git",
@@ -4149,7 +4176,7 @@ try {
     let r = await client.get(path);
     for (
       let i = 0;
-      i < 3 && r.status >= 300 && r.status < 400 && r.location;
+      i < 3 && r.status >= 300 && r.status < 400 && r.location !== null;
       i++
     ) {
       const next = new URL(r.location, BASE);
@@ -4198,7 +4225,7 @@ try {
           "GET",
           `${v3}/actions/runs/${run.id}/jobs`,
         );
-        if (jobs.jobs.length) break;
+        if (jobs.jobs.length > 0) break;
       }
       const workflows = await api<{ workflows: HtmlUrl[] }>(
         "GET",
@@ -4432,7 +4459,7 @@ try {
           made.html,
         );
       const tok = secret?.[1] ?? secret?.[2];
-      expect(tok?.startsWith("ghp_"), "the new token isn't shown");
+      expect(tok?.startsWith("ghp_") === true, "the new token isn't shown");
       const as = (path: string) =>
         fetch(`${BASE}${path}`, {
           headers: { authorization: `Bearer ${tok}` },
@@ -4449,7 +4476,7 @@ try {
       const id = /confirm=revoke&amp;id=([^"&]+)/.exec(
         list.html.split("e2e-reader")[1] ?? "",
       )?.[1];
-      expect(id, "no Revoke for the token");
+      expect(id !== undefined, "no Revoke for the token");
       const c = await b.get(`/settings/tokens?confirm=revoke&id=${id}`);
       expect(c.html.includes("Yes, revoke it"), "no confirmation");
       const gone = await b.post("/settings/tokens", { action: "revoke", id });
@@ -4651,7 +4678,7 @@ try {
         rm.status === 303 && rm.location!.includes("done="),
         `remove: ${rm.status} ${rm.location}`,
       );
-      expect(!rowOf((await b.get(page)).html), "ada-bot is still listed");
+      expect(rowOf((await b.get(page)).html) === "", "ada-bot is still listed");
       const bad = await b.post(page, {
         action: "add",
         login: "nobody-here",
@@ -4874,7 +4901,10 @@ try {
       const secret = /id="new-token"[^>]*value="([^"]+)"/.exec(
         minted.html,
       )?.[1];
-      expect(secret, `no token minted for ada-helper: ${minted.status}`);
+      expect(
+        secret !== undefined,
+        `no token minted for ada-helper: ${minted.status}`,
+      );
       const hw = join(tmp, "helper-reach");
       await git(tmp, "init", "-q", "-b", "main", hw);
       writeFileSync(join(hw, "README.md"), "# helper-reach\n");
@@ -5088,7 +5118,7 @@ try {
       // The page itself, not the header (whose create menu offers "New agent" to everyone).
       const main = seen.html.split("<main")[1] ?? "";
       expect(
-        main &&
+        main !== "" &&
           !main.includes("New agent") &&
           !main.includes("Revoke…") &&
           !main.includes("Restore…") &&
@@ -5123,7 +5153,7 @@ try {
         ).some(
           (x) =>
             x.login === "critic-made" ||
-            (x.login === "guild-triage" && x.revoked),
+            (x.login === "guild-triage" && x.revoked === true),
         ),
         "a member changed guild's agents",
       );
@@ -5266,7 +5296,7 @@ try {
           Number(
             (
               await fetch(BASE + path, {
-                headers: cookie ? { cookie } : {},
+                headers: cookie !== "" ? { cookie } : {},
                 redirect: "manual",
               })
             ).headers.get("x-githost-web-subrequests"),
@@ -5351,7 +5381,7 @@ try {
       // limiter counts in fixed one-minute windows, so 80 views can straddle a boundary unlimited
       // (40 and 40); 130 put at least 65 in one window, as long as they take under a minute.
       let limited: Response | null = null;
-      for (let i = 0; i < 130 && !limited; i++) {
+      for (let i = 0; i < 130 && limited === null; i++) {
         const res = await fetch(BASE + R, {
           headers: { "cf-connecting-ip": `2001:db8:1:2::${i.toString(16)}` },
           redirect: "manual",
@@ -5364,8 +5394,8 @@ try {
         "130 views from one /64 in a minute weren't limited",
       );
       expect(
-        limited?.headers.get("retry-after") === "60",
-        `retry-after: ${limited?.headers.get("retry-after")}`,
+        limited.headers.get("retry-after") === "60",
+        `retry-after: ${limited.headers.get("retry-after")}`,
       );
     },
   );
@@ -5444,5 +5474,5 @@ try {
 } finally {
   stop();
 }
-console.log(failures ? `\n${failures} failed` : "\nall passed");
-process.exit(failures ? 1 : 0);
+console.log(failures > 0 ? `\n${failures} failed` : "\nall passed");
+process.exit(failures > 0 ? 1 : 0);
