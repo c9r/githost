@@ -91,14 +91,14 @@ const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
   .job-log summary {
     display: flex;
     align-items: baseline;
-    /* A tall target: its words share a baseline, and their line is centered in it. */
-    flex-wrap: wrap;
-    align-content: center;
     gap: var(--space-2);
     min-height: 2.5rem;
     padding: var(--space-2) var(--space-3);
     cursor: pointer;
     background: transparent;
+    /* A tall target with its words on one baseline: the padding puts their line in its middle.
+       No wrapping: a phone keeps the icon, words and count on one line. */
+    padding-block: max(var(--space-2), calc((2.5rem - 1lh) / 2));
   }
   .job-log summary > :global(.state-icon) { align-self: center; } /* a box among words: centered on them */
   .job-log summary:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }

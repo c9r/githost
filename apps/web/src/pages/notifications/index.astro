@@ -327,15 +327,15 @@ const unreadAll = recent.filter((t) => t.unread).length;
   .nt-nav a {
     display: flex;
     align-items: baseline;
-    /* A tall target: its words share a baseline, and their line is centered in it. */
-    flex-wrap: wrap;
-    align-content: center;
     gap: var(--space-2);
     min-height: 2rem;
     padding: 0 var(--space-2);
     color: var(--fg-default);
     font-size: var(--text-sm);
     text-decoration: none;
+    /* A tall target with its words on one baseline: the padding puts their line in its middle.
+       No wrapping: a phone keeps the icon, words and count on one line. */
+    padding-block: max(0px, calc((2rem - 1lh) / 2));
   }
   .nt-nav a > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
   .nt-nav a > span:first-of-type {
