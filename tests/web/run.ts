@@ -4288,8 +4288,8 @@ try {
       );
       const project = await b.get("/acceptance/brd/record/launch");
       expect(
-        pressed(project.html) === "false",
-        `the project page offers Watch for its folder on its branch: ${pressed(project.html)}`,
+        pressed(project.html) === "true",
+        `the project page is the same watch (its folder; it has no branch of its own): ${pressed(project.html)}`,
       );
       const list = await b.get("/settings/watching");
       expect(
