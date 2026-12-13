@@ -63,7 +63,7 @@ const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0,
   pageTitle={joining ? "Create your account" : "Sign in"}
   sub={joining ? `Continue with ${providers.length === 1 ? providers[0]!.name : "a provider"}: your account on ${instance} is made the first time you sign in.` : COPY.tagline}
 >
-  {back !== undefined && <p class="auth-back">Then back to <code>{back}</code></p>}
+  {back !== undefined && <p class="auth-back">Sign in to continue to <code>{back.replace(/^\//, "")}</code></p>}
   {error && <div id="signin-error"><Flash variant="danger" title="Couldn't sign in." focus>{error}</Flash></div>}
   {providers.length > 0 && (
     <ul class="auth-providers" aria-label="Sign in with">
