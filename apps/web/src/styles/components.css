@@ -429,6 +429,8 @@
 .underline-nav a:focus-visible {
   outline-offset: -2px;
   border-radius: 0;
+  /* The strip scrolls, so it clips anything outside a tab: the halo goes inside, under the ring. */
+  box-shadow: inset 0 0 0 calc(var(--focus-width) + 5px) color-mix(in oklab, var(--focus-color) 22%, transparent);
 }
 /* Reserve the bold width so the row doesn't shift when the current tab changes. */
 .underline-nav-label {

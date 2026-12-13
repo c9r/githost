@@ -54,6 +54,14 @@ a:is(:hover, :focus-visible) {
 :where(nav, table, aside, .list, .timeline, .who, .section-head, .menu-panel, h1, h2, h3, h4, .box, .panel, .repo-header, .filelist, .event) a:where(:not(:is(.markdown, .body-text) a)):where(:hover, :focus-visible) {
   color: var(--fg-accent);
 }
+/* A link that stands for an action among values (a summary's "View the raw log", "Browse the
+   tree") is a link, in clay, where its neighbors are ink. */
+a.link {
+  color: var(--fg-accent);
+}
+a.link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
 /* Inside sentences (feeds, timelines), weight tells a link from its text, not color alone. */
 .list a,
 .timeline a {
