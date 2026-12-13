@@ -372,6 +372,17 @@ try {
     }
     say(`serving ${BASE}`);
   }
+  /** The seed hands the host back to the real clock when its story ends, and pages are read at
+   * SEED_NOW, so anything the host records later (a pull request's mergeability, computed on a
+   * first visit) would read "in 12 d". Set the host's clock to SEED_NOW before each page (it
+   * advances in real time from there). A host served without the dev clock answers 404: no-op. */
+  const holdClock = async (): Promise<void> => {
+    await fetch(`${BASE}/api/dev/clock`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ at: SEED_NOW }),
+    });
+  };
   if (seedFile === "") {
     work = mkdtempSync(join(resolve(tmpdir()), "githost-ui-"));
     const env = { ...process.env, BASE, ACCEPTANCE_TOKEN: TOKEN, SEED_NOW };
@@ -392,6 +403,7 @@ try {
         admin: TOKEN,
         human: { name: demo.human, token: demo.token },
         runner,
+        holdClock: true,
       });
     writeFileSync(seedFile, JSON.stringify(demo));
     say("seeded");
@@ -507,6 +519,7 @@ try {
             const name = `${p.id}.${theme}.${width}`;
             const page = await (p.auth === false ? anon : ctx).newPage();
             try {
+              await holdClock();
               const res = await page.goto(BASE + p.path, { waitUntil: "load" });
               if (res?.status() !== (p.status ?? 200)) {
                 visual.push(
@@ -591,6 +604,7 @@ try {
                 // and fails only if that one differs too (a real change differs on every load).
                 if (!r.ok) {
                   const first = r.why;
+                  await holdClock();
                   await page.goto(BASE + p.path, { waitUntil: "load" });
                   await normalize(page, {
                     now: Date.parse(SEED_NOW),
@@ -651,6 +665,7 @@ try {
             if (p.auth === false) await ctx.clearCookies();
             const page = await ctx.newPage();
             try {
+              await holdClock();
               const res = await page.goto(BASE + p.path, { waitUntil: "load" });
               if (res?.status() !== (p.status ?? 200)) {
                 overflows.push(
