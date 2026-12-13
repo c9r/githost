@@ -289,11 +289,81 @@ export async function tokenChecks(h: Helpers) {
   );
 
   await check(
-    "tokens: a fine-grained token reads and acknowledges its own notifications, and still can't change the account",
+    "tokens: a fine-grained token sees and changes only its repositories' notifications; it still can't change the account",
     async () => {
-      const ft = await mint({ permissions: { issues: "write" } });
-      // Its own read state only (auth/can.ts "own-inbox"): each is 2xx, not 403.
+      // Two public repositories of tia's; ned opens an issue in each, naming tia: two threads.
+      const ned = await ok<Account>("POST", "/api/users", {
+        body: { login: `ned-${R}` },
+      });
+      const made = (name: string) =>
+        ok<Repo>("POST", "/api/repos", {
+          auth: bearer(tia),
+          body: { owner: tia.name, name, visibility: "public" },
+        });
+      const a = await made("scope-a");
+      const b = await made("scope-b");
+      const issue = async (r: Repo) =>
+        (
+          await ok<{ number: number }>(
+            "POST",
+            `${V}/repos/${r.full_name}/issues`,
+            {
+              auth: bearer(ned),
+              body: {
+                title: `for tia in ${r.full_name}`,
+                body: `@${tia.name} look`,
+              },
+            },
+          )
+        ).number;
+      const [na, nb] = [await issue(a), await issue(b)];
+      type T = { id: string; repository: { full_name: string } };
+      const threadIn = async (r: Repo) => {
+        for (let i = 0; i < 200; i++) {
+          const ts = await ok<T[]>("GET", `${V}/notifications?all=true`, {
+            auth: bearer(tia),
+          });
+          const t = ts.find((x) => x.repository.full_name === r.full_name);
+          if (t !== undefined) return t;
+          await new Promise((f) => setTimeout(f, 100));
+        }
+        throw new Error(`no thread for tia in ${r.full_name}`);
+      };
+      const [ta, tb] = [await threadIn(a), await threadIn(b)];
+      const ft = await mint({
+        repositories: [a.full_name],
+        permissions: { issues: "write" },
+      });
       const asFt = { auth: bearer(ft) };
+      const seen = await ok<T[]>("GET", `${V}/notifications?all=true`, asFt);
+      eq(
+        seen.map((x) => x.repository.full_name),
+        [a.full_name],
+        "the list: its repository's threads only",
+      );
+      eq(
+        (await ok<{ unread: number }>("GET", `${V}/notifications/count`, asFt))
+          .unread,
+        1,
+        "the count too",
+      );
+      // B's thread is as no thread: 404, never a 403 that says it exists.
+      for (const [m, path, body] of [
+        ["GET", `${V}/notifications/threads/${tb.id}`, undefined],
+        ["PATCH", `${V}/notifications/threads/${tb.id}`, undefined],
+        ["DELETE", `${V}/notifications/threads/${tb.id}`, undefined],
+        [
+          "POST",
+          `${V}/notifications/read`,
+          { repo: b.full_name, type: "Issue", number: nb },
+        ],
+      ] as const)
+        eq(
+          (await call(m, path, { ...asFt, body })).status,
+          404,
+          `${m} ${path}`,
+        );
+      // Its own: take, acknowledge, read, mark all (only A's).
       eq(
         (await call("GET", `${V}/notifications?wait=0`, asFt)).status,
         200,
@@ -314,18 +384,27 @@ export async function tokenChecks(h: Helpers) {
         (
           await call("POST", `${V}/notifications/read`, {
             ...asFt,
-            body: { repo: repo.full_name, type: "Issue", number: 1 },
+            body: { repo: a.full_name, type: "Issue", number: na },
           })
         ).status,
         204,
-        "read a subject",
+        "read A's subject",
       );
       eq(
         (await call("PUT", `${V}/notifications`, { ...asFt, body: {} })).status,
         202,
         "mark all read",
       );
-      // An account write is still refused.
+      const after = await ok<(T & { unread: boolean })[]>(
+        "GET",
+        `${V}/notifications?all=true`,
+        { auth: bearer(tia) },
+      );
+      eq(
+        [ta, tb].map((t) => after.find((x) => x.id === t.id)?.unread),
+        [false, true],
+        "B's thread untouched, still unread for tia's other credentials",
+      );
       eq(
         (
           await call("PATCH", `${V}/user`, {
