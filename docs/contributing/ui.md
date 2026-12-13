@@ -864,3 +864,39 @@ time bound.
 
 **When your change moves pixels on purpose** (tokens, components, a page): there is nothing to
 retake. Look at the pages it moves (`pnpm ui:shots`) and show them in your report.
+
+## The docs' screenshots (`pnpm docs:shots`)
+
+A docs page shows a page of the app with plain Markdown naming a page id from
+`scripts/ui-pages.ts`: `![The pull request page](../shots/pull-branch.webp)`. The images are
+generated, never made by hand. `pnpm docs:shots` serves and seeds githost, shoots every page the
+docs name (light and dark, 1440 and 390, the first screen of each), and writes them to
+`docs/shots/`. `docs/shots/shots.json` gives each shot's size, and `docs/shots/fingerprints.json`
+records the commit they were taken at.
+
+**Maintainer note: keeping them current.** A UI change can leave a docs screenshot showing the
+page as it was. Nothing fails when that happens, and no landing waits for it. Instead, whoever
+looks after the docs runs this after UI changes land, and as a release step:
+
+```sh
+pnpm docs:shots --stale
+```
+
+It shoots every page the docs name, but writes only the shots whose page changed, plus any that
+are missing. The diff it leaves is exactly the stale shots. It prints the commit message to use,
+`Docs shots: retaken for <commits>`, naming the `apps/web` commits since the last retake. Commit
+`docs/shots` with that message, on its own. When nothing changed, it says so and writes nothing.
+
+How it tells what changed: every page is seeded and read at a fixed time (`SEED_NOW`), with the
+local server's address shown as `githost.example`, so the same commit draws the same shots. For
+each first screen it records a fingerprint: every visible element's text, box and drawing styles
+(`tests/ui/settle.ts`). A shot is retaken when its fingerprint differs from the one in
+`fingerprints.json`. Pixels aren't compared, so anti-aliasing doesn't count as a change. Nor does
+the wording of a relative time ("2 min ago"): the host's clock runs on while the seed works, so it
+can differ by a minute between two runs of the same commit. After changing how the shots are taken
+(`scripts/docs-shots.ts`, `ui-shots.ts --docs`, `tests/ui/settle.ts`), retake them all, without
+`--stale`.
+
+Without `--stale`, `pnpm docs:shots` retakes every shot. `pnpm docs:shots --check` shoots nothing.
+It fails when a page names a shot that isn't a page id, or one with a cut missing (the /docs build
+fails on those too).

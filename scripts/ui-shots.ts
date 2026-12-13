@@ -7,6 +7,10 @@
 // <program>/ui-review/<githost-sha>/ with an index.md. Each image is one screencast frame
 // (tests/ui/capture.ts) with a caption band on top: the page, the githost commit, day or night, and
 // the width, so an image read on its own says what it is.
+// --docs (scripts/docs-shots.ts): the docs' illustrations. No caption band; each page read at the
+// seed's SEED_NOW (required) with the serve's port as githost.example (tests/ui/settle.ts), and its
+// first screen fingerprinted into <out>/fingerprints.json, keyed "<id>.<theme>.<width>" (what was
+// hashed beside each PNG, as <id>.<theme>.<width>.fp.txt).
 // --readme: just the README's seven images (docs/screenshots/*.webp), with no caption band (they
 // are the product shown to the world), and the commit the README's text names. Nothing else is shot.
 //
@@ -66,6 +70,12 @@ interface Capture {
 }
 const captureModule = "../tests/ui/capture.ts";
 const { capture, captures }: Capture = await import(captureModule);
+// tests/ui/settle.ts, for --docs, the same way.
+interface Settle {
+  settle: (page: Page, now: number) => Promise<void>;
+  fingerprint: (page: Page) => Promise<{ digest: string; lines: string }>;
+}
+const settleModule = "../tests/ui/settle.ts";
 
 // What page.evaluate() callbacks run against: the page's own globals (this tsconfig has no DOM lib).
 interface PageElement {
@@ -130,6 +140,17 @@ const ONLY = opt("--only")?.split(",");
 const STATES_ONLY = flag("--states");
 // --readme: the README's images alone (README_SHOTS), written to docs/screenshots/.
 const README = flag("--readme");
+const DOCS = flag("--docs");
+const seedNow = process.env.SEED_NOW;
+if (DOCS && seedNow === undefined) {
+  console.error("--docs reads the pages at the seed's now: set SEED_NOW");
+  process.exit(2);
+}
+const docsPage: Settle | undefined = DOCS
+  ? await import(settleModule)
+  : undefined;
+/** --docs: each shot's first-screen fingerprint. */
+const prints: Record<string, string> = {};
 // Shots taken at once (each in its own browser context and window).
 const WORKERS = Number(opt("--workers") ?? "4");
 const ROWS_ONLY = flag("--rows");
@@ -570,6 +591,7 @@ try {
         admin: TOKEN,
         human: { name: demo.human, token: demo.token },
         runner,
+        holdClock: DOCS,
       });
       writeFileSync(seedFile, JSON.stringify(demo, null, 2));
     }
@@ -680,14 +702,25 @@ try {
           content:
             "html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } * { caret-color: transparent !important; }",
         });
-        // The README's images are the product shown to the world: no band (review shots only).
-        const above = README
-          ? undefined
-          : await captionBand(width, [
-              s.title,
-              `githost ${onMain ? "main " : ""}${sha.slice(0, 7)}${dirty ? " with uncommitted changes" : ""} · ${theme === "dark" ? "night" : "day"} · ${width} wide at 1x${s.focus !== undefined ? " · the first screen, focused" : " · full page"}`,
-              s.path,
-            ]);
+        if (docsPage !== undefined && seedNow !== undefined) {
+          await docsPage.settle(page, Date.parse(seedNow));
+          const fp = await docsPage.fingerprint(page);
+          prints[`${s.id}.${theme}.${width}`] = fp.digest;
+          writeFileSync(
+            join(out, `${s.id}.${theme}.${width}.fp.txt`),
+            fp.lines,
+          );
+        }
+        // The README's and the docs' images are the product shown to the world: no band (review
+        // shots only).
+        const above =
+          README || DOCS
+            ? undefined
+            : await captionBand(width, [
+                s.title,
+                `githost ${onMain ? "main " : ""}${sha.slice(0, 7)}${dirty ? " with uncommitted changes" : ""} · ${theme === "dark" ? "night" : "day"} · ${width} wide at 1x${s.focus !== undefined ? " · the first screen, focused" : " · full page"}`,
+                s.path,
+              ]);
         writeFileSync(
           join(out, `${s.id}.${theme}.${width}.png`),
           await capture(page, { full: s.focus === undefined, above }),
@@ -712,6 +745,11 @@ try {
         }
       }),
     );
+    if (DOCS)
+      writeFileSync(
+        join(out, "fingerprints.json"),
+        `${JSON.stringify(prints, null, 2)}\n`,
+      );
     if (README) await readmeImages(out, sha);
     else if (taken > 0) {
       writeReadme(out, list, sha, dirty);

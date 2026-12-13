@@ -553,12 +553,14 @@ commit(
 );
 // A record repository (docs/api/record.md "The record summary"): .githost/config names its places, so it
 // has a Record home. A status with a "For you" section, a plan with front matter, two
-// projects (one with its project/ branch) and a long notebook, for the Record home and reading pages.
+// projects (one with its project/ branch) and a long notebook, for the Record home and reading pages,
+// and a decision asking rhea (docs/program/decisions.md), for the decision page.
 // Here in the story's order, 9 and 8 hours ago, so its pushes sit in the feeds by time like the rest.
 {
   await api("POST", "/api/repos", {
     name: "orbit",
-    writers: ["planner", "builder-7", "ines"],
+    // rhea writes too: a decision's buttons are for someone it asks who can write.
+    writers: ["planner", "builder-7", "ines", "rhea"],
     readers: ["auditor"],
   });
   const O = join(WORK, "orbit");
@@ -570,17 +572,19 @@ commit(
     "Start the orbit program's record",
     {
       ".githost/config":
-        "status: STATUS.md\nplan: PLAN.md\nbranch: project/{name}\n",
+        "status: STATUS.md\nplan: PLAN.md\nbranch: project/{name}\ndecisions: decisions/\n",
       "PLAN.md":
         "---\ntitle: Orbit plan\nowner: ines\nupdated: 2026-11-28\n---\n\n# Orbit: the plan\n\nRoute every delivery in under a second, from one geocoder the whole fleet trusts.\n\n## Order\n\n1. Geocoding answers forward and reverse lookups.\n2. Billing reads regions from geocoding, not its own table.\n",
       "STATUS.md":
-        "# Status\n\nOrbit routes deliveries for the fleet. Geocoding is live behind the routing agents; billing moves onto it next.\n\n## For you\n\n- Choose the billing cutover week: 49 or 50. Both are ready.\n- Approve the map data license renewal before December 15.\n\n## In flight\n\n- **geocoding (builder-7):** reverse lookups, nearest named place within 2 km.\n- **billing (planner):** regions from geocoding.\n",
+        "# Status\n\nOrbit routes deliveries for the fleet. Geocoding is live behind the routing agents; billing moves onto it next.\n\n## For you\n\n- Approve the map data license renewal before December 15.\n\n## In flight\n\n- **geocoding (builder-7):** reverse lookups, nearest named place within 2 km.\n- **billing (planner):** regions from geocoding.\n",
       "projects/geocoding/STATUS.md":
         "# Geocoding\n\n*builder-7, 2026-11-30*\n\nForward lookups are live at 38 ms p95; reverse lookups are in review.\n",
       "projects/geocoding/PLAN.md":
         "# Geocoding: reverse lookups, then diacritics\n\nNearest named place within 2 km, then fold diacritics before lookup.\n",
       "projects/billing/STATUS.md":
         "# Billing\n\nRegions still come from the legacy table; the move to geocoding starts after the cutover week is chosen.\n",
+      "decisions/billing-cutover.md":
+        "---\noptions: [week-49, week-50]\nrecommend: week-49\nfor: [rhea]\n---\n# Billing cutover: week 49 or week 50?\n\nBilling moves its regions from the legacy table onto geocoding. The mapping is written and tested, and either week works.\n\n## week-49\n\nCut over next week. Reverse lookups are still in review, but billing only uses forward lookups.\n\n## week-50\n\nWait a week, so reverse lookups land first and the fleet changes once.\n",
     },
     ago(5 * D),
   );
@@ -600,7 +604,7 @@ commit(
     "billing: status after the planning call",
     {
       "projects/billing/STATUS.md":
-        "# Billing\n\nRegions still come from the legacy table. The move to geocoding is planned for the cutover week ines chooses; the mapping is written and tested.\n",
+        "# Billing\n\nRegions still come from the legacy table. The move to geocoding is planned for the cutover week rhea chooses; the mapping is written and tested.\n",
     },
     ago(9 * H),
   );

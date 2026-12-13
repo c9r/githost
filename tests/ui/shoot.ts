@@ -37,9 +37,44 @@ export const THRESHOLD = 0;
 export const MAX_DIFF_PIXELS = 0;
 
 /**
- * Freeze what the seed can't: every <time> reads as it would at the seed's "now" (Time.astro's
- * relative(), copied), not at the wall clock's; `mask` selectors are painted over in a flat color;
- * `hide` selectors take no space (what only a scroll position shows, which a strip shot changes).
+ * Every relative <time> ("3 h ago") reads as it would at `now` rather than at the wall clock: the
+ * seed fixes when things happened (SEED_NOW), and this fixes when the page is read. Time.astro's
+ * relative(), copied, with its no-break spaces ("3\u00a0h ago", "in\u00a030\u00a0d"). Its "long" dates are already fixed by
+ * the seed, so they're left alone.
+ */
+export async function freezeTimes(page: Page, now: number): Promise<void> {
+  await page.evaluate((now) => {
+    const relative = (ms: number): string => {
+      const ahead = ms > now;
+      const s = Math.round(Math.abs(now - ms) / 1000);
+      if (s < 45) return "just now";
+      const say = (n: number, unit: string): string =>
+        ahead ? `in\u00a0${n}\u00a0${unit}` : `${n}\u00a0${unit} ago`;
+      const m = Math.round(s / 60);
+      if (m < 60) return say(m, "min");
+      const h = Math.round(m / 60);
+      if (h < 24) return say(h, "h");
+      const d = Math.round(h / 24);
+      if (d < 30) return say(d, "d");
+      return new Date(ms).toISOString().slice(0, 10);
+    };
+    for (const t of document.querySelectorAll("time[datetime]")) {
+      const at = Date.parse(t.getAttribute("datetime") ?? "");
+      // Only the relative ones: Time.astro's "long" dates are already fixed by the seed.
+      if (
+        !Number.isNaN(at) &&
+        /^(just now|\d+[ \u00a0](min|h|d) ago|in[ \u00a0]\d+[ \u00a0](min|h|d)|\d{4}-\d\d-\d\d)$/.test(
+          (t.textContent ?? "").trim(),
+        )
+      )
+        t.textContent = relative(at);
+    }
+  }, now);
+}
+
+/**
+ * Freeze what the seed can't: every relative <time> reads at the seed's "now" (freezeTimes);
+ * `mask` selectors are painted over in a flat color; `hide` selectors take no space (what only a scroll position shows, which a strip shot changes).
  * Also hides the caret and scrollbars, stops animations and transitions, and turns off font smoothing.
  */
 export async function normalize(
@@ -74,30 +109,9 @@ export async function normalize(
     await frame();
     await frame();
   });
+  await freezeTimes(page, now);
   await page.evaluate(
     ({ now, mask, hide }) => {
-      const relative = (ms: number): string => {
-        const s = Math.round((now - ms) / 1000);
-        if (s < 45) return "just now";
-        const m = Math.round(s / 60);
-        if (m < 60) return `${m} min ago`;
-        const h = Math.round(m / 60);
-        if (h < 24) return `${h} h ago`;
-        const d = Math.round(h / 24);
-        if (d < 30) return `${d} d ago`;
-        return new Date(ms).toISOString().slice(0, 10);
-      };
-      for (const t of document.querySelectorAll("time[datetime]")) {
-        const at = Date.parse(t.getAttribute("datetime") ?? "");
-        // Only the relative ones: Time.astro's "long" dates are already fixed by the seed.
-        if (
-          !Number.isNaN(at) &&
-          /^(just now|\d+ (min|h|d) ago|\d{4}-\d\d-\d\d)$/.test(
-            (t.textContent ?? "").trim(),
-          )
-        )
-          t.textContent = relative(at);
-      }
       // What the seed can't fix: the serve's port (clone URLs); ids of commits the host makes itself
       // (merges: their time is the host's, to the second); a running job's elapsed time, measured
       // from the seed's past against the wall clock (format.ts span(): always ≥ 10 h here); seconds in
