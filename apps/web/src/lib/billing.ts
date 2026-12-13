@@ -6,19 +6,38 @@ import type { Api } from "./api";
 /** The form actions BillingBox posts: `billing-checkout` (with `plan`) and `billing-portal`. */
 export const BILLING_ACTIONS = ["billing-checkout", "billing-portal"] as const;
 
-export const isBillingAction = (a: string): a is (typeof BILLING_ACTIONS)[number] => (BILLING_ACTIONS as readonly string[]).includes(a);
+export const isBillingAction = (
+  a: string,
+): a is (typeof BILLING_ACTIONS)[number] =>
+  (BILLING_ACTIONS as readonly string[]).includes(a);
 
 /** A Stripe URL to send the person to (Checkout or the customer portal). Throws ApiError on refusal. */
-export async function billingRedirect(api: Api, login: string, action: (typeof BILLING_ACTIONS)[number], form: FormData): Promise<string> {
+export async function billingRedirect(
+  api: Api,
+  login: string,
+  action: (typeof BILLING_ACTIONS)[number],
+  form: FormData,
+): Promise<string> {
   if (action === "billing-portal") return (await api.billing.portal(login)).url;
-  return (await api.billing.checkout(login, String(form.get("plan") ?? ""))).url;
+  return (await api.billing.checkout(login, String(form.get("plan") ?? "")))
+    .url;
 }
 
 /** What `?checkout=done|canceled` (Stripe's return) says, as the page's flash. */
-export function checkoutNote(url: URL): { kind: "ok" | "info"; text: string } | null {
+export function checkoutNote(
+  url: URL,
+): { kind: "ok" | "info"; text: string } | null {
   const c = url.searchParams.get("checkout");
-  if (c === "done") return { kind: "ok", text: "Thank you. Your plan changes as soon as Stripe confirms the payment, usually within a few seconds; reload to see it." };
-  if (c === "canceled") return { kind: "info", text: "Checkout was canceled, and nothing was charged." };
+  if (c === "done")
+    return {
+      kind: "ok",
+      text: "Thank you. Your plan changes as soon as Stripe confirms the payment, usually within a few seconds; reload to see it.",
+    };
+  if (c === "canceled")
+    return {
+      kind: "info",
+      text: "Checkout was canceled, and nothing was charged.",
+    };
   return null;
 }
 

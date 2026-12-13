@@ -51,17 +51,43 @@ export interface RetireState {
 /** `to`'s account as the Repo DO resolves its role (V2: grant and chain; memberships come from the owner there). */
 export function subjectOf(a: AccountInfo): Subject {
   return {
-    id: a.id, login: a.login, type: a.type === "Bot" ? "Bot" : "User", siteAdmin: a.siteAdmin, owner: a.owner, ownerId: a.ownerId, ownerType: a.ownerType,
-    orgs: {}, token: null, ...(a.type === "Bot" ? { grant: a.grant ?? null, chain: a.chain ?? [] } : {}),
+    id: a.id,
+    login: a.login,
+    type: a.type === "Bot" ? "Bot" : "User",
+    siteAdmin: a.siteAdmin,
+    owner: a.owner,
+    ownerId: a.ownerId,
+    ownerType: a.ownerType,
+    orgs: {},
+    token: null,
+    ...(a.type === "Bot"
+      ? { grant: a.grant ?? null, chain: a.chain ?? [] }
+      : {}),
   };
 }
 
 export const kindOf = (t: string): Kind => (t === "Bot" ? "agent" : "human");
 
 /** What the agent's page shows while a retirement runs (agents-tree.md "A cascade in progress is visible"). */
-export function cascadeOf(s: RetireState | null): { kind: "retire"; started_at: string; remaining: { phase: "children" | "work"; children_moved: number; items_handed: number } } | null {
+export function cascadeOf(s: RetireState | null): {
+  kind: "retire";
+  started_at: string;
+  remaining: {
+    phase: "children" | "work";
+    children_moved: number;
+    items_handed: number;
+  };
+} | null {
   if (!s || s.phase === "done") return null;
-  return { kind: "retire", started_at: new Date(s.started_at).toISOString(), remaining: { phase: s.phase, children_moved: s.children, items_handed: s.handed } };
+  return {
+    kind: "retire",
+    started_at: new Date(s.started_at).toISOString(),
+    remaining: {
+      phase: s.phase,
+      children_moved: s.children,
+      items_handed: s.handed,
+    },
+  };
 }
 
 /**
@@ -69,41 +95,82 @@ export function cascadeOf(s: RetireState | null): { kind: "retire"; started_at: 
  * `to` in its Repo DO. An item whose repository is gone or refuses is counted as seen and passed;
  * the alarm doesn't stall on it. Returns the page's results and the next cursor (null: done).
  */
-export async function handPage(env: Env, agent: { login: string }, s: RetireState): Promise<{ handed: number; unreached: number; seen: number; next: number | null }> {
-  if (!s.to || !s.toSubject) return { handed: 0, unreached: 0, seen: 0, next: null };
+export async function handPage(
+  env: Env,
+  agent: { login: string },
+  s: RetireState,
+): Promise<{
+  handed: number;
+  unreached: number;
+  seen: number;
+  next: number | null;
+}> {
+  if (!s.to || !s.toSubject)
+    return { handed: 0, unreached: 0, seen: 0, next: null };
   const to = s.toSubject;
-  const items: OpenWork[] = await inboxStub(env, agent.login).openWork(agent.login, Number(s.after) || 0, RETIRE_PAGE + 1);
+  const items: OpenWork[] = await inboxStub(env, agent.login).openWork(
+    agent.login,
+    Number(s.after) || 0,
+    RETIRE_PAGE + 1,
+  );
   const page = items.slice(0, RETIRE_PAGE);
   let handed = 0;
   let unreached = 0;
   for (const it of page) {
     const rn = parseRepo(it.repo.full_name);
     if (!rn) continue;
-    const actor = { repo: rn.handle, name: s.by.login, kind: kindOf(s.by.type), ...(s.by.id ? { id: s.by.id } : {}) };
+    const actor = {
+      repo: rn.handle,
+      name: s.by.login,
+      kind: kindOf(s.by.type),
+      ...(s.by.id ? { id: s.by.id } : {}),
+    };
     try {
-      const r = (await repoStub(env, rn.full).handBack(actor, it.number, { login: agent.login, kind: "agent" }, to)) as { ok: HandedBack } | { error: string; status: number };
+      const r = (await repoStub(env, rn.full).handBack(
+        actor,
+        it.number,
+        { login: agent.login, kind: "agent" },
+        to,
+      )) as { ok: HandedBack } | { error: string; status: number };
       const v = "ok" in r ? r.ok : undefined;
-      if (!v) console.error(`retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${"error" in r ? r.error : "?"}`);
+      if (!v)
+        console.error(
+          `retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${"error" in r ? r.error : "?"}`,
+        );
       else if (v.unreached) unreached++;
       else if (v.assigned || v.reviewer || v.authored || v.autoMerge) handed++;
     } catch (e) {
-      console.error(`retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${(e as Error).message}`);
+      console.error(
+        `retire ${agent.login}: ${it.repo.full_name}#${it.number}: ${(e as Error).message}`,
+      );
     }
   }
-  return { handed, unreached, seen: page.length, next: items.length > RETIRE_PAGE ? page[page.length - 1].id : null };
+  return {
+    handed,
+    unreached,
+    seen: page.length,
+    next: items.length > RETIRE_PAGE ? page[page.length - 1].id : null,
+  };
 }
 
 /** The notice the creator gets when the hand-back finishes (one thread, by its event id). */
 export function retireNotice(login: string, s: RetireState): string {
-  const work = s.handed === 1 ? "1 open item was" : `${s.handed} open items were`;
+  const work =
+    s.handed === 1 ? "1 open item was" : `${s.handed} open items were`;
   // No names: they're repositories the creator can't see.
-  const left = s.unreached ? `; ${s.unreached === 1 ? "1 item in a repository you can't reach was" : `${s.unreached} items in repositories you can't reach were`} left unassigned` : "";
-  const kids = s.children ? `; ${s.children === 1 ? "1 agent it made reports" : `${s.children} agents it made report`} to you now` : "";
+  const left = s.unreached
+    ? `; ${s.unreached === 1 ? "1 item in a repository you can't reach was" : `${s.unreached} items in repositories you can't reach were`} left unassigned`
+    : "";
+  const kids = s.children
+    ? `; ${s.children === 1 ? "1 agent it made reports" : `${s.children} agents it made report`} to you now`
+    : "";
   return `${login} was retired: ${work} handed to you${left}${kids}`;
 }
 
 /** A page of an account's own agents, from its own list (Account.childPage): logins, and the cursor for more; null while its list from before V2-2 is still filling. */
-export type ChildPage = (after: string) => Promise<{ logins: string[]; next: string | null } | null>;
+export type ChildPage = (
+  after: string,
+) => Promise<{ logins: string[]; next: string | null } | null>;
 
 /**
  * One page of children moving up: the retired agent's own agents (≤ RETIRE_PAGE) each get `to` as
@@ -111,7 +178,12 @@ export type ChildPage = (after: string) => Promise<{ logins: string[]; next: str
  * alarms), then the directory and the owner's list say so. D1 1 + ≤ RETIRE_PAGE Account +
  * Registry 1 + the owner's Account 1. Revoked children move too, so the creator can restore them.
  */
-export async function moveChildren(env: Env, agent: AccountInfo, s: RetireState, childPage: ChildPage): Promise<{ moved: number; logins: string[]; next: string | null }> {
+export async function moveChildren(
+  env: Env,
+  agent: AccountInfo,
+  s: RetireState,
+  childPage: ChildPage,
+): Promise<{ moved: number; logins: string[]; next: string | null }> {
   if (!s.to) return { moved: 0, logins: [], next: null };
   const page = await childPage(String(s.after ?? ""));
   if (!page) return { moved: 0, logins: [], next: String(s.after ?? "") };
@@ -119,9 +191,14 @@ export async function moveChildren(env: Env, agent: AccountInfo, s: RetireState,
   if (!logins.length) return { moved: 0, logins: [], next: null };
   // The retired agent's chain is [to, …to's chain]: its creator's chain is the rest.
   const toChain = agent.chain[0]?.id === s.to.id ? agent.chain.slice(1) : [];
-  const moved = (await Promise.all(logins.map((l) => accountStub(env, l).reparent(s.to!, toChain)))).filter(Boolean).length;
+  const moved = (
+    await Promise.all(
+      logins.map((l) => accountStub(env, l).reparent(s.to!, toChain)),
+    )
+  ).filter(Boolean).length;
   await registryWrite(env, (r) => r.setCreator(logins, s.to!.id));
-  if (agent.owner) await accountStub(env, agent.owner).setAgentsCreator(logins, s.to.login);
+  if (agent.owner)
+    await accountStub(env, agent.owner).setAgentsCreator(logins, s.to.login);
   return { moved, logins, next };
 }
 
@@ -130,11 +207,19 @@ export async function moveChildren(env: Env, agent: AccountInfo, s: RetireState,
  * [parent, …parent's chain], and its own agents follow on its alarm, down the tree a page at a
  * time. D1 1 + ≤ RETIRE_PAGE Account. Returns the next cursor (null: done).
  */
-export async function rechainPage(env: Env, parent: AccountInfo, after: string, childPage: ChildPage): Promise<string | null> {
+export async function rechainPage(
+  env: Env,
+  parent: AccountInfo,
+  after: string,
+  childPage: ChildPage,
+): Promise<string | null> {
   const page = await childPage(after);
   if (!page) return after;
   const { logins, next } = page;
-  const chain: ChainLink[] = [{ id: parent.id, login: parent.login, type: "Bot" }, ...parent.chain];
+  const chain: ChainLink[] = [
+    { id: parent.id, login: parent.login, type: "Bot" },
+    ...parent.chain,
+  ];
   await Promise.all(logins.map((l) => accountStub(env, l).restoreChain(chain)));
   return next;
 }

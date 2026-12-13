@@ -9,7 +9,10 @@
 // yet and keeps the alarm set for the earliest.
 
 /** Make sure the alarm fires by `at`: an earlier alarm stays, a later one moves up. */
-export async function alarmBy(storage: DurableObjectStorage, at: number): Promise<void> {
+export async function alarmBy(
+  storage: DurableObjectStorage,
+  at: number,
+): Promise<void> {
   const set = await storage.getAlarm();
   if (set === null || set > at) await storage.setAlarm(at);
 }
@@ -17,14 +20,21 @@ export async function alarmBy(storage: DurableObjectStorage, at: number): Promis
 // Due times live in `_retention`, made by each class's "retention" migration
 // (migrations/retention/0001-due.sql); a class that runs passes lists it.
 const dueOf = (sql: SqlStorage, pass: string): number | null =>
-  sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = ?", pass).toArray()[0]?.due ?? null;
+  sql
+    .exec<{ due: number }>("SELECT due FROM _retention WHERE pass = ?", pass)
+    .toArray()[0]?.due ?? null;
 
 /**
  * Run `pass` if it is due (or has never run), record when it's next due, and keep the alarm set
  * by then. A pass that throws is logged and tried again in a minute: an alarm must never be
  * left unset with rows still to expire.
  */
-export async function retain(storage: DurableObjectStorage, name: string, now: number, pass: (now: number) => number | null | Promise<number | null>): Promise<void> {
+export async function retain(
+  storage: DurableObjectStorage,
+  name: string,
+  now: number,
+  pass: (now: number) => number | null | Promise<number | null>,
+): Promise<void> {
   const sql = storage.sql;
   const due = dueOf(sql, name);
   if (due !== null && due > now) return alarmBy(storage, due);
@@ -37,7 +47,11 @@ export async function retain(storage: DurableObjectStorage, name: string, now: n
   }
   if (next === null) sql.exec("DELETE FROM _retention WHERE pass = ?", name);
   else {
-    sql.exec("INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)", name, next);
+    sql.exec(
+      "INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)",
+      name,
+      next,
+    );
     await alarmBy(storage, next);
   }
 }
@@ -46,10 +60,18 @@ export async function retain(storage: DurableObjectStorage, name: string, now: n
  * Say a pass will have work by `at` (a row was written that will expire then), unless it's
  * already due sooner. Cheap: one indexed read, and the alarm only when the due time moves up.
  */
-export async function retainBy(storage: DurableObjectStorage, name: string, at: number): Promise<void> {
+export async function retainBy(
+  storage: DurableObjectStorage,
+  name: string,
+  at: number,
+): Promise<void> {
   const due = dueOf(storage.sql, name);
   if (due !== null && due <= at) return;
-  storage.sql.exec("INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)", name, at);
+  storage.sql.exec(
+    "INSERT OR REPLACE INTO _retention (pass, due) VALUES (?, ?)",
+    name,
+    at,
+  );
   await alarmBy(storage, at);
 }
 
@@ -62,27 +84,59 @@ export async function retainBy(storage: DurableObjectStorage, name: string, at: 
  */
 export function prunePrefix(
   sql: SqlStorage,
-  o: { table: string; key: string; time: string; where?: string; args?: unknown[]; keepAbove?: number; cutoff: number; keepMs: number; page: number; now: number; before?: (through: number) => void },
+  o: {
+    table: string;
+    key: string;
+    time: string;
+    where?: string;
+    args?: unknown[];
+    keepAbove?: number;
+    cutoff: number;
+    keepMs: number;
+    page: number;
+    now: number;
+    before?: (through: number) => void;
+  },
 ): { through: number; next: number | null } {
   const where = o.where ? ` WHERE ${o.where}` : "";
   const args = o.args ?? [];
   const rows = sql
-    .exec<{ k: number; t: number }>(`SELECT ${o.key} AS k, ${o.time} AS t FROM ${o.table}${where} ORDER BY ${o.key} LIMIT ?`, ...args, o.page + 1)
+    .exec<{ k: number; t: number }>(
+      `SELECT ${o.key} AS k, ${o.time} AS t FROM ${o.table}${where} ORDER BY ${o.key} LIMIT ?`,
+      ...args,
+      o.page + 1,
+    )
     .toArray();
   let through = 0;
   let n = 0;
   for (const r of rows) {
-    if (n === o.page || r.t >= o.cutoff || (o.keepAbove !== undefined && r.k >= o.keepAbove)) break;
+    if (
+      n === o.page ||
+      r.t >= o.cutoff ||
+      (o.keepAbove !== undefined && r.k >= o.keepAbove)
+    )
+      break;
     through = r.k;
     n++;
   }
   // `before` writes what the deletes imply (a mirrored "gone through" mark) ahead of them, so a
   // copy that receives writes in order is never behind its own deletes.
   if (through) o.before?.(through);
-  if (through) sql.exec(`DELETE FROM ${o.table} WHERE ${o.key} <= ?${o.where ? ` AND ${o.where}` : ""}`, through, ...args);
+  if (through)
+    sql.exec(
+      `DELETE FROM ${o.table} WHERE ${o.key} <= ?${o.where ? ` AND ${o.where}` : ""}`,
+      through,
+      ...args,
+    );
   if (n === o.page) return { through, next: o.now };
   const rest = rows[n];
-  return { through, next: rest && (o.keepAbove === undefined || rest.k < o.keepAbove) ? rest.t + o.keepMs : null };
+  return {
+    through,
+    next:
+      rest && (o.keepAbove === undefined || rest.k < o.keepAbove)
+        ? rest.t + o.keepMs
+        : null,
+  };
 }
 
 /**
@@ -93,13 +147,30 @@ export function prunePrefix(
  */
 export function pruneByTime(
   sql: SqlStorage,
-  o: { table: string; time: string; where?: string; cutoff: number; keepMs: number; page: number; now: number },
+  o: {
+    table: string;
+    time: string;
+    where?: string;
+    cutoff: number;
+    keepMs: number;
+    page: number;
+    now: number;
+  },
 ): number | null {
   const and = o.where ? ` AND ${o.where}` : "";
   const gone = sql
-    .exec(`DELETE FROM ${o.table} WHERE rowid IN (SELECT rowid FROM ${o.table} WHERE ${o.time} < ?${and} ORDER BY ${o.time} LIMIT ?) RETURNING 1`, o.cutoff, o.page)
+    .exec(
+      `DELETE FROM ${o.table} WHERE rowid IN (SELECT rowid FROM ${o.table} WHERE ${o.time} < ?${and} ORDER BY ${o.time} LIMIT ?) RETURNING 1`,
+      o.cutoff,
+      o.page,
+    )
     .toArray().length;
   if (gone === o.page) return o.now;
-  const oldest = sql.exec<{ t: number | null }>(`SELECT ${o.time} AS t FROM ${o.table} WHERE ${o.time} IS NOT NULL${and} ORDER BY ${o.time} LIMIT 1`).toArray()[0]?.t ?? null;
+  const oldest =
+    sql
+      .exec<{ t: number | null }>(
+        `SELECT ${o.time} AS t FROM ${o.table} WHERE ${o.time} IS NOT NULL${and} ORDER BY ${o.time} LIMIT 1`,
+      )
+      .toArray()[0]?.t ?? null;
   return oldest === null ? null : oldest + o.keepMs;
 }

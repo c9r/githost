@@ -28,15 +28,38 @@ export interface NarrowRow {
 }
 
 /** One page of the walk from `after` (a repository handle, "" first): what narrowed, and the next cursor (null: done). */
-export async function narrowPage(env: Env, a: NarrowAgent, after: string): Promise<{ rows: NarrowRow[]; next: string | null }> {
+export async function narrowPage(
+  env: Env,
+  a: NarrowAgent,
+  after: string,
+): Promise<{ rows: NarrowRow[]; next: string | null }> {
   if (!a.ownerId || !a.chain.length) return { rows: [], next: null };
-  const page = await tenantStub(env, a.ownerId).repoPage({ name: a.login, admin: false, home: a.ownerId }, after, NARROW_PAGE + 1);
+  const page = await tenantStub(env, a.ownerId).repoPage(
+    { name: a.login, admin: false, home: a.ownerId },
+    after,
+    NARROW_PAGE + 1,
+  );
   const mine = page.slice(0, NARROW_PAGE);
   const links = a.chain.map((l) => l.login);
-  const base: Subject = { id: a.id, login: a.login, type: "Bot", siteAdmin: false, owner: a.owner, ownerId: a.ownerId, ownerType: a.ownerType, orgs: {}, token: null };
+  const base: Subject = {
+    id: a.id,
+    login: a.login,
+    type: "Bot",
+    siteAdmin: false,
+    owner: a.owner,
+    ownerId: a.ownerId,
+    ownerType: a.ownerType,
+    orgs: {},
+    token: null,
+  };
   const rows: NarrowRow[] = [];
   for (const r of mine) {
-    const { part, owner } = await repoStub(env, r.name).access(a.login, true, {}, links);
+    const { part, owner } = await repoStub(env, r.name).access(
+      a.login,
+      true,
+      {},
+      links,
+    );
     const { policy, orgs } = withOwner(part, owner, links);
     if (!policy) continue;
     const me: Subject = { ...base, orgs: orgs ?? {} };
@@ -44,15 +67,30 @@ export async function narrowPage(env: Env, a: NarrowAgent, after: string): Promi
     const now = roleOf({ ...me, chain: a.chain }, policy);
     if (!was || rank(now) >= rank(was)) continue;
     // Who caps it: the nearest link whose own role is the capped one.
-    const by = a.chain.find((_, i) => rank(roleOf({ ...me, chain: a.chain.slice(0, i + 1) }, policy)) === rank(now))?.login ?? a.chain[a.chain.length - 1].login;
+    const by =
+      a.chain.find(
+        (_, i) =>
+          rank(roleOf({ ...me, chain: a.chain.slice(0, i + 1) }, policy)) ===
+          rank(now),
+      )?.login ?? a.chain[a.chain.length - 1].login;
     rows.push({ repo: r.name, was, now, by });
   }
-  return { rows, next: page.length > NARROW_PAGE ? mine[mine.length - 1].name : null };
+  return {
+    rows,
+    next: page.length > NARROW_PAGE ? mine[mine.length - 1].name : null,
+  };
 }
 
 /** The one notice to the agent's person: what narrowed, the first few by name. */
-export function narrowNotice(agent: string, person: string, rows: { repo: string; was: Role; now: Role | null }[], total: number): string {
-  const shown = rows.slice(0, 3).map((r) => `${r.repo} (${r.was} → ${r.now ?? "no access"})`);
+export function narrowNotice(
+  agent: string,
+  person: string,
+  rows: { repo: string; was: Role; now: Role | null }[],
+  total: number,
+): string {
+  const shown = rows
+    .slice(0, 3)
+    .map((r) => `${r.repo} (${r.was} → ${r.now ?? "no access"})`);
   const more = total > shown.length ? `, and ${total - shown.length} more` : "";
   return `${agent} is now limited to what ${person} can do: ${shown.join(", ")}${more}`;
 }

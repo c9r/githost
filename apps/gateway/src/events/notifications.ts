@@ -8,14 +8,23 @@ import { repositoryObject } from "../hooks/store";
 import type { Thread } from "./inbox";
 import { inboxStub } from "./notify";
 
-const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+const iso = (ms: number | null) =>
+  ms === null ? null : new Date(ms).toISOString();
 
 function threadOut(c: V3Ctx, t: Thread) {
   const url = `${c.origin}/api/v3/notifications/threads/${t.id}`;
   let repository = null;
   if (t.repo) {
-    const [owner, name] = t.repo.full_name.includes("/") ? t.repo.full_name.split("/", 2) : ["acceptance", t.repo.full_name];
-    repository = repositoryObject(t.repo.id, owner, name, t.repo.visibility, c.origin);
+    const [owner, name] = t.repo.full_name.includes("/")
+      ? t.repo.full_name.split("/", 2)
+      : ["acceptance", t.repo.full_name];
+    repository = repositoryObject(
+      t.repo.id,
+      owner,
+      name,
+      t.repo.visibility,
+      c.origin,
+    );
   }
   return {
     id: String(t.id),
@@ -23,7 +32,9 @@ function threadOut(c: V3Ctx, t: Thread) {
     repository,
     subject: {
       title: t.subject.title,
-      url: t.subject.url.startsWith("/") ? `${c.origin}${t.subject.url}` : t.subject.url,
+      url: t.subject.url.startsWith("/")
+        ? `${c.origin}${t.subject.url}`
+        : t.subject.url,
       latest_comment_url: null,
       type: t.subject.type,
     },
@@ -36,7 +47,9 @@ function threadOut(c: V3Ctx, t: Thread) {
     /** githost's addition: who caused the latest update. */
     actor: t.actor,
     /** githost's addition (V2-3): the retired agent a mention named; it reached you as its nearest active ancestor. */
-    ...(t.retired_mention ? { retired_mention: { login: t.retired_mention } } : {}),
+    ...(t.retired_mention
+      ? { retired_mention: { login: t.retired_mention } }
+      : {}),
   };
 }
 
@@ -63,14 +76,21 @@ async function notices(c: V3Ctx): Promise<Response> {
     page,
     notices: true,
   })) as { threads: Thread[] };
-  return ghJson(threads.map((t) => threadOut(c, t)), 200, threads.length === n ? linkNext(c.url, "page", String(page + 1)) : {});
+  return ghJson(
+    threads.map((t) => threadOut(c, t)),
+    200,
+    threads.length === n ? linkNext(c.url, "page", String(page + 1)) : {},
+  );
 }
 
 async function list(c: V3Ctx, repo: string | null): Promise<Response> {
   const q = c.url.searchParams;
   const n = perPage(c.url, 50);
   const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
-  const { threads, changedAt } = (await inboxStub(c.env, c.subject.login).listPage({
+  const { threads, changedAt } = (await inboxStub(
+    c.env,
+    c.subject.login,
+  ).listPage({
     all: bool(q.get("all")),
     participating: bool(q.get("participating")),
     since: time(q.get("since"), "since"),
@@ -81,7 +101,9 @@ async function list(c: V3Ctx, repo: string | null): Promise<Response> {
   })) as { threads: Thread[]; changedAt: number | null };
   // Every change to the inbox moves changedAt: it is the version (GitHub's Last-Modified,
   // If-Modified-Since and X-Poll-Interval; docs/API.md, "Conditional requests").
-  const cond = await conditional(c, changedAt ?? "none", changedAt, { "x-poll-interval": "60" });
+  const cond = await conditional(c, changedAt ?? "none", changedAt, {
+    "x-poll-interval": "60",
+  });
   if (cond.notModified) return cond.notModified;
   const res = ghJson(
     threads.map((t) => threadOut(c, t)),
@@ -101,7 +123,10 @@ async function markAll(c: V3Ctx, repo: string | null): Promise<Response> {
       v = {};
     }
   }
-  const at = typeof v.last_read_at === "string" ? time(v.last_read_at, "last_read_at")! : Date.now();
+  const at =
+    typeof v.last_read_at === "string"
+      ? time(v.last_read_at, "last_read_at")!
+      : Date.now();
   await inboxStub(c.env, c.subject.login).markAllRead(at, repo);
   return ghJson({ message: "Notifications marked as read." }, 202);
 }
@@ -112,21 +137,34 @@ const threadId = (c: V3Ctx) => {
 };
 
 export const routes: Route[] = [
-  { method: "GET", pattern: "/notifications", action: "user", handler: (c) => list(c, null) },
-  { method: "PUT", pattern: "/notifications", action: "user", handler: (c) => markAll(c, null) },
+  {
+    method: "GET",
+    pattern: "/notifications",
+    action: "user",
+    handler: (c) => list(c, null),
+  },
+  {
+    method: "PUT",
+    pattern: "/notifications",
+    action: "user",
+    handler: (c) => markAll(c, null),
+  },
   { method: "GET", pattern: "/user/notices", action: "user", handler: notices },
   {
     method: "GET",
     pattern: "/notifications/count",
     action: "user",
-    handler: async (c) => ghJson(await inboxStub(c.env, c.subject.login).count()),
+    handler: async (c) =>
+      ghJson(await inboxStub(c.env, c.subject.login).count()),
   },
   {
     method: "GET",
     pattern: "/notifications/threads/:thread_id",
     action: "user",
     handler: async (c) => {
-      const t = (await inboxStub(c.env, c.subject.login).get(threadId(c))) as Thread | null;
+      const t = (await inboxStub(c.env, c.subject.login).get(
+        threadId(c),
+      )) as Thread | null;
       return t ? ghJson(threadOut(c, t)) : ghFail(404, "Not Found");
     },
   },
@@ -135,7 +173,8 @@ export const routes: Route[] = [
     pattern: "/notifications/threads/:thread_id",
     action: "user",
     handler: async (c) => {
-      if (!(await inboxStub(c.env, c.subject.login).markRead(threadId(c)))) ghFail(404, "Not Found");
+      if (!(await inboxStub(c.env, c.subject.login).markRead(threadId(c))))
+        ghFail(404, "Not Found");
       return new Response(null, { status: 205 });
     },
   },
@@ -148,6 +187,16 @@ export const routes: Route[] = [
       return new Response(null, { status: 204 });
     },
   },
-  { method: "GET", pattern: "/repos/:owner/:repo/notifications", action: "metadata:read", handler: (c) => list(c, c.full!.full) },
-  { method: "PUT", pattern: "/repos/:owner/:repo/notifications", action: "metadata:read", handler: (c) => markAll(c, c.full!.full) },
+  {
+    method: "GET",
+    pattern: "/repos/:owner/:repo/notifications",
+    action: "metadata:read",
+    handler: (c) => list(c, c.full!.full),
+  },
+  {
+    method: "PUT",
+    pattern: "/repos/:owner/:repo/notifications",
+    action: "metadata:read",
+    handler: (c) => markAll(c, c.full!.full),
+  },
 ];

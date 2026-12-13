@@ -26,13 +26,20 @@ export interface Template {
   workers_dev?: boolean;
   preview_urls?: boolean;
   vars?: Record<string, string>;
-  d1_databases?: { binding: string; database_name: string; database_id?: string }[];
+  d1_databases?: {
+    binding: string;
+    database_name: string;
+    database_id?: string;
+  }[];
   r2_buckets?: { bucket_name: string }[];
   queues?: {
     producers?: { queue: string }[];
     consumers?: { queue: string; dead_letter_queue?: string }[];
   };
-  containers?: { class_name: string; images?: Record<string, ContainerImage> }[];
+  containers?: {
+    class_name: string;
+    images?: Record<string, ContainerImage>;
+  }[];
   services?: { binding: string; service: string }[];
   ratelimits?: { namespace_id?: string }[];
   secrets?: { required?: string[] };
@@ -61,7 +68,10 @@ export interface Resources {
 }
 
 /** `githost-events` -> `<prefix>-events`. Names not starting `githost-` are left alone. */
-export const renamer = (prefix: string) => (name: string): string => name.replace(/^githost(?=-)/, prefix);
+export const renamer =
+  (prefix: string) =>
+  (name: string): string =>
+    name.replace(/^githost(?=-)/, prefix);
 
 /** What the template asks to exist in the account. */
 export function resourcesOf(template: Template): Resources {
@@ -73,9 +83,13 @@ export function resourcesOf(template: Template): Resources {
   }
   const images: Resources["images"] = [];
   for (const c of template.containers ?? [])
-    for (const [key, img] of Object.entries(c.images ?? {})) images.push({ className: c.class_name, key, ...img });
+    for (const [key, img] of Object.entries(c.images ?? {}))
+      images.push({ className: c.class_name, key, ...img });
   return {
-    d1: (template.d1_databases ?? []).map((d) => ({ binding: d.binding, name: d.database_name })),
+    d1: (template.d1_databases ?? []).map((d) => ({
+      binding: d.binding,
+      name: d.database_name,
+    })),
     r2: (template.r2_buckets ?? []).map((b) => b.bucket_name),
     queues: [...queues],
     images,
@@ -88,7 +102,8 @@ function signinVars(signin: SigninConfig = {}): Record<string, string> {
   const v: Record<string, string> = {};
   if (signin.github?.clientId) v.AUTH_GITHUB_CLIENT_ID = signin.github.clientId;
   // GitHub Enterprise Server's base URL; github.com when absent.
-  if (signin.github?.clientId && signin.github.url) v.AUTH_GITHUB_URL = signin.github.url;
+  if (signin.github?.clientId && signin.github.url)
+    v.AUTH_GITHUB_URL = signin.github.url;
   if (signin.google?.clientId) v.AUTH_GOOGLE_CLIENT_ID = signin.google.clientId;
   if (signin.oidc?.issuer && signin.oidc?.clientId) {
     v.AUTH_OIDC_ISSUER = signin.oidc.issuer;
@@ -107,7 +122,17 @@ function signinVars(signin: SigninConfig = {}): Record<string, string> {
  */
 export function renderGateway(
   template: Template,
-  { cfg, d1Ids = {}, images = {}, withWeb = true }: { cfg: Config; d1Ids?: Record<string, string>; images?: Record<string, string>; withWeb?: boolean },
+  {
+    cfg,
+    d1Ids = {},
+    images = {},
+    withWeb = true,
+  }: {
+    cfg: Config;
+    d1Ids?: Record<string, string>;
+    images?: Record<string, string>;
+    withWeb?: boolean;
+  },
 ): Template {
   const rn = renamer(cfg.prefix);
   const t = structuredClone(template);
@@ -118,7 +143,11 @@ export function renderGateway(
   // match PUBLIC_ORIGIN (and would serve the host on a second name).
   t.workers_dev = false;
   t.preview_urls = false;
-  t.vars = { ...t.vars, PUBLIC_ORIGIN: `https://${cfg.host}`, ...signinVars(cfg.signin) };
+  t.vars = {
+    ...t.vars,
+    PUBLIC_ORIGIN: `https://${cfg.host}`,
+    ...signinVars(cfg.signin),
+  };
   for (const d of t.d1_databases ?? []) {
     d.database_name = rn(d.database_name);
     const id = d1Ids[d.database_name];
@@ -138,7 +167,9 @@ export function renderGateway(
     }
   if (withWeb) for (const s of t.services ?? []) s.service = rn(s.service);
   else t.services = (t.services ?? []).filter((s) => s.binding !== "WEB");
-  if (cfg.rateLimitNamespace) for (const r of t.ratelimits ?? []) r.namespace_id = String(cfg.rateLimitNamespace);
+  if (cfg.rateLimitNamespace)
+    for (const r of t.ratelimits ?? [])
+      r.namespace_id = String(cfg.rateLimitNamespace);
   return t;
 }
 

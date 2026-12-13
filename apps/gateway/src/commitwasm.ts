@@ -59,10 +59,14 @@ const dec = new TextDecoder();
 export class Committer {
   private readonly x: Exports;
   constructor() {
-    this.x = new WebAssembly.Instance(wasmModule, {}).exports as unknown as Exports;
+    this.x = new WebAssembly.Instance(wasmModule, {})
+      .exports as unknown as Exports;
   }
 
-  private call(fn: (p: number, l: number) => bigint, bytes: Uint8Array): Uint8Array {
+  private call(
+    fn: (p: number, l: number) => bigint,
+    bytes: Uint8Array,
+  ): Uint8Array {
     const x = this.x;
     const ptr = x.cg_alloc(bytes.length);
     new Uint8Array(x.memory.buffer, ptr, bytes.length).set(bytes);
@@ -79,7 +83,11 @@ export class Committer {
    * Build one commit. `contents[i]` is edit i's new content (null deletes it); `raw` gives large
    * directories as their cached tree bytes, which are spliced and come back new in `trees`.
    */
-  files(input: FilesInput, contents: (Uint8Array | null)[], raw: Record<string, Uint8Array> = {}): FilesResult {
+  files(
+    input: FilesInput,
+    contents: (Uint8Array | null)[],
+    raw: Record<string, Uint8Array> = {},
+  ): FilesResult {
     const parts: Uint8Array[] = [];
     let off = 0;
     const put = (b: Uint8Array): [number, number] => {
@@ -88,7 +96,10 @@ export class Committer {
       off += b.length;
       return [at, b.length];
     };
-    const edits = input.edits.map((e, i) => ({ ...e, content: contents[i] ? put(contents[i]!) : null }));
+    const edits = input.edits.map((e, i) => ({
+      ...e,
+      content: contents[i] ? put(contents[i]!) : null,
+    }));
     const rawIndex = Object.entries(raw).map(([d, b]) => [d, ...put(b)]);
     const json = enc.encode(JSON.stringify({ ...input, edits, raw: rawIndex }));
     const buf = new Uint8Array(4 + json.length + off);
@@ -98,13 +109,23 @@ export class Committer {
     for (const p of parts) (buf.set(p, at), (at += p.length));
     const all = this.call(this.x.cg_commit, buf);
     const jlen = new DataView(all.buffer).getUint32(0, true);
-    const out = JSON.parse(dec.decode(all.subarray(4, 4 + jlen))) as FilesOutput & { error?: string; conflicts?: [string, string | null][]; trees_out: [string, number, number][] };
-    if (out.error === "conflict") return { conflicts: out.conflicts!.map(([path, blob]) => ({ path, blob })) };
+    const out = JSON.parse(
+      dec.decode(all.subarray(4, 4 + jlen)),
+    ) as FilesOutput & {
+      error?: string;
+      conflicts?: [string, string | null][];
+      trees_out: [string, number, number][];
+    };
+    if (out.error === "conflict")
+      return {
+        conflicts: out.conflicts!.map(([path, blob]) => ({ path, blob })),
+      };
     if (out.error) return { refused: out.error };
     const pack = all.subarray(4 + jlen, 4 + jlen + out.pack_bytes);
     const tail = 4 + jlen + out.pack_bytes;
     const trees: Record<string, Uint8Array> = {};
-    for (const [d, o, l] of out.trees_out) trees[d] = all.subarray(tail + o, tail + o + l);
+    for (const [d, o, l] of out.trees_out)
+      trees[d] = all.subarray(tail + o, tail + o + l);
     return { out, pack, trees };
   }
 

@@ -51,14 +51,27 @@ export interface LogEntry {
 export interface DryState {
   account: { id: string; name: string };
   d1: { uuid: string; name: string; created: string; replication?: string }[];
-  r2: Record<string, { created: string; lifecycle: { id: string; prefix: string; action: string }[]; objects?: Record<string, string> }>;
+  r2: Record<
+    string,
+    {
+      created: string;
+      lifecycle: { id: string; prefix: string; action: string }[];
+      objects?: Record<string, string>;
+    }
+  >;
   queues: string[];
   workers: Record<string, { secrets: string[]; deploys?: number }>;
 }
 
-export const WRANGLER = join(root, "apps/gateway/node_modules/wrangler/bin/wrangler.js");
+export const WRANGLER = join(
+  root,
+  "apps/gateway/node_modules/wrangler/bin/wrangler.js",
+);
 
-function spawnWrangler(args: string[], { cwd = root, input, show = false, env = {} }: RunOptions = {}): Promise<WranglerResult> {
+function spawnWrangler(
+  args: string[],
+  { cwd = root, input, show = false, env = {} }: RunOptions = {},
+): Promise<WranglerResult> {
   return new Promise<WranglerResult>((resolve, reject) => {
     const c = spawn(process.execPath, [WRANGLER, ...args], {
       cwd,
@@ -67,8 +80,14 @@ function spawnWrangler(args: string[], { cwd = root, input, show = false, env = 
     });
     let stdout = "";
     let stderr = "";
-    c.stdout.on("data", (d) => ((stdout += d), show && process.stdout.write(d)));
-    c.stderr.on("data", (d) => ((stderr += d), show && process.stderr.write(d)));
+    c.stdout.on(
+      "data",
+      (d) => ((stdout += d), show && process.stdout.write(d)),
+    );
+    c.stderr.on(
+      "data",
+      (d) => ((stderr += d), show && process.stderr.write(d)),
+    );
     c.on("error", reject);
     c.on("close", (code) => resolve({ code, stdout, stderr }));
     c.stdin.end(input ?? "");
@@ -76,8 +95,14 @@ function spawnWrangler(args: string[], { cwd = root, input, show = false, env = 
 }
 
 /** wrangler against the operator's account. `accountId` pins it so wrangler never asks. */
-export function realWrangler({ accountId }: { accountId?: string } = {}): Wrangler {
-  const run = (args: string[], opts: RunOptions = {}) => spawnWrangler(args, { ...opts, env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {} });
+export function realWrangler({
+  accountId,
+}: { accountId?: string } = {}): Wrangler {
+  const run = (args: string[], opts: RunOptions = {}) =>
+    spawnWrangler(args, {
+      ...opts,
+      env: accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {},
+    });
   return {
     dryRun: false,
     setAccount(id: string) {
@@ -90,14 +115,37 @@ export function realWrangler({ accountId }: { accountId?: string } = {}): Wrangl
      */
     async api(method: string, path: string, body?: unknown) {
       const t = await run(["auth", "token", "--json"]);
-      if (t.code !== 0) throw new Error(`wrangler auth token: ${t.stderr || t.stdout}`);
-      const cred = JSON.parse(t.stdout) as { type?: string; key?: string; email?: string; token?: string };
-      const headers: Record<string, string> = { "content-type": "application/json" };
-      if (cred.type === "api_key") Object.assign(headers, { "x-auth-key": cred.key, "x-auth-email": cred.email });
+      if (t.code !== 0)
+        throw new Error(`wrangler auth token: ${t.stderr || t.stdout}`);
+      const cred = JSON.parse(t.stdout) as {
+        type?: string;
+        key?: string;
+        email?: string;
+        token?: string;
+      };
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+      };
+      if (cred.type === "api_key")
+        Object.assign(headers, {
+          "x-auth-key": cred.key,
+          "x-auth-email": cred.email,
+        });
       else headers.authorization = `Bearer ${cred.token}`;
-      const r = await fetch(`https://api.cloudflare.com/client/v4${path}`, { method, headers, body: JSON.stringify(body) });
-      const j = (await r.json().catch(() => ({}))) as { success?: boolean; errors?: unknown; result?: unknown };
-      if (!r.ok || j.success === false) throw new Error(`${method} ${path}: ${r.status} ${JSON.stringify(j.errors ?? j)}`);
+      const r = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+        method,
+        headers,
+        body: JSON.stringify(body),
+      });
+      const j = (await r.json().catch(() => ({}))) as {
+        success?: boolean;
+        errors?: unknown;
+        result?: unknown;
+      };
+      if (!r.ok || j.success === false)
+        throw new Error(
+          `${method} ${path}: ${r.status} ${JSON.stringify(j.errors ?? j)}`,
+        );
       return j.result;
     },
   };
@@ -114,83 +162,197 @@ const ok = (stdout = ""): WranglerResult => ({ code: 0, stdout, stderr: "" });
 
 /** The pretend account: what exists, kept in `stateFile` so a second run sees the first's. */
 function loadState(stateFile: string | undefined): DryState {
-  const fresh: DryState = { account: { id: "0123456789abcdef0123456789abcdef", name: "Dry run" }, d1: [], r2: {}, queues: [], workers: {} };
-  return stateFile && existsSync(stateFile) ? (JSON.parse(readFileSync(stateFile, "utf8")) as DryState) : fresh;
+  const fresh: DryState = {
+    account: { id: "0123456789abcdef0123456789abcdef", name: "Dry run" },
+    d1: [],
+    r2: {},
+    queues: [],
+    workers: {},
+  };
+  return stateFile && existsSync(stateFile)
+    ? (JSON.parse(readFileSync(stateFile, "utf8")) as DryState)
+    : fresh;
 }
 
 /**
  * A recording stand-in for wrangler's account commands. `log` collects
  * `{ args, effect }`, where effect is "read", "create", "write" (an object put), "delete" or "deploy".
  */
-export function recordingWrangler({ stateFile, registryHost, accountId }: { stateFile?: string; registryHost?: string; accountId?: string } = {}): Wrangler & {
+export function recordingWrangler({
+  stateFile,
+  registryHost,
+  accountId,
+}: {
+  stateFile?: string;
+  registryHost?: string;
+  accountId?: string;
+} = {}): Wrangler & {
   log: LogEntry[];
   state: DryState;
 } {
   const state = loadState(stateFile);
   if (accountId) state.account.id = accountId;
   const log: LogEntry[] = [];
-  const save = () => stateFile && writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  const save = () =>
+    stateFile && writeFileSync(stateFile, JSON.stringify(state, null, 2));
   const workerName = (args: string[], cwd: string): string => {
     const i = args.findIndex((a) => a === "-c" || a === "--config");
     const n = args.indexOf("--name");
     if (n >= 0) return args[n + 1];
-    return parseJsonc<{ name: string }>(readFileSync(join(cwd, args[i + 1]), "utf8")).name;
+    return parseJsonc<{ name: string }>(
+      readFileSync(join(cwd, args[i + 1]), "utf8"),
+    ).name;
   };
 
-  async function run(args: string[], opts: RunOptions = {}): Promise<WranglerResult> {
+  async function run(
+    args: string[],
+    opts: RunOptions = {},
+  ): Promise<WranglerResult> {
     const cwd = opts.cwd ?? root;
-    const a = args.filter((x) => x !== "--json" && x !== "-y" && x !== "--force");
+    const a = args.filter(
+      (x) => x !== "--json" && x !== "-y" && x !== "--force",
+    );
     const json = args.includes("--json");
     const rec = (effect: LogEntry["effect"]) => log.push({ args, effect });
     const [c0, c1, c2] = a;
     if (c0 === "whoami") {
       rec("read");
-      return ok(JSON.stringify({ loggedIn: true, authType: "OAuth Token", email: "operator@example.com", accounts: [state.account] }));
+      return ok(
+        JSON.stringify({
+          loggedIn: true,
+          authType: "OAuth Token",
+          email: "operator@example.com",
+          accounts: [state.account],
+        }),
+      );
     }
     if (c0 === "d1" && c1 === "list") {
       rec("read");
-      return ok(JSON.stringify(state.d1.map((d) => ({ uuid: d.uuid, name: d.name, created_at: d.created, version: "production" }))));
+      return ok(
+        JSON.stringify(
+          state.d1.map((d) => ({
+            uuid: d.uuid,
+            name: d.name,
+            created_at: d.created,
+            version: "production",
+          })),
+        ),
+      );
     }
     if (c0 === "d1" && c1 === "create") {
       rec("create");
-      const d = { uuid: randomUUID(), name: c2, created: new Date().toISOString() };
+      const d = {
+        uuid: randomUUID(),
+        name: c2,
+        created: new Date().toISOString(),
+      };
       state.d1.push(d);
       save();
-      return ok(`✅ Successfully created DB '${c2}'\n{\n  "d1_databases": [\n    {\n      "binding": "DB",\n      "database_name": "${c2}",\n      "database_id": "${d.uuid}"\n    }\n  ]\n}\n`);
+      return ok(
+        `✅ Successfully created DB '${c2}'\n{\n  "d1_databases": [\n    {\n      "binding": "DB",\n      "database_name": "${c2}",\n      "database_id": "${d.uuid}"\n    }\n  ]\n}\n`,
+      );
     }
     if (c0 === "d1" && c1 === "info") {
       rec("read");
       const d = state.d1.find((x) => x.name === c2);
-      if (!d) return notFound(`/accounts/${state.account.id}/d1/database/${c2}`, 7404);
-      return ok(JSON.stringify({ uuid: d.uuid, name: d.name, created_at: d.created, version: "production", num_tables: 0, file_size: 0, read_replication: { mode: d.replication ?? "disabled" } }));
+      if (!d)
+        return notFound(
+          `/accounts/${state.account.id}/d1/database/${c2}`,
+          7404,
+        );
+      return ok(
+        JSON.stringify({
+          uuid: d.uuid,
+          name: d.name,
+          created_at: d.created,
+          version: "production",
+          num_tables: 0,
+          file_size: 0,
+          read_replication: { mode: d.replication ?? "disabled" },
+        }),
+      );
     }
     if (c0 === "r2" && c1 === "bucket" && c2 === "info") {
       rec("read");
       const b = state.r2[a[3]];
-      if (!b) return notFound(`/accounts/${state.account.id}/r2/buckets/${a[3]}`, 10006);
-      const info = { name: a[3], created: b.created, location: "ENAM", default_storage_class: "Standard", object_count: "0", bucket_size: "0 B" };
-      return ok(json ? JSON.stringify(info) : Object.entries(info).map(([k, v]) => `${k}: ${v}`).join("\n"));
+      if (!b)
+        return notFound(
+          `/accounts/${state.account.id}/r2/buckets/${a[3]}`,
+          10006,
+        );
+      const info = {
+        name: a[3],
+        created: b.created,
+        location: "ENAM",
+        default_storage_class: "Standard",
+        object_count: "0",
+        bucket_size: "0 B",
+      };
+      return ok(
+        json
+          ? JSON.stringify(info)
+          : Object.entries(info)
+              .map(([k, v]) => `${k}: ${v}`)
+              .join("\n"),
+      );
     }
     if (c0 === "r2" && c1 === "bucket" && c2 === "create") {
       rec("create");
       // A new bucket carries R2's default rule that aborts incomplete multipart uploads after 7 days.
-      state.r2[a[3]] = { created: new Date().toISOString(), lifecycle: [{ id: "Default Multipart Abort Rule", prefix: "", action: "Abort incomplete multipart uploads after 7 days" }] };
+      state.r2[a[3]] = {
+        created: new Date().toISOString(),
+        lifecycle: [
+          {
+            id: "Default Multipart Abort Rule",
+            prefix: "",
+            action: "Abort incomplete multipart uploads after 7 days",
+          },
+        ],
+      };
       save();
-      return ok(`Creating bucket '${a[3]}'...\n✅ Created bucket '${a[3]}' with default storage class of Standard.\n`);
+      return ok(
+        `Creating bucket '${a[3]}'...\n✅ Created bucket '${a[3]}' with default storage class of Standard.\n`,
+      );
     }
-    if (c0 === "r2" && c1 === "bucket" && c2 === "lifecycle" && a[3] === "list") {
+    if (
+      c0 === "r2" &&
+      c1 === "bucket" &&
+      c2 === "lifecycle" &&
+      a[3] === "list"
+    ) {
       rec("read");
       const b = state.r2[a[4]];
-      if (!b) return notFound(`/accounts/${state.account.id}/r2/buckets/${a[4]}/lifecycle`, 10006);
-      if (b.lifecycle.length === 0) return ok(`Listing lifecycle rules for bucket '${a[4]}'...\nThere are no lifecycle rules for bucket '${a[4]}'.\n`);
-      const rows = b.lifecycle.map((r) => `name:     ${r.id}\nenabled:  Yes\nprefix:   ${r.prefix || "(all prefixes)"}\naction:   ${r.action}`);
-      return ok(`Listing lifecycle rules for bucket '${a[4]}'...\n${rows.join("\n\n")}\n`);
+      if (!b)
+        return notFound(
+          `/accounts/${state.account.id}/r2/buckets/${a[4]}/lifecycle`,
+          10006,
+        );
+      if (b.lifecycle.length === 0)
+        return ok(
+          `Listing lifecycle rules for bucket '${a[4]}'...\nThere are no lifecycle rules for bucket '${a[4]}'.\n`,
+        );
+      const rows = b.lifecycle.map(
+        (r) =>
+          `name:     ${r.id}\nenabled:  Yes\nprefix:   ${r.prefix || "(all prefixes)"}\naction:   ${r.action}`,
+      );
+      return ok(
+        `Listing lifecycle rules for bucket '${a[4]}'...\n${rows.join("\n\n")}\n`,
+      );
     }
-    if (c0 === "r2" && c1 === "bucket" && c2 === "lifecycle" && a[3] === "add") {
+    if (
+      c0 === "r2" &&
+      c1 === "bucket" &&
+      c2 === "lifecycle" &&
+      a[3] === "add"
+    ) {
       rec("create");
       const [bucket, id, prefix] = a.slice(4);
       const days = a[a.indexOf("--expire-days") + 1];
-      state.r2[bucket].lifecycle.push({ id, prefix, action: `Expire objects after ${days} days` });
+      state.r2[bucket].lifecycle.push({
+        id,
+        prefix,
+        action: `Expire objects after ${days} days`,
+      });
       save();
       return ok(`✨ Added lifecycle rule '${id}' to bucket '${bucket}'.\n`);
     }
@@ -198,36 +360,60 @@ export function recordingWrangler({ stateFile, registryHost, accountId }: { stat
       const [bucket, ...rest] = a[3].split("/");
       const key = rest.join("/");
       const b = state.r2[bucket];
-      if (!b) return notFound(`/accounts/${state.account.id}/r2/buckets/${bucket}/objects/${key}`, 10006);
+      if (!b)
+        return notFound(
+          `/accounts/${state.account.id}/r2/buckets/${bucket}/objects/${key}`,
+          10006,
+        );
       b.objects ??= {};
       if (c2 === "get") {
         rec("read");
-        if (!(key in b.objects)) return notFound(`/accounts/${state.account.id}/r2/buckets/${bucket}/objects/${key}: The specified key does not exist.`, 10007);
+        if (!(key in b.objects))
+          return notFound(
+            `/accounts/${state.account.id}/r2/buckets/${bucket}/objects/${key}: The specified key does not exist.`,
+            10007,
+          );
         return ok(b.objects[key]);
       }
       rec("write");
       b.objects[key] = readFileSync(a[a.indexOf("--file") + 1], "utf8");
       save();
-      return ok(`Creating object "${key}" in bucket "${bucket}".\nUpload complete.\n`);
+      return ok(
+        `Creating object "${key}" in bucket "${bucket}".\nUpload complete.\n`,
+      );
     }
     if (c0 === "d1" && c1 === "delete") {
       rec("delete");
-      if (!state.d1.some((d) => d.name === c2)) return notFound(`/accounts/${state.account.id}/d1/database/${c2}`, 7404);
+      if (!state.d1.some((d) => d.name === c2))
+        return notFound(
+          `/accounts/${state.account.id}/d1/database/${c2}`,
+          7404,
+        );
       state.d1 = state.d1.filter((d) => d.name !== c2);
       save();
       return ok(`Deleting ${c2}...\nDeleted '${c2}' successfully.\n`);
     }
     if (c0 === "queues" && c1 === "delete") {
       rec("delete");
-      if (!state.queues.includes(c2)) return notFound(`/accounts/${state.account.id}/queues?name=${c2}`, 11000);
+      if (!state.queues.includes(c2))
+        return notFound(
+          `/accounts/${state.account.id}/queues?name=${c2}`,
+          11000,
+        );
       state.queues = state.queues.filter((q) => q !== c2);
       save();
       return ok(`Deleting queue ${c2}.\nDeleted queue ${c2}.\n`);
     }
     if (c0 === "queues" && c1 === "info") {
       rec("read");
-      if (!state.queues.includes(c2)) return notFound(`/accounts/${state.account.id}/queues?name=${c2}`, 11000);
-      return ok(`Queue Name: ${c2}\nQueue ID: ${randomUUID().replace(/-/g, "")}\nNumber of Producers: 0\nNumber of Consumers: 0\n`);
+      if (!state.queues.includes(c2))
+        return notFound(
+          `/accounts/${state.account.id}/queues?name=${c2}`,
+          11000,
+        );
+      return ok(
+        `Queue Name: ${c2}\nQueue ID: ${randomUUID().replace(/-/g, "")}\nNumber of Producers: 0\nNumber of Consumers: 0\n`,
+      );
     }
     if (c0 === "queues" && c1 === "create") {
       rec("create");
@@ -239,22 +425,44 @@ export function recordingWrangler({ stateFile, registryHost, accountId }: { stat
       rec("read");
       const name = workerName(args, cwd);
       const w = state.workers[name];
-      if (!w) return notFound(`/accounts/${state.account.id}/workers/scripts/${name}/secrets`, 10007);
-      return ok(JSON.stringify(w.secrets.map((s) => ({ name: s, type: "secret_text" }))));
+      if (!w)
+        return notFound(
+          `/accounts/${state.account.id}/workers/scripts/${name}/secrets`,
+          10007,
+        );
+      return ok(
+        JSON.stringify(
+          w.secrets.map((s) => ({ name: s, type: "secret_text" })),
+        ),
+      );
     }
     if (c0 === "containers" && c1 === "registries" && c2 === "credentials") {
       rec("read");
-      return ok(JSON.stringify({ username: "v1", password: "dry-run-registry-password" }));
+      return ok(
+        JSON.stringify({
+          username: "v1",
+          password: "dry-run-registry-password",
+        }),
+      );
     }
     if (c0 === "deploy") {
       rec("deploy");
       // Wrangler builds and checks the generated configuration for real; --dry-run uploads nothing.
-      const res = await spawnWrangler([...args, "--dry-run"], { ...opts, env: registryHost ? { CLOUDFLARE_CONTAINER_REGISTRY: registryHost } : {} });
+      const res = await spawnWrangler([...args, "--dry-run"], {
+        ...opts,
+        env: registryHost
+          ? { CLOUDFLARE_CONTAINER_REGISTRY: registryHost }
+          : {},
+      });
       if (res.code === 0) {
         const name = workerName(args, cwd);
         const w = (state.workers[name] ??= { secrets: [] });
         const sf = args.indexOf("--secrets-file");
-        if (sf >= 0) for (const k of Object.keys(JSON.parse(readFileSync(args[sf + 1], "utf8")))) if (!w.secrets.includes(k)) w.secrets.push(k);
+        if (sf >= 0)
+          for (const k of Object.keys(
+            JSON.parse(readFileSync(args[sf + 1], "utf8")),
+          ))
+            if (!w.secrets.includes(k)) w.secrets.push(k);
         w.deploys = (w.deploys ?? 0) + 1;
         save();
       }
@@ -263,11 +471,19 @@ export function recordingWrangler({ stateFile, registryHost, accountId }: { stat
     throw new Error(`the dry run's wrangler stand-in has no ${args.join(" ")}`);
   }
   /** The API calls the command makes beside wrangler: recorded, and applied to the pretend account. */
-  async function api(method: string, path: string, body?: { read_replication?: { mode: string } }): Promise<unknown> {
-    log.push({ args: ["api", method, path, JSON.stringify(body)], effect: "create" });
+  async function api(
+    method: string,
+    path: string,
+    body?: { read_replication?: { mode: string } },
+  ): Promise<unknown> {
+    log.push({
+      args: ["api", method, path, JSON.stringify(body)],
+      effect: "create",
+    });
     const m = /^\/accounts\/[^/]+\/d1\/database\/([^/]+)$/.exec(path);
     const d = m && state.d1.find((x) => x.uuid === m[1]);
-    if (method !== "PUT" || !d || !body?.read_replication) throw new Error(`the dry run's API stand-in has no ${method} ${path}`);
+    if (method !== "PUT" || !d || !body?.read_replication)
+      throw new Error(`the dry run's API stand-in has no ${method} ${path}`);
     d.replication = body.read_replication.mode;
     save();
     return { uuid: d.uuid, read_replication: body.read_replication };
@@ -277,5 +493,10 @@ export function recordingWrangler({ stateFile, registryHost, accountId }: { stat
 
 /** Did a wrangler command fail because the thing it asked about doesn't exist? */
 export function isNotFound(res: WranglerResult): boolean {
-  return res.code !== 0 && /\[code: (10006|10007|11000)\]|does not exist|not found/i.test(res.stderr + res.stdout);
+  return (
+    res.code !== 0 &&
+    /\[code: (10006|10007|11000)\]|does not exist|not found/i.test(
+      res.stderr + res.stdout,
+    )
+  );
 }

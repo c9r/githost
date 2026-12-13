@@ -23,7 +23,8 @@ test("hits: real home paths and this program's machine markers", () => {
     ["clone into ~/" + "Code/githost", "home checkout"],
     ["the ." + "githost-dogfood checkout", "dogfood folder"],
     [`agents/${RUN}/plat-retire`, "run folder"],
-  ]) assert.deepEqual(pathHits(line), [what], line);
+  ])
+    assert.deepEqual(pathHits(line), [what], line);
 });
 
 test("non-hits: placeholders, URL paths, the marker", () => {
@@ -38,12 +39,17 @@ test("non-hits: placeholders, URL paths, the marker", () => {
     "agent-programs, the platform that runs the program",
     `cd ${U}ana/src ${MARKER}: the shape a user sees`,
     `${U} on its own, with no account after it`,
-  ]) assert.deepEqual(pathHits(line), [], line);
+  ])
+    assert.deepEqual(pathHits(line), [], line);
 });
 
 test("the scan: the tracked tree and the commits being landed, by file:line and by commit", () => {
   const dir = mkdtempSync(join(tmpdir(), "paths-"));
-  const git = (...a: string[]): string => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
+  const git = (...a: string[]): string =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+      cwd: dir,
+      encoding: "utf8",
+    });
   try {
     git("init", "-q", "-b", "main");
     writeFileSync(join(dir, "clean.md"), "Build in <checkout>/target.\n");
@@ -51,7 +57,10 @@ test("the scan: the tracked tree and the commits being landed, by file:line and 
     git("commit", "-q", "-m", "clean");
     git("branch", "base");
     assert.deepEqual(checkPaths(dir, "base"), []);
-    writeFileSync(join(dir, "notes.md"), `one\nbuilt in ${U}ana/target\nshape ${U}ana/x ${MARKER}\n`);
+    writeFileSync(
+      join(dir, "notes.md"),
+      `one\nbuilt in ${U}ana/target\nshape ${U}ana/x ${MARKER}\n`,
+    );
     git("add", ".");
     git("commit", "-q", "-m", `notes\n\nfrom ~/${P}/runs`);
     const hits = checkPaths(dir, "base");

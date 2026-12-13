@@ -6,17 +6,25 @@ export const MAX_REQUEST_BODY = 100_000_000;
 /** Bodies a Durable Object or Container sends out. */
 export const MAX_OUTGOING_BODY = 100 * 2 ** 20;
 
-export const isStrict = (env: object) => (env as { STRICT?: string }).STRICT === "1";
+export const isStrict = (env: object) =>
+  (env as { STRICT?: string }).STRICT === "1";
 
 export class BodyTooLarge extends Error {
-  constructor(readonly what: string, readonly limit: number) {
+  constructor(
+    readonly what: string,
+    readonly limit: number,
+  ) {
     super(`${what} exceeds ${limit} bytes`);
     this.name = "BodyTooLarge";
   }
 }
 
 /** Pass `body` through, erroring past `max` bytes; `over()` tells whether it did. */
-export function capped(body: ReadableStream<Uint8Array>, max: number, what: string): { body: ReadableStream<Uint8Array>; over: () => boolean } {
+export function capped(
+  body: ReadableStream<Uint8Array>,
+  max: number,
+  what: string,
+): { body: ReadableStream<Uint8Array>; over: () => boolean } {
   let n = 0;
   let over = false;
   const t = new TransformStream<Uint8Array, Uint8Array>({

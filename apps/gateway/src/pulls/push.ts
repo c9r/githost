@@ -7,14 +7,24 @@ import { ZERO_ID } from "../wire";
 
 /** The engine's per-update answer (crates/engine/src/protect.rs). */
 /** The engine's protect::Check. `limit`: with merges null, the commit cap the check stopped at. */
-export type PushCheck = { ref: string; forced: boolean; merges: boolean | null; limit?: number };
+export type PushCheck = {
+  ref: string;
+  forced: boolean;
+  merges: boolean | null;
+  limit?: number;
+};
 
 /** Why `u` may not move its protected ref, or null. Creations and deletions are can()'s. */
-export function protectedPush(u: { ref: string; old: string; new: string }, p: ProtectionSummary, check: PushCheck | undefined): string | null {
+export function protectedPush(
+  u: { ref: string; old: string; new: string },
+  p: ProtectionSummary,
+  check: PushCheck | undefined,
+): string | null {
   if (u.old === ZERO_ID || u.new === ZERO_ID) return null;
   // The engine checks every update within one budget per push; past it, a protected ref is
   // refused rather than moved unchecked.
-  if (!check) return "protected: too many updates in one push to check; push this branch on its own";
+  if (!check)
+    return "protected: too many updates in one push to check; push this branch on its own";
   if (check.forced && !p.forcePushes)
     return "protected: force pushes are not allowed (allow_force_pushes); fetch it, rebase your work onto it, and push again";
   // Fails closed: anything but a definite "no merges" refuses.

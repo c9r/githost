@@ -18,7 +18,11 @@
 //
 // Everything that crosses a boundary is a bounded page; the rest is local SQLite work.
 import { ftsRebuild } from "../search/repo";
-import { appliedMigrations, applyAspectMigrations, type Migration } from "../migrate";
+import {
+  appliedMigrations,
+  applyAspectMigrations,
+  type Migration,
+} from "../migrate";
 import { r2Layout } from "../layout";
 
 /** The export format (docs/BACKUP.md). Bumped only for a change old readers can't follow. */
@@ -37,7 +41,8 @@ export const NOT_EXPORTED: Record<string, string> = {
   // When each retention pass is next due (src/retention.ts): losing it costs one early pass.
   _retention: "retention scheduling: the next alarm pass records it again",
   // What each item's last involvement snapshot carried (search/involve.ts): without it, a restore sends each item at its next event.
-  _involve_sent: "involvement snapshots sent: a restore sends each item again at its next event",
+  _involve_sent:
+    "involvement snapshots sent: a restore sends each item again at its next event",
   rate: "rate-limit windows: momentary",
   rate_writes: "rate-limit windows: momentary",
   pack_garbage: "packs awaiting deletion",
@@ -47,9 +52,11 @@ export const NOT_EXPORTED: Record<string, string> = {
   tree_state: "the tree mirror: rebuilt from git by the alarm",
   sweeps: "deletions in progress",
   pack_releases: "deletions in progress",
-  pack_holders: "a fork network's pack ledger: a restore is a repository of its own",
+  pack_holders:
+    "a fork network's pack ledger: a restore is a repository of its own",
   forks: "a fork network's members: a restore is a repository of its own",
-  ci_secrets: "encrypted to this instance's key; re-enter secrets after a restore",
+  ci_secrets:
+    "encrypted to this instance's key; re-enter secrets after a restore",
   ci_caches: "CI caches: rebuilt by the next run",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
@@ -61,18 +68,38 @@ export const NOT_EXPORTED: Record<string, string> = {
   commits_fts: "search index: rebuilt from git by the commit walk",
   commit_index: "search index: rebuilt from git by the commit walk",
   commit_walk: "search index: the commit walk starts again",
-  code_index: "code search manifest: its segments are rebuilt from git (BACKUP.md)",
+  code_index:
+    "code search manifest: its segments are rebuilt from git (BACKUP.md)",
   code_garbage: "code search segments awaiting deletion",
   // Overlap and watches (src/overlap/store.ts): derived from pushes.
   branch_paths: "derived: rebuilt from the next push of each branch",
   branch_paths_pending: "derived: rebuilt from the next push of each branch",
-  overlap_seen: "derived: overlap notices already sent; at worst one is sent again",
+  overlap_seen:
+    "derived: overlap notices already sent; at worst one is sent again",
   watch_pages: "watch notices in flight: a restore must not send them again",
   // The record summary (src/repo/record.ts): derived from git, computed again after the restore.
   record_summary: "derived: computed again from git after the restore",
 };
 /** Meta keys that belong to the repository a restore lands in, not to the export. */
-const IDENTITY_META = ["key", "name", "full_name", "repo_id", "tenant_id", "network", "parent", "parent_id", "fork", "org", "org_id", "org_login", "secrets_key_id", "secrets_pk", "secrets_sk", "state_v", "state_dirty"];
+const IDENTITY_META = [
+  "key",
+  "name",
+  "full_name",
+  "repo_id",
+  "tenant_id",
+  "network",
+  "parent",
+  "parent_id",
+  "fork",
+  "org",
+  "org_id",
+  "org_login",
+  "secrets_key_id",
+  "secrets_pk",
+  "secrets_sk",
+  "state_v",
+  "state_dirty",
+];
 /** Tables that say who may use the repository: a restore keeps the target's. */
 const ACCESS_TABLES = ["access_meta", "collaborators", "team_grants"];
 
@@ -81,7 +108,12 @@ export type ExportManifest = {
   format: number;
   id: string;
   /** The repository as exported: owner/name, its storage key, visibility. */
-  repo: { full_name: string; key: string; visibility: string | null; default_branch: string | null };
+  repo: {
+    full_name: string;
+    key: string;
+    visibility: string | null;
+    default_branch: string | null;
+  };
   exported_at: string;
   /** Every migration the exported state had applied, "aspect/version". */
   migrations: string[];
@@ -104,22 +136,39 @@ type Row = Record<string, SqlStorageValue>;
  */
 function userTables(sql: SqlStorage): string[] {
   const all = sql
-    .exec<{ name: string; sql: string | null }>("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name")
+    .exec<{ name: string; sql: string | null }>(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name",
+    )
     .toArray();
-  const virtual = all.filter((t) => /^CREATE VIRTUAL TABLE/i.test(t.sql ?? "")).map((t) => t.name);
-  const shadow = (n: string) => virtual.some((v) => n.startsWith(`${v}_`) && /^(data|idx|docsize|config|content)$/.test(n.slice(v.length + 1)));
+  const virtual = all
+    .filter((t) => /^CREATE VIRTUAL TABLE/i.test(t.sql ?? ""))
+    .map((t) => t.name);
+  const shadow = (n: string) =>
+    virtual.some(
+      (v) =>
+        n.startsWith(`${v}_`) &&
+        /^(data|idx|docsize|config|content)$/.test(n.slice(v.length + 1)),
+    );
   return all.map((r) => r.name).filter((n) => !shadow(n));
 }
-const columnsOf = (sql: SqlStorage, t: string) => sql.exec<{ name: string }>("SELECT name FROM pragma_table_info(?)", t).toArray().map((c) => c.name);
+const columnsOf = (sql: SqlStorage, t: string) =>
+  sql
+    .exec<{ name: string }>("SELECT name FROM pragma_table_info(?)", t)
+    .toArray()
+    .map((c) => c.name);
 const meta = (sql: SqlStorage, k: string) => {
   try {
-    return sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]?.v ?? null;
+    return (
+      sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k).toArray()[0]
+        ?.v ?? null
+    );
   } catch {
     return null;
   }
 };
 
-const STATE = "CREATE TABLE IF NOT EXISTS _x_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
+const STATE =
+  "CREATE TABLE IF NOT EXISTS _x_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
 
 /** The shadow table that keeps `t`'s rows as they were at the moment, once changed. */
 const shadow = (t: string) => `_x_o_${t}`;
@@ -127,8 +176,18 @@ const shadow = (t: string) => `_x_o_${t}`;
 /** Drop the snapshot, if any: its triggers on the live tables, its shadows, pins and state. */
 export function exportDrop(sql: SqlStorage): void {
   sql.exec(STATE);
-  for (const t of sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'").toArray()) sql.exec(`DROP TRIGGER ${q(t.name)}`);
-  for (const t of sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '\\_x\\_%' ESCAPE '\\' AND name != '_x_state'").toArray()) sql.exec(`DROP TABLE ${q(t.name)}`);
+  for (const t of sql
+    .exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+    )
+    .toArray())
+    sql.exec(`DROP TRIGGER ${q(t.name)}`);
+  for (const t of sql
+    .exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '\\_x\\_%' ESCAPE '\\' AND name != '_x_state'",
+    )
+    .toArray())
+    sql.exec(`DROP TABLE ${q(t.name)}`);
   sql.exec("DELETE FROM _x_state");
 }
 
@@ -138,25 +197,67 @@ export function exportDrop(sql: SqlStorage): void {
  */
 function collisions(sql: SqlStorage, t: string): string {
   const keys: string[][] = [];
-  const pk = sql.exec<{ name: string; pk: number }>("SELECT name, pk FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", t).toArray().map((c) => c.name);
+  const pk = sql
+    .exec<{ name: string; pk: number }>(
+      "SELECT name, pk FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
+      t,
+    )
+    .toArray()
+    .map((c) => c.name);
   if (pk.length) keys.push(pk);
-  for (const ix of sql.exec<{ name: string }>("SELECT name FROM pragma_index_list(?) WHERE \"unique\" = 1 AND origin != 'pk'", t).toArray())
-    keys.push(sql.exec<{ name: string | null }>("SELECT name FROM pragma_index_info(?) ORDER BY seqno", ix.name).toArray().map((c) => c.name ?? ""));
+  for (const ix of sql
+    .exec<{ name: string }>(
+      "SELECT name FROM pragma_index_list(?) WHERE \"unique\" = 1 AND origin != 'pk'",
+      t,
+    )
+    .toArray())
+    keys.push(
+      sql
+        .exec<{ name: string | null }>(
+          "SELECT name FROM pragma_index_info(?) ORDER BY seqno",
+          ix.name,
+        )
+        .toArray()
+        .map((c) => c.name ?? ""),
+    );
   const usable = keys.filter((k) => k.length && k.every((c) => c));
-  return usable.length ? usable.map((k) => "(" + k.map((c) => `${q(c)} = NEW.${q(c)}`).join(" AND ") + ")").join(" OR ") : "0";
+  return usable.length
+    ? usable
+        .map(
+          (k) =>
+            "(" + k.map((c) => `${q(c)} = NEW.${q(c)}`).join(" AND ") + ")",
+        )
+        .join(" OR ")
+    : "0";
 }
 
 /** Before any change to a row that existed at the moment (rowid <= top), save it once. */
 function installTriggers(sql: SqlStorage, t: string, top: number): void {
-  const save = (where: string) => `INSERT OR IGNORE INTO ${q(shadow(t))} SELECT rowid, * FROM ${q(t)} WHERE rowid <= ${top} AND (${where});`;
+  const save = (where: string) =>
+    `INSERT OR IGNORE INTO ${q(shadow(t))} SELECT rowid, * FROM ${q(t)} WHERE rowid <= ${top} AND (${where});`;
   const hit = collisions(sql, t);
-  sql.exec(`CREATE TRIGGER ${q(`_x_u_${t}`)} BEFORE UPDATE ON ${q(t)} BEGIN ${save(`rowid = OLD.rowid OR ${hit}`)} END`);
-  sql.exec(`CREATE TRIGGER ${q(`_x_d_${t}`)} BEFORE DELETE ON ${q(t)} WHEN OLD.rowid <= ${top} BEGIN ${save("rowid = OLD.rowid")} END`);
-  if (hit !== "0") sql.exec(`CREATE TRIGGER ${q(`_x_i_${t}`)} BEFORE INSERT ON ${q(t)} BEGIN ${save(hit)} END`);
+  sql.exec(
+    `CREATE TRIGGER ${q(`_x_u_${t}`)} BEFORE UPDATE ON ${q(t)} BEGIN ${save(`rowid = OLD.rowid OR ${hit}`)} END`,
+  );
+  sql.exec(
+    `CREATE TRIGGER ${q(`_x_d_${t}`)} BEFORE DELETE ON ${q(t)} WHEN OLD.rowid <= ${top} BEGIN ${save("rowid = OLD.rowid")} END`,
+  );
+  if (hit !== "0")
+    sql.exec(
+      `CREATE TRIGGER ${q(`_x_i_${t}`)} BEFORE INSERT ON ${q(t)} BEGIN ${save(hit)} END`,
+    );
 }
 
 /** Snapshot every exported table (one transaction) and describe it. Replaces any earlier snapshot. */
-export function exportStart(storage: DurableObjectStorage, repo: { full_name: string; key: string; visibility: string | null; default_branch: string | null }): ExportManifest {
+export function exportStart(
+  storage: DurableObjectStorage,
+  repo: {
+    full_name: string;
+    key: string;
+    visibility: string | null;
+    default_branch: string | null;
+  },
+): ExportManifest {
   const sql = storage.sql;
   return storage.transactionSync(() => {
     exportDrop(sql);
@@ -166,27 +267,60 @@ export function exportStart(storage: DurableObjectStorage, repo: { full_name: st
     for (const t of userTables(sql)) {
       if (t in NOT_EXPORTED) continue;
       // A table without rowids has nothing to bound the moment by (test/export.test.ts refuses one).
-      if (/without\s+rowid/i.test(sql.exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = ?", t).one().sql)) throw new Error(`export: table ${t} is WITHOUT ROWID`);
+      if (
+        /without\s+rowid/i.test(
+          sql
+            .exec<{ sql: string }>(
+              "SELECT sql FROM sqlite_master WHERE name = ?",
+              t,
+            )
+            .one().sql,
+        )
+      )
+        throw new Error(`export: table ${t} is WITHOUT ROWID`);
       // The moment: rows up to the highest rowid now. Later inserts get higher rowids (SQLite
       // gives max + 1, and AUTOINCREMENT never reuses), so paging up to it leaves them out.
-      const top = sql.exec<{ top: number | null; n: number }>(`SELECT max(rowid) AS top, COUNT(*) AS n FROM ${q(t)}`).one();
+      const top = sql
+        .exec<{ top: number | null; n: number }>(
+          `SELECT max(rowid) AS top, COUNT(*) AS n FROM ${q(t)}`,
+        )
+        .one();
       tops[t] = top.top ?? 0;
-      sql.exec(`CREATE TABLE ${q(shadow(t))} AS SELECT rowid AS _rowid_, * FROM ${q(t)} WHERE 0`);
-      sql.exec(`CREATE UNIQUE INDEX ${q(`_x_ix_${t}`)} ON ${q(shadow(t))} (_rowid_)`);
+      sql.exec(
+        `CREATE TABLE ${q(shadow(t))} AS SELECT rowid AS _rowid_, * FROM ${q(t)} WHERE 0`,
+      );
+      sql.exec(
+        `CREATE UNIQUE INDEX ${q(`_x_ix_${t}`)} ON ${q(shadow(t))} (_rowid_)`,
+      );
       installTriggers(sql, t, tops[t]);
       tables.push({ name: t, columns: columnsOf(sql, t), rows: top.n });
     }
     sql.exec("INSERT INTO _x_state VALUES ('tops', ?)", JSON.stringify(tops));
     // AUTOINCREMENT counters: a restored repository must not reuse an id the export had used.
-    sql.exec("CREATE TABLE _x_sqlite_sequence AS SELECT rowid AS _rowid_, name, seq FROM sqlite_sequence");
-    tables.push({ name: "sqlite_sequence", columns: ["name", "seq"], rows: sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM _x_sqlite_sequence").one().n });
+    sql.exec(
+      "CREATE TABLE _x_sqlite_sequence AS SELECT rowid AS _rowid_, name, seq FROM sqlite_sequence",
+    );
+    tables.push({
+      name: "sqlite_sequence",
+      columns: ["name", "seq"],
+      rows: sql
+        .exec<{ n: number }>("SELECT COUNT(*) AS n FROM _x_sqlite_sequence")
+        .one().n,
+    });
     const packs = sql
-      .exec<{ key: string; bytes: number; objects: number }>("SELECT key, bytes, objects FROM packs ORDER BY seq")
+      .exec<{ key: string; bytes: number; objects: number }>(
+        "SELECT key, bytes, objects FROM packs ORDER BY seq",
+      )
       .toArray()
-      .map((p) => ({ ...p, r2: p.key, key: p.key.replace(/^[^/]+\//, "{key}/") }));
+      .map((p) => ({
+        ...p,
+        r2: p.key,
+        key: p.key.replace(/^[^/]+\//, "{key}/"),
+      }));
     // The packs the moment's refs need: kept from deletion until the export ends (pinnedUntil).
     sql.exec("CREATE TABLE _x_pins (key TEXT PRIMARY KEY)");
-    for (const p of packs) sql.exec("INSERT OR IGNORE INTO _x_pins (key) VALUES (?)", p.r2);
+    for (const p of packs)
+      sql.exec("INSERT OR IGNORE INTO _x_pins (key) VALUES (?)", p.r2);
     const m: ExportManifest = {
       format: EXPORT_FORMAT,
       id: crypto.randomUUID(),
@@ -199,15 +333,24 @@ export function exportStart(storage: DurableObjectStorage, repo: { full_name: st
       prefixes: ["assets/{key}/", "ci/{key}/"],
       not_exported: NOT_EXPORTED,
     };
-    sql.exec("INSERT OR REPLACE INTO _x_state VALUES ('manifest', ?), ('until', ?)", JSON.stringify(m), String(Date.now() + KEEP_MS));
+    sql.exec(
+      "INSERT OR REPLACE INTO _x_state VALUES ('manifest', ?), ('until', ?)",
+      JSON.stringify(m),
+      String(Date.now() + KEEP_MS),
+    );
     return m;
   });
 }
 
 /** The current snapshot's manifest, if `id` names it. */
-export function exportManifest(sql: SqlStorage, id: string): ExportManifest | null {
+export function exportManifest(
+  sql: SqlStorage,
+  id: string,
+): ExportManifest | null {
   sql.exec(STATE);
-  const v = sql.exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'manifest'").toArray()[0]?.v;
+  const v = sql
+    .exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'manifest'")
+    .toArray()[0]?.v;
   const m = v ? (JSON.parse(v) as ExportManifest) : null;
   return m && m.id === id ? m : null;
 }
@@ -217,13 +360,18 @@ function enc(v: SqlStorageValue): unknown {
   if (v instanceof ArrayBuffer) {
     const b = new Uint8Array(v);
     let s = "";
-    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+    for (let i = 0; i < b.length; i += 0x8000)
+      s += String.fromCharCode(...b.subarray(i, i + 0x8000));
     return { $base64: btoa(s) };
   }
   return v;
 }
 function dec(v: unknown): SqlStorageValue {
-  if (v && typeof v === "object" && "$base64" in v) return Uint8Array.from(atob(String((v as { $base64: string }).$base64)), (c) => c.charCodeAt(0)).buffer;
+  if (v && typeof v === "object" && "$base64" in v)
+    return Uint8Array.from(
+      atob(String((v as { $base64: string }).$base64)),
+      (c) => c.charCodeAt(0),
+    ).buffer;
   return v as SqlStorageValue;
 }
 
@@ -250,12 +398,20 @@ export class ExportGone extends Error {}
  * The moment's rows of `table` after `after` (a rowid): the live rows up to the moment's highest
  * rowid, each replaced by its saved copy if it has changed since. At most PAGE_BYTES of them.
  */
-export function exportRows(sql: SqlStorage, id: string, table: string, after: number): { columns: string[]; rows: unknown[][]; next: number | null } | null {
+export function exportRows(
+  sql: SqlStorage,
+  id: string,
+  table: string,
+  after: number,
+): { columns: string[]; rows: unknown[][]; next: number | null } | null {
   const m = exportManifest(sql, id);
   const t = m?.tables.find((x) => x.name === table);
   if (!t) return null;
   // An upgrade in the middle may have changed tables under the triggers: the moment is lost.
-  if ([...appliedMigrations(sql)].sort().join() !== m!.migrations.join()) throw new ExportGone("githost was upgraded during this export; start it again");
+  if ([...appliedMigrations(sql)].sort().join() !== m!.migrations.join())
+    throw new ExportGone(
+      "githost was upgraded during this export; start it again",
+    );
   const page =
     table === "sqlite_sequence"
       ? `SELECT * FROM _x_sqlite_sequence WHERE _rowid_ > ?1 ORDER BY _rowid_ LIMIT 5000`
@@ -263,15 +419,27 @@ export function exportRows(sql: SqlStorage, id: string, table: string, after: nu
            SELECT rowid AS _rowid_, * FROM ${q(table)} WHERE rowid > ?1 AND rowid <= ?2 AND rowid NOT IN (SELECT _rowid_ FROM ${q(shadow(table))} WHERE _rowid_ > ?1)
            UNION ALL SELECT * FROM ${q(shadow(table))} WHERE _rowid_ > ?1
          ) ORDER BY _rowid_ LIMIT 5000`;
-  const top = (JSON.parse(sql.exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'tops'").one().v) as Record<string, number>)[table] ?? 0;
+  const top =
+    (
+      JSON.parse(
+        sql.exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'tops'").one()
+          .v,
+      ) as Record<string, number>
+    )[table] ?? 0;
   const rows: unknown[][] = [];
   let bytes = 0;
   let last = after;
   let more = false;
   let seen = 0;
-  for (const r of table === "sqlite_sequence" ? sql.exec<Row>(page, after) : sql.exec<Row>(page, after, top)) {
+  for (const r of table === "sqlite_sequence"
+    ? sql.exec<Row>(page, after)
+    : sql.exec<Row>(page, after, top)) {
     seen++;
-    const row = scrub(table, t.columns, t.columns.map((c) => enc(r[c])));
+    const row = scrub(
+      table,
+      t.columns,
+      t.columns.map((c) => enc(r[c])),
+    );
     const n = JSON.stringify(row).length;
     if (rows.length && bytes + n > PAGE_BYTES) {
       more = true;
@@ -288,34 +456,62 @@ export function exportRows(sql: SqlStorage, id: string, table: string, after: nu
 
 // ---- restore ----
 
-const RSTATE = "CREATE TABLE IF NOT EXISTS _r_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
-const RROWS = "CREATE TABLE IF NOT EXISTS _r_rows (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, cols TEXT NOT NULL, row TEXT NOT NULL)";
+const RSTATE =
+  "CREATE TABLE IF NOT EXISTS _r_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)";
+const RROWS =
+  "CREATE TABLE IF NOT EXISTS _r_rows (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, cols TEXT NOT NULL, row TEXT NOT NULL)";
 
 export class RestoreError extends Error {}
 
 /** Begin a restore of `m` into this (empty) repository. Returns the restore's id. */
-export function restoreStart(storage: DurableObjectStorage, m: ExportManifest, list: readonly Migration[]): string {
+export function restoreStart(
+  storage: DurableObjectStorage,
+  m: ExportManifest,
+  list: readonly Migration[],
+): string {
   const sql = storage.sql;
-  if (m?.format !== EXPORT_FORMAT) throw new RestoreError(`not a githost export this version reads (format ${m?.format ?? "?"}; this reads ${EXPORT_FORMAT})`);
+  if (m?.format !== EXPORT_FORMAT)
+    throw new RestoreError(
+      `not a githost export this version reads (format ${m?.format ?? "?"}; this reads ${EXPORT_FORMAT})`,
+    );
   const known = new Set(list.map((x) => `${x.aspect}/${x.version}`));
   const unknown = m.migrations.filter((k) => !known.has(k));
-  if (unknown.length) throw new RestoreError(`the export comes from a newer githost (migrations ${unknown.slice(0, 5).join(", ")}): upgrade this instance first`);
+  if (unknown.length)
+    throw new RestoreError(
+      `the export comes from a newer githost (migrations ${unknown.slice(0, 5).join(", ")}): upgrade this instance first`,
+    );
   for (const t of ["refs", "packs", "issues", "releases"])
-    if (sql.exec(`SELECT 1 FROM ${q(t)} LIMIT 1`).toArray().length) throw new RestoreError("restore needs an empty repository: this one already has " + t);
+    if (sql.exec(`SELECT 1 FROM ${q(t)} LIMIT 1`).toArray().length)
+      throw new RestoreError(
+        "restore needs an empty repository: this one already has " + t,
+      );
   const id = crypto.randomUUID();
   storage.transactionSync(() => {
     restoreDrop(sql);
     sql.exec(RSTATE);
     sql.exec(RROWS);
-    sql.exec("INSERT INTO _r_state VALUES ('id', ?), ('manifest', ?), ('until', ?)", id, JSON.stringify(m), String(Date.now() + KEEP_MS));
+    sql.exec(
+      "INSERT INTO _r_state VALUES ('id', ?), ('manifest', ?), ('until', ?)",
+      id,
+      JSON.stringify(m),
+      String(Date.now() + KEEP_MS),
+    );
   });
   return id;
 }
 
 function restoreState(sql: SqlStorage, id: string): ExportManifest {
   sql.exec(RSTATE);
-  const got = Object.fromEntries(sql.exec<{ k: string; v: string }>("SELECT k, v FROM _r_state").toArray().map((r) => [r.k, r.v]));
-  if (got.id !== id) throw new RestoreError("no such restore (it may have expired: start again)");
+  const got = Object.fromEntries(
+    sql
+      .exec<{ k: string; v: string }>("SELECT k, v FROM _r_state")
+      .toArray()
+      .map((r) => [r.k, r.v]),
+  );
+  if (got.id !== id)
+    throw new RestoreError(
+      "no such restore (it may have expired: start again)",
+    );
   return JSON.parse(got.manifest) as ExportManifest;
 }
 
@@ -325,11 +521,24 @@ export function restoreManifest(sql: SqlStorage, id: string): ExportManifest {
 }
 
 /** Stage a page of rows. */
-export function restoreRows(sql: SqlStorage, id: string, table: string, columns: string[], rows: unknown[][]): number {
+export function restoreRows(
+  sql: SqlStorage,
+  id: string,
+  table: string,
+  columns: string[],
+  rows: unknown[][],
+): number {
   const m = restoreState(sql, id);
-  if (!m.tables.some((t) => t.name === table)) throw new RestoreError(`the export has no table ${table}`);
+  if (!m.tables.some((t) => t.name === table))
+    throw new RestoreError(`the export has no table ${table}`);
   const cols = JSON.stringify(columns);
-  for (const r of rows) sql.exec("INSERT INTO _r_rows (tbl, cols, row) VALUES (?, ?, ?)", table, cols, JSON.stringify(r));
+  for (const r of rows)
+    sql.exec(
+      "INSERT INTO _r_rows (tbl, cols, row) VALUES (?, ?, ?)",
+      table,
+      cols,
+      JSON.stringify(r),
+    );
   return rows.length;
 }
 
@@ -343,28 +552,60 @@ export function restoreDrop(sql: SqlStorage): void {
  * Replace this repository's tables with the staged export, in one transaction. `key` is this
  * repository's storage key (its packs' new prefix). Returns the number of rows restored.
  */
-export function restoreCommit(storage: DurableObjectStorage, id: string, list: readonly Migration[], key: string): number {
+export function restoreCommit(
+  storage: DurableObjectStorage,
+  id: string,
+  list: readonly Migration[],
+  key: string,
+): number {
   const sql = storage.sql;
   const m = restoreState(sql, id);
   return storage.transactionSync(() => {
     // This repository's identity and access, kept.
-    const keepMeta = sql.exec<{ k: string; v: string }>(`SELECT k, v FROM meta WHERE k IN (${IDENTITY_META.map(() => "?").join(", ")})`, ...IDENTITY_META).toArray();
-    const lastEvent = sql.exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events").one().s ?? 0;
-    const keep = Object.fromEntries(ACCESS_TABLES.map((t) => [t, { cols: columnsOf(sql, t), rows: sql.exec<Row>(`SELECT * FROM ${q(t)}`).toArray() }]));
+    const keepMeta = sql
+      .exec<{ k: string; v: string }>(
+        `SELECT k, v FROM meta WHERE k IN (${IDENTITY_META.map(() => "?").join(", ")})`,
+        ...IDENTITY_META,
+      )
+      .toArray();
+    const lastEvent =
+      sql
+        .exec<{ s: number | null }>("SELECT MAX(seq) AS s FROM repo_events")
+        .one().s ?? 0;
+    const keep = Object.fromEntries(
+      ACCESS_TABLES.map((t) => [
+        t,
+        {
+          cols: columnsOf(sql, t),
+          rows: sql.exec<Row>(`SELECT * FROM ${q(t)}`).toArray(),
+        },
+      ]),
+    );
     // An empty schema at the export's migrations.
     for (const t of userTables(sql)) sql.exec(`DROP TABLE ${q(t)}`);
     sql.exec("DROP TABLE IF EXISTS _migrations");
     sql.exec("DELETE FROM sqlite_sequence");
     const had = new Set(m.migrations);
-    applyAspectMigrations(storage, list.filter((x) => had.has(`${x.aspect}/${x.version}`)));
+    applyAspectMigrations(
+      storage,
+      list.filter((x) => had.has(`${x.aspect}/${x.version}`)),
+    );
     // The rows, by column name (a column the schema lacks is dropped; one the export lacks takes its default).
     let n = 0;
     const colsOf = new Map<string, Set<string>>();
-    for (const r of sql.exec<{ tbl: string; cols: string; row: string }>("SELECT tbl, cols, row FROM _r_rows ORDER BY seq").toArray()) {
+    for (const r of sql
+      .exec<{ tbl: string; cols: string; row: string }>(
+        "SELECT tbl, cols, row FROM _r_rows ORDER BY seq",
+      )
+      .toArray()) {
       const cols: string[] = JSON.parse(r.cols);
       const vals: unknown[] = JSON.parse(r.row);
       if (r.tbl === "sqlite_sequence") {
-        sql.exec("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", vals[cols.indexOf("name")] as string, vals[cols.indexOf("seq")] as number);
+        sql.exec(
+          "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
+          vals[cols.indexOf("name")] as string,
+          vals[cols.indexOf("seq")] as number,
+        );
         continue;
       }
       if (ACCESS_TABLES.includes(r.tbl)) continue;
@@ -372,48 +613,84 @@ export function restoreCommit(storage: DurableObjectStorage, id: string, list: r
         const have = columnsOf(sql, r.tbl);
         // Migrations only add (expand, then contract), so a table the export had is here unless a
         // later release dropped it on purpose; anything else is a bug, and losing rows quietly is worse.
-        if (!have.length) throw new RestoreError(`table ${r.tbl} doesn't exist after the export's migrations: not restoring`);
+        if (!have.length)
+          throw new RestoreError(
+            `table ${r.tbl} doesn't exist after the export's migrations: not restoring`,
+          );
         colsOf.set(r.tbl, new Set(have));
       }
       const have = colsOf.get(r.tbl)!;
-      const use = cols.map((c, i) => [c, i] as const).filter(([c]) => have.has(c));
+      const use = cols
+        .map((c, i) => [c, i] as const)
+        .filter(([c]) => have.has(c));
       if (!use.length) continue;
       // OR REPLACE: a row an applied migration seeded (meta defaults) gives way to the exported one.
-      sql.exec(`INSERT OR REPLACE INTO ${q(r.tbl)} (${use.map(([c]) => q(c)).join(", ")}) VALUES (${use.map(() => "?").join(", ")})`, ...use.map(([, i]) => dec(vals[i])));
+      sql.exec(
+        `INSERT OR REPLACE INTO ${q(r.tbl)} (${use.map(([c]) => q(c)).join(", ")}) VALUES (${use.map(() => "?").join(", ")})`,
+        ...use.map(([, i]) => dec(vals[i])),
+      );
       n++;
     }
     // The migrations the export predates: the upgrade path.
     applyAspectMigrations(storage, list);
     // Identity and access back.
-    sql.exec(`DELETE FROM meta WHERE k IN (${IDENTITY_META.map(() => "?").join(", ")})`, ...IDENTITY_META);
-    for (const r of keepMeta) sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", r.k, r.v);
+    sql.exec(
+      `DELETE FROM meta WHERE k IN (${IDENTITY_META.map(() => "?").join(", ")})`,
+      ...IDENTITY_META,
+    );
+    for (const r of keepMeta)
+      sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", r.k, r.v);
     // The objects were uploaded at the export's layout's paths: that is this repository's layout now.
-    sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('r2_layout', ?)", String(m.r2_layout));
+    sql.exec(
+      "INSERT OR REPLACE INTO meta (k, v) VALUES ('r2_layout', ?)",
+      String(m.r2_layout),
+    );
     // Event seqs keep climbing past any this repository already sent (the index drops a seq it has seen).
-    sql.exec("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'repo_events'", lastEvent);
-    sql.exec("INSERT INTO sqlite_sequence (name, seq) SELECT 'repo_events', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'repo_events')", lastEvent);
+    sql.exec(
+      "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'repo_events'",
+      lastEvent,
+    );
+    sql.exec(
+      "INSERT INTO sqlite_sequence (name, seq) SELECT 'repo_events', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'repo_events')",
+      lastEvent,
+    );
     for (const t of ACCESS_TABLES) {
       sql.exec(`DELETE FROM ${q(t)}`);
       const have = new Set(columnsOf(sql, t));
       for (const row of keep[t].rows) {
         const cols = keep[t].cols.filter((c) => have.has(c));
-        sql.exec(`INSERT INTO ${q(t)} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`, ...cols.map((c) => row[c]));
+        sql.exec(
+          `INSERT INTO ${q(t)} (${cols.map(q).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+          ...cols.map((c) => row[c]),
+        );
       }
     }
     // The exported visibility and protected patterns are the repository's settings.
     const access = m.tables.find((t) => t.name === "access_meta");
     if (access) {
-      const r = sql.exec<{ row: string; cols: string }>("SELECT row, cols FROM _r_rows WHERE tbl = 'access_meta' LIMIT 1").toArray()[0];
+      const r = sql
+        .exec<{ row: string; cols: string }>(
+          "SELECT row, cols FROM _r_rows WHERE tbl = 'access_meta' LIMIT 1",
+        )
+        .toArray()[0];
       if (r) {
-        const cols: string[] = JSON.parse(r.cols), vals: unknown[] = JSON.parse(r.row);
-        for (const c of ["visibility", "protected", "created_at"]) if (cols.includes(c)) sql.exec(`UPDATE access_meta SET ${q(c)} = ?`, vals[cols.indexOf(c)] as SqlStorageValue);
+        const cols: string[] = JSON.parse(r.cols),
+          vals: unknown[] = JSON.parse(r.row);
+        for (const c of ["visibility", "protected", "created_at"])
+          if (cols.includes(c))
+            sql.exec(
+              `UPDATE access_meta SET ${q(c)} = ?`,
+              vals[cols.indexOf(c)] as SqlStorageValue,
+            );
       }
     }
     // Packs under this repository's key; nothing fans out again, webhooks wait to be switched on,
     // and the index hears every pull request afresh.
     sql.exec("UPDATE packs SET key = ? || substr(key, instr(key, '/'))", key);
     // History keeps the names it recorded, but a reference within the repository follows it to its new name.
-    const full = sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'full_name'").toArray()[0]?.v;
+    const full = sql
+      .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'full_name'")
+      .toArray()[0]?.v;
     if (full && m.repo.full_name && full !== m.repo.full_name)
       sql.exec(
         "UPDATE issue_events SET data = json_set(data, '$.source.repo', ?) WHERE event = 'cross-referenced' AND json_extract(data, '$.source.repo') = ?",
@@ -437,13 +714,23 @@ export function restoreCommit(storage: DurableObjectStorage, id: string, list: r
  * The pins are `_x_pins`, the packs the manifest lists.
  */
 export function pinnedUntil(sql: SqlStorage, now: number): number | null {
-  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name IN ('_x_state', '_x_pins')").toArray().length < 2) return null;
-  const until = Number(sql.exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'until'").toArray()[0]?.v ?? 0);
+  if (
+    sql
+      .exec("SELECT 1 FROM sqlite_master WHERE name IN ('_x_state', '_x_pins')")
+      .toArray().length < 2
+  )
+    return null;
+  const until = Number(
+    sql
+      .exec<{ v: string }>("SELECT v FROM _x_state WHERE k = 'until'")
+      .toArray()[0]?.v ?? 0,
+  );
   return until > now ? until : null;
 }
 
 /** The SQL condition that leaves out pinned packs (`key` is the R2 key), for pinnedUntil's answer. */
-export const unpinned = (until: number | null): string => (until === null ? "1" : "key NOT IN (SELECT key FROM _x_pins)");
+export const unpinned = (until: number | null): string =>
+  until === null ? "1" : "key NOT IN (SELECT key FROM _x_pins)";
 
 /** Drop a snapshot or a restore whose time is up (the Repo DO's alarm). */
 export function expireExportState(sql: SqlStorage, now: number): void {
@@ -451,20 +738,43 @@ export function expireExportState(sql: SqlStorage, now: number): void {
     ["_x_state", () => exportDrop(sql)],
     ["_r_state", () => restoreDrop(sql)],
   ] as const) {
-    if (!sql.exec("SELECT 1 FROM sqlite_master WHERE name = ?", t).toArray().length) continue;
-    const until = Number(sql.exec<{ v: string }>(`SELECT v FROM ${t} WHERE k = 'until'`).toArray()[0]?.v ?? 0);
+    if (
+      !sql.exec("SELECT 1 FROM sqlite_master WHERE name = ?", t).toArray()
+        .length
+    )
+      continue;
+    const until = Number(
+      sql
+        .exec<{ v: string }>(`SELECT v FROM ${t} WHERE k = 'until'`)
+        .toArray()[0]?.v ?? 0,
+    );
     if (until && until < now) drop();
   }
 }
 
 /** The repository as an export describes it. */
-export function exportedRepo(sql: SqlStorage, key: string, defaultBranch: string | null): ExportManifest["repo"] {
+export function exportedRepo(
+  sql: SqlStorage,
+  key: string,
+  defaultBranch: string | null,
+): ExportManifest["repo"] {
   const visibility = (() => {
     try {
-      return sql.exec<{ visibility: string }>("SELECT visibility FROM access_meta LIMIT 1").toArray()[0]?.visibility ?? null;
+      return (
+        sql
+          .exec<{ visibility: string }>(
+            "SELECT visibility FROM access_meta LIMIT 1",
+          )
+          .toArray()[0]?.visibility ?? null
+      );
     } catch {
       return null;
     }
   })();
-  return { full_name: meta(sql, "full_name") ?? "", key, visibility, default_branch: defaultBranch };
+  return {
+    full_name: meta(sql, "full_name") ?? "",
+    key,
+    visibility,
+    default_branch: defaultBranch,
+  };
 }

@@ -24,22 +24,28 @@ let installed = false;
 
 export const devClockEnabled = (env: Env): boolean => env.DEV_CLOCK === "1";
 
-export async function devClock(req: Request, env: Env, isAdmin: boolean): Promise<Response> {
+export async function devClock(
+  req: Request,
+  env: Env,
+  isAdmin: boolean,
+): Promise<Response> {
   if (!devClockEnabled(env)) return json({ error: "not found" }, 404);
   if (!isAdmin) return json({ error: "unauthorized" }, 401);
-  if (req.method === "GET") return json({ now: new Date(Date.now()).toISOString(), offsetMs: offset });
+  if (req.method === "GET")
+    return json({ now: new Date(Date.now()).toISOString(), offsetMs: offset });
   if (req.method !== "PUT") return json({ error: "method not allowed" }, 405);
   let at: unknown;
   try {
     at = ((await req.json()) as { at?: unknown })?.at;
   } catch {
-    return json({ error: "body must be JSON: {\"at\": ISO time | null}" }, 400);
+    return json({ error: 'body must be JSON: {"at": ISO time | null}' }, 400);
   }
   if (at === null) {
     offset = 0;
   } else {
     const t = typeof at === "string" ? Date.parse(at) : NaN;
-    if (Number.isNaN(t)) return json({ error: "at must be an ISO time or null" }, 400);
+    if (Number.isNaN(t))
+      return json({ error: "at must be an ISO time or null" }, 400);
     offset = t - realNow();
   }
   if (!installed) {
@@ -49,11 +55,19 @@ export async function devClock(req: Request, env: Env, isAdmin: boolean): Promis
   return json({ now: new Date(Date.now()).toISOString(), offsetMs: offset });
 }
 
-export async function devR2(url: URL, env: Env, isAdmin: boolean): Promise<Response> {
+export async function devR2(
+  url: URL,
+  env: Env,
+  isAdmin: boolean,
+): Promise<Response> {
   if (!devClockEnabled(env)) return json({ error: "not found" }, 404);
   if (!isAdmin) return json({ error: "unauthorized" }, 401);
   const prefix = url.searchParams.get("prefix") ?? "";
   if (!prefix) return json({ error: "prefix is required" }, 400);
   const l = await env.PACKS.list({ prefix, limit: 100 });
-  return json({ keys: l.objects.map((o) => o.key), sizes: l.objects.map((o) => o.size), truncated: l.truncated });
+  return json({
+    keys: l.objects.map((o) => o.key),
+    sizes: l.objects.map((o) => o.size),
+    truncated: l.truncated,
+  });
 }

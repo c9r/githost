@@ -21,7 +21,12 @@ export interface PushEnvelope {
   action?: string | null;
   at?: string;
   repo: { full_name: string };
-  payload?: { ref?: string; after?: string; default_branch?: string | null; deleted?: boolean };
+  payload?: {
+    ref?: string;
+    after?: string;
+    default_branch?: string | null;
+    deleted?: boolean;
+  };
 }
 
 export type SearchMessage = IndexMessage | PushEnvelope;
@@ -30,19 +35,33 @@ export type SearchMessage = IndexMessage | PushEnvelope;
 export function work(body: unknown): IndexMessage | null {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
-  if (typeof b.repo === "string") return b.kind === "issues" || b.kind === "deleted" ? null : (body as IndexMessage);
+  if (typeof b.repo === "string")
+    return b.kind === "issues" || b.kind === "deleted"
+      ? null
+      : (body as IndexMessage);
   const ev = body as PushEnvelope;
-  if (typeof ev.type !== "string" || typeof ev.repo?.full_name !== "string") return null;
+  if (typeof ev.type !== "string" || typeof ev.repo?.full_name !== "string")
+    return null;
   const repo = handleOf(ev.repo.full_name);
   const at = ev.at ? Date.parse(ev.at) || undefined : undefined;
-  if (ev.type === "repository") return ev.action === "created" ? { repo, at } : null;
+  if (ev.type === "repository")
+    return ev.action === "created" ? { repo, at } : null;
   if (ev.type !== "push") return null;
   const ref = ev.payload?.ref;
   if (typeof ref !== "string" || !ref.startsWith("refs/heads/")) return null;
   // Deleting a branch never moves the default branch's tip.
-  if (ev.payload?.deleted || (ev.payload?.after && /^0{40}$/.test(ev.payload.after))) return null;
+  if (
+    ev.payload?.deleted ||
+    (ev.payload?.after && /^0{40}$/.test(ev.payload.after))
+  )
+    return null;
   const def = ev.payload?.default_branch;
-  if (typeof def === "string" && def && ref !== (def.startsWith("refs/") ? def : `refs/heads/${def}`)) return null;
+  if (
+    typeof def === "string" &&
+    def &&
+    ref !== (def.startsWith("refs/") ? def : `refs/heads/${def}`)
+  )
+    return null;
   return { repo, at };
 }
 
@@ -50,4 +69,3 @@ export function work(body: unknown): IndexMessage | null {
 export function target(body: unknown): string | null {
   return work(body)?.repo ?? null;
 }
-

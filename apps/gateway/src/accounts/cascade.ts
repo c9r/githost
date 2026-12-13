@@ -26,22 +26,37 @@ export interface CascadeState {
 
 /** What the agent's page and GET /users/:agent show while one runs here. */
 export function cascadeShape(s: CascadeState, remaining: number) {
-  return { kind: "revoke" as const, started_at: new Date(s.started_at).toISOString(), remaining };
+  return {
+    kind: "revoke" as const,
+    started_at: new Date(s.started_at).toISOString(),
+    remaining,
+  };
 }
 
 /**
  * An account revoked by a cascade says so where it's listed: the directory (admin lists) and its
  * owner's list. The agent's own credentials have already ended. Registry 1 + the owner's Account 1.
  */
-export async function listRevoked(env: Env, a: { login: string; owner: string | null }): Promise<void> {
+export async function listRevoked(
+  env: Env,
+  a: { login: string; owner: string | null },
+): Promise<void> {
   await Promise.all([
     registryWrite(env, (r) => r.setRevoked(a.login, true)),
-    a.owner && a.owner.toLowerCase() !== ACCEPTANCE_ORG ? env.ACCOUNT.get(env.ACCOUNT.idFromName(a.owner.toLowerCase())).markAgent(a.login, true) : null,
+    a.owner && a.owner.toLowerCase() !== ACCEPTANCE_ORG
+      ? env.ACCOUNT.get(
+          env.ACCOUNT.idFromName(a.owner.toLowerCase()),
+        ).markAgent(a.login, true)
+      : null,
   ]);
 }
 
 /** A page of an account's agents from before V2-2, from the directory (D1 1): id order, after `after`. */
-export async function childrenFromDirectory(env: Env, creatorId: number, after: number): Promise<{ id: number; login: string }[]> {
+export async function childrenFromDirectory(
+  env: Env,
+  creatorId: number,
+  after: number,
+): Promise<{ id: number; login: string }[]> {
   return query<{ id: number; login: string }[]>(env, "accounts", {
     sql: "SELECT id, login FROM accounts WHERE creator_id = ? AND type = 'Bot' AND id > ? ORDER BY id LIMIT ?",
     params: [creatorId, after, CHILDREN_FILL_PAGE],

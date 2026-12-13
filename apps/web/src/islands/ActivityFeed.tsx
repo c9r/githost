@@ -9,12 +9,32 @@
 // merge) folds into the act it belongs to (lib/feedrows.ts).
 import { useEffect, useRef, useState } from "react";
 import type { EventPage, GitEvent } from "../lib/api";
-import { absolute, agentPath, commitPath, describeUpdate, identityHue, issuePath, middleRef, orgPath, pullPath, relative, repoPath, short } from "../lib/format";
+import {
+  absolute,
+  agentPath,
+  commitPath,
+  describeUpdate,
+  identityHue,
+  issuePath,
+  middleRef,
+  orgPath,
+  pullPath,
+  relative,
+  repoPath,
+  short,
+} from "../lib/format";
 import { shown } from "../lib/feed";
-import { excerpt, feedRows, ownersIn, refWords, sessionOf } from "../lib/feedrows";
+import {
+  excerpt,
+  feedRows,
+  ownersIn,
+  refWords,
+  sessionOf,
+} from "../lib/feedrows";
 
 /** The event types this feed asks for (lib/api.ts SHOWN_TYPES, kept here so the island doesn't bundle lib/api). */
-const SHOWN_TYPES = "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
+const SHOWN_TYPES =
+  "ref.updated,pull_request,pull_request_review,pull_request_review_comment,issue_comment";
 
 interface Props {
   initial: GitEvent[];
@@ -33,22 +53,74 @@ interface Props {
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 
-const when = (at: number) => <time dateTime={new Date(at).toISOString()} title={absolute(at)}>{relative(at)}</time>;
-const Oid = ({ repo, oid }: { repo: string; oid: string }) => <a className="mono fe-oid" href={commitPath(repo, oid)} title={oid}>{short(oid)}</a>;
+const when = (at: number) => (
+  <time dateTime={new Date(at).toISOString()} title={absolute(at)}>
+    {relative(at)}
+  </time>
+);
+const Oid = ({ repo, oid }: { repo: string; oid: string }) => (
+  <a className="mono fe-oid" href={commitPath(repo, oid)} title={oid}>
+    {short(oid)}
+  </a>
+);
 
 function Mark({ name, kind }: { name: string; kind?: string }) {
-  return <span className={kind === "human" ? "mark round" : "mark"} style={{ ["--size" as string]: "24px", ["--hue" as string]: identityHue(name) }} aria-hidden="true">{name.slice(0, 1)}</span>;
+  return (
+    <span
+      className={kind === "human" ? "mark round" : "mark"}
+      style={{
+        ["--size" as string]: "24px",
+        ["--hue" as string]: identityHue(name),
+      }}
+      aria-hidden="true"
+    >
+      {name.slice(0, 1)}
+    </span>
+  );
 }
 
 /** A ref as a chip, middle-shortened, full in its title. */
-const Chip = ({ name, full }: { name: string; full: string }) => <span className="ref" title={full}>{middleRef(name)}</span>;
+const Chip = ({ name, full }: { name: string; full: string }) => (
+  <span className="ref" title={full}>
+    {middleRef(name)}
+  </span>
+);
 
 /** An oid change: "at <new>", "was <old>", or "<old> → <new>". */
-function Change({ repo, old, now }: { repo: string; old: string; now: string }) {
+function Change({
+  repo,
+  old,
+  now,
+}: {
+  repo: string;
+  old: string;
+  now: string;
+}) {
   const how = describeUpdate(old, now);
-  if (how === "created") return <span>at <Oid repo={repo} oid={now} /></span>;
-  if (how === "deleted") return <span>{"was "}<span className="mono" title={old}>{short(old)}</span></span>;
-  return <span><span className="mono" title={old}>{short(old)}</span>{" → "}<Oid repo={repo} oid={now} /></span>;
+  if (how === "created")
+    return (
+      <span>
+        at <Oid repo={repo} oid={now} />
+      </span>
+    );
+  if (how === "deleted")
+    return (
+      <span>
+        {"was "}
+        <span className="mono" title={old}>
+          {short(old)}
+        </span>
+      </span>
+    );
+  return (
+    <span>
+      <span className="mono" title={old}>
+        {short(old)}
+      </span>
+      {" → "}
+      <Oid repo={repo} oid={now} />
+    </span>
+  );
 }
 
 /** What a ref update did, as a verb and the ref. */
@@ -57,60 +129,227 @@ function refAct(e: RefUpdate, times?: number): React.ReactNode {
   const how = describeUpdate(e.old, e.new);
   const chip = <Chip name={r.name} full={e.ref} />;
   const n = times ? ` ${times} times` : "";
-  if (r.kind === "pull") return <>{how === "deleted" ? "removed the head of" : "moved the head of"} <a href={pullPath(e.repo, r.name)}>pull request #{r.name}</a>{n}</>;
-  if (r.kind === "tag") return how === "deleted" ? <>deleted tag {chip}</> : (e.reason as string) === "release" ? <>released {chip}</> : how === "created" ? <>tagged {chip}</> : <>moved tag {chip}{n}</>;
-  if (how === "created") return <>created {r.kind === "branch" ? "branch " : ""}{chip}</>;
-  if (how === "deleted") return <>deleted {r.kind === "branch" ? "branch " : ""}{chip}</>;
-  if (e.reason === "merge") return <>merged into {chip}{n}</>;
-  return <>pushed to {chip}{n}</>;
+  if (r.kind === "pull")
+    return (
+      <>
+        {how === "deleted" ? "removed the head of" : "moved the head of"}{" "}
+        <a href={pullPath(e.repo, r.name)}>pull request #{r.name}</a>
+        {n}
+      </>
+    );
+  if (r.kind === "tag")
+    return how === "deleted" ? (
+      <>deleted tag {chip}</>
+    ) : (e.reason as string) === "release" ? (
+      <>released {chip}</>
+    ) : how === "created" ? (
+      <>tagged {chip}</>
+    ) : (
+      <>
+        moved tag {chip}
+        {n}
+      </>
+    );
+  if (how === "created")
+    return (
+      <>
+        created {r.kind === "branch" ? "branch " : ""}
+        {chip}
+      </>
+    );
+  if (how === "deleted")
+    return (
+      <>
+        deleted {r.kind === "branch" ? "branch " : ""}
+        {chip}
+      </>
+    );
+  if (e.reason === "merge")
+    return (
+      <>
+        merged into {chip}
+        {n}
+      </>
+    );
+  return (
+    <>
+      pushed to {chip}
+      {n}
+    </>
+  );
 }
 
-const pr = (e: { repo: string; number: number }) => <a href={pullPath(e.repo, e.number)}>pull request #{e.number}</a>;
+const pr = (e: { repo: string; number: number }) => (
+  <a href={pullPath(e.repo, e.number)}>pull request #{e.number}</a>
+);
 
-interface RowProps { e: GitEvent; run?: RefUpdate[]; at?: string; fresh: boolean; showWho: boolean; showRepo: boolean; owner?: string }
+interface RowProps {
+  e: GitEvent;
+  run?: RefUpdate[];
+  at?: string;
+  fresh: boolean;
+  showWho: boolean;
+  showRepo: boolean;
+  owner?: string;
+}
 
 function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
   // Words that run into an element are written as strings ({"opened "}): a formatter that wraps
   // the line keeps them one text node, so the server's markup stays as it was.
-  const inRepo = showRepo ? <>{" in "}<a href={repoPath(e.repo)}>{e.repo}</a></> : null;
+  const inRepo = showRepo ? (
+    <>
+      {" in "}
+      <a href={repoPath(e.repo)}>{e.repo}</a>
+    </>
+  ) : null;
   let what: React.ReactNode;
   let quote: React.ReactNode = null;
   let meta: React.ReactNode[] = [];
   switch (e.type) {
     case "ref.updated": {
       const oldest = run ? run.at(-1)! : e;
-      what = <>{refAct(e, run?.length)}{inRepo}</>;
+      what = (
+        <>
+          {refAct(e, run?.length)}
+          {inRepo}
+        </>
+      );
       if (run && /^0+$/.test(oldest.old) && /^0+$/.test(e.new)) {
         // Made and gone again within the run (a merge queue's temporary branch): say both.
-        meta.push(<span key="c">created at <Oid repo={e.repo} oid={oldest.new} />, then deleted</span>);
-      } else if (refWords(e.ref).kind !== "pull" || describeUpdate(e.old, e.new) !== "deleted") meta.push(<Change key="c" repo={e.repo} old={oldest.old} now={e.new} />);
+        meta.push(
+          <span key="c">
+            created at <Oid repo={e.repo} oid={oldest.new} />, then deleted
+          </span>,
+        );
+      } else if (
+        refWords(e.ref).kind !== "pull" ||
+        describeUpdate(e.old, e.new) !== "deleted"
+      )
+        meta.push(
+          <Change key="c" repo={e.repo} old={oldest.old} now={e.new} />,
+        );
       break;
     }
     case "pull_request": {
       if (e.action === "opened") {
-        what = <>{"opened "}<a className="fe-title" href={pullPath(e.repo, e.number)}>{e.title}</a> <span className="fe-num">#{e.number}</span>{inRepo}</>;
+        what = (
+          <>
+            {"opened "}
+            <a className="fe-title" href={pullPath(e.repo, e.number)}>
+              {e.title}
+            </a>{" "}
+            <span className="fe-num">#{e.number}</span>
+            {inRepo}
+          </>
+        );
         const base = e.pull_request?.base?.ref;
-        if (base || at) meta.push(<span key="t">{base && <>into <Chip name={refWords(base).name} full={base} /></>}{at && <>{base ? " " : ""}at <Oid repo={e.repo} oid={at} /></>}</span>);
+        if (base || at)
+          meta.push(
+            <span key="t">
+              {base && (
+                <>
+                  into <Chip name={refWords(base).name} full={base} />
+                </>
+              )}
+              {at && (
+                <>
+                  {base ? " " : ""}at <Oid repo={e.repo} oid={at} />
+                </>
+              )}
+            </span>,
+          );
       } else if (e.action === "synchronize") {
-        what = <>{e.revision ? `pushed revision ${e.revision} to` : "pushed to"} {pr(e)}{inRepo}</>;
-        if (at) meta.push(<span key="a">at <Oid repo={e.repo} oid={at} /></span>);
+        what = (
+          <>
+            {e.revision ? `pushed revision ${e.revision} to` : "pushed to"}{" "}
+            {pr(e)}
+            {inRepo}
+          </>
+        );
+        if (at)
+          meta.push(
+            <span key="a">
+              at <Oid repo={e.repo} oid={at} />
+            </span>,
+          );
       } else if (e.action === "closed" && e.merged) {
         const base = e.pull_request?.base?.ref;
-        what = <>merged {pr(e)}{base && <>{" into "}<Chip name={refWords(base).name} full={base} /></>}{inRepo}</>;
-        if (e.merge_commit_sha) meta.push(<span key="m">{e.merge_method === "fast-forward" ? "fast-forward to" : `${e.merge_method ?? "merge"} as`} <Oid repo={e.repo} oid={e.merge_commit_sha} /></span>);
-      } else what = <>{e.action} {pr(e)}{inRepo}</>;
+        what = (
+          <>
+            merged {pr(e)}
+            {base && (
+              <>
+                {" into "}
+                <Chip name={refWords(base).name} full={base} />
+              </>
+            )}
+            {inRepo}
+          </>
+        );
+        if (e.merge_commit_sha)
+          meta.push(
+            <span key="m">
+              {e.merge_method === "fast-forward"
+                ? "fast-forward to"
+                : `${e.merge_method ?? "merge"} as`}{" "}
+              <Oid repo={e.repo} oid={e.merge_commit_sha} />
+            </span>,
+          );
+      } else
+        what = (
+          <>
+            {e.action} {pr(e)}
+            {inRepo}
+          </>
+        );
       break;
     }
     case "pull_request_review":
-      what = <>{e.state === "APPROVED" ? "approved" : e.state === "CHANGES_REQUESTED" ? "requested changes on" : "reviewed"} {pr(e)}{inRepo}</>;
+      what = (
+        <>
+          {e.state === "APPROVED"
+            ? "approved"
+            : e.state === "CHANGES_REQUESTED"
+              ? "requested changes on"
+              : "reviewed"}{" "}
+          {pr(e)}
+          {inRepo}
+        </>
+      );
       if (e.body) quote = excerpt(e.body);
       break;
     case "pull_request_review_comment":
-      what = <>commented on {pr(e)}{inRepo}</>;
-      if (e.body) quote = <>{e.path && <span className="mono fe-path">{e.path}{e.line ? `:${e.line}` : ""}</span>}{excerpt(e.body)}</>;
+      what = (
+        <>
+          commented on {pr(e)}
+          {inRepo}
+        </>
+      );
+      if (e.body)
+        quote = (
+          <>
+            {e.path && (
+              <span className="mono fe-path">
+                {e.path}
+                {e.line ? `:${e.line}` : ""}
+              </span>
+            )}
+            {excerpt(e.body)}
+          </>
+        );
       break;
     case "issue_comment":
-      what = <>{"commented on "}{e.pull ? pr(e) : <a href={issuePath(e.repo, e.number)}>issue #{e.number}</a>}{inRepo}</>;
+      what = (
+        <>
+          {"commented on "}
+          {e.pull ? (
+            pr(e)
+          ) : (
+            <a href={issuePath(e.repo, e.number)}>issue #{e.number}</a>
+          )}
+          {inRepo}
+        </>
+      );
       if (e.body) quote = excerpt(e.body);
       break;
     default:
@@ -119,15 +358,51 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
   const session = sessionOf(e);
   if (session) {
     let host = "";
-    try { host = new URL(session).host.replace(/^www\./, ""); } catch { /* not a URL: not shown */ }
-    if (host) meta.push(<a key="s" className="fe-session" href={session} rel="nofollow noopener noreferrer external" title={session}>session <span aria-hidden="true">·</span> <span className="fe-host">{host}</span></a>);
+    try {
+      host = new URL(session).host.replace(/^www\./, "");
+    } catch {
+      /* not a URL: not shown */
+    }
+    if (host)
+      meta.push(
+        <a
+          key="s"
+          className="fe-session"
+          href={session}
+          rel="nofollow noopener noreferrer external"
+          title={session}
+        >
+          session <span aria-hidden="true">·</span>{" "}
+          <span className="fe-host">{host}</span>
+        </a>,
+      );
   }
   return (
-    <li className={fresh ? "fe fresh" : "fe"} data-who={showWho ? undefined : "self"}>
-      {showWho && <span className="fe-mark"><Mark name={e.agent} kind={e.kind} /></span>}
+    <li
+      className={fresh ? "fe fresh" : "fe"}
+      data-who={showWho ? undefined : "self"}
+    >
+      {showWho && (
+        <span className="fe-mark">
+          <Mark name={e.agent} kind={e.kind} />
+        </span>
+      )}
       <div className="fe-main">
         <p className="fe-line">
-          {showWho && <><a className="fe-name" href={agentPath(e.agent)}>{e.agent}</a>{e.kind === "agent" && <span className="sr-only"> (agent)</span>}{owner && <span className="fe-for">{" for "}<a href={orgPath(owner)}>{owner}</a></span>}{" "}</>}
+          {showWho && (
+            <>
+              <a className="fe-name" href={agentPath(e.agent)}>
+                {e.agent}
+              </a>
+              {e.kind === "agent" && <span className="sr-only"> (agent)</span>}
+              {owner && (
+                <span className="fe-for">
+                  {" for "}
+                  <a href={orgPath(owner)}>{owner}</a>
+                </span>
+              )}{" "}
+            </>
+          )}
           {what}
         </p>
         {quote && <p className="fe-quote">{quote}</p>}
@@ -136,7 +411,12 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           <details className="fe-run">
             <summary>Each of the {run.length} updates</summary>
             <ol className="run-list">
-              {run.map((u) => <li key={key(u)}><Change repo={u.repo} old={u.old} now={u.new} /><span className="fe-when">{when(u.at)}</span></li>)}
+              {run.map((u) => (
+                <li key={key(u)}>
+                  <Change repo={u.repo} old={u.old} now={u.new} />
+                  <span className="fe-when">{when(u.at)}</span>
+                </li>
+              ))}
             </ol>
           </details>
         )}
@@ -150,8 +430,18 @@ const MAX = 200;
 // Event ids are per repository; the feed merges repositories.
 const key = (e: GitEvent) => `${e.repo}:${e.id}`;
 
-export default function ActivityFeed({ initial, cursor: start, repo, agent, live = false, label = "Events, newest first", empty = "Nothing has happened yet. Events appear here as agents push and review." }: Props) {
-  const [events, setEvents] = useState<GitEvent[]>(() => [...initial].reverse().filter(shown));
+export default function ActivityFeed({
+  initial,
+  cursor: start,
+  repo,
+  agent,
+  live = false,
+  label = "Events, newest first",
+  empty = "Nothing has happened yet. Events appear here as agents push and review.",
+}: Props) {
+  const [events, setEvents] = useState<GitEvent[]>(() =>
+    [...initial].reverse().filter(shown),
+  );
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [paused, setPaused] = useState(false);
   const [status, setStatus] = useState<"live" | "paused" | "retrying">("live");
@@ -176,19 +466,31 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent, live
     let delay = 1000;
     (async () => {
       while (!ctl.signal.aborted) {
-        const q = new URLSearchParams({ wait: "25", limit: "100", types: SHOWN_TYPES });
+        const q = new URLSearchParams({
+          wait: "25",
+          limit: "100",
+          types: SHOWN_TYPES,
+        });
         if (cursor.current) q.set("after", cursor.current);
         if (repo) q.set("repo", repo);
-        const url = agent ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}` : `/api/events?${q}`;
+        const url = agent
+          ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
+          : `/api/events?${q}`;
         try {
-          const res = await fetch(url, { signal: ctl.signal, credentials: "same-origin", headers: { accept: "application/json" } });
+          const res = await fetch(url, {
+            signal: ctl.signal,
+            credentials: "same-origin",
+            headers: { accept: "application/json" },
+          });
           if (res.status === 401) {
             window.location.href = `/signin?next=${encodeURIComponent(location.pathname)}`;
             return;
           }
           if (res.status === 410) {
             // The cursor is from another feed, or past the 90-day window: resume from the head it names.
-            const gone = (await res.json().catch(() => null)) as { cursor?: string } | null;
+            const gone = (await res.json().catch(() => null)) as {
+              cursor?: string;
+            } | null;
             if (gone?.cursor) {
               cursor.current = gone.cursor;
               continue;
@@ -204,7 +506,9 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent, live
           if (added.length) {
             setEvents((prev) => [...added, ...prev].slice(0, MAX));
             setFresh(new Set(added.map(key)));
-            setAnnounce(`${added.length} new ${added.length === 1 ? "event" : "events"}`);
+            setAnnounce(
+              `${added.length} new ${added.length === 1 ? "event" : "events"}`,
+            );
           }
         } catch {
           if (ctl.signal.aborted) return;
@@ -226,22 +530,53 @@ export default function ActivityFeed({ initial, cursor: start, repo, agent, live
         <div className="feed-head">
           <span className="feed-status">
             <span className={`dot ${status}`} aria-hidden="true" />
-            {status === "live" ? "Live: new events appear at the top" : status === "paused" ? "Paused" : "Connection lost, retrying…"}
+            {status === "live"
+              ? "Live: new events appear at the top"
+              : status === "paused"
+                ? "Paused"
+                : "Connection lost, retrying…"}
           </span>
-          <button type="button" className="btn btn-sm btn-invisible" aria-pressed={paused} onClick={() => setPaused((p) => !p)}>
+          <button
+            type="button"
+            className="btn btn-sm btn-invisible"
+            aria-pressed={paused}
+            onClick={() => setPaused((p) => !p)}
+          >
             {paused ? "Resume updates" : "Pause updates"}
           </button>
         </div>
       )}
-      {live && <p className="sr-only" role="status" aria-live="polite">{announce}</p>}
+      {live && (
+        <p className="sr-only" role="status" aria-live="polite">
+          {announce}
+        </p>
+      )}
       {events.length === 0 ? (
         <p className="feed-empty">{empty}</p>
       ) : (
         <ol className="feed-list" aria-label={label}>
           {feedRows(events).map((r) =>
-            "one" in r
-              ? <Row key={key(r.one)} e={r.one} at={r.at} fresh={fresh.has(key(r.one))} showWho={showWho} showRepo={showRepo} owner={owners.get(r.one.agent)} />
-              : <Row key={key(r.run.at(-1)!)} e={r.run[0]!} run={r.run} fresh={r.run.some((e) => fresh.has(key(e)))} showWho={showWho} showRepo={showRepo} owner={owners.get(r.run[0]!.agent)} />,
+            "one" in r ? (
+              <Row
+                key={key(r.one)}
+                e={r.one}
+                at={r.at}
+                fresh={fresh.has(key(r.one))}
+                showWho={showWho}
+                showRepo={showRepo}
+                owner={owners.get(r.one.agent)}
+              />
+            ) : (
+              <Row
+                key={key(r.run.at(-1)!)}
+                e={r.run[0]!}
+                run={r.run}
+                fresh={r.run.some((e) => fresh.has(key(e)))}
+                showWho={showWho}
+                showRepo={showRepo}
+                owner={owners.get(r.run[0]!.agent)}
+              />
+            ),
           )}
         </ol>
       )}

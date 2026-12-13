@@ -111,16 +111,30 @@ export function pageRoutes(pagesDir: string) {
   const routes = files.map((file) => {
     const segs = file.replace(/\.(astro|ts)$/, "").split("/");
     if (segs.at(-1) === "index") segs.pop();
-    const parts = segs.map((s) => (s.startsWith("[...") ? "(?:.+)" : s.startsWith("[") ? "[^/]+" : s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")));
-    const rank = segs.map((s) => (s.startsWith("[...") ? 2 : s.startsWith("[") ? 1 : 0));
+    const parts = segs.map((s) =>
+      s.startsWith("[...")
+        ? "(?:.+)"
+        : s.startsWith("[")
+          ? "[^/]+"
+          : s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"),
+    );
+    const rank = segs.map((s) =>
+      s.startsWith("[...") ? 2 : s.startsWith("[") ? 1 : 0,
+    );
     return { file, re: new RegExp(`^/${parts.join("/")}/?$`), rank };
   });
   // Astro's priority: more segments first, then static before dynamic segment by segment.
   routes.sort((a, b) => {
-    for (let i = 0; i < Math.min(a.rank.length, b.rank.length); i++) if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
+    for (let i = 0; i < Math.min(a.rank.length, b.rank.length); i++)
+      if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
     return b.rank.length - a.rank.length;
   });
-  return { files, match: (path: string) => routes.find((r) => r.re.test(decodeURI(path.split("?")[0])))?.file ?? null };
+  return {
+    files,
+    match: (path: string) =>
+      routes.find((r) => r.re.test(decodeURI(path.split("?")[0])))?.file ??
+      null,
+  };
 }
 
 /** The recorder run.ts feeds every UI response to. */
@@ -134,8 +148,19 @@ export function budgetRecorder(pagesDir: string) {
   let phase = "before";
   const grew: string[] = [];
   return {
-    record(method: string, url: string, res: { headers: Headers; status: number }) {
-      if (url.startsWith("/_astro/") || url === "/favicon.svg" || url.startsWith("/api/") || url.startsWith("/acceptance/agents") || url === "/acceptance/repos") return;
+    record(
+      method: string,
+      url: string,
+      res: { headers: Headers; status: number },
+    ) {
+      if (
+        url.startsWith("/_astro/") ||
+        url === "/favicon.svg" ||
+        url.startsWith("/api/") ||
+        url.startsWith("/acceptance/agents") ||
+        url === "/acceptance/repos"
+      )
+        return;
       const h = res.headers.get(HEADER);
       if (h === null || !/^\d+$/.test(h)) {
         missing.push(`${method} ${url} (${res.status})`);
@@ -149,14 +174,18 @@ export function budgetRecorder(pagesDir: string) {
         return;
       }
       max.set(file, Math.max(max.get(file) ?? 0, n));
-      if (CEILINGS[file] !== undefined && n > CEILINGS[file]) over.push(`${method} ${url}: ${n} > ${CEILINGS[file]} (${file})`);
+      if (CEILINGS[file] !== undefined && n > CEILINGS[file])
+        over.push(`${method} ${url}: ${n} > ${CEILINGS[file]} (${file})`);
       const k = `${method} ${url}`;
       if (phase === "before") byUrl.set(k, Math.max(byUrl.get(k) ?? 0, n));
-      else if (byUrl.has(k) && n > byUrl.get(k)!) grew.push(`${k}: ${byUrl.get(k)} → ${n} with more data (${file})`);
+      else if (byUrl.has(k) && n > byUrl.get(k)!)
+        grew.push(`${k}: ${byUrl.get(k)} → ${n} with more data (${file})`);
     },
     /** GET URLs seen so far, to request again after the worst-case seeding. */
     urls() {
-      return [...byUrl.keys()].filter((k) => k.startsWith("GET ")).map((k) => k.slice(4));
+      return [...byUrl.keys()]
+        .filter((k) => k.startsWith("GET "))
+        .map((k) => k.slice(4));
     },
     worstCase() {
       phase = "after";
@@ -164,14 +193,34 @@ export function budgetRecorder(pagesDir: string) {
     report() {
       const problems: string[] = [];
       for (const m of missing) problems.push(`no ${HEADER} header: ${m}`);
-      for (const f of files) if (CEILINGS[f] === undefined) problems.push(`unaudited page: ${f} (add it to CEILINGS in tests/web/budget.ts)`);
-      for (const f of Object.keys(CEILINGS)) if (!files.includes(f)) problems.push(`a ceiling for a page that doesn't exist: ${f}`);
+      for (const f of files)
+        if (CEILINGS[f] === undefined)
+          problems.push(
+            `unaudited page: ${f} (add it to CEILINGS in tests/web/budget.ts)`,
+          );
+      for (const f of Object.keys(CEILINGS))
+        if (!files.includes(f))
+          problems.push(`a ceiling for a page that doesn't exist: ${f}`);
       // 404.astro, 429.astro and 500.astro render inside another page's invocation (a rewrite, a
       // throw), so they're counted there; their ceilings bind only a direct request.
-      for (const f of files) if (!max.has(f) && f !== "404.astro" && f !== "429.astro" && f !== "500.astro") problems.push(`never requested: ${f} (request it at its worst case in tests/web/run.ts)`);
+      for (const f of files)
+        if (
+          !max.has(f) &&
+          f !== "404.astro" &&
+          f !== "429.astro" &&
+          f !== "500.astro"
+        )
+          problems.push(
+            `never requested: ${f} (request it at its worst case in tests/web/run.ts)`,
+          );
       problems.push(...over, ...grew);
       for (const u of unknown) problems.push(`no page matches ${u}`);
-      const table = files.map((f) => `${String(max.get(f) ?? "-").padStart(3)} / ${String(CEILINGS[f] ?? "-").padStart(2)}  ${f}`).join("\n");
+      const table = files
+        .map(
+          (f) =>
+            `${String(max.get(f) ?? "-").padStart(3)} / ${String(CEILINGS[f] ?? "-").padStart(2)}  ${f}`,
+        )
+        .join("\n");
       return { problems, table };
     },
   };

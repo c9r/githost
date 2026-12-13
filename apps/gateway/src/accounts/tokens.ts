@@ -14,13 +14,18 @@ const PREFIX: Record<TokenKind, string> = { p: "ghp_", s: "gho_" };
 
 export function mintToken(kind: TokenKind, login: string): string {
   const b = crypto.getRandomValues(new Uint8Array(32));
-  const secret = btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const secret = btoa(String.fromCharCode(...b))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
   if (secret.length !== SECRET) throw new Error("token length");
   return `${PREFIX[kind]}${secret}${login}`;
 }
 
 /** The kind and login a token names, or null if it isn't one of ours. */
-export function parseToken(token: string): { kind: TokenKind; login: string } | null {
+export function parseToken(
+  token: string,
+): { kind: TokenKind; login: string } | null {
   const m = FORMAT.exec(token);
   return m ? { kind: m[1] === "o" ? "s" : "p", login: m[3] } : null;
 }

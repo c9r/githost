@@ -21,7 +21,17 @@
 // Re-pinning when a release is tagged: put the tag's commit in baseline.json. The next run builds and
 // seeds it. seed.ts may only use what the baseline serves.
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  appendFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -39,23 +49,34 @@ import { exportRestoreCheck } from "./export-check.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
-const { commit, back } = JSON.parse(readFileSync(join(here, "baseline.json"), "utf8")) as { commit: string; back?: { for?: string; skip?: string } };
+const { commit, back } = JSON.parse(
+  readFileSync(join(here, "baseline.json"), "utf8"),
+) as { commit: string; back?: { for?: string; skip?: string } };
 // A contract release's pin may skip the rollback check (step 3), with its reason, for exactly that
 // baseline: a re-pin that forgets to remove it fails rather than skipping for ever.
 if (back !== undefined && back?.for !== commit) {
-  console.error("upgrade: back.skip belongs to another baseline: remove it from tests/upgrade/baseline.json");
+  console.error(
+    "upgrade: back.skip belongs to another baseline: remove it from tests/upgrade/baseline.json",
+  );
   process.exit(1);
 }
 const targetDir = resolve(root, process.env.CARGO_TARGET_DIR || "target");
-const cache = resolve(process.env.GITHOST_UPGRADE_CACHE || join(targetDir, "upgrade"));
+const cache = resolve(
+  process.env.GITHOST_UPGRADE_CACHE || join(targetDir, "upgrade"),
+);
 const old = join(cache, commit);
 const work = mkdtempSync(join(tmpdir(), "githost-upgrade-"));
 const TOKEN = randomBytes(16).toString("hex");
 const log = (s: string) => process.stderr.write(`[upgrade] ${s}\n`);
-const since = (t0: number) => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+const since = (t0: number) =>
+  `${((performance.now() - t0) / 1000).toFixed(1)}s`;
 const serves = new Set<ChildProcess>();
 
-function sh(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+function sh(
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+) {
   log(`${opts.cwd ?? root}$ ${cmd} ${args.join(" ")}`);
   execFileSync(cmd, args, { stdio: ["ignore", "inherit", "inherit"], ...opts });
 }
@@ -64,7 +85,7 @@ function sh(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.Proc
 async function locked(dir: string, fn: () => Promise<void>) {
   const lock = `${dir}.lock`;
   mkdirSync(dirname(lock), { recursive: true });
-  for (let said = false; ; ) {
+  for (let said = false; ;) {
     try {
       mkdirSync(lock);
       writeFileSync(join(lock, "pid"), String(process.pid));
@@ -77,13 +98,14 @@ async function locked(dir: string, fn: () => Promise<void>) {
       } catch {}
       let alive = !pid;
       try {
-        if (pid) process.kill(pid, 0), (alive = true);
+        if (pid) (process.kill(pid, 0), (alive = true));
       } catch (k) {
         alive = (k as NodeJS.ErrnoException).code === "EPERM";
       }
       if (!alive) rmSync(lock, { recursive: true, force: true });
       else {
-        if (!said) log(`waiting for pid ${pid || "?"} (${lock})`), (said = true);
+        if (!said)
+          (log(`waiting for pid ${pid || "?"} (${lock})`), (said = true));
         await new Promise((r) => setTimeout(r, 1000));
       }
     }
@@ -96,7 +118,10 @@ async function locked(dir: string, fn: () => Promise<void>) {
 }
 
 /** A script of the githost at `tree`: .ts since step 1 of the TypeScript change, .mjs before it (the baseline). */
-const script = (tree: string, name: string) => (existsSync(join(tree, `scripts/${name}.ts`)) ? `scripts/${name}.ts` : `scripts/${name}.mjs`);
+const script = (tree: string, name: string) =>
+  existsSync(join(tree, `scripts/${name}.ts`))
+    ? `scripts/${name}.ts`
+    : `scripts/${name}.mjs`;
 
 /** The baseline checked out, installed and built (once per machine per baseline). */
 async function prepareBaseline() {
@@ -107,11 +132,22 @@ async function prepareBaseline() {
     rmSync(old, { recursive: true, force: true });
     mkdirSync(old, { recursive: true });
     log(`building baseline ${commit} in ${old} (once per machine; minutes)`);
-    execFileSync("sh", ["-c", `git archive --format=tar ${commit} | tar -x -C "${old}"`], { cwd: root, stdio: "inherit" });
+    execFileSync(
+      "sh",
+      ["-c", `git archive --format=tar ${commit} | tar -x -C "${old}"`],
+      { cwd: root, stdio: "inherit" },
+    );
     // Its own cargo target, shared by every baseline, so dependencies build once.
-    const env: NodeJS.ProcessEnv = { ...process.env, CARGO_TARGET_DIR: join(cache, "target"), GITHOST_SKIP_PREBUILD: "1" };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CARGO_TARGET_DIR: join(cache, "target"),
+      GITHOST_SKIP_PREBUILD: "1",
+    };
     delete env.GITHOST_PREBUILT;
-    sh("pnpm", ["install", "--frozen-lockfile", "--offline"], { cwd: old, env });
+    sh("pnpm", ["install", "--frozen-lockfile", "--offline"], {
+      cwd: old,
+      env,
+    });
     sh(process.execPath, [script(old, "build")], { cwd: old, env });
     writeFileSync(join(old, ".built"), new Date().toISOString() + "\n");
     log(`baseline built in ${since(t0)}`);
@@ -119,25 +155,53 @@ async function prepareBaseline() {
 }
 
 /** Serve `checkout` on `state`; resolves to {base, stop} once it prints "ready". */
-async function serve(checkout: string, state: string, label: string): Promise<{ base: string; stop: () => Promise<void> }> {
+async function serve(
+  checkout: string,
+  state: string,
+  label: string,
+): Promise<{ base: string; stop: () => Promise<void> }> {
   const port = await servePort();
-  const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port), ACCEPTANCE_TOKEN: TOKEN, GITHOST_STATE_DIR: state };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PORT: String(port),
+    ACCEPTANCE_TOKEN: TOKEN,
+    GITHOST_STATE_DIR: state,
+  };
   if (checkout !== root) {
     delete env.GITHOST_PREBUILT;
     env.CARGO_TARGET_DIR = join(cache, "target");
   }
   const logPath = join(work, `serve-${label}.log`);
-  const child = spawn(process.execPath, [script(checkout, "serve")], { cwd: checkout, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [script(checkout, "serve")], {
+    cwd: checkout,
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   serves.add(child);
   const t0 = performance.now();
   await new Promise<void>((ok, fail) => {
-    const timer = setTimeout(() => fail(new Error(`${label}: no "ready" in 15 min (log ${logPath})`)), 15 * 60_000);
+    const timer = setTimeout(
+      () => fail(new Error(`${label}: no "ready" in 15 min (log ${logPath})`)),
+      15 * 60_000,
+    );
     for (const s of [child.stdout, child.stderr])
       createInterface({ input: s }).on("line", (l) => {
         appendFileSync(logPath, l + "\n");
-        if (s === child.stdout && l.includes("ready")) clearTimeout(timer), ok();
+        if (s === child.stdout && l.includes("ready"))
+          (clearTimeout(timer), ok());
       });
-    child.on("exit", (code, sig) => (clearTimeout(timer), fail(new Error(`${label}: serve exited (${sig ?? code}) before ready; log ${logPath}`))));
+    child.on(
+      "exit",
+      (code, sig) => (
+        clearTimeout(timer),
+        fail(
+          new Error(
+            `${label}: serve exited (${sig ?? code}) before ready; log ${logPath}`,
+          ),
+        )
+      ),
+    );
   });
   log(`${label}: serving on ${port} after ${since(t0)}`);
   const stop = () =>
@@ -164,19 +228,28 @@ function killGroup(c: ChildProcess, sig: NodeJS.Signals) {
  */
 async function seeded() {
   const h = createHash("sha256");
-  for (const f of ["seed.ts", "snapshot.ts"]) h.update(readFileSync(join(here, f)));
+  for (const f of ["seed.ts", "snapshot.ts"])
+    h.update(readFileSync(join(here, f)));
   const dir = join(old, `seeded-${h.digest("hex").slice(0, 12)}`);
   // A seed taken while its workflow run was still moving would differ from every later snapshot
   // (its waiting_for_runner tries, its check run's status): never trust one, seed again.
   const unfinished = () => {
-    const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
-    return m.incomplete || m.notes?.some((n: string) => /^workflow run not completed/.test(n));
+    const m = JSON.parse(
+      readFileSync(join(dir, "manifest.json"), "utf8"),
+    ) as Manifest;
+    return (
+      m.incomplete ||
+      m.notes?.some((n: string) => /^workflow run not completed/.test(n))
+    );
   };
   const good = () => existsSync(join(dir, "snapshot.json")) && !unfinished();
   if (good()) return dir;
   await locked(dir, async () => {
     if (good()) return;
-    if (existsSync(dir)) log(`the cached seed ${dir} recorded an unfinished workflow run: seeding again`);
+    if (existsSync(dir))
+      log(
+        `the cached seed ${dir} recorded an unfinished workflow run: seeding again`,
+      );
     rmSync(dir, { recursive: true, force: true });
     const t0 = performance.now();
     const tmp = join(work, "seeding");
@@ -185,15 +258,30 @@ async function seeded() {
     const host = await serve(old, state, "baseline-seed");
     let manifest: Manifest, snap: Snapshot;
     try {
-      manifest = await seed({ base: host.base, admin: TOKEN, work: join(tmp, "git") });
-      if (manifest.incomplete) throw new Error(`the baseline's seed didn't finish its workflow run (${manifest.incomplete}); nothing cached, run again when the machine is less loaded`);
-      snap = await snapshot({ base: host.base, admin: TOKEN, manifest, work: join(tmp, "snap") });
+      manifest = await seed({
+        base: host.base,
+        admin: TOKEN,
+        work: join(tmp, "git"),
+      });
+      if (manifest.incomplete)
+        throw new Error(
+          `the baseline's seed didn't finish its workflow run (${manifest.incomplete}); nothing cached, run again when the machine is less loaded`,
+        );
+      snap = await snapshot({
+        base: host.base,
+        admin: TOKEN,
+        manifest,
+        work: join(tmp, "snap"),
+      });
     } finally {
       await host.stop();
     }
     // The engine's directory is a cache (packs live in R2): not part of an instance's state.
     rmSync(join(state, "engine"), { recursive: true, force: true });
-    writeFileSync(join(tmp, "manifest.json"), JSON.stringify(manifest, null, 2));
+    writeFileSync(
+      join(tmp, "manifest.json"),
+      JSON.stringify(manifest, null, 2),
+    );
     writeFileSync(join(tmp, "snapshot.json"), JSON.stringify(snap, null, 2));
     rmSync(join(tmp, "git"), { recursive: true, force: true });
     rmSync(join(tmp, "snap"), { recursive: true, force: true });
@@ -207,7 +295,9 @@ async function seeded() {
 const failures: string[] = [];
 function check(what: string, diffs: string[]) {
   if (diffs.length) {
-    failures.push(`${what}:\n  ${diffs.slice(0, 40).join("\n  ")}${diffs.length > 40 ? `\n  … and ${diffs.length - 40} more` : ""}`);
+    failures.push(
+      `${what}:\n  ${diffs.slice(0, 40).join("\n  ")}${diffs.length > 40 ? `\n  … and ${diffs.length - 40} more` : ""}`,
+    );
     log(`FAIL ${what} (${diffs.length})`);
   } else log(`ok   ${what}`);
 }
@@ -217,28 +307,49 @@ async function main() {
   log(`baseline ${commit}; cache ${cache}`);
   await prepareBaseline();
   const dir = await seeded();
-  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as Manifest;
-  const before = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")) as Snapshot;
+  const manifest = JSON.parse(
+    readFileSync(join(dir, "manifest.json"), "utf8"),
+  ) as Manifest;
+  const before = JSON.parse(
+    readFileSync(join(dir, "snapshot.json"), "utf8"),
+  ) as Snapshot;
   const state = join(work, "state");
   cpSync(join(dir, "state"), state, { recursive: true });
 
   // Forward: this code on the baseline's state.
   const cur = await serve(root, state, "current");
   try {
-    const now = await snapshot({ base: cur.base, admin: TOKEN, manifest, work: join(work, "snap-current") });
-    check("this code serves everything the baseline wrote", compare(before, now));
+    const now = await snapshot({
+      base: cur.base,
+      admin: TOKEN,
+      manifest,
+      work: join(work, "snap-current"),
+    });
+    check(
+      "this code serves everything the baseline wrote",
+      compare(before, now),
+    );
   } finally {
     await cur.stop();
   }
 
   // Back: the baseline on the state this code migrated (a rollback), unless this pin's contract
   // makes that impossible (baseline.json `back.skip`): then it says so, and never claims "ok".
-  if (back?.skip) log(`skip the baseline serving the migrated state: ${back.skip}`);
+  if (back?.skip)
+    log(`skip the baseline serving the migrated state: ${back.skip}`);
   else {
     const rb = await serve(old, state, "baseline-after");
     try {
-      const then = await snapshot({ base: rb.base, admin: TOKEN, manifest, work: join(work, "snap-back") });
-      check("the baseline still serves the state this code migrated", compare(before, then));
+      const then = await snapshot({
+        base: rb.base,
+        admin: TOKEN,
+        manifest,
+        work: join(work, "snap-back"),
+      });
+      check(
+        "the baseline still serves the state this code migrated",
+        compare(before, then),
+      );
     } finally {
       await rb.stop();
     }
@@ -247,22 +358,50 @@ async function main() {
   // Forward again (after a rollback, the upgrade is retried): writes, and fresh objects' schema.
   const again = await serve(root, state, "current-again");
   try {
-    check("this code still takes writes on upgraded state", await exercise({ base: again.base, admin: TOKEN, manifest, work: join(work, "exercise") }));
+    check(
+      "this code still takes writes on upgraded state",
+      await exercise({
+        base: again.base,
+        admin: TOKEN,
+        manifest,
+        work: join(work, "exercise"),
+      }),
+    );
     const empty = join(work, "empty-state");
     mkdirSync(empty, { recursive: true });
     check(
       "an export of an upgraded repository restores whole, here and on another instance",
-      await exportRestoreCheck({ base: again.base, admin: TOKEN, manifest, work: join(work, "export"), serveEmpty: () => serve(root, empty, "empty") }),
+      await exportRestoreCheck({
+        base: again.base,
+        admin: TOKEN,
+        manifest,
+        work: join(work, "export"),
+        serveEmpty: () => serve(root, empty, "empty"),
+      }),
     );
   } finally {
     await again.stop();
   }
-  check("objects made now have the schema of the ones upgraded", schemaDrift(join(state, "wrangler")));
+  check(
+    "objects made now have the schema of the ones upgraded",
+    schemaDrift(join(state, "wrangler")),
+  );
   log(`done in ${since(t0)}`);
 }
 
 async function cleanup() {
-  await Promise.all([...serves].map((c) => new Promise<void>((done) => (c.once("exit", () => done()), killGroup(c, "SIGTERM"), setTimeout(done, 30_000)))));
+  await Promise.all(
+    [...serves].map(
+      (c) =>
+        new Promise<void>(
+          (done) => (
+            c.once("exit", () => done()),
+            killGroup(c, "SIGTERM"),
+            setTimeout(done, 30_000)
+          ),
+        ),
+    ),
+  );
 }
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"])
   process.on(sig, async () => {
@@ -278,7 +417,9 @@ try {
 }
 await cleanup();
 if (failures.length) {
-  console.log(`upgrade: FAIL (baseline ${commit}; logs in ${work})\n\n${failures.join("\n\n")}`);
+  console.log(
+    `upgrade: FAIL (baseline ${commit}; logs in ${work})\n\n${failures.join("\n\n")}`,
+  );
   process.exit(1);
 }
 rmSync(work, { recursive: true, force: true });

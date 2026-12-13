@@ -15,7 +15,8 @@ interface Node {
   parents: string[];
   t: number;
 }
-const hex = (n: number, p = "") => p + n.toString(16).padStart(40 - p.length, "0");
+const hex = (n: number, p = "") =>
+  p + n.toString(16).padStart(40 - p.length, "0");
 
 /**
  * A history of `n` main-line commits; every 97th (after the first 100) merges a 3-commit side
@@ -24,7 +25,11 @@ const hex = (n: number, p = "") => p + n.toString(16).padStart(40 - p.length, "0
 function history() {
   const g = new Map<string, Node>();
   let n = 0;
-  const extend = (k: number, base: string | null = n ? hex(n - 1) : null, prefix = "") => {
+  const extend = (
+    k: number,
+    base: string | null = n ? hex(n - 1) : null,
+    prefix = "",
+  ) => {
     let prev = base;
     let last = "";
     for (let j = 0; j < k; j++, n++) {
@@ -50,17 +55,27 @@ function history() {
 /** Engine `log`: newest first by commit time from `start`, at most `limit`; counts what it walks. */
 function engine(g: Map<string, Node>, calls: number[]) {
   return async (req: Request) => {
-    const { start, limit } = (await req.json()) as { start: string[]; limit: number };
+    const { start, limit } = (await req.json()) as {
+      start: string[];
+      limit: number;
+    };
     const heap = [...new Set(start)];
     const seen = new Set(heap);
     const out: EngineCommit[] = [];
     while (heap.length && out.length < limit) {
       let bi = 0;
-      for (let i = 1; i < heap.length; i++) if (g.get(heap[i])!.t > g.get(heap[bi])!.t) bi = i;
+      for (let i = 1; i < heap.length; i++)
+        if (g.get(heap[i])!.t > g.get(heap[bi])!.t) bi = i;
       const id = heap.splice(bi, 1)[0];
       const c = g.get(id)!;
       const sig = { name: "a", email: "a@x.invalid", at: c.t * 1000 };
-      out.push({ oid: id, parents: c.parents, author: sig, committer: sig, message: `commit ${id.slice(-6)}` } as EngineCommit);
+      out.push({
+        oid: id,
+        parents: c.parents,
+        author: sig,
+        committer: sig,
+        message: `commit ${id.slice(-6)}`,
+      } as EngineCommit);
       for (const p of c.parents) if (!seen.has(p)) (seen.add(p), heap.push(p));
     }
     calls.push(out.length);
@@ -75,60 +90,105 @@ function harness(repo: string, g: Map<string, Node>) {
   let tip = "";
   let used = 0;
   const count = <T extends object>(o: T): T =>
-    new Proxy(o, { get: (t, k) => (typeof Reflect.get(t, k) === "function" && k !== "then" ? (...a: unknown[]) => (used++, (t as Record<PropertyKey, (...x: unknown[]) => unknown>)[k](...a)) : Reflect.get(t, k)) });
+    new Proxy(o, {
+      get: (t, k) =>
+        typeof Reflect.get(t, k) === "function" && k !== "then"
+          ? (...a: unknown[]) => (
+              used++,
+              (t as Record<PropertyKey, (...x: unknown[]) => unknown>)[k](...a)
+            )
+          : Reflect.get(t, k),
+    });
   const real = env as unknown as SearchEnv;
   const stub = repoStub(real, `acceptance/${repo}`);
   const fake = {
-    stateFor: async () => ({ head: "refs/heads/main", refs: [{ name: "refs/heads/main", oid: tip }], packs: [], key: repo }),
+    stateFor: async () => ({
+      head: "refs/heads/main",
+      refs: [{ name: "refs/heads/main", oid: tip }],
+      packs: [],
+      key: repo,
+    }),
     commitWalk: () => stub.commitWalk(),
-    addCommitPage: (t: string, f: string[], c: EngineCommit[]) => stub.addCommitPage(t, f, c),
+    addCommitPage: (t: string, f: string[], c: EngineCommit[]) =>
+      stub.addCommitPage(t, f, c),
   };
   const e = {
     ...real,
     ENGINE_URL: "http://engine",
     INTERNAL_SECRET: "s",
     REPO: { idFromName: () => ({}), get: () => count(fake) },
-    ENGINE: { idFromName: () => ({}), get: () => count({ fetch: engine(g, calls) }) },
+    ENGINE: {
+      idFromName: () => ({}),
+      get: () => count({ fetch: engine(g, calls) }),
+    },
     SEARCH_INDEX: count({ send: async () => void queue.push(repo) }),
   } as unknown as SearchEnv;
   return {
-    calls, queue,
+    calls,
+    queue,
     setTip: (t: string) => ((tip = t), queue.push(repo)),
     /** One invocation; returns its subrequests. */
-    step: async () => { used = 0; queue.shift(); await walkCommits(e, repo); return used; },
+    step: async () => {
+      used = 0;
+      queue.shift();
+      await walkCommits(e, repo);
+      return used;
+    },
     walk: () => stub.commitWalk(),
-    indexed: () => runInDurableObject(stub, (_i, st) => st.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM commit_index").one().n),
-    has: (oid: string) => runInDurableObject(stub, (_i, st) => st.storage.sql.exec("SELECT 1 FROM commit_index WHERE oid = ?", oid).toArray().length > 0),
+    indexed: () =>
+      runInDurableObject(
+        stub,
+        (_i, st) =>
+          st.storage.sql
+            .exec<{ n: number }>("SELECT count(*) AS n FROM commit_index")
+            .one().n,
+      ),
+    has: (oid: string) =>
+      runInDurableObject(
+        stub,
+        (_i, st) =>
+          st.storage.sql
+            .exec("SELECT 1 FROM commit_index WHERE oid = ?", oid)
+            .toArray().length > 0,
+      ),
   };
 }
 
 describe("search commit walk (#102)", () => {
-  it("indexes 100k commits with merges in linear work: one page per step, fixed subrequests, pushes mid-walk", { timeout: 600_000 }, async () => {
-    const N = Number(import.meta.env.VITE_WALK_N ?? 100_000), PUSHES = 10;
-    const { g, extend } = history();
-    const h = harness("walk-linear", g);
-    h.setTip(extend(N / PUSHES));
-    let steps = 0, maxSub = 0;
-    for (let p = 1; h.queue.length; ) {
-      maxSub = Math.max(maxSub, await h.step());
-      steps++;
-      // The next push lands mid-walk, every 7 invocations, as pushes arrive during a long index.
-      if (p < PUSHES && steps % 7 === 0) (h.setTip(extend(N / PUSHES)), p++);
-      expect(steps).toBeLessThan(10_000);
-    }
-    const total = g.size;
-    expect(await h.indexed()).toBe(total);
-    expect((await h.walk()).indexedTip).toBe(hex(N - 1));
-    // Each engine call walks at most a page; the whole run walks each commit about once (each
-    // walk's last page may re-read up to a page of indexed commits).
-    expect(Math.max(...h.calls)).toBeLessThanOrEqual(LOG_PAGE);
-    const walked = h.calls.reduce((a, b) => a + b, 0);
-    expect(walked).toBeLessThan(total + (PUSHES + 1) * LOG_PAGE);
-    expect(h.calls.length).toBeLessThan(total / LOG_PAGE + 3 * PUSHES);
-    // Repo state + walk state + LOG_PAGES × (engine log + insert) + re-enqueue.
-    expect(maxSub).toBeLessThanOrEqual(3 + 2 * LOG_PAGES);
-    console.log(`walk: ${total} commits, ${steps} invocations, ${h.calls.length} engine pages, ${walked} walked, ≤ ${maxSub} subrequests each`);
-  });
+  it(
+    "indexes 100k commits with merges in linear work: one page per step, fixed subrequests, pushes mid-walk",
+    { timeout: 600_000 },
+    async () => {
+      const N = Number(import.meta.env.VITE_WALK_N ?? 100_000),
+        PUSHES = 10;
+      const { g, extend } = history();
+      const h = harness("walk-linear", g);
+      h.setTip(extend(N / PUSHES));
+      let steps = 0,
+        maxSub = 0;
+      for (let p = 1; h.queue.length;) {
+        maxSub = Math.max(maxSub, await h.step());
+        steps++;
+        // The next push lands mid-walk, every 7 invocations, as pushes arrive during a long index.
+        if (p < PUSHES && steps % 7 === 0) (h.setTip(extend(N / PUSHES)), p++);
+        expect(steps).toBeLessThan(10_000);
+      }
+      const total = g.size;
+      expect(await h.indexed()).toBe(total);
+      expect((await h.walk()).indexedTip).toBe(hex(N - 1));
+      // Each engine call walks at most a page; the whole run walks each commit about once (each
+      // walk's last page may re-read up to a page of indexed commits).
+      expect(Math.max(...h.calls)).toBeLessThanOrEqual(LOG_PAGE);
+      const walked = h.calls.reduce((a, b) => a + b, 0);
+      expect(walked).toBeLessThan(total + (PUSHES + 1) * LOG_PAGE);
+      expect(h.calls.length).toBeLessThan(total / LOG_PAGE + 3 * PUSHES);
+      // Repo state + walk state + LOG_PAGES × (engine log + insert) + re-enqueue.
+      expect(maxSub).toBeLessThanOrEqual(3 + 2 * LOG_PAGES);
+      console.log(
+        `walk: ${total} commits, ${steps} invocations, ${h.calls.length} engine pages, ${walked} walked, ≤ ${maxSub} subrequests each`,
+      );
+    },
+  );
 
   it("a push walks only its new commits", async () => {
     const { g, extend } = history();
@@ -163,7 +223,8 @@ describe("search commit walk (#102)", () => {
     const h = harness("walk-race", g);
     h.setTip(extend(5000));
     h.queue.push("walk-race");
-    while (h.queue.length) await Promise.all([h.step(), h.queue.length ? h.step() : null]);
+    while (h.queue.length)
+      await Promise.all([h.step(), h.queue.length ? h.step() : null]);
     expect(await h.indexed()).toBe(g.size);
     expect((await h.walk()).walkTip).toBeNull();
   });

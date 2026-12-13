@@ -18,16 +18,49 @@ const iso = (t: number) => new Date(t).toISOString();
 export function planShape(u: UsageView) {
   return {
     account: u.account,
-    plan: { name: u.plan.name, label: u.plan.label, description: u.plan.description, price: u.plan.price },
-    period: { name: u.period, start: iso(u.periodStart), end: iso(u.periodEnd) },
-    ci_minutes: { used: u.ciMinutes.used, included: u.ciMinutes.included, refused_at: u.ciMinutes.refusedAt },
-    storage: { used_bytes: u.storage.bytes, included_bytes: u.storage.included, refused_at_bytes: u.storage.refusedAt },
+    plan: {
+      name: u.plan.name,
+      label: u.plan.label,
+      description: u.plan.description,
+      price: u.plan.price,
+    },
+    period: {
+      name: u.period,
+      start: iso(u.periodStart),
+      end: iso(u.periodEnd),
+    },
+    ci_minutes: {
+      used: u.ciMinutes.used,
+      included: u.ciMinutes.included,
+      refused_at: u.ciMinutes.refusedAt,
+    },
+    storage: {
+      used_bytes: u.storage.bytes,
+      included_bytes: u.storage.included,
+      refused_at_bytes: u.storage.refusedAt,
+    },
     repositories: { included: u.repositories.included },
     agents: { count: u.agents.count, included: u.agents.included },
-    warnings: u.warnings.map((w) => ({ code: w.code, level: w.level, message: w.message })),
-    ...(u.engineMinutes !== undefined ? { engine_minutes: u.engineMinutes } : {}),
+    warnings: u.warnings.map((w) => ({
+      code: w.code,
+      level: w.level,
+      message: w.message,
+    })),
+    ...(u.engineMinutes !== undefined
+      ? { engine_minutes: u.engineMinutes }
+      : {}),
     ...(u.assignment !== undefined
-      ? { assignment: u.assignment && { plan: u.assignment.plan, source: u.assignment.source, reason: u.assignment.reason, changed_at: u.assignment.changedAt === null ? null : iso(u.assignment.changedAt) } }
+      ? {
+          assignment: u.assignment && {
+            plan: u.assignment.plan,
+            source: u.assignment.source,
+            reason: u.assignment.reason,
+            changed_at:
+              u.assignment.changedAt === null
+                ? null
+                : iso(u.assignment.changedAt),
+          },
+        }
       : {}),
   };
 }
@@ -46,7 +79,9 @@ async function myPlan(c: V3Ctx): Promise<Response> {
 async function orgPlan(c: V3Ctx): Promise<Response> {
   off(c);
   const viewer = c.subject.siteAdmin ? "admin" : c.subject.login;
-  const u = viewer ? await accountStub(c.env, c.params.org).planUsage(viewer) : null;
+  const u = viewer
+    ? await accountStub(c.env, c.params.org).planUsage(viewer)
+    : null;
   return u ? ghJson(planShape(u)) : ghFail(404, "Not Found");
 }
 
@@ -61,19 +96,56 @@ async function setPlan(c: V3Ctx): Promise<Response> {
   off(c);
   if (!c.subject.siteAdmin) ghFail(404, "Not Found");
   const b = await ghBody(c.req);
-  if (typeof b.plan !== "string") ghFail(422, "plan must be the name of a configured plan");
-  const reason = typeof b.reason === "string" ? b.reason.slice(0, 500) : undefined;
+  if (typeof b.plan !== "string")
+    ghFail(422, "plan must be the name of a configured plan");
+  const reason =
+    typeof b.reason === "string" ? b.reason.slice(0, 500) : undefined;
   // A restore (scripts/backup.ts) gives the assignment as it was: who set it, and when.
-  const source = b.source === undefined ? "admin" : b.source === "admin" || b.source === "stripe" ? b.source : ghFail(422, "source must be admin or stripe");
-  const at = b.changed_at === undefined || b.changed_at === null ? Date.now() : typeof b.changed_at === "string" && !Number.isNaN(Date.parse(b.changed_at)) ? Date.parse(b.changed_at) : ghFail(422, "changed_at must be an ISO 8601 time");
-  const r = await accountStub(c.env, c.params.login).setPlan({ plan: b.plan as string, source, reason, at });
-  if (!r.ok) ghFail(422, `no plan ${JSON.stringify(b.plan)} is configured, or ${c.params.login} has no plan`);
+  const source =
+    b.source === undefined
+      ? "admin"
+      : b.source === "admin" || b.source === "stripe"
+        ? b.source
+        : ghFail(422, "source must be admin or stripe");
+  const at =
+    b.changed_at === undefined || b.changed_at === null
+      ? Date.now()
+      : typeof b.changed_at === "string" &&
+          !Number.isNaN(Date.parse(b.changed_at))
+        ? Date.parse(b.changed_at)
+        : ghFail(422, "changed_at must be an ISO 8601 time");
+  const r = await accountStub(c.env, c.params.login).setPlan({
+    plan: b.plan as string,
+    source,
+    reason,
+    at,
+  });
+  if (!r.ok)
+    ghFail(
+      422,
+      `no plan ${JSON.stringify(b.plan)} is configured, or ${c.params.login} has no plan`,
+    );
   return ghJson({ account: c.params.login, plan: r.ok ? r.plan : null });
 }
 
 export const routes: Route[] = [
   { method: "GET", pattern: "/user/plan", action: "user", handler: myPlan },
-  { method: "GET", pattern: "/orgs/:org/plan", action: "user", handler: orgPlan },
-  { method: "GET", pattern: "/admin/accounts/:login/plan", action: "user", handler: adminPlan },
-  { method: "PUT", pattern: "/admin/accounts/:login/plan", action: "user", handler: setPlan },
+  {
+    method: "GET",
+    pattern: "/orgs/:org/plan",
+    action: "user",
+    handler: orgPlan,
+  },
+  {
+    method: "GET",
+    pattern: "/admin/accounts/:login/plan",
+    action: "user",
+    handler: adminPlan,
+  },
+  {
+    method: "PUT",
+    pattern: "/admin/accounts/:login/plan",
+    action: "user",
+    handler: setPlan,
+  },
 ];

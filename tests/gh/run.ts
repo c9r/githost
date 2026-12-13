@@ -19,7 +19,15 @@
 // Exit status 0 iff every check passes.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -27,27 +35,38 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
 import { ghPath, VERSION } from "./fetch-gh.ts";
-import type { Agent, GhCall, GhCtx, GhOpts, GhResult, GhUser } from "./types.ts";
+import type {
+  Agent,
+  GhCall,
+  GhCtx,
+  GhOpts,
+  GhResult,
+  GhUser,
+} from "./types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
 // In this order; a group whose module isn't here yet is skipped.
-const GROUPS = ["api", "repo", "issue", "pr", "run"].filter((g) => existsSync(join(here, `cmd-${g}.ts`)));
+const GROUPS = ["api", "repo", "issue", "pr", "run"].filter((g) =>
+  existsSync(join(here, `cmd-${g}.ts`)),
+);
 const argOf = (k: string) => process.argv.find((a, i, all) => all[i - 1] === k);
 const only = argOf("--only") ? argOf("--only")!.split(",") : GROUPS;
 const unknownGroups = only.filter((g) => !GROUPS.includes(g));
 if (unknownGroups.length) {
-  console.error(`error: unknown group ${unknownGroups.join(", ")} (groups: ${GROUPS.join(", ")})`);
+  console.error(
+    `error: unknown group ${unknownGroups.join(", ")} (groups: ${GROUPS.join(", ")})`,
+  );
   process.exit(2);
 }
 const RECORD = process.argv.includes("--record");
 // What doesn't work yet, by name: these are skipped, and each skip is printed as PENDING with its
 // reason, so nothing passes silently. `--pending` runs them anyway (for whoever is making them
 // work). A group (`repo`) or a group's part (`api:graphql`). Remove an entry when it passes.
-const PENDING = new Map([
-]);
+const PENDING = new Map([]);
 const RUN_PENDING = process.argv.includes("--pending");
-const pendingReason = (key: string) => (RUN_PENDING ? null : PENDING.get(key) ?? null);
+const pendingReason = (key: string) =>
+  RUN_PENDING ? null : (PENDING.get(key) ?? null);
 const SERVE = process.argv.includes("--serve");
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
@@ -55,7 +74,9 @@ let GH: string;
 try {
   GH = ghPath();
 } catch (e) {
-  console.error(`FAIL gh ${VERSION} not cached and couldn't be fetched: run node tests/gh/fetch-gh.ts once with network (${String((e as Error).message).split("\n")[0]})`);
+  console.error(
+    `FAIL gh ${VERSION} not cached and couldn't be fetched: run node tests/gh/fetch-gh.ts once with network (${String((e as Error).message).split("\n")[0]})`,
+  );
   process.exit(1);
 }
 
@@ -66,44 +87,97 @@ const tmp = mkdtempSync(join(tmpdir(), "githost-gh-"));
 console.log(`scratch: ${tmp}`);
 let serverPid: number | undefined | null = null;
 process.on("exit", () => {
-  if (serverPid) try { process.kill(-serverPid, "SIGTERM"); } catch {}
+  if (serverPid)
+    try {
+      process.kill(-serverPid, "SIGTERM");
+    } catch {}
   rmSync(tmp, { recursive: true, force: true });
 });
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) process.once(sig, () => process.exit(code));
+for (const [sig, code] of [
+  ["SIGINT", 130],
+  ["SIGTERM", 143],
+  ["SIGHUP", 129],
+] as const)
+  process.once(sig, () => process.exit(code));
 
 // Every request the front refused (another host, CONNECT): gh or git trying to reach beyond the
 // host, through the proxy it was given (scripts/front.ts, GITHOST_FRONT_REFUSED_LOG). Any is a failure.
 const REFUSED = join(tmp, "front-refused.log");
-const refusedSoFar = () => (existsSync(REFUSED) ? readFileSync(REFUSED, "utf8").split("\n").filter(Boolean) : []);
+const refusedSoFar = () =>
+  existsSync(REFUSED)
+    ? readFileSync(REFUSED, "utf8").split("\n").filter(Boolean)
+    : [];
 
 // ---- the catalog ----
 const CATALOG = join(here, "catalog.json");
-interface GraphqlOp { operation: string | null; sha256: string; commands: string[]; query: string; variables: unknown }
-interface RestOp { method: string; path: string; commands: string[] }
-const catalog = JSON.parse(readFileSync(CATALOG, "utf8")) as { graphql: GraphqlOp[]; rest: RestOp[] };
+interface GraphqlOp {
+  operation: string | null;
+  sha256: string;
+  commands: string[];
+  query: string;
+  variables: unknown;
+}
+interface RestOp {
+  method: string;
+  path: string;
+  commands: string[];
+}
+const catalog = JSON.parse(readFileSync(CATALOG, "utf8")) as {
+  graphql: GraphqlOp[];
+  rest: RestOp[];
+};
 /** A GraphQL document as the catalog keys it: whitespace runs collapsed, then SHA-256. */
-const normalize = (q: string) => q.replace(/\s+/g, " ").replace(/\s*([{}(),:!@$=])\s*/g, "$1").trim();
-const opHash = (q: string) => createHash("sha256").update(normalize(q)).digest("hex").slice(0, 16);
+const normalize = (q: string) =>
+  q
+    .replace(/\s+/g, " ")
+    .replace(/\s*([{}(),:!@$=])\s*/g, "$1")
+    .trim();
+const opHash = (q: string) =>
+  createHash("sha256").update(normalize(q)).digest("hex").slice(0, 16);
 const byHash = new Map(catalog.graphql.map((o) => [o.sha256, o] as const));
 const restKey = (m: string, p: string) => `${m} ${p}`;
 const restKnown = new Set(catalog.rest.map((r) => restKey(r.method, r.path)));
 /** An operation gh sent that the catalog lacks. */
-interface UnknownOp { command: string; kind: string; name?: string | null; method?: string; path?: string; sha256?: string }
+interface UnknownOp {
+  command: string;
+  kind: string;
+  name?: string | null;
+  method?: string;
+  path?: string;
+  sha256?: string;
+}
 const unknown: UnknownOp[] = []; // operations gh sent that the catalog lacks
 const seen = { graphql: new Set<string>(), rest: new Set<string>() };
 
 /** Parse gh's GH_DEBUG=api trace: REST requests and GraphQL operations, in order. */
 function traceOf(stderr: string): GhCall[] {
   const calls: GhCall[] = [];
-  const re = /^\* Request to (\S+)\n> (\w+) (\S+) HTTP\/1\.1\n[\s\S]*?(?=^\* Request took|^\* Request to |(?![\s\S]))/gm;
+  const re =
+    /^\* Request to (\S+)\n> (\w+) (\S+) HTTP\/1\.1\n[\s\S]*?(?=^\* Request took|^\* Request to |(?![\s\S]))/gm;
   for (const m of stderr.matchAll(re)) {
     const [block, url, method] = m;
     const u = new URL(url);
-    const g = /^GraphQL query:\n([\s\S]*?)\nGraphQL variables: (.*)$/m.exec(block);
+    const g = /^GraphQL query:\n([\s\S]*?)\nGraphQL variables: (.*)$/m.exec(
+      block,
+    );
     if (g) {
-      const name = /^\s*(?:query|mutation|subscription)\s+(\w+)/m.exec(g[1])?.[1] ?? null;
-      calls.push({ kind: "graphql", url: u.href, name, query: g[1], variables: g[2] });
-    } else calls.push({ kind: "rest", method, host: u.host, path: u.pathname, query: u.search });
+      const name =
+        /^\s*(?:query|mutation|subscription)\s+(\w+)/m.exec(g[1])?.[1] ?? null;
+      calls.push({
+        kind: "graphql",
+        url: u.href,
+        name,
+        query: g[1],
+        variables: g[2],
+      });
+    } else
+      calls.push({
+        kind: "rest",
+        method,
+        host: u.host,
+        path: u.pathname,
+        query: u.search,
+      });
   }
   return calls;
 }
@@ -113,7 +187,9 @@ let subst: [string, string][] = [];
 const template = (path: string) => {
   let p = path;
   for (const [from, to] of subst) p = p.split(from).join(to);
-  return p.replace(/\/[0-9a-f]{40}(?=\/|$)/g, "/{sha}").replace(/\/\d+(?=\/|$)/g, "/{n}");
+  return p
+    .replace(/\/[0-9a-f]{40}(?=\/|$)/g, "/{sha}")
+    .replace(/\/\d+(?=\/|$)/g, "/{n}");
 };
 
 function checkCatalog(calls: GhCall[], command: string) {
@@ -128,18 +204,27 @@ function checkCatalog(calls: GhCall[], command: string) {
         continue;
       }
       if (RECORD) {
-        const op: GraphqlOp = { operation: c.name, sha256: h, commands: [command], query: c.query, variables: JSON.parse(c.variables || "{}") };
+        const op: GraphqlOp = {
+          operation: c.name,
+          sha256: h,
+          commands: [command],
+          query: c.query,
+          variables: JSON.parse(c.variables || "{}"),
+        };
         catalog.graphql.push(op);
         byHash.set(h, op);
         continue;
       }
       unknown.push({ command, ...c, sha256: h });
-      problems.push(`GraphQL ${c.name ?? "(anonymous)"} ${h} is not in tests/gh/catalog.json`);
+      problems.push(
+        `GraphQL ${c.name ?? "(anonymous)"} ${h} is not in tests/gh/catalog.json`,
+      );
     } else {
       // API calls: to api.github.localhost (the front maps them to /api/v3), or to a URL the
       // gateway built (Link, jobs_url: PUBLIC_ORIGIN/api/v3/…). git and the UI are not API calls.
       let path = c.path;
-      if (c.host === `127.0.0.1:${PORT}` && path.startsWith("/api/v3/")) path = path.slice("/api/v3".length);
+      if (c.host === `127.0.0.1:${PORT}` && path.startsWith("/api/v3/"))
+        path = path.slice("/api/v3".length);
       else if (c.host !== "api.github.localhost") continue;
       const k = restKey(c.method, template(path));
       seen.rest.add(k);
@@ -149,7 +234,11 @@ function checkCatalog(calls: GhCall[], command: string) {
         continue;
       }
       if (RECORD) {
-        catalog.rest.push({ method: c.method, path: template(path), commands: [command] });
+        catalog.rest.push({
+          method: c.method,
+          path: template(path),
+          commands: [command],
+        });
         restKnown.add(k);
         continue;
       }
@@ -169,18 +258,34 @@ async function check(name: string, fn: () => unknown) {
     console.log(`PASS ${name} (${Date.now() - t} ms)`);
   } catch (e) {
     failures++;
-    console.log(`FAIL ${name}: ${String((e as Error).message).split("\n").slice(0, 400).join("\n  ")}`);
+    console.log(
+      `FAIL ${name}: ${String((e as Error).message)
+        .split("\n")
+        .slice(0, 400)
+        .join("\n  ")}`,
+    );
   }
 }
 const expect: (c: unknown, msg: string) => asserts c = (c, msg) => {
   if (!c) throw new Error(msg);
 };
-const eq = (a: unknown, b: unknown, what: string) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
+const eq = (a: unknown, b: unknown, what: string) =>
+  expect(
+    JSON.stringify(a) === JSON.stringify(b),
+    `${what}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`,
+  );
 
-async function admin<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+async function admin<T = unknown>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const r = await fetch(BASE + path, {
     method,
-    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    headers: {
+      authorization: `Bearer ${TOKEN}`,
+      "content-type": "application/json",
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await r.text();
@@ -192,10 +297,20 @@ async function admin<T = unknown>(method: string, path: string, body?: unknown):
 // credentials, and the variables gh reads to detect an AI agent: CLAUDECODE, AI_AGENT, …, which
 // add calls, internal/agents/detect.go). Telemetry is off: it would go to cafe.github.com, and
 // HTTPS_PROXY at the front refuses that anyway (CONNECT → 403).
-const KEEP = ["PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME", "SHELL"];
+const KEEP = [
+  "PATH",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+];
 function ghEnv(home: string, token: string) {
   const env: Record<string, string> = {};
-  for (const k of KEEP) if (process.env[k] !== undefined) env[k] = process.env[k];
+  for (const k of KEEP)
+    if (process.env[k] !== undefined) env[k] = process.env[k];
   return Object.assign(env, {
     HOME: home,
     XDG_CONFIG_HOME: join(home, ".config"),
@@ -247,26 +362,51 @@ function ghUser(agent: Agent): GhUser {
   );
   const askpass = join(home, "git-askpass.sh");
   const q = (v: string) => `'${String(v).replace(/'/g, "'\\''")}'`;
-  writeFileSync(askpass, `#!/bin/sh\ncase "$1" in\n  Username*) printf '%s\\n' ${q(agent.name)} ;;\n  *) printf '%s\\n' ${q(agent.token)} ;;\nesac\n`, { mode: 0o700 });
+  writeFileSync(
+    askpass,
+    `#!/bin/sh\ncase "$1" in\n  Username*) printf '%s\\n' ${q(agent.name)} ;;\n  *) printf '%s\\n' ${q(agent.token)} ;;\nesac\n`,
+    { mode: 0o700 },
+  );
   const env = { ...ghEnv(home, agent.token), GIT_ASKPASS: askpass };
   /** Run gh; resolves {code, stdout, stderr, calls}. Throws if it sent an operation not in the catalog. */
   const gh = (args: string[], { cwd = tmp, input, ok = true }: GhOpts = {}) =>
     new Promise<GhResult>((resolve, reject) => {
-      const child = execFile(GH, args, { cwd, env, maxBuffer: 64 << 20, timeout: 180_000 }, (err, stdout, stderr) => {
-        const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
-        const calls = traceOf(stderr);
-        const command = args[0] === "api" ? "gh api" : `gh ${args.slice(0, 2).join(" ")}`;
-        const problems = checkCatalog(calls, command);
-        const r = { code, stdout, stderr, calls };
-        const tail = () => `\n--- stdout\n${stdout.slice(-1500)}\n--- stderr (tail)\n${stderr.slice(-20000)}`;
-        if (problems.length) return reject(new Error(`gh ${args.join(" ")}: ${problems.join("; ")}${tail()}`));
-        if (ok && code !== 0) return reject(new Error(`gh ${args.join(" ")} exited ${code}${tail()}`));
-        resolve(r);
-      });
+      const child = execFile(
+        GH,
+        args,
+        { cwd, env, maxBuffer: 64 << 20, timeout: 180_000 },
+        (err, stdout, stderr) => {
+          const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+          const calls = traceOf(stderr);
+          const command =
+            args[0] === "api" ? "gh api" : `gh ${args.slice(0, 2).join(" ")}`;
+          const problems = checkCatalog(calls, command);
+          const r = { code, stdout, stderr, calls };
+          const tail = () =>
+            `\n--- stdout\n${stdout.slice(-1500)}\n--- stderr (tail)\n${stderr.slice(-20000)}`;
+          if (problems.length)
+            return reject(
+              new Error(
+                `gh ${args.join(" ")}: ${problems.join("; ")}${tail()}`,
+              ),
+            );
+          if (ok && code !== 0)
+            return reject(
+              new Error(`gh ${args.join(" ")} exited ${code}${tail()}`),
+            );
+          resolve(r);
+        },
+      );
       if (input !== undefined) child.stdin!.end(input);
       else child.stdin!.end();
     });
-  const git = (args: string[], cwd?: string) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = (args: string[], cwd?: string) =>
+    execFileSync("git", args, {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
   return { agent, home, env, gh, git };
 }
 
@@ -277,7 +417,13 @@ async function serve() {
     // The real runner runs this suite's jobs. A runner without a working sandbox refuses jobs
     // (docs/CI.md, Isolation); this suite checks gh against the Actions API, not the sandbox, and
     // its own workflows are trusted, so it opts in explicitly where no sandbox can start.
-    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN, GITHOST_FRONT_REFUSED_LOG: REFUSED, GITHOST_RUNNER_ALLOW_UNISOLATED: "1" },
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      ACCEPTANCE_TOKEN: TOKEN,
+      GITHOST_FRONT_REFUSED_LOG: REFUSED,
+      GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
+    },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
@@ -289,41 +435,82 @@ async function serve() {
       log.write(l + "\n");
       if (l.includes("ready")) (clearTimeout(t), resolve());
     });
-    child.on("exit", (c) => log.end(() => reject(new Error(`serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-40).join("\n")}`))));
+    child.on("exit", (c) =>
+      log.end(() =>
+        reject(
+          new Error(
+            `serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-40).join("\n")}`,
+          ),
+        ),
+      ),
+    );
   });
 }
 
 if (SERVE) await serve();
 const R = `gh${Date.now().toString(36)}`;
-const mkAgent = (name: string) => admin<Agent>("POST", "/acceptance/agents", { name: `${name}-${R}` });
+const mkAgent = (name: string) =>
+  admin<Agent>("POST", "/acceptance/agents", { name: `${name}-${R}` });
 subst = [[R, "{R}"]];
 let pendings = 0;
 /** check(), unless `key` is pending: then it's reported as PENDING and not run. */
-async function checkUnlessPending(key: string, name: string, fn: () => unknown) {
+async function checkUnlessPending(
+  key: string,
+  name: string,
+  fn: () => unknown,
+) {
   const why = pendingReason(key);
   if (!why) return check(name, fn);
   pendings++;
   console.log(`PENDING ${name}: ${why}`);
 }
-const ctx: GhCtx = { R, BASE, PORT, GH_VERSION: VERSION, tmp, admin, mkAgent, ghUser, check, checkUnlessPending, expect, eq, root };
+const ctx: GhCtx = {
+  R,
+  BASE,
+  PORT,
+  GH_VERSION: VERSION,
+  tmp,
+  admin,
+  mkAgent,
+  ghUser,
+  check,
+  checkUnlessPending,
+  expect,
+  eq,
+  root,
+};
 console.log(`gh ${VERSION} at ${GH}; host ${BASE}`);
 await check(`gh is the pinned release (${VERSION})`, async () => {
   const v = execFileSync(GH, ["--version"], { encoding: "utf8" });
   expect(v.startsWith(`gh version ${VERSION} `), v);
 });
 if (SERVE)
-  await check("the front logs what it refuses (so the egress checks below can see it)", async () => {
-    const status = await new Promise<number | undefined>((resolve, reject) => {
-      const req = http.request({ host: "127.0.0.1", port: PORT, method: "CONNECT", path: "egress-probe.invalid:443", agent: false });
-      req.on("connect", (res, socket) => (socket.destroy(), resolve(res.statusCode)));
-      req.on("response", (res) => resolve(res.statusCode));
-      req.on("error", reject);
-      req.end();
-    });
-    eq(status, 403, "CONNECT");
-    eq(refusedSoFar(), ["CONNECT egress-probe.invalid:443"], "refused log");
-    rmSync(REFUSED);
-  });
+  await check(
+    "the front logs what it refuses (so the egress checks below can see it)",
+    async () => {
+      const status = await new Promise<number | undefined>(
+        (resolve, reject) => {
+          const req = http.request({
+            host: "127.0.0.1",
+            port: PORT,
+            method: "CONNECT",
+            path: "egress-probe.invalid:443",
+            agent: false,
+          });
+          req.on(
+            "connect",
+            (res, socket) => (socket.destroy(), resolve(res.statusCode)),
+          );
+          req.on("response", (res) => resolve(res.statusCode));
+          req.on("error", reject);
+          req.end();
+        },
+      );
+      eq(status, 403, "CONNECT");
+      eq(refusedSoFar(), ["CONNECT egress-probe.invalid:443"], "refused log");
+      rmSync(REFUSED);
+    },
+  );
 for (const g of GROUPS.filter((g) => only.includes(g))) {
   if (pendingReason(g)) {
     pendings++;
@@ -331,24 +518,44 @@ for (const g of GROUPS.filter((g) => only.includes(g))) {
     continue;
   }
   const t = Date.now();
-  const mod = (await import(join(here, `cmd-${g}.ts`))) as { default: (ctx: GhCtx) => Promise<void> };
+  const mod = (await import(join(here, `cmd-${g}.ts`))) as {
+    default: (ctx: GhCtx) => Promise<void>;
+  };
   // A group's setup (outside its checks) failing fails the group, not the run.
   await check(`group ${g}`, () => mod.default(ctx));
   if (SERVE)
-    await check(`group ${g}: nothing tried to reach beyond the host (no request refused by the front)`, async () => {
-      const seenNow = refusedSoFar();
-      expect(!seenNow.length, `refused: ${seenNow.join("; ")}`);
-    });
+    await check(
+      `group ${g}: nothing tried to reach beyond the host (no request refused by the front)`,
+      async () => {
+        const seenNow = refusedSoFar();
+        expect(!seenNow.length, `refused: ${seenNow.join("; ")}`);
+      },
+    );
   console.log(`INFO group ${g}: ${Date.now() - t} ms`);
 }
 await check("every operation gh sent is in the query catalog", async () => {
-  expect(!unknown.length, unknown.map((u) => `${u.command}: ${u.kind} ${u.name ?? `${u.method} ${u.path}`}${u.sha256 ? ` ${u.sha256}` : ""}`).join("\n"));
+  expect(
+    !unknown.length,
+    unknown
+      .map(
+        (u) =>
+          `${u.command}: ${u.kind} ${u.name ?? `${u.method} ${u.path}`}${u.sha256 ? ` ${u.sha256}` : ""}`,
+      )
+      .join("\n"),
+  );
 });
 if (RECORD) {
   writeFileSync(CATALOG, JSON.stringify(catalog, null, 2) + "\n");
-  console.log(`recorded: catalog now has ${catalog.graphql.length} GraphQL operations and ${catalog.rest.length} REST calls`);
+  console.log(
+    `recorded: catalog now has ${catalog.graphql.length} GraphQL operations and ${catalog.rest.length} REST calls`,
+  );
 }
-console.log(`INFO operations seen: ${seen.graphql.size} GraphQL, ${seen.rest.size} REST`);
-if (pendings) console.log(`INFO ${pendings} pending (not run): see PENDING in tests/gh/run.ts`);
+console.log(
+  `INFO operations seen: ${seen.graphql.size} GraphQL, ${seen.rest.size} REST`,
+);
+if (pendings)
+  console.log(
+    `INFO ${pendings} pending (not run): see PENDING in tests/gh/run.ts`,
+  );
 console.log(failures ? `${failures} failed` : "all passed");
 process.exit(failures ? 1 : 0);

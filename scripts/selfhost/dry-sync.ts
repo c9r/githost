@@ -19,7 +19,12 @@ export async function startSyncStandIn(
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
-    if (req.method !== "POST" || req.url !== "/-/setup/migrate" || req.headers.authorization !== `Bearer ${token}` || calls >= accepted)
+    if (
+      req.method !== "POST" ||
+      req.url !== "/-/setup/migrate" ||
+      req.headers.authorization !== `Bearer ${token}` ||
+      calls >= accepted
+    )
       return send(404, { error: "not found" });
     calls++;
     const left = Math.max(0, pages - calls);

@@ -15,7 +15,8 @@ const MENTION = /(?<![\w.`/])@([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
 export const MAX_MENTIONS = 20;
 export const MAX_SHAS = 20;
 
-const prose = (t: string) => t.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
+const prose = (t: string) =>
+  t.replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
 
 export interface Candidates {
   numbers: number[];
@@ -28,11 +29,16 @@ export function candidates(text: string, full: string): Candidates {
   // Code spans and blocks out first, so a #n or @x in code doesn't take a lookup slot.
   const t = prose(text);
   const numbers = references(t)
-    .filter((r) => r.repo === null || r.repo.toLowerCase() === full.toLowerCase())
+    .filter(
+      (r) => r.repo === null || r.repo.toLowerCase() === full.toLowerCase(),
+    )
     .map((r) => r.number)
     .slice(0, MAX_REFS);
   const logins = mentions(t).slice(0, MAX_MENTIONS);
-  const shas = [...new Set([...t.matchAll(SHA)].map((m) => m[1]!))].slice(0, MAX_SHAS);
+  const shas = [...new Set([...t.matchAll(SHA)].map((m) => m[1]!))].slice(
+    0,
+    MAX_SHAS,
+  );
   return { numbers, logins, shas };
 }
 
@@ -49,13 +55,19 @@ export interface Resolved {
   commits: Map<string, string>;
 }
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const esc = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 const enc = (s: string) => s.split("/").map(encodeURIComponent).join("/");
 
 /** One text segment (already HTML-escaped by the renderer) with its references linked. */
 function linkText(t: string, r: Resolved): string {
   const repoUrl = `${r.origin}/${enc(r.full)}`;
-  const a = (href: string, text: string, cls: string) => `<a href="${esc(href)}" class="${cls}">${text}</a>`;
+  const a = (href: string, text: string, cls: string) =>
+    `<a href="${esc(href)}" class="${cls}">${text}</a>`;
   // One pass over the three patterns, leftmost first, so links never nest.
   const ref = new RegExp(REF.source, "g");
   const sha = new RegExp(SHA.source, "g");
@@ -64,22 +76,41 @@ function linkText(t: string, r: Resolved): string {
   let at = 0;
   for (;;) {
     ref.lastIndex = sha.lastIndex = men.lastIndex = at;
-    const hits = [ref.exec(t), sha.exec(t), men.exec(t)].map((m, k) => (m ? { m, k } : null)).filter((x) => x !== null);
+    const hits = [ref.exec(t), sha.exec(t), men.exec(t)]
+      .map((m, k) => (m ? { m, k } : null))
+      .filter((x) => x !== null);
     if (!hits.length) break;
     hits.sort((x, y) => x!.m.index - y!.m.index);
     const { m, k } = hits[0]!;
     let link: string | null = null;
     if (k === 0) {
       const [, repo, n] = m;
-      if (repo && repo.toLowerCase() !== r.full.toLowerCase()) link = a(`${r.origin}/${enc(repo)}/issues/${n}`, m[0], "issue-link");
-      else if (r.issues.has(Number(n))) link = a(`${repoUrl}/${r.issues.get(Number(n)) ? "pull" : "issues"}/${n}`, m[0], "issue-link");
+      if (repo && repo.toLowerCase() !== r.full.toLowerCase())
+        link = a(`${r.origin}/${enc(repo)}/issues/${n}`, m[0], "issue-link");
+      else if (r.issues.has(Number(n)))
+        link = a(
+          `${repoUrl}/${r.issues.get(Number(n)) ? "pull" : "issues"}/${n}`,
+          m[0],
+          "issue-link",
+        );
     } else if (k === 1) {
       const full = r.commits.get(m[1]!);
-      if (full) link = a(`${repoUrl}/commit/${full}`, `<code>${m[1]!.slice(0, 7)}</code>`, "commit-link");
+      if (full)
+        link = a(
+          `${repoUrl}/commit/${full}`,
+          `<code>${m[1]!.slice(0, 7)}</code>`,
+          "commit-link",
+        );
     } else {
       const login = m[1]!.replace(/[._-]+$/, "");
       const type = r.accounts.get(login.toLowerCase());
-      if (type) link = a(`${r.origin}/${type === "Organization" ? "orgs/" : ""}${encodeURIComponent(login)}`, `@${esc(login)}`, "user-mention") + m[0].slice(1 + login.length);
+      if (type)
+        link =
+          a(
+            `${r.origin}/${type === "Organization" ? "orgs/" : ""}${encodeURIComponent(login)}`,
+            `@${esc(login)}`,
+            "user-mention",
+          ) + m[0].slice(1 + login.length);
     }
     out += t.slice(at, m.index) + (link ?? m[0]);
     at = m.index + m[0].length;
@@ -90,16 +121,18 @@ function linkText(t: string, r: Resolved): string {
 /** Sanitized HTML with its references linked: text nodes only, never inside a, code, pre, kbd or samp. */
 export function link(html: string, r: Resolved): string {
   let skip = 0;
-  return html
-    // Tags with quoted attributes: the serializer escapes `&` and `"` in values but not `>`.
-    .split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/)
-    .map((part) => {
-      if (part.startsWith("<")) {
-        const m = /^<(\/?)(a|code|pre|kbd|samp)\b/i.exec(part);
-        if (m) skip = Math.max(0, skip + (m[1] ? -1 : 1));
-        return part;
-      }
-      return skip || !part ? part : linkText(part, r);
-    })
-    .join("");
+  return (
+    html
+      // Tags with quoted attributes: the serializer escapes `&` and `"` in values but not `>`.
+      .split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/)
+      .map((part) => {
+        if (part.startsWith("<")) {
+          const m = /^<(\/?)(a|code|pre|kbd|samp)\b/i.exec(part);
+          if (m) skip = Math.max(0, skip + (m[1] ? -1 : 1));
+          return part;
+        }
+        return skip || !part ? part : linkText(part, r);
+      })
+      .join("")
+  );
 }

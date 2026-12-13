@@ -1,21 +1,52 @@
 // `agent_owner` is {login, type} everywhere (API.md): on users, on what an agent wrote (kept at
 // write, collab/3), in collaborator lists (the directory's self-join), and on an agent made before
 // the type was kept, once its alarm has filled it in (Account v5).
-import { env, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+  SELF,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-const ADMIN = { authorization: "Bearer test-admin", "content-type": "application/json" };
-const as = (token: string) => ({ authorization: `Bearer ${token}`, "content-type": "application/json" });
+const ADMIN = {
+  authorization: "Bearer test-admin",
+  "content-type": "application/json",
+};
+const as = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  "content-type": "application/json",
+});
 type J = Record<string, unknown>;
 
-async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = ADMIN) {
-  const r = await SELF.fetch(`http://h${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+async function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = ADMIN,
+) {
+  const r = await SELF.fetch(`http://h${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   const text = await r.text();
-  return { status: r.status, json: (text ? JSON.parse(text) : null) as J & J[] };
+  return {
+    status: r.status,
+    json: (text ? JSON.parse(text) : null) as J & J[],
+  };
 }
-const ok = async (method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
+const ok = async (
+  method: string,
+  path: string,
+  body?: unknown,
+  headers?: Record<string, string>,
+) => {
   const r = await call(method, path, body, headers);
-  expect(r.status, `${method} ${path}: ${r.status} ${JSON.stringify(r.json)}`).toBeLessThan(300);
+  expect(
+    r.status,
+    `${method} ${path}: ${r.status} ${JSON.stringify(r.json)}`,
+  ).toBeLessThan(300);
   return r.json;
 };
 async function user(login: string) {
@@ -27,24 +58,76 @@ describe("agent_owner", () => {
   it("is {login, type}: an org's agent on its user, its comment and the collaborators list", async () => {
     const ina = await user("ao-ina");
     await ok("POST", "/api/orgs", { login: "ao-guild" }, ina);
-    await ok("POST", "/api/v3/orgs/ao-guild/agents", { login: "ao-triage" }, ina);
+    await ok(
+      "POST",
+      "/api/v3/orgs/ao-guild/agents",
+      { login: "ao-triage" },
+      ina,
+    );
     const O = { login: "ao-guild", type: "Organization" };
     expect((await ok("GET", "/api/v3/users/ao-triage")).agent_owner).toEqual(O);
 
-    await ok("POST", "/api/repos", { owner: "ao-ina", name: "site", visibility: "public" }, ina);
-    const inv = (await ok("PUT", "/api/v3/repos/ao-ina/site/collaborators/ao-triage", { permission: "triage" }, ina)) as { id: number };
-    await ok("PATCH", `/api/v3/users/ao-triage/repository_invitations/${inv.id}`, undefined, ina);
-    const minted = await ok("POST", "/api/v3/users/ao-triage/tokens", { name: "t", permissions: { issues: "write", metadata: "read" }, repositories: ["ao-ina/site"], expires_at: null }, ina);
+    await ok(
+      "POST",
+      "/api/repos",
+      { owner: "ao-ina", name: "site", visibility: "public" },
+      ina,
+    );
+    const inv = (await ok(
+      "PUT",
+      "/api/v3/repos/ao-ina/site/collaborators/ao-triage",
+      { permission: "triage" },
+      ina,
+    )) as { id: number };
+    await ok(
+      "PATCH",
+      `/api/v3/users/ao-triage/repository_invitations/${inv.id}`,
+      undefined,
+      ina,
+    );
+    const minted = await ok(
+      "POST",
+      "/api/v3/users/ao-triage/tokens",
+      {
+        name: "t",
+        permissions: { issues: "write", metadata: "read" },
+        repositories: ["ao-ina/site"],
+        expires_at: null,
+      },
+      ina,
+    );
     const bot = as(String(minted.token));
-    expect((await ok("GET", "/api/v3/user", undefined, bot)).agent_owner).toEqual(O);
+    expect(
+      (await ok("GET", "/api/v3/user", undefined, bot)).agent_owner,
+    ).toEqual(O);
 
-    const issue = (await ok("POST", "/api/v3/repos/ao-ina/site/issues", { title: "t" }, ina)) as { number: number };
-    const c = await ok("POST", `/api/v3/repos/ao-ina/site/issues/${issue.number}/comments`, { body: "on it" }, bot);
+    const issue = (await ok(
+      "POST",
+      "/api/v3/repos/ao-ina/site/issues",
+      { title: "t" },
+      ina,
+    )) as { number: number };
+    const c = await ok(
+      "POST",
+      `/api/v3/repos/ao-ina/site/issues/${issue.number}/comments`,
+      { body: "on it" },
+      bot,
+    );
     expect((c.user as J).agent_owner).toEqual(O);
-    const listed = (await ok("GET", `/api/v3/repos/ao-ina/site/issues/${issue.number}/comments`, undefined, ina)) as J[];
+    const listed = (await ok(
+      "GET",
+      `/api/v3/repos/ao-ina/site/issues/${issue.number}/comments`,
+      undefined,
+      ina,
+    )) as J[];
     expect((listed[0].user as J).agent_owner).toEqual(O);
 
-    const people = (await ok("GET", "/api/v3/repos/ao-ina/site/collaborators?affiliation=direct", undefined, ina)) as J[];
+    const people = (await ok(
+      "GET",
+      "/api/v3/repos/ao-ina/site/collaborators?affiliation=direct",
+      undefined,
+      ina,
+    )) as J[];
     expect(people.find((p) => p.login === "ao-triage")?.agent_owner).toEqual(O);
   });
 
@@ -53,10 +136,18 @@ describe("agent_owner", () => {
     await ok("POST", "/api/v3/user/agents", { login: "ao-pbot" }, ina);
     const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("ao-pbot"));
     // As an agent made before Account v5: the owner's login and id, no type.
-    await runInDurableObject(stub, (_i, state: DurableObjectState) => state.storage.sql.exec("UPDATE account SET owner_type = NULL"));
-    expect((await ok("GET", "/api/v3/users/ao-pbot")).agent_owner).toEqual({ login: "ao-pat", type: null });
+    await runInDurableObject(stub, (_i, state: DurableObjectState) =>
+      state.storage.sql.exec("UPDATE account SET owner_type = NULL"),
+    );
+    expect((await ok("GET", "/api/v3/users/ao-pbot")).agent_owner).toEqual({
+      login: "ao-pat",
+      type: null,
+    });
     await runDurableObjectAlarm(stub);
-    expect((await ok("GET", "/api/v3/users/ao-pbot")).agent_owner).toEqual({ login: "ao-pat", type: "User" });
+    expect((await ok("GET", "/api/v3/users/ao-pbot")).agent_owner).toEqual({
+      login: "ao-pat",
+      type: "User",
+    });
   });
 
   it("an agent whose owner is gone looks once, records that it did, and shows type null", async () => {
@@ -64,10 +155,23 @@ describe("agent_owner", () => {
     await ok("POST", "/api/v3/user/agents", { login: "ao-qbot" }, ina);
     const stub = e.ACCOUNT.get(e.ACCOUNT.idFromName("ao-qbot"));
     // As an older agent whose owner (id known) has since gone: no type, and none to find.
-    await runInDurableObject(stub, (_i, state: DurableObjectState) => state.storage.sql.exec("UPDATE account SET owner = 'ao-gone', owner_type = NULL"));
+    await runInDurableObject(stub, (_i, state: DurableObjectState) =>
+      state.storage.sql.exec(
+        "UPDATE account SET owner = 'ao-gone', owner_type = NULL",
+      ),
+    );
     await runDurableObjectAlarm(stub);
-    const kept = await runInDurableObject(stub, (_i, state: DurableObjectState) => state.storage.sql.exec<{ t: string | null }>("SELECT owner_type AS t FROM account").one().t);
+    const kept = await runInDurableObject(
+      stub,
+      (_i, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ t: string | null }>("SELECT owner_type AS t FROM account")
+          .one().t,
+    );
     expect(kept).toBe("");
-    expect((await ok("GET", "/api/v3/users/ao-qbot")).agent_owner).toEqual({ login: "ao-gone", type: null });
+    expect((await ok("GET", "/api/v3/users/ao-qbot")).agent_owner).toEqual({
+      login: "ao-gone",
+      type: null,
+    });
   });
 });

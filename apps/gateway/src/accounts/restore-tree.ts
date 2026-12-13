@@ -12,12 +12,22 @@ import { MAX_CHAIN } from "./account";
 import { grantJson, parseGrant, repoIds, repoNames } from "./grant";
 
 /** No access anywhere: what a restore gives an agent it can't be sure of. */
-export const EMPTY_GRANT: AgentGrant = { permissions: {}, repositories: [], expiresAt: null };
+export const EMPTY_GRANT: AgentGrant = {
+  permissions: {},
+  repositories: [],
+  expiresAt: null,
+};
 
 /** For the accounts export: an agent's creator (login) and grant (repositories by name). ≤ 1 D1 query. */
 export async function agentTreeExport(env: object, a: AccountInfo) {
-  const names = a.grant && a.grant.repositories !== "all" ? await repoNames(env, a.grant.repositories) : new Map<number, string>();
-  return { creator: a.creator?.login ?? null, grant: grantJson(a.grant ?? null, names) };
+  const names =
+    a.grant && a.grant.repositories !== "all"
+      ? await repoNames(env, a.grant.repositories)
+      : new Map<number, string>();
+  return {
+    creator: a.creator?.login ?? null,
+    grant: grantJson(a.grant ?? null, names),
+  };
 }
 
 /**
@@ -31,23 +41,49 @@ export async function restoreTree(
   v: unknown,
   owner: string,
   ownerAccount: { id: number; login: string; type: string } | null,
-): Promise<{ creator: { id: number; login: string } | null; chain: ChainLink[]; grant: AgentGrant | null; report: { creator: "ok" | "none" | "unresolved"; grant: "none" | "pending" | "empty" } }> {
-  const r = (v && typeof v === "object" ? v : {}) as { creator?: unknown; grant?: unknown };
+): Promise<{
+  creator: { id: number; login: string } | null;
+  chain: ChainLink[];
+  grant: AgentGrant | null;
+  report: {
+    creator: "ok" | "none" | "unresolved";
+    grant: "none" | "pending" | "empty";
+  };
+}> {
+  const r = (v && typeof v === "object" ? v : {}) as {
+    creator?: unknown;
+    grant?: unknown;
+  };
   const personOwner = ownerAccount?.type === "User" ? ownerAccount : null;
-  const fallback: ChainLink[] = personOwner ? [{ id: personOwner.id, login: personOwner.login, type: "User" }] : [];
-  const fallbackCreator = personOwner ? { id: personOwner.id, login: personOwner.login } : null;
+  const fallback: ChainLink[] = personOwner
+    ? [{ id: personOwner.id, login: personOwner.login, type: "User" }]
+    : [];
+  const fallbackCreator = personOwner
+    ? { id: personOwner.id, login: personOwner.login }
+    : null;
   let creator: { id: number; login: string } | null = null;
   let chain: ChainLink[] = [];
   let resolved: "ok" | "none" | "unresolved" = "none";
   if (typeof r.creator === "string" && r.creator) {
     const [c] = await accountsForWrite(env, [r.creator]);
-    const sameOwner = c?.type === "Bot" && (c.owner ?? "").toLowerCase() === owner.toLowerCase();
-    const okPerson = c?.type === "User" && (c.login.toLowerCase() === owner.toLowerCase() || ownerAccount?.type === "Organization");
+    const sameOwner =
+      c?.type === "Bot" &&
+      (c.owner ?? "").toLowerCase() === owner.toLowerCase();
+    const okPerson =
+      c?.type === "User" &&
+      (c.login.toLowerCase() === owner.toLowerCase() ||
+        ownerAccount?.type === "Organization");
     if (c && (okPerson || sameOwner)) {
-      const up = c.type === "Bot" ? ((await accountStub(env, c.login).profile())?.chain ?? null) : [];
+      const up =
+        c.type === "Bot"
+          ? ((await accountStub(env, c.login).profile())?.chain ?? null)
+          : [];
       if (up !== null && up.length < MAX_CHAIN) {
         creator = { id: c.id, login: c.login };
-        chain = [{ id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" }, ...up];
+        chain = [
+          { id: c.id, login: c.login, type: c.type === "Bot" ? "Bot" : "User" },
+          ...up,
+        ];
         resolved = "ok";
       } else resolved = "unresolved";
     } else resolved = "unresolved";
@@ -57,18 +93,48 @@ export async function restoreTree(
     chain = fallback;
   }
   // Unsure of the creator, or a grant to come, or told to: no access until an administrator sets it.
-  const grant: "none" | "pending" | "empty" = r.grant === "empty" || resolved === "unresolved" ? "empty" : r.grant ? "pending" : "none";
-  return { creator, chain, grant: grant === "none" ? null : EMPTY_GRANT, report: { creator: resolved, grant } };
+  const grant: "none" | "pending" | "empty" =
+    r.grant === "empty" || resolved === "unresolved"
+      ? "empty"
+      : r.grant
+        ? "pending"
+        : "none";
+  return {
+    creator,
+    chain,
+    grant: grant === "none" ? null : EMPTY_GRANT,
+    report: { creator: resolved, grant },
+  };
 }
 
 /** A grant in the API's shape (repositories by owner/name) with ids from here; null for none; a reason when it can't be. 1 D1 query. */
-export async function resolveGrant(env: object, v: unknown): Promise<{ grant: AgentGrant; names: Map<number, string> } | null | string> {
+export async function resolveGrant(
+  env: object,
+  v: unknown,
+): Promise<{ grant: AgentGrant; names: Map<number, string> } | null | string> {
   if (v === null) return null;
   const input = parseGrant(v);
   if (typeof input === "string") return input;
-  const ids = input.repositories === "all" ? new Map<string, number>() : await repoIds(env, input.repositories);
-  const missing = input.repositories === "all" ? undefined : input.repositories.find((n) => !ids.has(n));
+  const ids =
+    input.repositories === "all"
+      ? new Map<string, number>()
+      : await repoIds(env, input.repositories);
+  const missing =
+    input.repositories === "all"
+      ? undefined
+      : input.repositories.find((n) => !ids.has(n));
   if (missing) return `grant.repositories: no repository ${missing}`;
-  const grant: AgentGrant = { permissions: input.permissions, repositories: input.repositories === "all" ? "all" : input.repositories.map((n) => ids.get(n)!), refs: input.refs, expiresAt: input.expiresAt };
-  return { grant, names: new Map([...ids].map(([n, id]) => [id, n] as [number, string])) };
+  const grant: AgentGrant = {
+    permissions: input.permissions,
+    repositories:
+      input.repositories === "all"
+        ? "all"
+        : input.repositories.map((n) => ids.get(n)!),
+    refs: input.refs,
+    expiresAt: input.expiresAt,
+  };
+  return {
+    grant,
+    names: new Map([...ids].map(([n, id]) => [id, n] as [number, string])),
+  };
 }

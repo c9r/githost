@@ -11,11 +11,42 @@ import { join } from "node:path";
 import type { Helpers, Principal } from "./types.ts";
 
 /** A commit as the record names it, and who wrote it (an agent mapped to the person it works for). */
-interface Author { login: string | null; name: string; email: string; kind: string; owner?: string }
-interface Last { sha: string; author: Author }
-interface ProjectBranch { name: string; sha: string; ahead: number; behind: number; capped: boolean; last: Last; status_line: string }
-interface Project { name: string; plan: string | null; status_line: string; last: Last; authors: Author[]; branch: ProjectBranch | null }
-interface ForYou { path: string; branch: string; project: string | null; line: number; text: string; last: Last }
+interface Author {
+  login: string | null;
+  name: string;
+  email: string;
+  kind: string;
+  owner?: string;
+}
+interface Last {
+  sha: string;
+  author: Author;
+}
+interface ProjectBranch {
+  name: string;
+  sha: string;
+  ahead: number;
+  behind: number;
+  capped: boolean;
+  last: Last;
+  status_line: string;
+}
+interface Project {
+  name: string;
+  plan: string | null;
+  status_line: string;
+  last: Last;
+  authors: Author[];
+  branch: ProjectBranch | null;
+}
+interface ForYou {
+  path: string;
+  branch: string;
+  project: string | null;
+  line: number;
+  text: string;
+  last: Last;
+}
 /** GET /api/repos/:repo/record (docs/API.md "Record"). */
 interface Record_ {
   pending?: boolean;
@@ -28,7 +59,12 @@ interface Record_ {
   computed_at: number;
   status: { path: string; markdown: string; last: Last };
   projects: Project[];
-  notes: { path: string; project: string | null; heading: string; last: Last }[];
+  notes: {
+    path: string;
+    project: string | null;
+    heading: string;
+    last: Last;
+  }[];
   branches: { name: string; sha: string; ahead: number; behind: number }[];
   branches_truncated: boolean;
   activity: { sha: string; branch: string; author: Author; date: string }[];
@@ -39,26 +75,42 @@ export async function run(t: Helpers) {
   const { check, eq, ok, call, git, tmp, mk, bearer, remote, R: base } = t;
   const expect: Helpers["expect"] = t.expect;
   const R = `rec-${base}`;
-  const poll = async <T,>(f: () => Promise<T>, okf: (v: T) => boolean, what: string, ms = 20_000): Promise<T> => {
+  const poll = async <T>(
+    f: () => Promise<T>,
+    okf: (v: T) => boolean,
+    what: string,
+    ms = 20_000,
+  ): Promise<T> => {
     const t0 = Date.now();
     for (;;) {
       const v = await f();
       if (okf(v)) return v;
-      if (Date.now() - t0 > ms) throw new Error(`${what}: not after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 400)}`);
+      if (Date.now() - t0 > ms)
+        throw new Error(
+          `${what}: not after ${ms / 1000} s: ${JSON.stringify(v).slice(0, 400)}`,
+        );
       await new Promise((r) => setTimeout(r, 100));
     }
   };
   // The pusher (a mirror's sync identity), a person and the agent working for it (the commits'
   // authors), a second agent named in a line, and an outsider.
   const sync = await mk("rec-sync");
-  const ana = await ok<Principal & { login?: string }>("POST", "/api/users", { body: { login: `rec-ana-${base}` } });
+  const ana = await ok<Principal & { login?: string }>("POST", "/api/users", {
+    body: { login: `rec-ana-${base}` },
+  });
   const botLogin = `rec-bot-${base}`;
-  await ok("POST", "/api/v3/user/agents", { auth: bearer(ana), body: { login: botLogin } });
+  await ok("POST", "/api/v3/user/agents", {
+    auth: bearer(ana),
+    body: { login: botLogin },
+  });
   const kim = await mk("rec-kim");
   const out = await mk("rec-out");
-  await ok("POST", "/api/repos", { body: { name: R, writers: [sync.name], readers: [kim.name, ana.name] } });
+  await ok("POST", "/api/repos", {
+    body: { name: R, writers: [sync.name], readers: [kim.name, ana.name] },
+  });
   const path = `/api/repos/${R}/record`;
-  const rec = (auth?: string) => ok<Record_>("GET", path, auth ? { auth } : undefined);
+  const rec = (auth?: string) =>
+    ok<Record_>("GET", path, auth ? { auth } : undefined);
 
   const work = join(tmp, "record");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -78,12 +130,23 @@ export async function run(t: Helpers) {
   const p0 = await commit("plain", stranger);
   await git(work, "push", "-q", remote(R, sync), "main");
   await check("record: a repository without .githost/ has none", async () => {
-    await poll(() => call("GET", path), (r) => r.status === 404, "404 without .githost/");
-    eq((await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record, false, "GET repo: record");
+    await poll(
+      () => call("GET", path),
+      (r) => r.status === 404,
+      "404 without .githost/",
+    );
+    eq(
+      (await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record,
+      false,
+      "GET repo: record",
+    );
   });
   // The program repository's .githost/config (program main b97ad954).
   put(".githost/config", "status: STATUS.md\nprojects: [projects/]\n");
-  put("STATUS.md", "# The program\n\nEverything is green.\n\n## For you\n\n- Name the host.\n");
+  put(
+    "STATUS.md",
+    "# The program\n\nEverything is green.\n\n## For you\n\n- Name the host.\n",
+  );
   put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha builds the page.\n");
   put("projects/beta/STATUS.md", "# Beta\n\nBeta measures.\n");
   const c1 = await commit("start the record", bot);
@@ -92,57 +155,188 @@ export async function run(t: Helpers) {
   await git(work, "push", "-q", remote(R, sync), "main");
   // project/alpha: a commit the default branch hasn't got, naming kim and asking the owner.
   await git(work, "checkout", "-q", "-b", "project/alpha");
-  put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is waiting on review.\n\n## For you\n\n- Approve alpha's spend.\n\n## Notes\n\nNot for the owner.\n");
+  put(
+    "projects/alpha/STATUS.md",
+    "# Alpha\n\nAlpha is waiting on review.\n\n## For you\n\n- Approve alpha's spend.\n\n## Notes\n\nNot for the owner.\n",
+  );
   const a1 = await commit("alpha: status", bot);
   await git(work, "push", "-q", remote(R, sync), "project/alpha");
   await git(work, "checkout", "-q", "-b", "fix/typo", c2);
   put("README.md", "typo fixed\n");
   const f1 = await commit("fix a typo", stranger);
-  await git(work, "push", "-q", remote(R, sync), "fix/typo", `${f1}:refs/heads/gh-readonly-queue/main/pr-1`);
+  await git(
+    work,
+    "push",
+    "-q",
+    remote(R, sync),
+    "fix/typo",
+    `${f1}:refs/heads/gh-readonly-queue/main/pr-1`,
+  );
 
-  await check("record: the summary is computed after pushes to several branches, by commit author", async () => {
-    // Until the compute after the push, the last one's answer stands (404: no .githost/ yet).
-    const r = await poll(() => call<Record_ | null>("GET", path).then((x) => x.json ?? ({} as Record_)), (v) => !v.pending && v.built_from === c2 && v.branches_total === 3, "summary");
-    eq(r.ref, "refs/heads/main", "ref");
-    eq([r.places, r.config_error], [{ status: "STATUS.md", plan: null, projects: ["projects/"] }, null], "places from .githost/config");
-    eq([r.plan, r.projects[0].plan], [null, null], "no plan: key, no plans");
-    eq((await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record, true, "GET repo: record");
-    expect(typeof r.computed_at === "number" && r.computed_at > 0, `computed_at ${r.computed_at}`);
-    eq(r.status.path, "STATUS.md", "status path");
-    eq(r.status.markdown, "# The program\n\nEverything is green.\n\n## For you\n\n- Name the host.\n", "status markdown");
-    eq(r.status.last.sha, c1, "status last");
-    // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
-    eq(r.status.last.author, { login: botLogin, name: "Bot", email: `${botLogin}@agents.invalid`, kind: "agent", owner: ana.login ?? ana.name }, "status author");
-    // Active first: alpha's own work on project/alpha is the newest.
-    eq(r.projects.map((p) => p.name), ["alpha", "beta"], "projects, most recently active first");
-    const [alpha, beta] = r.projects;
-    eq([alpha.last.sha, alpha.authors.map((a) => a.login)], [a1, [botLogin]], "alpha's last is its branch's work");
-    eq(beta.status_line, "Beta measures.", "beta status line");
-    eq(beta.last.sha, c2, "beta last");
-    eq(beta.authors.map((a) => [a.login, a.kind, a.name]), [[null, "unknown", "Pat Doe"], [botLogin, "agent", "Bot"]], "beta authors");
-    eq(alpha.status_line, "Alpha builds the page.", "alpha status line (default branch)");
-    eq(alpha.branch && { ...alpha.branch, last: alpha.branch.last.sha }, { name: "project/alpha", sha: a1, ahead: 1, behind: 0, capped: false, last: a1, status_line: "Alpha is waiting on review." }, "alpha's project branch");
-    eq(r.notes.map((n) => [n.path, n.project, n.heading, n.last.sha]), [["projects/beta/notebooks/plan.md", "beta", "Beta's plan", c2], ["README.md", null, "hello", p0]], "notes (status files left out)");
-    eq(r.branches.map((b) => [b.name, b.sha, b.ahead, b.behind]), [["main", c2, 0, 0], ["fix/typo", f1, 1, 0], ["project/alpha", a1, 1, 0]], "branches: the default first, then the newest");
-    expect(r.branches_truncated === false, "not truncated");
-    const act = new Map(r.activity.map((a) => [a.sha, a.branch]));
-    eq([act.get(a1), act.get(f1), act.get(c2), act.get(c1)], ["project/alpha", "fix/typo", "main", "main"], "activity across branches");
-    eq([r.activity.length, act.get(p0)], [5, "main"], "activity: the merge queue's branch adds nothing");
-    for (const a of r.activity) expect(a.author.email !== `${sync.name}@agents.invalid` && typeof a.date === "string", `activity row ${JSON.stringify(a)}`);
-  });
+  await check(
+    "record: the summary is computed after pushes to several branches, by commit author",
+    async () => {
+      // Until the compute after the push, the last one's answer stands (404: no .githost/ yet).
+      const r = await poll(
+        () =>
+          call<Record_ | null>("GET", path).then(
+            (x) => x.json ?? ({} as Record_),
+          ),
+        (v) => !v.pending && v.built_from === c2 && v.branches_total === 3,
+        "summary",
+      );
+      eq(r.ref, "refs/heads/main", "ref");
+      eq(
+        [r.places, r.config_error],
+        [{ status: "STATUS.md", plan: null, projects: ["projects/"] }, null],
+        "places from .githost/config",
+      );
+      eq([r.plan, r.projects[0].plan], [null, null], "no plan: key, no plans");
+      eq(
+        (await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record,
+        true,
+        "GET repo: record",
+      );
+      expect(
+        typeof r.computed_at === "number" && r.computed_at > 0,
+        `computed_at ${r.computed_at}`,
+      );
+      eq(r.status.path, "STATUS.md", "status path");
+      eq(
+        r.status.markdown,
+        "# The program\n\nEverything is green.\n\n## For you\n\n- Name the host.\n",
+        "status markdown",
+      );
+      eq(r.status.last.sha, c1, "status last");
+      // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
+      eq(
+        r.status.last.author,
+        {
+          login: botLogin,
+          name: "Bot",
+          email: `${botLogin}@agents.invalid`,
+          kind: "agent",
+          owner: ana.login ?? ana.name,
+        },
+        "status author",
+      );
+      // Active first: alpha's own work on project/alpha is the newest.
+      eq(
+        r.projects.map((p) => p.name),
+        ["alpha", "beta"],
+        "projects, most recently active first",
+      );
+      const [alpha, beta] = r.projects;
+      eq(
+        [alpha.last.sha, alpha.authors.map((a) => a.login)],
+        [a1, [botLogin]],
+        "alpha's last is its branch's work",
+      );
+      eq(beta.status_line, "Beta measures.", "beta status line");
+      eq(beta.last.sha, c2, "beta last");
+      eq(
+        beta.authors.map((a) => [a.login, a.kind, a.name]),
+        [
+          [null, "unknown", "Pat Doe"],
+          [botLogin, "agent", "Bot"],
+        ],
+        "beta authors",
+      );
+      eq(
+        alpha.status_line,
+        "Alpha builds the page.",
+        "alpha status line (default branch)",
+      );
+      eq(
+        alpha.branch && { ...alpha.branch, last: alpha.branch.last.sha },
+        {
+          name: "project/alpha",
+          sha: a1,
+          ahead: 1,
+          behind: 0,
+          capped: false,
+          last: a1,
+          status_line: "Alpha is waiting on review.",
+        },
+        "alpha's project branch",
+      );
+      eq(
+        r.notes.map((n) => [n.path, n.project, n.heading, n.last.sha]),
+        [
+          ["projects/beta/notebooks/plan.md", "beta", "Beta's plan", c2],
+          ["README.md", null, "hello", p0],
+        ],
+        "notes (status files left out)",
+      );
+      eq(
+        r.branches.map((b) => [b.name, b.sha, b.ahead, b.behind]),
+        [
+          ["main", c2, 0, 0],
+          ["fix/typo", f1, 1, 0],
+          ["project/alpha", a1, 1, 0],
+        ],
+        "branches: the default first, then the newest",
+      );
+      expect(r.branches_truncated === false, "not truncated");
+      const act = new Map(r.activity.map((a) => [a.sha, a.branch]));
+      eq(
+        [act.get(a1), act.get(f1), act.get(c2), act.get(c1)],
+        ["project/alpha", "fix/typo", "main", "main"],
+        "activity across branches",
+      );
+      eq(
+        [r.activity.length, act.get(p0)],
+        [5, "main"],
+        "activity: the merge queue's branch adds nothing",
+      );
+      for (const a of r.activity)
+        expect(
+          a.author.email !== `${sync.name}@agents.invalid` &&
+            typeof a.date === "string",
+          `activity row ${JSON.stringify(a)}`,
+        );
+    },
+  );
 
-  await check("record: for_you is the lines under \"For you\", for the repository's administrators", async () => {
-    const asAdmin = await rec();
-    eq(asAdmin.for_you.map((f) => [f.path, f.branch, f.project, f.line, f.text]), [
-      ["STATUS.md", "main", null, 7, "Name the host."],
-      ["projects/alpha/STATUS.md", "project/alpha", "alpha", 7, "Approve alpha's spend."],
-    ], "the root's, then each project's from its branch");
-    eq([asAdmin.for_you[0].last.sha, asAdmin.for_you[1].last.sha], [c1, a1], "each line's last change");
-    eq((await rec(bearer(kim))).for_you, [], "a reader sees none");
-  });
+  await check(
+    'record: for_you is the lines under "For you", for the repository\'s administrators',
+    async () => {
+      const asAdmin = await rec();
+      eq(
+        asAdmin.for_you.map((f) => [
+          f.path,
+          f.branch,
+          f.project,
+          f.line,
+          f.text,
+        ]),
+        [
+          ["STATUS.md", "main", null, 7, "Name the host."],
+          [
+            "projects/alpha/STATUS.md",
+            "project/alpha",
+            "alpha",
+            7,
+            "Approve alpha's spend.",
+          ],
+        ],
+        "the root's, then each project's from its branch",
+      );
+      eq(
+        [asAdmin.for_you[0].last.sha, asAdmin.for_you[1].last.sha],
+        [c1, a1],
+        "each line's last change",
+      );
+      eq((await rec(bearer(kim))).for_you, [], "a reader sees none");
+    },
+  );
 
   await check("record: an outsider is refused, a reader allowed", async () => {
-    eq((await call("GET", path, { auth: bearer(out) })).status, 404, "outsider");
+    eq(
+      (await call("GET", path, { auth: bearer(out) })).status,
+      404,
+      "outsider",
+    );
     eq((await call("GET", path, { auth: null })).status, 401, "anonymous");
     eq((await call("GET", path, { auth: bearer(kim) })).status, 200, "reader");
   });
@@ -151,22 +345,55 @@ export async function run(t: Helpers) {
     await git(work, "checkout", "-q", "main");
     put("STATUS.md", "# The program\n\nAlpha landed.\n");
     const c3 = await commit("status: alpha landed", stranger);
-    await git(work, "push", "-q", remote(R, sync), "main", ":refs/heads/fix/typo");
+    await git(
+      work,
+      "push",
+      "-q",
+      remote(R, sync),
+      "main",
+      ":refs/heads/fix/typo",
+    );
     const t0 = Date.now();
-    const r = await poll(() => rec(), (v) => v.built_from === c3, "after the push", 10_000);
-    console.log(`INFO record current ${Date.now() - t0} ms after the push returned`);
+    const r = await poll(
+      () => rec(),
+      (v) => v.built_from === c3,
+      "after the push",
+      10_000,
+    );
+    console.log(
+      `INFO record current ${Date.now() - t0} ms after the push returned`,
+    );
     eq(r.status.markdown, "# The program\n\nAlpha landed.\n", "new status");
     eq(r.status.last.author.name, "Pat Doe", "its author");
-    eq(r.branches.map((b) => b.name).sort(), ["main", "project/alpha"], "the deleted branch is gone");
-    eq(r.projects.find((p) => p.name === "alpha")!.branch!.behind, 1, "alpha's branch is behind now");
+    eq(
+      r.branches.map((b) => b.name).sort(),
+      ["main", "project/alpha"],
+      "the deleted branch is gone",
+    );
+    eq(
+      r.projects.find((p) => p.name === "alpha")!.branch!.behind,
+      1,
+      "alpha's branch is behind now",
+    );
   });
 
   await check("record: an answered ask leaves for_you", async () => {
     await git(work, "checkout", "-q", "project/alpha");
-    put("projects/alpha/STATUS.md", "# Alpha\n\nAlpha is reviewed.\n\n## For you\n\nNothing.\n");
+    put(
+      "projects/alpha/STATUS.md",
+      "# Alpha\n\nAlpha is reviewed.\n\n## For you\n\nNothing.\n",
+    );
     const a2 = await commit("alpha: reviewed", bot);
     await git(work, "push", "-q", remote(R, sync), "project/alpha");
-    await poll(() => rec(), (v) => v.projects?.find((p) => p.name === "alpha")?.branch?.sha === a2, "after the answer");
-    eq((await rec()).for_you.map((f) => f.text), ["Nothing."], "the answered ask is gone (and the root's, rewritten without the section)");
+    await poll(
+      () => rec(),
+      (v) => v.projects?.find((p) => p.name === "alpha")?.branch?.sha === a2,
+      "after the answer",
+    );
+    eq(
+      (await rec()).for_you.map((f) => f.text),
+      ["Nothing."],
+      "the answered ask is gone (and the root's, rewritten without the section)",
+    );
   });
 }

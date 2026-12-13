@@ -25,6 +25,9 @@ export interface IssueRow {
 /** `@login` mentions in text, lowercased (GitHub's login characters, plus our `-<suffix>`). */
 export function mentionsIn(text: string): string[] {
   const out = new Set<string>();
-  for (const m of text.matchAll(/(?:^|[^\w@/.-])@([A-Za-z0-9][A-Za-z0-9_-]{0,98})/g)) out.add(m[1].toLowerCase());
+  for (const m of text.matchAll(
+    /(?:^|[^\w@/.-])@([A-Za-z0-9][A-Za-z0-9_-]{0,98})/g,
+  ))
+    out.add(m[1].toLowerCase());
   return [...out];
 }

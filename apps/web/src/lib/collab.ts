@@ -11,8 +11,16 @@ export interface User {
   agent_owner?: AgentOwner | null;
 }
 /** `agent_owner`: a person, an organization, or (later) another agent. */
-export interface AgentOwner { login: string; type: "User" | "Organization" | "Bot" | null }
-export interface Label { id: number; name: string; color: string; description: string | null }
+export interface AgentOwner {
+  login: string;
+  type: "User" | "Organization" | "Bot" | null;
+}
+export interface Label {
+  id: number;
+  name: string;
+  color: string;
+  description: string | null;
+}
 export interface Milestone {
   number: number;
   title: string;
@@ -22,8 +30,20 @@ export interface Milestone {
   closed_issues: number;
   due_on: string | null;
 }
-export type ReactionContent = "+1" | "-1" | "laugh" | "confused" | "heart" | "hooray" | "rocket" | "eyes";
-export const REACTIONS: readonly { content: ReactionContent; emoji: string; name: string }[] = [
+export type ReactionContent =
+  | "+1"
+  | "-1"
+  | "laugh"
+  | "confused"
+  | "heart"
+  | "hooray"
+  | "rocket"
+  | "eyes";
+export const REACTIONS: readonly {
+  content: ReactionContent;
+  emoji: string;
+  name: string;
+}[] = [
   { content: "+1", emoji: "👍", name: "thumbs up" },
   { content: "-1", emoji: "👎", name: "thumbs down" },
   { content: "laugh", emoji: "😄", name: "laugh" },
@@ -33,18 +53,37 @@ export const REACTIONS: readonly { content: ReactionContent; emoji: string; name
   { content: "rocket", emoji: "🚀", name: "rocket" },
   { content: "eyes", emoji: "👀", name: "eyes" },
 ];
-export type Reactions = { total_count: number } & Record<ReactionContent, number>;
+export type Reactions = { total_count: number } & Record<
+  ReactionContent,
+  number
+>;
 
 /** Abilities as the API reports them (`viewer` on an issue or pull request). */
-export type Ability = "can_comment" | "can_edit" | "can_close" | "can_label" | "can_review" | "can_merge" | "can_apply_suggestion";
+export type Ability =
+  | "can_comment"
+  | "can_edit"
+  | "can_close"
+  | "can_label"
+  | "can_review"
+  | "can_merge"
+  | "can_apply_suggestion";
 /** On a merge queue base only: "Merge when ready" and "Remove from queue". */
 export type QueueAbility = "can_enqueue" | "can_dequeue";
-export interface Viewer extends Partial<Record<Ability | QueueAbility, boolean>> {
-  reasons?: Partial<Record<Ability | QueueAbility, { reason: string; hint?: string }>>;
+export interface Viewer extends Partial<
+  Record<Ability | QueueAbility, boolean>
+> {
+  reasons?: Partial<
+    Record<Ability | QueueAbility, { reason: string; hint?: string }>
+  >;
 }
 
 /** A pull request's place in its base's merge queue (docs/API.md "Merge queue"). */
-export type QueueState = "QUEUED" | "AWAITING_CHECKS" | "MERGEABLE" | "LOCKED" | "UNMERGEABLE";
+export type QueueState =
+  | "QUEUED"
+  | "AWAITING_CHECKS"
+  | "MERGEABLE"
+  | "LOCKED"
+  | "UNMERGEABLE";
 export interface QueueEntry {
   pull_number: number;
   position: number;
@@ -58,7 +97,10 @@ export interface QueueEntry {
   title?: string | null;
   user?: User | null;
   /** The merge group head's required checks (null before it's built). */
-  checks?: { state: "success" | "failure" | "pending"; contexts: GroupCheck[] } | null;
+  checks?: {
+    state: "success" | "failure" | "pending";
+    contexts: GroupCheck[];
+  } | null;
 }
 export interface GroupCheck {
   name: string;
@@ -76,7 +118,14 @@ export interface GroupCheck {
 export const RUNNER_APP_ID = 15368;
 
 /** Where a required check's answer came from (the gateway's ci/store.ts CheckSource). */
-export interface CheckSource { type: "check_run" | "status"; id: number; app_id: number | null; login: string; run_id: number | null; url: string | null }
+export interface CheckSource {
+  type: "check_run" | "status";
+  id: number;
+  app_id: number | null;
+  login: string;
+  run_id: number | null;
+  url: string | null;
+}
 /** One of the base's required checks at the head (…/pulls/:n/page and /view's required_checks). */
 export interface RequiredCheck {
   context: string;
@@ -89,7 +138,11 @@ export interface RequiredCheck {
 export interface MergeQueue {
   branch: string;
   url: string;
-  configuration: { merge_method: "MERGE" | "SQUASH" | "REBASE"; required_checks: string[]; check_response_timeout_minutes: number };
+  configuration: {
+    merge_method: "MERGE" | "SQUASH" | "REBASE";
+    required_checks: string[];
+    check_response_timeout_minutes: number;
+  };
   entries: QueueEntry[];
 }
 
@@ -97,10 +150,23 @@ export interface MergeQueue {
  * "Merge when ready" and "Remove from queue" for the viewer, with the reason when not; null when
  * the base has no merge queue (or the API didn't say).
  */
-export function queueAbilities(pull: Pull): { enqueue: Can; dequeue: Can } | null {
+export function queueAbilities(
+  pull: Pull,
+): { enqueue: Can; dequeue: Can } | null {
   const v = pull.viewer;
-  if (!pull.merge_queue_required || !v || v.can_enqueue === undefined) return null;
-  const of = (k: QueueAbility): Can => (v[k] ? { ok: true, why: "" } : { ok: false, why: sentence(v.reasons?.[k]?.hint ?? v.reasons?.[k]?.reason ?? "You can't do this here.") });
+  if (!pull.merge_queue_required || !v || v.can_enqueue === undefined)
+    return null;
+  const of = (k: QueueAbility): Can =>
+    v[k]
+      ? { ok: true, why: "" }
+      : {
+          ok: false,
+          why: sentence(
+            v.reasons?.[k]?.hint ??
+              v.reasons?.[k]?.reason ??
+              "You can't do this here.",
+          ),
+        };
   return { enqueue: of("can_enqueue"), dequeue: of("can_dequeue") };
 }
 
@@ -149,9 +215,24 @@ export interface IssueEvent {
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };
   /** cross-referenced: the issue or pull request that named this one. */
-  source?: { type: string; issue: { number: number; title: string; html_url: string; repository: { full_name: string }; pull_request?: { url: string; merged_at?: string | null }; state?: "open" | "closed"; state_reason?: string | null; closed_at?: string | null } };
+  source?: {
+    type: string;
+    issue: {
+      number: number;
+      title: string;
+      html_url: string;
+      repository: { full_name: string };
+      pull_request?: { url: string; merged_at?: string | null };
+      state?: "open" | "closed";
+      state_reason?: string | null;
+      closed_at?: string | null;
+    };
+  };
 }
-export type WaitingOn = { kind: "author" | "reviewers" | "merger" | "nobody"; logins: string[] } | null;
+export type WaitingOn = {
+  kind: "author" | "reviewers" | "merger" | "nobody";
+  logins: string[];
+} | null;
 /** Another branch or pull request changing some of a pull request's files (V3 overlap; …/pulls/:n/page). */
 export interface PullOverlap {
   ref: string;
@@ -178,9 +259,19 @@ export interface Pull {
   draft: boolean;
   merged: boolean;
   mergeable: boolean | null;
-  mergeable_state: "clean" | "dirty" | "draft" | "blocked" | "behind" | "unstable" | "unknown";
+  mergeable_state:
+    | "clean"
+    | "dirty"
+    | "draft"
+    | "blocked"
+    | "behind"
+    | "unstable"
+    | "unknown";
   /** The head's checks, required ones first in `failing` (list items and GET pull). */
-  checks?: { state: "failing" | "pending" | "passing"; failing: { name: string; required: boolean; url: string | null }[] } | null;
+  checks?: {
+    state: "failing" | "pending" | "passing";
+    failing: { name: string; required: boolean; url: string | null }[];
+  } | null;
   /** What stands between it and its merge under the base's protection rule, in order (open pulls only). */
   merge_blockers?: Blocker[];
   merged_at: string | null;
@@ -204,7 +295,12 @@ export interface Pull {
   conflicts: string[] | null;
   waiting_on: WaitingOn;
   /** Per merge method, once the engine has checked (collab-engine). */
-  mergeability?: Partial<Record<"merge" | "squash" | "rebase", { state: string; conflicts: string[] | null }>>;
+  mergeability?: Partial<
+    Record<
+      "merge" | "squash" | "rebase",
+      { state: string; conflicts: string[] | null }
+    >
+  >;
   viewer?: Viewer;
   /** The base has a merge queue: merging is "Merge when ready" (docs/API.md "Merge queue"). */
   merge_queue_required?: boolean;
@@ -216,15 +312,28 @@ export interface Pull {
    * head branch since it opened, and the agents that pushed it, with whom each acts for. */
   provenance?: PullProvenance;
 }
-export interface SessionLink { url: string; via: "trailer" | "push" | "api" | "rebase" | "squash"; pushed_by?: { login: string; id: number | null } }
+export interface SessionLink {
+  url: string;
+  via: "trailer" | "push" | "api" | "rebase" | "squash";
+  pushed_by?: { login: string; id: number | null };
+}
 export interface PullProvenance {
   sessions: SessionLink[];
-  agents: { login: string; id: number | null; on_behalf_of: { login: string; id: number | null } | null }[];
+  agents: {
+    login: string;
+    id: number | null;
+    on_behalf_of: { login: string; id: number | null } | null;
+  }[];
   truncated: boolean;
 }
 /** A commit's provenance: who pushed it, for whom, and the sessions that say why. */
 export interface CommitProvenance {
-  pushed_by: { login: string; id: number | null; type: "Bot" | "User"; kind: "agent" | "human" | "admin" } | null;
+  pushed_by: {
+    login: string;
+    id: number | null;
+    type: "Bot" | "User";
+    kind: "agent" | "human" | "admin";
+  } | null;
   on_behalf_of: { login: string; id: number | null } | null;
   sessions: SessionLink[];
   origin?: string;
@@ -232,10 +341,16 @@ export interface CommitProvenance {
 /** Whom each agent that pushed acts for, by login (from a pull's provenance; 0 calls). */
 // The built-in acceptance org owns every agent the battery makes: "for acceptance" tells no one anything.
 export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
-  new Map<string, string>([
-    ...users.filter((u) => u.type === "Bot" && u.agent_owner).map((u) => [u.login, u.agent_owner!.login] as [string, string]),
-    ...(p?.agents ?? []).filter((a) => a.on_behalf_of).map((a) => [a.login, a.on_behalf_of!.login] as [string, string]),
-  ].filter(([, o]) => o !== "acceptance"));
+  new Map<string, string>(
+    [
+      ...users
+        .filter((u) => u.type === "Bot" && u.agent_owner)
+        .map((u) => [u.login, u.agent_owner!.login] as [string, string]),
+      ...(p?.agents ?? [])
+        .filter((a) => a.on_behalf_of)
+        .map((a) => [a.login, a.on_behalf_of!.login] as [string, string]),
+    ].filter(([, o]) => o !== "acceptance"),
+  );
 export interface PullReview {
   id: number;
   user: User;
@@ -266,14 +381,25 @@ export interface ReviewComment {
 }
 export interface PullCommit {
   sha: string;
-  commit: { message: string; author: { name: string; email: string; date: string }; committer: { name: string; email: string; date: string } };
+  commit: {
+    message: string;
+    author: { name: string; email: string; date: string };
+    committer: { name: string; email: string; date: string };
+  };
   author: User | null;
   parents: { sha: string }[];
   provenance?: CommitProvenance;
 }
 export interface PullFile {
   filename: string;
-  status: "added" | "removed" | "modified" | "renamed" | "copied" | "changed" | "unchanged";
+  status:
+    | "added"
+    | "removed"
+    | "modified"
+    | "renamed"
+    | "copied"
+    | "changed"
+    | "unchanged";
   additions: number;
   deletions: number;
   changes: number;
@@ -283,15 +409,30 @@ export interface PullFile {
   hl?: (Array<[string, string]> | null)[];
 }
 
-export interface ListPage<T> { items: T[]; page: number; next: number | null; prev: number | null; last: number }
+export interface ListPage<T> {
+  items: T[];
+  page: number;
+  next: number | null;
+  prev: number | null;
+  last: number;
+}
 
 type Query = Record<string, string | number | undefined | null>;
 interface Wire {
-  call: <T>(method: string, path: string, query?: Query, body?: unknown) => Promise<T>;
+  call: <T>(
+    method: string,
+    path: string,
+    query?: Query,
+    body?: unknown,
+  ) => Promise<T>;
   list: <T>(path: string, query?: Query) => Promise<ListPage<T>>;
   repo: (r: string) => string;
   seg: (s: string) => string;
-  error: (status: number, message: string, body: Record<string, unknown>) => Error;
+  error: (
+    status: number,
+    message: string,
+    body: Record<string, unknown>,
+  ) => Error;
 }
 
 /** One part of a page bundle (`…/issues/:n/page`, `…/pulls/:n/page`): a GET's status, body and Link. */
@@ -303,8 +444,15 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
   // A bundle part as its own call would have answered: the body, or the error it would throw.
   const one = <T>(x: Part | undefined): T => {
     if (!x || x.status >= 300) {
-      const b = (x?.body && typeof x.body === "object" ? x.body : {}) as Record<string, unknown>;
-      throw error(x?.status ?? 502, typeof b.message === "string" ? b.message : `HTTP ${x?.status ?? 502}`, b);
+      const b = (x?.body && typeof x.body === "object" ? x.body : {}) as Record<
+        string,
+        unknown
+      >;
+      throw error(
+        x?.status ?? 502,
+        typeof b.message === "string" ? b.message : `HTTP ${x?.status ?? 502}`,
+        b,
+      );
     }
     return x.body as T;
   };
@@ -312,101 +460,322 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
     const items = one<T[]>(x) ?? [];
     const rel = (r: string) => {
       const m = new RegExp(`<([^>]*)>; rel="${r}"`).exec(x?.link ?? "");
-      const v = m ? Number(new URL(m[1]!, "http://x").searchParams.get("page")) : NaN;
+      const v = m
+        ? Number(new URL(m[1]!, "http://x").searchParams.get("page"))
+        : NaN;
       return Number.isFinite(v) ? v : null;
     };
-    return { items, page, next: rel("next"), prev: rel("prev"), last: rel("last") ?? page };
+    return {
+      items,
+      page,
+      next: rel("next"),
+      prev: rel("prev"),
+      last: rel("last") ?? page,
+    };
   };
   return {
-    issues: (r: string, q: { state?: string; labels?: string; assignee?: string; milestone?: string; creator?: string; sort?: string; direction?: string; pulls?: "true" | "false"; page?: number; per_page?: number } = {}) =>
-      list<Issue>(`${repo(r)}/issues`, q),
-    issue: (r: string, i: number | string) => call<Issue>("GET", `${repo(r)}/issues/${n(i)}`),
+    issues: (
+      r: string,
+      q: {
+        state?: string;
+        labels?: string;
+        assignee?: string;
+        milestone?: string;
+        creator?: string;
+        sort?: string;
+        direction?: string;
+        pulls?: "true" | "false";
+        page?: number;
+        per_page?: number;
+      } = {},
+    ) => list<Issue>(`${repo(r)}/issues`, q),
+    issue: (r: string, i: number | string) =>
+      call<Issue>("GET", `${repo(r)}/issues/${n(i)}`),
     /** An issue's conversation in one call (one subrequest): the issue, a page of comments, its events. */
-    issuePage: async (r: string, i: number | string, q: { page?: number } = {}) => {
-      const b = await call<Record<string, Part>>("GET", `${repo(r)}/issues/${n(i)}/page`, q.page ? { page: q.page } : undefined);
-      return { issue: one<Issue>(b.issue), comments: many<IssueComment>(b.comments, q.page ?? 1), events: many<IssueEvent>(b.events) };
+    issuePage: async (
+      r: string,
+      i: number | string,
+      q: { page?: number } = {},
+    ) => {
+      const b = await call<Record<string, Part>>(
+        "GET",
+        `${repo(r)}/issues/${n(i)}/page`,
+        q.page ? { page: q.page } : undefined,
+      );
+      return {
+        issue: one<Issue>(b.issue),
+        comments: many<IssueComment>(b.comments, q.page ?? 1),
+        events: many<IssueEvent>(b.events),
+      };
     },
     /** The repository's labels, open milestones and assignees in one call, for the triage sidebar's menus. */
     triageLists: async (r: string, i: number | string) => {
-      const b = await call<Record<string, Part>>("GET", `${repo(r)}/issues/${n(i)}/lists`);
-      return { labels: many<Label>(b.labels), milestones: many<Milestone>(b.milestones), assignees: many<User>(b.assignees) };
+      const b = await call<Record<string, Part>>(
+        "GET",
+        `${repo(r)}/issues/${n(i)}/lists`,
+      );
+      return {
+        labels: many<Label>(b.labels),
+        milestones: many<Milestone>(b.milestones),
+        assignees: many<User>(b.assignees),
+      };
     },
-    createIssue: (r: string, b: { title: string; body?: string; labels?: string[]; assignees?: string[]; milestone?: number }) =>
-      call<Issue>("POST", `${repo(r)}/issues`, undefined, b),
-    updateIssue: (r: string, i: number | string, b: { title?: string; body?: string; state?: "open" | "closed"; state_reason?: string; labels?: string[]; assignees?: string[]; milestone?: number | null }) =>
-      call<Issue>("PATCH", `${repo(r)}/issues/${n(i)}`, undefined, b),
-    issueComments: (r: string, i: number | string, q: { page?: number; per_page?: number } = {}) =>
-      list<IssueComment>(`${repo(r)}/issues/${n(i)}/comments`, { per_page: 100, ...q }),
-    issueComment: (r: string, i: number | string, body: string) => call<IssueComment>("POST", `${repo(r)}/issues/${n(i)}/comments`, undefined, { body }),
-    issueEvents: (r: string, i: number | string) => list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),
-    react: (r: string, target: { issue: number | string } | { comment: number | string } | { reviewComment: number | string }, content: ReactionContent) =>
+    createIssue: (
+      r: string,
+      b: {
+        title: string;
+        body?: string;
+        labels?: string[];
+        assignees?: string[];
+        milestone?: number;
+      },
+    ) => call<Issue>("POST", `${repo(r)}/issues`, undefined, b),
+    updateIssue: (
+      r: string,
+      i: number | string,
+      b: {
+        title?: string;
+        body?: string;
+        state?: "open" | "closed";
+        state_reason?: string;
+        labels?: string[];
+        assignees?: string[];
+        milestone?: number | null;
+      },
+    ) => call<Issue>("PATCH", `${repo(r)}/issues/${n(i)}`, undefined, b),
+    issueComments: (
+      r: string,
+      i: number | string,
+      q: { page?: number; per_page?: number } = {},
+    ) =>
+      list<IssueComment>(`${repo(r)}/issues/${n(i)}/comments`, {
+        per_page: 100,
+        ...q,
+      }),
+    issueComment: (r: string, i: number | string, body: string) =>
+      call<IssueComment>(
+        "POST",
+        `${repo(r)}/issues/${n(i)}/comments`,
+        undefined,
+        { body },
+      ),
+    issueEvents: (r: string, i: number | string) =>
+      list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),
+    react: (
+      r: string,
+      target:
+        | { issue: number | string }
+        | { comment: number | string }
+        | { reviewComment: number | string },
+      content: ReactionContent,
+    ) =>
       call<{ id: number }>(
         "POST",
-        "issue" in target ? `${repo(r)}/issues/${n(target.issue)}/reactions` : "comment" in target ? `${repo(r)}/issues/comments/${n(target.comment)}/reactions` : `${repo(r)}/pulls/comments/${n(target.reviewComment)}/reactions`,
+        "issue" in target
+          ? `${repo(r)}/issues/${n(target.issue)}/reactions`
+          : "comment" in target
+            ? `${repo(r)}/issues/comments/${n(target.comment)}/reactions`
+            : `${repo(r)}/pulls/comments/${n(target.reviewComment)}/reactions`,
         undefined,
         { content },
       ),
     labels: (r: string) => list<Label>(`${repo(r)}/labels`, { per_page: 100 }),
-    milestones: (r: string, state = "open") => list<Milestone>(`${repo(r)}/milestones`, { state, per_page: 100 }),
-    assignees: (r: string) => list<User>(`${repo(r)}/assignees`, { per_page: 100 }),
+    milestones: (r: string, state = "open") =>
+      list<Milestone>(`${repo(r)}/milestones`, { state, per_page: 100 }),
+    assignees: (r: string) =>
+      list<User>(`${repo(r)}/assignees`, { per_page: 100 }),
 
-    pulls: (r: string, q: { state?: string; sort?: string; direction?: string; base?: string; head?: string; page?: number; per_page?: number } = {}) =>
-      list<Pull>(`${repo(r)}/pulls`, q),
-    pull: (r: string, p: number | string) => call<Pull>("GET", `${repo(r)}/pulls/${n(p)}`),
+    pulls: (
+      r: string,
+      q: {
+        state?: string;
+        sort?: string;
+        direction?: string;
+        base?: string;
+        head?: string;
+        page?: number;
+        per_page?: number;
+      } = {},
+    ) => list<Pull>(`${repo(r)}/pulls`, q),
+    pull: (r: string, p: number | string) =>
+      call<Pull>("GET", `${repo(r)}/pulls/${n(p)}`),
     /** The pull request page's own reads in one call (one subrequest): the pull (as GET pull), its reviews and review comments. */
     pullPage: async (r: string, p: number | string) => {
-      const b = await call<Record<string, Part>>("GET", `${repo(r)}/pulls/${n(p)}/page`);
+      const b = await call<Record<string, Part>>(
+        "GET",
+        `${repo(r)}/pulls/${n(p)}/page`,
+      );
       // Ours (V3): other work changing this pull request's files; absent from an older gateway.
-      const overlaps = b.overlaps?.status === 200 ? (b.overlaps.body as PullOverlap[]) : [];
+      const overlaps =
+        b.overlaps?.status === 200 ? (b.overlaps.body as PullOverlap[]) : [];
       // The base's required checks with their sources; absent without checks:read or from an older gateway.
-      const requiredChecks = b.required_checks?.status === 200 ? (b.required_checks.body as RequiredCheck[]) : [];
-      return { pull: one<Pull>(b.pull), reviews: many<PullReview>(b.reviews), reviewComments: many<ReviewComment>(b.review_comments), overlaps, requiredChecks };
+      const requiredChecks =
+        b.required_checks?.status === 200
+          ? (b.required_checks.body as RequiredCheck[])
+          : [];
+      return {
+        pull: one<Pull>(b.pull),
+        reviews: many<PullReview>(b.reviews),
+        reviewComments: many<ReviewComment>(b.review_comments),
+        overlaps,
+        requiredChecks,
+      };
     },
-    updatePull: (r: string, p: number | string, b: { title?: string; body?: string; state?: "open" | "closed" }) =>
-      call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),
-    pullCommits: (r: string, p: number | string) => list<PullCommit>(`${repo(r)}/pulls/${n(p)}/commits`, { per_page: 100 }),
-    pullFiles: (r: string, p: number | string, q: { page?: number; hl?: 1 } = {}) => list<PullFile>(`${repo(r)}/pulls/${n(p)}/files`, { per_page: 100, ...q }),
-    pullReviews: (r: string, p: number | string) => list<PullReview>(`${repo(r)}/pulls/${n(p)}/reviews`, { per_page: 100 }),
-    submitReview: (r: string, p: number | string, b: { event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT"; body?: string; commit_id?: string }) =>
-      call<PullReview>("POST", `${repo(r)}/pulls/${n(p)}/reviews`, undefined, b),
-    reviewComments: (r: string, p: number | string) => list<ReviewComment>(`${repo(r)}/pulls/${n(p)}/comments`, { per_page: 100 }),
-    reviewComment: (r: string, p: number | string, b: { body: string; path: string; line?: number; side?: "LEFT" | "RIGHT"; start_line?: number; commit_id?: string; subject_type?: "line" | "file" }) =>
-      call<ReviewComment>("POST", `${repo(r)}/pulls/${n(p)}/comments`, undefined, b),
-    replyReviewComment: (r: string, p: number | string, id: number | string, body: string) =>
-      call<ReviewComment>("POST", `${repo(r)}/pulls/${n(p)}/comments/${n(id)}/replies`, undefined, { body }),
-    mergePull: (r: string, p: number | string, b: { merge_method: "merge" | "squash" | "rebase"; commit_title?: string; commit_message?: string; sha?: string }) =>
-      call<{ sha: string; merged: boolean; message: string; merge_method?: string }>("PUT", `${repo(r)}/pulls/${n(p)}/merge`, undefined, b),
+    updatePull: (
+      r: string,
+      p: number | string,
+      b: { title?: string; body?: string; state?: "open" | "closed" },
+    ) => call<Pull>("PATCH", `${repo(r)}/pulls/${n(p)}`, undefined, b),
+    pullCommits: (r: string, p: number | string) =>
+      list<PullCommit>(`${repo(r)}/pulls/${n(p)}/commits`, { per_page: 100 }),
+    pullFiles: (
+      r: string,
+      p: number | string,
+      q: { page?: number; hl?: 1 } = {},
+    ) =>
+      list<PullFile>(`${repo(r)}/pulls/${n(p)}/files`, { per_page: 100, ...q }),
+    pullReviews: (r: string, p: number | string) =>
+      list<PullReview>(`${repo(r)}/pulls/${n(p)}/reviews`, { per_page: 100 }),
+    submitReview: (
+      r: string,
+      p: number | string,
+      b: {
+        event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+        body?: string;
+        commit_id?: string;
+      },
+    ) =>
+      call<PullReview>(
+        "POST",
+        `${repo(r)}/pulls/${n(p)}/reviews`,
+        undefined,
+        b,
+      ),
+    reviewComments: (r: string, p: number | string) =>
+      list<ReviewComment>(`${repo(r)}/pulls/${n(p)}/comments`, {
+        per_page: 100,
+      }),
+    reviewComment: (
+      r: string,
+      p: number | string,
+      b: {
+        body: string;
+        path: string;
+        line?: number;
+        side?: "LEFT" | "RIGHT";
+        start_line?: number;
+        commit_id?: string;
+        subject_type?: "line" | "file";
+      },
+    ) =>
+      call<ReviewComment>(
+        "POST",
+        `${repo(r)}/pulls/${n(p)}/comments`,
+        undefined,
+        b,
+      ),
+    replyReviewComment: (
+      r: string,
+      p: number | string,
+      id: number | string,
+      body: string,
+    ) =>
+      call<ReviewComment>(
+        "POST",
+        `${repo(r)}/pulls/${n(p)}/comments/${n(id)}/replies`,
+        undefined,
+        { body },
+      ),
+    mergePull: (
+      r: string,
+      p: number | string,
+      b: {
+        merge_method: "merge" | "squash" | "rebase";
+        commit_title?: string;
+        commit_message?: string;
+        sha?: string;
+      },
+    ) =>
+      call<{
+        sha: string;
+        merged: boolean;
+        message: string;
+        merge_method?: string;
+      }>("PUT", `${repo(r)}/pulls/${n(p)}/merge`, undefined, b),
     /** "Merge when ready" on a queue base: auto-merge, which joins the queue once it's ready. */
-    mergeWhenReady: (r: string, p: number | string) => call<Pull>("PUT", `${repo(r)}/pulls/${n(p)}/auto-merge`, undefined, {}),
+    mergeWhenReady: (r: string, p: number | string) =>
+      call<Pull>("PUT", `${repo(r)}/pulls/${n(p)}/auto-merge`, undefined, {}),
     /** Into the queue now (enqueuePullRequest), or 422 with what keeps it out. */
-    enqueue: (r: string, p: number | string, expected?: string) => call<QueueEntry>("PUT", `${repo(r)}/pulls/${n(p)}/queue`, undefined, expected ? { expected_head_sha: expected } : {}),
+    enqueue: (r: string, p: number | string, expected?: string) =>
+      call<QueueEntry>(
+        "PUT",
+        `${repo(r)}/pulls/${n(p)}/queue`,
+        undefined,
+        expected ? { expected_head_sha: expected } : {},
+      ),
     /** Out of the queue (an entry) or off auto-merge (still waiting to join). */
-    dequeue: (r: string, p: number | string, queued: boolean) => call<unknown>("DELETE", `${repo(r)}/pulls/${n(p)}/${queued ? "queue" : "auto-merge"}`),
+    dequeue: (r: string, p: number | string, queued: boolean) =>
+      call<unknown>(
+        "DELETE",
+        `${repo(r)}/pulls/${n(p)}/${queued ? "queue" : "auto-merge"}`,
+      ),
     /** A branch's merge queue, its entries in order (one subrequest). */
-    mergeQueue: (r: string, branch: string) => call<MergeQueue>("GET", `${repo(r)}/merge-queue`, { branch }),
+    mergeQueue: (r: string, branch: string) =>
+      call<MergeQueue>("GET", `${repo(r)}/merge-queue`, { branch }),
     /** Apply the suggestion blocks of these review comments as one commit on the head (collab-engine). */
-    applySuggestions: (r: string, p: number | string, ids: (number | string)[], commit_message?: string) =>
-      call<{ sha: string; applied: number[]; revision: number }>("POST", `${repo(r)}/pulls/${n(p)}/suggestions`, undefined, { comments: ids.map(Number), ...(commit_message ? { commit_message } : {}) }),
+    applySuggestions: (
+      r: string,
+      p: number | string,
+      ids: (number | string)[],
+      commit_message?: string,
+    ) =>
+      call<{ sha: string; applied: number[]; revision: number }>(
+        "POST",
+        `${repo(r)}/pulls/${n(p)}/suggestions`,
+        undefined,
+        {
+          comments: ids.map(Number),
+          ...(commit_message ? { commit_message } : {}),
+        },
+      ),
   };
 }
 
 /** The identity kind of a v3 user, for IdentityMark / Who. */
-export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" => (u?.type === "Bot" ? "agent" : "human");
-export const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : 0);
+export const kindOf = (u: User | null | undefined): Kind | "User" | "Bot" =>
+  u?.type === "Bot" ? "agent" : "human";
+export const ms = (iso: string | null | undefined) =>
+  iso ? Date.parse(iso) : 0;
 
-export interface Can { ok: boolean; why: string }
+export interface Can {
+  ok: boolean;
+  why: string;
+}
 
 /** One thing blocking a merge (the gateway's pulls/gate.ts). scope pull: blocks everyone; you: only the viewer. */
-export interface Blocker { rule: string; reason: string; hint: string; scope: "pull" | "you" }
+export interface Blocker {
+  rule: string;
+  reason: string;
+  hint: string;
+  scope: "pull" | "you";
+}
 
 /** The required checks a checks blocker names (its hint reads "… at <sha7>: a, b; fix and push"). */
 export function blockerChecks(b: Blocker): string[] {
   const m = /^[^:]*: ([^;]+)/.exec(b.hint);
-  return m ? m[1].split(", ").map((x) => x.trim()).filter(Boolean) : [];
+  return m
+    ? m[1]
+        .split(", ")
+        .map((x) => x.trim())
+        .filter(Boolean)
+    : [];
 }
 
 /** Required checks fail at the head: the author's move, whatever the reviews say. */
-export const checksFailing = (p: { merge_blockers?: Blocker[] }) => !!p.merge_blockers?.some((b) => b.rule === "required_status_checks" && b.reason === "checks failing");
+export const checksFailing = (p: { merge_blockers?: Blocker[] }) =>
+  !!p.merge_blockers?.some(
+    (b) => b.rule === "required_status_checks" && b.reason === "checks failing",
+  );
 export type Abilities = Record<Ability, Can>;
 
 const yes: Can = { ok: true, why: "" };
@@ -417,59 +786,154 @@ const no = (why: string): Can => ({ ok: false, why });
  * `viewer` block when it is there (its hint, else today's wording for the same refusal); without
  * it, today's rules from the repository role (docs/API.md, "Who may do what").
  */
-export function abilities(me: Me | null, repo: Pick<RepoDetail, "role" | "protected">, item: Issue | Pull, reviews: PullReview[] = []): Abilities {
+export function abilities(
+  me: Me | null,
+  repo: Pick<RepoDetail, "role" | "protected">,
+  item: Issue | Pull,
+  reviews: PullReview[] = [],
+): Abilities {
   const rules = roleRules(me, repo, item, reviews);
   const v = item.viewer;
   if (!v) return rules;
   const out = {} as Abilities;
   for (const k of Object.keys(rules) as Ability[]) {
     const r = v.reasons?.[k];
-    out[k] = v[k] ? yes : no(r?.hint ? sentence(r.hint) : !rules[k].ok ? rules[k].why : r?.reason ? sentence(r.reason) : "You can't do this here.");
+    out[k] = v[k]
+      ? yes
+      : no(
+          r?.hint
+            ? sentence(r.hint)
+            : !rules[k].ok
+              ? rules[k].why
+              : r?.reason
+                ? sentence(r.reason)
+                : "You can't do this here.",
+        );
   }
   return out;
 }
 
-function roleRules(me: Me | null, repo: Pick<RepoDetail, "role" | "protected">, item: Issue | Pull, reviews: PullReview[]): Abilities {
+function roleRules(
+  me: Me | null,
+  repo: Pick<RepoDetail, "role" | "protected">,
+  item: Issue | Pull,
+  reviews: PullReview[],
+): Abilities {
   const pull = "review_state" in item ? (item as Pull) : null;
-  const admin = !!me && (me.admin || me.kind === "admin" || repo.role === "admin");
+  const admin =
+    !!me && (me.admin || me.kind === "admin" || repo.role === "admin");
   const writer = admin || repo.role === "writer";
   const author = !!me && me.name === item.user.login;
   const merged = pull?.merged ?? false;
   const closed = item.state === "closed";
-  const comment = item.locked && !writer ? no("The conversation is locked; only people with write access can comment.") : yes;
-  const edit = author || writer ? yes : no("Only the author and people with write access can edit this.");
-  const close = merged ? no("It's merged.") : author || writer ? yes : no("Only the author and people with write access can close or reopen this.");
-  const label = writer ? yes : no("Only people with write access can set labels, assignees and the milestone.");
+  const comment =
+    item.locked && !writer
+      ? no(
+          "The conversation is locked; only people with write access can comment.",
+        )
+      : yes;
+  const edit =
+    author || writer
+      ? yes
+      : no("Only the author and people with write access can edit this.");
+  const close = merged
+    ? no("It's merged.")
+    : author || writer
+      ? yes
+      : no(
+          "Only the author and people with write access can close or reopen this.",
+        );
+  const label = writer
+    ? yes
+    : no(
+        "Only people with write access can set labels, assignees and the milestone.",
+      );
   let review: Can = yes;
   if (!pull) review = no("Not a pull request.");
   else if (merged) review = no("It's merged.");
   else if (closed) review = no("It's closed. Reopen it to review.");
-  else if (author) review = no("You opened it: authors can't approve or request changes on their own pull request.");
-  else if (!writer) review = no("Only people with write access to the base branch can approve or request changes.");
+  else if (author)
+    review = no(
+      "You opened it: authors can't approve or request changes on their own pull request.",
+    );
+  else if (!writer)
+    review = no(
+      "Only people with write access to the base branch can approve or request changes.",
+    );
   let merge: Can = yes;
   if (pull) {
     const head = pull.head.sha;
-    const iApproved = !!me && reviews.some((r) => r.user.login === me.name && r.state === "APPROVED" && r.commit_id === head);
-    const isProtected = (repo.protected ?? []).some((p) => p === pull.base.ref || p === `refs/heads/${pull.base.ref}` || globMatch(p, pull.base.ref));
+    const iApproved =
+      !!me &&
+      reviews.some(
+        (r) =>
+          r.user.login === me.name &&
+          r.state === "APPROVED" &&
+          r.commit_id === head,
+      );
+    const isProtected = (repo.protected ?? []).some(
+      (p) =>
+        p === pull.base.ref ||
+        p === `refs/heads/${pull.base.ref}` ||
+        globMatch(p, pull.base.ref),
+    );
     if (merged) merge = no("It's merged.");
     else if (closed) merge = no("It's closed. Reopen it to merge.");
-    else if (pull.draft) merge = no("It's a draft. Mark it ready for review first.");
-    else if (!writer) merge = no(`Only people with write access to ${pull.base.ref} can merge.`);
-    else if (pull.mergeable === false) merge = no(`It has conflicts with ${pull.base.ref}; the branch needs a rebase onto it.`);
-    else if (isProtected && author) merge = no(`${pull.base.ref} is protected: someone other than the author approves and merges.`);
-    else if (isProtected && !iApproved) merge = no(`${pull.base.ref} is protected: merging takes your approval of the current head.`);
+    else if (pull.draft)
+      merge = no("It's a draft. Mark it ready for review first.");
+    else if (!writer)
+      merge = no(
+        `Only people with write access to ${pull.base.ref} can merge.`,
+      );
+    else if (pull.mergeable === false)
+      merge = no(
+        `It has conflicts with ${pull.base.ref}; the branch needs a rebase onto it.`,
+      );
+    else if (isProtected && author)
+      merge = no(
+        `${pull.base.ref} is protected: someone other than the author approves and merges.`,
+      );
+    else if (isProtected && !iApproved)
+      merge = no(
+        `${pull.base.ref} is protected: merging takes your approval of the current head.`,
+      );
   } else merge = no("Not a pull request.");
-  const base = () => ({ can_comment: comment, can_edit: edit, can_close: close, can_label: label, can_review: review, can_merge: merge });
-  const apply = pull && !merged && !closed && (author || writer) ? yes : no(pull ? "Only the author and people with write access can apply suggestions to an open pull request." : "Not a pull request.");
+  const base = () => ({
+    can_comment: comment,
+    can_edit: edit,
+    can_close: close,
+    can_label: label,
+    can_review: review,
+    can_merge: merge,
+  });
+  const apply =
+    pull && !merged && !closed && (author || writer)
+      ? yes
+      : no(
+          pull
+            ? "Only the author and people with write access can apply suggestions to an open pull request."
+            : "Not a pull request.",
+        );
   // Applying needs collab-engine's /suggestions route, which ships with per-method `mergeability`.
-  if (pull && apply.ok && pull.mergeability === undefined) return { ...base(), can_apply_suggestion: no("Applying suggestions isn't available on this host yet: copy the change by hand.") };
+  if (pull && apply.ok && pull.mergeability === undefined)
+    return {
+      ...base(),
+      can_apply_suggestion: no(
+        "Applying suggestions isn't available on this host yet: copy the change by hand.",
+      ),
+    };
   return { ...base(), can_apply_suggestion: apply };
 }
 
 function globMatch(pattern: string, ref: string): boolean {
   const p = pattern.replace(/^refs\/heads\//, "");
   if (!p.includes("*")) return false;
-  const re = new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  const re = new RegExp(
+    `^${p
+      .split("*")
+      .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*")}$`,
+  );
   return re.test(ref);
 }
 

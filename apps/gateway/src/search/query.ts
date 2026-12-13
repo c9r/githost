@@ -32,7 +32,8 @@ export function terms(q: string): string[] {
       if (quote) {
         if (c === "\\" && quote === "/") i++;
         else if (c === quote) quote = null;
-      } else if (c === '"' || (c === "/" && (i === start || q[i - 1] === ":"))) quote = c;
+      } else if (c === '"' || (c === "/" && (i === start || q[i - 1] === ":")))
+        quote = c;
       else if (/\s/.test(c)) break;
       i++;
     }

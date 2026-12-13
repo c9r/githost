@@ -29,11 +29,15 @@ export function stripeConfig(env: Env): StripeConfig | null {
   const webhookSecret = env.STRIPE_WEBHOOK_SECRET?.trim();
   if (!secretKey || !webhookSecret) return null;
   const plans = plansOf(env);
-  if (!plans || !Object.values(plans.plans).some((p) => p.stripePrice)) return null;
+  if (!plans || !Object.values(plans.plans).some((p) => p.stripePrice))
+    return null;
   return {
     secretKey,
     webhookSecret,
-    apiBase: (env.STRIPE_API_BASE?.trim() || "https://api.stripe.com").replace(/\/+$/, ""),
+    apiBase: (env.STRIPE_API_BASE?.trim() || "https://api.stripe.com").replace(
+      /\/+$/,
+      "",
+    ),
     portalConfiguration: env.STRIPE_PORTAL_CONFIGURATION?.trim() || null,
     plans,
   };
@@ -49,7 +53,14 @@ export class StripeError extends Error {
   }
 }
 
-type Param = string | number | boolean | null | undefined | Param[] | { [k: string]: Param };
+type Param =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | Param[]
+  | { [k: string]: Param };
 
 /** Stripe's form encoding: nested keys as a[b][c], arrays as a[0], nulls left out. */
 export function formEncode(params: Record<string, Param>): string {
@@ -57,7 +68,8 @@ export function formEncode(params: Record<string, Param>): string {
   const walk = (key: string, v: Param) => {
     if (v === null || v === undefined) return;
     if (Array.isArray(v)) v.forEach((x, i) => walk(`${key}[${i}]`, x));
-    else if (typeof v === "object") for (const [k, x] of Object.entries(v)) walk(`${key}[${k}]`, x);
+    else if (typeof v === "object")
+      for (const [k, x] of Object.entries(v)) walk(`${key}[${k}]`, x);
     else out.append(key, String(v));
   };
   for (const [k, v] of Object.entries(params)) walk(k, v);
@@ -87,7 +99,8 @@ export async function stripe<T>(
     body = formEncode(params);
   } else {
     // GET and DELETE carry their params in the query string.
-    if (method === "DELETE" && idempotencyKey) headers["idempotency-key"] = idempotencyKey;
+    if (method === "DELETE" && idempotencyKey)
+      headers["idempotency-key"] = idempotencyKey;
     const q = formEncode(params);
     if (q) url += `?${q}`;
   }
@@ -105,10 +118,19 @@ export async function stripe<T>(
     // not JSON: reported below
   }
   if (!res.ok) {
-    const err = (v as { error?: { message?: string; code?: string } } | null)?.error;
-    throw new StripeError(res.status, err?.message ?? `Stripe answered ${res.status}`, err?.code ?? null);
+    const err = (v as { error?: { message?: string; code?: string } } | null)
+      ?.error;
+    throw new StripeError(
+      res.status,
+      err?.message ?? `Stripe answered ${res.status}`,
+      err?.code ?? null,
+    );
   }
-  if (v === null || typeof v !== "object") throw new StripeError(502, "Stripe answered with something that isn't JSON");
+  if (v === null || typeof v !== "object")
+    throw new StripeError(
+      502,
+      "Stripe answered with something that isn't JSON",
+    );
   return v as T;
 }
 
@@ -117,7 +139,15 @@ export async function stripe<T>(
 export interface StripeSubscription {
   id: string;
   customer: string | { id: string };
-  status: "incomplete" | "incomplete_expired" | "trialing" | "active" | "past_due" | "canceled" | "unpaid" | "paused";
+  status:
+    | "incomplete"
+    | "incomplete_expired"
+    | "trialing"
+    | "active"
+    | "past_due"
+    | "canceled"
+    | "unpaid"
+    | "paused";
   metadata: Record<string, string> | null;
   cancel_at_period_end: boolean;
   cancel_at: number | null;
@@ -125,4 +155,6 @@ export interface StripeSubscription {
   items: { data: { price: { id: string }; current_period_end?: number }[] };
 }
 
-export const idOf = (v: string | { id: string } | null | undefined): string | null => (typeof v === "string" ? v : (v?.id ?? null));
+export const idOf = (
+  v: string | { id: string } | null | undefined,
+): string | null => (typeof v === "string" ? v : (v?.id ?? null));

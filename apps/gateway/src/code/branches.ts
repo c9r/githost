@@ -8,14 +8,23 @@
 // (contents:write on that ref, with deletion's protection rules).
 import { protectionOf } from "../auth/can";
 import type { Authorized } from "../auth/authorize";
-import { ghError, ghJson, paging, pageResponse, type Route, type V3Ctx } from "../api/v3";
+import {
+  ghError,
+  ghJson,
+  paging,
+  pageResponse,
+  type Route,
+  type V3Ctx,
+} from "../api/v3";
 import { pushCheck } from "../policy";
 import { ZERO_ID } from "../wire";
 
 const R = "/repos/:owner/:repo";
 
-const apiBase = (c: V3Ctx) => `${c.origin}/api/v3/repos/${encodeURIComponent(c.full!.owner)}/${encodeURIComponent(c.full!.name)}`;
-const isProtected = (c: V3Ctx, ref: string) => Boolean(c.policy && protectionOf(c.policy, ref));
+const apiBase = (c: V3Ctx) =>
+  `${c.origin}/api/v3/repos/${encodeURIComponent(c.full!.owner)}/${encodeURIComponent(c.full!.name)}`;
+const isProtected = (c: V3Ctx, ref: string) =>
+  Boolean(c.policy && protectionOf(c.policy, ref));
 const branchOut = (c: V3Ctx, name: string, oid: string) => ({
   name,
   commit: { sha: oid, url: `${apiBase(c)}/commits/${oid}` },
@@ -30,10 +39,18 @@ async function listBranches(c: V3Ctx): Promise<Response> {
   const all = s.refs
     .filter((r) => r.name.startsWith("refs/heads/"))
     .map((r) => branchOut(c, r.name.slice("refs/heads/".length), r.oid))
-    .filter((b) => (want === "true" ? b.protected : want === "false" ? !b.protected : true))
+    .filter((b) =>
+      want === "true" ? b.protected : want === "false" ? !b.protected : true,
+    )
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const from = (p.page - 1) * p.perPage;
-  return pageResponse(c, p, all.slice(from, from + p.perPage), from + p.perPage < all.length, all.length);
+  return pageResponse(
+    c,
+    p,
+    all.slice(from, from + p.perPage),
+    from + p.perPage < all.length,
+    all.length,
+  );
 }
 
 /** `GET /repos/{o}/{r}/branches/{branch}` (the branch may hold slashes). */
@@ -45,7 +62,10 @@ async function getBranch(c: V3Ctx): Promise<Response> {
   const self = `${apiBase(c)}/branches/${encodeURIComponent(name)}`;
   return ghJson({
     ...branchOut(c, name, ref.oid),
-    _links: { self, html: `${c.origin}/${c.full!.owner}/${c.full!.name}/tree/${name.split("/").map(encodeURIComponent).join("/")}` },
+    _links: {
+      self,
+      html: `${c.origin}/${c.full!.owner}/${c.full!.name}/tree/${name.split("/").map(encodeURIComponent).join("/")}`,
+    },
     protection_url: `${self}/protection`,
   });
 }
@@ -57,7 +77,8 @@ async function getBranch(c: V3Ctx): Promise<Response> {
  */
 async function deleteRef(c: V3Ctx): Promise<Response> {
   const rest = c.params.ref.replace(/^refs\//, "");
-  if (!/^(heads|tags)\/./.test(rest)) return ghError(422, "Reference does not exist");
+  if (!/^(heads|tags)\/./.test(rest))
+    return ghError(422, "Reference does not exist");
   const ref = `refs/${rest}`;
   const s = await c.repo.state();
   const cur = s.refs.find((r) => r.name === ref);
@@ -65,11 +86,27 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
   const d = pushCheck({ ref, new: ZERO_ID }, c.auth as Authorized, undefined);
   // GitHub's message for a protected branch; our reason (which rule, what to do) as the hint.
   // A ref outside the caller's reach (a writer scoped to other refs) is a permission refusal: 403.
-  if (d.error) return isProtected(c, ref) ? ghError(422, "Cannot delete this protected branch", { hint: d.error }) : ghError(403, d.error);
+  if (d.error)
+    return isProtected(c, ref)
+      ? ghError(422, "Cannot delete this protected branch", { hint: d.error })
+      : ghError(403, d.error);
   const full = c.full!;
   const [r] = await c.repo.update(
-    { repo: full.handle, name: c.actor.name, kind: c.actor.kind, ...(c.actor.id !== undefined ? { id: c.actor.id } : {}) },
-    [{ ref, old: cur.oid, new: ZERO_ID, peeled: null, ...(d.bypass ? { reason: "bypass" as const } : {}) }],
+    {
+      repo: full.handle,
+      name: c.actor.name,
+      kind: c.actor.kind,
+      ...(c.actor.id !== undefined ? { id: c.actor.id } : {}),
+    },
+    [
+      {
+        ref,
+        old: cur.oid,
+        new: ZERO_ID,
+        peeled: null,
+        ...(d.bypass ? { reason: "bypass" as const } : {}),
+      },
+    ],
     true,
   );
   if (r?.error) return ghError(422, r.error);
@@ -77,7 +114,22 @@ async function deleteRef(c: V3Ctx): Promise<Response> {
 }
 
 export const branchRoutes: Route[] = [
-  { method: "GET", pattern: `${R}/branches`, action: "contents:read", handler: listBranches },
-  { method: "GET", pattern: `${R}/branches/*branch`, action: "contents:read", handler: getBranch },
-  { method: "DELETE", pattern: `${R}/git/refs/*ref`, action: "contents:write", handler: deleteRef },
+  {
+    method: "GET",
+    pattern: `${R}/branches`,
+    action: "contents:read",
+    handler: listBranches,
+  },
+  {
+    method: "GET",
+    pattern: `${R}/branches/*branch`,
+    action: "contents:read",
+    handler: getBranch,
+  },
+  {
+    method: "DELETE",
+    pattern: `${R}/git/refs/*ref`,
+    action: "contents:write",
+    handler: deleteRef,
+  },
 ];

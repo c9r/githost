@@ -7,8 +7,17 @@
 import { parseRepo } from "../accounts/names";
 import { type Env } from "../env";
 import type { Action, Role } from "./actions";
-import { ACCEPTANCE_ORG, type Authenticated, authenticate, grantIds, readerOf } from "./authorize";
-import type { RepoRow as MetaRepoRow, Search as MetaSearchInput } from "../search/meta";
+import {
+  ACCEPTANCE_ORG,
+  type Authenticated,
+  authenticate,
+  grantIds,
+  readerOf,
+} from "./authorize";
+import type {
+  RepoRow as MetaRepoRow,
+  Search as MetaSearchInput,
+} from "../search/meta";
 import { can, type RepoPolicy, type Subject } from "./can";
 import { tenantStub } from "../env";
 import { homeOf, homeTenant } from "../events/tenant-reads";
@@ -27,27 +36,61 @@ export interface ReadablePage {
 const ROLES: Role[] = ["read", "triage", "write", "maintain", "admin"];
 /** The index's grant role: GitHub's names, or the old reader/writer. */
 const toRole = (r: string | null): Role | null =>
-  r === "writer" ? "write" : r === "reader" ? "read" : ROLES.includes(r as Role) ? (r as Role) : null;
+  r === "writer"
+    ? "write"
+    : r === "reader"
+      ? "read"
+      : ROLES.includes(r as Role)
+        ? (r as Role)
+        : null;
 
-export async function readableRepos(env: Env, req: Request, opts: { action?: Action; after?: string; limit?: number } = {}): Promise<ReadablePage> {
+export async function readableRepos(
+  env: Env,
+  req: Request,
+  opts: { action?: Action; after?: string; limit?: number } = {},
+): Promise<ReadablePage> {
   const action = opts.action ?? "metadata:read";
   const page = await readableEach(env, req, [action], opts);
-  return { subject: page.subject, repos: page.repos[action] ?? [], next: page.next };
+  return {
+    subject: page.subject,
+    repos: page.repos[action] ?? [],
+    next: page.next,
+  };
 }
 
 /** readableRepos for several actions from the same credential check and query: each action's repositories. */
 export async function readableEach(
-  env: Env, req: Request, actions: Action[], opts: { after?: string; limit?: number } = {},
-): Promise<{ subject: Subject; repos: Partial<Record<Action, ReadablePage["repos"]>>; next: string | null }> {
-  const limit = Math.max(1, Math.min(opts.limit ?? MAX_READABLE_PAGE, MAX_READABLE_PAGE));
-  const after = (opts.after ?? "").replace(new RegExp(`^${ACCEPTANCE_ORG}/`, "i"), "");
+  env: Env,
+  req: Request,
+  actions: Action[],
+  opts: { after?: string; limit?: number } = {},
+): Promise<{
+  subject: Subject;
+  repos: Partial<Record<Action, ReadablePage["repos"]>>;
+  next: string | null;
+}> {
+  const limit = Math.max(
+    1,
+    Math.min(opts.limit ?? MAX_READABLE_PAGE, MAX_READABLE_PAGE),
+  );
+  const after = (opts.after ?? "").replace(
+    new RegExp(`^${ACCEPTANCE_ORG}/`, "i"),
+    "",
+  );
   const auth = await authenticate(env, req);
   const p = auth.principal;
   const subject = auth.subject;
-  if (!p || subject.type === "Anonymous") return { subject, repos: {}, next: null };
-  const reader = { name: p.name, admin: p.admin, grant: grantIds(subject), home: homeOf(subject) };
+  if (!p || subject.type === "Anonymous")
+    return { subject, repos: {}, next: null };
+  const reader = {
+    name: p.name,
+    admin: p.admin,
+    grant: grantIds(subject),
+    home: homeOf(subject),
+  };
   const t = await homeTenant(env, reader);
-  const rows = t === null ? [] : await tenantStub(env, t).repoPage(reader, after, limit);
+  const rows =
+    t === null ? [] : await tenantStub(env, t).repoPage(reader, after, limit);
   const repos: Partial<Record<Action, ReadablePage["repos"]>> = {};
   for (const a of actions) repos[a] = [];
   for (const r of rows) {
@@ -59,11 +102,14 @@ export async function readableEach(
     const policy: RepoPolicy = {
       id: r.id ?? 0,
       owner: repo.owner,
-      ownerType: repo.owner.toLowerCase() === ACCEPTANCE_ORG ? "Organization" : "User",
+      ownerType:
+        repo.owner.toLowerCase() === ACCEPTANCE_ORG ? "Organization" : "User",
       name: repo.name,
       visibility: "private",
       baseRole: null,
-      collaborators: role ? { [subject.login.toLowerCase()]: { role, refs: null } } : {},
+      collaborators: role
+        ? { [subject.login.toLowerCase()]: { role, refs: null } }
+        : {},
       teams: {},
       protected: [],
     };
@@ -72,7 +118,11 @@ export async function readableEach(
       if (d.ok) repos[a]!.push({ full_name: repo.full, role: d.role });
     }
   }
-  return { subject, repos, next: rows.length === limit ? rows[rows.length - 1].name : null };
+  return {
+    subject,
+    repos,
+    next: rows.length === limit ? rows[rows.length - 1].name : null,
+  };
 }
 
 /**
@@ -90,23 +140,38 @@ export async function searchHome(
   req: Request,
   s: MetaSearchInput,
   known?: Authenticated,
-): Promise<{ anonymous: true } | { admin?: true; total: number; rows: (MetaRepoRow & { score: number })[] }> {
+): Promise<
+  | { anonymous: true }
+  | { admin?: true; total: number; rows: (MetaRepoRow & { score: number })[] }
+> {
   const auth = known ?? (await authenticate(env, req));
   const p = auth.principal;
   if (!p || auth.subject.type === "Anonymous") return { anonymous: true };
   const reader = readerOf(p, auth.subject);
-  if (p.admin && s.readable) return { admin: true, ...(await searchNamed(env, reader, s)) };
+  if (p.admin && s.readable)
+    return { admin: true, ...(await searchNamed(env, reader, s)) };
   const t = await homeTenant(env, reader);
   if (p.admin) {
     if (t === null) return { admin: true, total: 0, rows: [] };
-    return { admin: true, ...(await tenantStub(env, t).searchRepos(reader, { ...s, offset: 0, limit: s.offset + s.limit }, true)) };
+    return {
+      admin: true,
+      ...(await tenantStub(env, t).searchRepos(
+        reader,
+        { ...s, offset: 0, limit: s.offset + s.limit },
+        true,
+      )),
+    };
   }
   if (t === null) return { total: 0, rows: [] };
   return tenantStub(env, t).searchRepos(reader, s);
 }
 
 /** The named repositories (≤ 5 handles), each searched in its own tenant, as a site administrator reads them. */
-async function searchNamed(env: Env, reader: Reader, s: MetaSearchInput): Promise<{ total: number; rows: (MetaRepoRow & { score: number })[] }> {
+async function searchNamed(
+  env: Env,
+  reader: Reader,
+  s: MetaSearchInput,
+): Promise<{ total: number; rows: (MetaRepoRow & { score: number })[] }> {
   const names = (s.readable ?? []).slice(0, 5);
   const { results } = await env.DB_ACCOUNTS.prepare(
     "SELECT r.handle, t.tenant FROM repos r JOIN repo_tenants t ON t.id = r.id WHERE lower(r.handle) IN (SELECT lower(value) FROM json_each(?))",
@@ -114,8 +179,18 @@ async function searchNamed(env: Env, reader: Reader, s: MetaSearchInput): Promis
     .bind(JSON.stringify(names))
     .all<{ handle: string; tenant: number }>();
   const by = new Map<number, string[]>();
-  for (const r of results ?? []) by.set(r.tenant, [...(by.get(r.tenant) ?? []), r.handle]);
-  const parts = await Promise.all([...by].map(([t, hs]) => tenantStub(env, t).searchRepos(reader, { ...s, readable: hs, offset: 0, limit: 5 })));
+  for (const r of results ?? [])
+    by.set(r.tenant, [...(by.get(r.tenant) ?? []), r.handle]);
+  const parts = await Promise.all(
+    [...by].map(([t, hs]) =>
+      tenantStub(env, t).searchRepos(reader, {
+        ...s,
+        readable: hs,
+        offset: 0,
+        limit: 5,
+      }),
+    ),
+  );
   const rows = parts.flatMap((x) => x.rows);
   return { total: rows.length, rows };
 }

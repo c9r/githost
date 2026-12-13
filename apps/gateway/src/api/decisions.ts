@@ -5,9 +5,21 @@
 // that names a new principal (a delegate, an ask's addressee) makes at most one Account DO call
 // of its own, reported in `x-githost-do-subrequests` (tests/api/budget.ts holds both).
 
-import { ghBody, ghFail, ghJson, noContent, type Route, type V3Ctx } from "./v3";
+import {
+  ghBody,
+  ghFail,
+  ghJson,
+  noContent,
+  type Route,
+  type V3Ctx,
+} from "./v3";
 import { perPage } from "../events/paging";
-import { roleOf, type Decider, type DecisionAct, type DecisionKind } from "../auth/can";
+import {
+  roleOf,
+  type Decider,
+  type DecisionAct,
+  type DecisionKind,
+} from "../auth/can";
 import { simpleUser } from "./shapes";
 
 const R = "/repos/:owner/:repo/decisions";
@@ -17,13 +29,38 @@ const DO_HEADER = "x-githost-do-subrequests";
 
 export function deciderOf(c: V3Ctx): Decider {
   const s = c.subject;
-  return { id: s.id, login: s.login, type: s.type, owner: s.owner, ...(s.chain?.length ? { chainIds: s.chain.map((l) => l.id) } : {}), role: c.policy ? roleOf(s, c.policy) : null, siteAdmin: s.siteAdmin };
+  return {
+    id: s.id,
+    login: s.login,
+    type: s.type,
+    owner: s.owner,
+    ...(s.chain?.length ? { chainIds: s.chain.map((l) => l.id) } : {}),
+    role: c.policy ? roleOf(s, c.policy) : null,
+    siteAdmin: s.siteAdmin,
+  };
 }
 
-const actorOf = (c: V3Ctx) => ({ repo: c.full!.handle, name: c.actor.name, kind: c.actor.kind, id: c.actor.id, owner: c.actor.owner, ownerId: c.actor.ownerId ?? null, ownerType: c.actor.ownerType ?? null, ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}) });
-const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms).toISOString());
+const actorOf = (c: V3Ctx) => ({
+  repo: c.full!.handle,
+  name: c.actor.name,
+  kind: c.actor.kind,
+  id: c.actor.id,
+  owner: c.actor.owner,
+  ownerId: c.actor.ownerId ?? null,
+  ownerType: c.actor.ownerType ?? null,
+  ...(c.actor.chain?.length ? { chain: c.actor.chain } : {}),
+});
+const iso = (ms: number | null | undefined) =>
+  ms == null ? null : new Date(ms).toISOString();
 type P = { id: number; login: string; type?: string };
-const who = (c: V3Ctx, p: P | null | undefined) => (p ? simpleUser(c.origin, { id: p.id || undefined, login: p.login, type: p.type === "Bot" ? "Bot" : "User" }) : null);
+const who = (c: V3Ctx, p: P | null | undefined) =>
+  p
+    ? simpleUser(c.origin, {
+        id: p.id || undefined,
+        login: p.login,
+        type: p.type === "Bot" ? "Bot" : "User",
+      })
+    : null;
 
 function base(c: V3Ctx): string {
   return `${c.origin}/api/v3/repos/${c.full!.owner}/${c.full!.name}`;
@@ -35,13 +72,26 @@ export function decisionOut(c: V3Ctx, d: any) {
   const b = base(c);
   const subject =
     d.kind === "run_approval"
-      ? { type: "WorkflowRun", id: d.subject, url: `${b}/actions/runs/${d.subject}` }
-      : { type: d.ref === null && d.kind === "ask" ? "Issue" : "PullRequest", number: d.subject, title: d.title, url: `${b}/${d.ref === null && d.kind === "ask" ? "issues" : "pulls"}/${d.subject}` };
+      ? {
+          type: "WorkflowRun",
+          id: d.subject,
+          url: `${b}/actions/runs/${d.subject}`,
+        }
+      : {
+          type: d.ref === null && d.kind === "ask" ? "Issue" : "PullRequest",
+          number: d.subject,
+          title: d.title,
+          url: `${b}/${d.ref === null && d.kind === "ask" ? "issues" : "pulls"}/${d.subject}`,
+        };
   const viewer = d.viewer
     ? {
         ...d.viewer,
         delegate: d.viewer.delegate.allowed
-          ? { ...d.viewer.delegate, suggested: d.viewer.delegate.suggested.map((x: P) => who(c, x)), asker: who(c, d.viewer.delegate.asker) }
+          ? {
+              ...d.viewer.delegate,
+              suggested: d.viewer.delegate.suggested.map((x: P) => who(c, x)),
+              asker: who(c, d.viewer.delegate.asker),
+            }
           : d.viewer.delegate,
       }
     : undefined;
@@ -56,12 +106,14 @@ export function decisionOut(c: V3Ctx, d: any) {
     asked_by: who(c, d.asked_by),
     asked_of: who(c, d.asked_of),
     holder: who(c, d.holder),
-    chain: d.chain.map((h: { from: P; to: P; note: string | null; at: number }) => ({
-      from: who(c, h.from),
-      to: who(c, h.to),
-      note: h.note,
-      at: iso(h.at),
-    })),
+    chain: d.chain.map(
+      (h: { from: P; to: P; note: string | null; at: number }) => ({
+        from: who(c, h.from),
+        to: who(c, h.to),
+        note: h.note,
+        at: iso(h.at),
+      }),
+    ),
     delegated_by: d.chain.map((h: { from: P }) => who(c, h.from)),
     decided_by: who(c, d.decided_by),
     decided_at: iso(d.decided_at),
@@ -83,12 +135,14 @@ function unwrap<T>(r: unknown): T {
 
 const str = (v: unknown, field: string, max: number): string | null => {
   if (v === undefined || v === null) return null;
-  if (typeof v !== "string" || v.length > max) ghFail(422, `${field} must be a string of at most ${max} characters`);
+  if (typeof v !== "string" || v.length > max)
+    ghFail(422, `${field} must be a string of at most ${max} characters`);
   return v as string;
 };
 
 function needUser(c: V3Ctx): void {
-  if (c.subject.type === "Anonymous" || !c.subject.id) ghFail(401, "Requires authentication");
+  if (c.subject.type === "Anonymous" || !c.subject.id)
+    ghFail(401, "Requires authentication");
 }
 
 export const routes: Route[] = [
@@ -99,16 +153,29 @@ export const routes: Route[] = [
     async handler(c) {
       const q = c.url.searchParams;
       const state = (q.get("state") ?? "open") as "open" | "closed" | "all";
-      if (!["open", "closed", "all"].includes(state)) ghFail(422, "state must be open, closed or all");
+      if (!["open", "closed", "all"].includes(state))
+        ghFail(422, "state must be open, closed or all");
       const kind = q.get("kind") as DecisionKind | null;
-      if (kind && !KINDS.includes(kind)) ghFail(422, `kind must be one of ${KINDS.join(", ")}`);
+      if (kind && !KINDS.includes(kind))
+        ghFail(422, `kind must be one of ${KINDS.join(", ")}`);
       const f = q.get("for");
       const forLogin = f === "@me" ? (needUser(c), c.subject.login) : f;
       const subject = q.get("subject") ? Number(q.get("subject")) : null;
       const page = Math.max(1, Number(q.get("page") ?? 1) || 1);
-      const out = await c.repo.decisionsList(deciderOf(c), { state, kind, forLogin, subject, page, perPage: perPage(c.url) });
+      const out = await c.repo.decisionsList(deciderOf(c), {
+        state,
+        kind,
+        forLogin,
+        subject,
+        page,
+        perPage: perPage(c.url),
+      });
       // The router adds a weak ETag to every 200 JSON answer: a poll that changed nothing is a 304.
-      return ghJson(out.items.map((d) => decisionOut(c, d)), 200, { "x-total-count": String(out.total) });
+      return ghJson(
+        out.items.map((d) => decisionOut(c, d)),
+        200,
+        { "x-total-count": String(out.total) },
+      );
     },
   },
   {
@@ -119,14 +186,29 @@ export const routes: Route[] = [
       needUser(c);
       const b = await ghBody(c.req);
       const kind = b.kind as DecisionKind;
-      if (kind !== "ask" && kind !== "merge") ghFail(422, "kind must be ask or merge (reviews and run approvals are asked by their own flows)");
+      if (kind !== "ask" && kind !== "merge")
+        ghFail(
+          422,
+          "kind must be ask or merge (reviews and run approvals are asked by their own flows)",
+        );
       const subject = Number(b.subject);
-      if (!Number.isInteger(subject) || subject < 1) ghFail(422, "subject must be an issue or pull request number");
-      const askedOf = str(b.asked_of, "asked_of", 100) ?? ghFail(422, "asked_of is required");
+      if (!Number.isInteger(subject) || subject < 1)
+        ghFail(422, "subject must be an issue or pull request number");
+      const askedOf =
+        str(b.asked_of, "asked_of", 100) ?? ghFail(422, "asked_of is required");
       const question = str(b.question, "question", 2000);
       if (kind === "ask" && !question) ghFail(422, "an ask needs a question");
-      const out = unwrap<{ decision: unknown; calls: number }>(await c.repo.decisionAsk(actorOf(c), deciderOf(c), { kind, subject, asked_of: askedOf!, question }));
-      return ghJson(decisionOut(c, out.decision), 201, { [DO_HEADER]: String(out.calls) });
+      const out = unwrap<{ decision: unknown; calls: number }>(
+        await c.repo.decisionAsk(actorOf(c), deciderOf(c), {
+          kind,
+          subject,
+          asked_of: askedOf!,
+          question,
+        }),
+      );
+      return ghJson(decisionOut(c, out.decision), 201, {
+        [DO_HEADER]: String(out.calls),
+      });
     },
   },
   {
@@ -135,7 +217,9 @@ export const routes: Route[] = [
     action: "metadata:read",
     async handler(c) {
       const id = Number(c.params.id);
-      const d = Number.isInteger(id) ? await c.repo.decisionGet(id, deciderOf(c)) : null;
+      const d = Number.isInteger(id)
+        ? await c.repo.decisionGet(id, deciderOf(c))
+        : null;
       return d ? ghJson(decisionOut(c, d)) : ghFail(404, "Not Found");
     },
   },
@@ -149,11 +233,19 @@ export const routes: Route[] = [
       if (!Number.isInteger(id)) ghFail(404, "Not Found");
       const b = await ghBody(c.req);
       const action = b.action as DecisionAct;
-      if (!ACTS.includes(action)) ghFail(422, `action must be one of ${ACTS.join(", ")}`);
+      if (!ACTS.includes(action))
+        ghFail(422, `action must be one of ${ACTS.join(", ")}`);
       const out = unwrap<{ decision: unknown; calls: number }>(
-        await c.repo.decisionAct(actorOf(c), deciderOf(c), { id, action, to: str(b.to, "to", 100), note: str(b.note, "note", 2000) }),
+        await c.repo.decisionAct(actorOf(c), deciderOf(c), {
+          id,
+          action,
+          to: str(b.to, "to", 100),
+          note: str(b.note, "note", 2000),
+        }),
       );
-      return ghJson(decisionOut(c, out.decision), 200, { [DO_HEADER]: String(out.calls) });
+      return ghJson(decisionOut(c, out.decision), 200, {
+        [DO_HEADER]: String(out.calls),
+      });
     },
   },
 ];

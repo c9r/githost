@@ -17,7 +17,11 @@ export type HeadChecks = {
 /** Contexts reported at a sha: the newest attempt's jobs, API check runs and statuses (bounded). */
 const MAX_CONTEXTS = 50;
 
-export function headChecks(sql: SqlStorage, head: string, target: string): HeadChecks {
+export function headChecks(
+  sql: SqlStorage,
+  head: string,
+  target: string,
+): HeadChecks {
   const rc = ruleFor(sql, target)?.rule.checks;
   const required = rc?.contexts ?? [];
   let names: string[];
@@ -41,15 +45,36 @@ export function headChecks(sql: SqlStorage, head: string, target: string): HeadC
   const req = new Set(required);
   const full = repoIdentity(sql)?.full_name ?? null;
   const failing = s.failing
-    .map((name) => ({ name, required: req.has(name), url: urlOf(sql, head, name, full) }))
-    .sort((a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name));
-  return { state: s.state === "failure" ? "failing" : s.state === "pending" ? "pending" : "passing", failing };
+    .map((name) => ({
+      name,
+      required: req.has(name),
+      url: urlOf(sql, head, name, full),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.required) - Number(a.required) || a.name.localeCompare(b.name),
+    );
+  return {
+    state:
+      s.state === "failure"
+        ? "failing"
+        : s.state === "pending"
+          ? "pending"
+          : "passing",
+    failing,
+  };
 }
 
 /** True when a check the base's rule requires is failing at the head. */
-export const requiredFailing = (c: HeadChecks): boolean => !!c?.failing.some((f) => f.required);
+export const requiredFailing = (c: HeadChecks): boolean =>
+  !!c?.failing.some((f) => f.required);
 
-function urlOf(sql: SqlStorage, sha: string, name: string, full: string | null): string | null {
+function urlOf(
+  sql: SqlStorage,
+  sha: string,
+  name: string,
+  full: string | null,
+): string | null {
   const c = sql
     .exec<{ id: number; kind: string; run_id: number | null }>(
       `SELECT c.id, c.kind, c.run_id FROM ci_checks c WHERE c.head_sha = ? AND c.name = ?
@@ -58,6 +83,17 @@ function urlOf(sql: SqlStorage, sha: string, name: string, full: string | null):
       name,
     )
     .toArray()[0];
-  if (c && full) return c.kind === "job" ? `/${full}/actions/runs/${c.run_id}/job/${c.id}` : `/${full}/runs/${c.id}`;
-  return sql.exec<{ u: string | null }>("SELECT target_url AS u FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1", sha, name).toArray()[0]?.u ?? null;
+  if (c && full)
+    return c.kind === "job"
+      ? `/${full}/actions/runs/${c.run_id}/job/${c.id}`
+      : `/${full}/runs/${c.id}`;
+  return (
+    sql
+      .exec<{ u: string | null }>(
+        "SELECT target_url AS u FROM ci_statuses WHERE sha = ? AND context = ? ORDER BY id DESC LIMIT 1",
+        sha,
+        name,
+      )
+      .toArray()[0]?.u ?? null
+  );
 }

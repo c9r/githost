@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import { createServer, type OutgoingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 
-const sha = (b: Buffer) => `sha256:${createHash("sha256").update(b).digest("hex")}`;
+const sha = (b: Buffer) =>
+  `sha256:${createHash("sha256").update(b).digest("hex")}`;
 const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
 const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
 
@@ -28,26 +29,51 @@ export async function startRegistry({
   seed: (repo: string, tag: string, label: string) => string;
 }> {
   const blobs = new Map<string, Buffer>();
-  const manifests = new Map<string, { bytes: Buffer; type: string | undefined }>(); // `${repo}@${ref}` -> { bytes, type }
+  const manifests = new Map<
+    string,
+    { bytes: Buffer; type: string | undefined }
+  >(); // `${repo}@${ref}` -> { bytes, type }
   const uploads = new Map<string, boolean>();
   const counts = { blobPuts: 0, manifestPuts: 0 };
   let n = 0;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://x");
-    const send = (status: number, body: string | Buffer = "", headers: OutgoingHttpHeaders = {}) => {
+    const send = (
+      status: number,
+      body: string | Buffer = "",
+      headers: OutgoingHttpHeaders = {},
+    ) => {
       res.writeHead(status, headers);
       res.end(body);
     };
-    if (url.pathname === "/token" && tokenBasic && req.headers.authorization !== `Basic ${Buffer.from(tokenBasic).toString("base64")}`)
+    if (
+      url.pathname === "/token" &&
+      tokenBasic &&
+      req.headers.authorization !==
+        `Basic ${Buffer.from(tokenBasic).toString("base64")}`
+    )
       return send(401, "unauthorized");
-    if (url.pathname === "/token") return send(200, JSON.stringify({ token: "dry-run-token" }), { "content-type": "application/json" });
+    if (url.pathname === "/token")
+      return send(200, JSON.stringify({ token: "dry-run-token" }), {
+        "content-type": "application/json",
+      });
     const h = req.headers.authorization ?? "";
-    const okAuth = auth === "bearer" ? h === "Bearer dry-run-token" : h === `Basic ${Buffer.from(auth.basic).toString("base64")}`;
+    const okAuth =
+      auth === "bearer"
+        ? h === "Bearer dry-run-token"
+        : h === `Basic ${Buffer.from(auth.basic).toString("base64")}`;
     if (!okAuth) {
-      const repo = /^\/v2\/(.+?)\/(manifests|blobs)\//.exec(url.pathname)?.[1] ?? "";
-      return send(401, "unauthorized", auth === "bearer"
-        ? { "www-authenticate": `Bearer realm="http://${req.headers.host}/token",service="dry",scope="repository:${repo}:pull"` }
-        : { "www-authenticate": 'Basic realm="dry"' });
+      const repo =
+        /^\/v2\/(.+?)\/(manifests|blobs)\//.exec(url.pathname)?.[1] ?? "";
+      return send(
+        401,
+        "unauthorized",
+        auth === "bearer"
+          ? {
+              "www-authenticate": `Bearer realm="http://${req.headers.host}/token",service="dry",scope="repository:${repo}:pull"`,
+            }
+          : { "www-authenticate": 'Basic realm="dry"' },
+      );
     }
     const body = await new Promise<Buffer>((r) => {
       const parts: Buffer[] = [];
@@ -66,7 +92,10 @@ export async function startRegistry({
       }
       const v = manifests.get(key);
       if (!v) return send(404);
-      return send(200, req.method === "HEAD" ? "" : v.bytes, { "content-type": v.type, "docker-content-digest": sha(v.bytes) });
+      return send(200, req.method === "HEAD" ? "" : v.bytes, {
+        "content-type": v.type,
+        "docker-content-digest": sha(v.bytes),
+      });
     }
     if ((m = /^\/v2\/(.+)\/blobs\/uploads\/(\d*)$/.exec(url.pathname))) {
       if (req.method === "POST") {
@@ -87,7 +116,9 @@ export async function startRegistry({
     if ((m = /^\/v2\/(.+)\/blobs\/(sha256:[a-f0-9]{64})$/.exec(url.pathname))) {
       const b = blobs.get(m[2]);
       if (!b) return send(404);
-      return send(200, req.method === "HEAD" ? "" : b, { "content-length": String(b.length) });
+      return send(200, req.method === "HEAD" ? "" : b, {
+        "content-length": String(b.length),
+      });
     }
     send(404);
   });
@@ -99,22 +130,57 @@ export async function startRegistry({
     close: () => new Promise<void>((r) => server.close(() => r())),
     /** Publish a small image as buildx does: an index with the amd64 image and an attestation. */
     seed(repo: string, tag: string, label: string): string {
-      const config = Buffer.from(JSON.stringify({ architecture: "amd64", os: "linux", config: { Labels: { label } } }));
+      const config = Buffer.from(
+        JSON.stringify({
+          architecture: "amd64",
+          os: "linux",
+          config: { Labels: { label } },
+        }),
+      );
       const layer = Buffer.from(`dry-run layer for ${label}\n`.repeat(64));
       for (const b of [config, layer]) blobs.set(sha(b), b);
-      const manifest = Buffer.from(JSON.stringify({
-        schemaVersion: 2, mediaType: OCI_MANIFEST,
-        config: { mediaType: "application/vnd.oci.image.config.v1+json", digest: sha(config), size: config.length },
-        layers: [{ mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: sha(layer), size: layer.length }],
-      }));
-      manifests.set(`${repo}@${sha(manifest)}`, { bytes: manifest, type: OCI_MANIFEST });
-      const index = Buffer.from(JSON.stringify({
-        schemaVersion: 2, mediaType: OCI_INDEX,
-        manifests: [
-          { mediaType: OCI_MANIFEST, digest: sha(manifest), size: manifest.length, platform: { os: "linux", architecture: "amd64" } },
-          { mediaType: OCI_MANIFEST, digest: sha(manifest), size: manifest.length, platform: { os: "unknown", architecture: "unknown" } },
-        ],
-      }));
+      const manifest = Buffer.from(
+        JSON.stringify({
+          schemaVersion: 2,
+          mediaType: OCI_MANIFEST,
+          config: {
+            mediaType: "application/vnd.oci.image.config.v1+json",
+            digest: sha(config),
+            size: config.length,
+          },
+          layers: [
+            {
+              mediaType: "application/vnd.oci.image.layer.v1.tar+gzip",
+              digest: sha(layer),
+              size: layer.length,
+            },
+          ],
+        }),
+      );
+      manifests.set(`${repo}@${sha(manifest)}`, {
+        bytes: manifest,
+        type: OCI_MANIFEST,
+      });
+      const index = Buffer.from(
+        JSON.stringify({
+          schemaVersion: 2,
+          mediaType: OCI_INDEX,
+          manifests: [
+            {
+              mediaType: OCI_MANIFEST,
+              digest: sha(manifest),
+              size: manifest.length,
+              platform: { os: "linux", architecture: "amd64" },
+            },
+            {
+              mediaType: OCI_MANIFEST,
+              digest: sha(manifest),
+              size: manifest.length,
+              platform: { os: "unknown", architecture: "unknown" },
+            },
+          ],
+        }),
+      );
       manifests.set(`${repo}@${tag}`, { bytes: index, type: OCI_INDEX });
       return sha(manifest);
     },

@@ -7,7 +7,11 @@ export function perPage(url: URL, def = 30): number {
 }
 
 /** A `Link: rel="next"` header with `key=value` set. */
-export function linkNext(url: URL, key: string, value: string): Record<string, string> {
+export function linkNext(
+  url: URL,
+  key: string,
+  value: string,
+): Record<string, string> {
   const next = new URL(url);
   next.searchParams.set(key, value);
   return { link: `<${next.href}>; rel="next"` };

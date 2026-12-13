@@ -12,7 +12,15 @@ const fresh = async () => {
   return stub;
 };
 const armed = (stub: Awaited<ReturnType<typeof fresh>>) =>
-  runInDurableObject(stub, (_: Repo, s) => s.storage.sql.exec<{ due: number }>("SELECT due FROM _retention WHERE pass = 'record'").toArray()[0]?.due ?? null);
+  runInDurableObject(
+    stub,
+    (_: Repo, s) =>
+      s.storage.sql
+        .exec<{ due: number }>(
+          "SELECT due FROM _retention WHERE pass = 'record'",
+        )
+        .toArray()[0]?.due ?? null,
+  );
 const viewer = { login: null, owner: true };
 
 describe("record scheduling", () => {
@@ -26,7 +34,12 @@ describe("record scheduling", () => {
   it("a repository with branches from before records (an upgrade) is computed on its first read", async () => {
     const stub = await fresh();
     // Branches, but no ref update ever counted and no summary: as after an upgrade.
-    await runInDurableObject(stub, (_: Repo, s) => s.storage.sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", "a".repeat(40)));
+    await runInDurableObject(stub, (_: Repo, s) =>
+      s.storage.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
+        "a".repeat(40),
+      ),
+    );
     expect(await armed(stub)).toBeNull();
     const r = await stub.recordSummary(viewer);
     expect(r && r.pending).toBe(true);
@@ -37,12 +50,31 @@ describe("record scheduling", () => {
 
   it("the repository's GET starts it too", async () => {
     const stub = await fresh();
-    await runInDurableObject(stub, (_: Repo, s) => s.storage.sql.exec("INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)", "a".repeat(40)));
+    await runInDurableObject(stub, (_: Repo, s) =>
+      s.storage.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
+        "a".repeat(40),
+      ),
+    );
     expect((await stub.accessInfoWith(false)).record).toBe(false);
     expect(await armed(stub)).not.toBeNull();
     // And once: a second read finds it counted.
-    const gen = await runInDurableObject(stub, (_: Repo, s) => s.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'record_gen'").one().v);
+    const gen = await runInDurableObject(
+      stub,
+      (_: Repo, s) =>
+        s.storage.sql
+          .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'record_gen'")
+          .one().v,
+    );
     await stub.accessInfoWith(false);
-    expect(await runInDurableObject(stub, (_: Repo, s) => s.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'record_gen'").one().v)).toBe(gen);
+    expect(
+      await runInDurableObject(
+        stub,
+        (_: Repo, s) =>
+          s.storage.sql
+            .exec<{ v: string }>("SELECT v FROM meta WHERE k = 'record_gen'")
+            .one().v,
+      ),
+    ).toBe(gen);
   });
 });
