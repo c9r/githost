@@ -25,7 +25,7 @@ import {
 } from "./can";
 import { type Credential, credential } from "./credentials";
 import { JOB_ACTOR, type JobClaims, verifyJobToken } from "./jobtoken";
-import { anonymous, exempt, limitsOf } from "../accounts/ratelimit";
+import { anonymous, exempt, limitsOf, type Meter } from "../accounts/ratelimit";
 import { currentMeter, enforce, type MeterCtx, takeMeter } from "./meter";
 
 export { ACCEPTANCE_ORG };
@@ -37,6 +37,7 @@ export const ANONYMOUS: Subject = {
   siteAdmin: false,
   owner: null,
   orgs: {},
+  chain: [],
   token: null,
 };
 export const SITE_ADMIN: Subject = {
@@ -46,6 +47,7 @@ export const SITE_ADMIN: Subject = {
   siteAdmin: true,
   owner: null,
   orgs: {},
+  chain: [],
   token: null,
 };
 
@@ -59,7 +61,9 @@ export const readerOf = (p: Principal, s: Subject): Reader => ({
 });
 /** An agent's grant's repository ids, for listings (V2: what it lists is what it may reach), or null. */
 export const grantIds = (s: Subject): number[] | null =>
-  s.grant && s.grant.repositories !== "all" ? s.grant.repositories : null;
+  s.grant !== undefined && s.grant.repositories !== "all"
+    ? s.grant.repositories
+    : null;
 
 export interface Authenticated {
   /** Anonymous when no credential verified (see badCredentials). */
@@ -78,7 +82,8 @@ export interface Authenticated {
     owner?: string | null;
     ownerId?: number | null;
     ownerType?: "User" | "Bot" | "Organization" | null;
-    chain?: ChainLink[];
+    /** [] for a root and for a person. */
+    chain: ChainLink[];
   };
   /** The old principal shape, for the cross-repository index. */
   principal: Principal | null;
@@ -97,7 +102,7 @@ export interface Authorized extends Authenticated {
 export function legacyRole(
   r: Role | null,
 ): "reader" | "writer" | "admin" | null {
-  if (!r) return null;
+  if (r === null) return null;
   if (r === "admin") return "admin";
   return r === "read" || r === "triage" ? "reader" : "writer";
 }
@@ -112,7 +117,7 @@ export function decide(
   ref?: string,
   opts?: CanOpts,
 ): Decision {
-  if (!policy)
+  if (policy === null)
     return subject.type === "Anonymous"
       ? { ok: false, status: 401, reason: "authentication required" }
       : { ok: false, status: 404, reason: "repository not found" };
@@ -120,64 +125,70 @@ export function decide(
 }
 
 /** The login a credential claims, before it is verified (routes it to its Account DO). */
-function claim(c: Credential): { login: string; token: string } | null {
-  if (c.kind === "admin") return null;
+function claim(c: Credential): { login: string; token: string } | undefined {
+  if (c.kind === "admin") return undefined;
   const t = parseToken(c.token);
   // A login no account could have names no Account DO: refused here, with no call (H4 4b).
-  if (!t || !loginShaped(t.login)) return null;
+  if (t === null || !loginShaped(t.login)) return undefined;
   if (c.kind === "basic" && c.login.toLowerCase() !== t.login.toLowerCase())
-    return null;
-  if (c.kind === "cookie" && t.kind !== "s") return null;
+    return undefined;
+  if (c.kind === "cookie" && t.kind !== "s") return undefined;
   return { login: t.login, token: c.token };
 }
 
 interface Pending {
-  cred: Credential | null | "invalid";
-  claimed: { login: string; token: string } | null;
-  verified: Promise<Verified | null> | null;
-  /** A job token's claims (checked here, no call), or null if it doesn't verify. */
-  job: Promise<JobClaims | null> | null;
+  cred: Credential | undefined | "invalid";
+  claimed: { login: string; token: string } | undefined;
+  verified: Promise<Verified | null> | undefined;
+  /** A job token's claims (checked here, no call), or undefined if it doesn't verify. */
+  job: Promise<JobClaims | undefined> | undefined;
   /** The request's rate-limit meter (api/v3, api/graphql), if this check is the one that charges. */
-  meter: MeterCtx | null;
+  meter: MeterCtx | undefined;
   /** Anonymous with a meter: the ANON_LIMITER binding's answer (one call). */
-  anon: Promise<boolean> | null;
-  /** The caller's IP (CF-Connecting-IP), for charging credentials that don't verify. */
-  ip: string | null;
+  anon: Promise<boolean> | undefined;
+  /** The caller's IP (CF-Connecting-IP), for charging credentials that don't verify; undefined: none or empty. */
+  ip: string | undefined;
 }
 
 function start(env: Env, req: Request): Pending {
   const cred = credential(req, env);
-  const claimed = cred && cred !== "invalid" ? claim(cred) : null;
+  const claimed =
+    cred !== undefined && cred !== "invalid" ? claim(cred) : undefined;
   const meter = takeMeter();
-  const verified = claimed
-    ? sha256Hex(claimed.token).then((h) =>
-        accountStub(env, claimed.login).verify(h, meter?.meter),
-      )
-    : null;
+  const verified =
+    claimed !== undefined
+      ? sha256Hex(claimed.token).then((h) =>
+          accountStub(env, claimed.login).verify(h, meter?.meter),
+        )
+      : undefined;
   const job =
-    cred && cred !== "invalid" && cred.kind === "job"
+    cred !== undefined && cred !== "invalid" && cred.kind === "job"
       ? verifyJobToken(env, cred.token)
-      : null;
+      : undefined;
   // Anonymous callers are limited per IP by the Workers rate-limiting binding (one call). Cloudflare
   // sets CF-Connecting-IP on every request from outside; a request without it came from inside
   // (the web UI's server side, through its service binding) and isn't an API client.
-  const ip = req.headers.get("cf-connecting-ip");
+  const ipHeader = req.headers.get("cf-connecting-ip");
+  const ip = ipHeader === null || ipHeader === "" ? undefined : ipHeader;
   // A credential that can't name an account (malformed, or a login no account could have) counts
   // against the IP at once, as no credential does (H4 4a).
   const unnamed =
-    cred === null ||
+    cred === undefined ||
     cred === "invalid" ||
-    (cred.kind !== "admin" && cred.kind !== "job" && !claimed);
+    (cred.kind !== "admin" && cred.kind !== "job" && claimed === undefined);
   const anon =
-    meter && unnamed && ip && !(meter.deferAnon && cred === null)
+    meter !== undefined &&
+    unnamed &&
+    ip !== undefined &&
+    !(meter.deferAnon === true && cred === undefined)
       ? limitIp(env, ip)
-      : null;
+      : undefined;
   return { cred, claimed, verified, job, meter, anon, ip };
 }
 
 /** The IP's anonymous limit (the ANON_LIMITER binding, one call): true if within it, or without the binding. An IPv6 client is its /64 (auth/client.ts). */
 function limitIp(env: Env, ip: string): Promise<boolean> {
-  return env.ANON_LIMITER
+  return env.ANON_LIMITER !== undefined
     ? env.ANON_LIMITER.limit({ key: `ip:${clientKey(ip)}` }).then(
         (r) => r.success,
         () => true,
@@ -188,19 +199,19 @@ function limitIp(env: Env, ip: string): Promise<boolean> {
 /** Record what the charge said in the request's meter, and refuse (RateLimited) when it said so. */
 async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
   const m = p.meter;
-  if (!m) return;
+  if (m === undefined) return;
   const { cred } = p;
-  if (cred !== null && cred !== "invalid" && cred.kind === "admin") {
+  if (cred !== undefined && cred !== "invalid" && cred.kind === "admin") {
     m.rate = exempt(limitsOf(env), m.meter.resource);
     m.who = { kind: "admin" };
-  } else if (v?.rate) {
+  } else if (v?.rate !== undefined) {
     m.rate = v.rate;
     m.who = { kind: "account", login: v.account.login, tokenId: v.tokenId };
     m.userId = v.account.id;
   } else {
     // Anonymous, or credentials that didn't verify (answered 401): the IP's limit. A well-formed
     // token that didn't verify is charged to the IP now (one call, on this path only; H4 4a).
-    if (p.cred === null && m.deferAnon) {
+    if (p.cred === undefined && m.deferAnon === true) {
       // Git with no credential: charged once served (chargeDeferred), not for the challenge.
       m.rate = anonymous(limitsOf(env), m.meter.resource, true);
       m.who = { kind: "anonymous" };
@@ -208,13 +219,14 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
       return;
     }
     const job =
-      p.cred !== null && p.cred !== "invalid" && p.cred.kind === "job";
+      p.cred !== undefined && p.cred !== "invalid" && p.cred.kind === "job";
     // Only a credential that didn't verify: an account that verified without a rate (exempt) isn't charged.
-    const ok = p.anon
-      ? await p.anon
-      : !v && !job && p.cred !== null && p.ip
-        ? await limitIp(env, p.ip)
-        : true;
+    const ok =
+      p.anon !== undefined
+        ? await p.anon
+        : v === null && !job && p.cred !== undefined && p.ip !== undefined
+          ? await limitIp(env, p.ip)
+          : true;
     m.rate = anonymous(limitsOf(env), m.meter.resource, ok);
     m.who = { kind: "anonymous" };
   }
@@ -227,9 +239,9 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
  */
 export async function chargeDeferred(env: Env): Promise<void> {
   const m = currentMeter();
-  if (!m?.anonIp) return;
+  if (m?.anonIp === undefined) return;
   const ip = m.anonIp;
-  m.anonIp = null;
+  m.anonIp = undefined;
   m.rate = anonymous(limitsOf(env), m.meter.resource, await limitIp(env, ip));
   enforce(m);
 }
@@ -244,12 +256,12 @@ function jobAuth(c: JobClaims): Authenticated {
       siteAdmin: false,
       owner: null,
       orgs: {},
+      chain: [],
       token: {
         id: `job:${c.run}:${c.job}:${c.att}`,
         permissions: c.perms,
         repositories: "all",
         expiresAt: c.exp,
-        refs: null,
       },
       job: { repoKey: c.r },
     },
@@ -257,17 +269,18 @@ function jobAuth(c: JobClaims): Authenticated {
     badCredentials: false,
     viaCookie: false,
     session: null,
-    actor: { name: JOB_ACTOR, kind: "agent" },
+    actor: { name: JOB_ACTOR, kind: "agent", chain: [] },
     principal: { name: JOB_ACTOR, kind: "agent", admin: false },
   };
 }
 
 function finish(p: Pending, v: Verified | null): Authenticated {
   const { cred } = p;
-  const admin = cred !== null && cred !== "invalid" && cred.kind === "admin";
-  const presented = cred !== null && !admin;
+  const admin =
+    cred !== undefined && cred !== "invalid" && cred.kind === "admin";
+  const presented = cred !== undefined && !admin;
   const viaCookie =
-    cred !== null && cred !== "invalid" && cred.kind === "cookie";
+    cred !== undefined && cred !== "invalid" && cred.kind === "cookie";
   if (admin)
     return {
       subject: SITE_ADMIN,
@@ -275,17 +288,17 @@ function finish(p: Pending, v: Verified | null): Authenticated {
       badCredentials: false,
       viaCookie: false,
       session: null,
-      actor: { name: "admin", kind: "admin" },
+      actor: { name: "admin", kind: "admin", chain: [] },
       principal: { name: "admin", kind: "admin", admin: true },
     };
-  if (!v)
+  if (v === null)
     return {
       subject: ANONYMOUS,
       account: null,
       badCredentials: presented,
       viaCookie,
       session: null,
-      actor: { name: "", kind: "agent" },
+      actor: { name: "", kind: "agent", chain: [] },
       principal: null,
     };
   const a = v.account;
@@ -303,17 +316,14 @@ function finish(p: Pending, v: Verified | null): Authenticated {
       token: v.token,
       // V2: every credential of an agent carries its grant; its chain caps its roles (can.ts).
       ...(a.type === "Bot"
-        ? {
-            grant: a.grant ?? null,
-            chain: a.chain ?? [],
-            ...(a.stopped ? { stopped: a.stopped } : {}),
-          }
+        ? { grant: a.grant ?? undefined, stopped: a.stopped }
         : {}),
+      chain: a.type === "Bot" ? a.chain : [],
     },
     account: a,
     badCredentials: false,
     viaCookie,
-    session: v.kind === "s" && p.claimed ? p.claimed.token : null,
+    session: v.kind === "s" && p.claimed !== undefined ? p.claimed.token : null,
     actor: {
       name: a.login,
       kind,
@@ -321,7 +331,7 @@ function finish(p: Pending, v: Verified | null): Authenticated {
       owner: a.owner,
       ownerId: a.ownerId ?? null,
       ownerType: a.ownerType ?? null,
-      ...(a.type === "Bot" && a.chain?.length ? { chain: a.chain } : {}),
+      chain: a.type === "Bot" ? a.chain : [],
     },
     principal: { name: a.login, kind, admin: a.siteAdmin },
   };
@@ -337,7 +347,7 @@ export async function authenticate(
   req: Request,
 ): Promise<Authenticated> {
   const p = start(env, req);
-  const v = p.verified ? await p.verified : null;
+  const v = p.verified !== undefined ? await p.verified : null;
   await settle(env, p, v);
   return finish(p, v);
 }
@@ -405,8 +415,9 @@ export async function authorizeAll(
       `authorizeAll: at most ${MAX_AUTHORIZE_REPOS} repositories per request, got ${repos.length}`,
     );
   const p = start(env, req);
-  if (p.job) return authorizeJob(env, p, repos);
+  if (p.job !== undefined) return authorizeJob(env, p, repos);
   const login = p.claimed?.login ?? null;
+  const verified = p.verified ?? Promise.resolve(null);
   const ask = (chain: string[], fresh: boolean, also?: AccessAlso) =>
     Promise.all(
       repos.map((r) => repoStub(env, r.full).access(login, fresh, also, chain)),
@@ -414,39 +425,39 @@ export async function authorizeAll(
   // The claimed login loads the caller's rows in parallel with verifying it; if the credential
   // doesn't verify, they're discarded. An agent's chain (V2) goes with it: known from this
   // isolate's memo, else verify first (latency, never another call).
-  const known = login ? chainMemo(login) : [];
-  let v: Verified | null | undefined;
+  const known = login !== null ? chainMemo(login) : [];
+  let v: Verified | null;
   let answers: Access[];
   let chain: string[];
   if (known === undefined) {
-    v = await p.verified;
+    v = await verified;
     chain = chainOf(v);
-    if (v) rememberChain(login!, chain);
-    answers = await ask(chain, !!want?.fresh, want?.also);
+    if (v !== null) rememberChain(login!, chain);
+    answers = await ask(chain, want?.fresh === true, want?.also);
   } else {
     [v, answers] = await Promise.all([
-      p.verified,
-      ask(known, !!want?.fresh, want?.also),
+      verified,
+      ask(known, want?.fresh === true, want?.also),
     ]);
     chain = chainOf(v);
-    if (v && chain.join() !== known.join()) {
+    if (v !== null && chain.join() !== known.join()) {
       // Re-stored since (V2-2's adoption): ask again with it, once, as a refusal's re-ask does.
       rememberChain(login!, chain);
       for (const a of answers) void a.advertisement?.cancel().catch(() => {});
       answers = await ask(chain, true, want?.also);
     }
   }
-  await settle(env, p, v ?? null);
+  await settle(env, p, v);
   const build = (a: Access): Authorized => {
-    const auth = finish(p, v ?? null);
+    const auth = finish(p, v);
     const { policy, orgs } = withOwner(a.part, a.owner, chain);
-    if (v && orgs) auth.subject.orgs = orgs;
+    if (v !== null && orgs !== null) auth.subject.orgs = orgs;
     const subject = auth.subject;
     return {
       ...auth,
       policy,
       can: (action, ref, opts) => decide(subject, policy, action, ref, opts),
-      role: () => (policy ? roleOf(subject, policy) : null),
+      role: () => (policy !== null ? roleOf(subject, policy) : null),
     };
   };
   // The extras come from the first answer: they don't depend on the owner's view, so a fresh re-ask needn't repeat them.
@@ -458,7 +469,7 @@ export async function authorizeAll(
     ...(advertisement !== undefined ? { advertisement } : {}),
   });
   const out = answers.map((a) => ({ ...build(a), also: alsoOf(a) }));
-  if (!want || !v || !login) return out;
+  if (want === undefined || v === null || login === null) return out;
   // A refusal on cached owner facts is asked again, fresh, once: a member added within the
   // cache's minute isn't refused. Only refusals pay for it.
   const again = answers.map((a, i) => {
@@ -466,22 +477,22 @@ export async function authorizeAll(
     if (o === undefined)
       throw new Error("authorizeAll: one answer per repository");
     return (
-      a.cached &&
+      a.cached === true &&
       (!o.can(want.action, want.ref).ok ||
-        (!!want.write && o.role() !== "admin"))
+        (want.write === true && o.role() !== "admin"))
     );
   });
   if (!again.some(Boolean)) return out;
   const fresh = await Promise.all(
     repos.map(async (r, i) =>
-      again[i]
+      again[i] === true
         ? await repoStub(env, r.full).access(login, true, {}, chain)
-        : null,
+        : undefined,
     ),
   );
   return out.map((a, i) => {
     const f = fresh[i];
-    return f ? { ...build(f), also: a.also } : a;
+    return f !== undefined ? { ...build(f), also: a.also } : a;
   });
 }
 
@@ -494,7 +505,9 @@ const chains = new Map<string, { chain: string[]; at: number }>();
 /** An account's chain's logins from this isolate's memo ([] for none), or undefined: not known here. */
 function chainMemo(login: string): string[] | undefined {
   const hit = chains.get(login.toLowerCase());
-  return hit && Date.now() - hit.at < CHAIN_MEMO_MS ? hit.chain : undefined;
+  return hit !== undefined && Date.now() - hit.at < CHAIN_MEMO_MS
+    ? hit.chain
+    : undefined;
 }
 function rememberChain(login: string, chain: string[]): void {
   const k = login.toLowerCase();
@@ -502,8 +515,8 @@ function rememberChain(login: string, chain: string[]): void {
   if (chains.size >= CHAIN_MEMO_MAX) chains.delete(chains.keys().next().value!);
   chains.set(k, { chain, at: Date.now() });
 }
-const chainOf = (v: Verified | null | undefined): string[] =>
-  v?.account.type === "Bot" ? (v.account.chain ?? []).map((c) => c.login) : [];
+const chainOf = (v: Verified | null): string[] =>
+  v?.account.type === "Bot" ? v.account.chain.map((c) => c.login) : [];
 
 /** The repository's policy with the owner's view folded in, and the subject's org membership there (and, asked with a chain, its ancestors'). */
 export function withOwner(
@@ -511,18 +524,24 @@ export function withOwner(
   owner: OwnerView | null,
   chain: string[] = [],
 ): { policy: RepoPolicy | null; orgs: Subject["orgs"] | null } {
-  const policy: RepoPolicy | null = part
-    ? {
-        ...part,
-        baseRole:
-          part.ownerType === "Organization" ? (owner?.baseRole ?? null) : null,
-        botOwner: owner?.botOwner ?? null,
-        ...(chain.length ? { chainOrgs: owner?.chain ?? {} } : {}),
-      }
-    : null;
+  const policy: RepoPolicy | null =
+    part !== null
+      ? {
+          ...part,
+          baseRole:
+            part.ownerType === "Organization"
+              ? (owner?.baseRole ?? null)
+              : null,
+          botOwner: owner?.botOwner ?? undefined,
+          ...(chain.length > 0 ? { chainOrgs: owner?.chain ?? {} } : {}),
+        }
+      : null;
   return {
     policy,
-    orgs: owner?.membership ? { [owner.login]: owner.membership } : null,
+    orgs:
+      owner !== null && owner.membership !== null
+        ? { [owner.login]: owner.membership }
+        : null,
   };
 }
 
@@ -540,19 +559,20 @@ async function authorizeJob(
   const c = await p.job;
   // With a meter, each Repo DO charges the job only where it is running (its own repository).
   const meter = p.meter?.meter ?? null;
-  const parts = c
-    ? await Promise.all(
-        repos.map((r) =>
-          repoStub(env, r.full).policy(
-            JOB_ACTOR,
-            { run: c.run, job: c.job, att: c.att },
-            meter,
+  const parts =
+    c !== undefined
+      ? await Promise.all(
+          repos.map((r) =>
+            repoStub(env, r.full).policy(
+              JOB_ACTOR,
+              { run: c.run, job: c.job, att: c.att },
+              meter,
+            ),
           ),
-        ),
-      )
-    : repos.map(() => null);
-  const charged = parts.find((x) => x?.rate);
-  if (p.meter && c && charged?.rate) {
+        )
+      : repos.map(() => null);
+  const charged = parts.find((x) => x?.rate !== undefined);
+  if (p.meter !== undefined && c !== undefined && charged?.rate !== undefined) {
     p.meter.rate = charged.rate;
     p.meter.who = {
       kind: "job",
@@ -562,18 +582,20 @@ async function authorizeJob(
     enforce(p.meter);
   }
   return repos.map((_, i) => {
-    const part = parts[i];
-    const own = !!c && !!part && `r${part.id}` === c.r;
-    const auth = c && (!own || part.jobLive) ? jobAuth(c) : finish(p, null);
-    const policy: RepoPolicy | null = part
-      ? { ...part, baseRole: null, botOwner: null }
-      : null;
+    const part = parts[i] ?? null;
+    const own = c !== undefined && part !== null && `r${part.id}` === c.r;
+    const auth =
+      c !== undefined && (!own || part.jobLive === true)
+        ? jobAuth(c)
+        : finish(p, null);
+    const policy: RepoPolicy | null =
+      part !== null ? { ...part, baseRole: null } : null;
     const subject = auth.subject;
     return {
       ...auth,
       policy,
       can: (action, ref) => decide(subject, policy, action, ref),
-      role: () => (policy ? roleOf(subject, policy) : null),
+      role: () => (policy !== null ? roleOf(subject, policy) : null),
     };
   });
 }
@@ -598,7 +620,7 @@ export async function authorizeAs(
   const { login } = who;
   // The account first: an agent's chain (V2) goes with the Repo DO call. Rare, so the order costs nothing that matters.
   const a = login === "admin" ? null : await accountStub(env, login).profile();
-  const chain = a?.type === "Bot" ? (a.chain ?? []).map((c) => c.login) : [];
+  const chain = a?.type === "Bot" ? a.chain.map((c) => c.login) : [];
   // Fresh: this acts for someone without a request, rarely; it needn't trust the cache.
   const { part, owner } = await repoStub(env, repo.full).access(
     login === "admin" ? null : login,
@@ -609,7 +631,10 @@ export async function authorizeAs(
   const subject: Subject =
     login === "admin"
       ? SITE_ADMIN
-      : a && a.id === who.id && a.revokedAt == null && a.type !== "Organization"
+      : a !== null &&
+          a.id === who.id &&
+          a.revokedAt == null &&
+          a.type !== "Organization"
         ? {
             id: a.id,
             login: a.login,
@@ -618,17 +643,19 @@ export async function authorizeAs(
             owner: a.owner,
             ownerId: a.ownerId ?? null,
             ownerType: a.ownerType ?? null,
-            orgs: owner?.membership ? { [owner.login]: owner.membership } : {},
+            orgs:
+              owner !== null && owner.membership !== null
+                ? { [owner.login]: owner.membership }
+                : {},
             token: null,
-            ...(a.type === "Bot"
-              ? { grant: a.grant ?? null, chain: a.chain ?? [] }
-              : {}),
+            ...(a.type === "Bot" ? { grant: a.grant ?? undefined } : {}),
+            chain: a.type === "Bot" ? a.chain : [],
           }
         : ANONYMOUS;
   const { policy } = withOwner(part, owner, chain);
   return {
     can: (action, ref) => decide(subject, policy, action, ref),
-    role: () => (policy ? roleOf(subject, policy) : null),
+    role: () => (policy !== null ? roleOf(subject, policy) : null),
   };
 }
 
@@ -640,7 +667,7 @@ export async function authorizeAs(
 export interface Asker {
   subject: Subject;
   job: JobClaims | null;
-  meter: import("../accounts/ratelimit").Meter | null;
+  meter: Meter | null;
 }
 
 /**
@@ -657,14 +684,19 @@ export async function askerOf(
   charged(rate: RepoPolicyPart["rate"] | undefined, repo: string): void;
 }> {
   const p = start(env, req);
-  if (p.job) {
+  if (p.job !== undefined) {
     const c = await p.job;
-    const auth = c ? jobAuth(c) : finish(p, null);
+    const auth = c !== undefined ? jobAuth(c) : finish(p, null);
     return {
-      auth: { ...auth, subject: c ? auth.subject : ANONYMOUS },
-      asker: { subject: ANONYMOUS, job: c, meter: p.meter?.meter ?? null },
+      auth: { ...auth, subject: c !== undefined ? auth.subject : ANONYMOUS },
+      asker: {
+        subject: ANONYMOUS,
+        job: c ?? null,
+        meter: p.meter?.meter ?? null,
+      },
       charged(rate, repo) {
-        if (!p.meter || !c || !rate) return;
+        if (p.meter === undefined || c === undefined || rate === undefined)
+          return;
         p.meter.rate = rate;
         p.meter.who = {
           kind: "job",
@@ -675,7 +707,7 @@ export async function askerOf(
       },
     };
   }
-  const v = p.verified ? await p.verified : null;
+  const v = p.verified !== undefined ? await p.verified : null;
   await settle(env, p, v);
   const auth = finish(p, v);
   return {
@@ -699,12 +731,13 @@ export async function subjectHere(
   part: RepoPolicyPart | null,
   a: Asker,
 ): Promise<{ subject: Subject; policy: RepoPolicy | null; cached: boolean }> {
-  if (a.job) {
-    const own = !!part && `r${part.id}` === a.job.r;
-    const subject = own && part.jobLive ? jobAuth(a.job).subject : ANONYMOUS;
+  if (a.job !== null) {
+    const own = part !== null && `r${part.id}` === a.job.r;
+    const subject =
+      own && part.jobLive === true ? jobAuth(a.job).subject : ANONYMOUS;
     return {
       subject,
-      policy: part ? { ...part, baseRole: null, botOwner: null } : null,
+      policy: part !== null ? { ...part, baseRole: null } : null,
       cached: false,
     };
   }
@@ -712,17 +745,18 @@ export async function subjectHere(
   const login =
     s.type === "Anonymous" || (s.siteAdmin && s.id === 0) ? null : s.login;
   const got =
-    part && login
+    part !== null && login !== null
       ? await facts(part.owner, login)
       : { view: null, cached: false };
   const owner = got.view;
   const { policy } = withOwner(
     part,
     owner,
-    (s.chain ?? []).map((c) => c.login),
+    s.chain.map((c) => c.login),
   );
-  const subject = owner?.membership
-    ? { ...s, orgs: { ...s.orgs, [owner.login]: owner.membership } }
-    : s;
+  const subject =
+    owner !== null && owner.membership !== null
+      ? { ...s, orgs: { ...s.orgs, [owner.login]: owner.membership } }
+      : s;
   return { subject, policy, cached: got.cached };
 }

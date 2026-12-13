@@ -43,11 +43,11 @@ export interface RateState {
   web: Bucket;
   /** The bucket this request was charged to. */
   resource: Resource;
-  refused: null | "primary" | "secondary";
+  refused: "primary" | "secondary" | undefined;
   /** Seconds to wait (secondary refusals). */
   retryAfter: number;
   /** Anonymous: counted by the ANON_LIMITER binding, which says only yes or no (no used/remaining). */
-  anonymous?: true;
+  anonymous?: true | undefined;
 }
 
 export interface Limits {
@@ -203,7 +203,7 @@ export function charge(
     ),
     web: read(sql, `${prefix}web`, limitOf("web"), now, limits.windowS),
     resource: meter.resource,
-    refused: null,
+    refused: undefined,
     retryAfter: 0,
   };
   const b = state[meter.resource];
@@ -325,7 +325,7 @@ export function exempt(
     graphql: full(limits.graphql),
     web: full(limits.web),
     resource,
-    refused: null,
+    refused: undefined,
     retryAfter: 0,
   };
 }
@@ -349,7 +349,7 @@ export function anonymous(
     graphql: b(0),
     web: b(0),
     resource,
-    refused: ok ? null : "primary",
+    refused: ok ? undefined : "primary",
     retryAfter: Math.max(1, reset - sec(now)),
     anonymous: true,
   };

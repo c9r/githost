@@ -80,7 +80,7 @@ export async function readableEach(
   const auth = await authenticate(env, req);
   const p = auth.principal;
   const subject = auth.subject;
-  if (!p || subject.type === "Anonymous")
+  if (p === null || subject.type === "Anonymous")
     return { subject, repos: {}, next: null };
   const reader = {
     name: p.name,
@@ -96,7 +96,7 @@ export async function readableEach(
   for (const r of rows) {
     const role = toRole(r.role);
     const repo = parseRepo(r.name);
-    if (!repo) continue;
+    if (repo === null) continue;
     // The id matters for an agent's grant (V2: repositories by id). No chain facts here: a listing
     // only narrows by role and grant; authorize() caps by the chain on every use.
     const policy: RepoPolicy = {
@@ -107,9 +107,10 @@ export async function readableEach(
       name: repo.name,
       visibility: "private",
       baseRole: null,
-      collaborators: role
-        ? { [subject.login.toLowerCase()]: { role, refs: null } }
-        : {},
+      collaborators:
+        role !== null
+          ? { [subject.login.toLowerCase()]: { role, refs: undefined } }
+          : {},
       teams: {},
       protected: [],
     };
@@ -122,7 +123,7 @@ export async function readableEach(
   return {
     subject,
     repos,
-    next: rows.length === limit && last ? last.name : null,
+    next: rows.length === limit && last !== undefined ? last.name : null,
   };
 }
 
@@ -147,9 +148,10 @@ export async function searchHome(
 > {
   const auth = known ?? (await authenticate(env, req));
   const p = auth.principal;
-  if (!p || auth.subject.type === "Anonymous") return { anonymous: true };
+  if (p === null || auth.subject.type === "Anonymous")
+    return { anonymous: true };
   const reader = readerOf(p, auth.subject);
-  if (p.admin && s.readable)
+  if (p.admin && s.readable !== null)
     return { admin: true, ...(await searchNamed(env, reader, s)) };
   const t = await homeTenant(env, reader);
   if (p.admin) {

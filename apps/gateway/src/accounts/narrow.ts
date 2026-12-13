@@ -52,6 +52,7 @@ export async function narrowPage(
     ownerId: a.ownerId,
     ownerType: a.ownerType,
     orgs: {},
+    chain: [],
     token: null,
   };
   const rows: NarrowRow[] = [];

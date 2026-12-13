@@ -9,6 +9,7 @@ import {
   type Subject,
 } from "../src/auth/can";
 import { type Action, ACTIONS } from "../src/auth/actions";
+import { exceeds, storedGrant } from "../src/accounts/grant";
 
 const user = (login: string, extra: Partial<Subject> = {}): Subject => ({
   id: 1,
@@ -17,6 +18,7 @@ const user = (login: string, extra: Partial<Subject> = {}): Subject => ({
   siteAdmin: false,
   owner: null,
   orgs: {},
+  chain: [],
   token: null,
   ...extra,
 });
@@ -32,6 +34,7 @@ const anon: Subject = {
   siteAdmin: false,
   owner: null,
   orgs: {},
+  chain: [],
   token: null,
 };
 
@@ -69,13 +72,15 @@ describe("association (author_association, as of open; display only)", () => {
     expect(
       association(
         user("cy"),
-        userRepo({ collaborators: { cy: { role: "write", refs: null } } }),
+        userRepo({ collaborators: { cy: { role: "write", refs: undefined } } }),
       ),
     ).toBe("COLLABORATOR");
     expect(
       association(
         user("cy"),
-        userRepo({ collaborators: { cy: { role: "triage", refs: null } } }),
+        userRepo({
+          collaborators: { cy: { role: "triage", refs: undefined } },
+        }),
       ),
     ).toBe("NONE");
     expect(association(member, orgRepo({ teams: { core: "write" } }))).toBe(
@@ -122,7 +127,7 @@ describe("roleOf", () => {
     expect(
       roleOf(
         member,
-        orgRepo({ collaborators: { mo: { role: "admin", refs: null } } }),
+        orgRepo({ collaborators: { mo: { role: "admin", refs: undefined } } }),
       ),
     ).toBe("admin");
     expect(roleOf(member, orgRepo({ baseRole: null }))).toBeNull();
@@ -146,7 +151,9 @@ describe("roleOf", () => {
     expect(
       roleOf(
         user("Bob"),
-        userRepo({ collaborators: { bob: { role: "write", refs: null } } }),
+        userRepo({
+          collaborators: { bob: { role: "write", refs: undefined } },
+        }),
       ),
     ).toBe("write");
     expect(
@@ -165,7 +172,7 @@ describe("can", () => {
     baseRole: null,
     collaborators: {
       alice: { role: "write", refs: ["refs/heads/agents/alice/**"] },
-      rita: { role: "read", refs: null },
+      rita: { role: "read", refs: undefined },
     },
   });
   const alice = bot("alice", "acme");
@@ -198,7 +205,7 @@ describe("can", () => {
       status: 403,
     });
     const m = orgRepo({
-      collaborators: { mia: { role: "maintain", refs: null } },
+      collaborators: { mia: { role: "maintain", refs: undefined } },
     });
     expect(can(user("mia"), m, "settings:write").ok).toBe(true);
     expect(can(user("mia"), m, "members:admin")).toMatchObject({
@@ -209,7 +216,7 @@ describe("can", () => {
   });
   it("says in plain words what was tried and the role it needs, never an action's internal name", () => {
     const w = orgRepo({
-      collaborators: { wes: { role: "write", refs: null } },
+      collaborators: { wes: { role: "write", refs: undefined } },
     });
     // gh repo edit --default-branch as a writer (PATCH /repos/:o/:r: members:admin).
     const d = can(user("wes"), w, "members:admin");
@@ -229,7 +236,7 @@ describe("can", () => {
       for (const role of ["read", "triage", "write", "maintain"] as const) {
         const r = can(
           user("pat"),
-          orgRepo({ collaborators: { pat: { role, refs: null } } }),
+          orgRepo({ collaborators: { pat: { role, refs: undefined } } }),
           action as Action,
         );
         if (!r.ok && r.status === 403) {
@@ -394,8 +401,8 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
       protected: protectedList,
       protection: p,
       collaborators: {
-        walt: { role: "write", refs: null },
-        ann: { role: "admin", refs: null },
+        walt: { role: "write", refs: undefined },
+        ann: { role: "admin", refs: undefined },
       },
     });
   const ann = user("ann");
@@ -405,7 +412,7 @@ describe("can(): branch protection rules (RepoPolicy.protection)", () => {
   it("a protected pattern without a summary keeps the migrated rule", () => {
     const r = orgRepo({
       protected: ["refs/heads/main"],
-      collaborators: { walt: { role: "write", refs: null } },
+      collaborators: { walt: { role: "write", refs: undefined } },
     });
     expect(w(writer, r)).toMatchObject({
       ok: false,
@@ -721,5 +728,40 @@ describe("legacy verdicts (no reviewer id kept)", () => {
     ).toBe(true);
     expect(legacyVerdictCounts(u("ana"), { login: "bot1" })).toBe(true);
     expect(legacyVerdictCounts(u("kim"), { login: "lee" })).toBe(true);
+  });
+});
+
+describe("a stored grant fails closed", () => {
+  const stored = (refs: string[] | null | undefined) =>
+    storedGrant({
+      permissions: { contents: "write" },
+      repositories: "all",
+      expiresAt: null,
+      ...(refs === undefined ? {} : { refs }),
+    });
+  const writer = userRepo({
+    collaborators: { ag: { role: "write", refs: undefined } },
+  });
+  const agent = (refs: string[] | null | undefined) =>
+    bot("ag", "Ada", { grant: stored(refs) });
+
+  it("keeps a stored empty refs list: it allows no ref, never every ref", () => {
+    expect(stored([]).refs).toEqual([]);
+    expect(
+      can(agent([]), writer, "contents:write", "refs/heads/feature"),
+    ).toMatchObject({ ok: false, status: 403 });
+  });
+  it("reads null or absent refs as no ref restriction", () => {
+    expect("refs" in stored(null)).toBe(false);
+    expect("refs" in stored(undefined)).toBe(false);
+    expect(
+      can(agent(null), writer, "contents:write", "refs/heads/feature").ok,
+    ).toBe(true);
+  });
+  it("lets no child of a grant that allows no ref ask for any", () => {
+    expect(exceeds(stored(undefined), stored([]))).toBe(
+      "refs: the creator's grant allows no refs",
+    );
+    expect(exceeds(stored([]), stored([]))).toBeNull();
   });
 });

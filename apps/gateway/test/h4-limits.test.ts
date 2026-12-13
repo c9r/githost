@@ -142,7 +142,7 @@ describe("H4: rate limits everywhere", () => {
     const read = await asUi(() =>
       metered(m(false), async (c) => (await authorize(env, h, rn), c)),
     );
-    expect(read.rate).toBeNull();
+    expect(read.rate).toBeUndefined();
     const write = await asUi(() =>
       metered(m(true), async (c) => (await authorize(env, h, rn), c)),
     );

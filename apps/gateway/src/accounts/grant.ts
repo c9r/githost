@@ -16,7 +16,8 @@ export const MAX_GRANT_REFS = 20;
 export type GrantInput = {
   permissions: Record<string, "read" | "write">;
   repositories: string[] | "all";
-  refs: string[] | null;
+  /** undefined: no ref restriction (the API's null or absent refs). */
+  refs: string[] | undefined;
   expiresAt: number | null;
 };
 
@@ -46,7 +47,7 @@ export function parseGrant(v: unknown, now = Date.now()): GrantInput | string {
     repositories = [...new Set((r as string[]).map((x) => x.toLowerCase()))];
   else
     return `grant.repositories must be "all" or a list of at most ${MAX_GRANT_REPOS} "owner/name"`;
-  let refs: string[] | null = null;
+  let refs: string[] | undefined;
   if (g.refs !== undefined && g.refs !== null) {
     if (
       !Array.isArray(g.refs) ||
@@ -108,6 +109,21 @@ export async function repoNames(
 
 const LEVEL = { read: 1, write: 2 } as const;
 
+/** A grant as stored (grant_json): refs null or absent for "no ref restriction", as written before. */
+export type StoredGrant = Omit<AgentGrant, "refs"> & {
+  refs?: string[] | null | undefined;
+};
+
+/**
+ * A stored grant, read once: null or absent refs are no restriction (undefined). An empty list is
+ * kept: it allows no ref, and "none" read from storage must never widen to "all" (auth fails
+ * closed).
+ */
+export function storedGrant(g: StoredGrant): AgentGrant {
+  const { refs, ...rest } = g;
+  return refs === null || refs === undefined ? rest : { ...rest, refs };
+}
+
 /**
  * Whether `child` lies within `parent` (null: a person's, everything): the words naming what
  * exceeds it, or null. Permissions by level, repositories as a set (by id), refs as a set of
@@ -134,11 +150,13 @@ export function exceeds(
     if (extra !== undefined)
       return `${names(extra)} is outside the creator's grant`;
   }
-  const parentRefs = parent.refs ?? [];
-  if (parentRefs.length > 0) {
-    const childRefs = child.refs ?? [];
-    if (childRefs.length === 0)
-      return `refs: the creator's grant is limited to ${parentRefs.join(", ")}`;
+  const parentRefs = parent.refs;
+  if (parentRefs !== undefined) {
+    const childRefs = child.refs;
+    if (childRefs === undefined)
+      return parentRefs.length === 0
+        ? "refs: the creator's grant allows no refs"
+        : `refs: the creator's grant is limited to ${parentRefs.join(", ")}`;
     const extra = childRefs.find((p) => !parentRefs.includes(p));
     if (extra !== undefined)
       return `ref pattern ${extra} is outside the creator's grant (${parentRefs.join(", ")})`;

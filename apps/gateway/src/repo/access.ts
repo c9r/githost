@@ -198,7 +198,10 @@ export function policyFor(
       "SELECT login_lc, role, refs FROM collaborators WHERE login_lc IN (SELECT value FROM json_each(?))",
       JSON.stringify(logins),
     ))
-      collaborators[c.login_lc] = { role: c.role, refs: refsOf(c.refs) };
+      collaborators[c.login_lc] = {
+        role: c.role,
+        refs: refsOf(c.refs) ?? undefined,
+      };
   const teams: Record<string, Role> = {};
   for (const t of sql.exec<{ team_id: number; role: Role }>(
     "SELECT team_id, role FROM team_grants WHERE team_id IS NOT NULL LIMIT 500",
@@ -213,7 +216,7 @@ export function policyFor(
     collaborators,
     teams,
     protected: m.protected,
-    ownerId: m.ownerId ?? null,
+    ownerId: m.ownerId ?? undefined,
   };
 }
 

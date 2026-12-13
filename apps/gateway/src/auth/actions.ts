@@ -11,7 +11,7 @@ export const ROLES: readonly Role[] = [
 ];
 
 export const rank = (r: Role | null | undefined): number =>
-  r ? ROLES.indexOf(r) + 1 : 0;
+  r === null || r === undefined ? 0 : ROLES.indexOf(r) + 1;
 
 export const maxRole = (a: Role | null, b: Role | null): Role | null =>
   rank(b) > rank(a) ? b : a;
