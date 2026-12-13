@@ -83,7 +83,9 @@ the argument is kept:
 
 - A `decisions:` place in `.githost/config`, so the Record tab can show decisions the way it
   shows status and plans. The config keeps the key today, but no view reads it.
-- Answering a question in a view, so a person's decision lands as that person's own commit
-  rather than one a lead writes for them.
+- **A decision file with its options in front matter.** A lead writes the question as a file:
+  what's asked, the options, its recommendation. The person answers with one tap in a view, and
+  the answer lands as that person's own commit, not one a lead writes for them. This is decided,
+  not built.
 
 Until then, write decisions where your plan's readers will find them, and say who decided.
