@@ -1,0 +1,14 @@
+{
+  // The gateway's tests: vitest's Workers pool runs them in workerd beside the app, so the app's
+  // settings and workers types, plus the pool's own (cloudflare:test, cloudflare:workers' env).
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "lib": ["es2024"],
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"],
+    "noEmit": true
+  },
+  "include": [".", "../src"]
+}

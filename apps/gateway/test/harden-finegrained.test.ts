@@ -21,7 +21,7 @@ async function call(
       authorization: auth,
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const text = await r.text();
   let json: any = null;
@@ -248,9 +248,9 @@ describe("fine-grained tokens on account- and org-level writes", () => {
       [`${ORG}/one`],
     );
     const noAdmin = await mint({ metadata: "read", contents: "write" }, "all");
-    for (const [t, what] of [
-      [listed, "a repository list"],
-      [noAdmin, "no administration: write"],
+    for (const { t, what } of [
+      { t: listed, what: "a repository list" },
+      { t: noAdmin, what: "no administration: write" },
     ]) {
       refused(
         await call("POST", "/api/v3/user/repos", t, { name: "nope" }),

@@ -2,7 +2,7 @@
 // brings back queued or in progress end cancelled at once, saying why (CiStore.restored), instead
 // of waiting for the watchdog to call them failures. Completed runs are untouched.
 import { env, runInDurableObject } from "cloudflare:test";
-import { expect, it } from "vitest";
+import { assert, expect, it } from "vitest";
 import { CiStore } from "../src/ci/store";
 import { repoStub } from "../src/env";
 import type { Repo } from "../src/repo";
@@ -117,7 +117,9 @@ it("runs in flight at the export end cancelled by the restore; their jobs say wh
       expect(stand.map((x) => [x.name, x.conclusion])).toEqual([
         ["(runner)", "cancelled"],
       ]);
-      expect(JSON.parse(stand[0].output).summary).toMatch(
+      const [runner] = stand;
+      assert(runner, "no (runner) job");
+      expect(JSON.parse(runner.output).summary).toMatch(
         /A restore doesn't start runs: re-run it/,
       );
 

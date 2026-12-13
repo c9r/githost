@@ -35,6 +35,8 @@ describe("dispatch tokens", () => {
     ).toBeNull();
     expect(await verifyDispatchToken({}, tok, t0 + 1)).toBeNull();
     const [body, mac] = tok.split(".");
+    if (mac === undefined)
+      throw new Error(`no "." in the dispatch token: ${tok}`);
     const forged = btoa(
       JSON.stringify({ v: 1, repo: "other/repo", d: "d1", exp: t0 + 10_000 }),
     ).replace(/=+$/, "");

@@ -5,10 +5,12 @@ import {
   createMessageBatch,
   env,
   getQueueResult,
+  runInDurableObject,
 } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { repoStub } from "../src/env";
+import type { Repo } from "../src/repo";
 import type { Env } from "../src/env";
 import type { QueueBody, RepoEvent } from "../src/events/emit";
 import { fitting, ROUTES, router } from "../src/events/queue";
@@ -39,7 +41,7 @@ async function call(
       ...headers,
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await res.text();
   return {
@@ -468,10 +470,11 @@ describe("queues", () => {
   it("router takes the prefix that fits one sendBatch and retries the rest", () => {
     const big = (n: number) =>
       fakeMessage({ type: "push", pad: "x".repeat(n) });
-    const ms = [big(100_000), big(100_000), big(100_000)];
+    const third = big(100_000);
+    const ms = [big(100_000), big(100_000), third];
     const out = fitting(ms as unknown as Message<unknown>[]);
     expect(out.length).toBe(2);
-    expect(ms[2].retried).toEqual({ delaySeconds: 1 });
+    expect(third.retried).toEqual({ delaySeconds: 1 });
   });
 
   it("every queue handler stays within the subrequest budget: 50 events through the router", async () => {
@@ -495,11 +498,7 @@ describe("queues", () => {
       })),
     );
     const ctx = createExecutionContext();
-    await worker.queue!(
-      batch as MessageBatch<QueueBody>,
-      env as unknown as Env,
-      ctx,
-    );
+    await worker.queue(batch as MessageBatch<QueueBody>, env);
     const r = await getQueueResult(batch, ctx);
     expect(r.outcome).toBe("ok");
     expect(r.retryMessages).toEqual([]);
@@ -813,7 +812,9 @@ describe("webhooks", () => {
       [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }],
       false,
     );
-    const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
+    const first = await runInDurableObject(stub, (r: Repo) => r.event(1));
+    assert(first, "the push emitted no event 1");
+    const seq = first.type === "push" ? 1 : 2;
     // Saved before this check existed (straight through the DO): refused at delivery, not retried.
     const inside = (await stub.createHook("acceptance/inside", {
       name: "web",
@@ -842,7 +843,7 @@ describe("webhooks", () => {
       });
       return new Response(body, { status: 200 });
     }) as typeof fetch;
-    const e = { ...(env as unknown as Env), HOOK_BACKOFF: undefined };
+    const { HOOK_BACKOFF: _backoff, ...e } = env;
     const msg = (hook: number, guid: string): DeliveryMessage => ({
       repo: "acceptance/inside",
       hook,
@@ -926,7 +927,9 @@ describe("webhooks", () => {
         secret: "topsecret",
       },
     })) as { id: number };
-    const seq = ((await stub.event(1)) as RepoEvent).type === "push" ? 1 : 2;
+    const first = await runInDurableObject(stub, (r: Repo) => r.event(1));
+    assert(first, "the push emitted no event 1");
+    const seq = first.type === "push" ? 1 : 2;
     const msg: DeliveryMessage = {
       repo: "acceptance/deliv",
       hook: h.id,
@@ -941,12 +944,13 @@ describe("webhooks", () => {
       seen.push(new Request(input, init));
       return new Response("nope", { status });
     }) as typeof fetch;
-    const e = { ...(env as unknown as Env), HOOK_BACKOFF: undefined };
+    const { HOOK_BACKOFF: _backoff, ...e } = env;
     // Attempt 1 fails: retried after 60 s.
     const m1 = fakeMessage(msg, 1);
     await deliveryConsumer(fakeBatch("githost-hook-deliveries", [m1]), e, send);
     expect(m1.retried).toEqual({ delaySeconds: 60 });
-    const req = seen[0];
+    const [req] = seen;
+    assert(req, "no request sent");
     const body = await req.clone().text();
     expect(req.headers.get("x-github-event")).toBe("push");
     expect(req.headers.get("x-github-delivery")).toBe(msg.guid);

@@ -14,6 +14,25 @@ const B = "b".repeat(40);
 const at = () => new Date().toISOString();
 const who = (name: string): Reader => ({ name, admin: false });
 
+type Fields = Record<string, unknown>;
+const isFields = (x: unknown): x is Fields =>
+  typeof x === "object" && x !== null;
+/**
+ * A page of the feed as it comes over RPC. OutEvent's open index signature (`[k: string]: unknown`)
+ * isn't Serializable, so the stub types the result as never: check the shape the tests read.
+ */
+function eventPage(x: unknown): { events: Fields[] } {
+  const events = isFields(x) ? x.events : undefined;
+  if (!Array.isArray(events))
+    throw new Error(`not a page of events: ${JSON.stringify(x)}`);
+  const out: Fields[] = [];
+  for (const ev of events) {
+    if (!isFields(ev)) throw new Error(`not an event: ${JSON.stringify(ev)}`);
+    out.push(ev);
+  }
+  return { events: out };
+}
+
 /** One tenant's calls, as the consumers and reads make them. */
 const tenant = (t: number) => {
   const s = () => tenantStub(e, t);
@@ -24,15 +43,13 @@ const tenant = (t: number) => {
     role: async (login: string, repo: string) =>
       (await s().repoPage(who(login), "", 100)).find((r) => r.name === repo)
         ?.role ?? null,
-    readers: async (repo: string, logins: string[], admins: string[] = []) =>
-      (
-        (await s().readersOf([{ repo, logins }], admins)) as Record<
-          string,
-          string[]
-        >
-      )[repo].sort(),
-    events: (p: Reader, repo: string) =>
-      s().events(t, p, { after: 0, limit: 500, repo }),
+    readers: async (repo: string, logins: string[], admins: string[] = []) => {
+      const list = (await s().readersOf([{ repo, logins }], admins))[repo];
+      if (list === undefined) throw new Error(`readersOf left out ${repo}`);
+      return list.sort();
+    },
+    events: async (p: Reader, repo: string) =>
+      eventPage(await s().events(t, p, { after: 0, limit: 500, repo })),
     reviews: (p: Reader, repo: string) =>
       s().reviewPage(p, {
         states: null,
@@ -177,11 +194,9 @@ describe("tenant index: rows keyed by repository id", () => {
       ],
     }) as unknown as QueueBody;
   const view = async (name: string) => ({
-    marks: (await T.events(who(name), "acme/reused")).events.map(
-      (x) => (x as unknown as { mark: string }).mark,
-    ),
-    reviews: (await T.reviews(who(name), "acme/reused")).reviews.map(
-      (r) => (r as { title: string }).title,
+    marks: (await T.events(who(name), "acme/reused")).events.map((x) => x.mark),
+    reviews: (await T.reviews(who(name), "acme/reused")).reviews.map((r) =>
+      "title" in r ? r.title : undefined,
     ),
     listed: (await T.stub().repoPage(who(name), "", 100))
       .filter((r) => r.name === "acme/reused")
@@ -292,7 +307,7 @@ describe("tenant index: renames and recreations, in any order", () => {
     expect(await T.names("xan")).toEqual(["a/bar"]);
     expect(
       (await T.events(who("xan"), "a/bar")).events
-        .map((x) => (x as unknown as { mark?: string }).mark)
+        .map((x) => x.mark)
         .filter(Boolean),
     ).toEqual(["x"]);
     expect(await T.readers("a/bar", ["xan", "yul"])).toEqual(["xan"]);
@@ -559,11 +574,11 @@ describe("tenant index: org facts (who reads a repository, as can() says)", () =
         changes: {},
       }),
     ]);
-    const r = (await T.stub().readersOf([
+    const r = await T.stub().readersOf([
       { repo: "acme2/proj", logins: ["olive"] },
       { repo: "acme2/proj", logins: ["mia", "zed"] },
-    ])) as Record<string, string[]>;
-    expect(r["acme2/proj"].sort()).toEqual(["mia", "olive"]);
+    ]);
+    expect(r["acme2/proj"]?.sort()).toEqual(["mia", "olive"]);
   });
 
   it("readersOf expands @org/team mentions to members who read, only for an actor in the org", async () => {
@@ -588,13 +603,13 @@ describe("tenant index: org facts (who reads a repository, as can() says)", () =
     ]);
     const teamsOf = async (actor: string, ...teams: string[]) =>
       (
-        (await T.stub().readersOf([
+        await T.stub().readersOf([
           { repo: "acme2/proj", logins: [], teams, actor },
-        ])) as { teams?: Record<string, Record<string, string[]>> }
+        ])
       ).teams?.["acme2/proj"] ?? null;
     // An org member mentions the team (slug in any case): its members who read the repository.
     expect(
-      (await teamsOf("Olive", "acme2/docs"))?.["acme2/docs"].sort(),
+      (await teamsOf("Olive", "acme2/docs"))?.["acme2/docs"]?.sort(),
     ).toEqual(["dee", "eve"]);
     // A team that doesn't exist reaches no one.
     expect(await teamsOf("olive", "acme2/nope")).toEqual({ "acme2/nope": [] });

@@ -26,7 +26,7 @@ type Stub = ReturnType<typeof repoStub>;
 const alice = (repo: string) => ({
   repo,
   name: "alice",
-  kind: "user" as const,
+  kind: "human" as const,
   id: 11,
 });
 const bob = (repo: string) => ({
@@ -41,14 +41,15 @@ async function seed(
   pulls: number,
   queue: Record<string, unknown> | null = MQ,
 ): Promise<{ stub: Stub; repo: string }> {
-  const repo = `acme/q${++k}-${Date.now()}`;
+  const name = `q${++k}-${Date.now()}`;
+  const repo = `acme/${name}`;
   const stub = repoStub(env, repo);
   await stub.initRepo(
     {
       id: 9000 + k,
       owner: "acme",
       ownerType: "Organization",
-      name: repo.split("/")[1],
+      name,
       visibility: "private",
       protected: [],
       createdAt: Date.now(),
@@ -166,7 +167,7 @@ describe("merge queue (Repo DO)", () => {
       [1, "building"],
       [2, "queued"],
     ]);
-    expect(e[0].group_base).toBe(BASE);
+    expect(e[0]?.group_base).toBe(BASE);
     expect(
       (await events(stub, "collab.queue")).map((s) => [s.op, s.number]),
     ).toEqual([["build", 1]]);
@@ -176,7 +177,7 @@ describe("merge queue (Repo DO)", () => {
     const g1 = "refs/heads/gh-readonly-queue/main/pr-1-" + sha("1");
     expect(await ref(stub, g1)).toBe(sha("c"));
     const mg = await events(stub, "merge_group");
-    expect(mg[0]).toMatchObject({
+    expect(mg[0], "no merge_group event").toMatchObject({
       action: "checks_requested",
       merge_group: {
         head_sha: sha("c"),
@@ -208,7 +209,7 @@ describe("merge queue (Repo DO)", () => {
 
     // Group 1's checks pass: it locks and a land step goes out; landing fast-forwards main.
     await status(stub, repo, sha("c"), "success");
-    expect((await entries(stub))[0].state).toBe("locked");
+    expect((await entries(stub))[0]?.state).toBe("locked");
     expect((await events(stub, "collab.queue")).at(-1)).toMatchObject({
       op: "land",
       number: 1,
@@ -387,7 +388,7 @@ describe("merge queue (Repo DO)", () => {
       [{ ref: "refs/heads/main", old: BASE, new: sha("9") }],
       false,
     );
-    expect(out[0].error).toBeNull();
+    expect(out[0]?.error).toBeNull();
     const e = await entries(stub);
     expect(e.map((x) => [x.state, x.gen, x.group_base])).toEqual([
       ["building", 1, sha("9")],
@@ -401,7 +402,7 @@ describe("merge queue (Repo DO)", () => {
       [{ ref: "refs/heads/main", old: BASE, new: sha("9") }],
       false,
     );
-    expect(out[0].error).toBeNull();
+    expect(out[0]?.error).toBeNull();
     expect(await stub.log()).toEqual([
       { agent: "alice", ref: "refs/heads/main", old: BASE, new: sha("9") },
     ]);

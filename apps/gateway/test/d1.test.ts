@@ -19,7 +19,7 @@ const tables = async (db: D1Database) =>
 describe("D1 migrations", () => {
   it("the Registry brings its database up to the bundled files on first use", async () => {
     const reg = e.REGISTRY.get(e.REGISTRY.idFromName("registry"));
-    await reg.accounts(["acceptance"]);
+    await reg.accountsForWrite(["acceptance"]);
     expect(await tables(e.DB_ACCOUNTS)).toEqual(
       expect.arrayContaining(["accounts", "repos", "repo_facts", "agents"]),
     );
@@ -50,7 +50,9 @@ const scratch = () =>
 
 describe("local D1", () => {
   it("sessions: bookmarks advance, a bookmark reads its own write, any string is accepted", async () => {
-    await e.REGISTRY.get(e.REGISTRY.idFromName("registry")).accounts([]);
+    await e.REGISTRY.get(e.REGISTRY.idFromName("registry")).accountsForWrite(
+      [],
+    );
     await scratch();
     const s0 = e.DB_ACCOUNTS.withSession("first-primary");
     expect(s0.getBookmark()).toBeNull();
@@ -108,6 +110,8 @@ describe("local D1", () => {
         .bind(JSON.stringify(rows)),
       db.prepare("SELECT count(*) AS n FROM scratch WHERE repo = 'b/r'"),
     ]);
+    if (n === undefined)
+      throw new Error("the batch returned no result for its count");
     expect(n.results).toEqual([{ n: 2000 }]);
     await db.prepare("DELETE FROM scratch WHERE repo = 'b/r'").run();
   });
@@ -145,7 +149,9 @@ describe("local D1", () => {
 
 describe("D1 in the subrequest budget", () => {
   it("counts each run and each batch once; prepare, bind and sessions are free", async () => {
-    await e.REGISTRY.get(e.REGISTRY.idFromName("registry")).accounts([]);
+    await e.REGISTRY.get(e.REGISTRY.idFromName("registry")).accountsForWrite(
+      [],
+    );
     const b = new Budget(16, true);
     const be = budgeted(e, b, { DB_ACCOUNTS: "d1" });
     const st = be.DB_ACCOUNTS.prepare("SELECT ? AS x").bind(1);

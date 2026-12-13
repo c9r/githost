@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/env";
 
+/** Env overrides for one request: a key set to undefined unsets that binding. */
+type Overrides = { [K in keyof Env]?: Env[K] | undefined };
+
 const call = async (
-  e: Partial<Env>,
+  e: Overrides,
   method: string,
   path: string,
   headers: Record<string, string> = {},
@@ -15,7 +18,7 @@ const call = async (
   const req = new Request(`http://h${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? null : JSON.stringify(body),
   });
   const r = await worker.fetch!(
     req as never,
@@ -93,11 +96,12 @@ describe("/-/setup/migrate", () => {
 
 describe("acceptance interface", () => {
   it("is absent (404) without ACCEPTANCE_TOKEN, and refuses (401) a wrong token with it", async () => {
-    for (const [m, p] of [
+    const routes: readonly (readonly [string, string])[] = [
       ["POST", "/acceptance/agents"],
       ["POST", "/acceptance/repos"],
       ["GET", "/acceptance/repos/x/log"],
-    ]) {
+    ];
+    for (const [m, p] of routes) {
       expect(
         (
           await call(
