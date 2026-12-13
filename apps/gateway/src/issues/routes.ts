@@ -3,7 +3,7 @@
 // Repo DO calls (plus, when assigning, one collaborator lookup): bounded by construction.
 import type { CollabOp } from "../repo";
 import { param } from "../api/param";
-import { inboxStub } from "../events/notify";
+import { viewing } from "../push/presence";
 import {
   type CollabCtx,
   type Route,
@@ -24,6 +24,7 @@ import {
   unwrap,
   user,
   bundle,
+  bundleParts,
   withHeaders,
 } from "./http";
 import {
@@ -436,11 +437,18 @@ export const issueRoutes: Route[] = [
       const n = encodeURIComponent(param(c, "number"));
       const all = { per_page: "100" };
       const pg = query(c.url, "page");
-      const [res] = await Promise.all([
-        pageBundle(c, n, all, pg),
-        viewing(c, param(c, "number")),
-      ]);
-      return res;
+      const parts = await pageBundle(c, n, all, pg);
+      // Presence (push/presence.ts): an issue's page tells the viewer's Inbox here; a pull
+      // request's tabs all read …/pulls/:n/page, which tells it there, so this skips them.
+      const issue = parts.issue;
+      if (
+        issue?.status === 200 &&
+        typeof issue.body === "object" &&
+        issue.body !== null &&
+        !("pull_request" in issue.body)
+      )
+        await viewing(c, "Issue", int(c.params.number, "issue"));
+      return reply(parts);
     },
   },
   {
@@ -954,7 +962,7 @@ const pageBundle = (
   all: Record<string, string>,
   pg: string | undefined,
 ) =>
-  bundle(c, [
+  bundleParts(c, [
     { key: "issue", routes: issueRoutes, path: `/issues/${n}` },
     {
       key: "comments",
@@ -969,18 +977,3 @@ const pageBundle = (
       query: all,
     },
   ]);
-
-/**
- * A signed-in person has the subject on screen: one call to their Inbox, which marks its thread
- * read and holds its pushes a few minutes (push/presence.ts). The page doesn't wait on it failing.
- */
-async function viewing(c: CollabCtx, number: string): Promise<void> {
-  const n = Number(number);
-  if (c.actorId === null || !Number.isSafeInteger(n) || n <= 0) return;
-  const full = c.repo.includes("/") ? c.repo : `acceptance/${c.repo}`;
-  try {
-    await inboxStub(c.env, c.actor.name).viewing(full, n);
-  } catch (e) {
-    console.warn("presence: the Inbox didn't take the page view", e);
-  }
-}

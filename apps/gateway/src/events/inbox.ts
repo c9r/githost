@@ -60,7 +60,7 @@ import push0002 from "../../migrations/push/0002-mutes.sql";
 import push0003 from "../../migrations/push/0003-viewing.sql";
 import stats0001 from "../../migrations/stats/0001-counts.sql";
 import { readStats, type StatsHour } from "./stats";
-import { markViewing, viewingKeys } from "../push/presence";
+import { markViewing } from "../push/presence";
 import { getMute, isMuted, mute, mutes, unmute, type Mute } from "./mutes";
 import { drainPushes, queuePushes } from "./channels";
 import {
@@ -901,13 +901,14 @@ export class Inbox extends CountedDurableObject<Env> {
   }
 
   /**
-   * Its owner has subject `n` of `repo` (`owner/name`) on screen (GET …/issues/:n/page): mark
-   * its thread read and hold its pushes for a few minutes (push/presence.ts).
+   * Its owner has the subject `key` (a thread key, push/presence.ts threadKey) on screen: mark
+   * its thread read and hold its pushes for a few minutes.
    */
-  viewing(repo: string, n: number): void {
+  viewing(key: string): void {
+    if (key.length > 1024) return;
     // Looking at it is reading it: its slot closes too (events/slots.ts).
-    readSlotKeys(this.sql, viewingKeys(repo, n));
-    if (markViewing(this.sql, repo, n, Date.now())) this.touch();
+    readSlotKeys(this.sql, [key.toLowerCase()]);
+    if (markViewing(this.sql, key, Date.now())) this.touch();
   }
 
   /**
