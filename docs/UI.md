@@ -326,6 +326,27 @@ inputs, buttons, code, labels, small state chips, focus rings (`--radius-md`, `-
 `--radius-full`; discs and people's marks are round; small filled chips with no border (kbd keys, the
 agent tag, agent tiles, refs) take `--radius-sm` 2px, because a hard 0 looks chipped at 12–20px.
 
+**Baselines (a guideline).** A line of text reads as one line when everything inline in it sits on
+the text's baseline; a chip, an avatar's letter or a label lifted half a pixel breaks it into pieces.
+So whatever has text of its own aligns from that text, not from its box's middle: refs and code
+chips, a mark's letter (`.who > .mark` aligns by baseline; its own baseline is its letter's), labels
+and state labels, counters (their figures on the baseline), kbd. Build such a box as `inline-flex`
+with `align-items: baseline`, or `inline-block` with `vertical-align: baseline` and symmetric
+padding; never `middle` or `center`. JetBrains Mono in Red Hat Text lands on the same baseline as is,
+by baseline alignment: no `font-size-adjust` (the chip's x-height is the mono's, which is the point).
+Icons have no text, so they're set as one glyph convention: an icon in a line centers on the
+capitals' height, its middle at the middle of the cap height (`vertical-align: calc((1cap - 16px) / 2)`
+inline, or `top: calc((16px - 1cap) / 2)` beside a baseline-aligned row). A feed entry keeps its
+avatar in a gutter: line 1 is who did what, line 2 (when, and meta) hangs under the who.
+**Safari:** WebKit puts the baseline of an inline-block (or -flex, -grid) whose overflow isn't
+visible at its bottom edge, where Chrome doesn't, so a clipped chip sits right in Chrome and lifts in
+Safari. A box that carries a baseline never clips: its ellipsis goes on an inner item (`.ref` >
+`.ref-t`), and a separator is hidden with `clip-path`, not overflow. `tests/ui/inline-baseline.ts` flags
+the pattern statically (the gate runs it); a rule whose baseline never shows says so with a `baseline:` comment.
+**When something else is right:** a control or a figure on its own, not in running text (a button,
+a large avatar beside a block, an empty state), aligns by its own geometry; whoever designs it decides
+and writes why. The gate's baseline rule (below) catches regressions at 0.5px.
+
 **Diffs and syntax.** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg` (three distinguishable
 backgrounds in both themes; dark diffs lighter than before). `--syntax-comment|keyword|string|constant|
 function|type|tag|deleted` for the engine's token classes (`t-c t-k t-s t-n t-a t-f t-t t-g t-i t-d

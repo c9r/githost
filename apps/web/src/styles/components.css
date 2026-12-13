@@ -330,14 +330,9 @@
   line-height: 1.125rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  /* A count is a box beside text, so, like a mark, it centers on the text's cap height (tests/ui:
-     the baseline rule's mark check): its own middle sits about 4.3px above its baseline, so a
-     raise lifts it to half the cap height of 14px text, and more beside a heading's. */
-  vertical-align: 0.1em;
-}
-h2 .count,
-h2 .counter {
-  vertical-align: 0.2em;
+  /* A count is a number in the line: its figures sit on the line's baseline, like every inline
+     thing with text (docs/UI.md "Baselines"). */
+  vertical-align: baseline;
 }
 .counter-primary {
   background: var(--bg-accent-emphasis);
@@ -445,6 +440,7 @@ h2 .counter {
 
 /* ---- SubNav (segmented links between views) */
 .subnav ul {
+  /* baseline: a control on a line of its own; no text shares its line, so its baseline never shows. */
   list-style: none;
   margin: 0;
   padding: 0;
@@ -982,10 +978,11 @@ legend {
   max-width: 100%;
 }
 .who > .mark {
-  align-self: center;
-  /* Its height doesn't count toward the line's, so it centers on the name's line box (the cap
-     height's middle, within a pixel), not on a taller line of its own making. */
-  margin-block: calc(var(--size) / -2);
+  /* A mark with a letter is text in the line: its letter sits on the name's baseline (its own
+     baseline is its letter's, the grid's one item). Its height doesn't count toward the line's, so it
+     never makes a taller line of its own. */
+  align-self: baseline;
+  margin-block: calc(var(--size) / -2); /* spacing: takes the mark's height out of the line's */
 }
 /* Long names: a linked name ends in an ellipsis where it runs out of room, in flow, so what
    follows comes right after it; a bare one (a heading) wraps. */
@@ -1065,12 +1062,24 @@ legend {
   background: var(--bg-neutral);
   border-radius: var(--radius-sm);
   padding: 0 0.375rem;
-  /* One line, ellipsis past the width it's given; the full ref is in its title. */
-  display: inline-block;
+  /* The chip carries its line's baseline, so it has no overflow of its own: an inline-block with
+     overflow other than visible takes its bottom edge as its baseline (CSS 2.1; WebKit, even for
+     clip), which lifts its text off the line. It's a flex box whose one item, the words, clips:
+     one line, ellipsis past the width it's given; the full ref is in its title. */
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
   max-width: 100%;
+  vertical-align: baseline;
+}
+.ref-t {
+  min-width: 0;
   overflow: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ref > .octicon {
+  align-self: center;
 }
 a.ref:hover {
   text-decoration: underline;

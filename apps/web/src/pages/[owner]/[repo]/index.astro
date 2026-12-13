@@ -116,7 +116,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
         <h2 id="about-h">About</h2>
         <dl class="facts">
           <dt>Default</dt><dd>{repo.defaultBranch ? <Ref name={repo.defaultBranch} /> : "none yet"}</dd>
-          <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}>{refName(p)}</span>) : "nothing"}</dd>
+          <dt>Protected</dt><dd>{repo.protected.length ? repo.protected.map((p) => <span class="ref" title={p}><span class="ref-t">{refName(p)}</span></span>) : "nothing"}</dd>
           <dt>Branches</dt><dd><a href={branchesPath(name)}>{branches.length}</a></dd>
           <dt>Tags</dt><dd>{tags.length}</dd>
         </dl>
@@ -127,7 +127,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
           <ul class="activity">
             {log.slice(0, 5).map((l) => (
               <li>
-                <Who name={l.agent} kind={l.kind} /> <span class="muted">{l.pull_request ? (describeUpdate(l.old, l.new) === "created" ? "opened" : "pushed to") : verb[describeUpdate(l.old, l.new)]}</span> <Ref name={l.ref} max={20} href={l.pull_request ? pullPath(name, l.pull_request) : undefined} />
+                <Who name={l.agent} kind={l.kind} /> <span class="muted">{l.pull_request ? (describeUpdate(l.old, l.new) === "created" ? "opened" : "pushed to") : verb[describeUpdate(l.old, l.new)]}</span> {l.pull_request ? <a href={pullPath(name, l.pull_request)}>#{l.pull_request}</a> : <Ref name={l.ref} max={20} />}
                 <div class="small muted"><Time at={l.at} />{l.reason !== "push" && !l.pull_request && <> · by {l.reason}</>}</div>
               </li>
             ))}
@@ -143,7 +143,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
             {sortedGrants.map((g) => (
               <li>
                 <span class="grant"><Who name={g.name} kind={g.kind} /><Badge value={g.role} plain /></span>
-                {g.refs && <div class="small muted">limited to {g.refs.map((p) => <span class="ref">{p}</span>)}</div>}
+                {g.refs && <div class="small muted">limited to {g.refs.map((p) => <span class="ref"><span class="ref-t">{p}</span></span>)}</div>}
               </li>
             ))}
           </ul>
@@ -153,7 +153,7 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
         <section class="panel panel-pad stack" aria-labelledby="pending-h">
           <h2 id="pending-h">Open pull requests</h2>
           <ul class="grants">
-            {reviews.map((r) => <li><a href={pullPath(name, r.number)}>{r.title}</a> <Badge value={r.review_state} label={r.review_state === "rejected" ? "changes requested" : undefined} /> <div class="small muted">by <Who name={r.user.login} kind={kindOf(r.user)} link={false} /> into <span class="ref">{r.base.ref}</span></div></li>)}
+            {reviews.map((r) => <li><a href={pullPath(name, r.number)}>{r.title}</a> <Badge value={r.review_state} label={r.review_state === "rejected" ? "changes requested" : undefined} /> <div class="small muted">by <Who name={r.user.login} kind={kindOf(r.user)} link={false} /> into <span class="ref"><span class="ref-t">{r.base.ref}</span></span></div></li>)}
           </ul>
         </section>
       )}
@@ -162,7 +162,11 @@ const authorDiffers = latest && (!latest.pushedBy || latest.pushedBy.agent !== l
 </Layout>
 <style>
   .grants,
-  .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+  .activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  /* A feed entry: the mark in a gutter, "who did what" on line 1, when under the who on line 2.
+     A hanging indent (the mark's 20px and its gap) keeps both lines on one left edge, the name's. */
+  .activity li { --hang: calc(20px + var(--space-1)); padding-left: var(--hang); text-indent: calc(-1 * var(--hang)); /* spacing: the hang is the mark's width and the gap after it */ }
+  .activity li > :global(*) { text-indent: 0; } /* inherited: the indent is the entry's first line only */
   .facts .ref + .ref { margin-left: 0.3rem; }
   /* Access, added directly: a long name gives way (ellipsis, the full name in its title), never the role. */
   .grant { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }

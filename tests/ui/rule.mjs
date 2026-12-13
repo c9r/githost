@@ -63,8 +63,9 @@ export function baselineRule({ scope, tolerance = 0.5, markTolerance = 2, debug 
   };
   const ATOMIC = /^inline-(block|flex|grid|table)$/;
   const SKIP = ".mark, .sr-only, svg, script, style, template, [hidden], [aria-hidden='true']";
-  // Boxes beside text (counts): checked as marks, centered on the text's cap height, below.
-  const BOXES = ".counter, .count";
+  // Boxes beside text with no text of their own, checked against the cap height below: icons only.
+  // A count is text in the line (its figures on the baseline), checked as every inline component.
+  const BOXES = ":not(*)";
   const describe = (el) => {
     const parts = [];
     for (let e = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {

@@ -30,7 +30,7 @@ const base = list.default ? refName(list.default) : null;
 const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches" }}>
-  <PageHeader title="Branches"><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref">{base}</span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
+  <PageHeader title="Branches"><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
   {total === 0 ? (
     <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
   ) : (
@@ -49,7 +49,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
         <tbody>
           {branches.map((b) => (
             <tr>
-              <th scope="row"><span class="ref">{refName(b.name)}</span>{b.default && <> <Label size="sm">default</Label></>}</th>
+              <th scope="row"><span class="ref"><span class="ref-t">{refName(b.name)}</span></span>{b.default && <> <Label size="sm">default</Label></>}</th>
               <td class="small" data-label="Last commit">
                 <span class="last">
                   <Oid oid={b.oid} href={commitPath(name, b.oid)} />
