@@ -21,51 +21,10 @@ import { pushOf, summaryOf } from "../push/copy";
 import { getDevice, listDevices, touchDevice } from "../push/devices";
 import { quietUntil } from "../push/quiet";
 import { dropMutedPushes } from "./mutes";
-import type { NotifySpec, RepoRef } from "./emit";
 
-/**
- * One thing that changed for the recipient, in the reason's terms. notify-core's events/slots.ts
- * owns these; this copy matches it, and whichever lands second imports from there instead.
- */
-export type Change =
-  | { kind: "assigned"; on: boolean }
-  | { kind: "review_requested"; on: boolean }
-  | { kind: "comments"; count: number }
-  | { kind: "mentioned" }
-  | { kind: "edited"; field: "title" | "body" | "labels" | "milestone" }
-  | { kind: "state"; to: "open" | "closed" }
-  | { kind: "head"; from: string; to: string; commits?: number | undefined }
-  | {
-      kind: "range";
-      from: string;
-      to: string;
-      paths: string[];
-      total: number;
-      globs?: string[] | undefined;
-    }
-  | { kind: "board"; from: string; to: string }
-  | { kind: "event"; reason: string };
-
-/** A slot's net change since the recipient last saw the subject. */
-export interface NetChange {
-  /** Who changed it since, newest first (≤ 5). */
-  by: string[];
-  items: Change[];
-}
-
-/** A slot that fired with a net change, as the channels receive it. */
-export interface Settled {
-  /** The Inbox thread the slot became or widened. */
-  thread: number;
-  /** The slot's subject key, stable per subject: the collapse key. */
-  key: string;
-  repo: RepoRef | undefined;
-  subject: NotifySpec["subject"];
-  reason: string;
-  change: NetChange;
-  actor: { login: string; type: string } | undefined;
-  at: number;
-}
+// What a fired slot says (events/slots.ts owns these types).
+export type { Change, NetChange, Settled } from "./slots";
+import type { Settled } from "./slots";
 
 /** Pushes one alarm turn sends at most (one subrequest each). */
 export const PUSH_PER_TURN = 8;

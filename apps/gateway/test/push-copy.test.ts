@@ -31,7 +31,7 @@ function s(
     actor: undefined,
     at: 0,
     ...over,
-    change: { by: over.by ?? [], items: over.items ?? [] },
+    change: { by: over.by ?? [], items: over.items ?? [], text: "" },
   };
 }
 
