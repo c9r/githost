@@ -23,6 +23,7 @@ import { startFakeRunner } from "../api/fake-runner.ts";
 import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
 import { budgetRecorder } from "./budget.ts";
+import { listenPushService } from "../push/service.ts";
 
 /** The environment variable `k`, or `fallback` where it's unset or empty. */
 const envOr = (k: string, fallback: string): string => {
@@ -255,6 +256,7 @@ async function serve() {
       ACCEPTANCE_TOKEN: TOKEN,
       RUNNER_URL: runner.url,
       INTERNAL_SECRET: runner.secret,
+      GITHOST_PUSH_ORIGINS: pushService.svc.origin,
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -379,6 +381,8 @@ interface CiSeed {
   main: string;
 }
 const runner = await startFakeRunner<Dispatch>();
+// Web Push's stand-in for the browser vendors' push services (tests/push/service.ts).
+const pushService = await listenPushService();
 const child = process.argv.includes("--serve") ? await serve() : null;
 // The cross-repository index (feeds, repo list, "Overview") is fed by queues after a write
 // returns (MODEL.md §5): wait for it to catch up before reading pages built from it.
@@ -399,6 +403,7 @@ async function until<T>(
 
 const stop = () => {
   runner.close();
+  void pushService.close();
   if (child !== null)
     try {
       process.kill(-child.pid!, "SIGTERM");
@@ -4425,6 +4430,109 @@ try {
       expect(
         away.status === 303 && (away.location ?? "").startsWith("/"),
         `back never leaves the site: ${away.location}`,
+      );
+    },
+  );
+
+  await check(
+    "Settings › Notifications: devices with a test push that arrives encrypted, quiet hours, mutes listed and lifted; axe-clean",
+    async () => {
+      const push = pushService.svc;
+      const as = { auth: `Bearer ${ada.token}` };
+      const info = await api<{ application_server_key: string }>(
+        "GET",
+        "/api/v3/user/push",
+        as,
+      );
+      const sub = await push.subscribe(info.application_server_key);
+      const dev = await api<{ id: string }>(
+        "POST",
+        "/api/v3/user/push/devices",
+        {
+          ...as,
+          body: {
+            subscription: sub,
+            name: "Ada's iPhone",
+            quiet_hours: {
+              start: "22:00",
+              end: "07:00",
+              time_zone: "Europe/Berlin",
+            },
+          },
+        },
+      );
+      await api("PUT", "/api/v3/repos/acceptance/brd/subscription", {
+        ...as,
+        body: { ignored: true },
+      });
+      // The worst case: a device being edited, and a mute to list.
+      const page = await b.get(`/settings/notifications?edit=${dev.id}`);
+      expect(
+        page.status === 200 &&
+          page.html.includes("iPhone</p>") &&
+          page.html.includes("Quiet hours") &&
+          page.html.includes("acceptance/brd") &&
+          page.html.includes("Unmute"),
+        `the page lists the device, its quiet hours and the mute: ${page.status}`,
+      );
+      const v = await audit("/settings/notifications", page.html);
+      expect(v.length === 0, v.join("\n    "));
+      const test = await b.post("/settings/notifications", {
+        action: "test",
+        id: dev.id,
+        name: "Ada's iPhone",
+      });
+      expect(
+        test.status === 303 && (test.location ?? "").includes("done="),
+        `test: ${test.status} ${test.location}`,
+      );
+      const got = (await (
+        await fetch(
+          `${push.origin}/messages/${sub.endpoint.split("/").pop() ?? ""}`,
+        )
+      ).json()) as { topic: string; payload: { title: string; url: string } }[];
+      expect(
+        got.length === 1 &&
+          got[0]?.payload.title === "Test notification" &&
+          got[0].payload.url === "/settings/notifications",
+        `the push service took one push, VAPID-signed and decryptable: ${JSON.stringify(got)} ${JSON.stringify(push.refusals)}`,
+      );
+      // The service worker's renewal keeps the device's name.
+      const fresh = await push.subscribe(info.application_server_key);
+      const renew = await fetch(`${BASE}/settings/notifications/renew`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: b.cookie },
+        body: JSON.stringify({ old: sub.endpoint, subscription: fresh }),
+      });
+      budget.record("POST", "/settings/notifications/renew", renew);
+      const after = await api<{ name: string }[]>(
+        "GET",
+        "/api/v3/user/push/devices",
+        as,
+      );
+      expect(
+        renew.status === 204 &&
+          after.length === 1 &&
+          after[0]?.name === "Ada's iPhone",
+        `renew: ${renew.status} ${JSON.stringify(after)}`,
+      );
+      const un = await b.post("/settings/notifications", {
+        action: "unmute",
+        kind: "repo",
+        target: "acceptance/brd",
+        name: "acceptance/brd",
+      });
+      expect(un.status === 303, `unmute: ${un.status}`);
+      const rm = await b.post("/settings/notifications", {
+        action: "remove",
+        id: dev.id,
+        name: "Ada's iPhone",
+      });
+      expect(
+        rm.status === 303 &&
+          (await api<unknown[]>("GET", "/api/v3/user/push/devices", as))
+            .length === 0,
+        `remove: ${rm.status}`,
       );
     },
   );

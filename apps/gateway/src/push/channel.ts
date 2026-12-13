@@ -176,14 +176,18 @@ export const webPush: Channel = {
     try {
       res = await fetch(req, { redirect: "manual" });
     } catch (e) {
-      console.warn(`push to ${new URL(sub.endpoint).host} failed: ${String(e)}`);
+      console.warn(
+        `push to ${new URL(sub.endpoint).host} failed: ${String(e)}`,
+      );
       return { kind: "retry", after: now + 60_000 };
     }
     await res.body?.cancel();
     if (res.status >= 200 && res.status < 300) return { kind: "sent" };
     if (res.status === 404 || res.status === 410) return { kind: "gone" };
     if (res.status === 429 || res.status >= 500) {
-      console.warn(`push to ${new URL(sub.endpoint).host}: ${res.status}, retrying`);
+      console.warn(
+        `push to ${new URL(sub.endpoint).host}: ${res.status}, retrying`,
+      );
       return { kind: "retry", after: retryAfter(res, now) };
     }
     return { kind: "refused", status: res.status };
