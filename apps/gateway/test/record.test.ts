@@ -21,7 +21,7 @@ const armed = (stub: Awaited<ReturnType<typeof fresh>>) =>
         )
         .toArray()[0]?.due ?? null,
   );
-const viewer = { login: null, owner: true };
+const viewer = { login: undefined, owner: true };
 
 describe("record scheduling", () => {
   it("a repository whose refs never moved arms nothing and has no record", async () => {

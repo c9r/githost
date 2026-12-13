@@ -217,6 +217,9 @@ async function state(c: Ctx) {
 
 const actor = (c: Ctx) => ({ repo: c.repo, ...c.auth.actor });
 const canWrite = (c: Ctx) => c.auth.can("contents:write").ok;
+/** The caller's login, undefined when anonymous (the one subject whose login is ""). */
+const viewerLogin = (c: Ctx): string | undefined =>
+  c.auth.subject.type === "Anonymous" ? undefined : c.auth.subject.login;
 /** Refuse with can()'s reason and hint. */
 const need = (c: Ctx, action: Action, ref?: string): void => {
   const d = c.auth.can(action, ref);
@@ -654,11 +657,10 @@ async function repoRoutes(
     // index: its keys, who decided (the commit, and its pusher where githost witnessed it), its
     // blob and body, and whether this viewer may decide it.
     need(c, "contents:read");
-    const anonymous = c.auth.subject.type === "Anonymous";
     const path = rest.slice(1).join("/");
     const r = await c.stub.recordDecision(
       {
-        login: anonymous ? null : c.auth.subject.login || null,
+        login: viewerLogin(c),
         owner: c.auth.role() === "admin",
         write: canWrite(c),
       },
@@ -676,11 +678,10 @@ async function repoRoutes(
     // updates, never here. The root's page, or `?project=<path>`'s. for_you: the "For you"
     // lines, for the repository's administrators only.
     need(c, "contents:read");
-    const anonymous = c.auth.subject.type === "Anonymous";
     const project = (q.get("project") ?? "").replace(/^\/+|\/+$/g, "");
     const r = await c.stub.recordSummary(
       {
-        login: anonymous ? null : c.auth.subject.login || null,
+        login: viewerLogin(c),
         owner: c.auth.role() === "admin",
       },
       project,
