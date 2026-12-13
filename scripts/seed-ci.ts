@@ -6,7 +6,7 @@
 //   CI #1 on main: success; lint, build, then test (needs build), then package (needs lint, test)
 //   CI #2 on agents/builder-7/reverse: test fails, package skipped; re-run failed, attempt 2 fails again
 //   CI on perf/labels: its gate job succeeds (the pull request into stable it makes ready)
-//   Docs #1 on main: cancelled
+//   Docs #1 on main: canceled
 //   CI #3 on main: running now, test's log still live (the job page tails it)
 //   plus a check run an agent posted itself (license-scan) and two commit statuses on main.
 //
@@ -148,7 +148,7 @@ export async function seedCi({ base, admin, human, runner }: SeedCiArgs): Promis
   }
   const checkout = { name: "Check out", run: "git fetch --depth 1 origin $GITHUB_SHA && git checkout FETCH_HEAD", lines: ["From http://127.0.0.1/atlas", " * branch            HEAD       -> FETCH_HEAD", "HEAD is now at the pushed commit."], secs: 1 };
   const install = { name: "Install", run: "pnpm install --frozen-lockfile", lines: ["Lockfile is up to date, resolution step is skipped", "Packages: +212", "Progress: resolved 212, reused 212, downloaded 0, added 212, done", "Done in 2.4s"], secs: 3 };
-  // Vitest's output under FORCE_COLOR, as real logs carry it (the job page maps SGR to theme colours).
+  // Vitest's output under FORCE_COLOR, as real logs carry it (the job page maps SGR to theme colors).
   const C = (code: string | number, t: string) => `\x1b[${code}m${t}\x1b[0m`;
   const testsOk = ["", ` ${C(32, "✓")} src/geocode.test.ts ${C(2, "(6 tests)")} ${C(33, "41ms")}`, ` ${C(32, "✓")} src/cache.test.ts ${C(2, "(3 tests)")} ${C(33, "12ms")}`, ` ${C(32, "✓")} src/tiles.test.ts ${C(2, "(9 tests)")} ${C(33, "88ms")}`, "", ` ${C(2, "Test Files")}  ${C("1;32", "3 passed")} ${C(2, "(3)")}`, `      ${C(2, "Tests")}  ${C("1;32", "18 passed")} ${C(2, "(18)")}`, `   ${C(2, "Duration")}  1.32s`];
   const testsBad = [
@@ -225,18 +225,18 @@ export async function seedCi({ base, admin, human, runner }: SeedCiArgs): Promis
     return r;
   });
 
-  // Docs #1 on main: cancelled while building the site.
+  // Docs #1 on main: canceled while building the site.
   const docs = await step("Docs #1 (cancelled)", async () => {
     const r = await run("docs.yml", "Docs", "main", [{ key: "site", name: "Build the docs site", needs: [] }], 70);
     await internal("POST", J(r.jobIds.site), { status: "in_progress", startedAt: iso(at(70)), steps: [{ number: 1, name: "Build", status: "in_progress", startedAt: iso(at(70)) }] });
     const site = story("Build the docs site", [{ name: "Build", run: "pnpm docs:build", lines: ["Rendering 14 pages…", "##[warning]docs/api.md: heading levels skip from h1 to h3"], secs: 20, conclusion: "cancelled" }], 70);
-    // Cancelled by the seed's clock (settled(), above), not however long the calls above took; set
+    // Canceled by the seed's clock (settled(), above), not however long the calls above took; set
     // again before each write, since each moves the run's updated_at: "Took" reads 21 s every seed.
     const stop = (T0 - settled(site.end)) / 60_000;
     await clock(stop);
     await req("POST", `${V3}/actions/runs/${r.runId}/cancel`, { headers: bearer(human.token) });
     await clock(stop);
-    await internal("PUT", L(r.jobIds.site), undefined, `${site.text}${iso(site.end)} ##[error]The run was cancelled.\n`);
+    await internal("PUT", L(r.jobIds.site), undefined, `${site.text}${iso(site.end)} ##[error]The run was canceled.\n`);
     await clock(stop);
     await internal("POST", J(r.jobIds.site), { status: "completed", conclusion: "cancelled", completedAt: iso(site.end), steps: site.steps });
     return r;

@@ -29,7 +29,7 @@ footer
 | `section` | the global section to highlight: `home`, `repos`, `agents`, `activity` (`pulls` and `reviews`, the cross-repository lists, mark `home`) |
 | `crumbs` | breadcrumbs above the page header (pages outside a repository) |
 | `repo` | renders the repository header: `{ name, tab, code?, detail?, openPulls?, primary? }` (see "Repository pages") |
-| `narrow` | a narrow centred column (sign-in, errors) |
+| `narrow` | a narrow centered column (sign-in, errors) |
 
 Then, in the page:
 
@@ -236,8 +236,8 @@ sample (repo, pull, issue, commit, run, job, workflow).
 
 ## Tokens (`styles/tokens.css`)
 
-Every colour, size and depth comes from a token; component and page CSS don't write raw values.
-Colours are `light-dark()` pairs, so one declaration covers both themes and dark is never a second
+Every color, size and depth comes from a token; component and page CSS don't write raw values.
+Colors are `light-dark()` pairs, so one declaration covers both themes and dark is never a second
 stylesheet that drifts. The system below was composed on the pull request page (milestone 1, the
 program repo's `projects/design/milestone-1/README.md` and `pr-type/NOTES.md` have the frames and
 the rounds that led to it); other pages inherit it and are composed page by page.
@@ -266,7 +266,7 @@ what someone wrote); `--fg-subtle` for placeholders and the quietest controls. E
 canvas, subtle and overlay in both themes. `--fg-on-emphasis` on solid state fills, `--fg-on-primary`
 on the primary.
 
-**Colour has jobs, one each.** The less colour carries, the more it says when it appears.
+**Color has jobs, one each.** The less color carries, the more it says when it appears.
 
 | role | means | tokens |
 |---|---|---|
@@ -289,13 +289,13 @@ facts, Reply and Edit are ink or muted. The current tab's underline and the bran
 clay. **Selected is quiet:** a selected segment or side-nav item (the Code views, Open/Closed,
 settings) is the neutral `--bg-selected` fill with ink text at medium weight, never a solid clay
 block. A flash focused after a post rings in its own state's color. The
-primary is ink in light because a coloured primary would also read as a state; in dark it is clay
+primary is ink in light because a colored primary would also read as a state; in dark it is clay
 because a paper-white button glared. Green is only for open and good states, and Merge is the only
 green button. Provenance (push, review, merge), roles and kinds are not statuses: neutral `Label`s.
 
 **Identity is not status.** A person's or agent's mark takes one of eight muted hues, teal-slate,
 slate, steel, indigo, iris, plum, mauve, rose-mauve (`identityHue` in `lib/format.ts`, one per name,
-always the same, used by IdentityMark and the activity feed), that never meet a state colour (no
+always the same, used by IdentityMark and the activity feed), that never meet a state color (no
 greens, reds or ambers, nor the olive and tan that read as them), so a mark never reads as "passing" or "blocked". Agents are a square tile
 with a soft vertical light; people a round, lighter disc with the letter in its ink (`.mark` in
 components.css). `--mark-agent|human|org` remain for flat uses.
@@ -375,10 +375,10 @@ Each has typed `Props` and a doc comment with an example; `/-/ui` renders them a
 |---|---|---|
 | `Icon` | Octicons (MIT, vendored in `icons.ts`), 16px, currentColor | `name`, `size`, `label` (omit = decorative) |
 | `IdentityMark` | the mark: **square agent, round person**, softer square org, in one of eight identity hues per name (see Tokens, "Identity is not status") | `name`, `kind`, `size` 16–64 |
-| `Who` | an identity inline: mark + linked name. Only agents are labelled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
-| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-coloured square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
+| `Who` | an identity inline: mark + linked name. Only agents are labeled (as GitHub marks bots): `showKind` adds a visible "agent" Label, and without it screen readers still hear "(agent)"; people and organizations get none, their mark is the cue | `name`, `kind`, `link`, `showKind`, `size` |
+| `Button` | actions; with `href`, a link that looks like one. Default is a sheet-colored square button; primary is ink (clay in dark); invisible is muted, clay on hover (a quiet act beside its thing); `.btn-merge` is the one green | `variant` default/primary/danger/outline-danger/invisible/link, `size` sm/md/lg, `icon`, `block`, `disabled`, `type`, `name`, `value` |
 | `Label` | a neutral fact (Private, a role, push/review/merge) | `variant`, `size` |
-| `StateLabel` | a state: icon + word + colour; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
+| `StateLabel` | a state: icon + word + color; `kind` picks the icons (table below) | `state`, `kind` pull/issue/review/run (default pull), `label`, `size` (sm in tables) |
 | `Badge` | compatibility: routes states to StateLabel, the rest to Label | `value`, `label`, `plain` |
 | `Counter` | a count on a tab, heading or filter | `n`, `srLabel`, `max`, `variant` |
 | `UnderlineNav` | tabs between pages (repository, profile) | `label`, `items[{label, href, icon, count, countLabel, current}]` |
@@ -432,7 +432,7 @@ panel; then the viewer's own review. Each piece and why it is the way it is:
 | `PullHeader` | the 30px title (`--text-title`, sans, tight tracking), the state pill, and "Next · …". Size and position lead, not weight |
 | `Comment`, `EventRow`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. Reply has its icon and a gap, and darkens on hover |
 | `Reactions` | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown |
-| `MergeBox` | the second landing: a head tinted in the verdict's colour with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail |
+| `MergeBox` | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail |
 | `ReviewForm` | **Weigh in**, the page's signature, below the merge panel: "Weigh in on ‹sha›", then three equal answers, Approve, Give feedback, Ask ‹who› (for their view, answered in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Bring someone in" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
 | `Composer` | the comment box at the end. `quiet` makes Comment secondary when another act leads the view |
 | `Sidebar` | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (agents and people side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right |
@@ -441,7 +441,7 @@ panel; then the viewer's own review. Each piece and why it is the way it is:
 to change it. A state a kind doesn't list falls back to the merge states (clean, fast-forward,
 conflict, unknown).
 
-| kind | state → icon, colour |
+| kind | state → icon, color |
 |---|---|
 | `pull` (default) | open → git-pull-request, accent · draft → git-pull-request-draft, neutral · closed → git-pull-request-closed, danger · merged → git-merge, done |
 | `issue` | open → issue-opened, accent · reopened → issue-reopened, accent · closed / completed → issue-closed, done ("closed") · not_planned → skip, neutral ("not planned") |
@@ -553,7 +553,7 @@ to its page list. Beyond what axe catches:
 - **Focus:** never remove the outline; `:focus-visible` gives the 2px `--focus-color` ring. After
   a form post redirects back, focus the outcome (`Flash focus` / `data-focus-on-load`).
 - **Targets:** every control ≥ 24×24px (buttons 28/32/40, icon buttons 32, nav rows 44 in the drawer).
-- **No colour-only state:** states are words with icons (`StateLabel`); additions/deletions also
+- **No color-only state:** states are words with icons (`StateLabel`); additions/deletions also
   `+`/`−`; links in running text are underlined (link blue vs body text is under 3:1).
 - **Forms work without JavaScript:** every action is a `<form method="post">` with a redirect;
   menus are `<details>`; confirmations are pages (`?confirm=`). Scripts only enhance (Escape closes

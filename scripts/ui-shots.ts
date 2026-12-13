@@ -180,7 +180,7 @@ try {
       createInterface({ input: server!.stdout }).on("line", (l) => l.includes("ready") && ok());
       server!.on("exit", (c) => bad(new Error(`serve exited (${c})`)));
     });
-    // Just after "ready" the first requests can be cancelled while the web worker connects: warm up first.
+    // Just after "ready" the first requests can be canceled while the web worker connects: warm up first.
     for (let i = 0; i < 30; i++) {
       if (await fetch(`${BASE}/signin`).then((r) => r.ok, () => false)) break;
       await new Promise((ok) => setTimeout(ok, 500));
@@ -330,7 +330,7 @@ async function stateShots(dir: string, sessionId: string, sha: string): Promise<
     }
     await ctx.close();
   }
-  // A sheet per target: states across, light above dark, each labelled.
+  // A sheet per target: states across, light above dark, each labeled.
   const page = await browser!.newPage();
   for (const t of STATE_TARGETS) {
     const cells = THEMES.map((theme) => STATES.map((state) => {
