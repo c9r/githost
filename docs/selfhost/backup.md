@@ -6,7 +6,7 @@ order: 4
 
 # Backing up and recovering githost
 
-This page is for whoever runs an instance. It covers how to get a repository's data out whole, how to put it back (on the same instance or another one), how to back up every repository, and what to do on a bad day. How GitHost keeps data through upgrades is in [Upgrading](upgrading.md).
+This page is for whoever runs an instance. It covers how to get a repository's data out whole, how to put it back (on the same instance or another one), how to back up every repository, and what to do on a bad day. How githost keeps data through upgrades is in [Upgrading](upgrading.md).
 
 ## Where the data lives
 
@@ -131,7 +131,7 @@ In order, from the least to the most drastic:
 
      Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
    - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, *D1 Time Travel*.
-4. **Older than 30 days, or the account is gone.** Set up a new instance ([Running your own GitHost](index.md)) and run `pnpm backup restore-all` on the latest backup.
+4. **Older than 30 days, or the account is gone.** Set up a new instance ([Running your own githost](index.md)) and run `pnpm backup restore-all` on the latest backup.
 
 ## What only a real deploy can prove
 
