@@ -1015,28 +1015,32 @@ const unquote = (v: string) =>
   ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'")))
     ? v.slice(1, -1)
     : v;
+/** A front-matter line's key: the text before its first colon, if it has one. */
+const keyOf = (l: string): string | undefined => {
+  const at = l.indexOf(":");
+  return at < 0 ? undefined : l.slice(0, at).trim();
+};
 /** A top-level key's value: a string, a list, or undefined; as the engine reads it. */
 function frontValue(
   lines: string[],
   key: string,
 ): string | string[] | undefined {
-  const i = lines.findIndex(
-    (l) => !/^\s/.test(l) && l.split(":")[0].trim() === key && l.includes(":"),
-  );
-  if (i < 0) return undefined;
-  const v = lines[i].slice(lines[i].indexOf(":") + 1).trim();
+  const i = lines.findIndex((l) => !/^\s/.test(l) && keyOf(l) === key);
+  const line = lines[i];
+  if (line === undefined) return undefined;
+  const v = line.slice(line.indexOf(":") + 1).trim();
   if (v.startsWith("[") && v.endsWith("]"))
     return v
       .slice(1, -1)
       .split(",")
       .map((x) => unquote(x.trim()))
-      .filter(Boolean);
-  if (v) return unquote(v);
+      .filter((x) => x !== "");
+  if (v !== "") return unquote(v);
   const items: string[] = [];
   for (const l of lines.slice(i + 1)) {
-    const m = /^(?:\s+|)- (.*)$/.exec(l.trimEnd());
-    if (!m || !(l.startsWith(" ") || l.startsWith("-"))) break;
-    items.push(unquote(m[1].trim()));
+    const item = /^(?:\s+|)- (.*)$/.exec(l.trimEnd())?.[1];
+    if (item === undefined || !(l.startsWith(" ") || l.startsWith("-"))) break;
+    items.push(unquote(item.trim()));
   }
   return items;
 }
@@ -1046,8 +1050,10 @@ function withoutKeys(lines: string[], keys: string[]): string[] {
   let dropping = false;
   for (const l of lines) {
     const top = !/^\s/.test(l) && !l.startsWith("- ");
-    if (top)
-      dropping = l.includes(":") && keys.includes(l.split(":")[0].trim());
+    if (top) {
+      const k = keyOf(l);
+      dropping = k !== undefined && keys.includes(k);
+    }
     if (!dropping) out.push(l);
   }
   return out;
